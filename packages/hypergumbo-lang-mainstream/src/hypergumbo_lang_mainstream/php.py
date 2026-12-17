@@ -119,6 +119,7 @@ from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, PASS_VERSION, Spa
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     distinguish_same_line_ids,
     find_matching_paren,
     record_partial_parse,
@@ -2284,10 +2285,17 @@ class PHPAnalyzer(TreeSitterAnalyzer):
         files_skipped = 0
 
         for file_path in find_php_files(repo_root):
+            rel_path = str(file_path.relative_to(repo_root))
             try:
                 source = file_path.read_bytes()
+            except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
+                files_skipped += 1
+                run.record_failed_file(rel_path, f"{type(e).__name__}: {e}")
+                continue
+            # A file whose reading raises adds nothing and is skipped.
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
                 tree = parser.parse(source)
-                record_partial_parse(run, str(file_path.relative_to(repo_root)), tree)  # WI-bulaz
+                record_partial_parse(run, rel_path, tree)  # WI-bulaz
                 uses = _php_uses(tree, source)
                 symbols = _extract_symbols(
                     tree, source, file_path, run, repo_root=repo_root, use_aliases=uses.aliases,
@@ -2296,29 +2304,29 @@ class PHPAnalyzer(TreeSitterAnalyzer):
                     path=file_path, tree=tree, source=source, uses=uses, symbols=symbols,
                 ))
                 all_symbols.extend(symbols)
-                files_analyzed += 1
-            except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
+            if failure.failed:
                 files_skipped += 1
-                run.record_failed_file(
-                    str(file_path.relative_to(repo_root)),
-                    f"{type(e).__name__}: {e}",
-                )
+            else:
+                files_analyzed += 1
 
         # Pass 2: Extract edges, each file with its own declarations and imports
         all_edges: list[Edge] = []
         for pf in parsed_files:
-            edges = _extract_edges(pf.tree, pf.source, pf.path, run, pf.symbols, pf.uses.aliases)
-            # ADR-0015 Tier 1: automatic dataflow annotation
-            if _df_config is not None:
-                annotate_dataflow(edges, pf.tree, pf.source, _df_config)
-            all_edges.extend(edges)
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, str(pf.path.relative_to(repo_root)), "edges"):
+                edges = _extract_edges(pf.tree, pf.source, pf.path, run, pf.symbols, pf.uses.aliases)
+                # ADR-0015 Tier 1: automatic dataflow annotation
+                if _df_config is not None:
+                    annotate_dataflow(edges, pf.tree, pf.source, _df_config)
+                all_edges.extend(edges)
 
         # Pass 3: Extract UsageContexts and route symbols for framework pattern matching
         all_usage_contexts: list[UsageContext] = []
         for pf in parsed_files:
-            contexts, route_symbols = _extract_laravel_routes(pf.tree, pf.source, pf.path, run)
-            all_usage_contexts.extend(contexts)
-            all_symbols.extend(route_symbols)
+            with skipping_failed_file(run, str(pf.path.relative_to(repo_root)), "usage contexts"):
+                contexts, route_symbols = _extract_laravel_routes(pf.tree, pf.source, pf.path, run)
+                all_usage_contexts.extend(contexts)
+                all_symbols.extend(route_symbols)
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped

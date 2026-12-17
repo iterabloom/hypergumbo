@@ -313,6 +313,7 @@ from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     claim_declaration_silence,
+    skipping_failed_file,
     constructed_from_callee,
     distinguish_same_line_ids,
     AnalysisResult,
@@ -6810,12 +6811,15 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
         # stable_ids location-dependent, which a smoke test guards against.
         rel_path = str(go_file.relative_to(repo_root))
         file_stable_id = make_file_stable_id("go", normalize_path(rel_path))
-        analysis = _extract_symbols_from_file(go_file, parser, run, file_stable_id)
-        # Only an unreadable file is skipped. A parsed file that declares
-        # nothing (imports plus ``var _ = register()``) still reaches the edge
-        # pass, which anchors its calls and imports on the file (INV-zopiz).
+        # Only an unreadable file, or one whose reading raised, is skipped.
+        # A parsed file that declares nothing (imports plus ``var _ =
+        # register()``) still reaches the edge pass, which anchors its calls
+        # and imports on the file (INV-zopiz).
+        analysis: _GoFileAnalysis | None = None
+        with skipping_failed_file(run, rel_path, "symbols"):
+            analysis = _extract_symbols_from_file(go_file, parser, run, file_stable_id)
         if analysis is None:
-            files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
+            files_skipped += 1
         else:
             file_analyses[go_file] = analysis
             files_processed += 1
@@ -6841,57 +6845,69 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
 
     for go_file, analysis in file_analyses.items():
         all_symbols.extend(analysis.symbols)
-
-        edges = _extract_edges_from_file(
-            go_file, parser, analysis.symbol_by_name, run,
-            analysis.import_aliases, tree=go_tree,
-            dot_imports=analysis.dot_imports,
-            file_symbols=analysis.symbols,
-            package_scope=package_scopes[_go_package_key(go_file, analysis.package_name)],
-            usage_contexts=registration_contexts,
-            import_scopes=import_scopes,
-            package_vars=package_vars.get(_go_package_key(go_file, analysis.package_name), {}),
-        )
-
-        # ADR-0015 Tier 1: annotate call edges with dataflow access modes
-        try:
-            source = go_file.read_bytes()
-            tree = parser.parse(source)
-            _go_df_config = _get_dataflow_config("go")
-            if _go_df_config is not None:
-                edges = _annotate_dataflow(edges, tree, source, _go_df_config)
-        except (OSError, IOError):  # pragma: no cover
-            pass  # Annotation is best-effort; edges are still valid without it
-        all_edges.extend(edges)
-
-        # Extract web framework routes (Gin, Echo, Fiber, Gorilla mux)
-        try:
-            source = go_file.read_bytes()
-            tree = parser.parse(source)
-            # Same repo-relative anchor as Pass 1 (``go_file`` is absolute),
-            # threaded into closure-wrapper Symbol stable_ids (WI-bokab).
-            route_file_stable_id = make_file_stable_id(
-                "go", normalize_path(str(go_file.relative_to(repo_root))),
+        # A file whose edges raise keeps its symbols; its edges, routes and
+        # contexts are gathered on their own and added last.
+        with skipping_failed_file(run, str(go_file.relative_to(repo_root)), "edges"):
+            file_registrations: list[UsageContext] = []
+            file_import_scopes: dict[str, ImportScope] = {}
+            file_routes: list[Symbol] = []
+            file_wiring: dict[str, str] = {}
+            file_contexts: list[UsageContext] = []
+            edges = _extract_edges_from_file(
+                go_file, parser, analysis.symbol_by_name, run,
+                analysis.import_aliases, tree=go_tree,
+                dot_imports=analysis.dot_imports,
+                file_symbols=analysis.symbols,
+                package_scope=package_scopes[_go_package_key(go_file, analysis.package_name)],
+                usage_contexts=file_registrations,
+                import_scopes=file_import_scopes,
+                package_vars=package_vars.get(_go_package_key(go_file, analysis.package_name), {}),
             )
-            route_syms, route_mount_edges = _extract_go_routes(
-                tree.root_node, source, go_file, run,
-                local_symbols=analysis.symbol_by_name,
-                file_stable_id=route_file_stable_id,
-            )
-            all_route_syms.extend(route_syms)
-            all_edges.extend(route_mount_edges)
 
-            # Extract go-swagger handler wiring (field -> implementation)
-            wiring = _extract_go_swagger_wiring(tree.root_node, source)
-            handler_wiring.update(wiring)
+            # ADR-0015 Tier 1: annotate call edges with dataflow access modes
+            try:
+                source = go_file.read_bytes()
+                tree = parser.parse(source)
+                _go_df_config = _get_dataflow_config("go")
+                if _go_df_config is not None:
+                    edges = _annotate_dataflow(edges, tree, source, _go_df_config)
+            except (OSError, IOError):  # pragma: no cover
+                pass  # Annotation is best-effort; edges are still valid without it
 
-            # Extract usage contexts for YAML pattern matching
-            usage_contexts = _extract_go_usage_contexts(
-                tree.root_node, source, go_file, analysis.symbol_by_name
-            )
-            all_usage_contexts.extend(usage_contexts)
-        except (OSError, IOError):  # pragma: no cover
-            pass  # Skip files that can't be read
+            # Extract web framework routes (Gin, Echo, Fiber, Gorilla mux)
+            try:
+                source = go_file.read_bytes()
+                tree = parser.parse(source)
+                # Same repo-relative anchor as Pass 1 (``go_file`` is absolute),
+                # threaded into closure-wrapper Symbol stable_ids (WI-bokab).
+                route_file_stable_id = make_file_stable_id(
+                    "go", normalize_path(str(go_file.relative_to(repo_root))),
+                )
+                route_syms, route_mount_edges = _extract_go_routes(
+                    tree.root_node, source, go_file, run,
+                    local_symbols=analysis.symbol_by_name,
+                    file_stable_id=route_file_stable_id,
+                )
+                file_routes = route_syms
+                edges.extend(route_mount_edges)
+
+                # Extract go-swagger handler wiring (field -> implementation)
+                wiring = _extract_go_swagger_wiring(tree.root_node, source)
+                file_wiring = wiring
+
+                # Extract usage contexts for YAML pattern matching
+                usage_contexts = _extract_go_usage_contexts(
+                    tree.root_node, source, go_file, analysis.symbol_by_name
+                )
+                file_contexts = usage_contexts
+            except (OSError, IOError):  # pragma: no cover
+                pass  # Skip files that can't be read
+            registration_contexts.extend(file_registrations)
+            import_scopes.update(file_import_scopes)
+            all_edges.extend(edges)
+            all_route_syms.extend(file_routes)
+            handler_wiring.update(file_wiring)
+            all_usage_contexts.extend(file_contexts)
 
     # A route call (``r.GET("/x", h)``) is the route extractor's context; its
     # registration twin, same call, same name, would only repeat it.

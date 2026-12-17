@@ -247,6 +247,7 @@ from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import HolderRegistry, NameResolver
 from hypergumbo_core.analyze.base import (
     claim_declaration_silence,
+    skipping_failed_file,
     normalize_with_type_parameters,
     declared_type_parameters,
     find_matching_paren,
@@ -4347,7 +4348,13 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
             # find_csharp_files(repo_root) is ABSOLUTE; folding it would make
             # stable_ids location-dependent (the absolute-path regression trap).
             rel_path = str(cs_file.relative_to(repo_root))
-            analysis, usings, absorbed = _extract_symbols_from_file(cs_file, parser, run, rel_path)
+            # A file whose reading raises is skipped as an unreadable one is:
+            # the guard records it, and it gets no usings table.
+            analysis: FileAnalysis = FileAnalysis()
+            usings: Optional[_CSharpUsings] = None
+            absorbed: SymbolsAt = {}
+            with skipping_failed_file(run, rel_path, "symbols"):
+                analysis, usings, absorbed = _extract_symbols_from_file(cs_file, parser, run, rel_path)
             if usings is not None:
                 file_usings[cs_file] = usings
             file_absorbed[cs_file] = absorbed
@@ -4356,7 +4363,7 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
             # still reaches the edge pass, which anchors its calls on the
             # file (INV-zopiz).
             if usings is None:
-                files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
+                files_skipped += 1
             else:
                 # WI-lutob: this override bypasses the base analyze()'s loop,
                 # so it runs that loop's shape step itself.
@@ -4404,27 +4411,28 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
 
         for cs_file, analysis in file_analyses.items():
             all_symbols.extend(analysis.symbols)
-
-            edges = _extract_edges_from_file(
-                cs_file, parser, analysis.symbol_by_name, global_symbols, run, resolver,
-                using_aliases=analysis.import_aliases,
-                field_type_registry=field_type_registry,
-                global_ctors=global_ctors,
-                ctor_owners=ctor_owners,
-                type_resolver=type_resolver,
-                file_symbols=analysis.symbols,
-                absorbed=file_absorbed[cs_file],
-            )
-            # ADR-0015 Tier 1: annotate edges with dataflow access modes
-            try:
-                _cs_source = cs_file.read_bytes()
-                _cs_tree = parser.parse(_cs_source)
-                _cs_df = _get_dataflow_config("csharp")
-                if _cs_df is not None:
-                    edges = _annotate_dataflow(edges, _cs_tree, _cs_source, _cs_df)
-            except (OSError, IOError):  # pragma: no cover
-                pass
-            all_edges.extend(edges)
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, str(cs_file.relative_to(repo_root)), "edges"):
+                edges = _extract_edges_from_file(
+                    cs_file, parser, analysis.symbol_by_name, global_symbols, run, resolver,
+                    using_aliases=analysis.import_aliases,
+                    field_type_registry=field_type_registry,
+                    global_ctors=global_ctors,
+                    ctor_owners=ctor_owners,
+                    type_resolver=type_resolver,
+                    file_symbols=analysis.symbols,
+                    absorbed=file_absorbed[cs_file],
+                )
+                # ADR-0015 Tier 1: annotate edges with dataflow access modes
+                try:
+                    _cs_source = cs_file.read_bytes()
+                    _cs_tree = parser.parse(_cs_source)
+                    _cs_df = _get_dataflow_config("csharp")
+                    if _cs_df is not None:
+                        edges = _annotate_dataflow(edges, _cs_tree, _cs_source, _cs_df)
+                except (OSError, IOError):  # pragma: no cover
+                    pass
+                all_edges.extend(edges)
 
         # Extract attribute edges (INV-012: annotations metadata -> decorated_by edges)
         attribute_edges = _extract_attribute_edges(all_symbols, global_symbols, run)

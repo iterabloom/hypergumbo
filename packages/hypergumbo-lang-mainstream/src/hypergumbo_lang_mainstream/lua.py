@@ -103,6 +103,7 @@ from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     record_partial_parse,
     AnalysisResult,
     SymbolsAt,
@@ -1481,49 +1482,53 @@ class LuaAnalyzer(TreeSitterAnalyzer):
             except OSError:  # pragma: no cover
                 continue
 
-            tree = parser.parse(source)
-            if tree.root_node is None:  # pragma: no cover - parser always returns root
-                continue
-
             rel_path = str(lua_file.relative_to(repo_root))
-            record_partial_parse(run, rel_path, tree)  # WI-bulaz
+            # A file whose reading raises adds nothing and is skipped: what it
+            # declares is added after the last step that can raise.
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(source)
+                record_partial_parse(run, rel_path, tree)  # WI-bulaz
 
-            # Create file symbol
-            file_symbol = Symbol(
-                id=make_file_id("lua", rel_path),
-                name="file",
-                kind="file",
-                language="lua",
-                path=rel_path,
-                span=Span(start_line=1, end_line=1, start_col=0, end_col=0),
-                origin=PASS_ID,
-                origin_run_id=run_id,
-            )
-            all_symbols.append(file_symbol)
+                # Create file symbol
+                file_symbol = Symbol(
+                    id=make_file_id("lua", rel_path),
+                    name="file",
+                    kind="file",
+                    language="lua",
+                    path=rel_path,
+                    span=Span(start_line=1, end_line=1, start_col=0, end_col=0),
+                    origin=PASS_ID,
+                    origin_run_id=run_id,
+                )
 
-            # Extract symbols
-            file_symbols = _extract_symbols_from_file(tree, source, rel_path, run_id)
-            # File-scope subclass tables and constructed values. Kept OUT of
-            # ``file_symbols`` and call resolution: they carry what framework
-            # rows key on (``base_classes`` / ``constructed_from``) and are
-            # not call targets, so call resolution is unchanged by them.
-            bindings = _binding_symbols(tree, source, rel_path, run_id)
-            # Two same-name declarations on one line (``function f() end
-            # function f() end``) are two symbols with one location id: the
-            # later takes its ``@<column>`` (ADR-0036 Ruling 1), before the
-            # edge pass reads an id off a symbol.
-            distinguish_same_line_ids([*file_symbols, *bindings])
-            all_symbols.extend(file_symbols)
-            all_symbols.extend(bindings)
+                # Extract symbols
+                file_symbols = _extract_symbols_from_file(tree, source, rel_path, run_id)
+                # File-scope subclass tables and constructed values. Kept OUT of
+                # ``file_symbols`` and call resolution: they carry what framework
+                # rows key on (``base_classes`` / ``constructed_from``) and are
+                # not call targets, so call resolution is unchanged by them.
+                bindings = _binding_symbols(tree, source, rel_path, run_id)
+                # Two same-name declarations on one line (``function f() end
+                # function f() end``) are two symbols with one location id: the
+                # later takes its ``@<column>`` (ADR-0036 Ruling 1), before the
+                # edge pass reads an id off a symbol.
+                distinguish_same_line_ids([*file_symbols, *bindings])
 
-            file_analyses.append(FileAnalysis(
-                path=rel_path,
-                source=source,
-                tree=tree,
-                symbols=file_symbols,
-                declarations=symbols_at(file_symbols),
-                scopes=_Scopes(source),
-            ))
+                analysis = FileAnalysis(
+                    path=rel_path,
+                    source=source,
+                    tree=tree,
+                    symbols=file_symbols,
+                    declarations=symbols_at(file_symbols),
+                    scopes=_Scopes(source),
+                )
+                all_symbols.append(file_symbol)
+                all_symbols.extend(file_symbols)
+                all_symbols.extend(bindings)
+                file_analyses.append(analysis)
+            if failure.failed:
+                run.files_skipped += 1
+                continue
             files_analyzed += 1
 
         # Pass 2: edges. A call is bound only where Lua's own rules name its
@@ -1533,11 +1538,13 @@ class LuaAnalyzer(TreeSitterAnalyzer):
         all_edges: list[Edge] = []
         import_scopes: dict[str, ImportScope] = {}
         for fa in file_analyses:
-            edges = _extract_edges_from_file(fa, calls, run_id)
-            # ADR-0015 Tier 1: automatic dataflow annotation
-            if _df_config is not None:
-                annotate_dataflow(edges, fa.tree, fa.source, _df_config)
-            all_edges.extend(edges)
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, fa.path, "edges"):
+                edges = _extract_edges_from_file(fa, calls, run_id)
+                # ADR-0015 Tier 1: automatic dataflow annotation
+                if _df_config is not None:
+                    annotate_dataflow(edges, fa.tree, fa.source, _df_config)
+                all_edges.extend(edges)
             import_scopes[fa.path] = _import_scope()
 
         run.files_analyzed = files_analyzed

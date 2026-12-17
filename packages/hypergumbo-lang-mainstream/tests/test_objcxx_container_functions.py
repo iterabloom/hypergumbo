@@ -216,7 +216,8 @@ def test_a_file_that_exhausts_the_recursion_limit_is_failed_alone(
     assert any(e.edge_type == "calls" and "a.mm:" in e.src for e in result.edges)
     assert not any("b.mm:" in e.src for e in result.edges)
     assert [f["path"] for f in result.run.failed_files] == ["b.mm"]
-    assert result.run.failed_files[0]["reason"].startswith("RecursionError")
+    assert result.run.failed_files[0]["reason"].startswith("analysis_error: ")
+    assert ": RecursionError: " in result.run.failed_files[0]["reason"]
 
 
 def _fn(name: str, start: tuple[int, int], end: tuple[int, int]) -> Symbol:

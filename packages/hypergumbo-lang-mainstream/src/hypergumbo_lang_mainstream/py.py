@@ -371,6 +371,7 @@ from hypergumbo_core.run_status import count_step, stage_begin, stage_end
 from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    skipping_failed_file,
     assemble_stable_id,
     distinguish_same_line_ids,
     make_file_id,
@@ -13143,6 +13144,14 @@ def extract_nodes(py_file: Path, global_symbols: dict[str, Symbol] | None = None
     )
 
 
+def _py_rel(py_file: Path, repo_root: Path) -> str:
+    """``py_file`` relative to ``repo_root``, as the run records files."""
+    try:
+        return str(py_file.relative_to(repo_root))
+    except ValueError:  # pragma: no cover - defensive: every analysed file is under the root
+        return str(py_file)
+
+
 # ADR-0057 §10 (WI-kokiz): this analyzer declares its merge anchor so a second
 # Python producer (pyright / scip-python, WI-nanom) can pair with its records:
 # a method is named ``Class.method`` here, so the declaration key is the last
@@ -13195,18 +13204,22 @@ def analyze_python(
     stage_begin("pass 1 parse", py_files)
     for py_file in py_files:
         count_step(py_file, -1)
-        analysis, fail_reason = _extract_file_analysis(py_file, repo_root, source_roots)
+        # INV-buhur: record the dropped file so consumers can detect
+        # partially-analyzed repos. Path is repo-relative when possible.
+        rel = _py_rel(py_file, repo_root)
+        # A file whose reading raises (a nesting too deep for ``ast`` or a
+        # visitor) is dropped and recorded by the guard, as one that does
+        # not parse is below.
+        analysis: FileAnalysis | None = None
+        fail_reason: str | None = None
+        with skipping_failed_file(run, rel, "symbols") as failure:
+            analysis, fail_reason = _extract_file_analysis(py_file, repo_root, source_roots)
         if analysis is not None:
             file_analyses[py_file] = analysis
         else:
             files_skipped += 1
-            # INV-buhur: record the dropped file so consumers can detect
-            # partially-analyzed repos. Path is repo-relative when possible.
-            try:
-                rel = str(py_file.relative_to(repo_root))
-            except ValueError:  # pragma: no cover  # defensive: should always be under repo_root
-                rel = str(py_file)
-            run.record_failed_file(rel, fail_reason or "parse failure")
+            if not failure.failed:
+                run.record_failed_file(rel, fail_reason or "parse failure")
     stage_end()
 
     # Build global symbol table: (module_name, symbol_name) -> Symbol
@@ -13480,52 +13493,55 @@ def analyze_python(
 
         # Extract call edges (WI-higap: run_id plumbed at construction so
         # Edge.__post_init__ enforcement passes without orchestrator backfill).
-        call_edges = _extract_edges(
-            analysis.tree, analysis.symbol_by_name, analysis.imports, global_symbols,
-            analysis.module_imports, resolver, _sym_by_path_name,
-            imports_by_path=_imports_by_path,
-            run_id=run.execution_id,
-            property_getter_by_path_name=_property_getter_by_path_name,
-            nested_by_parent_id=analysis.nested_by_parent_id,
-            func_symbol_by_node_id=analysis.func_symbol_by_node_id,
-            class_symbol_by_node_id=analysis.class_symbol_by_node_id,
-            enclosing_func_id=analysis.enclosing_func_id,
-            local_names_by_func_id=analysis.local_names_by_func_id,
-            own_imports_by_func_id=analysis.own_imports_by_func_id,
-            method_to_enclosing_class_id=analysis.method_to_enclosing_class_id,
-            methods_by_class_id=analysis.methods_by_class_id,
-            local_classes_by_func_id=analysis.local_classes_by_func_id,
-            module_to_file_id=module_to_file_id,
-            interprocedural_param_types=interprocedural_param_types,
-            class_maps=_class_maps_by_file.get(py_file),
-            field_maps_by_class_id=(
-                _field_types_by_class_id, _external_field_types_by_class_id,
-            ),
-            django_index=_django_index,
-            call_resolver=call_resolvers[py_file],
-        )
-        # ADR-0015: annotate edges with access_mode from Python AST context.
-        # Pass source + python.yaml config so library_patterns (e.g. .append,
-        # .write, .send → write) can fall back when the AST positional walk
-        # leaves a call edge unclassified.  Without the source and config,
-        # library_patterns would be dead code for Python.
-        call_edges = annotate_dataflow_ast(
-            call_edges, analysis.tree,
-            source=analysis.source,
-            config=py_dataflow_config,
-        )
-        all_edges.extend(call_edges)
+        # A file whose edges raise keeps its symbols, and adds no edge and no
+        # usage context.
+        with skipping_failed_file(run, _py_rel(py_file, repo_root), "edges"):
+            call_edges = _extract_edges(
+                analysis.tree, analysis.symbol_by_name, analysis.imports, global_symbols,
+                analysis.module_imports, resolver, _sym_by_path_name,
+                imports_by_path=_imports_by_path,
+                run_id=run.execution_id,
+                property_getter_by_path_name=_property_getter_by_path_name,
+                nested_by_parent_id=analysis.nested_by_parent_id,
+                func_symbol_by_node_id=analysis.func_symbol_by_node_id,
+                class_symbol_by_node_id=analysis.class_symbol_by_node_id,
+                enclosing_func_id=analysis.enclosing_func_id,
+                local_names_by_func_id=analysis.local_names_by_func_id,
+                own_imports_by_func_id=analysis.own_imports_by_func_id,
+                method_to_enclosing_class_id=analysis.method_to_enclosing_class_id,
+                methods_by_class_id=analysis.methods_by_class_id,
+                local_classes_by_func_id=analysis.local_classes_by_func_id,
+                module_to_file_id=module_to_file_id,
+                interprocedural_param_types=interprocedural_param_types,
+                class_maps=_class_maps_by_file.get(py_file),
+                field_maps_by_class_id=(
+                    _field_types_by_class_id, _external_field_types_by_class_id,
+                ),
+                django_index=_django_index,
+                call_resolver=call_resolvers[py_file],
+            )
+            # ADR-0015: annotate edges with access_mode from Python AST context.
+            # Pass source + python.yaml config so library_patterns (e.g. .append,
+            # .write, .send → write) can fall back when the AST positional walk
+            # leaves a call edge unclassified.  Without the source and config,
+            # library_patterns would be dead code for Python.
+            call_edges = annotate_dataflow_ast(
+                call_edges, analysis.tree,
+                source=analysis.source,
+                config=py_dataflow_config,
+            )
 
-        # Extract import edges
-        import_edges = _extract_import_edges(
-            analysis.tree, str(py_file), module_name, global_symbols, resolver,
-            module_to_file_id=module_to_file_id,
-            run_id=run.execution_id,
-        )
-        all_edges.extend(import_edges)
+            # Extract import edges
+            import_edges = _extract_import_edges(
+                analysis.tree, str(py_file), module_name, global_symbols, resolver,
+                module_to_file_id=module_to_file_id,
+                run_id=run.execution_id,
+            )
 
-        # Collect usage contexts
-        all_usage_contexts.extend(analysis.usage_contexts)
+            # Collect usage contexts
+            all_usage_contexts.extend(analysis.usage_contexts)
+            all_edges.extend(call_edges)
+            all_edges.extend(import_edges)
 
     # Extract inheritance edges (META-001: base_classes metadata -> extends edges)
     # Build multi-value class lookup: name -> list of candidates
