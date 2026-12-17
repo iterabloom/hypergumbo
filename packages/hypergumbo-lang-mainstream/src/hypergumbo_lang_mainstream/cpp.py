@@ -74,8 +74,10 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   on the file's own unit (``_cpp_unit``)
 - Each declaration's full declared name in ``qualified_name``
   (``_cpp_full_name``): the enclosing namespaces and classes, then the
-  name, template arguments dropped (``N::C::f``). A source file's unnamed
-  namespace and namespace-scope ``static`` declarations sit under a scope
+  name (``N::C::f``). A member of a class-template specialization is under
+  the specialization, its arguments in one spelling (``N::Tp<a::B>::f``);
+  one of the primary template is under the template (``N::Tp::f``). A source
+  file's unnamed namespace and namespace-scope ``static`` declarations sit under a scope
   named after the file (``(anonymous namespace of a.cpp)``), so two files'
   internal ``helper`` stay apart; a header's get no such scope
 - Function call relationships: a call is bound here only to a member of
@@ -304,6 +306,7 @@ from hypergumbo_core.overload_arity import (
     declared_arity_stable_id, nested_member_qualified_name,
     nested_qualified_name, node_declared_arity_stable_id,
 )
+from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
 from hypergumbo_core.symbol_kinds import is_initializer
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.import_scope import ImportScope
@@ -554,7 +557,7 @@ def _cpp_scope_slot(node: "tree_sitter.Node", source: bytes, name: str) -> str:
     otherwise tie, its fields and methods with it. A declaration outside
     every function has no callable in its slot.
     """
-    chain = _cpp_scope_chain(node, source, guards=True, functions=True)
+    chain = _cpp_scope_chain(node, source, guards=True, functions=True, hashed=True)
     scopes = [i for i, label in enumerate(chain) if not label.startswith("#")]
     names = [chain[i] for i in scopes]
     if names == chain:
@@ -584,7 +587,51 @@ def _cpp_strip_template_args(text: str) -> str:
     return "".join(text.split()).lstrip(":")
 
 
-def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+_AROUND_PUNCTUATION = re.compile(r"\s*(::|[<>*&(){}\[\]])\s*")
+
+
+def _cpp_spelled_arguments(name: str) -> str:
+    """``name`` with the whitespace of its template arguments in one form, so
+    a specialization has one name wherever it is written: ``Tp<\n  a::B >``
+    is ``Tp<a::B>``, ``M<K,V *>`` is ``M<K, V*>``. The text outside the
+    argument lists (``operator bool``) is left as written."""
+    if "<" not in name:
+        return name
+    outside = mask_type_arguments(name)
+    parts: list[str] = []
+    at = 0
+    while (start := outside.find("<", at)) >= 0:
+        end = outside.find(">", start)
+        if end < 0 or outside[start + 1:end].strip():
+            break  # an operator's ``<``, or one nothing closes
+        arguments = " ".join(name[start + 1:end].split())
+        arguments = _AROUND_PUNCTUATION.sub(r"\1", arguments)
+        arguments = re.sub(r"\s*,\s*", ", ", arguments)
+        # ``const T* const``, ``T* volatile``: a word after ``*`` stays apart.
+        arguments = re.sub(r"(?<=[\w>])([*&]+|>)(?=\w)", r"\1 ", arguments)
+        parts.append(f"{name[at:start].rstrip()}<{arguments}>")
+        at = end + 1
+        scope = re.match(r"\s*::\s*", name[at:])
+        if scope is not None:
+            parts.append("::")
+            at += scope.end()
+    return "".join(parts) + name[at:]
+
+
+def _cpp_segments(name: str) -> list[str]:
+    """``name`` split on ``::``, not on one inside template arguments:
+    ``IPC::Tp<a::B>::f`` is ``IPC``, ``Tp<a::B>``, ``f``."""
+    return split_outside_arguments(name, "::")
+
+
+def _cpp_owner_name(qualified_name: str) -> str:
+    """The qualified name without its last segment, ``""`` for one segment."""
+    return "::".join(_cpp_segments(qualified_name)[:-1])
+
+
+def _cpp_type_name(
+    node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
+) -> Optional[str]:
     """The name a class / struct / union / enum specifier declares, or None.
 
     A plain ``type_identifier`` is the name as written. A DEFINITION may name
@@ -592,13 +639,22 @@ def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     definition of a nested type, ``class OnlineStream::Impl { .. }`` (the
     pimpl idiom), ``enum class E::Color { .. }`` -- and is then named as
     declared, template arguments dropped (``template <class T> struct
-    A<T>::B`` is ``A::B``) (INV-tohuj). A qualified name with no body
-    (``friend class A::B;``) declares nothing and gives None.
+    A<T>::B`` is ``A::B``) (INV-tohuj), unless its last part has them: a
+    specialisation defined from outside its namespace (``template <> struct
+    IPC::Tp<int> {..}``) keeps them, as one inside it does. A qualified name
+    with no body (``friend class A::B;``) declares nothing and gives None.
+
+    ``hashed`` gives the name a stable id hashes (scheme v21): a template_type
+    as the file spells it, whitespace included, and every qualified name
+    without its arguments. The name shown moved away from it (one spelling of
+    the arguments, ``IPC::Tp<int>`` kept apart from ``IPC::Tp<char>``) where
+    moving the hash would relabel every stable id.
 
     An explicit or partial specialisation's DEFINITION names its class with a
     ``template_type`` (``template <> struct Tp<int> { .. }``, ``template
     <class T> struct Tp<T*> { .. }``) and is named as written, arguments
-    kept: ``Tp<int>``, whose members are ``Tp<int>::z``, the name the
+    kept (``_cpp_spelled_arguments``): ``Tp<int>``, whose members are
+    ``Tp<int>::z``, the name the
     out-of-class definition ``int Tp<int>::z()`` has. Read as no class, the
     members of ``Tp<int>`` and ``Tp<double>`` would both be bare ``z`` and
     tie (history: WI-rosog).
@@ -610,16 +666,25 @@ def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
         return None
     specialised = _find_child_by_type(node, "template_type")
     if specialised is not None:
-        return _node_text(specialised, source)
+        written = _node_text(specialised, source)
+        return written if hashed else _cpp_spelled_arguments(written)
     qualified = _find_child_by_type(node, "qualified_identifier")
     if qualified is None:
         return None
+    last = qualified
+    while last.type == "qualified_identifier":
+        inner = last.child_by_field_name("name")
+        if inner is None:  # pragma: no cover - a qualified name always names one
+            break
+        last = inner
+    if last.type == "template_type" and not hashed:
+        return _cpp_spelled_arguments(_node_text(qualified, source))
     return _cpp_strip_template_args(_node_text(qualified, source))
 
 
 def _cpp_scope_chain(
     node: "tree_sitter.Node", source: bytes, *, guards: bool = False, functions: bool = False,
-    anonymous: Optional[str] = None,
+    anonymous: Optional[str] = None, hashed: bool = False,
 ) -> list[str]:
     """``c_family_scope_chain`` for C++, with each enclosing class declared
     under a qualified name contributing every part of it (``A::B`` is ``A``,
@@ -629,14 +694,17 @@ def _cpp_scope_chain(
     adds the enclosing functions and bound lambdas, each labelled by
     ``c_family_callable_label`` (``h(int)``, ``a = []``; WI-finam).
     ``anonymous``, when given, is what an unnamed namespace contributes
-    (``_cpp_unit``); without it, nothing (the stable-id slot's reading)."""
+    (``_cpp_unit``); without it, nothing (the stable-id slot's reading).
+    ``hashed``: the labels a stable id hashes, a class's name split at every
+    ``::`` (``_cpp_type_name``)."""
     chain: list[tuple[int, str]] = []
     child, current = node, node.parent
     while current is not None:
         if current.type in _CPP_CLASS_SPECIFIERS:
-            name = _cpp_type_name(current, source)
+            name = _cpp_type_name(current, source, hashed=hashed)
             if name is not None:
-                chain.extend((current.start_byte, part) for part in reversed(name.split("::")))
+                parts = name.split("::") if hashed else _cpp_segments(name)
+                chain.extend((current.start_byte, part) for part in reversed(parts))
         elif current.type == "namespace_definition":
             ns = next(
                 (c for c in current.children if c.type in (
@@ -698,9 +766,12 @@ def _cpp_full_name(
 ) -> str:
     """The full declared name of the declaration ``name`` at ``node``, for
     ``Symbol.qualified_name`` (ADR-0064): the enclosing namespaces and
-    classes, then ``name`` as the analyzer spells it, template arguments and
-    whitespace dropped. ``Symbol.name`` keeps the spelling (it is an id and
-    stable-id input); this field is neither.
+    classes, then ``name`` as the analyzer spells it. Template arguments are
+    kept where they tell declarations apart: those of a class-template
+    specialization that owns the name (``IPC::Tp<a::B>::f``), not a primary
+    template's own parameters (``Tp<T>::operator bool``). The last part's
+    are dropped, and its whitespace (``operatorbool``). ``Symbol.name`` keeps the spelling (it is
+    an id and stable-id input); this field is neither.
 
     A member defined in its class body is spelled ``C::f`` and its chain
     already ends in ``C``; a member defined out of class is spelled with the
@@ -712,22 +783,31 @@ def _cpp_full_name(
     or variable at namespace scope, are the file's own (``unit``,
     ``_cpp_unit``). An enclosing function contributes nothing: a local class
     is named as it is spelled."""
-    spelled = _cpp_strip_template_args(name)
+    *owners, last = _cpp_segments(name)
+    parameters = {"".join(", ".join(p).split()) for p in _cpp_template_parameter_names(node, source)}
+    leading = [
+        _cpp_strip_template_args(o)
+        if "<" not in o or "".join(o.partition("<")[2].split())[:-1] in parameters else o.strip()
+        for o in owners
+    ]
+    if leading and not leading[0]:
+        leading = leading[1:]  # ``::ns::f``: rooted at the global namespace
     chain = _cpp_scope_chain(node, source, anonymous=unit)
     if unit is not None and unit not in chain and _cpp_internal(node, source):
         chain.append(unit)
-    leading = spelled.split("::")[:-1]
+    kept = [*leading, _cpp_strip_template_args(last)]
     for overlap in range(min(len(leading), len(chain)), 0, -1):
         if chain[-overlap:] == leading[:overlap]:
             chain = chain[:-overlap]
             break
-    return "::".join([*chain, spelled])
+    return "::".join([*chain, *kept])
 
 
 def _emit_cpp_pure_virtual(
     field_decl: "tree_sitter.Node",
     method_name: str,
     owner_name: str,
+    hashed_owner: str,
     visibility: str,
     file_path: "Path",
     file_stable_id: str,
@@ -754,6 +834,7 @@ def _emit_cpp_pure_virtual(
     start_line = field_decl.start_point[0] + 1
     end_line = field_decl.end_point[0] + 1
     full_name = f"{owner_name}::{method_name}"
+    hashed = f"{hashed_owner}::{method_name}"
     declarator = _find_child_by_type(field_decl, "function_declarator")
     param_list = (
         _find_child_by_type(declarator, "parameter_list")
@@ -782,8 +863,8 @@ def _emit_cpp_pure_virtual(
         line_span=end_line - start_line + 1,
         meta=meta,
         stable_id=declared_arity_stable_id(
-            kind="method", lang="cpp", path=str(file_path), name=full_name,
-            qualified_name=_cpp_scope_slot(field_decl, source, full_name),
+            kind="method", lang="cpp", path=str(file_path), name=hashed,
+            qualified_name=_cpp_scope_slot(field_decl, source, hashed),
             arity=declared_arity(_cpp_hashed_parameters(meta)),
             decorators=",".join(sorted([
                 "abstract", "virtual", *c_family_function_qualifiers(field_decl, source),
@@ -1598,6 +1679,7 @@ def _emit_cpp_field_symbols(
     if body is None:
         return
     current_visibility = default_visibility
+    hashed_owner = _cpp_type_name(type_node, source, hashed=True) or owner_name
     for child in _cpp_branch_members(body):
         if child.type == "access_specifier":
             current_visibility = _node_text(child, source).strip()
@@ -1607,7 +1689,7 @@ def _emit_cpp_field_symbols(
         pure_virtual = _cpp_pure_virtual_name(child, source)
         if pure_virtual is not None:
             _emit_cpp_pure_virtual(
-                child, pure_virtual, owner_name, current_visibility,
+                child, pure_virtual, owner_name, hashed_owner, current_visibility,
                 file_path, file_stable_id, source, analysis, run, unit,
             )
             continue
@@ -1644,8 +1726,9 @@ def _emit_cpp_field_symbols(
                 is_exported=(current_visibility == "public"),
                 line_span=end_line - start_line + 1,
                 stable_id=_analyzer.compute_stable_id(
-                    child, kind="field", name=full_name,
-                    qualified_name=_cpp_scope_slot(child, source, full_name),
+                    child, kind="field", name=f"{hashed_owner}::{field_name}",
+                    qualified_name=_cpp_scope_slot(
+                        child, source, f"{hashed_owner}::{field_name}"),
                     file_stable_id=file_stable_id,
                 ),
             )
@@ -1762,6 +1845,7 @@ def _emit_cpp_type_definition(
     name = _cpp_type_name(node, source)
     if name is None:
         return
+    hashed = _cpp_type_name(node, source, hashed=True) or name
     kind, default_visibility = _CPP_TYPE_DEFINITIONS[node.type]
     start_line = node.start_point[0] + 1
     end_line = node.end_point[0] + 1
@@ -1797,8 +1881,8 @@ def _emit_cpp_type_definition(
         origin_run_id=run.execution_id,
         meta=meta,
         stable_id=_analyzer.compute_stable_id(
-            node, kind=kind, name=name,
-            qualified_name=_cpp_scope_slot(node, source, name),
+            node, kind=kind, name=hashed,
+            qualified_name=_cpp_scope_slot(node, source, hashed),
             file_stable_id=file_stable_id,
         ),
     )
@@ -1991,7 +2075,8 @@ def _extract_file_symbols(
         elif node.type == "function_definition":
             result = _extract_function_name(node, source)
             if result:
-                name, kind = result
+                hashed, kind = result
+                name = _cpp_spelled_arguments(hashed)
                 # Qualify inline method names with the enclosing class.
                 # Without this, Parser::Initialize and Packager::Initialize
                 # both register as just "Initialize", colliding in the registry.
@@ -1999,6 +2084,7 @@ def _extract_file_symbols(
                     enclosing_cls = _get_enclosing_class(node, source)
                     if enclosing_cls:
                         name = f"{enclosing_cls}::{name}"
+                        hashed = f"{_get_enclosing_class(node, source, hashed=True)}::{hashed}"
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
                 signature = _extract_cpp_signature(node, source)
@@ -2061,10 +2147,10 @@ def _extract_file_symbols(
                     # list compute_stable_id never finds), so run() / run(int)
                     # do not tie on param_count 0.
                     stable_id=node_declared_arity_stable_id(
-                        _analyzer, node, kind=kind, name=name,
+                        _analyzer, node, kind=kind, name=hashed,
                         meta=_cpp_hashed_parameters(fn_meta),
                         file_stable_id=file_stable_id,
-                        qualified_name=_cpp_scope_slot(node, source, name),
+                        qualified_name=_cpp_scope_slot(node, source, hashed),
                         # WI-pohom-turot: ``d()`` / ``d() const`` and
                         # ``r() &`` / ``r() &&`` are different members.
                         qualifiers=c_family_function_qualifiers(node, source),
@@ -2073,7 +2159,7 @@ def _extract_file_symbols(
                 analysis.add_symbol(symbol, node)
                 # Store by both full name and short name
                 analysis.symbol_by_name[name] = symbol
-                short_name = name.split("::")[-1] if "::" in name else name
+                short_name = _cpp_segments(name)[-1]
                 if short_name != name:
                     analysis.symbol_by_name[short_name] = symbol
 
@@ -2326,18 +2412,21 @@ def _cpp_hashed_parameters(meta: Optional[dict[str, Any]]) -> Optional[dict[str,
     return {**meta, PARAMETERS_KEY: entries}
 
 
-def _get_enclosing_class(node: "tree_sitter.Node", source: bytes) -> str | None:
+def _get_enclosing_class(
+    node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
+) -> str | None:
     """Walk up the AST to find the enclosing class / struct / union name.
 
     A class declared under a qualified name (``class OnlineStream::Impl``) is
     named as declared (``_cpp_type_name``), so its members are
     ``OnlineStream::Impl::m`` -- the name an out-of-line definition of the
     same member already has -- and a union owns its members (INV-tohuj).
+    ``hashed``: the name a stable id hashes (``_cpp_type_name``).
     """
     parent = node.parent
     while parent is not None:
         if parent.type in _CPP_CLASS_SPECIFIERS:
-            name = _cpp_type_name(parent, source)
+            name = _cpp_type_name(parent, source, hashed=hashed)
             if name is not None:
                 return name
         parent = parent.parent
@@ -2621,14 +2710,14 @@ def _cpp_owner_class(
         # The whole qualifier: ``OnlineStream::Impl`` for
         # ``OnlineStream::Impl::Out``; ``_cpp_class_key`` reads it against the
         # classes the run knows, longest suffix first (``ns::Tts`` -> ``Tts``).
-        return function.name.rsplit("::", 1)[0]
+        return _cpp_owner_name(function.name)
     return None
 
 
 def _cpp_class_key(owner: str, known: Any) -> Optional[str]:
     """The longest ``::``-suffix of ``owner`` that ``known`` holds, or None:
     ``ns::Tts`` is the class ``Tts`` when no class is named ``ns::Tts``."""
-    parts = owner.split("::")
+    parts = _cpp_segments(owner)
     for start in range(len(parts)):
         key = "::".join(parts[start:])
         if key in known:
@@ -2916,7 +3005,7 @@ def _extract_edges_from_tree(
         defines, or an inherited one, is the linkers' (``enclosing_class``)."""
         if caller.kind != "method" or not caller.qualified_name:
             return None
-        owner = caller.qualified_name.rpartition("::")[0]
+        owner = _cpp_owner_name(caller.qualified_name)
         group = own_definitions.get(f"{owner}::{short}", []) if owner else []
         return choose(group, call, caller) if group else None
 
@@ -2933,7 +3022,7 @@ def _extract_edges_from_tree(
         linkers'). A nearer declaration in ANOTHER file is not seen here."""
         if unit is None or not caller.qualified_name:
             return None
-        parts = caller.qualified_name.split("::")[:-1]
+        parts = _cpp_segments(caller.qualified_name)[:-1]
         for end in range(len(parts), -1, -1):
             prefix = "::".join(parts[:end])
             plain = f"{prefix}::{short}" if prefix else short
@@ -3150,7 +3239,7 @@ def _extract_edges_from_tree(
             if function is not None and function.type == "field_expression" else None
         )
         owner = _get_enclosing_class(node, source) or (
-            caller.qualified_name.rpartition("::")[0].rpartition("::")[2]
+            _cpp_segments(_cpp_owner_name(caller.qualified_name))[-1]
             if caller.kind == "method" and caller.qualified_name else None
         ) or _cpp_gtest_fixture(node, source)
         if receiver is not None and receiver.type != "this":
@@ -3273,7 +3362,7 @@ def _extract_edges_from_tree(
             if own is not None:
                 new_function, new_stands_in = own, False
                 _parts = parts_by_class.get(
-                    (own.qualified_name or "").rpartition("::")[0],
+                    _cpp_owner_name(own.qualified_name or ""),
                 ) if is_initializer(own.kind, own.name, "cpp") else None
                 if _parts is not None and _find_child_by_type(
                     node, "delete_method_clause",

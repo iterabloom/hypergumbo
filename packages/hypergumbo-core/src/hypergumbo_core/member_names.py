@@ -44,6 +44,12 @@ separator with nothing before it or nothing after it is not a boundary
 ``.PHONY`` have no owner). This is the kind of detail that decays when each
 caller re-derives it, which is why the split is one function.
 
+A separator inside template or generic arguments is not a boundary either:
+C++ names the member of a class-template specialization
+``ParamTraits<mozilla::Maybe<T>>::Write``, whose owner is
+``ParamTraits<mozilla::Maybe<T>>``, a type with no owner of its own
+(``mask_type_arguments``).
+
 What it still gets wrong: a member whose own name contains a separator. A
 JavaScript private member written ``Foo.#secret`` would split at the ``#``;
 a Kotlin or Groovy method named by a string with a dot in it splits at that
@@ -58,6 +64,7 @@ containing any other separator, and per-language analyzer packages are exempt.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 from typing import Final
 
@@ -65,6 +72,53 @@ from typing import Final
 # last in the name (see the module docstring). Do not re-declare this tuple
 # elsewhere; ``find_hand_rolled_separator_literals`` fails the build.
 MEMBER_NAME_SEPARATORS: Final[tuple[str, ...]] = ("#", "::", ".")
+
+
+#: What stands before a ``<`` that opens an argument list: the name it
+#: belongs to. An operator's own name (``operator<``, Ruby ``Foo#<=>``) is
+#: no such name.
+_BEFORE_ARGUMENTS = re.compile(r"(?<!\w)(?!operator\s*$)\w+\s*$")
+
+
+def mask_type_arguments(name: str) -> str:
+    """``name`` with the text between each outermost ``<`` and its ``>``
+    blanked, every other character at its own index: where the separators
+    that split ``name`` are, not those inside an argument
+    (``Tp<a::B>::f`` -> ``Tp<    >::f``). A ``<`` that nothing closes, an
+    operator's (``operator<<``) and the ``>`` of ``->`` open or close
+    nothing."""
+    if "<" not in name:
+        return name
+    out = list(name)
+    opened: list[int] = []
+    for at, char in enumerate(name):
+        if char == "<" and (opened or _BEFORE_ARGUMENTS.search(name[:at])):
+            opened.append(at)
+        elif char == ">" and opened and name[at - 1] != "-":
+            start = opened.pop()
+            if not opened:
+                out[start + 1:at] = " " * (at - start - 1)
+    return "".join(out)
+
+
+def split_outside_arguments(name: str, separator: str) -> list[str]:
+    """``name`` split on each ``separator`` that is not inside type arguments:
+    ``n::Tp<a::B>::f`` on ``::`` is ``n``, ``Tp<a::B>``, ``f``."""
+    outside = mask_type_arguments(name)
+    parts: list[str] = []
+    at = 0
+    while (end := outside.find(separator, at)) >= 0:
+        parts.append(name[at:end])
+        at = end + len(separator)
+    return [*parts, name[at:]]
+
+
+def specialized_template(name: str) -> str | None:
+    """The template a TYPE's name specializes: ``ns::Tp`` for
+    ``ns::Tp<a::B>``, None for a name that ends in no argument list (a type
+    nested in a specialization, ``Tp<int>::Inner``, among them)."""
+    masked = mask_type_arguments(name)
+    return name[:masked.rfind("<")] if masked.endswith(">") and "<" in masked else None
 
 
 def split_member_name(name: str) -> tuple[str | None, str]:
@@ -77,8 +131,9 @@ def split_member_name(name: str) -> tuple[str | None, str]:
     """
     member_starts = 0
     owner: str | None = None
+    outside = mask_type_arguments(name)
     for separator in MEMBER_NAME_SEPARATORS:
-        at = name.rfind(separator)
+        at = outside.rfind(separator)
         after = at + len(separator)
         if at > 0 and member_starts < after < len(name):
             member_starts, owner = after, name[:at]

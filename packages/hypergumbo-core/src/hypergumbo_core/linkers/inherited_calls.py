@@ -403,7 +403,7 @@ from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, Span, Symbol, make_pass_id, receiver_varies_by_site,
 )
-from ..member_names import member_owner
+from ..member_names import member_owner, specialized_template
 from ..overload_arity import (
     PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, best_by_arity_shown,
     by_type_arguments, screened, written_type_arguments,
@@ -1543,8 +1543,14 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # type whose name ends so.
     types_by_last_name: dict[str, list[str]] = {}
     class_symbols: dict[str, Symbol] = {}
+    # The templates some declaration specializes (C++ ``template <> struct
+    # Tp<int>``), by dotted qualified name: ``_type_meant`` asks.
+    specialized: set[str] = set()
     for s in ctx.symbols:
         if s.kind in type_kinds:
+            template = specialized_template(s.qualified_name or "")
+            if template is not None:
+                specialized.add(dotted(template))
             class_ids_by_name.setdefault(s.name, []).append(s.id)
             types_by_last_name.setdefault(short_name(s.name), []).append(s.id)
             class_symbols[s.id] = s
@@ -2173,6 +2179,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             return None if owner else (written, None)
         meant = _type_meant(
             written, target, table, types_by_last_name, class_symbols, ctx.import_scopes,
+            specialized,
         )
         if meant is _NOT_BOUND or (
             owner and (meant is None or _a_trait_among(meant, class_symbols))
@@ -2353,7 +2360,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             if named_type and receiver_type_id is None:
                 meant = _type_meant(
                     named_type, src_sym, scope, types_by_last_name, class_symbols,
-                    ctx.import_scopes,
+                    ctx.import_scopes, specialized,
                 )
                 if meant is _NOT_BOUND:
                     return []
@@ -2943,6 +2950,7 @@ def _type_meant(
     types_by_last_name: dict[str, list[str]],
     class_symbols: dict[str, Symbol],
     scopes: dict[str, ImportScope],
+    specialized: set[str],
 ) -> list[str] | None:
     """The class ids ``written`` means for ``caller``, whose file's imports
     are ``scope`` (``type_visibility.visible_types``); ``scopes`` is every
@@ -2953,10 +2961,20 @@ def _type_meant(
     however many namesakes the repository holds) or when two types are (a
     tie). ``None`` when visibility cannot judge (a candidate with no
     qualified name): the caller falls back to the name lookup.
+
+    ``specialized``: the templates the run specializes. One written with its
+    arguments (``Tp<T>::f()``) is ``_NOT_BOUND``: which specialization the
+    arguments choose is a question of types, and the template's own members
+    are not those of a specialization. The C++ analyzer answers it where the
+    source does (``cpp_templates``) and then names no arguments here.
     """
     seen = _types_seen(written, caller, scope, types_by_last_name, class_symbols, scopes)
     if seen is None:
         return None
+    if written_arity(written) and any(
+        dotted(s.qualified_name or "") in specialized for s in seen
+    ):
+        return _NOT_BOUND
     return (_one_type(seen) if seen else None) or _NOT_BOUND
 
 
