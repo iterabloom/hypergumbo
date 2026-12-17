@@ -370,7 +370,9 @@ import time
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, Optional, TypeAlias
+from typing import (
+    TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Iterator, Optional, TypeAlias,
+)
 
 from hypergumbo_core.axis_meta_keys import write_meta_key
 from hypergumbo_core.discovery import find_files
@@ -651,6 +653,74 @@ class _ParsedFile:
     # (``import * as m``, ``const m = require(...)``); see
     # ``_extract_namespace_imports``.
     module_objects: frozenset[str] = frozenset()
+    # ``_require_bindings`` of the tree, read in pass 1 so ``_import_scopes``
+    # does not walk the tree again for it; None: not read yet.
+    require_bindings: dict[str, str] | None = None
+
+
+# Node-type groups the filtered passes read (``_nodes_of``).
+_IMPORT_STATEMENTS = frozenset({"import_statement"})
+_VARIABLE_DECLARATORS = frozenset({"variable_declarator"})
+_VARIABLE_DECLARATIONS = frozenset({"variable_declarator", "lexical_declaration"})
+_CALL_EXPRESSIONS = frozenset({"call_expression"})
+_EXPORT_STATEMENTS = frozenset({"export_statement"})
+
+
+class _NodeIndex:
+    """One file's nodes of the given type groups, from ONE walk of its tree.
+
+    WHY. A file's passes each walked the whole tree in Python to pick out one
+    node type: pass 1 walked it eleven times (imports, ``require``
+    declarations, destructured ``require``, type declarations, React.lazy
+    declarations, twice over through ``_jsts_type_names``), the usage-context
+    pass four to six more. On devtools/client those walks were most of the
+    JavaScript stage. The driver builds one index per file per pass and hands
+    it to every pass of that file; it is dropped with the loop iteration, so
+    at most one file's index is alive.
+
+    ORDER IS ``iter_tree``'s. Each group's list is filled during one
+    ``iter_tree`` walk, so it holds exactly the nodes a filtered ``iter_tree``
+    loop met, in the same order: a pass that keeps the last binding of a name
+    (``bound[name] = ...``) keeps the same one. A tree-sitter query was not
+    used: its captures do not come in that order.
+    """
+
+    __slots__ = ("_found",)
+
+    def __init__(
+        self, root: "tree_sitter.Node", groups: "tuple[frozenset[str], ...]",
+    ) -> None:
+        found: dict[frozenset[str], list["tree_sitter.Node"]] = {
+            group: [] for group in groups
+        }
+        lists_by_type: dict[str, list[list["tree_sitter.Node"]]] = {}
+        for group, nodes in found.items():
+            for node_type in group:
+                lists_by_type.setdefault(node_type, []).append(nodes)
+        for node in iter_tree(root):
+            for nodes in lists_by_type.get(node.type, ()):
+                nodes.append(node)
+        self._found = found
+
+    def get(self, group: frozenset[str]) -> "list[tree_sitter.Node] | None":
+        """The group's nodes in walk order, or None when it was not indexed."""
+        return self._found.get(group)
+
+
+def _nodes_of(
+    root: "tree_sitter.Node", group: frozenset[str], index: "_NodeIndex | None",
+) -> "Iterable[tree_sitter.Node]":
+    """The nodes under ``root`` whose type is in ``group``, in ``iter_tree``
+    order: from ``index`` when it holds the group, else by a walk."""
+    found = index.get(group) if index is not None else None
+    if found is not None:
+        return found
+    return (node for node in iter_tree(root) if node.type in group)
+
+
+# The groups the usage-context pass reads; pass 1's are listed where its
+# index is built, since one of them is defined further down.
+_USAGE_CONTEXT_GROUPS = (_CALL_EXPRESSIONS, _EXPORT_STATEMENTS)
 
 
 def _make_symbol_id(
@@ -903,6 +973,7 @@ def _extract_namespace_imports(
     tree: "tree_sitter.Tree",
     source: bytes,
     module_objects: "set[str] | None" = None,
+    nodes: "_NodeIndex | None" = None,
 ) -> dict[str, str]:
     """Extract namespace imports from a parsed tree.
 
@@ -919,10 +990,7 @@ def _extract_namespace_imports(
     """
     namespace_imports: dict[str, str] = {}
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "import_statement":
-            continue
-
+    for node in _nodes_of(tree.root_node, _IMPORT_STATEMENTS, nodes):
         module_name = None
         alias = None
 
@@ -952,7 +1020,7 @@ def _extract_namespace_imports(
     # calls (``fs.readFileSync()``) route through the same namespace resolution
     # (Case 2 / WI-vurop) in _extract_edges; without it CommonJS Node I/O is
     # invisible to the io-boundaries layer.
-    for alias, module in _require_bindings(tree, source).items():
+    for alias, module in _require_bindings(tree, source, nodes).items():
         namespace_imports[alias] = module
         if module_objects is not None:
             module_objects.add(alias)
@@ -960,7 +1028,9 @@ def _extract_namespace_imports(
     return namespace_imports
 
 
-def _require_bindings(tree: "tree_sitter.Tree", source: bytes) -> dict[str, str]:
+def _require_bindings(
+    tree: "tree_sitter.Tree", source: bytes, nodes: "_NodeIndex | None" = None,
+) -> dict[str, str]:
     """``alias -> module`` of each ``const alias = require('module')``.
 
     Destructuring (``const { x } = require(...)``) is a *named* import,
@@ -968,9 +1038,7 @@ def _require_bindings(tree: "tree_sitter.Tree", source: bytes) -> dict[str, str]
     what ``require`` returns.
     """
     bound: dict[str, str] = {}
-    for node in iter_tree(tree.root_node):
-        if node.type != "variable_declarator":
-            continue
+    for node in _nodes_of(tree.root_node, _VARIABLE_DECLARATORS, nodes):
         name_node = None
         value_node = None
         for child in node.children:
@@ -989,6 +1057,7 @@ def _require_bindings(tree: "tree_sitter.Tree", source: bytes) -> dict[str, str]
 def _extract_named_imports(
     tree: "tree_sitter.Tree",
     source: bytes,
+    nodes: "_NodeIndex | None" = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Extract named imports from a parsed tree.
 
@@ -1009,10 +1078,7 @@ def _extract_named_imports(
     named_imports: dict[str, str] = {}
     named_import_originals: dict[str, str] = {}
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "import_statement":
-            continue
-
+    for node in _nodes_of(tree.root_node, _IMPORT_STATEMENTS, nodes):
         module_name = None
         # Pairs of (local_name, original_name)
         import_pairs: list[tuple[str, str]] = []
@@ -1055,9 +1121,7 @@ def _extract_named_imports(
     # the WI-banaf unresolved-named-import path in _extract_edges. The aliased
     # form preserves the canonical export name (``spawn``) over the local alias
     # (``sp``) — io-boundary catalogs key on the canonical name (cf. WI-kujom).
-    for node in iter_tree(tree.root_node):
-        if node.type != "variable_declarator":
-            continue
+    for node in _nodes_of(tree.root_node, _VARIABLE_DECLARATORS, nodes):
         pattern_node = None
         value_node = None
         for child in node.children:
@@ -1538,7 +1602,10 @@ def _import_scopes(
             found: set[str] = set()
             _extract_namespace_imports(pf.tree, pf.source, found)
             module_objects = frozenset(found)
-        required = _require_bindings(pf.tree, pf.source)
+        required = (
+            pf.require_bindings if pf.require_bindings is not None
+            else _require_bindings(pf.tree, pf.source)
+        )
         for alias, specifier in (pf.namespace_imports or {}).items():
             module = file_of(pf.path, specifier)
             if module is None:
@@ -3235,6 +3302,7 @@ def _extract_express_usage_contexts(
     symbol_by_name: dict[str, Symbol],
     line_offset: int = 0,
     symbol_by_position: dict[tuple[str, int, int], Symbol] | None = None,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[UsageContext]:
     """Extract UsageContext records for Express-style route calls.
 
@@ -3256,9 +3324,7 @@ def _extract_express_usage_contexts(
     """
     contexts: list[UsageContext] = []
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "call_expression":
-            continue
+    for node in _nodes_of(tree.root_node, _CALL_EXPRESSIONS, nodes):
 
         http_method, route_path = _detect_route_call(node, source)
         if not http_method:
@@ -3400,6 +3466,7 @@ def _extract_hapi_usage_contexts(
     file_path: Path,
     symbol_by_name: dict[str, Symbol],
     line_offset: int = 0,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[UsageContext]:
     """Extract UsageContext records for Hapi server.route() calls.
 
@@ -3419,9 +3486,7 @@ def _extract_hapi_usage_contexts(
     """
     contexts: list[UsageContext] = []
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "call_expression":
-            continue
+    for node in _nodes_of(tree.root_node, _CALL_EXPRESSIONS, nodes):
 
         # Check if this is a server.route() or server.routes() call
         func_node = None
@@ -3599,6 +3664,7 @@ def _extract_nextjs_usage_contexts(
     file_path: Path,
     symbol_by_name: dict[str, Symbol],
     line_offset: int = 0,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[UsageContext]:
     """Extract UsageContext records for Next.js file-based routing.
 
@@ -3627,9 +3693,7 @@ def _extract_nextjs_usage_contexts(
     HTTP_HANDLERS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
 
     # Look for exports
-    for node in iter_tree(tree.root_node):
-        if node.type != "export_statement":
-            continue
+    for node in _nodes_of(tree.root_node, _EXPORT_STATEMENTS, nodes):
 
         # Check for export default
         is_default = False
@@ -3715,6 +3779,7 @@ def _extract_library_export_contexts(
     file_path: Path,
     symbol_by_name: dict[str, Symbol],
     line_offset: int = 0,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[UsageContext]:
     """Extract UsageContext records for library exports from index files.
 
@@ -3742,9 +3807,7 @@ def _extract_library_export_contexts(
         return contexts
 
     # Look for exports
-    for node in iter_tree(tree.root_node):
-        if node.type != "export_statement":
-            continue
+    for node in _nodes_of(tree.root_node, _EXPORT_STATEMENTS, nodes):
 
         # Check for export default
         is_default = False
@@ -3877,6 +3940,7 @@ def _extract_app_bootstrap_contexts(
     file_path: Path,
     module_symbol: Symbol,
     line_offset: int = 0,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[UsageContext]:
     """Extract UsageContext records for app bootstrap and lifecycle calls.
 
@@ -3902,9 +3966,7 @@ def _extract_app_bootstrap_contexts(
     contexts: list[UsageContext] = []
     seen_names: set[str] = set()  # Deduplicate (e.g., two createRoot calls)
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "call_expression":
-            continue
+    for node in _nodes_of(tree.root_node, _CALL_EXPRESSIONS, nodes):
 
         # Get the callee node (first child of call_expression)
         callee = node.children[0] if node.children else None
@@ -4004,6 +4066,7 @@ def _extract_http_handler_contexts(
     file_path: Path,
     module_symbol: Symbol,
     line_offset: int = 0,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[UsageContext]:
     """Extract UsageContext records for HTTP/GraphQL server-handler calls.
 
@@ -4035,9 +4098,7 @@ def _extract_http_handler_contexts(
             and named_imports["createServer"].removeprefix("node:") in _NODE_HTTP_MODULES
         )
 
-    for node in iter_tree(tree.root_node):
-        if node.type != "call_expression":
-            continue
+    for node in _nodes_of(tree.root_node, _CALL_EXPRESSIONS, nodes):
 
         callee = node.children[0] if node.children else None
         if callee is None:
@@ -5970,7 +6031,9 @@ _TS_TYPE_DECLARATION_NODES = frozenset({
 })
 
 
-def _jsts_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
+def _jsts_type_names(
+    tree: "tree_sitter.Tree", source: bytes, nodes: "_NodeIndex | None" = None,
+) -> FileTypeNames:
     """What the file's imports make a type name mean (WI-palus).
 
     A TypeScript import names a module by its specifier, so a bound name is
@@ -5985,9 +6048,9 @@ def _jsts_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
     declares, which keeps its name. No defaults: a global type (``Array``,
     ``Promise``) has no second spelling to fold.
     """
-    named, originals = _extract_named_imports(tree, source)
+    named, originals = _extract_named_imports(tree, source, nodes)
     module_objects: set[str] = set()
-    namespaces = _extract_namespace_imports(tree, source, module_objects)
+    namespaces = _extract_namespace_imports(tree, source, module_objects, nodes)
     bindings = [
         (local, f'import("{module}").{originals.get(local, local)}')
         for local, module in named.items()
@@ -5997,11 +6060,10 @@ def _jsts_type_names(tree: "tree_sitter.Tree", source: bytes) -> FileTypeNames:
         for local, module in namespaces.items()
     ]
     declared = set()
-    for node in iter_tree(tree.root_node):
-        if node.type in _TS_TYPE_DECLARATION_NODES:
-            name = node.child_by_field_name("name")
-            if name is not None:
-                declared.add(_node_text(name, source))
+    for node in _nodes_of(tree.root_node, _TS_TYPE_DECLARATION_NODES, nodes):
+        name = node.child_by_field_name("name")
+        if name is not None:
+            declared.add(_node_text(name, source))
     return file_type_names(bindings, declared=declared)
 
 
@@ -6158,12 +6220,14 @@ def _extract_symbols(
     line_offset: int = 0,
     repo_root: Optional[Path] = None,
     file_lang: Optional[str] = None,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[Symbol]:
     """Extract symbols from a parsed tree (pass 1), each type a stable id
     hashes written through the file's imports (:func:`_jsts_type_names`)."""
-    with resolving_type_names(_jsts_type_names(tree, source)):
+    with resolving_type_names(_jsts_type_names(tree, source, nodes)):
         return _extract_tree_symbols(
-            tree, source, file_path, lang, run, line_offset, repo_root, file_lang)
+            tree, source, file_path, lang, run, line_offset, repo_root, file_lang,
+            nodes)
 
 
 def _extract_tree_symbols(
@@ -6175,6 +6239,7 @@ def _extract_tree_symbols(
     line_offset: int = 0,
     repo_root: Optional[Path] = None,
     file_lang: Optional[str] = None,
+    nodes: "_NodeIndex | None" = None,
 ) -> list[Symbol]:
     """Extract symbols from a parsed tree (pass 1).
 
@@ -6254,9 +6319,8 @@ def _extract_tree_symbols(
     # Pre-pass: collect React.lazy(() => import('./path')) declarations.
     # Maps variable name → dynamic import path for lazy_import metadata on routes.
     lazy_import_map: dict[str, str] = {}
-    for node in iter_tree(tree.root_node):
-        if node.type in ("variable_declarator", "lexical_declaration"):
-            _collect_react_lazy_declaration(node, source, lazy_import_map)
+    for node in _nodes_of(tree.root_node, _VARIABLE_DECLARATIONS, nodes):
+        _collect_react_lazy_declaration(node, source, lazy_import_map)
 
     for node in iter_tree(tree.root_node):
         # Skip nodes we've already processed as route handlers
@@ -9879,17 +9943,26 @@ def _analyze_javascript_impl(
             tree = parser.parse(source)
             record_partial_parse(run, str(file_path.relative_to(repo_root)), tree)  # WI-bulaz
             lang = _get_language_for_file(file_path)
+            # One walk serves every filtered pass of this file (``_NodeIndex``).
+            nodes = _NodeIndex(tree.root_node, (
+                _IMPORT_STATEMENTS, _VARIABLE_DECLARATORS, _VARIABLE_DECLARATIONS,
+                _TS_TYPE_DECLARATION_NODES,
+            ))
             module_objects: set[str] = set()
-            ns_imports = _extract_namespace_imports(tree, source, module_objects)
-            nm_imports, nm_originals = _extract_named_imports(tree, source)
+            ns_imports = _extract_namespace_imports(tree, source, module_objects, nodes)
+            nm_imports, nm_originals = _extract_named_imports(tree, source, nodes)
             parsed_files.append(_ParsedFile(
                 path=file_path, tree=tree, source=source, lang=lang,
                 namespace_imports=ns_imports, named_imports=nm_imports,
                 named_import_originals=nm_originals,
                 default_export=_default_export_name(tree, source),
                 module_objects=frozenset(module_objects),
+                require_bindings=_require_bindings(tree, source, nodes),
             ))
-            symbols = _extract_symbols(tree, source, file_path, lang, run, repo_root=repo_root)
+            symbols = _extract_symbols(
+                tree, source, file_path, lang, run, repo_root=repo_root, nodes=nodes,
+            )
+            del nodes
             populate_docstrings_from_tree(tree.root_node, source, symbols)
             all_symbols.extend(symbols)
             files_analyzed += 1
@@ -10045,28 +10118,30 @@ def _analyze_javascript_impl(
     # Pass 3: Extract usage contexts for call-based frameworks
     all_usage_contexts: list[UsageContext] = []
     for pf in parsed_files:
+        # One walk serves every extractor of this file (``_NodeIndex``).
+        nodes = _NodeIndex(pf.tree.root_node, _USAGE_CONTEXT_GROUPS)
         # Express-style route calls (app.get, router.post, etc.)
         usage_contexts = _extract_express_usage_contexts(
             pf.tree, pf.source, pf.path, global_symbols, pf.line_offset,
-            symbol_by_position,
+            symbol_by_position, nodes,
         )
         all_usage_contexts.extend(usage_contexts)
 
         # Hapi config-object route calls (server.route({ method, path, handler }))
         hapi_contexts = _extract_hapi_usage_contexts(
-            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset
+            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
         )
         all_usage_contexts.extend(hapi_contexts)
 
         # Next.js file-based route exports (pages/ and app/ directories)
         nextjs_contexts = _extract_nextjs_usage_contexts(
-            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset
+            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
         )
         all_usage_contexts.extend(nextjs_contexts)
 
         # Library exports from index files (index.ts, index.js, etc.)
         library_contexts = _extract_library_export_contexts(
-            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset
+            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
         )
         all_usage_contexts.extend(library_contexts)
 
@@ -10078,7 +10153,7 @@ def _analyze_javascript_impl(
         file_mod_sym = global_symbols.get(pf_name)
         if file_mod_sym is not None:
             bootstrap_contexts = _extract_app_bootstrap_contexts(
-                pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset,
+                pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
             )
             all_usage_contexts.extend(bootstrap_contexts)
 
@@ -10087,7 +10162,7 @@ def _analyze_javascript_impl(
             # family, bare createServer). These UCs feed the usage:kind:call
             # patterns in graphql.yaml / node-http.yaml (WI-tisam, INV-rolul).
             http_handler_contexts = _extract_http_handler_contexts(
-                pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset,
+                pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
             )
             all_usage_contexts.extend(http_handler_contexts)
 
