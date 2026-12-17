@@ -88,9 +88,6 @@
       }
     },
     "webidl": {
-      "constructor": {
-        "no_shape": 1
-      },
       "method": {
         "no_shape": 7
       }

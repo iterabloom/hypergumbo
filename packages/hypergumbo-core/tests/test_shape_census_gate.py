@@ -85,8 +85,6 @@ NO_SHAPE_REASONS: dict[tuple[str, str], str] = {
         f"{BODYLESS}: an IPDL message holds a name and type names (D5)"),
     ("webidl", "method"): (
         f"{BODYLESS}: an operation holds a name and type names (D5)"),
-    ("webidl", "constructor"): (
-        f"{BODYLESS}: a constructor holds type names (D5)"),
     ("capnp", "method"): (
         f"{BODYLESS}: an interface method holds a name and type names (D5)"),
     ("agda", "function"): (
