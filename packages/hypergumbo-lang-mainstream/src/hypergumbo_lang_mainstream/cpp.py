@@ -1445,6 +1445,40 @@ def _cpp_word_on_both_sides(text: str, start: int, end: int) -> bool:
     )
 
 
+#: C++'s keywords. No function or method is named by one: tree-sitter-cpp reads
+#: a statement macro written without its semicolon, then ``if (ready) {..}``,
+#: as a definition whose return type is the macro and whose name is ``if``.
+_CPP_KEYWORDS = frozenset("""
+    alignas alignof and and_eq asm auto bitand bitor bool break case catch char
+    char8_t char16_t char32_t class compl concept const consteval constexpr
+    constinit const_cast continue co_await co_return co_yield decltype default
+    delete do double dynamic_cast else enum explicit export extern false float
+    for friend goto if inline int long mutable namespace new noexcept not not_eq
+    nullptr operator or or_eq private protected public register
+    reinterpret_cast requires return short signed sizeof static static_assert
+    static_cast struct switch template this thread_local throw true try typedef
+    typeid typename union unsigned using virtual void volatile wchar_t while xor
+    xor_eq
+""".split())
+
+
+def _cpp_unkeyworded(name: str, declarator: "tree_sitter.Node") -> Optional[str]:
+    """``name`` when its last segment is no C++ keyword. A keyword is the
+    name of no function: when an ``ERROR`` holding ``operator`` stands just
+    before the declarator, the definition is a conversion operator whose
+    ``operator`` a macro before it pushed out of the parse
+    (``EXPORT_IMPLICIT operator bool() const``), named ``operator bool``;
+    otherwise None, and the definition gives no symbol (its calls are drawn
+    from the enclosing context, as for any definition with no honest name)."""
+    head, sep, last = name.rpartition("::")
+    if last not in _CPP_KEYWORDS:
+        return name
+    before = declarator.prev_sibling
+    if before is not None and before.type == "ERROR" and before.text == b"operator":
+        return f"{head}{sep}operator {last}"
+    return None
+
+
 def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, str]]:
     """Extract function name and kind from a ``function_definition``.
 
@@ -1472,7 +1506,22 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
 
     "In a class body" is ``_cpp_in_class_body``: a ``friend`` defined there is
     not, and stays a function.
+
+    A name that is a C++ keyword is ``_cpp_unkeyworded``'s: ``operator bool``
+    when the parse lost the ``operator``, else no name at all.
     """
+    named = _extract_spelled_function_name(node, source)
+    if named is None:
+        return None
+    declarator = c_family_declarator(node).function_declarator
+    name = _cpp_unkeyworded(named[0], declarator) if declarator is not None else named[0]
+    return None if name is None else (name, named[1])
+
+
+def _extract_spelled_function_name(
+    node: "tree_sitter.Node", source: bytes,
+) -> Optional[tuple[str, str]]:
+    """``_extract_function_name``'s reading of the name as the parse spells it."""
     shape = c_family_declarator(node)
     leaf = shape.name
     if leaf is None:
