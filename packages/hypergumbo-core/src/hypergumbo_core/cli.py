@@ -7925,8 +7925,20 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # as DISTINCT layers (INV-hukug) — CLI flags (higher) override claims-file
     # extras (lower) on (module, name, kind), which override the built-in
     # catalog.
-    cli_sources = [Path(p) for p in (getattr(args, "taint_sources", None) or [])]
-    cli_sinks = [Path(p) for p in (getattr(args, "taint_sinks", None) or [])]
+    # A shipped opt-in overlay (``--taint-overlay gecko_ipc``) is a pair of
+    # files the run names by NAME instead of by path; it joins the CLI layer
+    # ahead of the user's own files, so their rows outrank it.
+    from .taint import shipped_taint_overlay_paths
+    try:
+        overlay_sources, overlay_sinks = shipped_taint_overlay_paths(
+            getattr(args, "taint_overlay", None) or [])
+    except CatalogueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_BAD_INPUT
+    cli_sources = overlay_sources + [
+        Path(p) for p in (getattr(args, "taint_sources", None) or [])]
+    cli_sinks = overlay_sinks + [
+        Path(p) for p in (getattr(args, "taint_sinks", None) or [])]
     cli_sanitizers = [
         Path(p) for p in (getattr(args, "taint_sanitizers", None) or [])
     ]
@@ -13213,6 +13225,21 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "function-summary files (ADR-0061). They are third-party rows "
             "hypergumbo distributes and discloses but does not vouch for; a "
             "verdict reached with them is disclosed as such."
+        ),
+    )
+    p_vc.add_argument(
+        "--taint-overlay",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Load a shipped opt-in taint overlay for this run. Repeatable. "
+            "An overlay describes one code base's conventions and is never "
+            "loaded unless named: gecko_ipc treats a value read from a Gecko "
+            "IPC message (ReadParam, ReadIPDLParam, ParamTraits<T>::Read) as "
+            "an ipc_message source and a raw copy (memcpy, memmove, PodCopy) "
+            "as a raw_memory_copy sink. Its rows are community rows "
+            "(docs/CATALOGUES.md)."
         ),
     )
     p_vc.add_argument(

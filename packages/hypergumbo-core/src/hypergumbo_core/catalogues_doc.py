@@ -193,6 +193,30 @@ A file you name on the command line (`--claims`, `--io-primitives`,
 `--taint-*`) is opted in by naming it. Until you decide, a run that skips
 in-repo catalogue data says which files it did not load.
 
+## Opt-in taint overlays
+
+Some taint rows describe one code base's conventions and mean nothing
+elsewhere. They ship under `taint_sources/overlays/` and
+`taint_sinks/overlays/`, are never loaded by default, and a run names them:
+`verify-claims --taint-overlay NAME` (repeatable). They are community rows
+and are disclosed as named community files.
+
+- `gecko_ipc` (mozilla-central): a value read from an IPC message
+  (`ReadParam`, `ReadIPDLParam`, `ParamTraits<T>::Read`) is an `ipc_message`
+  source; `memcpy`, `memmove` and `PodCopy` are `raw_memory_copy` sinks. C++
+  flows are call-graph reachability, not data flow: a flow says a function
+  that reads IPC data reaches a raw copy, not that the read value is its
+  length. Method-call reads (`aReader->ReadUInt32(&v)`), handler parameters
+  and non-call sinks (indexing, pointer arithmetic) are not seen.
+
+```yaml
+claims:
+  - id: GECKO-IPC-1
+    text: No value read from an IPC message reaches a raw memory copy
+    constraint:
+      taint_flow: {source_taint: ipc_message, prohibited_sink_zone: raw_memory_copy}
+```
+
 ## Turning community rows off
 
 `--no-default-overlays` omits community rows from the verify step: the

@@ -2569,6 +2569,50 @@ _IO_PRIMITIVES_DIR = Path(__file__).parent / "io_primitives"
 # the ``--taint-sinks`` CLI flag.
 _TAINT_SINKS_DIR = Path(__file__).parent / "taint_sinks"
 
+#: Opt-in overlays ship one level down, ``taint_sources/overlays/<name>.yaml``
+#: and ``taint_sinks/overlays/<name>.yaml``, where the default loader's
+#: top-level glob never reads them. A run names one with ``--taint-overlay``.
+_TAINT_OVERLAY_SUBDIR = "overlays"
+
+
+def shipped_taint_overlays() -> dict[str, tuple[list[Path], list[Path]]]:
+    """Every opt-in taint overlay that ships, by name: ``(sources, sinks)``.
+
+    An overlay describes one code base's conventions (Gecko's IPC reads and
+    raw copies), so loading it for every repository would add rows that mean
+    nothing there; it lives below the directories the default load globs and
+    is read only when a run names it. A name is a file stem under either
+    family's ``overlays/``, and an overlay may have one half only.
+    """
+    found: dict[str, tuple[list[Path], list[Path]]] = {}
+    for slot, family_dir in enumerate((_TAINT_SOURCES_DIR, _TAINT_SINKS_DIR)):
+        for path in sorted((family_dir / _TAINT_OVERLAY_SUBDIR).glob("*.yaml")):
+            found.setdefault(path.stem, ([], []))[slot].append(path)
+    return found
+
+
+def shipped_taint_overlay_paths(
+    names: Sequence[str],
+) -> tuple[list[Path], list[Path]]:
+    """The source and sink files of the overlays ``names`` asks for.
+
+    Raises :class:`TaintCatalogError` (exit 2 at the CLI) naming the overlays
+    that exist when one is unknown: a misspelt overlay would otherwise load
+    nothing, and the claim it was meant for would read clean.
+    """
+    available = shipped_taint_overlays()
+    sources: list[Path] = []
+    sinks: list[Path] = []
+    for name in names:
+        if name not in available:
+            raise TaintCatalogError(
+                f"unknown taint overlay {name!r}; shipped overlays: "
+                f"{', '.join(sorted(available)) or 'none'}"
+            )
+        sources.extend(available[name][0])
+        sinks.extend(available[name][1])
+    return sources, sinks
+
 
 def builtin_sink_zones() -> frozenset[str]:
     """Every sink zone hypergumbo itself defines (WI-sojok).
