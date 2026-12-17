@@ -1754,11 +1754,13 @@ _CPP_BODILESS = frozenset({
 def _cpp_bodiless_names(member: "tree_sitter.Node", source: bytes) -> Iterator[str]:
     """The function names a class member declares with no body: a template's
     too, and one the grammar puts in an ``ERROR`` (``bool f() MOZ_EXCLUDES(m);``)."""
-    if member.type == "function_declarator" and member.named_children[0].type.endswith("identifier"):
-        yield _node_text(member.named_children[0], source)
-    elif member.type in _CPP_BODILESS and _find_child_by_type(member, "compound_statement") is None:
-        for child in member.children:
-            yield from _cpp_bodiless_names(child, source)
+    pending = [member]
+    while pending:
+        node = pending.pop()
+        if node.type == "function_declarator" and node.named_children[0].type.endswith("identifier"):
+            yield _node_text(node.named_children[0], source)
+        elif node.type in _CPP_BODILESS and _find_child_by_type(node, "compound_statement") is None:
+            pending.extend(node.children)
 
 
 def _cpp_member_dispatch_meta(

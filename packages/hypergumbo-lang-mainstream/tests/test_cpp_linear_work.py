@@ -136,3 +136,10 @@ def test_one_function_name_in_every_file_is_read_once_per_file(
     for i in range(files):
         assert _calls(result, f"g{i}") == {"Create", f"R{i}::Run{i}", "R::Run"}
     assert len(asked) == files + 50
+
+
+def test_members_nested_deeper_than_the_stack_are_read(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_text(
+        "struct S { " + "template <class T> " * 1500 + "void Deep(); void Near(); };\n")
+    (made,) = [s for s in analyze_cpp(tmp_path).symbols if s.name == "S"]
+    assert (made.meta or {})["declared_members"] == ["Deep", "Near"]
