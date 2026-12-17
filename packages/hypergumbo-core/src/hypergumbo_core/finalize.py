@@ -366,7 +366,9 @@ def _finalize_skipped_into_limits(ctx: FinalizeContext) -> None:
       ``files_skipped`` count (parse-error drops) or ``limits.truncated_files``
       (oversize drops, which ``add_truncated_file`` records without touching
       ``files_skipped``). Both are the same user-visible outcome, so both must
-      signal it (WI-zafid). It never clobbers a reason already set by
+      signal it (WI-zafid), as does a file skipped because its analysis
+      raised (an ``analysis_error`` record in ``limits.failed_files``), even
+      where only its edges were lost. It never clobbers a reason already set by
       ``record_crashed_pass`` (WI-madal L3): a crashed pass is the more severe
       signal; the file-drop note only fills an otherwise-empty summary.
 
@@ -382,9 +384,14 @@ def _finalize_skipped_into_limits(ctx: FinalizeContext) -> None:
       "detected minus analyzed" diff is drained here once — covering every cause
       without any per-analyzer code. See ``_detected_unanalyzed_languages``.
     """
+    from .analyze.base import FILE_ERROR_REASON
     dropped_files = any(
         run.get("files_skipped", 0) > 0 for run in ctx.analysis_runs
-    ) or bool(ctx.limits.truncated_files)
+    ) or bool(ctx.limits.truncated_files) or any(
+        # A file whose analysis raised in a later step (its edges) keeps its
+        # symbols and is counted analysed, not skipped; its record says so.
+        f.reason.startswith(FILE_ERROR_REASON) for f in ctx.limits.failed_files
+    )
     if dropped_files and not ctx.limits.partial_results_reason:
         ctx.limits.partial_results_reason = "some files skipped during analysis"
     for language in _detected_unanalyzed_languages(ctx):
