@@ -62,7 +62,9 @@ One process-global ``RunStatus`` that both pipelines report into:
   (``kill -USR1 <pid>``). The handler is installed by the outermost
   ``begin`` only on the main thread (``signal.signal`` cannot be called
   elsewhere, and a library caller's thread has no business taking over the
-  process's signals) and the previous handler is put back by ``end``.
+  process's signals) and the previous handler is put back by ``end``. The
+  handler writes to file descriptor 2 with ``os.write`` and takes no lock,
+  so it cannot raise into a write it interrupts or wait on the heartbeat.
 * **Summary.** When the outermost run ends: ``Complete in 28m22s``, and for
   a run of 30 s or more the slowest phases, so "what was slow" is answered
   without re-running under a profiler.
@@ -243,6 +245,13 @@ def _heartbeat_interval() -> tuple[float, bool]:
         return max(0.0, float(raw)), True
     except ValueError:
         return DEFAULT_HEARTBEAT_SECONDS, False
+
+
+def _write_fd(fd: int, text: str) -> None:
+    """Write all of ``text`` to ``fd`` with ``os.write``: unbuffered, no lock."""
+    data = text.encode("utf-8", "replace")
+    while data:
+        data = data[os.write(fd, data):]
 
 
 def format_bytes(n: int) -> str:
@@ -473,10 +482,10 @@ class RunStatus:
     def current_files_report(self) -> str:
         """What ``SIGUSR1`` prints: each counted thread's stage and current item."""
         lines = [f"Current files (SIGUSR1) {self._status_text(time.monotonic())}"]
-        for ident, count in sorted(
-            self._counts.items(),
-            key=lambda kv: _WORKER_PASSES.get(kv[0], ""),
-        ):
+        # A snapshot taken in C (no Python runs while list() copies the view),
+        # so a worker opening a stage cannot change the dict under the sort.
+        items = list(self._counts.items())
+        for ident, count in sorted(items, key=lambda kv: _WORKER_PASSES.get(kv[0], "")):
             name = _WORKER_PASSES.get(ident) or (
                 "main" if ident == self._owner_ident else f"thread {ident}"
             )
@@ -491,12 +500,25 @@ class RunStatus:
         return "\n".join(lines)
 
     def _on_signal(self, signum: int, frame: Any) -> None:
-        """The ``SIGUSR1`` handler: runs on the main thread, between bytecodes."""
-        with self._lock:
-            if self._depth == 0:  # pragma: no cover - end() restores first
-                return
-            self._write_line(self.current_files_report())
-            self._redraw()
+        """The ``SIGUSR1`` handler: runs on the main thread, between bytecodes.
+
+        It can interrupt the main thread anywhere, including inside a write to
+        ``sys.stderr`` (CPython's buffered writer then raises "reentrant call"
+        on a second write from the same thread) and while the main thread or
+        the heartbeat thread holds ``_lock``. So it touches neither: the
+        report goes to file descriptor 2 with ``os.write``, which has no
+        buffer and no lock, and it reads the counts unlocked, as the
+        heartbeat does. Serving a flag from the heartbeat thread instead was
+        rejected: that thread exists only when ``HG_HEARTBEAT`` is above 0,
+        and it answers only at its next beat. Nothing the handler does may
+        raise into the interrupted code, so a failure (a closed descriptor)
+        is dropped: a status report is not worth a crashed run.
+        """
+        try:
+            lead = "\n" if self._drawn else ""
+            _write_fd(2, f"{lead}{self.current_files_report()}\n")
+        except Exception:
+            pass
 
     def _install_signal(self) -> None:
         """Take ``SIGUSR1`` for this run, on the main thread of a POSIX process only."""

@@ -563,7 +563,7 @@ _SIGUSR1 = getattr(__import__("signal"), "SIGUSR1", None)
 
 @pytest.mark.skipif(_SIGUSR1 is None, reason="the platform has no SIGUSR1")
 def test_sigusr1_prints_current_files_and_end_restores_the_handler(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
 ) -> None:
     import os
     import signal
@@ -577,8 +577,8 @@ def test_sigusr1_prints_current_files_and_end_restores_the_handler(
         run_status.stage_begin("pass 2/2 edges", total=2)
         run_status.count_step("dom/cache/Cache.cpp", 10)
         os.kill(os.getpid(), signal.SIGUSR1)
-        assert _wait_for(lambda: "dom/cache/Cache.cpp" in out.getvalue())
-        assert "Current files (SIGUSR1)" in out.getvalue()
+        err = capfd.readouterr().err  # written to descriptor 2, not the status stream
+        assert "Current files (SIGUSR1)" in err and "dom/cache/Cache.cpp" in err
         status.end(True)
         os.kill(os.getpid(), signal.SIGUSR1)  # the caller's handler is back
         assert _wait_for(lambda: seen == [signal.SIGUSR1])
@@ -643,3 +643,94 @@ def test_a_run_that_ends_before_its_first_phase_keeps_its_own_exception(
         pipeline()
     assert status.slowest_phases(time.monotonic()) == ""
     assert status._stream_override.getvalue().splitlines() == ["Complete in 0s"]
+
+
+class _SignallingRaw(io.RawIOBase):
+    """A raw stream whose write sends SIGUSR1 to this process: the handler then
+    runs inside the buffered writer above it, which holds its own lock."""
+
+    def __init__(self) -> None:
+        self.data = b""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b: Any) -> int:
+        import os
+        import signal
+
+        os.kill(os.getpid(), signal.SIGUSR1)
+        self.data += bytes(b)
+        return len(b)
+
+
+@pytest.mark.skipif(_SIGUSR1 is None, reason="the platform has no SIGUSR1")
+def test_sigusr1_inside_a_stderr_write_raises_nothing_into_it(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A second write to a buffered stream from inside its own write raises
+    "reentrant call"; the handler must not write to sys.stderr at all."""
+    import signal
+
+    previous = signal.getsignal(signal.SIGUSR1)
+    try:
+        raw = _SignallingRaw()
+        stream = io.TextIOWrapper(io.BufferedWriter(raw), write_through=True)
+        monkeypatch.setattr(sys, "stderr", stream)
+        status = _active(monkeypatch)
+        run_status.stage_begin("pass 1/2 symbols", total=1)
+        run_status.count_step("ipc/glue/MessageChannel.cpp", 5)
+        print("a warning while the run counts", file=sys.stderr)  # the signal lands in here
+        stream.flush()
+        assert raw.data == b"a warning while the run counts\n"
+        assert "ipc/glue/MessageChannel.cpp" in capfd.readouterr().err
+        status.end(True)
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+
+
+@pytest.mark.skipif(_SIGUSR1 is None, reason="the platform has no SIGUSR1")
+def test_sigusr1_does_not_wait_on_the_lock_the_heartbeat_holds(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str],
+) -> None:
+    import os
+    import signal
+
+    previous = signal.getsignal(signal.SIGUSR1)
+    try:
+        status = _active(monkeypatch)
+        run_status.stage_begin("pass 2/2 edges", total=1)
+        run_status.count_step("xpcom/base/nsCOMPtr.cpp", 5)
+        held, release = threading.Event(), threading.Event()
+        timed_out: list[bool] = []
+
+        def heartbeat_like() -> None:
+            with status._lock:
+                held.set()
+                timed_out.append(not release.wait(3))
+
+        holder = threading.Thread(target=heartbeat_like)
+        holder.start()
+        assert held.wait(3)
+        os.kill(os.getpid(), signal.SIGUSR1)  # the handler runs before the next line
+        release.set()
+        holder.join()
+        assert timed_out == [False]  # the handler did not wait for the lock
+        assert "xpcom/base/nsCOMPtr.cpp" in capfd.readouterr().err
+        # The main thread holding the lock itself: no deadlock either.
+        with status._lock:
+            os.kill(os.getpid(), signal.SIGUSR1)
+        assert "xpcom/base/nsCOMPtr.cpp" in capfd.readouterr().err
+        status.end(True)
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+
+
+def test_sigusr1_handler_swallows_a_failed_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    def closed(fd: int, data: bytes) -> int:
+        raise OSError(9, "Bad file descriptor")
+
+    monkeypatch.setattr(run_status.os, "write", closed)
+    status = RunStatus(io.StringIO())
+    status._drawn = 10  # a phase line is drawn: the report starts on a new line
+    status._on_signal(10, None)  # raises nothing
