@@ -163,6 +163,33 @@ def test_a_getter_is_named_by_how_its_type_comes_back(tmp_path: Path) -> None:
     ]
 
 
+def test_a_test_file_does_not_rename_a_production_member(tmp_path: Path) -> None:
+    # Typedefs and declarations of test files, read before (``aa/``) or after
+    # (``zz/``) the production file, say nothing of a production member; a
+    # test file reads its own first, then production's.
+    symbols = _by_name(_tree(tmp_path, {
+        "aa/tests/A.webidl": "dictionary Box { long x; };"
+                             "interface TA { readonly attribute Box box; };",
+        "dom/webidl/Thing.webidl": "typedef DOMString Label; interface Box {};"
+                                   "interface Thing { readonly attribute Label label;"
+                                   " readonly attribute Box box; };",
+        "zz/tests/Z.webidl": "typedef long Label;"
+                             "interface TZ { readonly attribute Label label;"
+                             " readonly attribute Box box; };",
+    }))
+    facts = {
+        name: (s.meta["idl"]["calls"], s.meta["idl"]["arg_types"], s.meta["idl"]["results"])
+        for name, s in symbols.items() if s.kind == "attribute"
+    }
+    assert facts == {
+        "Thing.label": ([["GetLabel"]], ["DOMString"], ["out"]),
+        "Thing.box": ([["Box"]], ["Box"], ["value"]),
+        "TA.box": ([["GetBox"]], ["Box"], ["out"]),
+        "TZ.label": ([["Label"]], ["long"], ["value"]),
+        "TZ.box": ([["Box"]], ["Box"], ["value"]),
+    }
+
+
 def test_a_binary_name_with_no_name_in_it_is_the_members_own(tmp_path: Path) -> None:
     # ``Foo::`` names no method; the member keeps its own name, and the file
     # its other members.

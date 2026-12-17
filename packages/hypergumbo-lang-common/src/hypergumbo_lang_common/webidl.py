@@ -50,8 +50,14 @@ On a member, ``calls``: one list of names per C++ call, by the rules of
   first parameter. A named one is an ordinary operation.
 
 ``arg_types`` (typedefs resolved; an attribute's one type, which its setter
-takes), ``results`` (:meth:`_Bindings.results`, one per call) and ``static`` let
+takes), ``results`` (:meth:`_Names.results`, one per call) and ``static`` let
 the linker tell whether a C++ method can be the one called.
+
+Typedefs and the kinds of declarations are read per file
+(:meth:`_Bindings.names`): a production member reads production files only,
+and a test file its own first, then production's, then the other test files'.
+WebIDL has one global name space, but test files are a build of their own, and
+a ``typedef long Label;`` there does not rename a production getter.
 
 ``Bindings.conf`` is a Python program. It is parsed (``ast``), never run: the
 literal dictionaries assigned to or merged into ``DOMInterfaces`` are read, in
@@ -76,8 +82,8 @@ from __future__ import annotations
 
 import ast
 import time
-from collections import defaultdict
-from collections.abc import Iterator
+from collections import ChainMap, defaultdict
+from collections.abc import Iterator, MutableMapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -436,23 +442,51 @@ class _Bindings:
 
     def __init__(self, files: dict[str, IdlFile], native: dict[str, Optional[str]]) -> None:
         self.native = native
-        self.typedefs: dict[str, str] = {}
-        self.kinds: dict[str, str] = {}
         self.including: dict[str, list[str]] = defaultdict(list)
         self._whole: dict[str, list[IdlDeclaration]] = defaultdict(list)
         self._declared: dict[str, int] = defaultdict(int)
         self._no_class: set[str] = set()
+        # Typedefs and kinds, of production files and of test files apart,
+        # and each test file's own (:meth:`names`).
+        production = _Names({}, {})
+        tests = _Names({}, {})
+        self._own: dict[str, _Names] = {}
         for path, parsed in files.items():
-            self.typedefs.update(parsed.typedefs)
+            in_test = is_test_file(path)
+            shared = tests if in_test else production
+            own = _Names(parsed.typedefs, {})
+            shared.typedefs.update(parsed.typedefs)
             for interface, mixin in parsed.includes:
                 self.including[mixin].append(interface)
             for declaration in parsed.declarations:
-                self.kinds.setdefault(declaration.name, declaration.kind)
+                shared.kinds.setdefault(declaration.name, declaration.kind)
+                own.kinds.setdefault(declaration.name, declaration.kind)
                 if declaration.callback or "JSImplementation" in declaration.attributes:
                     self._no_class.add(declaration.name)
                 if not declaration.partial:
                     self._whole[declaration.name].append(declaration)
-                    self._declared[declaration.name] += not is_test_file(path)
+                    self._declared[declaration.name] += not in_test
+            if in_test:
+                self._own[path] = own
+        self._production = production
+        self._tests = tests
+
+    def names(self, path: str) -> "_Names":
+        """The typedefs and kinds the file ``path`` reads.
+
+        A production file reads production files' only: a test file's
+        ``typedef long Label;`` does not rename a production member. A test
+        file reads its own first, then production's, then the other test
+        files'.
+        """
+        own = self._own.get(path)
+        if own is None:
+            return self._production
+        layers = (own, self._production, self._tests)
+        return _Names(
+            ChainMap(*(layer.typedefs for layer in layers)),
+            ChainMap(*(layer.kinds for layer in layers)),
+        )
 
     def member_access(
         self, declaration: IdlDeclaration, member: IdlMember,
@@ -481,6 +515,16 @@ class _Bindings:
             if name not in self._no_class and self._declared[name] < 2
             and (native := self.native.get(name, f"mozilla::dom::{name}")) is not None
         ]
+
+
+
+class _Names:
+    """The typedefs and the kinds of declarations one file reads
+    (:meth:`_Bindings.names`), and the C++ names they give its members."""
+
+    def __init__(self, typedefs: MutableMapping[str, str], kinds: MutableMapping[str, str]) -> None:
+        self.typedefs = typedefs
+        self.kinds = kinds
 
     def resolved(self, written: str) -> str:
         """``written`` with its typedefs read through, ``?`` kept."""
@@ -541,13 +585,13 @@ class _Bindings:
         return [result, "value"][:len(self.calls(member))]
 
 
-def _special_name(member: IdlMember, bindings: _Bindings) -> str:
+def _special_name(member: IdlMember, names: _Names) -> str:
     """The C++ name of an unnamed ``stringifier`` / ``getter`` / ..."""
     if member.special == "stringifier":
         return "Stringify"
     if member.special == "legacycaller":
         return "LegacyCall"
-    first = bindings.resolved(member.arguments[0].type) if member.arguments else ""
+    first = names.resolved(member.arguments[0].type) if member.arguments else ""
     which = "Indexed" if first == "unsigned long" else "Named"
     return which + member.special.capitalize()
 
@@ -559,6 +603,7 @@ class _FileEmitter:
         self.rel_path = rel_path
         self.run_id = run_id
         self.bindings = bindings
+        self.names = bindings.names(rel_path)
         self.declared = FileAnalysis()
         self.edges: list[Edge] = []
         self.containers: list[tuple[Symbol, IdlDeclaration]] = []
@@ -609,14 +654,14 @@ class _FileEmitter:
     ) -> None:
         name = member.name or member.special
         meta: dict[str, object] = {"idl": {
-            "calls": self.bindings.calls(member),
+            "calls": self.names.calls(member),
             "arg_types": [
-                self.bindings.resolved(written) for written in (
+                self.names.resolved(written) for written in (
                     [member.type] if member.kind == "attribute"
                     else [a.type for a in member.arguments]
                 )
             ],
-            "results": self.bindings.results(member),
+            "results": self.names.results(member),
             "static": member.static,
         }}
         meta.update(self.bindings.member_access(declaration, member))
