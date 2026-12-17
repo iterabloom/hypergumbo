@@ -357,6 +357,25 @@ def test_a_class_the_parse_lost_a_namespace_of(tmp_path: Path) -> None:
     assert _calls(tmp_path, "f") == ["Far::Stop", "Kept::Stop"]
 
 
+def test_a_function_named_as_a_smart_pointer_is_the_function(tmp_path: Path) -> None:
+    """``Ref()`` is the member the class inherits, or the free function, and
+    not the construction of a ``Ref`` pointer; nor is one with no argument."""
+    (tmp_path / "r.cpp").write_text(
+        "struct Dial { void Turn() {} void Ref() {} };\nstruct Wire { void Turn() {} };\n"
+        "template <class T> struct Held { T* operator->(); T* release() { return 0; } };\n"
+        "template <class T> struct Counted { Held<T> Ref(); Held<T> Ref(Wire* w);\n"
+        "  template <class U> Held<T> Ref(U* u); };\n"
+        "struct Lamp : Counted<Lamp> { void Glow() {} void On(Wire* w) {\n"
+        "  Ref().release(); Ref()->Glow(); Ref(w)->Glow(); Ref<Wire>(w)->Turn(); } };\n"
+        "Dial* Maybe(Wire* w) { return 0; }\n"
+        "void f(Wire* w) { Maybe(w)->Turn(); }\nvoid g() { Ref()->Turn(); }\n"
+        "void h(Wire* w) { Ref(w)->Turn(); }\n")
+    assert _calls(tmp_path, "Lamp::On") == ["Held::release", "Lamp::Glow", "Lamp::Glow", "?Turn"]
+    assert _calls(tmp_path, "f") == ["Dial::Turn"]
+    assert _calls(tmp_path, "g") == ["?Turn"]
+    assert _calls(tmp_path, "h") == ["Wire::Turn"]
+
+
 def test_a_definition_is_in_the_class_its_file_names(tmp_path: Path) -> None:
     """``using namespace a::b;`` then ``void Window::Go() {}``; a definition
     whose namespace the parse lost; and a name two namespaces have."""

@@ -467,17 +467,18 @@ class CppReceivers(CppTemplates):
         name = "".join(mask_type_arguments(node_text(function, source)).split())
         plain = name.partition("<")[0]
         made = plain if _last(plain) in _POINTERS else _FACTORIES.get(_last(plain))
+        own = self._own_class(place) if "::" not in plain else None
+        hidden = own is not None and self._declaring(
+            CppType(own), lambda r: self._has(r, plain)) is not None
         explicit = explicit_arguments(call, source)
         if explicit:
             of = self._closed(self._canonical(parse_type(explicit[0]), place), {})
-            return CppType(made, (of,)) if made is not None and of != OPAQUE else OPAQUE
-        if made is not None:
-            return self._constructed(CppType(made), call_arguments(call), place, source, depth)
+            known = made is not None and of != OPAQUE and not hidden
+            return CppType(made or "", (of,)) if known else OPAQUE
         if function.type == "identifier":
             if self._declared_before(function, name, source) is not None:
                 return OPAQUE  # a local that can be called
-            own = self._own_class(place)
-            if own is not None and self._declaring(CppType(own), lambda r: self._has(r, name)):
+            if own is not None and hidden:
                 return self._result(CppType(own), name, arguments) or OPAQUE
         elif function.type != "qualified_identifier":
             return OPAQUE
@@ -493,6 +494,9 @@ class CppReceivers(CppTemplates):
             for f in self._functions.get(full, ())
             if not f.variables and f.takes(arguments) and f.position in self._results
         }
+        if not results and plain == made and arguments == 1:
+            # No function of this name: ``RefPtr(p)`` constructs one.
+            return self._constructed(CppType(made), call_arguments(call), place, source, depth)
         return results.pop() if len(results) == 1 else OPAQUE
 
     @staticmethod
