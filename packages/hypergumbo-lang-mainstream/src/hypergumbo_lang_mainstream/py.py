@@ -1331,6 +1331,44 @@ DJANGO_MODEL_BASES = frozenset({"models.Model", "django.db.models.Model"})
 # Django URL pattern functions (call-based routing)
 # These emit UsageContext records for YAML pattern matching
 DJANGO_URL_FUNCTIONS = {"path", "re_path", "url"}
+#: The modules these URL functions come from, with the ones each exports. A
+#: ``path()`` call is a route registration only through one of them: a
+#: project's own ``path(name, handler)`` helper is not Django's (the rule the
+#: Starlette ``Route`` extractor below follows too). Tornado's ``url()``
+#: takes the same arguments and is recorded by the same extractor
+#: (tornado.yaml reads its ``args[0]``).
+_URL_FUNCTION_MODULES: dict[str, frozenset[str]] = {
+    "django.urls": frozenset({"path", "re_path"}),
+    "django.conf.urls": frozenset({"url", "re_path"}),
+    "tornado.web": frozenset({"url"}),
+    "tornado.routing": frozenset({"url"}),
+}
+
+
+def _django_url_function(
+    func: ast.expr, imports: dict[str, tuple[str, str]],
+) -> str | None:
+    """The URL function a call's callee names, or ``None`` (a project's own).
+
+    A bare name imported from a module of :data:`_URL_FUNCTION_MODULES`,
+    under any alias (``from django.urls import path as p``), or an attribute
+    of such a module written through its import (``urls.path`` after ``from
+    django import urls``, ``django.urls.path``).
+    """
+    if isinstance(func, ast.Name):
+        module, original = imports.get(func.id, ("", ""))
+        if original in _URL_FUNCTION_MODULES.get(module, ()):
+            return original
+        return None
+    if isinstance(func, ast.Attribute) and func.attr in DJANGO_URL_FUNCTIONS:
+        receiver = _dotted_parts(func.value) or []
+        written = ".".join(receiver)
+        if receiver and receiver[0] in imports:
+            module, original = imports[receiver[0]]
+            written = ".".join([module, original, *receiver[1:]])
+        if func.attr in _URL_FUNCTION_MODULES.get(written, ()):
+            return func.attr
+    return None
 
 # Flask/FastAPI call-based URL routing functions.
 # Flask's add_url_rule() is the call-based alternative to @app.route().
@@ -1885,14 +1923,9 @@ def _extract_django_usage_contexts(
         if not isinstance(node, ast.Call):
             continue
 
-        # Check if it's a Django URL function call
-        func_name = None
-        if isinstance(node.func, ast.Name):
-            func_name = node.func.id
-        elif isinstance(node.func, ast.Attribute):
-            func_name = node.func.attr
-
-        if func_name not in DJANGO_URL_FUNCTIONS:
+        # A Django URL function call: the name came from Django.
+        func_name = _django_url_function(node.func, imports or {})
+        if func_name is None:
             continue
 
         # Extract the URL pattern from the first argument
