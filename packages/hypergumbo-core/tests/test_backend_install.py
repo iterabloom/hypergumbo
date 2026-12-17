@@ -229,13 +229,34 @@ def test_a_library_that_is_not_the_pinned_one_is_refused(world: World, tmp_path:
         bi._check_jars(cache)
 
 
-def test_a_private_rust(world: World) -> None:
+def rust_manifest(**hashes: str) -> str:
+    return "".join(f'[pkg.{name}]\nurl = "https://h/{name}.gz"\nhash = "{digest * 64}"\n'
+                   f'xz_url = "https://h/{name}.xz"\nxz_hash = "{digest * 64}"\n' for name, digest in hashes.items())
+
+
+def serve_rust(world: World, kept: "str | None") -> None:
+    """The two files hypergumbo fetches, and a rustup that keeps ``kept`` as the manifest it used."""
     target, _ = bi._RUSTUP["linux-x64"]
-    manifest = world.serve(f"https://static.rust-lang.org/dist/channel-rust-{bi.RUST_VERSION}.toml", b"manifest")
+    manifest = world.serve(f"https://static.rust-lang.org/dist/channel-rust-{bi.RUST_VERSION}.toml",
+                           rust_manifest(cargo="a", rustc="b").encode())
     init = world.serve(f"https://static.rust-lang.org/rustup/archive/{bi.RUSTUP_VERSION}/{target}/rustup-init", b"elf")
     world.monkeypatch.setattr(bi, "RUST_MANIFEST_SHA256", manifest)
     world.monkeypatch.setitem(bi._RUSTUP, "linux-x64", (target, init))
     world.halves(True, [False, True])
+    ran = world.run
+
+    def run(argv, *, env, cwd, timeout=0):
+        if argv[0].endswith("rustup-init") and kept is not None:
+            lib = Path(env["RUSTUP_HOME"]) / "toolchains" / "1.94.0-x" / "lib" / "rustlib"
+            lib.mkdir(parents=True)
+            (lib / "multirust-channel-manifest.toml").write_text(kept)
+        return ran(argv, env=env, cwd=cwd, timeout=timeout)
+
+    world.monkeypatch.setattr(bi, "_run", run)
+
+
+def test_a_private_rust(world: World) -> None:
+    serve_rust(world, rust_manifest(rustc="b", cargo="a"))  # rustup writes it in its own order
     bi.install_backend("rust-analyzer", world.said.append)
     home = backend_tools_root() / "rust"
     command, env = world.commands[-1], world.environments[-1]
@@ -243,6 +264,23 @@ def test_a_private_rust(world: World) -> None:
     assert command[command.index("--default-toolchain") + 1] == bi.RUST_VERSION
     assert env["RUSTUP_HOME"] == str(home / "rustup") and env["CARGO_HOME"] == str(home / "cargo")
     assert f"export RUSTUP_HOME={home / 'rustup'}" in (backend_tools_root() / "bin" / "rust-analyzer").read_text()
+
+
+@pytest.mark.parametrize("kept", [
+    pytest.param(rust_manifest(cargo="a", rustc="c"), id="another hash"),
+    pytest.param(rust_manifest(cargo="a", extra="a"), id="another file"),
+    pytest.param(rust_manifest(cargo="a") + 'hash = "x"\n', id="a hash with no file beside it"),
+    pytest.param("", id="nothing in it"),
+    pytest.param(None, id="none kept"),
+])
+def test_rustup_worked_from_the_pinned_manifest(world: World, kept: "str | None") -> None:
+    """rustup fetches the manifest again for itself, so the copy IT used is the one to
+    check. Until it is, no script in ``bin`` starts what was installed."""
+    serve_rust(world, kept)
+    with pytest.raises(bi.InstallFailed, match="not the one this version of hypergumbo expects"):
+        bi.install_backend("rust-analyzer", world.said.append)
+    assert world.commands[-1][0].endswith("rustup-init")
+    assert not (backend_tools_root() / "bin" / "rust-analyzer").exists()
 
 
 @pytest.mark.parametrize("worked", [True, False])

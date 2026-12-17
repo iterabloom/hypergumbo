@@ -21,8 +21,10 @@ since is refused, whoever changed it:
   ``--ignore-scripts``, so no package runs code while it is installed;
 * scip-java: coursier fetches its jars, and each is then compared with
   ``backend_locks/scip-java-0.14.2.sha256``;
-* Rust: rustup checks every component against the release's manifest, and the
-  manifest is compared with the hash here first.
+* Rust: the release's manifest is compared with the hash here. rustup fetches
+  the manifest again for itself and checks every component against that copy, so
+  the copy it kept is then compared with the checked one, entry by entry, before
+  anything starts what it installed.
 
 A hash says the bytes are the ones this version of hypergumbo was released
 with. It does not say they were good.
@@ -38,6 +40,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess  # nosec B404 - npm, rustup-init, coursier and pip, at the user's request
@@ -306,6 +309,25 @@ def _install_scip_java(say: Callable[[str], None]) -> None:
     _starter("scip-java", launcher, first=(jdk / "bin",) if jdk else (), COURSIER_CACHE=cache, **own)
 
 
+#: One downloadable file of a Rust release manifest: its address and its hash.
+_RUST_FILE = re.compile(r'^(?:xz_)?url = "([^"]+)"\n(?:xz_)?hash = "([0-9a-f]{64})"$', re.MULTILINE)
+
+
+def _check_rust_manifest(rustup_home: Path, pinned: str) -> None:
+    """The manifest rustup worked from lists only files of the ``pinned`` one.
+
+    rustup writes its copy out again in its own layout, so the two are compared
+    by what they list (address and hash of each file), not byte by byte.
+    """
+    expected = set(_RUST_FILE.findall(pinned))
+    kept = [path.read_text(encoding="utf-8")
+            for path in rustup_home.glob("toolchains/*/lib/rustlib/multirust-channel-manifest.toml")]
+    if not kept or not all(_RUST_FILE.findall(text) and set(_RUST_FILE.findall(text)) <= expected
+                           and len(_RUST_FILE.findall(text)) == text.count('hash = "') for text in kept):
+        raise InstallFailed("the list of files rustup installed Rust from is not the one this version "
+                            "of hypergumbo expects, so it was not used")
+
+
 def _install_rust_analyzer(say: Callable[[str], None]) -> None:
     from .rust_analyzer_install import install_rust_analyzer
 
@@ -318,12 +340,13 @@ def _install_rust_analyzer(say: Callable[[str], None]) -> None:
     env = _environment()
     env.update(RUSTUP_HOME=str(home / "rustup"), CARGO_HOME=str(home / "cargo"))
     say(f"Installing Rust {RUST_VERSION} with rust-analyzer...")
-    _download(f"https://static.rust-lang.org/dist/channel-rust-{RUST_VERSION}.toml", RUST_MANIFEST_SHA256)
+    manifest = _download(f"https://static.rust-lang.org/dist/channel-rust-{RUST_VERSION}.toml", RUST_MANIFEST_SHA256)
     installer = home / "rustup-init"
     backend_tools_write(installer, _download(
         f"https://static.rust-lang.org/rustup/archive/{RUSTUP_VERSION}/{target}/rustup-init", sha256), executable=True)
     _checked([str(installer), "-y", "--no-modify-path", "--profile", "minimal", "--default-toolchain", RUST_VERSION,
               "-c", "rust-analyzer", "-c", "rust-src"], "rustup", env=env, cwd=home)
+    _check_rust_manifest(home / "rustup", manifest.decode())
     cargo = home / "cargo" / "bin"
     _starter("rust-analyzer", cargo / "rust-analyzer", first=(cargo,),
              RUSTUP_HOME=home / "rustup", CARGO_HOME=home / "cargo")
