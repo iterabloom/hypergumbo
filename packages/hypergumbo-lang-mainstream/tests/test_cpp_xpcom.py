@@ -16,21 +16,24 @@ from pathlib import Path
 import tree_sitter
 import tree_sitter_cpp
 
-from hypergumbo_lang_mainstream.cpp import _cpp_macro_respelling, analyze_cpp
+from hypergumbo_lang_mainstream.cpp import CppAnalyzer, _cpp_macro_respelling, analyze_cpp
 from hypergumbo_lang_mainstream.cpp_xpcom import (
-    XPCOM_MACROS, _split_args, foreign_definitions, xpcom_blanked, xpcom_macro_calls,
+    XPCOM_MACROS, _closing_paren, _split_args, foreign_definitions, xpcom_blanked,
+    xpcom_macro_calls,
     xpcom_parse,
 )
 
+_CPP = tree_sitter.Language(tree_sitter_cpp.language())
+
 _HEADER = """\
 namespace mozilla {
-class Console final : public nsIObserver, public nsITimerCallback {
+class Lantern final : public nsIObserver, public nsITimerCallback {
  public:
   NS_DECL_ISUPPORTS
   NS_DECL_NSIOBSERVER
   NS_DECL_NSITIMERCALLBACK
   NS_DECL_NSIRUNNABLE
-  explicit Console(int aX);
+  explicit Lantern(int aX);
   void Flush() {}
  private:
   int mX;
@@ -58,10 +61,10 @@ class Conn : public mozIStorageConnection {
 """
 
 _SOURCE = """\
-#include "console.h"
+#include "lantern.h"
 namespace mozilla {
 
-NS_IMPL_ISUPPORTS(Console, nsIObserver,
+NS_IMPL_ISUPPORTS(Lantern, nsIObserver,
                   nsITimerCallback)
 
 NS_IMPL_CYCLE_COLLECTION(Holder, mY)
@@ -97,16 +100,16 @@ def _analyze(tmp_path: Path, files: dict[str, str]) -> dict[str, object]:
 def test_members_after_a_class_body_macro_keep_their_lines(tmp_path: Path) -> None:
     """Without the table, ``NS_DECL_CYCLE_COLLECTING_ISUPPORTS`` and the next
     macro read as one declaration and ``Holder::Run`` starts two lines early."""
-    symbols = _analyze(tmp_path, {"console.h": _HEADER, "console.cpp": _SOURCE})
+    symbols = _analyze(tmp_path, {"lantern.h": _HEADER, "lantern.cpp": _SOURCE})
     run = symbols["mozilla::Holder::Run"]
     assert run.span.start_line == 22
-    assert symbols["mozilla::Console::Flush"].span.start_line == 9
-    assert symbols["mozilla::Console::mX"].kind == "field"
+    assert symbols["mozilla::Lantern::Flush"].span.start_line == 9
+    assert symbols["mozilla::Lantern::mX"].kind == "field"
 
 
 def test_class_body_declarations_are_override_facts(tmp_path: Path) -> None:
-    symbols = _analyze(tmp_path, {"console.h": _HEADER, "console.cpp": _SOURCE})
-    console = symbols["mozilla::Console"]
+    symbols = _analyze(tmp_path, {"lantern.h": _HEADER, "lantern.cpp": _SOURCE})
+    console = symbols["mozilla::Lantern"]
     assert console.meta["override_members"] == ["AddRef", "QueryInterface", "Release"]
     assert console.meta["virtual_members"] == ["AddRef", "QueryInterface", "Release"]
     # A written base spells nsIObserver and nsITimerCallback; none spells
@@ -119,16 +122,16 @@ def test_class_body_declarations_are_override_facts(tmp_path: Path) -> None:
     # Control: a class with no such macro carries no such fact.
     assert "override_members" not in (symbols["mozilla::Counted"].meta or {})
     # A declaration is no symbol: QueryInterface's is at NS_IMPL_ISUPPORTS.
-    query = symbols["mozilla::Console::QueryInterface"]
-    assert query.path.endswith("console.cpp")
+    query = symbols["mozilla::Lantern::QueryInterface"]
+    assert query.path.endswith("lantern.cpp")
 
 
 def test_defining_macros_are_methods_at_the_macro(tmp_path: Path) -> None:
-    symbols = _analyze(tmp_path, {"console.h": _HEADER, "console.cpp": _SOURCE})
+    symbols = _analyze(tmp_path, {"lantern.h": _HEADER, "lantern.cpp": _SOURCE})
     expected = {
-        "mozilla::Console::QueryInterface": ("NS_IMPL_ISUPPORTS", 4, 5),
-        "mozilla::Console::AddRef": ("NS_IMPL_ISUPPORTS", 4, 5),
-        "mozilla::Console::Release": ("NS_IMPL_ISUPPORTS", 4, 5),
+        "mozilla::Lantern::QueryInterface": ("NS_IMPL_ISUPPORTS", 4, 5),
+        "mozilla::Lantern::AddRef": ("NS_IMPL_ISUPPORTS", 4, 5),
+        "mozilla::Lantern::Release": ("NS_IMPL_ISUPPORTS", 4, 5),
         "mozilla::Holder::cycleCollection::TraverseNative": ("NS_IMPL_CYCLE_COLLECTION", 7, 7),
         "mozilla::Holder::cycleCollection::Unlink": ("NS_IMPL_CYCLE_COLLECTION", 7, 7),
         "mozilla::Holder::AddRef": ("NS_IMPL_CYCLE_COLLECTING_ADDREF", 8, 8),
@@ -160,10 +163,10 @@ def test_defining_macros_are_methods_at_the_macro(tmp_path: Path) -> None:
 def test_a_macro_the_tree_defines_itself_is_not_read(tmp_path: Path) -> None:
     compat = "#define NS_IMPL_ADDREF(x) int x##_count;\n"
     symbols = _analyze(tmp_path, {
-        "compat.h": compat, "console.h": _HEADER, "console.cpp": _SOURCE,
+        "compat.h": compat, "lantern.h": _HEADER, "lantern.cpp": _SOURCE,
     })
     assert "mozilla::Manual::AddRef" not in symbols
-    assert "mozilla::Console::AddRef" in symbols  # NS_IMPL_ISUPPORTS is still XPCOM's
+    assert "mozilla::Lantern::AddRef" in symbols  # NS_IMPL_ISUPPORTS is still XPCOM's
     # XPCOM's own header defining the macro leaves it on.
     assert foreign_definitions([("xpcom/base/nsISupportsImpl.h", compat.encode())]) == frozenset()
     assert foreign_definitions([("a/compat.h", compat.encode())]) == {"NS_IMPL_ADDREF"}
@@ -174,7 +177,7 @@ def test_call_finding_edges() -> None:
     import tree_sitter
     import tree_sitter_cpp
 
-    parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_cpp.language()))
+    parser = tree_sitter.Parser(_CPP)
     source = b"NS_IMPL_ADDREF(Unclosed\nint x;\n"
     assert xpcom_macro_calls(parser.parse(source), source) == []
     assert xpcom_macro_calls(parser.parse(b"int x;\n"), b"int x;\n") == []
@@ -210,7 +213,7 @@ struct { NS_DECL_ISUPPORTS int z; } unnamed;
 def test_a_class_head_macro_in_an_xpcom_file_is_respelled(tmp_path: Path) -> None:
     """``struct MOZ_STACK_CLASS Closure {`` misparses with no ``ERROR``; once
     the XPCOM calls are blanked the file has none either, so the class-head
-    respelling runs whenever it adds no damage (Gecko's BackgroundImpl.cpp)."""
+    respelling runs whenever it adds no damage (a nested stack-only struct)."""
     text = """\
 class Parent {
   NS_DECL_ISUPPORTS
@@ -231,18 +234,18 @@ class Parent {
 
 
 def test_a_nested_namespace_and_a_partly_qualified_class(tmp_path: Path) -> None:
-    """``namespace mozilla::dom::cache`` is one scope label; the class argument
-    ``cache::ReadStream`` repeats its last segment (Gecko's ReadStream.cpp)."""
+    """``namespace mozilla::dom::depot`` is one scope label; the class argument
+    ``depot::Spool`` repeats its last segment (a nested namespace)."""
     text = """\
-namespace mozilla::dom::cache {
-NS_IMPL_ISUPPORTS(cache::ReadStream, nsIInputStream);
+namespace mozilla::dom::depot {
+NS_IMPL_ISUPPORTS(depot::Spool, nsIInputStream);
 NS_IMPL_ISUPPORTS(Other, nsIInputStream);
 }
 """
-    symbols = _analyze(tmp_path, {"read_stream.cpp": text})
-    assert "mozilla::dom::cache::ReadStream::QueryInterface" in symbols
-    assert "mozilla::dom::cache::Other::AddRef" in symbols
-    assert not any("cache::cache" in name for name in symbols)
+    symbols = _analyze(tmp_path, {"spool.cpp": text})
+    assert "mozilla::dom::depot::Spool::QueryInterface" in symbols
+    assert "mozilla::dom::depot::Other::AddRef" in symbols
+    assert not any("depot::depot" in name for name in symbols)
 
 
 def test_a_class_defined_under_its_outer_class_name(tmp_path: Path) -> None:
@@ -261,18 +264,18 @@ class Outer::Inner {
 
 
 def test_the_class_info_variant(tmp_path: Path) -> None:
-    """nsConsoleService.cpp's shape: QueryInterface from the classinfo
+    """A classinfo service's shape: QueryInterface from the classinfo
     variant, beside macros outside the table that stay as they were."""
     text = """\
-NS_IMPL_ADDREF(nsConsoleService)
-NS_IMPL_RELEASE(nsConsoleService)
-NS_IMPL_CLASSINFO(nsConsoleService, nullptr,
+NS_IMPL_ADDREF(nsLanternService)
+NS_IMPL_RELEASE(nsLanternService)
+NS_IMPL_CLASSINFO(nsLanternService, nullptr,
                   nsIClassInfo::THREADSAFE | nsIClassInfo::SINGLETON, NS_CID)
-NS_IMPL_QUERY_INTERFACE_CI(nsConsoleService, nsIConsoleService, nsIObserver)
-NS_IMPL_CI_INTERFACE_GETTER(nsConsoleService, nsIConsoleService, nsIObserver)
+NS_IMPL_QUERY_INTERFACE_CI(nsLanternService, nsILanternService, nsIObserver)
+NS_IMPL_CI_INTERFACE_GETTER(nsLanternService, nsILanternService, nsIObserver)
 """
-    symbols = _analyze(tmp_path, {"console_service.cpp": text})
-    query = symbols["nsConsoleService::QueryInterface"]
+    symbols = _analyze(tmp_path, {"lantern_service.cpp": text})
+    query = symbols["nsLanternService::QueryInterface"]
     assert query.meta["expanded_from_macro"] == "NS_IMPL_QUERY_INTERFACE_CI"
     assert query.span.start_line == 5
 
@@ -280,9 +283,114 @@ NS_IMPL_CI_INTERFACE_GETTER(nsConsoleService, nsIConsoleService, nsIObserver)
 def test_a_respelling_that_adds_damage_is_not_kept() -> None:
     """A macro-headed member whose body starts on the next line reads whole;
     blanking the head line as a member macro would leave a stray body."""
-    parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_cpp.language()))
+    parser = tree_sitter.Parser(_CPP)
     source = b"class Holder {\n  NS_DECL_ISUPPORTS\n  FOO_METHOD(x)\n  { return 1; }\n};\n"
     calls = xpcom_macro_calls(parser.parse(source), source, frozenset())
     text, tree = xpcom_parse(parser, source, calls, _cpp_macro_respelling)
     assert text == xpcom_blanked(source, calls)
     assert not tree.root_node.has_error
+
+
+def test_an_unreadable_file_is_skipped_by_the_pre_scan(tmp_path: Path, monkeypatch) -> None:
+    """A file that cannot be read is skipped by the pre-scan as Pass 1 skips
+    it, and the rest of the run is analyzed; ``max_files`` bounds the reads."""
+    (tmp_path / "locked.cpp").write_text("int locked() { return 0; }\n")
+    (tmp_path / "open.cpp").write_text(_SOURCE)
+    (tmp_path / "open.h").write_text(_HEADER)
+    real = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self.name == "locked.cpp":
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    names = {s.qualified_name for s in analyze_cpp(tmp_path).symbols}
+    assert "mozilla::Lantern::QueryInterface" in names
+    analyzer = CppAnalyzer()
+    assert [p.rsplit("/", 1)[-1] for p, _ in analyzer._readable_files(tmp_path, None)] == [
+        "open.h", "open.cpp",
+    ]
+    assert len(list(analyzer._readable_files(tmp_path, 1))) == 1
+
+
+def test_a_macro_name_on_a_directive_line_is_not_a_call(tmp_path: Path) -> None:
+    text = """\
+#undef NS_IMPL_ADDREF
+#ifdef NS_DECL_FOO
+class Shown { void f(); };
+#endif
+#if defined(NS_IMPL_ISUPPORTS) && \\
+    defined(NS_DECL_ISUPPORTS)
+int guarded() { return 1; }
+#endif
+#ifndef NS_DECL_ISUPPORTS
+int other() { return 2; }
+#endif
+class After { public: void h() {} };
+int last() { return 0; }
+"""
+    source = text.encode()
+    assert xpcom_macro_calls(tree_sitter.Parser(_CPP).parse(source), source) == []
+    crlf = source.replace(b"\n", b"\r\n")
+    assert xpcom_macro_calls(tree_sitter.Parser(_CPP).parse(crlf), crlf) == []
+    symbols = _analyze(tmp_path, {"directives.cpp": text})
+    assert {"After::h", "last", "guarded", "other"} <= set(symbols)
+
+
+def test_a_macro_member_has_no_docstring(tmp_path: Path) -> None:
+    text = """\
+/// Docs for the class.
+class Lamp : public nsIFoo {
+  NS_DECL_ISUPPORTS
+};
+
+/// Comment above the impl macro.
+NS_IMPL_ISUPPORTS(Lamp, nsIFoo)
+/// Docs for helper.
+int helper(int a) { return a; }
+class Wick { public: NS_INLINE_DECL_REFCOUNTING(Wick)
+  /// Docs for Run.
+  void Run() {}
+};
+"""
+    symbols = _analyze(tmp_path, {"lamp.cpp": text})
+    for name in ("Lamp::QueryInterface", "Lamp::AddRef", "Wick::AddRef", "Wick::Release"):
+        assert symbols[name].docstring is None, name
+    assert symbols["helper"].docstring == "Docs for helper."
+
+
+def test_arguments_end_at_their_own_paren(tmp_path: Path) -> None:
+    """A ``)`` in a comment or a literal inside the arguments is not theirs;
+    an unclosed call stops at a blank line or a bound, not the file's end."""
+    assert _closing_paren(b"(M, mA /* see ) */, mB) x", 0) == 23
+    assert _closing_paren(b"(M, // a )\n mB) x", 0) == 15
+    assert _closing_paren(b"(M, \")\", ')') x", 0) == 13
+    assert _closing_paren(b"(M, /* open", 0) == -1
+    assert _closing_paren(b"(M, // open", 0) == -1
+    assert _closing_paren(b"(M, \"open\n)", 0) == -1
+    assert _closing_paren(b"(M, \"open", 0) == -1
+    assert _closing_paren(b"(M, \"a\\\"b\")", 0) == 11
+    assert _closing_paren(b"(M,\n\n mB)", 0) == -1
+    assert _closing_paren(b"(a / b) x", 0) == 7
+    assert _closing_paren(b"(" + b"a" * 9000 + b")", 0) == -1
+    text = """\
+class Hub : public nsISupports {
+  NS_DECL_CYCLE_COLLECTING_ISUPPORTS
+  NS_DECL_CYCLE_COLLECTION_CLASS(Hub)
+  void Go();
+};
+NS_IMPL_CYCLE_COLLECTION(Hub, mA /* see ) */, mB)
+void Hub::Go() {}
+int after(int x) { return x; }
+class Tail { void h(); };
+"""
+    symbols = _analyze(tmp_path, {"hub.cpp": text})
+    assert symbols["Hub::cycleCollection::Unlink"].span.start_line == 6
+    assert {"Hub::Go", "after", "Tail"} <= set(symbols)
+
+
+def test_the_iid_and_weak_reference_headers_are_xpcom_s_own() -> None:
+    defines = b"#define NS_INLINE_DECL_STATIC_IID(the_iid) static const nsIID& GetIID();\n"
+    assert foreign_definitions([("xpcom/base/nsID.h", defines)]) == frozenset()
+    assert foreign_definitions([("elsewhere/own.h", defines)]) == {"NS_INLINE_DECL_STATIC_IID"}

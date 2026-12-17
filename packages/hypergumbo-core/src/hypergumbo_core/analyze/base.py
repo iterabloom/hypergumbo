@@ -3550,10 +3550,16 @@ def populate_docstrings_from_tree(
     the target position until the actual declaration node is found.  This
     handles languages like Scala, Groovy, Ruby, and Elixir where the tree
     structure nests declarations inside body nodes.
+
+    A symbol a macro call expands to (meta ``expanded_from_macro``) gets
+    none: its span is the call's, and the comment before the call, or the
+    declaration the lookup drills to, belongs to something else.
     """
     for sym in symbols:
         if sym.docstring is not None or sym.span is None:
             continue
+        if (sym.meta or {}).get("expanded_from_macro"):
+            continue  # its span is the macro call's: a comment there is not its own
         start = (sym.span.start_line - 1, sym.span.start_col)
         node = root_node.named_descendant_for_point_range(start, start)
         if node is None:

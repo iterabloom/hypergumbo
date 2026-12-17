@@ -310,6 +310,7 @@ Why This Design
 """
 from __future__ import annotations
 
+import bisect
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, NamedTuple, Optional, TypeAlias
@@ -351,9 +352,11 @@ from hypergumbo_lang_mainstream.objcxx import cpp_view
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    ArityFlags,
     FileAnalysis,
     FileTypeNames,
     TreeSitterAnalyzer,
+    assemble_stable_id,
     canonical_type_names,
     emit_module_attribute_refs,
     file_type_names,
@@ -4251,6 +4254,10 @@ def _emit_xpcom_members(
     taken = {s.qualified_name for s in analysis.symbols if s.kind == "method"}
     unit = _cpp_unit(rel_path)
     file_stable_id = _analyzer._file_anchor(rel_path)
+    newlines = [i for i, byte in enumerate(source) if byte == 0x0A]
+    no_parameters = ArityFlags(
+        param_count=0, has_defaults=False, has_varargs=False, has_kwargs=False,
+    ).as_flags_str()
     for found in xpcom_members(tree, calls, bases):
         cls = classes.get(found.owner.id) if found.owner is not None else None
         if found.owner is not None and cls is None:
@@ -4276,8 +4283,8 @@ def _emit_xpcom_members(
             continue
         taken.add(qualified)
         call = found.call
-        start_line = source.count(b"\n", 0, call.start) + 1
-        end_line = source.count(b"\n", 0, call.end) + 1
+        start_line = bisect.bisect_left(newlines, call.start) + 1
+        end_line = bisect.bisect_left(newlines, call.end) + 1
         symbol = Symbol(
             id=_make_symbol_id(str(file_path), start_line, end_line, name, "method"),
             name=name,
@@ -4293,10 +4300,12 @@ def _emit_xpcom_members(
             origin=PASS_ID,
             origin_run_id=run.execution_id,
             meta={"expanded_from_macro": call.name, "runs_with_type": "trait_impl"},
-            stable_id=_analyzer.compute_stable_id(
-                found.scope, kind="method", name=name,
-                qualified_name=_cpp_scope_slot(found.scope, source, name),
-                file_stable_id=file_stable_id,
+            # No node of its own: no parameters, decorators or async marker
+            # to read, so the shared formula takes them as absent, at a cost
+            # that does not grow with the scope (a file of macros).
+            stable_id=assemble_stable_id(
+                "method", 0, no_parameters, "", file_stable_id, name,
+                _cpp_scope_slot(found.scope, source, name),
             ),
         )
         analysis.add_symbol(symbol)
@@ -4424,6 +4433,23 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: (``cpp_xpcom.foreign_definitions``), live only inside ``analyze()``.
     _xpcom_foreign: Optional[frozenset[str]] = None
 
+    def _readable_files(
+        self, repo_root: Path, max_files: Optional[int],
+    ) -> Iterator[tuple[str, bytes]]:
+        """The files Pass 1 reads, as ``(path, bytes)``, for the XPCOM
+        pre-scan: in its order, an unreadable one skipped as Pass 1 skips it
+        (an ``OSError``), and no more than ``max_files`` read ones."""
+        read = 0
+        for path in self._find_source_files(repo_root):
+            if max_files is not None and read >= max_files:
+                return
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            read += 1
+            yield str(path), data
+
     def analyze(
         self, repo_root: Path, max_files: Optional[int] = None,
     ) -> AnalysisResult:
@@ -4436,9 +4462,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
         self._forward_classes = []
-        self._xpcom_foreign = foreign_definitions(
-            (str(path), path.read_bytes()) for path in find_cpp_files(repo_root)
-        )
+        self._xpcom_foreign = foreign_definitions(self._readable_files(repo_root, max_files))
         try:
             result = super().analyze(repo_root, max_files)
             result.import_scopes = dict(self._import_scopes)

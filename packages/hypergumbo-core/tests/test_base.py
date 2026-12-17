@@ -1917,6 +1917,15 @@ class TestPopulateDocstringsFromTree:
         populate_docstrings_from_tree(root, source, [sym])
         assert sym.docstring == "Computes the hash."
 
+    def test_skips_a_symbol_expanded_from_a_macro(self) -> None:
+        """A macro's member spans the call: the comment before it is not its."""
+        root = MagicMock()
+        sym = self._make_sym(start_line=2, start_col=0)
+        sym.meta = {"expanded_from_macro": "NS_IMPL_ISUPPORTS"}
+        populate_docstrings_from_tree(root, b"// Not its.\nNS_IMPL_ISUPPORTS(A)", [sym])
+        assert sym.docstring is None
+        root.named_descendant_for_point_range.assert_not_called()
+
     def test_skips_existing_docstring(self) -> None:
         """Does not overwrite a symbol that already has a docstring."""
         root = MagicMock()

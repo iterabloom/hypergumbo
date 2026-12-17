@@ -201,6 +201,7 @@ XPCOM_INTERFACE_DECL = re.compile(r"NS_DECL_([A-Z][A-Z0-9_]*)")
 XPCOM_HEADERS: frozenset[str] = frozenset({
     "nsISupportsImpl.h", "nsISupportsUtils.h", "nsISupportsBase.h",
     "nsCycleCollectionParticipant.h", "nsWrapperCache.h", "nsIClassInfoImpl.h",
+    "nsID.h", "nsWeakReference.h",
 })
 
 _MACRO_TOKEN = re.compile(rb"\bNS_[A-Z0-9_]+\b")
@@ -268,18 +269,91 @@ def foreign_definitions(files: Iterable[tuple[str, bytes]]) -> frozenset[str]:
     return frozenset(found)
 
 
+#: How far a call's arguments may run past its ``(``: an unclosed ``NAME(``
+#: costs one bounded scan, not one to the end of the file.
+_ARGS_LIMIT = 8192
+#: A blank line ends the search for a ``)``: a macro call's arguments do not
+#: hold one.
+_BLANK_LINE = re.compile(rb"\n[ \t\r]*\n")
+#: The bytes the search for a ``)`` stops at: parentheses, quotes, slashes.
+_PAREN_EVENT = re.compile(rb"[()\"'/]")
+
+
 def _closing_paren(source: bytes, start: int) -> int:
-    """The byte after the ``)`` matching ``source[start] == "("``; -1 if none."""
+    """The byte after the ``)`` matching ``source[start] == "("``, skipping
+    comments and string or character literals; -1 if there is none before a
+    blank line or :data:`_ARGS_LIMIT` bytes (``NS_IMPL_CYCLE_COLLECTION(M,
+    mA /* see ) */, mB)`` closes at its last ``)``)."""
+    blank = _BLANK_LINE.search(source, start, start + _ARGS_LIMIT)
+    stop = blank.start() if blank is not None else min(len(source), start + _ARGS_LIMIT)
     depth = 0
-    for i in range(start, len(source)):
+    i = start
+    while (event := _PAREN_EVENT.search(source, i, stop)) is not None:
+        i = event.start()
         char = source[i]
-        if char == 0x28:
-            depth += 1
-        elif char == 0x29:
-            depth -= 1
-            if depth == 0:
-                return i + 1
+        if char == 0x2F:  # a comment, or a lone slash
+            follow = source[i + 1:i + 2]
+            if follow == b"*":
+                close = source.find(b"*/", i + 2, stop)
+                if close < 0:
+                    return -1
+                i = close + 2
+            elif follow == b"/":
+                newline = source.find(b"\n", i, stop)
+                if newline < 0:
+                    return -1
+                i = newline + 1
+            else:
+                i += 1
+            continue
+        if char in (0x22, 0x27):  # " or '
+            i = _literal_end(source, i, stop)
+            if i < 0:
+                return -1
+            continue
+        depth += 1 if char == 0x28 else -1
+        if depth == 0:
+            return i + 1
+        i += 1
     return -1
+
+
+def _literal_end(source: bytes, start: int, stop: int) -> int:
+    """The byte after the string or character literal opening at ``start``;
+    -1 if it does not close on its line before ``stop``."""
+    quote = source[start]
+    i = start + 1
+    while i < stop:
+        char = source[i]
+        if char == 0x5C:  # backslash escapes the next byte
+            i += 2
+            continue
+        if char == quote:
+            return i + 1
+        if char == 0x0A:
+            return -1
+        i += 1
+    return -1
+
+
+def _strip_comments(text: str) -> str:
+    """``text`` without its ``/* .. */`` and ``// ..`` comments."""
+    return re.sub(r"/\*.*?\*/|//[^\n]*", " ", text, flags=re.S)
+
+
+def _on_directive_line(source: bytes, start: int) -> bool:
+    """Whether byte ``start`` is on a preprocessor directive's line,
+    continuation lines included (``#undef NS_IMPL_ADDREF``, ``#if
+    defined(NS_DECL_FOO) && \\`` then the next line)."""
+    line = source.rfind(b"\n", 0, start) + 1
+    while line > 0:
+        last = line - 2  # the byte before the previous line's newline
+        if last >= 0 and source[last] == 0x0D:
+            last -= 1
+        if last < 0 or source[last] != 0x5C:
+            break
+        line = source.rfind(b"\n", 0, line - 1) + 1
+    return source[line:start].lstrip(b" \t").startswith(b"#")
 
 
 def _split_args(text: str) -> tuple[str, ...]:
@@ -316,7 +390,9 @@ def xpcom_macro_calls(
     tree: "tree_sitter.Tree", source: bytes, foreign: frozenset[str] = frozenset(),
 ) -> list[MacroCall]:
     """Every call of a table macro in ``source`` that is code (not in a
-    comment, string or ``#define``), with ``foreign`` names left out."""
+    comment, a string or a preprocessor directive's line: ``#define``,
+    ``#undef``, ``#ifdef``, ``#if defined(..)``), with ``foreign`` names
+    left out."""
     if b"NS_" not in source:
         return []
     calls: list[MacroCall] = []
@@ -336,9 +412,9 @@ def xpcom_macro_calls(
             closing = _closing_paren(source, after)
             if closing < 0:
                 continue
-            args = _split_args(source[after + 1:closing - 1].decode("utf-8", "replace"))
+            args = _split_args(_strip_comments(source[after + 1:closing - 1].decode("utf-8", "replace")))
             end = closing
-        if not _is_code(tree, match.start(), match.end()):
+        if _on_directive_line(source, match.start()) or not _is_code(tree, match.start(), match.end()):
             continue
         calls.append(MacroCall(name, match.start(), end, args))
         position = end
