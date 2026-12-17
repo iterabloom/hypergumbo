@@ -11,7 +11,10 @@ once.
 How It Works
 ------------
 :func:`tokenize` scans with one regular expression. Comments and preprocessor
-lines (``#ifdef XP_WIN``, with ``\\``-continued lines) yield no token. The text
+lines (``#ifdef XP_WIN``, with ``\\``-continued lines) yield no token. A
+string with no closing quote is one token to the end of its line, so the scan
+reads each character once: were the quote required, every escaped ``\\"``
+in it would start a new failing scan of the rest of the line. The text
 of BOTH branches of a conditional is kept: which one a build takes is not known
 here, and a declaration under ``#if defined(XP_WIN)`` is still a declaration a
 reader looks for. (None of the three languages writes ``#`` anywhere else.)
@@ -41,7 +44,7 @@ _Out = TypeVar("_Out")
 _TOKEN = re.compile(
     r"""
       (?P<skip>\s+|//[^\n]*|/\*.*?(?:\*/|\Z)|\#(?:[^\n\\]|\\.)*)
-    | (?P<token>"(?:[^"\\\n]|\\.)*"|[A-Za-z_]\w*|-?\d[\w.]*|::|\.\.\.|.)
+    | (?P<token>"(?:[^"\\\n]|\\.)*"?|[A-Za-z_]\w*|-?\d[\w.]*|::|\.\.\.|.)
     """,
     re.VERBOSE | re.DOTALL,
 )

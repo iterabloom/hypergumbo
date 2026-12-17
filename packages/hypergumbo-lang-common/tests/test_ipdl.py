@@ -235,6 +235,16 @@ def test_tokens_keep_their_place_and_drop_comments() -> None:
     ]
 
 
+def test_an_unclosed_string_is_one_token_to_the_end_of_its_line() -> None:
+    # Each escaped quote of an unclosed string must not start a scan of the
+    # rest of the line again: the string is one token, read once.
+    escaped = '"' + '\\"' * 2000
+    tokens = tokenize(f'{escaped}\nnext "a\\\nb')
+    assert [(t.text, t.line) for t in tokens] == [
+        (escaped, 1), ("next", 2), ('"a\\\nb', 2),
+    ]
+
+
 def test_token_reader_groups_names_and_joins() -> None:
     assert [joined(p) for p in split_at_commas(tokenize("unsigned  long a, map<b, c> d"))] == [
         "unsigned long a", "map<b,c>d",
