@@ -429,26 +429,31 @@ def admitted_inheritance_edges(
             yield edge, False
 
 
-def inheritance_path_edge_ids(
+def inheritance_paths_from(
     ancestor_id: str,
-    descendant_id: str,
     one_hop: dict[str, list[str]],
     hop_edge: dict[tuple[str, str], str],
-) -> list[str]:
-    """The inheritance edge ids joining ``descendant_id`` up to ``ancestor_id``.
+) -> Callable[[str], list[str]]:
+    """The inheritance edge ids joining each descendant up to ``ancestor_id``,
+    as a function of the descendant.
 
-    Breadth-first over the one-hop ``parent -> [children]`` map, so the path is
+    Breadth-first over the one-hop ``parent -> [children]`` map, so a path is
     a SHORTEST one; under a diamond it is one justification among several, not
     all of them. Ordered from the descendant's own edge upward — the order a
     reader follows ("C implements I2, I2 extends I1, ...").
     ``hop_edge[(parent, child)]`` is the first admitted edge seen for that hop.
-    Returns ``[]`` when the descendant is unreachable, which the transitive
-    closure the linker iterates rules out.
+
+    The walk does not depend on the descendant: a class's predecessor is the
+    parent that first reaches it, in an order fixed by the map alone, so one
+    walk from the ancestor answers every descendant, and the linker makes it
+    once per ancestor rather than once per dispatch edge. A descendant the
+    walk does not reach (which the transitive closure the linker iterates
+    rules out) has the path ``[]``.
     """
     predecessor: dict[str, str] = {}
     frontier = [ancestor_id]
     seen = {ancestor_id}
-    while frontier and descendant_id not in predecessor:
+    while frontier:
         next_frontier: list[str] = []
         for parent in frontier:
             for child in one_hop.get(parent, ()):
@@ -458,15 +463,19 @@ def inheritance_path_edge_ids(
                 predecessor[child] = parent
                 next_frontier.append(child)
         frontier = next_frontier
-    if descendant_id not in predecessor:  # pragma: no cover - closure guarantees reach
-        return []
-    path: list[str] = []
-    node = descendant_id
-    while node != ancestor_id:
-        parent = predecessor[node]
-        path.append(hop_edge[(parent, node)])
-        node = parent
-    return path
+
+    def path_to(descendant_id: str) -> list[str]:
+        if descendant_id not in predecessor:
+            return []
+        path: list[str] = []
+        node = descendant_id
+        while node != ancestor_id:
+            parent = predecessor[node]
+            path.append(hop_edge[(parent, node)])
+            node = parent
+        return path
+
+    return path_to
 
 
 def close_parent_to_children_transitively(
@@ -975,6 +984,8 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         parent_class = class_symbols.get(parent_id)
         if not parent_class:  # pragma: no cover - defensive for malformed inheritance
             continue
+        # The paths to this parent's descendants, walked at its first edge.
+        paths_to: Callable[[str], list[str]] | None = None
 
         # Get methods on this parent class
         parent_methods = methods_by_class.get(parent_id, [])
@@ -1044,6 +1055,10 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                 # relocates to ``rank_score`` alongside the fan-out dampener,
                 # leaving detection confidence at the derived in-band base.
                 rank = _dispatch_rank(override, num_overrides)
+                if paths_to is None:
+                    paths_to = inheritance_paths_from(
+                        parent_id, one_hop_parents_to_children, hop_edge,
+                    )
 
                 edge = Edge.create(
                     src=parent_method.id,
@@ -1059,10 +1074,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                     evidence_type="type_hierarchy",
                     derived_from=[
                         parent_method.id, override.id,
-                        *inheritance_path_edge_ids(
-                            parent_id, class_of_method[override.id],
-                            one_hop_parents_to_children, hop_edge,
-                        ),
+                        *paths_to(class_of_method[override.id]),
                     ],
                 )
                 new_edges.append(edge)
