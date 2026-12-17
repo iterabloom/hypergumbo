@@ -138,8 +138,10 @@ Prohibited zones (claim: zero unsanitized reach):
 - ``install_artifact``
 
 **install-embeddings-no-host-fs** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-embeddings does not write directly to arbitrary filesystem
-paths. The pip subprocess writes to site-packages on its own;
-hypergumbo's code does not write outside its wrappers.
+paths. The pip subprocess writes to site-packages on its own, and
+the Hugging Face library writes the model it downloads to its own
+cache ($HF_HOME, default ~/.cache/huggingface); hypergumbo's code
+does not write outside its wrappers.
 
 **install-embeddings-no-install-artifact** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-embeddings does not copy install artifacts to ~/.local/bin
 or similar (no install_artifact wrapper calls).

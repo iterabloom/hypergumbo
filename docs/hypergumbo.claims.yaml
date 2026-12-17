@@ -293,8 +293,10 @@ claims:
   - id: install-embeddings-no-host-fs
     text: |
       install-embeddings does not write directly to arbitrary filesystem
-      paths. The pip subprocess writes to site-packages on its own;
-      hypergumbo's code does not write outside its wrappers.
+      paths. The pip subprocess writes to site-packages on its own, and
+      the Hugging Face library writes the model it downloads to its own
+      cache ($HF_HOME, default ~/.cache/huggingface); hypergumbo's code
+      does not write outside its wrappers.
     constraint:
       taint_flow:
         source_taint: install_embeddings_entry
