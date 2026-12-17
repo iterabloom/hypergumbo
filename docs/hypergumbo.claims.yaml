@@ -62,6 +62,7 @@ extra_catalogs:
     - hypergumbo-self-catalog/install_embeddings_sources.yaml
     - hypergumbo-self-catalog/build_grammars_sources.yaml
     - hypergumbo-self-catalog/install_rust_analyzer_sources.yaml
+    - hypergumbo-self-catalog/install_backend_sources.yaml
     - hypergumbo-self-catalog/add_extras_sources.yaml
     - hypergumbo-self-catalog/repo_content_sources.yaml
   sinks:

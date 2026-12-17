@@ -44,7 +44,7 @@ Both checks above read the Python. ``scripts/io-manifest`` watches the process i
 | **violated** | 0 | the tool found flows contradicting the claim |
 | **inconclusive** | 0 | the analysis could not see enough to confirm |
 | **confirmed** | 0 | checked and held |
-| **confirmed_with_caveats** | 23 | held, but on the strength of an entry this repository supplied about itself |
+| **confirmed_with_caveats** | 25 | held, but on the strength of an entry this repository supplied about itself |
 
 A ``confirmed_with_caveats`` verdict is the qualified form of confirmed: the claim held everywhere the analysis could see, and every caveat names something it could NOT see — control leaving the process at a subprocess launch, a sanitizer this repository declared about itself and the tool takes on trust, a method the sink catalogue declares reached through a receiver whose type could not be determined, or the verdict's own closed-world SCOPE over the receivers that could be typed.
 
@@ -120,14 +120,14 @@ Prohibited zones (claim: zero unsanitized reach):
 - ``dev_zone``
 - ``host_fs``
 
-**install-backend-no-host-fs** — install-backend writes ONLY through the install_artifact wrappers,
+**install-backend-no-host-fs** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-backend writes ONLY through the install_artifact wrappers,
 which raise on any path outside hypergumbo's own folder
 ($XDG_DATA_HOME/hypergumbo/backends). The installers it starts (npm,
 coursier, rustup-init) are pointed at that folder; pip writes the
 hypergumbo package to site-packages on its own, and a rustup the user
 already has adds rust-analyzer where it keeps its components.
 
-**install-backend-no-dev-zone** — install-backend does not transitively reach dev-zone code paths.
+**install-backend-no-dev-zone** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-backend does not transitively reach dev-zone code paths.
 
 ### Entry-point category: ``install_embeddings_entry``
 

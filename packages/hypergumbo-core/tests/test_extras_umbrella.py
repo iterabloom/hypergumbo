@@ -453,6 +453,18 @@ class TestGrammarsHelpers:
         assert "Failed to build grammars" in err
         assert "lean" in err
 
+    def test_without_a_c_compiler_they_are_skipped_not_failed(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        from hypergumbo_core.cli import _install_grammars, cmd_add_extras
+
+        monkeypatch.setattr("hypergumbo_core.c_compiler.has_c_compiler", lambda: False)
+        monkeypatch.setattr("hypergumbo_core.cli.build_all_grammars", lambda quiet: {"lean": False})
+        monkeypatch.setattr("hypergumbo_core.cli._extras_components",
+                            lambda: [("grammars", lambda: False, _install_grammars, None)])
+        assert cmd_add_extras(Namespace(check=False, skip=None, quiet=False)) == 0
+        assert "skipped       grammars         no C compiler" in capsys.readouterr().out
+
     def test_uninstall_grammars_success(self) -> None:
         from hypergumbo_core.cli import _uninstall_grammars
 
