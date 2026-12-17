@@ -120,8 +120,18 @@ def _short_name(name: str) -> str:
 
 
 def _is_cfg_test(ann: dict[str, object]) -> bool:
+    """``#[cfg(test)]``, or ``test`` among the conditions of one ``all(...)``.
+
+    The analyzer splits a condition at its commas, so ``all(test, unix)`` reads
+    ``["all(test", "unix)"]``. ``any(test, ..)`` and ``not(test)`` also hold
+    outside a test build and are not test-only; a nested group is not read.
+    """
     args = ann.get("args")
-    return ann.get("name") == "cfg" and isinstance(args, list) and args == ["test"]
+    if ann.get("name") != "cfg" or not isinstance(args, list):
+        return False
+    text = ",".join(str(arg) for arg in args)
+    inner = text[len("all("):-1] if text.startswith("all(") and text.endswith(")") else text
+    return "test" in inner.split(",")
 
 
 def rust_export_name(sym: Symbol) -> str | None:

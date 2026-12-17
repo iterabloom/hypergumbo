@@ -12,6 +12,8 @@ which one fact is removed and the edge must not appear.
 """
 from __future__ import annotations
 
+import pytest
+
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +101,18 @@ class TestExportName:
         assert rust_export_name(_rust("f", {"name": "inline", "args": [], "kwargs": {}})) is None
         cfg_test = {"name": "cfg", "args": ["test"], "kwargs": {}}
         assert rust_export_name(_rust("neqo_t", NO_MANGLE, cfg_test)) is None
+
+    @pytest.mark.parametrize("args, exported", [
+        (["all(test", "unix)"], False),
+        (["all(unix", "test)"], False),
+        (["all(unix", "not(test))"], True),
+        (["not(test)"], True),
+        (["any(test", "unix)"], True),
+        (["unix"], True),
+    ])
+    def test_test_only_is_read_from_a_compound_condition(self, args: list[str], exported: bool) -> None:
+        cfg = {"name": "cfg", "args": args, "kwargs": {}}
+        assert (rust_export_name(_rust("neqo_t", NO_MANGLE, cfg)) == "neqo_t") is exported
 
 
 class TestCppToRust:
