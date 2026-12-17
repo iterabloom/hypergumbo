@@ -128,7 +128,8 @@ def test_the_probe_result_reaches_the_slice_invocation() -> None:
     invocation = re.search(
         # ``PYTHONPATH= ``: the installed build runs its own code, never a
         # worktree's (test_smart_test_recorders.py pins why and that it holds).
-        r"^\s*PYTHONPATH= \$STABLE_HG slice --files \"\$CHANGED_FILE_LIST\"(.*?)"
+        # The variables before it ask for the plain map (scripts/lib/plain_map.py).
+        r"^\s*(?:HYPERGUMBO_\w+=0 )*PYTHONPATH= \$STABLE_HG slice --files \"\$CHANGED_FILE_LIST\"(.*?)"
         r"--output \"\$SLICE_OUTPUT\"",
         text,
         re.MULTILINE | re.DOTALL,

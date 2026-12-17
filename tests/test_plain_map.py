@@ -6,6 +6,7 @@ analysed code stops a run that has no terminal. Every script that starts an
 analysis therefore turns them off first (``scripts/lib/plain_map.py``, or the
 same three variables in a shell script).
 """
+# covers: scripts/*
 from __future__ import annotations
 
 import re
