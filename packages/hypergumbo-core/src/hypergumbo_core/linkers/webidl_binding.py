@@ -59,6 +59,8 @@ PASS_ID = make_pass_id("webidl-binding-linker")
 _PLAIN = re.compile(
     r"\b(?:bool|u?int(?:\d+_t)?|unsigned|long|short|char|size_t|float|double)\b|String\b|Value\b"
 )
+#: One that holds many of them, which no single value goes to.
+_MANY = re.compile(r"\b(?:Sequence|Record)<")
 _NUMBER = re.compile(r"\b(?:u?int(?:\d+_t)?|unsigned|long|short|char|size_t)\b")
 #: IDL type to what its C++ parameter's type must contain.
 _PARAMETER_TYPES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
@@ -106,8 +108,12 @@ def _calls(member: "Symbol") -> Iterator[_Call]:
     """The calls of ``member``: one, or an attribute's getter and setter."""
     facts = _facts(member)
     resolved = [str(t) for t in facts.get("arg_types") or ()]
-    written = [str(p.get("type")) for p in (member.meta or {}).get("parameters") or ()]
-    types = list(zip(written or resolved, resolved, strict=True))
+    parameters = (member.meta or {}).get("parameters") or ()
+    types = [(t, t) for t in resolved] if member.kind == "attribute" else [
+        # ``any... rest`` comes as one sequence.
+        ("sequence<>",) * 2 if p.get("variadic") else (str(p.get("type")), t)
+        for p, t in zip(parameters, resolved, strict=True)
+    ]
     for at, names in enumerate(facts.get("calls") or ()):
         getter = member.kind == "attribute" and at == 0
         taken = [] if getter else types
@@ -139,7 +145,9 @@ def _type_fits(
         return True  # the C++ side has the typedef too
     for idl, cpp in _PARAMETER_TYPES:
         if idl.fullmatch(name):
-            return cpp.search(parameter) is not None
+            return cpp.search(parameter) is not None and (
+                "<" in name or _MANY.search(parameter) is None
+            )
     # An interface, a dictionary or an enum is a class; any other name may be
     # a typedef no file of the run holds.
     return name not in declared or _PLAIN.search(parameter) is None
