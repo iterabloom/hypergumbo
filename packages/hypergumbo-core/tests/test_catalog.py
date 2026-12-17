@@ -216,6 +216,7 @@ class TestCatalogCompleteness:
             "thrift": "thrift",
             "capnp": "capnp",
             "ipdl": "ipdl",
+            "webidl": "webidl",
             "powershell": "powershell",
             "gdscript": "gdscript",
             "starlark": "starlark",

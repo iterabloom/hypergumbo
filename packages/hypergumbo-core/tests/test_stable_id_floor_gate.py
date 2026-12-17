@@ -565,6 +565,12 @@ CASES: dict[str, SiblingCase] = {
         "interface A {\n  run @0 (x :Int32) -> (y :Int32);\n}\n",
         "interface B {\n  run @0 (x :Int32, z :Int32) -> (y :Int32);\n}\n"
         "struct Box {\n  size @0 :Int32;\n}\n"),
+    "webidl": SiblingCase(
+        "src/Demo.webidl", "", "interface A {\n  undefined run(long x);\n};\n",
+        "interface B {\n  constructor(long x);\n  undefined run(long x);\n"
+        "  undefined run(long x, boolean y);\n  attribute long size;\n};\n"
+        "dictionary Box { long size; };\nenum Mode { \"on\" };\n"
+        "interface mixin Mix { undefined go(); };\nnamespace Tools { undefined go(); };\n"),
     "ipdl": SiblingCase(
         "src/PDemo.ipdl", "namespace demo {\n",
         "struct A { int x; };\nprotocol PA {\nparent:\n  async Run(int x);\n};\n",
@@ -1497,6 +1503,9 @@ PARENT_CASES: dict[str, SiblingCase] = {
         "src/Two.svelte", "<script>\n  let x = 1;\n</script>\n", "<div>\n", "<section>\n",
         "  {#if x}<slot />{/if}\n  <button on:click={go}>go</button>\n",
         "</div>\n", "</section>\n"),
+    "webidl-parents": _two(
+        "src/Two.webidl", "", "interface A {\n", "interface B {\n",
+        "  undefined run(long x);\n  attribute long size;\n", "};\n"),
     "ipdl-parents": _two(
         "src/PTwo.ipdl", "", "protocol PA {\nparent:\n", "protocol PB {\nparent:\n",
         "  async Run(int x);\n", "};\n"),

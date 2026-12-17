@@ -5853,6 +5853,7 @@ LANGUAGE_ANALYZERS: list[tuple[frozenset[str], str, str, str]] = [
     (frozenset({"thrift"}), "thrift", "analyze_thrift", "Thrift"),
     (frozenset({"capnp"}), "capnp", "analyze_capnp", "Cap'n Proto"),
     (frozenset({"ipdl"}), "ipdl", "analyze_ipdl", "IPDL"),
+    (frozenset({"webidl"}), "webidl", "analyze_webidl", "WebIDL"),
     (frozenset({"powershell"}), "powershell", "analyze_powershell", "PowerShell"),
     (frozenset({"gdscript"}), "gdscript", "analyze_gdscript", "GDScript"),
     (frozenset({"starlark"}), "starlark", "analyze_starlark", "Starlark"),

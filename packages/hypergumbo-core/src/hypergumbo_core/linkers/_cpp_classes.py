@@ -38,6 +38,9 @@ if TYPE_CHECKING:
     from ..ir import Symbol
     from .registry import LinkerContext
 
+#: The languages whose declarations a build turns into C++.
+INTERFACE_DEFINITION_LANGUAGES = frozenset({"ipdl", "webidl", "xpidl"})
+
 #: Templates that hold or point at ONE object of their argument's type: a call
 #: through one runs that type's method. Mozilla's and the standard library's.
 _POINTER_TEMPLATE = re.compile(

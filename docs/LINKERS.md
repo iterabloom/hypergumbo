@@ -83,10 +83,11 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | vue_component | Infrastructure | Vue `import` paths → `.vue` component files, establishing composition edges. |
 | vue_template_method | Framework | Vue template event-handler directives → script methods via `handler_expression` metadata matching within the same file. |
 | wasm_bindgen | Bridge | JavaScript / TypeScript imports from a wasm-pack `pkg/` directory ↔ Rust functions annotated with `#[wasm_bindgen]`. |
+| webidl_binding | Framework | Gecko WebIDL: each operation, attribute and constructor → the C++ method the generated binding calls (`CacheStorage.open` → `CacheStorage::Open`), on the class `Bindings.conf` names or `mozilla::dom::<Interface>`, via `dispatches_to`. |
 | websocket | Protocol | Socket.io, native WebSocket, Django Channels, FastAPI WebSocket — senders ↔ receivers by event name. |
 | yjs_crdt | Framework | Yjs shared-type reactive data flow — writers → observers via `crdt_publishes` edges. |
 
-**Count:** 66 linkers — Protocol 11, Bridge 11, Framework 33, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
+**Count:** 67 linkers — Protocol 11, Bridge 11, Framework 34, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
 
 Subcategory assignments above are the initial baseline per ADR-3bbb Appendix B; borderline cases (e.g., `grpc` is framework-specific in protocol but cross-language in use) are documented in that ADR's appendix and will be refined as the subcategory vocabulary matures.
 

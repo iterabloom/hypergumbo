@@ -468,6 +468,12 @@ _PASS_METADATA: Dict[str, Dict[str, Any]] = {
         "languages": ["ipdl"],
         "backend": "pattern",
     },
+    "webidl": {
+        "description": "WebIDL interfaces, members, dictionaries",
+        "availability": "core",
+        "languages": ["webidl"],
+        "backend": "pattern",
+    },
     "handlebars": {
         "description": "Handlebars partials and block helpers",
         "availability": "core",

@@ -1025,8 +1025,11 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``protocol``: ``managers``, ``manages``, ``parent_impl``, "
                 "``child_impl``. On an ipdl message: ``received_by`` (the "
                 "sides whose Recv method runs), ``sync``, ``returns``, "
-                "``cpp_types``, ``constructs``. Read by the ipdl-actor "
-                "linker."),
+                "``cpp_types``, ``constructs``. On a webidl container: "
+                "``native_types`` (the C++ classes its members run on), "
+                "``partial``; on a webidl member: ``calls`` (the names of "
+                "each C++ call it makes), ``arg_types``, ``static``. Read by "
+                "the ipdl-actor and webidl-binding linkers."),
     MetaKeySpec("concepts", AXIS_SYMBOL_META,
                 "Framework/language concepts attached to a symbol, as a list "
                 "of ``{concept, framework, ...}`` dicts. (A literal example "

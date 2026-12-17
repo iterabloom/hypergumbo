@@ -58,7 +58,7 @@ Limitations
   symbol's `virtual_members`, or a pure virtual's own `virtual` modifier), or
   the child declares it `override` / `final`. So `new` and plain name-hiding
   methods get no edge, and a concrete base's virtual/override pair does. A
-  `static` method never dispatches in C#, Java, C++, Swift or Dart
+  `static` method never dispatches in C#, Java, C++, Swift, Dart or WebIDL
   (`STATIC_BOUND_LANGUAGES`, plus the C++ class's `static_members`). Not
   checked: overloads of one name with different signatures, which still pair
 """
@@ -155,7 +155,7 @@ OVERRIDE_KEYWORD_LANGUAGES: frozenset[str] = frozenset({"csharp"})
 # where the producer records ``static`` (C#, Java) and inert where it does not
 # (C++ member functions record none yet).
 STATIC_BOUND_LANGUAGES: frozenset[str] = frozenset({
-    "csharp", "java", "cpp", "swift", "dart",
+    "csharp", "java", "cpp", "swift", "dart", "webidl",
 })
 
 

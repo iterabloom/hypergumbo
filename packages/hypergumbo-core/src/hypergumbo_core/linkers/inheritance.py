@@ -81,7 +81,7 @@ from typing import TYPE_CHECKING
 from ..type_visibility import dotted as _dotted
 from ..ir import PASS_VERSION, AnalysisRun, Edge, ExternalRef, Symbol, make_pass_id
 from ..symbol_kinds import abstract_type_kind_names, type_like_kind_names
-from ._cpp_classes import path_affinity
+from ._cpp_classes import INTERFACE_DEFINITION_LANGUAGES, path_affinity
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
 
 if TYPE_CHECKING:
@@ -678,7 +678,12 @@ def _create_inheritance_edges(
     # coexist with py.py's / js_ts's per-analyzer external fallbacks without
     # double-emitting).
     symbol_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
-    intree_names: set[str] = {s.name for s in symbols}
+    # An interface definition is no definition of a class of its name: beside
+    # ``interface PromiseNativeHandler`` in WebIDL, the C++ class of that name
+    # is still one the tree lacks.
+    intree_names: set[str] = {
+        s.name for s in symbols if s.language not in INTERFACE_DEFINITION_LANGUAGES
+    }
     seen_base_names_by_src: dict[str, set[str]] = {}
     # Sources whose external inheritance bases a per-analyzer fallback (py.py /
     # js_ts) already emitted — an existing unresolved (``is_resolved=False``)

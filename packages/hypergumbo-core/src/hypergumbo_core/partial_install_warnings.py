@@ -154,6 +154,7 @@ LANGUAGE_PACKAGES: dict[str, str] = {
     "svelte": "hypergumbo-lang-common",
     "thrift": "hypergumbo-lang-common",
     "ipdl": "hypergumbo-lang-common",
+    "webidl": "hypergumbo-lang-common",
     "vue": "hypergumbo-lang-common",
     "wgsl": "hypergumbo-lang-common",
     # hypergumbo-lang-extended1
