@@ -147,8 +147,12 @@ static type, or the type a bare call is written in) and the tie, found on a
 protocol, is one requirement of it and that requirement's default
 implementations (``protocol_defaults.requirement_standing_for``), the
 requirement stands for the tie and the Site's edge is drawn to it. A walk
-from a concrete type keeps the tie: there Swift runs a default. Elsewhere
-the walkers keep the one the index lists last and the declared-name step
+from a concrete type keeps the tie: there Swift runs a default. C++
+overloads are chosen by their parameters' types too, which this linker
+does not judge: there, overloads the count leaves several of are a tie when
+they declare different parameter types (``_a_tie``; one qualified name with
+one parameter list is one callable, declared and defined, or written once
+per ``#if`` branch). Elsewhere the walkers keep the one the index lists last and the declared-name step
 the first by position, with one exception: a ``calls`` stub whose analyzer
 already left the call tied among the overloads of ONE callable
 (``candidates`` of one qualified name at any of its call sites,
@@ -2745,11 +2749,11 @@ def _declaration_named(
     callables = len(meant) > 1 and not any(s.id in class_symbols for s in meant)
     if narrow is not None and callables:
         meant = narrow(meant)
-    if callables and len(meant) > 1 and isinstance(argument_count, int) and judges(language):
+    if callables and isinstance(argument_count, int) and _a_tie(language, meant):
         # Overloads the count and the stated types leave several of: a tie
         # (ADR-0064 ruling 4), in a language whose overloads are chosen by
-        # their parameters' types. Elsewhere, or with no count to choose
-        # by, the first by position.
+        # their parameters' types (C++ included, ``_a_tie``). Elsewhere, or
+        # with no count to choose by, the first by position.
         if on_tie is not None:
             on_tie(meant)
         return None
@@ -3320,7 +3324,7 @@ def _try_resolve(
     if isinstance(argument_count, int):
         method_index = _admitting(
             method_index, {callee_short, method_short}, argument_count, edge.src, narrow,
-            ties if judges(call_language(src_lang)) else None,
+            ties if _ties_in(call_language(src_lang)) else None, call_language(src_lang),
         )
     answered = existing_call_pairs
     if ties:
@@ -3572,10 +3576,53 @@ class _Narrowing:
         return self.after(candidates)
 
 
+#: Languages with overloads whose argument types this linker does not judge
+#: (no ``argument_fit`` table): of their methods left by the count, several
+#: are a tie only when they declare different parameters. Two symbols of one
+#: qualified name with the same parameters are one callable: a declaration
+#: and its definition, or one per platform or ``#if`` branch.
+_PARAMETER_TIE_LANGUAGES = frozenset({"cpp"})
+
+
+def _ties_in(language: str) -> bool:
+    """Whether several overloads the count leaves are a tie in ``language``
+    rather than a pick: a language that judges argument types
+    (``argument_fit.judges``) or one in ``_PARAMETER_TIE_LANGUAGES``."""
+    return judges(language) or language in _PARAMETER_TIE_LANGUAGES
+
+
+def _a_tie(language: str, members: list[Symbol]) -> bool:
+    """Whether ``members``, the overloads a call is left among, are a tie.
+    In a language that judges, any two are. In C++, two are only when they
+    declare different parameter types: ``static T To(const A&)`` beside
+    ``static T To(const B&)`` is a tie no count settles, while a method's
+    declaration beside its definition, or its ``#if`` variants, is one."""
+    if len(members) < 2:
+        return False
+    if judges(language):
+        return True
+    if language not in _PARAMETER_TIE_LANGUAGES:
+        return False
+    return len({_parameter_types(m) for m in members}) > 1
+
+
+def _parameter_types(symbol: Symbol) -> tuple[str, ...] | None:
+    """The parameter types ``symbol`` declares, each written type and
+    declarator with spacing dropped; ``None`` when it records none."""
+    parameters = (symbol.meta or {}).get("parameters")
+    if not isinstance(parameters, list):
+        return None
+    return tuple(
+        "".join(f"{p.get('type', '')}{p.get('declarator', '')}".split())
+        for p in parameters if isinstance(p, dict)
+    )
+
+
 def _admitting(
     index: _TypeHierarchyIndex, names: set[str], argument_count: int, caller_id: str,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
     ties: dict[str, list[str]] | None = None,
+    language: str = "",
 ) -> _TypeHierarchyIndex:
     """The method index for ONE call: the methods of ``names`` that can take
     ``argument_count`` arguments (``overload_arity``: the parameters a method
@@ -3592,9 +3639,10 @@ def _admitting(
     call states its arguments, the step after the count
     (``overload_arity.best_by_arguments``) over the ones still several.
 
-    ``ties``: given in a language that judges (``argument_fit.judges``),
-    each method of a type left with several is recorded there with the ids
-    of all of them, a tie the dispatcher refuses (:class:`_Tie`). Otherwise
+    ``ties``: given in a language whose overloads are chosen by their
+    parameters (``_ties_in``), each method of a type left with several
+    overloads (``_a_tie`` in ``language``) is recorded there with the ids of
+    all of them, a tie the dispatcher refuses (:class:`_Tie`). Otherwise
     the walkers keep the one the index lists last.
     """
     narrowed: dict[str, list[tuple[str, Symbol]]] = {}
@@ -3611,7 +3659,7 @@ def _admitting(
                 fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
             if narrow is not None and len(fitting) > 1:
                 fitting = narrow(fitting)
-            if ties is not None and len(fitting) > 1:
+            if ties is not None and _a_tie(language, fitting):
                 ties.update((method.id, [m.id for m in fitting]) for method in fitting)
             kept.extend((class_id, method) for method in fitting)
         narrowed[name] = kept
