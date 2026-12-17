@@ -136,10 +136,22 @@ def in_tree_file_id(
         lang = get_language(Path(norm))
         if lang is None and own_lang is not None and endings and norm.endswith(endings):
             lang = own_lang
-        target = repo_root / norm
-        if lang is not None and target.is_file() and not is_excluded(target, repo_root):
+        if lang is not None and _is_file(repo_root / norm) and not is_excluded(repo_root / norm, repo_root):
             return make_file_id(lang, norm)
     return None
+
+
+def _is_file(path: Path) -> bool:
+    """``path.is_file()``, ``False`` for a path the file system cannot hold.
+
+    A candidate is text the analysed source wrote (an ``@import``, an
+    ``#include``), and a name longer than ``NAME_MAX`` makes ``stat`` raise
+    ``ENAMETOOLONG``, which ``Path.is_file`` passes on: no file of the
+    repository has that name."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 def search_path_candidates(rel_path: str, written: str) -> list[str]:
