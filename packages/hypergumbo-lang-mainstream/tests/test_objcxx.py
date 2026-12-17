@@ -74,6 +74,16 @@ static void FreeHelper() { [NSApp terminate:nil]; }
 @implementation FooView
 - (void)doThing {
   [self display];
+  mGeckoChild->Show(true);
+  self->mGeckoChild->Hide();
+  mozilla::Helper::Compute(2);
+  FreeHelper();
+  mGeckoChild->Missing();
+  Unknown();
+  other->mGeckoChild->Hide();
+  (mGeckoChild)->Hide();
+  untyped->Hide();
+  (*fp)(1);
 }
 @end
 """
@@ -204,3 +214,59 @@ def test_a_cpp_call_in_an_objcxx_file_resolves(mixed) -> None:
     show = next(s for s in cpp.symbols if s.name == "nsFoo::Show")
     hide = next(s for s in cpp.symbols if s.name == "nsFoo::Hide")
     assert any(e.src == show.id and e.dst == hide.id for e in cpp.edges if e.edge_type == "calls")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    pytest.param('#define M(x) \\\n  [x go] /* c */\nx = @"a";', '#define M(x) \\\n  [x go] /* c */\nx =  "a";',
+                 id="a continued directive is left alone"),
+    pytest.param('s = R"d([a b])d"; c = \'[\'; n = 1.5e+3; x = @"a";',
+                 's = R"d([a b])d"; c = \'[\'; n = 1.5e+3; x =  "a";', id="raw string, char, number"),
+    pytest.param("v = a[i]; w = [b c]; x = @1; y = 2 [d e];", "v = a[i]; w = (b  ); x =  1; y = 2 [d e];",
+                 id="a subscript and a bracket after an operand are no sends"),
+    pytest.param("x = @{k : v}; y = @protocol(P); z = @(n);", "x = 0       ; y = 0           ; z =  (n);",
+                 id="dictionary, protocol expression, boxed expression"),
+    pytest.param("x = a ^ b; f(^BOOL(id o){ return YES; }); @throw e;",
+                 "x = a ^ b; f(^BOOL(id o){ return YES; });  throw e;", id="xor and a typed block stay"),
+    pytest.param("for (int i = 0; i < n; i++) {} @catch;", "for (int i = 0; i < n; i++) {}  catch;",
+                 id="a classic for, a catch with no parentheses"),
+    pytest.param("@interface A\n- (void)f;\n", "            \n          \n", id="a container with no @end"),
+    pytest.param("@class A", "        ", id="a declaration with no semicolon"),
+    pytest.param("for (x in [a b]", "for (x in (a  )", id="an unclosed for: its in stays"),
+    pytest.param("x = /* [a b] */ [a b]; y = [a; z = [a, b]; for (auto& v : vs) {}",
+                 "x = /* [a b] */ (a  ); y = [a; z = [a, b]; for (auto& v : vs) {}",
+                 id="comment, unclosed bracket, a list, a range-for"),
+    pytest.param("f(^(int v) { g(v); }, @YES);", "f(0                 ,  YES);", id="block with parameters"),
+    pytest.param("x = a[i + j]; y = @1;", "x = a[i + j]; y =  1;", id="a subscript of an expression"),
+])
+def test_cpp_view_edge_cases(text: str, expected: str) -> None:
+    assert _view(text) == expected
+
+
+def test_a_cpp_call_in_an_objc_method_binds_its_declared_target(mixed) -> None:
+    cpp, objc = mixed
+    by_name = {s.name: s.id for s in cpp.symbols}
+    do_thing = next(s for s in objc.symbols if s.name == "FooView.doThing" and s.path.endswith(".mm"))
+    calls = {e.line: (e.dst, e.resolved_by) for e in objc.edges
+             if e.edge_type == "calls" and e.src == do_thing.id and e.dst.startswith("cpp:")}
+    assert calls == {
+        20: (by_name["nsFoo::Show"], "receiver_type"),  # an ivar's declared class
+        21: (by_name["nsFoo::Hide"], "receiver_type"),  # self->ivar
+        22: (by_name["mozilla::Helper::Compute"], "qualified"),
+        23: (by_name["FreeHelper"], "same_file"),
+    }  # Missing(), Unknown(), another object's ivar, an untyped or parenthesized
+    # receiver, a call through a pointer: no target given in hand, no edge
+
+
+def test_an_overloaded_name_binds_nothing(tmp_path: Path) -> None:
+    _write(tmp_path, {
+        "a.h": "#import <Cocoa/Cocoa.h>\nclass K { public: void f(int); void f(); };\n"
+               "@interface V : NSObject { K* mK; }\n@end\n",
+        "a.mm": '#import "a.h"\nvoid K::f(int) {}\nvoid K::f() {}\n'
+                "@implementation V\n- (void)go { mK->f(); }\n@end\n",
+    })
+    objc = analyze_objc(tmp_path)
+    go = next(s for s in objc.symbols if s.name == "V.go")
+    assert not any(e.src == go.id and e.dst.startswith("cpp:") for e in objc.edges)
+    k_calls = [e for e in analyze_cpp(tmp_path).symbols if e.name == "K::f"]
+    assert len(k_calls) >= 2  # reach: both overloads are there to choose from
+

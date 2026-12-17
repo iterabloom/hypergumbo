@@ -59,6 +59,17 @@ runs the C++ analyzer's own symbol pass over the file's C++ view, so the id
 is the one the C++ analyzer emits. A send outside every container and
 function is drawn from the file.
 
+The other way, a C++ call in an ObjC method of an Objective-C++ file
+(``mGeckoChild->DispatchEvent(e)`` in ``[ChildView keyDown:]``) is bound here
+when the language gives its target in hand, among the C++ functions and
+methods of the run's Objective-C++ files (:func:`_objcxx_cpp_call`): a call on
+an instance variable, a ``self->`` one, a property's ``_name`` or a local whose
+declared class is ``C`` binds ``C::name``; a qualified call ``A::f(..)`` binds
+``A::f``; a bare call ``f(..)`` binds the free function ``f`` of the same file.
+One definition (in a ``.mm`` or C++ source) of that name binds; else its one
+declaration; two (overloads) or none: no edge. Nothing else is emitted for a
+C++ call: an unresolved one is no edge, as before.
+
 Three-pass analysis:
 - Pass 1: Extract all symbols from all files; per file, the methods of each class
   by selector and side (``FileAnalysis.members``) and the declared classes of
@@ -1346,6 +1357,7 @@ def _extract_edges_from_file(
     ivar_types: dict[str, str] | None = None,
     merged_parts: dict[tuple[int, int], Symbol] | None = None,
     objcxx_callers: "_ObjCxxCallers | None" = None,
+    objcxx_index: "dict[str, list[Symbol]] | None" = None,
 ) -> list[Edge]:
     """The ``imports`` edges and one call edge per message send of a file.
 
@@ -1411,6 +1423,16 @@ def _extract_edges_from_file(
                         origin=PASS_ID,
                         origin_run_id=run.execution_id,
                     ))
+            continue
+        if node.type == "call_expression" and objcxx_callers is not None and objcxx_index:
+            cxx_edge = _objcxx_cpp_call(
+                node, source, decl_index, objcxx_index, rel_path, run,
+                lambda name, owner, at: _receiver_declared_class(
+                    name, _objc_receiver_types_at(_recv_spans, at), owner, _ivars, _properties,
+                ),
+            )
+            if cxx_edge is not None:
+                edges.append(cxx_edge)
             continue
         if node.type != "message_expression":
             continue
@@ -1762,6 +1784,98 @@ class _ObjCxxCallers:
         ) if holding else None
 
 
+#: A qualifier chain ending right before a call's name: ``nsCocoaUtils::``.
+_OBJCXX_QUALIFIER = re.compile(rb"((?:[A-Za-z_]\w*[ \t]*::[ \t]*)+)$")
+
+#: C++ definition files: a definition there wins over a header's declaration.
+_OBJCXX_SOURCE_SUFFIXES = (".mm", ".cpp", ".cc", ".cxx")
+
+
+def _objcxx_index(callers: Iterable[_ObjCxxCallers]) -> dict[str, list[Symbol]]:
+    """The C++ functions and methods of the run's Objective-C++ files, by
+    their name and their qualified name."""
+    index: dict[str, list[Symbol]] = {}
+    for file_callers in callers:
+        for sym in file_callers.functions:
+            for key in {sym.name, sym.qualified_name or sym.name}:
+                index.setdefault(key, []).append(sym)
+    return index
+
+
+def _objcxx_target(candidates: list[Symbol]) -> Symbol | None:
+    """The one definition of a name, else its one declaration; else None."""
+    defined = [s for s in candidates if s.path.endswith(_OBJCXX_SOURCE_SUFFIXES)]
+    pool = defined or candidates
+    return pool[0] if len({s.id for s in pool}) == 1 else None
+
+
+def _objcxx_cpp_call(
+    node: "tree_sitter.Node",
+    source: bytes,
+    decl_index: Any,
+    index: dict[str, list[Symbol]],
+    rel_path: str,
+    run: AnalysisRun,
+    declared_class: Any,
+) -> Edge | None:
+    """The edge of a C++ call in an ObjC method of an Objective-C++ file, when
+    its target is given in hand (module docstring); else None."""
+    method_node = _enclosing_method_node(node)
+    owner = _get_enclosing_class_objc(node, source)
+    caller = enclosing_declared_symbol(node, decl_index, _OBJC_CALLER_NODES)
+    if method_node is None or owner is None or caller is None or caller.kind != "method":
+        return None
+    function = node.child_by_field_name("function")
+    if function is None:  # pragma: no cover - a call always has its function
+        return None
+    key: str | None = None
+    scope = ""
+    if function.type == "field_expression":
+        receiver = function.child_by_field_name("argument")
+        field_node = function.child_by_field_name("field")
+        if receiver is not None and receiver.type == "field_expression":
+            # ``self->mIvar->f()``: the ivar of the method's own class.
+            base = receiver.child_by_field_name("argument")
+            if base is None or node_text(base, source) != "self":
+                return None
+            receiver = receiver.child_by_field_name("field")
+        if receiver is None or field_node is None or receiver.type not in ("identifier", "field_identifier"):
+            return None
+        cls = declared_class(node_text(receiver, source), owner, node)
+        if cls is None:
+            return None
+        key, scope = f"{cls}::{node_text(field_node, source)}", resolved_by.RECEIVER_TYPE
+    elif function.type == "identifier":
+        name = node_text(function, source)
+        qualifier = _OBJCXX_QUALIFIER.search(source[:function.start_byte])
+        if qualifier is not None:
+            chain = re.sub(rb"\s", b"", qualifier.group(1)).decode("ascii")
+            key, scope = (chain + name).lstrip(":"), resolved_by.QUALIFIED
+        else:
+            same_file = [
+                s for s in index.get(name, ())
+                if s.kind == "function" and s.path == rel_path
+            ]
+            target = _objcxx_target(same_file)
+            if target is None:
+                return None
+            return Edge.create(
+                src=caller.id, dst=target.id, edge_type="calls", line=node.start_point[0] + 1,
+                evidence_type="ast_call", origin=PASS_ID, origin_run_id=run.execution_id,
+                resolved_by=resolved_by.SAME_FILE,
+            )
+    if key is None:
+        return None
+    target = _objcxx_target(index.get(key, []))
+    if target is None:
+        return None
+    return Edge.create(
+        src=caller.id, dst=target.id, edge_type="calls", line=node.start_point[0] + 1,
+        evidence_type="ast_call", origin=PASS_ID, origin_run_id=run.execution_id,
+        resolved_by=scope,
+    )
+
+
 def _objcxx_cpp_callers(path: Path, rel_path: str, run: AnalysisRun) -> _ObjCxxCallers:
     """The C++ analyzer's functions and methods of ``path``, read by its own
     parse and symbol pass over the file's C++ view, so each id is the one
@@ -1907,6 +2021,13 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 _property_types.setdefault(_key, _ptype)
             for _key, _ptype in analysis.ivar_types.items():
                 _ivar_types.setdefault(_key, _ptype)
+        # Objective-C++: each file's C++ functions, read once, so a send in
+        # one is drawn from it and a C++ call in an ObjC method can bind one.
+        _cxx_callers = {
+            objc_file: _objcxx_cpp_callers(objc_file, str(objc_file.relative_to(repo_root)), run)
+            for objc_file in file_analyses if _is_objcxx(objc_file)
+        }
+        _cxx_index = _objcxx_index(_cxx_callers.values())
         for objc_file, analysis in file_analyses.items():
             edges = _extract_edges_from_file(
                 objc_file, parser, analysis, run,
@@ -1915,9 +2036,8 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 property_types=_property_types,
                 ivar_types=_ivar_types,
                 merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
-                objcxx_callers=_objcxx_cpp_callers(
-                    objc_file, str(objc_file.relative_to(repo_root)), run,
-                ) if _is_objcxx(objc_file) else None,
+                objcxx_callers=_cxx_callers.get(objc_file),
+                objcxx_index=_cxx_index,
             )
             all_edges.extend(edges)
             all_edges.extend(_objc_merged_part_contains(

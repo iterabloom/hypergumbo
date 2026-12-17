@@ -285,7 +285,7 @@ class ObjCRegions(NamedTuple):
 #: block (``^{``, ``(^``). A file without it is not scanned at all, so the C++
 #: analyzer pays nothing for the rule on C++ without ObjC.
 _OBJC_SIGN = re.compile(
-    rb"@[\"A-Za-z\[{(]|^[ \t]*#[ \t]*import\b|\^[ \t]*\{|\([ \t]*\^"
+    rb"@[\"A-Za-z0-9\[{(]|^[ \t]*#[ \t]*import\b|\^[ \t]*\{|\([ \t]*\^"
     rb"|\[[ \t]*[A-Za-z_][\w.]*(?:->\w+)*[ \t]+[A-Za-z_]\w*[ \t]*[:\]]",
     re.MULTILINE,
 )
