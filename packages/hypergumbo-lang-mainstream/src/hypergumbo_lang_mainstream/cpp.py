@@ -1482,6 +1482,12 @@ def _cpp_unkeyworded(name: str, declarator: "tree_sitter.Node") -> Optional[str]
     return None
 
 
+#: The preprocessor branches a definition can sit in, inside a body.
+_CPP_PREPROC_BRANCHES = frozenset({
+    "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef",
+})
+
+
 def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, str]]:
     """Extract function name and kind from a ``function_definition``.
 
@@ -1514,7 +1520,8 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
     when the parse lost the ``operator``, else no name at all.
 
     A definition directly in a function's body (its parent a
-    ``compound_statement``) whose name is spelled as a macro in capitals has
+    ``compound_statement``, through any ``#if`` / ``#ifdef`` / ``#else``
+    around it) whose name is spelled as a macro in capitals has
     no name either: C++ has no nested functions, so it is a statement the
     parse misread, ``if NS_FAILED (rv) {`` read as a definition of
     ``NS_FAILED``, ``QM_TRY_INSPECT(const auto& x, F());`` of
@@ -1528,8 +1535,11 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
     named = _extract_spelled_function_name(node, source)
     if named is None:
         return None
+    holder = node.parent
+    while holder is not None and holder.type in _CPP_PREPROC_BRANCHES:
+        holder = holder.parent
     if (
-        node.parent is not None and node.parent.type == "compound_statement"
+        holder is not None and holder.type == "compound_statement"
         and re.fullmatch(_CPP_ATTRIBUTE_NAME, named[0].rpartition("::")[2].encode())
     ):
         return None

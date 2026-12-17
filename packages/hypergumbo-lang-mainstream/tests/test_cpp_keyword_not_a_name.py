@@ -87,6 +87,9 @@ def test_a_statement_macro_read_as_a_nested_definition_is_no_function(tmp_path: 
     names, calls = _run(tmp_path, "TRY_INSPECT(const int& level, GetLevel()) { Refill(); }")
     assert "TRY_INSPECT" not in names
     assert ("Pump::Drain", "Refill") in calls
+    names, calls = _run(tmp_path, "#ifdef GUARDED\n  if CHECK_FAILED (rv) { Refill(); }\n#endif")
+    assert "CHECK_FAILED" not in names
+    assert ("Pump::Drain", "Refill") in calls
 
 
 def test_a_real_definition_that_damage_nests_keeps_its_name(tmp_path: Path) -> None:
