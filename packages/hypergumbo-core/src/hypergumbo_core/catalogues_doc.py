@@ -196,25 +196,35 @@ in-repo catalogue data says which files it did not load.
 ## Opt-in taint overlays
 
 Some taint rows describe one code base's conventions and mean nothing
-elsewhere. They ship under `taint_sources/overlays/` and
-`taint_sinks/overlays/`, are never loaded by default, and a run names them:
-`verify-claims --taint-overlay NAME` (repeatable). They are community rows
+elsewhere. They ship under `taint_sources/overlays/`,
+`taint_sinks/overlays/` and `taint_value_flow/`, are never loaded by default, and a
+run names them: `verify-claims --taint-overlay NAME` (repeatable). They are community rows
 and are disclosed as named community files.
 
 - `gecko_ipc` (mozilla-central): a value read from an IPC message
   (`ReadParam`, `ReadIPDLParam`, `ParamTraits<T>::Read`) is an `ipc_message`
-  source; `memcpy`, `memmove` and `PodCopy` are `raw_memory_copy` sinks. C++
-  flows are call-graph reachability, not data flow: a flow says a function
-  that reads IPC data reaches a raw copy, not that the read value is its
-  length. Method-call reads (`aReader->ReadUInt32(&v)`), handler parameters
-  and non-call sinks (indexing, pointer arithmetic) are not seen.
+  source. Inside each function that reads one, the value is followed from the
+  argument the read fills to the position it is used in, through resolved
+  callees' parameters, and reported when nothing bounds it on the way: as the
+  length or a pointer of a raw copy (`raw_memory_copy`), the size of an
+  allocation (`allocation_size`), the index of a raw array or pointer
+  (`raw_index`), or an operand of pointer arithmetic (`pointer_arithmetic`).
+  Such a flow is `precise` and names the lines of the read and of the use.
+  Where that walk cannot decide (a parse error, a `goto`, a call it could not
+  follow) a raw copy is reported by call-graph reachability, marked
+  `approximate`. Handler parameters (`Recv*`) and values read back from a
+  member by another function are not seen.
 
 ```yaml
 claims:
   - id: GECKO-IPC-1
-    text: No value read from an IPC message reaches a raw memory copy
+    text: No unchecked value read from an IPC message is the length of a raw copy
     constraint:
       taint_flow: {source_taint: ipc_message, prohibited_sink_zone: raw_memory_copy}
+  - id: GECKO-IPC-2
+    text: No unchecked value read from an IPC message sizes an allocation
+    constraint:
+      taint_flow: {source_taint: ipc_message, prohibited_sink_zone: allocation_size}
 ```
 
 ## Turning community rows off

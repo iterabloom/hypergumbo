@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-core/src/hypergumbo_core/cxx_value_flow.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/taint.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/verify_claims.py
 """C++ value flow: an IPC read's out-argument to the position that uses it.
 
 Every reported shape has a control beside it that differs in the one thing
@@ -10,12 +12,14 @@ begins on line 1, so the expected lines can be read off it.
 """
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
+from hypergumbo_core.cli import cmd_verify_claims
 from hypergumbo_core.cxx_value_flow import (
     analyze_value_flow,
     apply_value_flow,
@@ -25,7 +29,8 @@ from hypergumbo_core.cxx_value_flow import (
     value_escapes,
     value_findings,
 )
-from hypergumbo_core.taint import TaintFlowFinding
+from hypergumbo_core.schema import SCHEMA_VERSION
+from hypergumbo_core.taint import TaintFlowFinding, overlays_declaring
 
 ROWS = load_value_flow_rows(["gecko_ipc"])[0]
 READ = "if (!ReadParam(aReader, &len)) return false;"
@@ -491,11 +496,70 @@ def test_a_sink_the_function_calls_in_another_zone(tmp_path: Path) -> None:
         assert len(arbitrate([flow], result, edges, {})) == kept
 
 
+# -- verify-claims ----------------------------------------------------------
+
+
+def _verify(root: Path, capsys, source: str, zone: str, *, overlay=("gecko_ipc",), **args):
+    from argparse import Namespace
+
+    nodes, _ = _analyze(root, source, ["Recv", "Read"])
+    at = {name: next(n for n, t in enumerate(source.splitlines(), 1) if name in t)
+          for name in ("memcpy(", "ReadParam(", "!Recv(")}
+
+    def external(src: dict, name: str, line: int) -> dict:
+        return {"src": src["id"], "dst": f"cpp:external:0-0:{name}:external_symbol",
+                "type": "calls", "line": line, "is_resolved": False, "meta": {"callee_name": name},
+                "dst_ref": {"lang": "cpp", "name": name,
+                            "module_path": "chrome/common/ipc_message_utils.h,string.h"}}
+
+    edges = [external(nodes[0], "memcpy", at["memcpy("]),
+             external(nodes[1], "ReadParam", at["ReadParam("]),
+             _call(nodes[1], nodes[0], at["!Recv("])]
+    map_path = root / "map.json"
+    map_path.write_text(json.dumps({
+        "schema_version": SCHEMA_VERSION, "view": "behavior_map", "nodes": nodes, "edges": edges}))
+    claims = root / "claims.yaml"
+    claims.write_text(
+        "claims:\n  - id: C\n    text: t\n    constraint:\n      taint_flow:\n"
+        f"        source_taint: ipc_message\n        prohibited_sink_zone: {zone}\n")
+    rc = cmd_verify_claims(Namespace(
+        path=str(root), input=str(map_path), claims=str(claims), json=False, format=None,
+        taint_overlay=list(overlay), taint_sources=None, taint_sinks=None, taint_sanitizers=None,
+        **args))
+    out = capsys.readouterr()
+    return rc, out.out, out.err
+
+
 _RECV = "bool Recv(char* p) {\n  memcpy(p, fds, 4);\n  return true;\n}\n"
 
 
+def test_the_flow_that_runs_backwards_is_gone_and_the_claim_not_confirmed(
+    tmp_path: Path, capsys,
+) -> None:
+    """Reachability alone reports this pair (the control drops the rows)."""
+    source = _RECV + _body("if (!Recv(dst)) return false;",
+                           "if (!ReadParam(aReader, aPid)) return false;")
+    rc, out, _ = _verify(tmp_path, capsys, source, COPY)
+    assert rc == 4 and "Verdict: inconclusive" in out
+    assert "1 function(s) that read such a value walked, 0 unchecked use(s) found" in out
+    assert "1 call-reachability flow(s) it contradicts removed" in out
+
+
+def test_a_non_call_sink_is_a_zone_a_claim_can_name(tmp_path: Path, capsys) -> None:
+    source = _RECV + _body("if (!Recv(dst)) return false;", READ, "char* end = dst + len;")
+    rc, out, _ = _verify(tmp_path, capsys, source, PTR)
+    assert rc == 1
+    assert "read at a.cpp:8 ReadParam(aReader, &len)" in out
+    assert "used as offset at a.cpp:9 dst + len" in out
+    rc, _, err = _verify(tmp_path, capsys, source, PTR, overlay=())
+    assert rc == 2 and "pass --taint-overlay gecko_ipc" in err
+    rc, _, _ = _verify(tmp_path, capsys, source, PTR, no_default_overlays=True)
+    assert rc == 2
+    assert overlays_declaring({PTR}) == ["gecko_ipc"]
+
+
 def test_without_the_rows_the_backwards_flow_is_reported(tmp_path: Path) -> None:
-    """The control, at the seam: without rows every finding comes back."""
+    """The control of the two above, at the seam: same findings in, kept out."""
     nodes, _ = _analyze(tmp_path, _RECV + _body("if (!Recv(dst)) return false;", READ),
                         ["Recv", "Read"])
     edges = [_call(nodes[1], nodes[0], 7),

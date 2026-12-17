@@ -2606,6 +2606,8 @@ def overlays_declaring(values: "AbstractSet[str]") -> list[str]:
     refused as an unknown label (exit 2); this is what lets that refusal say
     which overlay declares it, since the vocabulary it lists cannot.
     """
+    from .cxx_value_flow import load_value_flow_rows
+
     names: list[str] = []
     for name, (sources, sinks) in sorted(shipped_taint_overlays().items()):
         declared = {
@@ -2613,6 +2615,8 @@ def overlays_declaring(values: "AbstractSet[str]") -> list[str]:
             for key, paths in (("taint_label", sources), ("zone", sinks))
             for path in paths
         }
+        for rows in load_value_flow_rows([name]):
+            declared |= rows.zones()
         if declared & set(values):
             names.append(name)
     return names

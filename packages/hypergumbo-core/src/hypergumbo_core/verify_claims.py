@@ -5960,6 +5960,8 @@ def _flow_identity(v: "TaintFlowFinding") -> tuple[Any, ...]:
         v.sink_primitives,
         v.sink_symbols,
         tuple(v.path),
+        # Two reads, or two uses, in one function are two flows.
+        v.value_route,
     )
 
 
@@ -6007,6 +6009,9 @@ def _render_flow(v: "TaintFlowFinding") -> str:
             f", the value returned to it by {len(v.source_returned_by)} "
             "function(s)"
         )
+    # A value followed step by step names its own lines.
+    if v.value_route:
+        row += f": {'; '.join(v.value_route)}"
     return row
 
 
@@ -6087,6 +6092,9 @@ def _flow_evidence_dict(v: "TaintFlowFinding") -> dict[str, Any]:
         # ``source_symbol``'s own body, so a reader checking the row against
         # the code must look in these.
         "source_returned_by": list(v.source_returned_by),
+        # The read, the calls it was passed at and the use, with their lines,
+        # for a flow followed value by value; absent for every other flow.
+        **({"value_route": list(v.value_route)} if v.value_route else {}),
     }
 
 

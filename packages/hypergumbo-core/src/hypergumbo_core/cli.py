@@ -7936,6 +7936,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # A shipped opt-in overlay (``--taint-overlay gecko_ipc``) is a pair of
     # files the run names by NAME instead of by path; it joins the CLI layer
     # ahead of the user's own files, so their rows outrank it.
+    from .cxx_value_flow import load_value_flow_rows
     from .taint import shipped_taint_overlay_paths
     try:
         overlay_sources, overlay_sinks = shipped_taint_overlay_paths(
@@ -7943,6 +7944,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     except CatalogueError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_BAD_INPUT
+    # The overlay's C++ value-flow rows are community rows like its other two
+    # files, so the same flag omits them.
+    value_flow_rows = [] if getattr(args, "no_default_overlays", False) else (
+        load_value_flow_rows(getattr(args, "taint_overlay", None) or []))
+    value_flow_lines: list[str] = []
     cli_sources = overlay_sources + [
         Path(p) for p in (getattr(args, "taint_sources", None) or [])]
     cli_sinks = overlay_sinks + [
@@ -8072,7 +8078,8 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             validate_taint_flow_vocabulary(
                 claims,
                 taint_catalog.all_source_labels(),
-                taint_catalog.all_sink_zones(),
+                taint_catalog.all_sink_zones() | {
+                    zone for rows in value_flow_rows for zone in rows.zones()},
             )
         except ClaimsFileError as exc:
             # The vocabulary the error lists is the loaded one; a label or
@@ -8350,6 +8357,15 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     exposure=ddg_exposure,
                     io_names=lang_io_names,
                 ))
+            if value_flow_rows and "cpp" in per_lang_sinks:
+                from .cxx_value_flow import apply_value_flow
+                taint_findings = apply_value_flow(
+                    repo_root, behavior_map.get("nodes", []), raw_edges,
+                    value_flow_rows, taint_findings,
+                    per_lang_sources["cpp"],
+                    taint_catalog.ambiguous_names_for_language("cpp"),
+                    unfollowed_escapes, value_flow_lines,
+                )
             from .function_summaries import load_function_summaries
             from .taint import withheld_community_summaries
             withheld_summaries = withheld_community_summaries(
@@ -8673,6 +8689,8 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             functions_walkable=ddg_walkable_count,
             functions_forfeited=ddg_forfeited_count,
         ):
+            print(line)
+        for line in value_flow_lines:
             print(line)
 
         # Catalogue provenance (INV-zosun) on the TEXT surface, for the same
