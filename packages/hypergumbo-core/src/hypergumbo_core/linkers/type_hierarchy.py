@@ -182,11 +182,15 @@ def _meta_names(symbol: Symbol | None, key: str) -> list[str]:
     return names if isinstance(names, list) else []
 
 
+def _destructor_name(owner: Symbol) -> str:
+    """The short name of ``owner``'s destructor: ``~Owner``."""
+    return "~" + _get_method_short_name(owner.name.partition("<")[0])
+
+
 def _is_destructor_of(method: Symbol, owner: Symbol) -> bool:
     """Whether ``method`` is ``~Owner``. A parse that lost a class's end puts
     another class's destructor in it."""
-    return _get_method_short_name(method.name) == (
-        "~" + _get_method_short_name(owner.name.partition("<")[0]))
+    return _get_method_short_name(method.name) == _destructor_name(owner)
 
 
 def _method_pair_dispatches(
@@ -237,10 +241,11 @@ def _method_pair_dispatches(
 
 def _overloads_matched(
     parent_method: Symbol,
-    parent_methods: list[Symbol],
+    parent_id: str,
     overrides: list[Symbol],
     class_of_method: Mapping[NodeId, str],
-    methods_by_class: dict[str, list[Symbol]],
+    named_methods: Callable[[str], dict[str, list[Symbol]] | None],
+    types_of: Callable[[Symbol], tuple[str, ...] | None],
 ) -> list[Symbol]:
     """The ``overrides`` of ``parent_method`` that override THIS overload.
 
@@ -252,23 +257,25 @@ def _overloads_matched(
     none, the one method of that class with the parent's parameter count that
     no overload of the parent claims by type, when the parent has no other
     unclaimed overload of that count; else none of them.
+
+    ``named_methods(class_id)``: the class's methods grouped by short name
+    (``None`` for a class with none), and ``types_of``: a method's normalized
+    parameter types, both kept by the caller for the whole run, so one call
+    reads only the methods of the name: a class of P methods costs P, not
+    P x P, and a pair costs the overloads of the name, not the child's
+    methods.
     """
     name = _get_method_short_name(parent_method.name)
-    parent_lists = {
-        parameter_types(m, normalized=True) for m in parent_methods
-        if _get_method_short_name(m.name) == name
-    }
-    wanted = parameter_types(parent_method, normalized=True)
+    parent_lists = {types_of(m) for m in (named_methods(parent_id) or {}).get(name, ())}
+    wanted = types_of(parent_method)
     by_class: dict[str, list[Symbol]] = defaultdict(list)
     for override in overrides:
         by_class[class_of_method.get(override.id, "")].append(override)
     kept: set[str] = set()
     for class_id, found in by_class.items():
-        siblings = [
-            m for m in methods_by_class.get(class_id, found)
-            if _get_method_short_name(m.name) == name
-        ] or found
-        typed = {m.id: parameter_types(m, normalized=True) for m in siblings}
+        named = named_methods(class_id)
+        siblings = (found if named is None else named.get(name, [])) or found
+        typed = {m.id: types_of(m) for m in siblings}
         if len(parent_lists) <= 1 and len(set(typed.values())) <= 1:
             kept.update(o.id for o in found)
             continue
@@ -937,6 +944,29 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
             stack.extend(child_to_parents.get(current, ()))
         return False
 
+    # Each class's methods by short name, and each method's normalized
+    # parameter types: read once for the run, as the overload matching and
+    # the destructor pairing ask them for every parent method.
+    by_name_of_class: dict[str, dict[str, list[Symbol]]] = {}
+    types_by_method: dict[int, tuple[str, ...] | None] = {}
+
+    def named_methods(class_id: str) -> dict[str, list[Symbol]] | None:
+        found = by_name_of_class.get(class_id)
+        if found is None:
+            if class_id not in methods_by_class:
+                return None
+            found = by_name_of_class[class_id] = {}
+            for method in methods_by_class[class_id]:
+                found.setdefault(_get_method_short_name(method.name), []).append(method)
+        return found
+
+    def types_of(method: Symbol) -> tuple[str, ...] | None:
+        # Keyed by the object: two input symbols may share an id.
+        key = id(method)
+        if key not in types_by_method:
+            types_by_method[key] = parameter_types(method, normalized=True)
+        return types_by_method[key]
+
     # Create dispatches_to edges
     new_edges: list[Edge] = []
     seen_pairs: set[tuple[str, str]] = set()
@@ -965,12 +995,14 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                 # ``~Base``: the two names differ.
                 overrides = [
                     m for child in child_ids if child in class_symbols
-                    for m in methods_by_class.get(child, ())
-                    if _is_destructor_of(m, class_symbols[child])
+                    for m in (named_methods(child) or {}).get(
+                        _destructor_name(class_symbols[child]), (),
+                    )
                 ] if _is_destructor_of(parent_method, parent_class) else []
             elif parent_class.language in OVERLOAD_MATCHED_LANGUAGES:
                 overrides = _overloads_matched(
-                    parent_method, parent_methods, overrides, class_of_method, methods_by_class,
+                    parent_method, parent_id, overrides, class_of_method, named_methods,
+                    types_of,
                 )
 
             # ADR-0039 ruling 3 (WI-botif): the 1/sqrt(N) fan-out dampener
