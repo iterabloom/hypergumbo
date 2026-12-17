@@ -13,6 +13,10 @@ classes it holds for are the declaring classes and their descendants,
 gathered once per name, so a chain of D classes reads each class's
 ``virtual_members`` once, not D times per pair.
 
+The transitive closure of the parent -> children map reads its queue by
+index; the order of each class's descendants is breadth-first, as pinned
+below.
+
 These tests count the reads the walk makes on a wide base, the walks the
 linker makes on a deep chain and the ``virtual_members`` it reads there, and check the edges, their order and their
 ``derived_from`` against the per-edge walk the one walk replaces.
@@ -188,3 +192,14 @@ class TestLinkerWalks:
         assert len(drawn) == depth * (depth - 1) // 2
         # One read per class (and name), not one per class on each pair's walk.
         assert reads["n"] <= 2 * depth
+
+
+def test_the_closure_keeps_breadth_first_order() -> None:
+    one_hop = {"A": ["B", "C"], "B": ["D", "C"], "C": ["E"], "D": ["A", "F"], "E": []}
+    assert close_parent_to_children_transitively(one_hop) == {
+        "A": ["B", "C", "D", "E", "F"],
+        "B": ["D", "C", "A", "F", "E"],
+        "C": ["E"],
+        "D": ["A", "F", "B", "C", "E"],
+        "E": [],
+    }
