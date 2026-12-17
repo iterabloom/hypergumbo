@@ -50,6 +50,16 @@ glob; the content read is the first 64 KB of the header. A header whose only
 ObjC is past that point stays C or C++: whisper.cpp's ``miniaudio.h`` (3.9 MB
 of C with an ObjC class near line 35,600) keeps its C to the C++ analyzer and
 loses the ObjC analyzer's 7 methods from that class.
+
+Objective-C++ files go to two analyzers. A ``.mm`` and an ObjC header that
+also holds C++ (a ``namespace``, a ``template``, a class definition, an
+access label or a ``::`` name: :data:`_CPP_MARKER`) are Objective-C++: ObjC
+still owns them, and :func:`objcxx_headers` (and ``cpp.py``'s finder, for ``.mm``) gives them to the C++ analyzer as
+well, which parses their C++ view (``objcxx.py``: the ObjC respelled away) and
+emits the C++ the ObjC grammar cannot read (``class nsCocoaWindow``, the
+out-of-line ``nsCocoaWindow::Show``). Each construct has one owner, so nothing
+is emitted twice (``objcxx.py``). A ``.mm`` also counts as a C++ file for
+rule 2: an Objective-C++ project's unmarked headers are C++.
 """
 
 from __future__ import annotations
@@ -68,9 +78,19 @@ _OBJC_MARKER = re.compile(
     re.MULTILINE,
 )
 
+#: C++ that no C or ObjC header holds, at the start of a line: a namespace,
+#: a template, a class definition (not ``@class``, not a forward
+#: declaration), an access label; or a ``::`` name anywhere.
+_CPP_MARKER = re.compile(
+    rb"^[ \t]*(?:namespace\b|template[ \t]*<|(?:public|private|protected)[ \t]*:(?!:)"
+    rb"|class[ \t]+\w+[^;\n]*[{:])"
+    rb"|\b[A-Za-z_]\w*::~?[A-Za-z_]",
+    re.MULTILINE,
+)
+
 _READ_LIMIT = 65536
 
-_CPP_FILES = ["*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hxx"]
+_CPP_FILES = ["*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hxx", "*.mm"]
 
 
 def classify_dot_h_file(path: Path) -> Literal["objc", "c_family"]:
@@ -80,6 +100,15 @@ def classify_dot_h_file(path: Path) -> Literal["objc", "c_family"]:
     except OSError:
         return "c_family"
     return "objc" if _OBJC_MARKER.search(head) else "c_family"
+
+
+def is_objcxx_header(path: Path) -> bool:
+    """An ObjC header that holds C++ too (module docstring)."""
+    try:
+        head = path.read_bytes()[:_READ_LIMIT]
+    except OSError:
+        return False
+    return bool(_OBJC_MARKER.search(head)) and bool(_CPP_MARKER.search(head))
 
 
 class HeaderOwnership:
@@ -99,3 +128,13 @@ def headers_owned_by(repo_root: Path, lang: HeaderOwner) -> list[Path]:
     ownership = HeaderOwnership(repo_root)
     return [h for h in find_files(repo_root, ["*.h"]) if ownership.owner(h) == lang]
 
+
+
+def objcxx_headers(repo_root: Path) -> list[Path]:
+    """The Objective-C++ headers: those ObjC owns that hold C++ too. ObjC
+    owns them; the C++ analyzer reads them as well (module docstring)."""
+    ownership = HeaderOwnership(repo_root)
+    return [
+        h for h in find_files(repo_root, ["*.h"])
+        if ownership.owner(h) == "objc" and is_objcxx_header(h)
+    ]

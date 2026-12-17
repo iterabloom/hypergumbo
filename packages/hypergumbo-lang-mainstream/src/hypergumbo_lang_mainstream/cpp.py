@@ -346,7 +346,8 @@ from hypergumbo_lang_mainstream.cpp_templates import (
 from hypergumbo_lang_mainstream.cpp_xpcom import (
     foreign_definitions, xpcom_macro_calls, xpcom_members, xpcom_parse,
 )
-from hypergumbo_lang_mainstream.header_owner import headers_owned_by
+from hypergumbo_lang_mainstream.header_owner import headers_owned_by, objcxx_headers
+from hypergumbo_lang_mainstream.objcxx import cpp_view
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -492,9 +493,13 @@ def find_cpp_files(repo_root: Path) -> Iterator[Path]:
 
     Headers are yielded before source files so that definitions can replace
     declarations when building the symbol registry.
+
+    Objective-C++ files (a ``.mm``, an ObjC header holding C++) are read too:
+    ObjC owns them, and this analyzer parses their C++ view (``objcxx.py``).
     """
     yield from headers_owned_by(repo_root, "cpp")
-    yield from find_files(repo_root, ["*.hpp", "*.hxx", "*.cpp", "*.cc", "*.cxx"])
+    yield from objcxx_headers(repo_root)
+    yield from find_files(repo_root, ["*.hpp", "*.hxx", "*.cpp", "*.cc", "*.cxx", "*.mm"])
 
 
 def _make_symbol_id(path: str, start_line: int, end_line: int, name: str, kind: str) -> NodeId:
@@ -4281,7 +4286,11 @@ class CppAnalyzer(TreeSitterAnalyzer):
         file that calls Gecko's XPCOM macros, those calls blanked first and
         the class macros then whenever that adds no damage (``xpcom_parse``). The
         analyzer reads text from the bytes, which the respelling does not
-        change; both passes reparse through here, so they read one tree."""
+        change; both passes reparse through here, so they read one tree.
+        An Objective-C++ file is first replaced by its C++ view
+        (``objcxx.cpp_view``: same length; the same bytes for C++ with no
+        ObjC, and for the view itself)."""
+        source = cpp_view(source)
         tree = parser.parse(source)
         calls = xpcom_macro_calls(tree, source, self._xpcom_foreign or frozenset())
         if calls:
@@ -4424,10 +4433,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
             global_symbols[symbol.name] = symbol
         else:
             sym_is_source = any(
-                symbol.path.endswith(ext) for ext in ('.cpp', '.cc', '.cxx')
+                symbol.path.endswith(ext) for ext in ('.cpp', '.cc', '.cxx', '.mm')
             )
             existing_is_source = any(
-                existing.path.endswith(ext) for ext in ('.cpp', '.cc', '.cxx')
+                existing.path.endswith(ext) for ext in ('.cpp', '.cc', '.cxx', '.mm')
             )
             if sym_is_source and not existing_is_source:
                 global_symbols[symbol.name] = symbol  # pragma: no cover

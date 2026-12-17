@@ -48,6 +48,17 @@ two whole ``@implementation Foo`` under ``#ifdef A`` and its ``#else`` no
 longer tie; a declaration outside every branch, and every declaration of a
 header whose only conditional is its include guard, hashes what it did.
 
+Objective-C++ (a ``.mm``, or a header holding C++ too; ``objcxx.py``). The
+file is read by both analyzers, and each construct has one owner. Every
+function outside an ObjC container (``@interface`` / ``@implementation`` /
+``@protocol`` .. ``@end``) is C++'s, so this analyzer emits no symbol for it:
+the C++ analyzer names it as C++ does (``nsCocoaWindow::Show``, a method of
+its class, where this grammar saw a C function ``Show``). A message send in
+such a function is drawn from that C++ symbol: :func:`_objcxx_cpp_callers`
+runs the C++ analyzer's own symbol pass over the file's C++ view, so the id
+is the one the C++ analyzer emits. A send outside every container and
+function is drawn from the file.
+
 Three-pass analysis:
 - Pass 1: Extract all symbols from all files; per file, the methods of each class
   by selector and side (``FileAnalysis.members``) and the declared classes of
@@ -142,10 +153,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, Iterable, Optional
 
 from hypergumbo_core.library_signatures import load_library_signatures
 from hypergumbo_core.discovery import classify_dot_m_file, find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import (
+    AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, make_pass_id,
+)
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
-from hypergumbo_lang_mainstream.header_owner import headers_owned_by
+from hypergumbo_lang_mainstream.header_owner import headers_owned_by, is_objcxx_header
+from hypergumbo_lang_mainstream.objcxx import objcxx_scan
+from hypergumbo_lang_mainstream import cpp as _cpp
 from hypergumbo_core.analyze.base import (
     record_partial_parse,
     AnalysisResult,
@@ -645,8 +660,12 @@ def _extract_symbols_from_file(
     parser: "tree_sitter.Parser",
     run: AnalysisRun,
     repo_rel_path: str,
+    objcxx: bool = False,
 ) -> FileAnalysis:
     """Extract symbols from a single Objective-C file.
+
+    ``objcxx``: the file is Objective-C++, and a function outside every ObjC
+    container is the C++ analyzer's (module docstring).
 
     Uses iterative traversal to avoid RecursionError on deeply nested code.
 
@@ -670,6 +689,7 @@ def _extract_symbols_from_file(
     except (OSError, IOError):  # pragma: no cover
         return analysis
 
+    containers = objcxx_scan(source).containers if objcxx else None
     source, tree, branch_tree = _objc_parse(parser, source)
     # The tree whose directives name the branches, when it is another one
     # (a member-branch reparse, WI-rivin part 2).
@@ -819,6 +839,8 @@ def _extract_symbols_from_file(
             # no function declarator, the tail of a method header).
             shape = c_family_declarator(node)
             leaf = shape.name if shape.function_declarator is not None else None
+            if containers is not None and not _objcxx_in_container(node.start_byte, containers):
+                leaf = None  # Objective-C++: the C++ analyzer's
             if leaf is not None and leaf.type == "identifier":
                 fn_name = node_text(leaf, source)
                 start_line = node.start_point[0] + 1
@@ -1323,8 +1345,12 @@ def _extract_edges_from_file(
     property_types: dict[str, str] | None = None,
     ivar_types: dict[str, str] | None = None,
     merged_parts: dict[tuple[int, int], Symbol] | None = None,
+    objcxx_callers: "_ObjCxxCallers | None" = None,
 ) -> list[Edge]:
     """The ``imports`` edges and one call edge per message send of a file.
+
+    ``objcxx_callers``: the file is Objective-C++; a send outside its ObjC
+    containers is drawn from the C++ function holding it, else the file.
 
     A send is bound only to the method the language gives in hand: ``[self
     sel]`` and ``[Foo sel]`` to the class's own method of that side declared
@@ -1394,6 +1420,11 @@ def _extract_edges_from_file(
         line = node.start_point[0] + 1
         caller = enclosing_declared_symbol(node, decl_index, _OBJC_CALLER_NODES)
         caller_id = caller.id if caller is not None else file_id
+        if objcxx_callers is not None and not _objcxx_in_container(
+            node.start_byte, objcxx_callers.containers,
+        ):
+            cxx_caller = objcxx_callers.caller_at(node)
+            caller_id = cxx_caller.id if cxx_caller is not None else file_id
         method_node = _enclosing_method_node(node)
         # The class the send is written in, by position. ``self``, ``super``
         # and an instance variable mean something only inside its methods.
@@ -1700,6 +1731,55 @@ def _objc_import_scope() -> ImportScope:
     return ImportScope(library_names_screened=False)
 
 
+def _is_objcxx(path: Path) -> bool:
+    """A ``.mm``, or a header holding ObjC and C++ (``header_owner``)."""
+    return path.suffix == ".mm" or (path.suffix == ".h" and is_objcxx_header(path))
+
+
+def _objcxx_in_container(byte: int, containers: list[tuple[int, int]]) -> bool:
+    """Whether ``byte`` sits in an ObjC container (``objcxx_scan``)."""
+    return any(start <= byte < end for start, end in containers)
+
+
+@dataclass
+class _ObjCxxCallers:
+    """An Objective-C++ file's ObjC containers, and its C++ functions and
+    methods as the C++ analyzer emits them."""
+
+    containers: list[tuple[int, int]]
+    functions: list[Symbol]
+
+    def caller_at(self, node: "tree_sitter.Node") -> Symbol | None:
+        """The innermost C++ function holding ``node``."""
+        at = (node.start_point[0] + 1, node.start_point[1])
+        holding = [
+            f for f in self.functions
+            if f.span is not None
+            and (f.span.start_line, f.span.start_col) <= at < (f.span.end_line, f.span.end_col)
+        ]
+        return max(
+            holding, key=lambda f: (f.span.start_line, f.span.start_col) if f.span else (0, 0),
+        ) if holding else None
+
+
+def _objcxx_cpp_callers(path: Path, rel_path: str, run: AnalysisRun) -> _ObjCxxCallers:
+    """The C++ analyzer's functions and methods of ``path``, read by its own
+    parse and symbol pass over the file's C++ view, so each id is the one
+    it emits. None when the C++ grammar is missing: sends are then drawn
+    from the file."""
+    try:
+        source = path.read_bytes()
+    except OSError:  # pragma: no cover - read moments ago by pass 1
+        return _ObjCxxCallers([], [])
+    containers = objcxx_scan(source).containers
+    if not _cpp._analyzer._check_grammar_available():  # pragma: no cover - cpp ships with objc
+        return _ObjCxxCallers(containers, [])
+    view, tree = _cpp._analyzer.parse_source(_cpp._analyzer._create_parser(), source)
+    analysis = _cpp._extract_symbols_from_tree(tree, view, path, rel_path, run)
+    functions = [s for s in analysis.symbols if s.kind in ("function", "method")]
+    return _ObjCxxCallers(containers, functions)
+
+
 class ObjCAnalyzer(TreeSitterAnalyzer):
     """Objective-C analyzer using tree-sitter-objc.
 
@@ -1770,7 +1850,7 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             # location-dependent.
             repo_rel_path = str(objc_file.relative_to(repo_root))
             analysis = _extract_symbols_from_file(
-                objc_file, parser, run, repo_rel_path
+                objc_file, parser, run, repo_rel_path, objcxx=_is_objcxx(objc_file),
             )
             # One class in one file is one symbol (WI-juzit, decision C3).
             merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
@@ -1835,6 +1915,9 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 property_types=_property_types,
                 ivar_types=_ivar_types,
                 merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
+                objcxx_callers=_objcxx_cpp_callers(
+                    objc_file, str(objc_file.relative_to(repo_root)), run,
+                ) if _is_objcxx(objc_file) else None,
             )
             all_edges.extend(edges)
             all_edges.extend(_objc_merged_part_contains(
