@@ -65,6 +65,17 @@ def _repair_wrapper(repo_root: Path) -> bool:
         return False
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _hg_installed_backends_off_for_shared_setup() -> "Iterator[None]":
+    """The fixture below, for what runs before any test's own: a fixture a
+    module or a class shares is set up first, and may survey a repository."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
+        patch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
+        patch.setattr("hypergumbo_core.backend_consent._installed", lambda _backend, _root: False)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _hg_installed_backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the installed type-checker backends out of this package's tests.

@@ -84,6 +84,30 @@ def _hg_environment_restored_after_test() -> Iterator[None]:
         os.environ.update(before)
 
 
+def _count_no_backend_as_installed(patch: pytest.MonkeyPatch) -> None:
+    """Keep a Rust or Java fixture from stopping a command to ask (``backend_consent``).
+
+    Two CI steps run ``tests/`` with no hypergumbo package installed. There is
+    nothing to patch there, and this must not be what fails.
+    """
+    try:
+        from hypergumbo_core import backend_consent
+    except ImportError:
+        return
+    patch.setattr(backend_consent, "_installed", lambda _backend, _root: False)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _hg_installed_backends_off_for_shared_setup() -> "Iterator[None]":
+    """The fixture below, for what runs before any test's own: a fixture a
+    module or a class shares is set up first, and may survey a repository."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
+        patch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
+        _count_no_backend_as_installed(patch)
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _hg_installed_backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep installed backends out of every test that does not ask for one.
@@ -105,7 +129,7 @@ def _hg_installed_backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
     monkeypatch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
-    monkeypatch.setattr("hypergumbo_core.backend_consent._installed", lambda _backend, _root: False)
+    _count_no_backend_as_installed(monkeypatch)
 
 
 def _find_venv_dir() -> Path | None:
