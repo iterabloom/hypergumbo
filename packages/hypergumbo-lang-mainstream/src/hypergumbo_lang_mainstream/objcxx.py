@@ -22,7 +22,12 @@ literals and preprocessor lines (left intact, so ``#if`` / ``#endif`` stay
 balanced), then rewrites:
 
 - a container, from its ``@`` to its ``@end``: blanked (preprocessor lines
-  inside it kept); ``@class A, B;`` and ``@import M;``: blanked;
+  inside it kept), except the function definitions written in it at its
+  top level (``void ChildView::Paint() {..}`` or a ``static`` C function
+  between two methods, :func:`_container_functions`): those are C++'s, as
+  outside a container, kept in the view and taken out of the container's
+  spans; ``@class A, B;``, a forward ``@protocol P;`` / ``@protocol P, Q;``
+  and ``@import M;``: blanked;
 - a message send ``[r a:x b:y]``: the comma expression ``(r ,  x ,  y)``.
   The C++ calls in the receiver and arguments (``[mWindow setTitle:
   nsCocoaUtils::ToNSString(t)]``) stay calls at their own positions, and a
@@ -242,8 +247,11 @@ def _send_selector_start(
         tok = tokens[k]
         if tok.kind != "id" or tok.start == before.end:
             continue
-        if not (before.kind in ("id", "num", "str") or before.text in _OPERAND_END):
-            continue
+        if not (
+            before.kind in ("id", "num", "str") or before.text in _OPERAND_END
+            or (before.text == "}" and pos >= 2 and tokens[top[pos - 2] - 1].text in ("@", "^"))
+        ):
+            continue  # a ``}`` ends an operand when it closes ``@{..}`` or ``^{..}``
         nxt = tokens[top[pos + 1]] if pos + 1 < len(top) else None
         if nxt is None or (nxt.kind == "punct" and nxt.text == ":"):
             return k
@@ -304,14 +312,19 @@ def objcxx_scan(source: bytes) -> ObjCRegions:
     match = _match_groups(tokens)
     out = bytearray(source)
     containers: list[tuple[int, int]] = []
+    gaps: list[tuple[int, int]] = []
     found = False
     k = 0
     n = len(tokens)
     while k < n:
+        while gaps and k >= gaps[0][0]:
+            k = max(k, gaps.pop(0)[1])  # a blanked stretch of a container
+        if k >= n:
+            break
         tok = tokens[k]
         nxt = tokens[k + 1] if k + 1 < n else None
         if tok.text == "@" and tok.kind == "punct" and nxt is not None and nxt.start == tok.end:
-            k = _rewrite_at(tokens, match, k, out, source, preproc, containers)
+            k = _rewrite_at(tokens, match, k, out, source, preproc, containers, gaps)
             found = True
             continue
         if tok.kind == "punct" and tok.text == "[":
@@ -347,22 +360,42 @@ def cpp_view(source: bytes) -> bytes:
 def _rewrite_at(
     tokens: list[_Token], match: dict[int, int], k: int, out: bytearray, source: bytes,
     preproc: list[tuple[int, int]], containers: list[tuple[int, int]],
+    gaps: list[tuple[int, int]],
 ) -> int:
-    """Rewrite the ``@`` construct at ``tokens[k]``; the next index to scan."""
+    """Rewrite the ``@`` construct at ``tokens[k]``; the next index to scan.
+    A container's blanked stretches between the functions it keeps go to
+    ``gaps`` (token index ranges the scan jumps over)."""
     at, nxt = tokens[k], tokens[k + 1]
     n = len(tokens)
     after = tokens[k + 2] if k + 2 < n else None
     word = nxt.text if nxt.kind == "id" else None
-    if word in _CONTAINERS and not (word == "protocol" and after is not None and after.text == "("):
+    forward = (
+        word == "protocol" and after is not None and after.kind == "id"
+        and k + 3 < n and tokens[k + 3].text in (";", ",")
+    )
+    if word in _CONTAINERS and not forward and not (
+        word == "protocol" and after is not None and after.text == "("
+    ):
         end_k = k + 2
         while end_k + 1 < n and not (tokens[end_k].text == "@" and tokens[end_k + 1].text == "end"
                                      and tokens[end_k + 1].start == tokens[end_k].end):
             end_k += 1
         stop = tokens[end_k + 1].end if end_k + 1 < n else tokens[-1].end
-        _blank_keeping(out, source, at.start, stop, preproc)
-        containers.append((at.start, stop))
-        return end_k + 2
-    if word in _AT_BLANK_STATEMENT:
+        kept = _container_functions(tokens, match, k + 2, end_k)
+        lo_byte, lo_k = at.start, k
+        for first, close in kept:
+            _blank_keeping(out, source, lo_byte, tokens[first].start, preproc)
+            containers.append((lo_byte, tokens[first].start))
+            if lo_k != k:
+                gaps.append((lo_k, first))
+            lo_byte, lo_k = tokens[close].end, close + 1
+        _blank_keeping(out, source, lo_byte, stop, preproc)
+        containers.append((lo_byte, stop))
+        if not kept:
+            return end_k + 2
+        gaps.append((lo_k, end_k + 2))
+        return kept[0][0]
+    if word in _AT_BLANK_STATEMENT or forward:
         j = k + 2
         while j < n and tokens[j].text != ";":
             j += 1
@@ -389,6 +422,61 @@ def _rewrite_at(
     # ``@"s"``, ``@(e)``, ``@YES``, ``@42``, ``@throw``: the ``@`` alone.
     _blank(out, at.start, at.end)
     return k + 1
+
+
+def _container_functions(
+    tokens: list[_Token], match: dict[int, int], lo: int, hi: int,
+) -> list[tuple[int, int]]:
+    """The function definitions at the top level of the container whose
+    tokens after ``@interface`` / ``@implementation`` / ``@protocol`` are
+    ``tokens[lo:hi]``: each as the index of its first token and of its
+    body's closing brace.
+
+    The container's head (its name, a category ``( .. )``, ``: Super``,
+    ``< .. >`` protocols) comes first and is none; an ivar block after it
+    holds no ``( .. )`` at its level, so it is none either.
+    After it, a definition is a run of tokens since the last top-level ``;``
+    or ``}`` holding a ``( .. )`` and ending at a ``{``, with no ``-`` / ``+``
+    (an ObjC method, except after ``operator``), no ``@`` (a property, a
+    synthesize) and no ``=`` (a braced initializer) at its own level."""
+    found: list[tuple[int, int]] = []
+    i = lo
+    if i < hi and tokens[i].kind == "id":
+        i += 1
+    if i < hi and tokens[i].text == "(" and i in match:
+        i = match[i] + 1
+    if i + 1 < hi and tokens[i].text == ":":
+        i += 2
+    if i < hi and tokens[i].text == "<":
+        while i < hi and tokens[i].text != ">":
+            i += 1
+        i += 1
+    start, paren, bad = i, False, False
+    while i < hi:
+        tok = tokens[i]
+        if tok.text in ("(", "[") and i in match:
+            paren = paren or tok.text == "("
+            i = match[i] + 1
+            continue
+        if tok.text == "{" and i in match:
+            close = match[i]
+            if paren and not bad and close < hi:
+                found.append((start, close))
+            i = close + 1
+            start, paren, bad = i, False, False
+            continue
+        if tok.text in (";", "}"):
+            start, paren, bad = i + 1, False, False
+        elif tok.text == "@" and i + 1 < hi and tokens[i + 1].text in _AT_BLANK_KEYWORD:
+            i += 2
+            start, paren, bad = i, False, False
+            continue
+        elif tok.text in ("@", "=") or (
+            tok.text in ("-", "+") and not (i > start and tokens[i - 1].text == "operator")
+        ):
+            bad = True
+        i += 1
+    return found
 
 
 def _rewrite_send(

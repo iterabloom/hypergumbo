@@ -65,7 +65,10 @@ when the language gives its target in hand, among the C++ functions and
 methods of the run's Objective-C++ files (:func:`_objcxx_cpp_call`): a call on
 an instance variable, a ``self->`` one, a property's ``_name`` or a local whose
 declared class is ``C`` binds ``C::name``; a qualified call ``A::f(..)`` binds
-``A::f``; a bare call ``f(..)`` binds the free function ``f`` of the same file.
+``A::f`` (the qualifier may be broken over lines); a bare call ``f(..)`` binds
+the free function ``f`` of the same file when it is global, in an anonymous
+namespace, or in a namespace a using-directive above the call opens
+(:func:`_objcxx_bare_visible`), never one of another named namespace.
 One definition (in a ``.mm`` or C++ source) of that name binds; else its one
 declaration; two (overloads) or none: no edge. Nothing else is emitted for a
 C++ call: an unresolved one is no edge, as before.
@@ -1131,21 +1134,27 @@ def _objc_send_result_class(
     / ``new`` / ``init`` family returns the receiver's class
     (:data:`_OBJC_RELATED_RESULT_FAMILY`), so ``[[Foo alloc] initWithX:x]``
     is a ``Foo``.
+
+    The nested receivers are walked in a loop, innermost first: a send
+    nested a few hundred deep would exhaust Python's recursion limit.
     """
+    chain = [msg]
     receiver = _extract_message_receiver(msg, source)
-    if receiver is None:
-        inner = next((c for c in msg.children if c.type == "message_expression"), None)
-        owner = _objc_send_result_class(inner, source, types, registry) if inner is not None else None
-    elif receiver[:1].isupper():
-        owner = receiver
-    else:
-        owner = types.get(receiver)
-    selector = _extract_message_selector(msg, source)
-    if owner is None or not selector:
-        return None
-    registered = registry.get(f"{owner}.{selector}")
-    if registered is not None or not _OBJC_RELATED_RESULT_FAMILY.match(selector):
-        return registered
+    while receiver is None:
+        inner = next((c for c in chain[-1].children if c.type == "message_expression"), None)
+        if inner is None:
+            return None
+        chain.append(inner)
+        receiver = _extract_message_receiver(inner, source)
+    owner = receiver if receiver[:1].isupper() else types.get(receiver)
+    for send in reversed(chain):
+        selector = _extract_message_selector(send, source)
+        if owner is None or not selector:
+            return None
+        registered = registry.get(f"{owner}.{selector}")
+        if registered is None and _OBJC_RELATED_RESULT_FAMILY.match(selector):
+            registered = owner
+        owner = registered
     return owner
 
 
@@ -1779,7 +1788,6 @@ class _ObjCxxCallers:
 
     containers: list[tuple[int, int]]
     functions: list[Symbol]
-
     def caller_at(self, node: "tree_sitter.Node") -> Symbol | None:
         """The innermost C++ function holding ``node``."""
         at = (node.start_point[0] + 1, node.start_point[1])
@@ -1793,8 +1801,9 @@ class _ObjCxxCallers:
         ) if holding else None
 
 
-#: A qualifier chain ending right before a call's name: ``nsCocoaUtils::``.
-_OBJCXX_QUALIFIER = re.compile(rb"((?:[A-Za-z_]\w*[ \t]*::[ \t]*)+)$")
+#: A qualifier chain ending right before a call's name: ``nsCocoaUtils::``,
+#: a line break around a ``::`` included.
+_OBJCXX_QUALIFIER = re.compile(rb"((?:[A-Za-z_]\w*\s*::\s*)+)$")
 
 #: C++ definition files: a definition there wins over a header's declaration.
 _OBJCXX_SOURCE_SUFFIXES = (".mm", ".cpp", ".cc", ".cxx")
@@ -1866,6 +1875,7 @@ def _objcxx_cpp_call(
             same_file = [
                 s for s in index.get(name, ())
                 if s.kind == "function" and s.path == rel_path
+                and _objcxx_bare_visible(s, source[:function.start_byte])
             ]
             target = _objcxx_target(same_file)
             if target is None:
@@ -1885,6 +1895,27 @@ def _objcxx_cpp_call(
         evidence_type="ast_call", origin=PASS_ID, origin_run_id=run.execution_id,
         resolved_by=scope,
     )
+
+
+#: A using-directive: ``using namespace ui::detail;``.
+_OBJCXX_USING_NAMESPACE = re.compile(rb"\busing\s+namespace\s+((?:\w+\s*::\s*)*\w+)\s*;")
+
+
+def _objcxx_bare_visible(function: Symbol, before: bytes) -> bool:
+    """Whether a bare call can mean ``function``: it is global, in anonymous
+    namespaces only, or in a namespace a using-directive written in
+    ``before`` (the file up to the call) opens. A function of a named
+    namespace is not what an unqualified name in an ObjC method means."""
+    qualified = function.qualified_name or function.name
+    scope = qualified[: -len(function.name)].removesuffix("::")
+    if all(part.startswith("(anonymous") for part in scope.split("::") if part):
+        return True
+    opened = {
+        re.sub(rb"\s", b"", m.group(1)).decode("ascii", "replace")
+        for m in _OBJCXX_USING_NAMESPACE.finditer(before)
+    }
+    named = "::".join(part for part in scope.split("::") if not part.startswith("(anonymous"))
+    return named in opened
 
 
 def _objcxx_cpp_callers(path: Path, rel_path: str, run: AnalysisRun) -> _ObjCxxCallers:
@@ -1981,11 +2012,15 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             # thread it down — folding an absolute path would make stable_ids
             # location-dependent.
             repo_rel_path = str(objc_file.relative_to(repo_root))
-            analysis = _extract_symbols_from_file(
-                objc_file, parser, run, repo_rel_path,
-                objcxx_containers=_cxx_callers[objc_file].containers
-                if objc_file in _cxx_callers else None,
-            )
+            try:
+                analysis = _extract_symbols_from_file(
+                    objc_file, parser, run, repo_rel_path,
+                    objcxx_containers=_cxx_callers[objc_file].containers
+                    if objc_file in _cxx_callers else None,
+                )
+            except RecursionError as exc:
+                run.record_failed_file(repo_rel_path, f"RecursionError: {exc}")
+                continue
             # One class in one file is one symbol (WI-juzit, decision C3).
             merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
             file_analyses[objc_file] = analysis
@@ -2043,16 +2078,22 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 _ivar_types.setdefault(_key, _ptype)
         _cxx_index = _objcxx_index(_cxx_callers.values())
         for objc_file, analysis in file_analyses.items():
-            edges = _extract_edges_from_file(
-                objc_file, parser, analysis, run,
-                project_classes=_project_classes,
-                method_return_types=_method_return_types,
-                property_types=_property_types,
-                ivar_types=_ivar_types,
-                merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
-                objcxx_callers=_cxx_callers.get(objc_file),
-                objcxx_index=_cxx_index,
-            )
+            # One file too deeply nested for a recursive reading is that
+            # file's failure, not the end of every file's ObjC.
+            try:
+                edges = _extract_edges_from_file(
+                    objc_file, parser, analysis, run,
+                    project_classes=_project_classes,
+                    method_return_types=_method_return_types,
+                    property_types=_property_types,
+                    ivar_types=_ivar_types,
+                    merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
+                    objcxx_callers=_cxx_callers.get(objc_file),
+                    objcxx_index=_cxx_index,
+                )
+            except RecursionError as exc:
+                run.record_failed_file(str(objc_file.relative_to(repo_root)), f"RecursionError: {exc}")
+                continue
             all_edges.extend(edges)
             all_edges.extend(_objc_merged_part_contains(
                 analysis.symbols, merged_parts[objc_file], run,
