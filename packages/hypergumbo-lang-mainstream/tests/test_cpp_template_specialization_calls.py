@@ -496,6 +496,7 @@ def test_two_names_can_be_one_type(tmp_path: Path) -> None:
         "void y6() { Top<List<Other>>::m(); }\nvoid y7() { Top<float>::m(); }\n"
         "void y8() { Same<int, int64_t>::m(); }\nvoid y9() { Same<int, int>::m(); }\n"
         "void y10() { Base<Shape>::m(); }\nvoid y11() { Std<std::vector<int>>::m(); }\n"
+        "void y14() { Fixed<int64_t>::m(); }\n"
         "void y12() { Same<uint32_t, int64_t>::m(); }\nvoid y13() { Base<Shape*>::m(); }\n"
         "}\n"
     ))
@@ -504,7 +505,8 @@ def test_two_names_can_be_one_type(tmp_path: Path) -> None:
         "y1": ["Fixed<int32_t>::m"], "y2": ["Fixed<std::int64_t>::m", None],
         "y3": ["Base<bool>::m"], "y4": ["Base<bool>::m", None], "y5": ["Base<nsresult>::m", None],
         "y6": ["Base<List<P>>::m"], "y7": ["Base<float>::m"], "y8": ["Same::m"], "y9": ["Same<P, P>::m"],
-        "y10": ["Base::m"], "y11": ["Std::m"], "y12": ["Same::m"], "y13": ["Base<P*>::m"],
+        "y10": ["Base::m"], "y11": ["Std::m"], "y12": ["Same::m"],
+        "y14": ["Fixed<std::int64_t>::m"], "y13": ["Base<P*>::m"],
     }
 
 

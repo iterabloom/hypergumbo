@@ -58,6 +58,17 @@ WHAT IS NOT READ. A specialization that a macro writes
 type gets no answer here unless the primary template has the member itself.
 The declared type of a function call's result, a conversion, ``T::Inner`` of
 a template instance, and a using-directive of an included header are not read.
+Nor is a class no file of the tree defines: a typedef it declares, or a member
+function that hides the free one, is not seen from a class derived from it.
+A specialization for such a typedef of a template's instance (``Tr<IntList>``
+where a header elsewhere says ``typedef List<int> IntList;``) is not seen to
+be the one for ``List<int>``, which then goes to ``Tr<List<T>>``.
+
+WHAT IT COSTS. A traits template has thousands of specializations and a
+generated function thousands of calls, so nothing is done per pair of them:
+a type is matched once (``_instantiate``), against the patterns whose outer
+name it has or may stand for (``_Patterns``), and what a block of a function
+declares is read once (``_read_block``).
 """
 from __future__ import annotations
 
