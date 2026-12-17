@@ -312,7 +312,7 @@ Disable tier-based weighting in Key Symbols ranking (use raw centrality instead)
 
 ### Backend trust grants
 
-A backend that executes the analysed repository's code (rust-analyzer, scip-java) cannot be enabled from a config file (see above). When one is installed, the repository has work for it and nobody has answered, an analysing command asks before anything starts (`hypergumbo_core.backend_consent`): `y` this time, `a` always for this repository, `N` no, `never`. It waits for the answer. With no terminal (stdin and stderr both) it exits 2 before analysing and names the flags that answer in advance: `--backend tree-sitter`, or `--backend <name>`, which can be given more than once. `a` and `never` are recorded as `hypergumbo trust-backend` records them, outside every synced directory:
+A backend that executes the analysed repository's code (rust-analyzer, scip-java) cannot be enabled from a config file (see above). When one is installed, the repository has work for it (a `Cargo.toml` at its root or one directory down, which is as deep as rust-analyzer looks; a Maven or Gradle build at its root) and nobody has answered, an analysing command asks before anything starts (`hypergumbo_core.backend_consent`): `y` this time, `a` always for this repository, `N` no, `never`. It waits for the answer. With no terminal (stdin and stderr both) it exits 2 before analysing and names the flags that answer in advance: `--backend tree-sitter`, or `--backend <name>`, which can be given more than once. `a` and `never` are recorded as `hypergumbo trust-backend` records them, outside every synced directory:
 
 ```
 hypergumbo trust-backend rust_analyzer [PATH]     # grant

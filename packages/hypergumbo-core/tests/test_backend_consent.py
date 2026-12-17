@@ -201,3 +201,25 @@ def test_installed_means_both_halves(tmp_path: Path, monkeypatch) -> None:
             monkeypatch.setattr(module, package, lambda has=has_package: has)
             monkeypatch.setattr(module, program, lambda repo_root=None, has=has_program: has)
             assert REAL_INSTALLED(backend, tmp_path) is (has_package and has_program)
+
+
+@pytest.mark.parametrize("where, asked", [
+    (".", True), ("crate", True), ("tests/crate", False), ("a/b/c/crate", False),
+])
+def test_rust_is_asked_about_only_where_rust_analyzer_looks(tmp_path: Path, where: str, asked: bool) -> None:
+    """It indexes a crate in the directory it is given or one level down. Deeper, a
+    yes would run nothing, so "it would run this repository's code" is not true."""
+    crate = tmp_path / where
+    crate.mkdir(parents=True, exist_ok=True)
+    (crate / "Cargo.toml").write_text('[package]\nname = "x"\n')
+
+    def settle() -> None:
+        backend_consent.settle_code_running_backends(
+            tmp_path, environ={"XDG_STATE_HOME": str(tmp_path / "state")}, interactive=False,
+            installed=lambda backend, _root: backend == "rust_analyzer")
+
+    if asked:
+        with pytest.raises(backend_consent.BackendConsentNeeded, match="has Rust code"):
+            settle()
+    else:
+        settle()
