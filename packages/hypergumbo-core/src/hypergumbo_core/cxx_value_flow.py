@@ -77,7 +77,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import re
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, Optional
@@ -1914,15 +1914,17 @@ def arbitrate(
             forward[e["src"]].add(e["dst"])
             sites[e["src"]][e["dst"]].extend(_edge_call_sites(e))
     zones = result.rows.zones()
-    kept = []
-    for f in findings:
-        if not _decidable(f, result, source_lines):
-            kept.append(f)
-            continue
-        facts = result.facts[f.source_symbol]
-        modelled = f.sink_zone in zones
+    # One search per (reading function, kind of zone): ``enters`` depends on
+    # nothing else, so the findings that share both share the routes.
+    groups: dict[tuple[str, bool], list[int]] = defaultdict(list)
+    for i, f in enumerate(findings):
+        if _decidable(f, result, source_lines):
+            groups[(f.source_symbol, f.sink_zone in zones)].append(i)
+    settled: dict[int, Optional["TaintFlowFinding"]] = {}
+    for (source, modelled), members in groups.items():
+        facts = result.facts[source]
         enters = {
-            dst for dst, lines in sites[f.source_symbol].items()
+            dst for dst, lines in sites[source].items()
             if not lines or any(
                 n in facts.opaque_lines or (
                     facts.carries.get(n, True) if modelled
@@ -1932,33 +1934,60 @@ def arbitrate(
         # A sink this function calls with a value of the read the walk does
         # not judge (not declared an integer): not settled, so not removed.
         unjudged = {
-            dst for dst, lines in sites[f.source_symbol].items()
+            dst for dst, lines in sites[source].items()
             if any(n in facts.unjudged_lines for n in lines)
         }
-        parent: dict[str, str] = dict.fromkeys(enters, f.source_symbol)
-        queue = sorted(enters)
-        while queue:
-            for nxt in sorted(forward.get(queue[0], ())):
-                if nxt not in parent and nxt != f.source_symbol:
-                    parent[nxt] = queue[0]
-                    queue.append(nxt)
-            queue.pop(0)
-        left = tuple(
-            (caller, callee) for caller, callee in f.sink_call_sites
-            if caller in parent or (
-                caller == f.source_symbol and callee in enters
-                and (not modelled or callee in unjudged))
-        )
-        if not left:
-            continue
-        path = [left[0][0]]
-        while path[0] != f.source_symbol:
-            path.insert(0, parent[path[0]])
-        kept.append(dataclasses.replace(
-            f, sink_call_sites=left, sink_symbol=left[0][1], path=path,
-            sink_symbols=tuple(sorted({callee for _, callee in left})),
-        ))
+        parent = _routes(source, enters, forward, {
+            caller for i in members for caller, _ in findings[i].sink_call_sites})
+        for i in members:
+            settled[i] = _settle(findings[i], parent, enters, modelled, unjudged)
+    kept = []
+    for i, f in enumerate(findings):
+        found = settled[i] if i in settled else f
+        if found is not None:
+            kept.append(found)
     return kept
+
+
+def _routes(
+    start: str, enters: set[str], forward: Mapping[str, set[str]], wanted: set[str],
+) -> dict[str, str]:
+    """``callee -> caller`` from ``start`` through the calls in ``enters``,
+    breadth first, so each node's chain back is a shortest one; it stops once
+    every caller in ``wanted`` is reached, since nothing else is asked of it."""
+    parent: dict[str, str] = dict.fromkeys(enters, start)
+    missing = set(wanted) - parent.keys()
+    queue = deque(sorted(enters))
+    while queue and missing:
+        node = queue.popleft()
+        for nxt in sorted(forward.get(node, ())):
+            if nxt not in parent and nxt != start:
+                parent[nxt] = node
+                queue.append(nxt)
+                missing.discard(nxt)
+    return parent
+
+
+def _settle(
+    f: "TaintFlowFinding", parent: Mapping[str, str], enters: set[str], modelled: bool,
+    unjudged: set[str],
+) -> Optional["TaintFlowFinding"]:
+    """``f`` cut to the sink calls a route the value enters reaches, or None."""
+    left = tuple(
+        (caller, callee) for caller, callee in f.sink_call_sites
+        if caller in parent or (
+            caller == f.source_symbol and callee in enters
+            and (not modelled or callee in unjudged))
+    )
+    if not left:
+        return None
+    path = [left[0][0]]
+    while path[0] != f.source_symbol:
+        path.insert(0, parent[path[0]])
+    return dataclasses.replace(
+        f, sink_call_sites=left, sink_symbol=left[0][1], path=path,
+        sink_symbols=tuple(sorted({callee for _, callee in left})),
+    )
 
 
 def _decidable(

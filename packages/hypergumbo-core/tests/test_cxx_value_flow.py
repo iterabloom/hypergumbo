@@ -12,6 +12,7 @@ begins on line 1, so the expected lines can be read off it.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from collections.abc import Sequence
@@ -931,3 +932,27 @@ def test_a_callee_that_keeps_the_value_keeps_the_flow(tmp_path: Path) -> None:
 def test_an_object_holding_it_that_leaves_is_an_escape(tmp_path: Path, lines: list[str]) -> None:
     _, result = _analyze(tmp_path, _body(*lines, params="MessageReader* aReader, Request* aOut"))
     assert "value_leaves_function" in [e.construct for e in value_escapes(result)]
+
+
+def test_one_search_per_reading_function_and_zone_kind(tmp_path: Path, monkeypatch) -> None:
+    """Findings of one source function share one search of the call graph,
+    which stops once every sink caller it was asked for is found."""
+    nodes, _ = _analyze(tmp_path, _body(READ, "Flush(len);"))
+    chain = [f"cpp:c.cpp:{i}-{i}:f{i}:function" for i in range(50)]
+    flush = chain[0]
+    edges = [_call(nodes[0], {"id": flush}, 4)] + [
+        {"src": a, "dst": b, "type": "calls", "line": 1} for a, b in itertools.pairwise(chain)]
+    result = analyze_value_flow(tmp_path, nodes, edges, ROWS)
+    searched = []
+    real = cxx_value_flow._routes
+
+    def counting(start, enters, forward, wanted):
+        parent = real(start, enters, forward, wanted)
+        searched.append((start, len(parent)))
+        return parent
+
+    monkeypatch.setattr(cxx_value_flow, "_routes", counting)
+    flows = [_structural(nodes[0], chain[3], _MEMCPY, zone) for zone in (COPY, COPY, "network")]
+    kept = arbitrate(flows, result, edges, {nodes[0]["id"]: set()})
+    assert [f.path for f in kept] == [[nodes[0]["id"], *chain[:4]]] * 3
+    assert searched == [(nodes[0]["id"], 4), (nodes[0]["id"], 4)]
