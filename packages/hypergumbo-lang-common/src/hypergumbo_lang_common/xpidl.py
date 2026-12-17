@@ -317,15 +317,21 @@ class _FileEmitter:
         ))
 
     def includes(self, source: str, by_name: dict[str, list[str]]) -> None:
-        """The ``imports`` edges of the file's ``#include`` lines."""
+        """The ``imports`` edges of the file's ``#include`` lines.
+
+        Each line number counts on from the previous include's, so the text is
+        counted once however many includes it has."""
+        line, counted = 1, 0
         for match in _INCLUDE.finditer(source):
+            line += source.count("\n", counted, match.start(1))
+            counted = match.start(1)
             found = included_file(self.rel_path, match[1], by_name)
             self.edges.append(Edge.create(
                 src=make_file_id("xpidl", self.rel_path),
                 dst=make_file_id("xpidl", found) if found
                 else make_module_import_dst("xpidl", match[1]),
                 edge_type="imports", evidence_type="ast_import",
-                line=source.count("\n", 0, match.start(1)) + 1,
+                line=line,
                 is_resolved=found is not None, origin=PASS_ID, origin_run_id=self.run_id,
             ))
 

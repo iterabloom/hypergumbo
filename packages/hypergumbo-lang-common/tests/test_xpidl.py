@@ -112,6 +112,12 @@ def test_includes(tmp_path: Path) -> None:
     ]
 
 
+def test_include_lines_are_counted_on_from_the_last_include(tmp_path: Path) -> None:
+    text = '\n#include "nsIA.idl"\n\n\n#include "nsIB.idl"\n#include "nsIC.idl"\n' + VAULT
+    result = _tree(tmp_path, {"nsIX.idl": text})
+    assert [e.line for e in result.edges if e.edge_type == "imports"] == [2, 5, 6, 7, 8]
+
+
 @pytest.mark.parametrize(("text", "expected"), [
     (VAULT, True),
     ("%{ C++\n#define X\n%}\n", True),
