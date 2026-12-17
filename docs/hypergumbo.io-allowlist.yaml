@@ -365,6 +365,17 @@ modules:
       primitive: importlib.import_module[dynamic]
       family: dynamic_import
       count: 1
+  hypergumbo_core.run_status:
+    sites:
+    - function: _write_fd
+      primitive: os.write
+      family: fs_write
+      count: 1
+      zone: in_process
+      commands:
+      - <any>
+      purpose: the SIGUSR1 report, written to the process's own stderr (descriptor 2) unbuffered so the
+        handler cannot re-enter a sys.stderr write it interrupted; opens and creates nothing
   hypergumbo_core.rust_analyzer_install:
     zone: install
     sites:
