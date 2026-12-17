@@ -16,11 +16,13 @@ import pytest
 
 import hypergumbo_core.cli  # linkers register by import side effect
 from hypergumbo_core.ir import Edge, Symbol
-from hypergumbo_core.linkers._cpp_classes import names_fit, pointed_class
+from hypergumbo_core.linkers import _cpp_classes
+from hypergumbo_core.linkers._cpp_classes import cpp_classes, names_fit, pointed_class
 from hypergumbo_core.linkers.containment import link_containment
 from hypergumbo_core.linkers.inheritance import link_inheritance
 from hypergumbo_core.linkers.ipdl_actor import link_ipdl_actors
-from hypergumbo_core.linkers.registry import _LINKER_REGISTRY, LinkerContext
+from hypergumbo_core.linkers.registry import _LINKER_REGISTRY, GroupIndexes, LinkerContext
+from hypergumbo_core.linkers.webidl_binding import link_webidl_bindings
 from hypergumbo_core.paths import to_relative_path
 from hypergumbo_lang_common.ipdl import analyze_ipdl
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
@@ -470,6 +472,34 @@ struct ParamTraits<nsTArray<T>> {
         ("PVault::Expired", "ParamTraits<mozilla::TimeDuration>::Read"),
     }
     assert {e.resolved_by for e in edges} == {"key_match"}
+
+
+def test_the_linkers_of_one_group_build_one_class_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    by_id, edges, ctx = _link(tmp_path, _vault())
+    built: list[object] = []
+    build = _cpp_classes.CppClasses.__init__
+
+    def counted(self: _cpp_classes.CppClasses, ctx: LinkerContext) -> None:
+        built.append(self)
+        build(self, ctx)
+
+    monkeypatch.setattr(_cpp_classes.CppClasses, "__init__", counted)
+    shared = GroupIndexes()
+
+    def in_group() -> LinkerContext:
+        return LinkerContext(
+            repo_root=tmp_path, symbols=ctx.symbols, edges=ctx.edges, group_indexes=shared,
+        )
+
+    assert cpp_classes(in_group()) is cpp_classes(in_group())
+    linked = link_ipdl_actors(in_group())
+    link_webidl_bindings(in_group())
+    assert len(built) == 1
+    assert _pairs(by_id, linked.edges, "dispatches_to") == _pairs(by_id, edges, "dispatches_to")
+    # A context outside a group builds its own each time.
+    assert cpp_classes(ctx) is not cpp_classes(ctx) and len(built) == 3
 
 
 def test_a_run_that_links_nothing_says_why(tmp_path: Path) -> None:

@@ -61,7 +61,7 @@ from .. import resolved_by
 from ..ir import PASS_VERSION, AnalysisRun, Edge, make_pass_id
 from ..member_names import split_member_name
 from ..pass_silence import silence_reason_for_candidates
-from ._cpp_classes import CppClasses, built_with, names_fit, pointed_class
+from ._cpp_classes import built_with, cpp_classes, names_fit, pointed_class
 from ._generated_classes import path_affinity
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
@@ -86,7 +86,7 @@ class _Actors:
     """The protocols of a run and the C++ classes implementing each side."""
 
     def __init__(self, ctx: LinkerContext) -> None:
-        self.cpp = CppClasses(ctx)
+        self.cpp = cpp_classes(ctx)
         self.protocols: dict[str, list[Symbol]] = defaultdict(list)
         self.messages: dict[str, list[Symbol]] = defaultdict(list)
         by_place: dict[tuple[str, str], Symbol] = {}

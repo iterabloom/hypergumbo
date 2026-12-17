@@ -24,6 +24,19 @@ its ``virtual_members`` / ``static_members`` / ``declared_members``, and the
 methods of each interface an ``NS_DECL_NSIFOO`` macro in its body stands for; a
 class with such a macro for an interface no ``.idl`` of the run declares may
 declare any name, so nothing is looked up past it.
+
+One index for the three linkers
+-------------------------------
+:class:`CppClasses` reads every symbol and inheritance edge of the map, and the
+three linkers run together in one priority group. :func:`cpp_classes` builds it
+once per group (``registry.GroupIndexes``, dropped with the group) and hands
+the same one to each. Which linker builds it is a matter of thread timing, so
+what it holds must not depend on what a linker of the group writes: the
+``xpidl`` linker adds the methods of each ``NS_DECL_NSIFOO`` to the class's
+``virtual_members`` (``declare_interface_members``). The index reads no member
+list when it is built, and :meth:`CppClasses._declares` already counts every
+method of a macro's interface as declared, so the names that write adds are
+names it counts either way.
 """
 from __future__ import annotations
 
@@ -105,6 +118,14 @@ def built_with(found: list["Symbol"], declaration: "Symbol") -> list["Symbol"]:
     if is_test_node(declaration.path, declaration.meta):
         return [c for c, test in zip(found, in_test, strict=True) if test]
     return [c for c, test in zip(found, in_test, strict=True) if not test] or found
+
+
+def cpp_classes(ctx: "LinkerContext") -> "CppClasses":
+    """The :class:`CppClasses` of ``ctx``: the one its priority group shares,
+    or, for a context made outside a group, a new one (module docstring)."""
+    if ctx.group_indexes is None:
+        return CppClasses(ctx)
+    return ctx.group_indexes.get("cpp_classes", lambda: CppClasses(ctx))
 
 
 class CppClasses:

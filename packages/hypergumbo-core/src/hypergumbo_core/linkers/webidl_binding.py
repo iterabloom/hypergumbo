@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, NamedTuple, Optional
 
 from ..ir import PASS_VERSION, AnalysisRun, Edge, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
-from ._cpp_classes import CppClasses, built_with, one_function
+from ._cpp_classes import CppClasses, built_with, cpp_classes, one_function
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
 if TYPE_CHECKING:
@@ -219,7 +219,7 @@ def link_webidl_bindings(ctx: LinkerContext) -> LinkerResult:
     """See module docstring for the algorithm."""
     started = time.monotonic()
     run = AnalysisRun.create(pass_id=PASS_ID, version=PASS_VERSION)
-    classes = CppClasses(ctx)
+    classes = cpp_classes(ctx)
     containers = {
         e.dst: e.src for e in ctx.edges
         if e.edge_type == "contains" and e.dst.startswith("webidl:")

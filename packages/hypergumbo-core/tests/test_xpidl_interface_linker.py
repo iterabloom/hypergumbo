@@ -8,7 +8,8 @@ from pathlib import Path
 import hypergumbo_core.cli  # linkers register by import side effect
 from hypergumbo_core.ir import Symbol
 from hypergumbo_core.linkers.inheritance import link_inheritance
-from hypergumbo_core.linkers.registry import LinkerContext, LinkerResult
+from hypergumbo_core.linkers._cpp_classes import CppClasses, cpp_classes
+from hypergumbo_core.linkers.registry import GroupIndexes, LinkerContext, LinkerResult
 from hypergumbo_core.linkers.type_hierarchy import build_method_index, link_type_hierarchy
 from hypergumbo_core.linkers.xpidl_interface import (
     declare_interface_members, declared_methods, link_xpidl_interfaces,
@@ -202,3 +203,68 @@ def test_the_facts_let_a_call_on_the_class_reach_an_unmarked_override(tmp_path: 
         for e in link_type_hierarchy(ctx).edges if e.edge_type == "dispatches_to"
     }
     assert ("Box::Open", "BigBox::Open") in dispatch
+
+
+MACRO_CPP = """\
+class Box : public nsIVault {
+ public:
+  NS_DECL_NSIVAULT
+};
+NS_IMETHODIMP Box::Open(int32_t aId) { return 0; }
+"""
+
+
+def _unlinked(root: Path, files: dict[str, str]) -> LinkerContext:
+    for rel, text in files.items():
+        (root / rel).write_text(text, encoding="utf-8")
+    idl, cpp = analyze_xpidl(root), analyze_cpp(root)
+    for symbol in cpp.symbols:
+        symbol.path = to_relative_path(Path(symbol.path), root)
+    ctx = LinkerContext(
+        repo_root=root, symbols=[*idl.symbols, *cpp.symbols], edges=[*idl.edges, *cpp.edges],
+    )
+    ctx.edges.extend(link_inheritance(ctx).edges)
+    return ctx
+
+
+def test_what_a_class_declares_is_the_same_before_and_after_the_macro_is_expanded(
+    tmp_path: Path,
+) -> None:
+    """The index one priority group shares may be built before or after this
+    linker writes the macro's methods into ``virtual_members``: either way a
+    lookup reads the same declarations."""
+    ctx = _unlinked(tmp_path, {"nsIVault.idl": IDL, "box.cpp": MACRO_CPP})
+    classes = CppClasses(ctx)
+    box = next(c for c in classes.classes if c.name == "Box")
+    names = ("GetLabel", "SetLabel", "Open", "Dig", "Other")
+    before = {name: classes._declares(box.id, name) for name in names}
+    assert declare_interface_members(ctx.symbols, declared_methods(ctx.symbols)) > 0
+    assert {name: classes._declares(box.id, name) for name in names} == before == {
+        "GetLabel": True, "SetLabel": True, "Open": True, "Dig": False, "Other": False,
+    }
+
+
+def test_an_index_built_before_the_macro_is_expanded_links_the_same(tmp_path: Path) -> None:
+    files = {"nsIVault.idl": IDL, "nsVault.cpp": CPP, "box.cpp": MACRO_CPP}
+    (tmp_path / "alone").mkdir()
+    (tmp_path / "grouped").mkdir()
+    alone_ctx = _unlinked(tmp_path / "alone", files)
+    alone = link_xpidl_interfaces(alone_ctx)
+    ctx = _unlinked(tmp_path / "grouped", files)
+    shared = GroupIndexes()
+
+    def in_group() -> LinkerContext:
+        return LinkerContext(
+            repo_root=ctx.repo_root, symbols=ctx.symbols, edges=ctx.edges, group_indexes=shared,
+        )
+
+    early = cpp_classes(in_group())  # another linker of the group asked first
+    grouped = link_xpidl_interfaces(in_group())
+    assert cpp_classes(in_group()) is early
+
+    def named(linked: LinkerResult, symbols: list[Symbol]) -> set[tuple[str, str]]:
+        name = {s.id: s.name for s in symbols}
+        return {(name[e.src], name[e.dst]) for e in linked.edges}
+
+    assert named(grouped, ctx.symbols) == named(alone, alone_ctx.symbols)
+    assert ("nsIVault.open", "Box::Open") in named(grouped, ctx.symbols)

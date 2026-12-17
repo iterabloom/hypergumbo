@@ -48,7 +48,7 @@ from typing import TYPE_CHECKING, Optional
 from ..ir import PASS_VERSION, AnalysisRun, Edge, make_pass_id
 from ..member_names import split_member_name
 from ..pass_silence import silence_reason_for_candidates
-from ._cpp_classes import CppClasses
+from ._cpp_classes import cpp_classes
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
 if TYPE_CHECKING:
@@ -125,7 +125,7 @@ def link_xpidl_interfaces(ctx: LinkerContext) -> LinkerResult:
     edges: dict[tuple[str, str], Edge] = {}
     if interfaces:
         declare_interface_members(ctx.symbols, interfaces)
-        classes = CppClasses(ctx)
+        classes = cpp_classes(ctx)
 
         def interface_named(written: str, _cls: "Symbol") -> Optional[str]:
             name = written.removeprefix("::")
