@@ -59,7 +59,9 @@ Limitations
   the child declares it `override` / `final`. So `new` and plain name-hiding
   methods get no edge, and a concrete base's virtual/override pair does. A
   `static` method never dispatches in C#, Java, C++, Swift, Dart or WebIDL
-  (`STATIC_BOUND_LANGUAGES`, plus the C++ class's `static_members`). Not
+  (`STATIC_BOUND_LANGUAGES`, plus the C++ class's `static_members`). A C++
+  destructor pairs `~Base` with `~Derived`, the one override whose name
+  differs, when a destructor is virtual in the parent or an ancestor. Not
   checked: overloads of one name with different signatures, which still pair
 """
 
@@ -168,6 +170,13 @@ def _meta_names(symbol: Symbol | None, key: str) -> list[str]:
     return names if isinstance(names, list) else []
 
 
+def _is_destructor_of(method: Symbol, owner: Symbol) -> bool:
+    """Whether ``method`` is ``~Owner``. A parse that lost a class's end puts
+    another class's destructor in it."""
+    return _get_method_short_name(method.name) == (
+        "~" + _get_method_short_name(owner.name.partition("<")[0]))
+
+
 def _method_pair_dispatches(
     parent_method: Symbol,
     parent_class: Symbol,
@@ -191,6 +200,10 @@ def _method_pair_dispatches(
         return False
     if language in DECLARED_VIRTUAL_LANGUAGES:
         name = _get_method_short_name(parent_method.name)
+        if name.startswith("~"):
+            # ``~Derived() override`` overrides SOME base's destructor, which
+            # need not be this one: only the parent's own side decides.
+            return virtual_in_ancestry is not None and virtual_in_ancestry(parent_class.id, name)
         if name in _meta_names(parent_class, "static_members") or name in _meta_names(
             override_class, "static_members",
         ):
@@ -847,7 +860,10 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
             if current in seen:
                 continue
             seen.add(current)
-            if name in _meta_names(class_symbols.get(current), "virtual_members"):
+            virtual = _meta_names(class_symbols.get(current), "virtual_members")
+            if name in virtual or (
+                name.startswith("~") and any(n.startswith("~") for n in virtual)
+            ):
                 return True
             stack.extend(child_to_parents.get(current, ()))
         return False
@@ -856,7 +872,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
     new_edges: list[Edge] = []
     seen_pairs: set[tuple[str, str]] = set()
 
-    for parent_id, _child_ids in all_parents_to_children.items():
+    for parent_id, child_ids in all_parents_to_children.items():
         parent_class = class_symbols.get(parent_id)
         if not parent_class:  # pragma: no cover - defensive for malformed inheritance
             continue
@@ -872,6 +888,17 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                 ctx.symbols,
                 index=hierarchy_index,
             )
+            if (
+                parent_class.language in DECLARED_VIRTUAL_LANGUAGES
+                and _get_method_short_name(parent_method.name).startswith("~")
+            ):
+                # ``delete`` of a ``Base*`` runs ``~Derived`` through a virtual
+                # ``~Base``: the two names differ.
+                overrides = [
+                    m for child in child_ids if child in class_symbols
+                    for m in methods_by_class.get(child, ())
+                    if _is_destructor_of(m, class_symbols[child])
+                ] if _is_destructor_of(parent_method, parent_class) else []
 
             # ADR-0039 ruling 3 (WI-botif): the 1/sqrt(N) fan-out dampener
             # (WI-kabom) is a RANKING adjustment, not detection reliability —

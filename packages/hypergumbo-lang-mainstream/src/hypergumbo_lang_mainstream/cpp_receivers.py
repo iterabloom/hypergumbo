@@ -40,7 +40,8 @@ answer.
 BOUNDS, besides those of ``cpp_templates`` (the size of a type, the depth of an
 expression, the bases one question visits): a chain of ``operator->``, which
 may return its own class, is followed ``_ARROWS`` steps; a chain of ``auto``
-variables, each the next one's initializer, ``_AUTOS``.
+variables, each the next one's initializer, ``_AUTOS``; the walk for the
+destructors of bases keeps what it has seen and visits ``_BASES``.
 
 WHAT IS NOT READ. The return type of a function template, a conversion
 (``operator T*``), ``x[i]`` and a container's element, a macro's expansion (a
@@ -79,6 +80,7 @@ if TYPE_CHECKING:
 _HEADERS = (".h", ".hpp", ".hxx", ".hh")
 _ARROWS = 8
 _AUTOS = 24
+_BASES = 256
 
 #: What ``operator->`` of a well-known smart pointer ``X<T>`` reaches, for a
 #: tree that does not declare ``X``: ``*`` a ``T``; ``""`` whatever ``->`` on a
@@ -597,3 +599,61 @@ class CppReceivers(CppTemplates):
     def declares_type(self, name: str) -> bool:
         """Whether the tree declares a type of this qualified name."""
         return name in self._types
+
+    def destructors_run(
+        self, node: "tree_sitter.Node", place: Place, source: bytes,
+    ) -> list[Member]:
+        """The written destructors that ``delete p`` or ``p->~T()`` runs
+        first: the class's own, or, for a class that writes none, those of
+        the nearest bases that write one (its implicit destructor runs each).
+        None where the declared type of ``p`` is not a raw pointer to a class
+        the tree declares, or ``~T`` does not name that class."""
+        if node.type == "delete_expression":
+            held = _value(self.type_of(node.named_children[-1], place, source)[0])
+            return self.destructors_of(held._replace(marks="")) if held.marks == "*" else []
+        function = node.child_by_field_name("function")
+        if function is None or function.type != "field_expression":
+            return []
+        named = function.child_by_field_name("field")
+        owner = self._receiver(function, place, source)
+        if named is None or named.type != "destructor_name" or (
+            node_text(named, source) != f"~{_last(owner.name)}"
+        ):
+            return []
+        return self.destructors_of(owner)
+
+    def destructors_of(self, owner: CppType) -> list[Member]:
+        """``destructors_run`` for an object of class ``owner``."""
+        found: list[Member] = []
+        pending, seen = [owner], {owner}
+        while pending:
+            at = pending.pop()
+            made = self._instantiate(at)
+            if made is None or made.sure is False:
+                own = self.member_on(at, f"~{_last(at.name)}", 0) if made is None else None
+                found += [own] if own is not None else []
+                continue
+            record, name = made.record, f"~{_last(made.record.template)}"
+            if self._has(record, name):
+                found.append(Member(record.qualified, name, 1, record.inside(), made.binding))
+                continue
+            bases = {
+                self._closed(self._canonical(b, record.place), made.binding) for b in record.bases}
+            pending.extend(bases - seen)
+            seen |= bases
+            if len(seen) > _BASES:
+                return []
+        return sorted(found, key=lambda m: m.qualified)
+
+    def base_destructors(self, owner: str, name: str) -> list[Member]:
+        """The written destructors that ``name``, the destructor of the class
+        ``owner``, runs when its body is done: its bases', one by one. None
+        for a ``~T`` that the parse put in another class."""
+        records = self._classes.get(owner, [])
+        if len(records) != 1 or name != f"~{_last(records[0].template)}":
+            return []
+        [record] = records
+        return [
+            member for base in record.bases
+            for member in self.destructors_of(self._canonical(base, record.place))
+        ]

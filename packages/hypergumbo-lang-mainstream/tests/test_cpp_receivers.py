@@ -8,7 +8,7 @@
 pointer itself; a class of the tree that declares ``operator->`` is read, the
 well-known ones are a table. The member is the one the static type or its
 nearest base declares, and a member that is declared and not defined in the
-tree is not replaced by the base's it hides.
+tree is not replaced by the base's it hides. ``delete p`` runs a destructor.
 """
 from __future__ import annotations
 
@@ -275,10 +275,10 @@ def test_the_const_overload_is_the_const_objects(tmp_path: Path) -> None:
 
 
 def test_a_class_of_an_unnamed_namespace_is_its_own_files(tmp_path: Path) -> None:
-    body = "void Go() {} };%s\nvoid %s(Local* p) { p->Go(); }\n"
-    (tmp_path / "a.cpp").write_text("namespace { struct Local { " + body % (" }", "f"))
-    (tmp_path / "b.cpp").write_text("void g(Local* p) { p->Go(); }\n")
-    assert _calls(tmp_path, "f") == ["Local::Go"]
+    body = "void Go() {} };%s\nvoid %s(Local* p) { p->Go(); delete p; }\n"
+    (tmp_path / "a.cpp").write_text("namespace { struct Local { ~Local() {} " + body % (" }", "f"))
+    (tmp_path / "b.cpp").write_text("void g(Local* p) { p->Go(); delete p; }\n")
+    assert _calls(tmp_path, "f") == ["Local::Go", "Local::~Local"]
     assert _calls(tmp_path, "g") == ["?Go"]
 
 
@@ -336,10 +336,12 @@ def test_types_that_contain_themselves_end(tmp_path: Path) -> None:
         "struct Self : Self {};\n"
         "void g(Grow<int> a, Fan<int> b, Self c, Twice<int> d) "
         "{ a.Go(); b.Go(); c.Go(); d.Go(); }\n"
+        "void h(Fan<int>* b, Self* c) { delete b; delete c; }\n"
         "void k() { auto a0 = art::MakeCircle(); " + "".join(
             f"auto a{i + 1} = a{i}; " for i in range(60)) + "a2->Draw(); a60->Draw(); }\n"))
     assert _calls(tmp_path, "g") == ["?Go"] * 4
     assert _calls(tmp_path)[0] == "?Draw"
+    assert _calls(tmp_path, "h") == []
     assert _calls(tmp_path, "k") == ["Circle::Draw", "?Draw"]
 
 
@@ -375,12 +377,88 @@ def test_a_definition_is_in_the_class_its_file_names(tmp_path: Path) -> None:
 
 def test_a_class_declared_without_a_body_has_the_members_defined(tmp_path: Path) -> None:
     (tmp_path / "a.cpp").write_text(
-        "namespace a { class Only; void Only::Go() {}\n"
-        "void f(Only* p) { p->Go(); p->Stop(); } }\n")
+        "namespace a { class Only; void Only::Go() {} Only::~Only() {}\n"
+        "void f(Only* p) { p->Go(); p->Stop(); delete p; } }\n")
     result = analyze_cpp(tmp_path)
     named = {s.id: s.name for s in result.symbols}
     assert [named[e.dst] for e in result.edges if e.dst in named and e.edge_type == "calls"] == [
-        "Only::Go"]
+        "Only::Go", "Only::~Only"]
+
+
+_DELETED = """\
+struct Base { virtual ~Base(); };
+struct Other { ~Other() {} };
+struct Own : Base { ~Own() {} };
+struct None : Base, Other {};
+struct Undefined : Base { ~Undefined(); };
+struct Empty {};
+Base::~Base() {}
+struct Keeper {
+  ~Keeper() {}
+  void Self() { delete this; }
+  Own* own_;
+  RefPtr<Own> ref_;
+  void Go(void* v, Own* a, Own** many, Own value) {
+    %s
+  }
+};
+"""
+
+
+def test_a_destructor_runs_the_ones_its_bases_write(tmp_path: Path) -> None:
+    """The last thing a destructor does, defaulted or not, in its class body
+    or out of it: one call per base, through a base that writes none."""
+    (tmp_path / "d.cpp").write_text(
+        "struct A { virtual ~A() {} }; struct B { ~B(); }; struct Via : A {}; struct D { ~D() {} };\n"
+        "struct One : Via, B, Gone { ~One() override = default; };\n"
+        "struct Two : A { ~Two(); D member_; };\nTwo::~Two() {}\nvoid Free() {}\nB::~B() {}\n"
+        "template <class T> struct Tp : D { ~Tp() {} };\n")
+    result = analyze_cpp(tmp_path)
+    named = {s.id: s.name for s in result.symbols}
+    assert sorted(
+        (named[e.src], named[e.dst], (e.meta or {}).get("call_construct"))
+        for e in result.edges if e.edge_type == "calls"
+    ) == [
+        ("One::~One", "A::~A", "destructor"), ("One::~One", "B::~B", "destructor"),
+        ("Tp::~Tp", "D::~D", "destructor"), ("Two::~Two", "A::~A", "destructor"),
+    ]
+
+
+@pytest.mark.parametrize(("body", "run"), [
+    ("delete a;", ["Own::~Own"]),
+    ("delete[] a;", ["Own::~Own"]),
+    ("::delete own_;", ["Own::~Own"]),
+    ("delete static_cast<Own*>(v);", ["Own::~Own"]),
+    ("a->~Own(); value.~Own();", ["Own::~Own", "Own::~Own"]),
+    # No destructor written: the implicit one runs the bases'.
+    ("None* n; delete n;", ["Base::~Base", "Other::~Other"]),
+    # Declared and defined elsewhere, trivial, not a class, not known, a
+    # pointer to a pointer, a smart pointer, another name.
+    ("Undefined* u; delete u;", []),
+    ("Empty* e; delete e;", []),
+    ("delete v;", []),
+    ("delete many;", []),
+    ("delete ref_;", []),
+    ("delete unknown;", []),
+    ("char* c; delete[] c;", []),
+    ("a->~Alias(); (f())(); unknown->~Own();", []),
+    # Not read as a destruction.
+    ("ref_ = nullptr; own_ = nullptr; std::unique_ptr<Own> p; p.reset();", []),
+])
+def test_a_delete_expression_calls_the_destructor(
+    tmp_path: Path, body: str, run: list[str],
+) -> None:
+    (tmp_path / "d.cpp").write_text(_DELETED % body)
+    result = analyze_cpp(tmp_path)
+    named = {s.id: s.name for s in result.symbols}
+    ends = [
+        (named[e.src], named[e.dst], (e.meta or {})["call_construct"], e.evidence_type)
+        for e in result.edges if e.edge_type == "calls" and "~" in named.get(e.dst, "")
+        and "~" not in named[e.src]
+    ]
+    assert sorted(ends) == sorted(
+        [("Keeper::Self", "Keeper::~Keeper", "destructor", "ast_call")]
+        + [("Keeper::Go", name, "destructor", "ast_call") for name in run])
 
 
 def test_the_linkers_keep_what_the_analyzer_settled(tmp_path: Path) -> None:
@@ -388,7 +466,7 @@ def test_the_linkers_keep_what_the_analyzer_settled(tmp_path: Path) -> None:
     in one caller, and no base member for the hidden one."""
     repo = tmp_path / "repo"
     repo.mkdir()
-    _tree(repo, "p->Draw(); shape_->Draw(); raw->Hidden(); raw->Scale(f());")
+    _tree(repo, "p->Draw(); shape_->Draw(); raw->Hidden(); raw->Scale(f()); delete raw;")
     out = tmp_path / "map.json"
     run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
     data = json.loads(out.read_text())
@@ -398,4 +476,4 @@ def test_the_linkers_keep_what_the_analyzer_settled(tmp_path: Path) -> None:
         if e["type"] == "calls" and nodes[e["src"]]["name"] == "Studio::Run"
         and nodes[e["dst"]]["kind"] != "external_symbol"
     }
-    assert reached == {"Circle::Draw", "Shape::Draw"}
+    assert reached == {"Circle::Draw", "Shape::Draw", "Circle::~Circle"}

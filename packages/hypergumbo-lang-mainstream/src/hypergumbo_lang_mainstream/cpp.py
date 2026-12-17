@@ -1753,7 +1753,9 @@ def _cpp_member_dispatch_meta(
     declared: set[str] = set()
     for member in _cpp_branch_members(body) if body is not None else ():
         declared.update(_cpp_bodiless_names(member, source))
-        if member.type not in ("field_declaration", "function_definition"):
+        # ``virtual ~T();`` is a ``declaration``, as every member with no
+        # type before its name is.
+        if member.type not in ("field_declaration", "function_definition", "declaration"):
             continue
         found = _cpp_member_keywords(member, source)
         if found is None:
@@ -2487,6 +2489,25 @@ class _CppTemplateMembers:
     def _is_const(self, symbol: Symbol) -> bool:
         return symbol.span is not None and self.declared.is_const(
             (symbol.path, symbol.span.start_line, symbol.span.start_col))
+
+    def destroyed(
+        self, node: "tree_sitter.Node", place: Place, source: bytes,
+    ) -> list[Symbol]:
+        """The destructors that ``delete p`` or ``p->~T()`` runs and the tree
+        defines."""
+        return self._one_each(self.declared.destructors_run(node, place, source))
+
+    def destroyed_with(self, destructor: Symbol) -> list[Symbol]:
+        """The base classes' destructors that ``destructor`` runs last."""
+        return self._one_each(self.declared.base_destructors("::".join(
+            s for s in _cpp_segments(_cpp_owner_name(destructor.qualified_name or ""))
+            if not s.startswith(_CPP_UNIT_PREFIX)), _cpp_segments(destructor.name)[-1]))
+
+    def _one_each(self, members: list[Member]) -> list[Symbol]:
+        """The definition of each of ``members`` that has exactly one."""
+        return [
+            found[0] for member in members if len(found := self._definitions(member)) == 1
+        ]
 
     def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
         """The ids of the definitions ``owner::method`` can mean."""
@@ -3484,7 +3505,7 @@ def _extract_edges_from_tree(
 
     def bound(
         caller: Symbol, call: "tree_sitter.Node", callee: Symbol, scoped: str,
-        construct: str, consumed: Optional[list[str]] = None,
+        call_construct: str, consumed: Optional[list[str]] = None,
     ) -> None:
         """Report a call this pass decides: ``scoped`` is what scoped the
         choice (``resolved_by``), ``consumed`` the symbols it was made
@@ -3498,7 +3519,7 @@ def _extract_edges_from_tree(
             resolution_score=1.0,
             origin=PASS_ID,
             origin_run_id=run.execution_id,
-            meta={"call_construct": construct},
+            meta={"call_construct": call_construct},
             resolved_by=scoped,
             derived_from=consumed,
         ))
@@ -3541,6 +3562,15 @@ def _extract_edges_from_tree(
             receiver_type_hint=owner if ran else None, candidates=[s.id for s in ran],
         ))
         return True, owner
+
+    def report_destruction(node: "tree_sitter.Node", caller: Optional[Symbol]) -> None:
+        """``delete p`` / ``p->~T()``: a call of the destructor of the class
+        ``p`` is declared to point to (``CppReceivers.destructors_run``). A
+        class the source does not say, or one whose destructor the tree does
+        not define, is not reported."""
+        if caller is not None and templates is not None:
+            for ran in templates.destroyed(node, place_of(templates.declared, node, caller), source):
+                bound(caller, node, ran, resolved_by.RECEIVER_TYPE, call_construct="destructor")
 
     def report_template_call(
         node: "tree_sitter.Node", caller: Symbol, short: str, hint: Optional[str],
@@ -3778,6 +3808,9 @@ def _extract_edges_from_tree(
                     node, "delete_method_clause",
                 ) is None:
                     construct_parts(own, _parts, node)
+                if templates is not None and "::~" in own.name:
+                    for _ran in templates.destroyed_with(own):
+                        bound(own, node, _ran, resolved_by.OWN_TYPE, call_construct="destructor")
             else:
                 # WI-tikop: a definition named by a macro tree-sitter cannot
                 # expand (``PFX(f)(args)``, the export-macro class misparse)
@@ -3846,11 +3879,14 @@ def _extract_edges_from_tree(
             ):
                 callee_name = get_callee_name(node)
                 if callee_name is not None:
-                    # ``(*fp)(1)``, ``f()(x)``, ``[]{..}()`` have no name to report.
+                    # ``(*fp)(1)``, ``f()(x)``, ``[]{..}()`` have no name to
+                    # report; ``p->~T()`` is below.
                     if file_scope_vars is None:
                         file_scope_vars = c_family_file_scope_variables(tree.root_node, source)
                     report_call(node, callee_name, current_function, file_scope_vars)
                     report_callback_arguments(node, current_function, file_scope_vars)
+                else:
+                    report_destruction(node, current_function)
             stamp_io_mode_from_call(
                 edges, _edges_before_call, node, source, "cpp",
             )
@@ -3865,6 +3901,9 @@ def _extract_edges_from_tree(
             if current_function is not None and _type is not None:
                 _written = _cpp_strip_template_args(_node_text(_type, source))
                 stub(current_function, node, _written, _written, instantiates=True)
+
+        elif node.type == "delete_expression":
+            report_destruction(node, current_function)
 
         elif node.type in ("declaration", "compound_literal_expression"):
             # A declaration in function scope only, unlike the call arm
