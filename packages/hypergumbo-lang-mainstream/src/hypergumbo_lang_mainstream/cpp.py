@@ -2553,10 +2553,12 @@ class _CppTemplateMembers:
             if not s.startswith(_CPP_UNIT_PREFIX)), _cpp_segments(destructor.name)[-1]))
 
     def _one_each(self, members: list[Member]) -> list[Symbol]:
-        """The definition of each of ``members`` that has exactly one."""
-        return [
-            found[0] for member in members if len(found := self._definitions(member)) == 1
-        ]
+        """The definition of each of ``members`` that has exactly one, once:
+        two bases can be instances of one template."""
+        return list({
+            found[0].id: found[0] for member in members
+            if len(found := self._definitions(member)) == 1
+        }.values())
 
     def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
         """The ids of the definitions ``owner::method`` can mean."""

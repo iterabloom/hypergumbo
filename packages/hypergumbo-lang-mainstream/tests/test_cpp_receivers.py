@@ -651,3 +651,14 @@ def test_a_static_forwarding_template_is_its_own_files(tmp_path: Path) -> None:
     reached = {(names.get(e.src), names.get(e.dst)) for e in result.edges if e.edge_type == "calls"}
     assert ("g", "Tr<int>::Put") in reached
     assert ("f", "Tr<int>::Put") not in reached
+
+
+def test_a_destructor_two_bases_share_is_called_once(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_text(
+        "template <class T> struct B { ~B() {} };\nstruct D : B<int>, B<char> {};\n"
+        "struct E : D { ~E() {} };\nvoid f(D* d) { delete d; }\n")
+    result = analyze_cpp(tmp_path)
+    names = {s.id: s.name for s in result.symbols}
+    destroyed = [(names.get(e.src), names.get(e.dst)) for e in result.edges if e.edge_type == "calls"]
+    assert destroyed.count(("f", "B::~B")) == 1
+    assert destroyed.count(("E::~E", "B::~B")) == 1
