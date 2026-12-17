@@ -931,27 +931,38 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
     }
 
     # WI-digaj: C++'s implicit virtual. A member is virtual in a class when
-    # that class or any ancestor declares it so; walk the one-hop parents.
-    child_to_parents: dict[str, list[str]] = defaultdict(list)
-    for parent, children in one_hop_parents_to_children.items():
-        for child in children:
-            child_to_parents[child].append(parent)
+    # that class or any ancestor declares it so: the classes a name is
+    # virtual in are those that declare it and all their descendants, found
+    # once per name from the declaring classes down the one-hop map (every
+    # pair of the run asks it of a parent class, and a walk up the ancestry
+    # per pair cost a deep chain its depth per pair). A destructor is
+    # virtual when any destructor is declared so, so all of them share the
+    # name ``~``.
+    def virtual_key(name: str) -> str:
+        return "~" if name.startswith("~") else name
+
+    declared_virtual: dict[str, list[str]] = defaultdict(list)
+    for class_id, class_symbol in class_symbols.items():
+        for key in dict.fromkeys(
+            virtual_key(n) for n in _meta_names(class_symbol, "virtual_members")
+            if isinstance(n, str)
+        ):
+            declared_virtual[key].append(class_id)
+    virtual_in: dict[str, set[str]] = {}
 
     def virtual_in_ancestry(class_id: str, name: str) -> bool:
-        seen: set[str] = set()
-        stack = [class_id]
-        while stack:
-            current = stack.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            virtual = _meta_names(class_symbols.get(current), "virtual_members")
-            if name in virtual or (
-                name.startswith("~") and any(n.startswith("~") for n in virtual)
-            ):
-                return True
-            stack.extend(child_to_parents.get(current, ()))
-        return False
+        key = virtual_key(name)
+        reached = virtual_in.get(key)
+        if reached is None:
+            reached = virtual_in[key] = set()
+            stack = list(declared_virtual.get(key, ()))
+            while stack:
+                current = stack.pop()
+                if current in reached:
+                    continue
+                reached.add(current)
+                stack.extend(one_hop_parents_to_children.get(current, ()))
+        return class_id in reached
 
     # Each class's methods by short name, and each method's normalized
     # parameter types: read once for the run, as the overload matching and

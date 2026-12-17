@@ -7,8 +7,14 @@ breadth-first walk from the ancestor. The walk does not depend on the
 descendant, so it is made once per ancestor (:func:`inheritance_paths_from`),
 not once per edge: a base with N children costs N reads, not N x N.
 
-These tests count the reads the walk makes on a wide base and the walks
-the linker makes on a deep chain, and check the edges, their order and their
+Whether a name is virtual in a class or one of its ancestors (C++'s implicit
+virtual) is the same answer for every pair that asks it of one class: the
+classes it holds for are the declaring classes and their descendants,
+gathered once per name, so a chain of D classes reads each class's
+``virtual_members`` once, not D times per pair.
+
+These tests count the reads the walk makes on a wide base, the walks the
+linker makes on a deep chain and the ``virtual_members`` it reads there, and check the edges, their order and their
 ``derived_from`` against the per-edge walk the one walk replaces.
 """
 
@@ -163,3 +169,22 @@ class TestLinkerWalks:
             (g[i], g[j], [g[i], g[j], *(edges[k].id for k in range(j - 1, i - 1, -1))])
             for i in range(depth) for j in range(i + 1, depth)
         ]
+
+    def test_virtual_in_ancestry_reads_each_class_once_per_name(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        reads = {"n": 0}
+        real = type_hierarchy._meta_names
+
+        def counted(symbol, key):  # type: ignore[no-untyped-def]
+            if key == "virtual_members":
+                reads["n"] += 1
+            return real(symbol, key)
+
+        monkeypatch.setattr(type_hierarchy, "_meta_names", counted)
+        depth = 40
+        symbols, edges = _chain(depth)
+        drawn = _run(symbols, edges)
+        assert len(drawn) == depth * (depth - 1) // 2
+        # One read per class (and name), not one per class on each pair's walk.
+        assert reads["n"] <= 2 * depth
