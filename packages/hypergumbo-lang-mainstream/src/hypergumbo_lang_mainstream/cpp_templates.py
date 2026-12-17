@@ -760,6 +760,8 @@ class CppTemplates:
         self._source: Optional[bytes] = None
         self._ancestors: Optional[CFamilyAncestors] = None
         self._blocks: dict[int, _Block] = {}
+        #: What ``auto`` variables its declarations initialize, by node id.
+        self._initializers: dict[int, dict[str, Optional["tree_sitter.Node"]]] = {}
         self._local: dict[tuple[CppType, Place], CppType] = {}
         self._classes: dict[str, list[ClassRecord]] = {}
         #: Last names of the templates with a specialization, and each class's
@@ -1781,6 +1783,7 @@ class CppTemplates:
             self._source = source
             self._blocks.clear()
             self._local.clear()
+            self._initializers.clear()
             self._ancestors = CFamilyAncestors(c_family_root(node))
         return self._ancestors(node)
 
