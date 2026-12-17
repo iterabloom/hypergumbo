@@ -233,7 +233,6 @@ def test_a_call_reaches_the_member_of_the_receivers_type(
     "auto MakeCircle = f; MakeCircle()->Draw();",
     "MakeCircle()->Draw();",  # a data member hides the function
     "Studio s; s.MakeCircle()->Draw();",
-    "raw->Marked()->Draw();",
     "raw->Next(1)->Draw();",
     "raw->template As<Circle>()->Draw();",
     "Overloaded(1)->Draw();",
@@ -246,6 +245,13 @@ def test_a_receiver_no_declaration_types_is_left_unresolved(tmp_path: Path, body
     _tree(tmp_path, body)
     found = _calls(tmp_path)
     assert "?Draw" in found and not [c for c in found if c.endswith("::Draw")], found
+
+
+def test_a_macro_before_a_declaration_does_not_hide_its_type(tmp_path: Path) -> None:
+    """``UNKNOWN_MACRO Shape* Marked();`` returns a ``Shape*``: the macro is
+    blanked before the parse that is read."""
+    _tree(tmp_path, "raw->Marked()->Draw();")
+    assert "Shape::Draw" in _calls(tmp_path)
 
 
 def test_a_member_of_the_class_hides_a_file_scope_variable(tmp_path: Path) -> None:
