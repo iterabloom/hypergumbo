@@ -71,6 +71,7 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     TreeSitterAnalyzer,
     ancestor_labels,
@@ -509,7 +510,7 @@ class ScssAnalyzer(TreeSitterAnalyzer):
         mixin_definitions: dict[str, str] = {}  # mixin name -> symbol id
 
         for path in files:
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 # Every symbol goes through ``add_symbol``: two same-name
@@ -525,8 +526,6 @@ class ScssAnalyzer(TreeSitterAnalyzer):
                 symbols.extend(declared.symbols)
                 populate_docstrings_from_tree(tree.root_node, content, declared.symbols)
                 files_analyzed += 1
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
-                continue
 
         run.duration_ms = int((_time.time() - start_time) * 1000)
         run.files_analyzed = files_analyzed

@@ -67,6 +67,7 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, StableId, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -288,6 +289,15 @@ class _RacketExtractor:
         if not racket_files:
             return AnalysisResult()
 
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it (``skipping_failed_file``).
+        run = AnalysisRun(
+            execution_id=self._run_id,
+            run_signature="",
+            pass_id=PASS_ID,
+            version=PASS_VERSION,
+            toolchain=_get_python_toolchain(),
+        )
         # Pass 1: Collect all symbols. One FileAnalysis per file: its
         # ``add_symbol`` gives a second same-name declaration on one line its
         # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
@@ -297,14 +307,12 @@ class _RacketExtractor:
                 shape_keywords=_RACKET_SHAPE_KEYWORDS,
                 shape_keyword_heads=SCHEME_SHAPE_KEYWORD_HEADS,
             )
-            try:
+            with skipping_failed_file(run, str(path.relative_to(self.repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 self._extract_symbols(tree.root_node, path)
                 stamp_shape_ids(self._file)
                 populate_docstrings_from_tree(tree.root_node, content, self._file.symbols)
-            except Exception:  # pragma: no cover
-                pass
             self.symbols.extend(self._file.symbols)
 
         # Build symbol registry
@@ -313,25 +321,16 @@ class _RacketExtractor:
 
         # Pass 2: Extract edges
         for path in racket_files:
-            try:
+            with skipping_failed_file(run, str(path.relative_to(self.repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 self._rel_path = str(path.relative_to(self.repo_root))
                 self._functions_at = symbols_at(self.symbols, self._rel_path)
                 self._extract_edges(tree.root_node, path)
-            except Exception:  # pragma: no cover
-                pass
 
         elapsed = time.time() - start_time
 
-        run = AnalysisRun(
-            execution_id=self._run_id,
-            run_signature="",
-            pass_id=PASS_ID,
-            version=PASS_VERSION,
-            toolchain=_get_python_toolchain(),
-            duration_ms=int(elapsed * 1000),
-        )
+        run.duration_ms = int(elapsed * 1000)
 
         return AnalysisResult(
             symbols=self.symbols,

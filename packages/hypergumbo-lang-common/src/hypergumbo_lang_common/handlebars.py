@@ -112,6 +112,7 @@ from hypergumbo_core.ir import (
     AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id,
 )
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     find_matching_paren,
     make_file_id,
@@ -456,52 +457,54 @@ def analyze_handlebars(
             content = hbs_file.read_text(errors="ignore")
         except OSError:  # pragma: no cover
             continue
-        path_str = str(hbs_file)
-        rel_path = to_relative_path(hbs_file, repo_root)
-        # Line starts as str.splitlines counts lines, so lines number as before
-        lines = content.splitlines(keepends=True)
-        starts = [0]
-        for text in lines:
-            starts.append(starts[-1] + len(text))
+        # A file whose reading raises is recorded and skipped, not the pass.
+        with skipping_failed_file(run, to_relative_path(hbs_file, repo_root), "symbols"):
+            path_str = str(hbs_file)
+            rel_path = to_relative_path(hbs_file, repo_root)
+            # Line starts as str.splitlines counts lines, so lines number as before
+            lines = content.splitlines(keepends=True)
+            starts = [0]
+            for text in lines:
+                starts.append(starts[-1] + len(text))
 
-        for found in _walk(content):
-            index = bisect.bisect_right(starts, found.start) - 1
-            line_num = index + 1
-            if isinstance(found, _Invocation):
-                # The edge an unimported Vue or Svelte component tag emits:
-                # Glimmer resolves a component by its name at run time.
-                edges.append(Edge.create(
-                    src=make_file_id("handlebars", rel_path),
-                    dst=make_symbol_id("handlebars", f"component:{found.name}",
-                                       0, 0, found.name, "component"),
-                    edge_type="imports",
-                    line=line_num,
+            for found in _walk(content):
+                index = bisect.bisect_right(starts, found.start) - 1
+                line_num = index + 1
+                if isinstance(found, _Invocation):
+                    # The edge an unimported Vue or Svelte component tag emits:
+                    # Glimmer resolves a component by its name at run time.
+                    edges.append(Edge.create(
+                        src=make_file_id("handlebars", rel_path),
+                        dst=make_symbol_id("handlebars", f"component:{found.name}",
+                                           0, 0, found.name, "component"),
+                        edge_type="imports",
+                        line=line_num,
+                        origin=PASS_ID,
+                        origin_run_id=run.execution_id,
+                        evidence_type="import",
+                        is_resolved=False,
+                        meta={"source_path": rel_path, "component_name": found.name},
+                    ))
+                    continue
+                start_col = found.start - starts[index]
+                # A span stays on its opening line (the node id names one line)
+                end_col = min(found.end, starts[index] + len(lines[index].rstrip("\r\n"))) \
+                    - starts[index]
+                symbols.append(Symbol(
+                    id=_make_symbol_id(path_str, line_num, found.name, found.kind),
+                    stable_id=scoped_stable_id(
+                        kind=found.kind, lang="handlebars", path=rel_path,
+                        name=found.name, scope=found.scope,
+                    ),
+                    name=found.name,
+                    kind=found.kind,
+                    language="handlebars",
+                    path=path_str,
+                    span=Span(start_line=line_num, end_line=line_num,
+                              start_col=start_col, end_col=end_col),
                     origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    evidence_type="import",
-                    is_resolved=False,
-                    meta={"source_path": rel_path, "component_name": found.name},
+                    origin_run_id="",
                 ))
-                continue
-            start_col = found.start - starts[index]
-            # A span stays on its opening line (the node id names one line)
-            end_col = min(found.end, starts[index] + len(lines[index].rstrip("\r\n"))) \
-                - starts[index]
-            symbols.append(Symbol(
-                id=_make_symbol_id(path_str, line_num, found.name, found.kind),
-                stable_id=scoped_stable_id(
-                    kind=found.kind, lang="handlebars", path=rel_path,
-                    name=found.name, scope=found.scope,
-                ),
-                name=found.name,
-                kind=found.kind,
-                language="handlebars",
-                path=path_str,
-                span=Span(start_line=line_num, end_line=line_num,
-                          start_col=start_col, end_col=end_col),
-                origin=PASS_ID,
-                origin_run_id="",
-            ))
 
     # Two same-name declarations on one line are two symbols with one location
     # id: the later takes its ``@<column>`` (ADR-0036 Ruling 1).

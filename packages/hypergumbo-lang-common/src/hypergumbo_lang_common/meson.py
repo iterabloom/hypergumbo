@@ -43,6 +43,7 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult, TreeSitterAnalyzer, ancestor_labels, make_module_import_dst,
     make_symbol_id,
     populate_docstrings_from_tree,
@@ -437,9 +438,18 @@ class MesonAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         target_registry: dict[str, str] = {}  # var_name -> symbol_id
 
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it (``skipping_failed_file``).
+        run = AnalysisRun(
+            execution_id=run_id,
+            run_signature="",
+            pass_id=PASS_ID,
+            version=PASS_VERSION,
+            toolchain=_get_python_toolchain(),
+        )
         # Pass 1: Collect all symbols
         for path in meson_files:
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 before = len(symbols)
@@ -447,30 +457,19 @@ class MesonAnalyzer(TreeSitterAnalyzer):
                     tree.root_node, path, repo_root, symbols, target_registry, run_id, self
                 )
                 populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
-            except Exception:  # pragma: no cover
-                pass
 
         # Pass 2: Extract edges (dependencies between targets)
         for path in meson_files:
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 _extract_edges_recursive(
                     tree.root_node, path, repo_root, edges, symbols, target_registry, run_id
                 )
-            except Exception:  # pragma: no cover
-                pass
 
         elapsed = time.time() - start_time
 
-        run = AnalysisRun(
-            execution_id=run_id,
-            run_signature="",
-            pass_id=PASS_ID,
-            version=PASS_VERSION,
-            toolchain=_get_python_toolchain(),
-            duration_ms=int(elapsed * 1000),
-        )
+        run.duration_ms = int(elapsed * 1000)
 
         return AnalysisResult(
             symbols=symbols,

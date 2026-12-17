@@ -35,6 +35,7 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import NamedTuple, Optional, TypeVar
 
+from hypergumbo_core.analyze.base import skipping_failed_file
 from hypergumbo_core.ir import AnalysisRun
 from hypergumbo_core.paths import to_relative_path
 
@@ -131,14 +132,14 @@ def each_file(
     run: AnalysisRun, files: Mapping[str, _In], step: Callable[[str, _In], _Out],
 ) -> dict[str, _Out]:
     """``step(path, value)`` of every file, by path. A file it raises on is left
-    out and recorded as failed (``limits.failed_files``): text no parser
-    foresaw costs its own file and not the language."""
+    out and recorded as failed (``limits.failed_files``, the shared
+    ``skipping_failed_file`` guard): text no parser foresaw costs its own file
+    and not the language."""
     done: dict[str, _Out] = {}
     for path, value in files.items():
-        try:
+        with skipping_failed_file(run, path, "file") as failure:
             done[path] = step(path, value)
-        except Exception as error:
-            run.record_failed_file(path, f"{type(error).__name__}: {error}")
+        if failure.failed:
             run.files_skipped += 1
     return done
 

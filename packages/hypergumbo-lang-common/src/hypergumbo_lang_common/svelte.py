@@ -63,6 +63,7 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     ancestor_labels,
     html_element_tag,
@@ -510,17 +511,25 @@ class SvelteAnalyzer(TreeSitterAnalyzer):
         for path in files:
             try:
                 content = path.read_bytes()
+            except OSError:  # pragma: no cover
+                continue
+            # A file whose reading raises is recorded, and what it added is
+            # dropped.
+            before = (len(symbols), len(edges))
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols") as failure:
                 tree = parser.parse(content)
                 current_imports: dict[str, str] = {}
-                before = len(symbols)
                 _extract_svelte_symbols(
                     tree.root_node, path, repo_root, content,
                     symbols, edges, run.execution_id, current_imports,
                 )
-                populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
+                populate_docstrings_from_tree(tree.root_node, content, symbols[before[0]:])
+            if failure.failed:
+                del symbols[before[0]:]
+                del edges[before[1]:]
+                run.files_skipped += 1
+            else:
                 files_analyzed += 1
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
-                continue
 
         run.duration_ms = int((_time.time() - start_time) * 1000)
         run.files_analyzed = files_analyzed
