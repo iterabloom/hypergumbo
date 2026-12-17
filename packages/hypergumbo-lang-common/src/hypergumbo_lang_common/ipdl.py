@@ -80,13 +80,14 @@ from hypergumbo_core.overload_arity import (
     scoped_stable_id,
     scoped_table_stable_id,
 )
-from hypergumbo_core.paths import to_relative_path
 
 from ._idl_text import (
     Token,
     TokenReader,
+    each_file,
     included_file,
     joined,
+    read_files,
     split_at_commas,
     tokenize,
 )
@@ -164,6 +165,7 @@ def _typed_names(tokens: list[Token]) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
     for part in split_at_commas(tokens):
         reader = TokenReader(part)
+        _attributes(reader)  # ``[NoTaint=allvalid] int32_t aX``
         reader.take("nullable")
         start = reader.at
         reader.qualified_name()
@@ -460,20 +462,17 @@ def analyze_ipdl(repo_root: Path) -> AnalysisResult:
     """Analyze every IPDL file of a repository (module docstring)."""
     run = AnalysisRun.create(pass_id=PASS_ID, version=PASS_VERSION)
     started = time.monotonic()
-    files: dict[str, IpdlFile] = {}
-    for path in find_ipdl_files(repo_root):
-        try:
-            source = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:  # pragma: no cover - unreadable file
-            continue
-        files[to_relative_path(path, repo_root)] = parse_ipdl(source)
-
+    files = each_file(
+        run, read_files(run, find_ipdl_files(repo_root), repo_root),
+        lambda _path, text: parse_ipdl(text),
+    )
     by_name: dict[str, list[str]] = defaultdict(list)
     for rel_path in files:
         by_name[posixpath.basename(rel_path)].append(rel_path)
     symbols: list[Symbol] = []
     edges: list[Edge] = []
-    for rel_path, parsed in files.items():
+
+    def emitted(rel_path: str, parsed: IpdlFile) -> _FileEmitter:
         emitter = _FileEmitter(rel_path, run.execution_id, parsed.cpp_types)
         # A constructor message is named after a protocol of this file or one
         # it includes; the include alone is enough, the file may be elsewhere.
@@ -487,10 +486,14 @@ def analyze_ipdl(repo_root: Path) -> AnalysisResult:
             emitter.include(include, by_name)
         for block in parsed.blocks:
             emitter.block(block, protocol_names)
+        return emitter
+
+    emitters = each_file(run, files, emitted)
+    for emitter in emitters.values():
         symbols.extend(emitter.declared.symbols)
         edges.extend(emitter.edges)
 
-    run.files_analyzed = len(files)
+    run.files_analyzed = len(emitters)
     run.duration_ms = int((time.monotonic() - started) * 1000)
     claim_declaration_silence(run, symbols, symbols, edges)
     return AnalysisResult(symbols=symbols, edges=edges, run=run)

@@ -39,7 +39,7 @@ On a member, ``calls``: one list of names per C++ call, by the rules of
 - an operation ``match`` runs ``Match``; ``[BinaryName="x"]`` replaces the name
   before it is capitalized;
 - an attribute getter ``foo`` runs ``GetFoo`` when its type is nullable, when
-  it can throw (``[Throws]``, ``[GetterThrows]``), or when the value comes back
+  it can throw (``[Throws]``, ``[GetterThrows]``, ``[CanOOM]``, ``[GetterCanOOM]``), or when the value comes back
   through an out parameter (a string, sequence, record, union, dictionary,
   ``any``, ``object``, buffer); otherwise ``Foo``. A type no file of the tree
   declares may be either, and the list then holds both names;
@@ -49,8 +49,9 @@ On a member, ``calls``: one list of names per C++ call, by the rules of
   ``deleter`` runs ``IndexedGetter`` or ``NamedGetter`` (and so on) by its
   first parameter. A named one is an ordinary operation.
 
-``arg_types`` (typedefs resolved) and ``static`` let the linker choose between
-overloads.
+``arg_types`` (typedefs resolved; an attribute's one type, which its setter
+takes), ``results`` (:meth:`_Bindings.results`, one per call) and ``static`` let
+the linker tell whether a C++ method can be the one called.
 
 ``Bindings.conf`` is a Python program. It is parsed (``ast``), never run: the
 literal dictionaries assigned to or merged into ``DOMInterfaces`` are read, in
@@ -69,7 +70,7 @@ from __future__ import annotations
 import ast
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
@@ -96,9 +97,17 @@ from hypergumbo_core.overload_arity import (
     parameter_entry,
     scoped_stable_id,
 )
-from hypergumbo_core.paths import is_test_file, to_relative_path
+from hypergumbo_core.paths import is_test_file
 
-from ._idl_text import Token, TokenReader, joined, split_at_commas, tokenize
+from ._idl_text import (
+    Token,
+    TokenReader,
+    each_file,
+    joined,
+    read_files,
+    split_at_commas,
+    tokenize,
+)
 
 PASS_ID = make_pass_id("webidl")
 
@@ -120,6 +129,16 @@ _FILLED = frozenset({
     "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
     "DataView",
 })
+
+
+#: Of those, the ones some C++ returns as a pointer to a script object.
+_HANDLES = frozenset({
+    "object", "ArrayBuffer", "ArrayBufferView", "BufferSource", "DataView", "Uint8Array",
+    "Uint8ClampedArray", "Uint16Array", "Uint32Array", "Int8Array", "Int16Array", "Int32Array",
+    "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
+})
+#: What makes the generated getter report a failure, and so ``GetFoo``.
+_MAY_FAIL = frozenset({"Throws", "GetterThrows", "CanOOM", "GetterCanOOM"})
 
 
 @dataclass
@@ -300,7 +319,10 @@ def _declaration(reader: TokenReader, parsed: IdlFile) -> None:
     reader.next()
     if kind == "interface" and reader.peek() == "mixin" and reader.peek(1) != "{":
         kind = reader.next().text
-    name_token = reader.next()
+    name_token = reader.word()
+    if name_token is None:
+        reader.skip_statement()
+        return
     declaration = IdlDeclaration(
         kind, name_token.text, attributes, first, name_token,
         partial=partial, callback=callback,
@@ -385,18 +407,6 @@ def find_webidl_files(repo_root: Path) -> Iterator[Path]:
     yield from find_files(repo_root, ["*.webidl"])
 
 
-def _read(paths: Iterable[Path], repo_root: Path) -> dict[str, str]:
-    """Repository-relative path to text."""
-    found: dict[str, str] = {}
-    for path in paths:
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:  # pragma: no cover - unreadable file
-            continue
-        found[to_relative_path(path, repo_root)] = text
-    return found
-
-
 class _Bindings:
     """What all files together say of the C++ side (module docstring)."""
 
@@ -466,11 +476,26 @@ class _Bindings:
         if member.kind == "method":
             return [[native]]
         filled = (
-            True if "Throws" in attributes or "GetterThrows" in attributes
+            True if not _MAY_FAIL.isdisjoint(attributes)
             else self._getter_is_filled(member.type)
         )
         getter = {True: [f"Get{native}"], False: [native], None: [native, f"Get{native}"]}
         return [getter[filled], *([] if member.readonly else [[f"Set{native}"]])]
+
+    def results(self, member: IdlMember) -> list[str]:
+        """How the result of each of :meth:`calls` comes back: ``value`` (as the
+        return value, or there is none), ``out`` (through a last parameter) or
+        ``unknown``."""
+        written = member.type or ("DOMString" if member.special == "stringifier" else "undefined")
+        outer = self.resolved(written).rstrip("?").partition("<")[0]
+        kind = self.kinds.get(outer)
+        if outer.startswith("(") or outer in _FILLED - _HANDLES or kind == "dictionary":
+            result = "out"
+        elif outer in _RETURNED or kind is not None:
+            result = "value"
+        else:
+            result = "unknown"
+        return [result, "value"][:len(self.calls(member))]
 
 
 def _special_name(member: IdlMember, bindings: _Bindings) -> str:
@@ -539,7 +564,13 @@ class _FileEmitter:
         name = member.name or member.special
         meta: dict[str, object] = {"idl": {
             "calls": self.bindings.calls(member),
-            "arg_types": [self.bindings.resolved(a.type) for a in member.arguments],
+            "arg_types": [
+                self.bindings.resolved(written) for written in (
+                    [member.type] if member.kind == "attribute"
+                    else [a.type for a in member.arguments]
+                )
+            ],
+            "results": self.bindings.results(member),
             "static": member.static,
         }}
         if member.kind == "attribute":
@@ -604,27 +635,34 @@ def analyze_webidl(repo_root: Path) -> AnalysisResult:
     """Analyze every WebIDL file of a repository (module docstring)."""
     run = AnalysisRun.create(pass_id=PASS_ID, version=PASS_VERSION)
     started = time.monotonic()
-    files = {
-        path: parse_webidl(text)
-        for path, text in _read(find_webidl_files(repo_root), repo_root).items()
-    }
+    files = each_file(
+        run, read_files(run, find_webidl_files(repo_root), repo_root),
+        lambda _path, text: parse_webidl(text),
+    )
     native: dict[str, Optional[str]] = {}
     if files:
-        for text in _read(find_files(repo_root, ["Bindings.conf"]), repo_root).values():
+        for text in read_files(
+            run, find_files(repo_root, ["Bindings.conf"]), repo_root,
+        ).values():
             native.update(read_bindings_conf(text))
     bindings = _Bindings(files, native)
     symbols: list[Symbol] = []
     edges: list[Edge] = []
     containers: list[tuple[Symbol, IdlDeclaration]] = []
-    for rel_path, parsed in files.items():
+
+    def emitted(rel_path: str, parsed: IdlFile) -> _FileEmitter:
         emitter = _FileEmitter(rel_path, run.execution_id, bindings)
         for declaration in parsed.declarations:
             emitter.declaration(declaration)
+        return emitter
+
+    emitters = each_file(run, files, emitted)
+    for emitter in emitters.values():
         symbols.extend(emitter.declared.symbols)
         edges.extend(emitter.edges)
         containers.extend(emitter.containers)
     edges.extend(_extends_edges(containers, run.execution_id))
-    run.files_analyzed = len(files)
+    run.files_analyzed = len(emitters)
     run.duration_ms = int((time.monotonic() - started) * 1000)
     claim_declaration_silence(run, symbols, symbols, edges)
     return AnalysisResult(symbols=symbols, edges=edges, run=run)

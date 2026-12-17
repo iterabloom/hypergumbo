@@ -32,7 +32,9 @@ Which ``.idl`` files
 The extension is shared with Microsoft's MIDL (Gecko has some), CORBA and
 Blink's WebIDL. A file is read when it has a ``uuid(...)`` attribute or a
 ``%{C++`` block, which CORBA and WebIDL lack, and none of MIDL's own marks (``import "x.idl";``,
-``cpp_quote``, ``HRESULT``, ``library``). For the same reason the language has
+``cpp_quote``, ``HRESULT``, ``library``) or of DCE RPC's (the attributes
+``object``, ``version(1.0)``, ``pointer_default(unique)``), comments and
+``%{C++`` blocks not counted. For the same reason the language has
 no file pattern in the taxonomy: ``*.idl`` does not say XPIDL.
 
 How It Works
@@ -77,13 +79,14 @@ from hypergumbo_core.overload_arity import (
     scoped_stable_id,
     scoped_table_stable_id,
 )
-from hypergumbo_core.paths import to_relative_path
 
 from ._idl_text import (
     Token,
     TokenReader,
+    each_file,
     included_file,
     joined,
+    read_files,
     split_at_commas,
     tokenize,
 )
@@ -93,7 +96,13 @@ PASS_ID = make_pass_id("xpidl")
 _RAW_CPP = re.compile(r"%\{.*?(?:%\}[^\n]*|\Z)", re.DOTALL)
 _INCLUDE = re.compile(r'^[ \t]*#[ \t]*include[ \t]+"([^"\n]+\.idl)"', re.MULTILINE)
 _XPIDL = re.compile(r"\buuid\s*\(|%\{\s*C\+\+")
-_MIDL = re.compile(r'\bimport\s*"|\bcpp_quote\b|\bHRESULT\b|^\s*library\b', re.MULTILINE)
+_COMMENT = re.compile(r"//[^\n]*|/\*.*?(?:\*/|\Z)", re.DOTALL)
+_MIDL = re.compile(
+    r'\bimport\s*"|\bcpp_quote\b|\bHRESULT\b|^[ \t]*library\b'
+    # An attribute of MIDL's or of DCE RPC's, at its place in the brackets.
+    r"|[\[,]\s*(?:object\s*[,\]]|(?:version|pointer_default)\s*\()",
+    re.MULTILINE,
+)
 
 
 @dataclass
@@ -125,7 +134,8 @@ class XpidlInterface:
 
 def is_xpidl(source: str) -> bool:
     """Is this ``.idl`` text XPIDL (module docstring)?"""
-    return _XPIDL.search(source) is not None and _MIDL.search(source) is None
+    text = _COMMENT.sub("", source)
+    return _XPIDL.search(text) is not None and _MIDL.search(_RAW_CPP.sub("", text)) is None
 
 
 def _attributes(reader: TokenReader) -> dict[str, str]:
@@ -325,27 +335,29 @@ def analyze_xpidl(repo_root: Path) -> AnalysisResult:
     """Analyze every XPIDL file of a repository (module docstring)."""
     run = AnalysisRun.create(pass_id=PASS_ID, version=PASS_VERSION)
     started = time.monotonic()
-    sources: dict[str, str] = {}
-    for path in find_xpidl_files(repo_root):
-        try:
-            source = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:  # pragma: no cover - unreadable file
-            continue
-        if is_xpidl(source):
-            sources[to_relative_path(path, repo_root)] = source
+    sources = {
+        path: source
+        for path, source in read_files(run, find_xpidl_files(repo_root), repo_root).items()
+        if is_xpidl(source)
+    }
     by_name: dict[str, list[str]] = defaultdict(list)
     for rel_path in sources:
         by_name[posixpath.basename(rel_path)].append(rel_path)
     symbols: list[Symbol] = []
     edges: list[Edge] = []
-    for rel_path, source in sources.items():
+
+    def emitted(rel_path: str, source: str) -> _FileEmitter:
         emitter = _FileEmitter(rel_path, run.execution_id)
         emitter.includes(source, by_name)
         for interface in parse_xpidl(source):
             emitter.interface(interface)
+        return emitter
+
+    emitters = each_file(run, sources, emitted)
+    for emitter in emitters.values():
         symbols.extend(emitter.declared.symbols)
         edges.extend(emitter.edges)
-    run.files_analyzed = len(sources)
+    run.files_analyzed = len(emitters)
     run.duration_ms = int((time.monotonic() - started) * 1000)
     claim_declaration_silence(run, symbols, symbols, edges)
     return AnalysisResult(symbols=symbols, edges=edges, run=run)

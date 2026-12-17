@@ -3,13 +3,15 @@
 """The XPIDL analyzer reads XPCOM interfaces and the C++ their header declares."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
 
 from hypergumbo_core.analyze.base import AnalysisResult, make_file_id
 from hypergumbo_core.ir import Symbol
-from hypergumbo_lang_common.xpidl import analyze_xpidl, is_xpidl, parse_xpidl
+from hypergumbo_lang_common import xpidl
+from hypergumbo_lang_common.xpidl import XpidlInterface, analyze_xpidl, is_xpidl, parse_xpidl
 
 VAULT = """\
 #include "nsISupports.idl"
@@ -116,11 +118,40 @@ def test_includes(tmp_path: Path) -> None:
     ('import "oaidl.idl";\n[object, uuid(1234)]\ninterface IFoo : IUnknown { };\n', False),
     ("[uuid(1234)]\ninterface IFoo : IUnknown { HRESULT Go([in] int x); };\n", False),
     ("[Exposed=Window] interface Foo { undefined go(); };\n", False),
+    ("[object, uuid(1), pointer_default(unique)]\ninterface ISimple : IUnknown { long Go(long x); };", False),
+    ("[uuid(1), object]\ninterface ISimple { long Go([in] long x); };", False),
+    ('[ uuid("60a1"), version(1.0) ]\ninterface rpcecho { void Add([in] long x); };', False),
+    # What a comment or a C++ block says is not the file's language.
+    (VAULT + "/* as in COM: [object, version(1)] returns HRESULT */", True),
+    (VAULT + "%{C++\n#ifdef XP_WIN\nHRESULT Init();\n#endif\n%}", True),
+    (VAULT + "// see [object]\n", True),
 ])
 def test_which_idl_files_are_xpidl(tmp_path: Path, text: str, expected: bool) -> None:
     assert is_xpidl(text) is expected
     result = _tree(tmp_path, {"Foo.idl": text})
     assert result.run.files_analyzed == int(expected)
+
+
+def test_the_dialect_check_is_linear() -> None:
+    started = time.monotonic()
+    assert is_xpidl("[uuid(1)]" + "\n" * 200_000 + "interface nsIFoo {};")
+    assert time.monotonic() - started < 5
+
+
+def test_a_file_the_parser_raises_on_is_recorded_and_the_rest_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def parse(source: str) -> list[XpidlInterface]:
+        if "nsIBad" in source:
+            raise IndexError("no token")
+        return parse_xpidl(source)
+
+    monkeypatch.setattr(xpidl, "parse_xpidl", parse)
+    result = _tree(tmp_path, {
+        "nsIVault.idl": VAULT, "nsIBad.idl": "[uuid(1)] interface nsIBad { };",
+    })
+    assert "nsIVault" in {s.name for s in result.symbols}
+    assert result.run.failed_files == [{"path": "nsIBad.idl", "reason": "IndexError: no token"}]
 
 
 def test_unknown_and_truncated_text_costs_itself() -> None:

@@ -6,10 +6,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from hypergumbo_core.analyze.base import AnalysisResult, make_file_id
 from hypergumbo_core.ir import Symbol
 from hypergumbo_lang_common._idl_text import TokenReader, joined, split_at_commas, tokenize
-from hypergumbo_lang_common.ipdl import analyze_ipdl, parse_ipdl
+from hypergumbo_lang_common import ipdl
+from hypergumbo_lang_common.ipdl import IpdlFile, analyze_ipdl, parse_ipdl
 
 VAULT = """\
 /* A comment; with punctuation { */
@@ -179,6 +182,34 @@ def test_a_truncated_file_ends_quietly() -> None:
     assert parse_ipdl("protocol PA { [B]").blocks[0].messages == []
     assert [m.name for m in parse_ipdl("protocol PA { parent: async One(int").blocks[0].messages] == ["One"]
     assert parse_ipdl("nested(upto x) sync").blocks == []
+
+
+def test_a_parameters_attributes_are_not_its_type(tmp_path: Path) -> None:
+    symbols = _by_name(_tree(tmp_path, {"PA.ipdl": (
+        "struct S { [NoTaint=passback] uint32_t id; };"
+        "protocol PA { parent: async Go([NoTaint=allvalid] int32_t aX, [A] [B] nsID[] aIds)"
+        " returns ([C] bool ok); };"
+    )}))
+    go = symbols["PA::Go"]
+    assert go.signature.startswith("(int32_t aX, nsID[] aIds)")
+    assert [p["type"] for p in go.meta["parameters"]] == ["int32_t", "nsID[]"]
+    assert (go.meta["idl"]["returns"], go.meta["idl"]["cpp_types"]) == (["bool"], ["int32_t", "bool"])
+
+
+def test_a_file_the_parser_raises_on_is_recorded_and_the_rest_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def parse(source: str) -> IpdlFile:
+        if "PBad" in source:
+            raise IndexError("no token")
+        return parse_ipdl(source)
+
+    monkeypatch.setattr(ipdl, "parse_ipdl", parse)
+    result = _tree(tmp_path, {
+        "PA.ipdl": "protocol PA { parent: async Go(); };", "PBad.ipdl": "protocol PBad {};",
+    })
+    assert "PA::Go" in _by_name(result) and "PBad" not in _by_name(result)
+    assert result.run.failed_files == [{"path": "PBad.ipdl", "reason": "IndexError: no token"}]
 
 
 def test_a_file_with_nothing_in_it_says_so(tmp_path: Path) -> None:

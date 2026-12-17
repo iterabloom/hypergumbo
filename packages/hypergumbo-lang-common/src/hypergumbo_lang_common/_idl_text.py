@@ -28,7 +28,15 @@ from __future__ import annotations
 
 import posixpath
 import re
-from typing import NamedTuple, Optional
+from collections.abc import Callable, Iterable, Mapping
+from pathlib import Path
+from typing import NamedTuple, Optional, TypeVar
+
+from hypergumbo_core.ir import AnalysisRun
+from hypergumbo_core.paths import to_relative_path
+
+_In = TypeVar("_In")
+_Out = TypeVar("_Out")
 
 _TOKEN = re.compile(
     r"""
@@ -114,6 +122,30 @@ def included_file(
     if beside in paths:
         return beside
     return paths[0] if len(paths) == 1 else None
+
+
+def each_file(
+    run: AnalysisRun, files: Mapping[str, _In], step: Callable[[str, _In], _Out],
+) -> dict[str, _Out]:
+    """``step(path, value)`` of every file, by path. A file it raises on is left
+    out and recorded as failed (``limits.failed_files``): text no parser
+    foresaw costs its own file and not the language."""
+    done: dict[str, _Out] = {}
+    for path, value in files.items():
+        try:
+            done[path] = step(path, value)
+        except Exception as error:
+            run.record_failed_file(path, f"{type(error).__name__}: {error}")
+            run.files_skipped += 1
+    return done
+
+
+def read_files(run: AnalysisRun, paths: Iterable[Path], repo_root: Path) -> dict[str, str]:
+    """Repository-relative path to text, of every file that can be read."""
+    return each_file(
+        run, {to_relative_path(path, repo_root): path for path in paths},
+        lambda _rel, path: path.read_text(encoding="utf-8", errors="replace"),
+    )
 
 
 class TokenReader:

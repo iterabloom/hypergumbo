@@ -150,14 +150,51 @@ def test_a_getter_is_named_by_how_its_type_comes_back(tmp_path: Path) -> None:
           readonly attribute Promise<Node> ready;
           readonly attribute Loop loop;
           [GetterThrows] readonly attribute long length;
+          [CanOOM] readonly attribute long area;
+          [GetterCanOOM] attribute long depth;
           [BinaryName="A::CountForBindings"] readonly attribute long count;
         };
     """, "A.node", "A.label", "A.box", "A.either", "A.nodes", "A.ready", "A.loop",
-        "A.length", "A.count", root=tmp_path)
+        "A.length", "A.area", "A.count", root=tmp_path)
     assert [names for (names,) in calls] == [
         ["Node"], ["GetLabel"], ["GetBox"], ["GetEither"], ["GetNodes"], ["Ready"],
-        ["Loop", "GetLoop"], ["GetLength"], ["CountForBindings"],
+        ["Loop", "GetLoop"], ["GetLength"], ["GetArea"], ["CountForBindings"],
     ]
+
+
+@pytest.mark.parametrize(("member", "results"), [
+    ("attribute long f", ["value", "value"]), ("readonly attribute DOMString? f", ["out"]),
+    ("attribute Box? f", ["out", "value"]), ("readonly attribute Node? f", ["value"]),
+    ("readonly attribute Elsewhere f", ["unknown"]), ("readonly attribute object f", ["unknown"]),
+    ("sequence<Node> f()", ["out"]), ("(Node or long) f()", ["out"]), ("undefined f()", ["value"]),
+    ("Promise<DOMString> f()", ["value"]), ("stringifier", ["out"]), ("constructor()", ["value"]),
+    ("[HTMLConstructor] constructor()", []),
+])
+def test_how_a_result_comes_back(tmp_path: Path, member: str, results: list[str]) -> None:
+    symbols = _tree(tmp_path, {
+        "A.webidl": "interface Node {}; dictionary Box { long x; }; interface A { %s; };" % member,
+    }).symbols
+    assert next(s for s in symbols if s.name.startswith("A.")).meta["idl"]["results"] == results
+
+
+@pytest.mark.parametrize("word", ["interface", "dictionary", "enum", "namespace", "interface mixin"])
+def test_a_file_that_ends_after_a_keyword_costs_nothing(tmp_path: Path, word: str) -> None:
+    result = _tree(tmp_path, {"A.webidl": "interface A { undefined f(); };", "B.webidl": word})
+    assert {s.name for s in result.symbols} == {"A", "A.f"}
+    assert (result.run.files_analyzed, result.run.failed_files) == (2, [])
+
+
+def test_a_file_the_analyzer_raises_on_is_recorded_and_the_rest_stays(tmp_path: Path) -> None:
+    # A qualified name with nothing after it: the emitter raises.
+    result = _tree(tmp_path, {
+        "A.webidl": "interface A { undefined f(); };",
+        "B.webidl": 'interface B { [BinaryName="B::"] undefined f(); };',
+    })
+    assert {s.name for s in result.symbols} == {"A", "A.f"}
+    assert result.run.failed_files == [
+        {"path": "B.webidl", "reason": "IndexError: string index out of range"},
+    ]
+    assert (result.run.files_analyzed, result.run.files_skipped) == (1, 1)
 
 
 def test_special_operations_and_constructors(tmp_path: Path) -> None:
