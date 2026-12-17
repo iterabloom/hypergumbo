@@ -498,23 +498,27 @@ def close_parent_to_children_transitively(
     gap. The fix lives at construction time so the iteration loop in
     ``link_type_hierarchy`` stays simple — get descendants, find methods,
     emit edges.
+
+    The queue is read by index and is itself the result: every class
+    dequeued is a descendant, in dequeue order, and ``pop(0)`` would move
+    the rest of the queue at each step (quadratic in a wide hierarchy).
     """
     closed: dict[str, list[str]] = {}
     for source in parent_to_children:
-        descendants: list[str] = []
         visited: set[str] = {source}
         queue: list[str] = list(parent_to_children.get(source, []))
         for first_hop in queue:
             visited.add(first_hop)
-        while queue:
-            current = queue.pop(0)
-            descendants.append(current)
+        position = 0
+        while position < len(queue):
+            current = queue[position]
+            position += 1
             for grand in parent_to_children.get(current, ()):
                 if grand in visited:
                     continue
                 visited.add(grand)
                 queue.append(grand)
-        closed[source] = descendants
+        closed[source] = queue
     return closed
 
 
