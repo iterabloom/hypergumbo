@@ -157,7 +157,9 @@ def test_a_file_the_parser_raises_on_is_recorded_and_the_rest_stays(
         "nsIVault.idl": VAULT, "nsIBad.idl": "[uuid(1)] interface nsIBad { };",
     })
     assert "nsIVault" in {s.name for s in result.symbols}
-    assert result.run.failed_files == [{"path": "nsIBad.idl", "reason": "IndexError: no token"}]
+    (failed,) = result.run.failed_files
+    assert failed["path"] == "nsIBad.idl"
+    assert failed["reason"].startswith("analysis_error: file: IndexError: no token at ")
 
 
 def test_unknown_and_truncated_text_costs_itself() -> None:

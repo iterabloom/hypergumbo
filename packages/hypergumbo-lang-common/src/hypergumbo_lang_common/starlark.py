@@ -79,6 +79,7 @@ from pathlib import Path
 from typing import Any, TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     FileAnalysis,
     ShapeSource,
@@ -639,6 +640,9 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         files_analyzed = 0
         run_id = new_execution_id()
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it and the others are read.
+        run = AnalysisRun(execution_id=run_id, pass_id=PASS_ID, version=PASS_VERSION)
 
         # Track targets by name for dependency resolution
         target_ids: dict[str, str] = {}
@@ -660,36 +664,42 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
             except (OSError, IOError):  # pragma: no cover
                 continue
 
-            tree = parser.parse(source)
-            files_analyzed += 1
-
             rel_path = str(file_path.relative_to(repo_root))
+            # A file whose reading raises is recorded and skipped. What it
+            # added before the raise (symbols, targets, pending deps) is
+            # kept: the shared tables are filled as the walk goes, so the
+            # part read is kept, and the file is not read for calls.
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(source)
+                ctx = _FileContext(
+                    source=source,
+                    rel_path=rel_path,
+                    run_id=run_id,
+                    symbols=symbols,
+                    edges=edges,
+                    target_ids=target_ids,
+                    # WI-bokab (v7): repo-relative anchor, computed once per file and
+                    # reused across every symbol's compute_stable_id call below.
+                    file_anchor=self._file_anchor(rel_path),
+                    package_targets=package_targets,
+                    pending_deps=pending_deps,
+                    pending_loads=pending_loads,
+                )
 
-            ctx = _FileContext(
-                source=source,
-                rel_path=rel_path,
-                run_id=run_id,
-                symbols=symbols,
-                edges=edges,
-                target_ids=target_ids,
-                # WI-bokab (v7): repo-relative anchor, computed once per file and
-                # reused across every symbol's compute_stable_id call below.
-                file_anchor=self._file_anchor(rel_path),
-                package_targets=package_targets,
-                pending_deps=pending_deps,
-                pending_loads=pending_loads,
-            )
+                before = len(ctx.symbols)
+                _extract_starlark_symbols(self, ctx, tree.root_node, global_symbol_registry)
+                # This analyze() replaces the base loop: run its shape step here.
+                stamp_shape_ids(FileAnalysis(
+                    symbols=ctx.symbols[before:], shape_from_for_symbol=ctx.shape_from,
+                ))
+                populate_docstrings_from_tree(tree.root_node, source, ctx.symbols[before:])
 
-            before = len(ctx.symbols)
-            _extract_starlark_symbols(self, ctx, tree.root_node, global_symbol_registry)
-            # This analyze() replaces the base loop: run its shape step here.
-            stamp_shape_ids(FileAnalysis(
-                symbols=ctx.symbols[before:], shape_from_for_symbol=ctx.shape_from,
-            ))
-            populate_docstrings_from_tree(tree.root_node, source, ctx.symbols[before:])
-
-            # Store for pass 2 (including load_aliases for path_hint resolution)
-            parsed_files.append((rel_path, source, tree, ctx.load_aliases))
+                # Store for pass 2 (including load_aliases for path_hint resolution)
+                parsed_files.append((rel_path, source, tree, ctx.load_aliases))
+            if failure.failed:
+                run.files_skipped += 1
+            else:
+                files_analyzed += 1
 
         run_files = {rel for rel, _, _, _ in parsed_files}
         edges.extend(_resolve_load_edges(pending_loads, symbols, run_files, run_id))
@@ -713,19 +723,17 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
                 load_aliases=load_aliases,
             )
 
-            _extract_starlark_edges(ctx, tree.root_node, local_symbols, resolver, run_files)
+            # A file whose calls raise keeps its symbols; its call edges up to
+            # the raise are kept, as Pass 1 keeps a partial file.
+            with skipping_failed_file(run, rel_path, "edges"):
+                _extract_starlark_edges(ctx, tree.root_node, local_symbols, resolver, run_files)
 
-        duration_ms = int((_time.time() - start_time) * 1000)
+        run.files_analyzed = files_analyzed
+        run.duration_ms = int((_time.time() - start_time) * 1000)
         return AnalysisResult(
             symbols=symbols,
             edges=edges,
-            run=AnalysisRun(
-                execution_id=run_id,
-                pass_id=PASS_ID,
-                version=PASS_VERSION,
-                files_analyzed=files_analyzed,
-                duration_ms=duration_ms,
-            ),
+            run=run,
         )
 
 

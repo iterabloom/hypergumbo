@@ -218,7 +218,9 @@ def test_a_file_the_parser_raises_on_is_recorded_and_the_rest_stays(
         "PA.ipdl": "protocol PA { parent: async Go(); };", "PBad.ipdl": "protocol PBad {};",
     })
     assert "PA::Go" in _by_name(result) and "PBad" not in _by_name(result)
-    assert result.run.failed_files == [{"path": "PBad.ipdl", "reason": "IndexError: no token"}]
+    (failed,) = result.run.failed_files
+    assert failed["path"] == "PBad.ipdl"
+    assert failed["reason"].startswith("analysis_error: file: IndexError: no token at ")
 
 
 def test_a_file_with_nothing_in_it_says_so(tmp_path: Path) -> None:

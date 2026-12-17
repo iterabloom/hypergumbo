@@ -733,10 +733,9 @@ def analyze_webidl(repo_root: Path) -> AnalysisResult:
     )
     native: dict[str, Optional[str]] = {}
     if files:
-        for text in read_files(
-            run, find_files(repo_root, ["Bindings.conf"]), repo_root,
-        ).values():
-            native.update(read_bindings_conf(text))
+        conf = read_files(run, find_files(repo_root, ["Bindings.conf"]), repo_root)
+        for table in each_file(run, conf, lambda _path, text: read_bindings_conf(text)).values():
+            native.update(table)
     bindings = _Bindings(files, native)
     symbols: list[Symbol] = []
     edges: list[Edge] = []

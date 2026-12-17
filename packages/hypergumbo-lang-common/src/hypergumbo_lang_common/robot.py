@@ -78,6 +78,7 @@ from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     TreeSitterAnalyzer,
     make_doc_stable_id,
@@ -809,39 +810,37 @@ class RobotAnalyzer(TreeSitterAnalyzer):
             rel = path.relative_to(repo_root).as_posix()
             extractor._file_of_id[make_file_id("robot", rel)] = rel
 
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it (``skipping_failed_file``).
+        run = AnalysisRun(
+            pass_id=PASS_ID,
+            execution_id=execution_id,
+            version=PASS_VERSION,
+            toolchain=_get_python_toolchain(),
+        )
         # Pass 1: Extract symbols
         for path in files:
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 before = len(extractor._symbols)
                 extractor.extract_symbols(tree.root_node, path)
                 populate_docstrings_from_tree(tree.root_node, content, extractor._symbols[before:])
                 extractor._files_analyzed += 1
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
-                continue
 
         extractor.index_executing_suites()
 
         # Pass 2: Extract edges
         for path in files:
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 extractor.extract_edges(tree.root_node, path)
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
-                continue
 
         duration_ms = int((time.time() - start_time) * 1000)
 
-        run = AnalysisRun(
-            pass_id=PASS_ID,
-            execution_id=execution_id,
-            version=PASS_VERSION,
-            toolchain=_get_python_toolchain(),
-            duration_ms=duration_ms,
-            files_analyzed=extractor._files_analyzed,
-        )
+        run.duration_ms = duration_ms
+        run.files_analyzed = extractor._files_analyzed
 
         return AnalysisResult(
             symbols=extractor._symbols,

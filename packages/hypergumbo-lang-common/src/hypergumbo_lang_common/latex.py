@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, AbstractSet, Any, ClassVar, Iterable, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     claim_declaration_silence,
     AnalysisResult,
     FileAnalysis,
@@ -524,26 +525,31 @@ class LatexAnalyzer(TreeSitterAnalyzer):
         for file_path in latex_files:
             try:
                 source_bytes = file_path.read_bytes()
-                tree = parser.parse(source_bytes)
-                file_trees[file_path] = (source_bytes, tree)
-
-                rel_path = str(file_path.relative_to(repo_root))
-                file_symbols = _extract_symbols_from_file(rel_path, source_bytes, tree, run)
-                symbols.extend(file_symbols)
-                populate_docstrings_from_tree(tree.root_node, source_bytes, file_symbols)
             except (OSError, IOError):  # pragma: no cover
                 continue
+            rel_path = str(file_path.relative_to(repo_root))
+            # A file whose reading raises adds nothing and is skipped.
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(source_bytes)
+                file_symbols = _extract_symbols_from_file(rel_path, source_bytes, tree, run)
+                populate_docstrings_from_tree(tree.root_node, source_bytes, file_symbols)
+                symbols.extend(file_symbols)
+                file_trees[file_path] = (source_bytes, tree)
+            if failure.failed:
+                run.files_skipped += 1
 
         labels = _labels_by_name(symbols)
 
         # Pass 2: Extract edges
         for file_path, (source_bytes, tree) in file_trees.items():
             rel_path = str(file_path.relative_to(repo_root))
-            file_edges = _extract_edges_from_file(
-                file_path, rel_path, source_bytes, tree, labels,
-                run_id=run.execution_id,
-            )
-            edges.extend(file_edges)
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, rel_path, "edges"):
+                file_edges = _extract_edges_from_file(
+                    file_path, rel_path, source_bytes, tree, labels,
+                    run_id=run.execution_id,
+                )
+                edges.extend(file_edges)
 
         # Update run stats
         run.files_analyzed = len(file_trees)

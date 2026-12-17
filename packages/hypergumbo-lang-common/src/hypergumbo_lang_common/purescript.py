@@ -69,7 +69,7 @@ from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Sy
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     AnalysisResult, FileAnalysis, TreeSitterAnalyzer, make_symbol_id,
-    populate_docstrings_from_tree, stamp_shape_ids,
+    populate_docstrings_from_tree, skipping_failed_file, stamp_shape_ids,
 )
 from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -266,20 +266,34 @@ class _PureScriptExtractor:
         if not ps_files:
             return AnalysisResult()
 
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it, and what it added is dropped.
+        run = AnalysisRun(
+            execution_id=self._run_id,
+            run_signature="",
+            pass_id=PASS_ID,
+            version=PASS_VERSION,
+            toolchain=_get_python_toolchain(),
+        )
+
         # Pass 1: Collect all symbols
         for path in ps_files:
             try:
                 content = path.read_bytes()
+            except OSError:  # pragma: no cover
+                continue
+            before = len(self.symbols)
+            with skipping_failed_file(run, self._rel(path), "symbols") as failure:
                 tree = parser.parse(content)
                 self._current_module = None
-                before = len(self.symbols)
                 self._file = FileAnalysis()
                 self._extract_symbols(tree.root_node, path)
                 self._file.symbols = self.symbols[before:]
                 stamp_shape_ids(self._file)
                 populate_docstrings_from_tree(tree.root_node, content, self.symbols[before:])
-            except Exception:  # pragma: no cover
-                pass
+            if failure.failed:
+                del self.symbols[before:]
+                run.files_skipped += 1
 
         # Build symbol registry
         for sym in self.symbols:
@@ -289,28 +303,31 @@ class _PureScriptExtractor:
         for path in ps_files:
             try:
                 content = path.read_bytes()
+            except OSError:  # pragma: no cover
+                continue
+            before = len(self.edges)
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, self._rel(path), "edges") as failure:
                 tree = parser.parse(content)
                 self._current_module = None
                 self._extract_edges(tree.root_node, path)
-            except Exception:  # pragma: no cover
-                pass
+            if failure.failed:
+                del self.edges[before:]
 
-        elapsed = time.time() - start_time
-
-        run = AnalysisRun(
-            execution_id=self._run_id,
-            run_signature="",
-            pass_id=PASS_ID,
-            version=PASS_VERSION,
-            toolchain=_get_python_toolchain(),
-            duration_ms=int(elapsed * 1000),
-        )
+        run.duration_ms = int((time.time() - start_time) * 1000)
 
         return AnalysisResult(
             symbols=self.symbols,
             edges=self.edges,
             run=run,
         )
+
+    def _rel(self, path: Path) -> str:
+        """``path`` relative to the repository, as the run records files."""
+        try:
+            return str(path.relative_to(self.repo_root))
+        except ValueError:  # pragma: no cover - discovery yields paths under the root
+            return str(path)
 
     def _extract_symbols(self, node: "tree_sitter.Node", path: Path) -> None:
         """Extract symbols from a syntax tree node."""

@@ -71,6 +71,7 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     claim_declaration_silence,
     AnalysisResult,
     TreeSitterAnalyzer,
@@ -284,9 +285,14 @@ class VueAnalyzer(TreeSitterAnalyzer):
         for path in files:
             try:
                 content = path.read_bytes()
+            except OSError:  # pragma: no cover
+                continue
+            # A file whose reading raises is recorded, and what it added is
+            # dropped.
+            before = (len(symbols), len(edges))
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols") as failure:
                 tree = parser.parse(content)
                 current_imports = {}
-                before = len(symbols)
                 self._extract_symbols(
                     tree.root_node, path, repo_root, content,
                     symbols, edges, current_imports, run.execution_id,
@@ -294,11 +300,14 @@ class VueAnalyzer(TreeSitterAnalyzer):
                 # Two same directives on one line (``<span v-if="a"></span>
                 # <span v-if="b"></span>``) would share a node id: the second
                 # gets ``@<column>``. No edge of this pass names a member's id.
-                distinguish_same_line_ids(symbols[before:])
-                populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
+                distinguish_same_line_ids(symbols[before[0]:])
+                populate_docstrings_from_tree(tree.root_node, content, symbols[before[0]:])
+            if failure.failed:
+                del symbols[before[0]:]
+                del edges[before[1]:]
+                run.files_skipped += 1
+            else:
                 files_analyzed += 1
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
-                continue
 
         duration_ms = int((_time.time() - start_time) * 1000)
         run.files_analyzed = files_analyzed

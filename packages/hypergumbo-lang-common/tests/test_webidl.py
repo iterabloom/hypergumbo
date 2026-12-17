@@ -244,9 +244,9 @@ def test_a_file_the_analyzer_raises_on_is_recorded_and_the_rest_stays(
         "B.webidl": "interface B { undefined f(); };",
     })
     assert {s.name for s in result.symbols} == {"A", "A.f"}
-    assert result.run.failed_files == [
-        {"path": "B.webidl", "reason": "IndexError: string index out of range"},
-    ]
+    (failed,) = result.run.failed_files
+    assert failed["path"] == "B.webidl"
+    assert failed["reason"].startswith("analysis_error: file: IndexError: string index out of range at ")
     assert (result.run.files_analyzed, result.run.files_skipped) == (1, 1)
 
 
