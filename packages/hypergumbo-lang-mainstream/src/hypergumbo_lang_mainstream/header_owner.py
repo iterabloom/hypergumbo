@@ -50,7 +50,10 @@ The repository fact is read once per finder call with a short-circuiting
 glob; the content read is the first 64 KB of the header, once per analysis
 run (:func:`header_facts`: the run's FileIndex keeps what it says, so the C,
 C++ and ObjC finders share one read, and the C++ finder decides a header's
-owner and whether it is Objective-C++ from that one read). A header whose only
+owner and whether it is Objective-C++ from that one read). Only where it
+decides something is a header searched for C++: an ObjC one (is it
+Objective-C++?), and an unmarked one in a repo whose only C++ is a ``.mm``
+(read a second time for it). A header whose only
 ObjC is past that point stays C or C++: whisper.cpp's ``miniaudio.h`` (3.9 MB
 of C with an ObjC class near line 35,600) keeps its C to the C++ analyzer and
 loses the ObjC analyzer's 7 methods from that class.
@@ -111,10 +114,11 @@ _CPP_FILES = ["*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hxx"]
 
 class HeaderFacts(NamedTuple):
     """What one header's first :data:`_READ_LIMIT` bytes say: whether it
-    carries an ObjC marker, and whether it holds C++ (:func:`holds_cpp`)."""
+    carries an ObjC marker, and whether it is Objective-C++ (an ObjC header
+    that holds C++, :func:`holds_cpp`; only an ObjC header is searched)."""
 
     objc: bool
-    cpp: bool
+    objcxx: bool
 
 
 def _read_head(path: Path) -> bytes:
@@ -135,7 +139,14 @@ def header_facts(path: Path) -> HeaderFacts:
 
 def _facts_of(head: bytes) -> HeaderFacts:
     objc = bool(_OBJC_MARKER.search(head))
-    return HeaderFacts(objc, holds_cpp(head))
+    return HeaderFacts(objc, objc and holds_cpp(head))
+
+
+def _unmarked_holds_cpp(path: Path) -> bool:
+    """Whether the unmarked header ``path`` holds C++: asked only in a repo
+    whose only C++ is a ``.mm``, where it decides between C and C++; once
+    per run, like :func:`header_facts`."""
+    return run_memo(path, ("header_cpp", path), lambda: holds_cpp(_read_head(path)))
 
 
 def classify_dot_h_file(path: Path) -> Literal["objc", "c_family"]:
@@ -145,8 +156,7 @@ def classify_dot_h_file(path: Path) -> Literal["objc", "c_family"]:
 
 def is_objcxx_header(path: Path) -> bool:
     """An ObjC header that holds C++ too (module docstring)."""
-    facts = header_facts(path)
-    return facts.objc and facts.cpp
+    return header_facts(path).objcxx
 
 
 def holds_cpp(head: bytes) -> bool:
@@ -166,13 +176,13 @@ class HeaderOwnership:
         self.has_objcxx = not self.has_cpp and any(find_files(repo_root, ["*.mm"]))
 
     def owner(self, header: Path) -> HeaderOwner:
-        return self.owner_of(header_facts(header))
+        return self.owner_of(header, header_facts(header))
 
-    def owner_of(self, facts: HeaderFacts) -> HeaderOwner:
-        """The owner of a header with these facts."""
+    def owner_of(self, header: Path, facts: HeaderFacts) -> HeaderOwner:
+        """The owner of ``header``, whose facts are ``facts``."""
         if facts.objc:
             return "objc"
-        if self.has_cpp or (self.has_objcxx and facts.cpp):
+        if self.has_cpp or (self.has_objcxx and _unmarked_holds_cpp(header)):
             return "cpp"
         return "c"
 
@@ -198,9 +208,9 @@ def cpp_headers(repo_root: Path, *, owned: bool = True) -> list[Path]:
     objcxx: list[Path] = []
     for header in find_files(repo_root, ["*.h"]):
         facts = header_facts(header)
-        owner = ownership.owner_of(facts)
+        owner = ownership.owner_of(header, facts)
         if owner == "cpp":
             mine.append(header)
-        elif owner == "objc" and facts.cpp:
+        elif facts.objcxx:
             objcxx.append(header)
     return mine + objcxx if owned else objcxx

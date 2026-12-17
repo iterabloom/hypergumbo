@@ -211,3 +211,30 @@ def test_the_cpp_finder_reads_each_header_once(
     names = [p.name for p in find_cpp_files(tmp_path)]
     assert names.index("plain.h") < names.index("Bridge.h") < names.index("a.cpp")
     assert reads == {"plain.h": 1, "V.h": 1, "Bridge.h": 1}
+
+
+def test_cpp_is_looked_for_only_where_it_decides_something(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In a repo with C++ files every unmarked header is C++'s whatever it
+    holds: only an ObjC header is searched for C++ (is it Objective-C++?).
+    In a repo whose only C++ is a ``.mm``, an unmarked header is searched
+    too, as that decides between C and C++."""
+    from hypergumbo_lang_mainstream import header_owner
+
+    searched: list[int] = []
+    real = header_owner.holds_cpp
+
+    def counted(head: bytes) -> bool:
+        searched.append(1)
+        return real(head)
+
+    monkeypatch.setattr(header_owner, "holds_cpp", counted)
+    _write(tmp_path, _DISCOVERY_TREE)
+    names = [p.name for p in find_cpp_files(tmp_path)]
+    assert "plain.h" in names and "Bridge.h" in names
+    assert len(searched) == 2  # V.h and Bridge.h, not plain.h
+    (tmp_path / "a.cpp").unlink()
+    searched.clear()
+    assert [p.name for p in find_cpp_files(tmp_path)] == ["Bridge.h", "B.mm"]
+    assert len(searched) == 3
