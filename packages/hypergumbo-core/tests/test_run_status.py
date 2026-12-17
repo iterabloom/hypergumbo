@@ -235,8 +235,8 @@ def test_heartbeat_line_reports_owner_stack_and_one_line_per_worker(
     lines = status.heartbeat_line(time.monotonic()).split("\n")
     assert lines == [
         "[    0s] Running analyzers (0s) | main: all_analyzers.run_all_analyzers:442",
-        "           cgo-linker  cgo.link:7",
-        "           javascript  base.TreeSitterAnalyzer._analyze_body:4570",
+        "           cgo-linker  not counted  | cgo.link:7",
+        "           javascript  not counted  | base.TreeSitterAnalyzer._analyze_body:4570",
         "           ranking     ranking.score:9",
     ]
 
@@ -372,3 +372,255 @@ def test_sketch_progress_reports_into_run_status(monkeypatch: pytest.MonkeyPatch
     text = status._stream_override.getvalue()
     assert "· Computing centrality 2/5" in text
     assert "ignored" not in text
+
+
+# -- counts: files done / total, bytes, rate, pass (item 9) --------------------
+
+
+def _active(monkeypatch: pytest.MonkeyPatch, out: Optional[io.StringIO] = None) -> RunStatus:
+    """A run started on a fresh process-wide status, heartbeat thread off."""
+    monkeypatch.setenv("HG_HEARTBEAT", "0")
+    status = RunStatus(out or io.StringIO())
+    monkeypatch.setattr(run_status, "STATUS", status)
+    assert status.begin(True) is True
+    status.phase("Running analyzers")
+    return status
+
+
+def test_count_describes_stage_counts_bytes_and_rate_over_the_interval() -> None:
+    count = run_status._Count("pass 2/2 edges", "files", 2210, 88 << 20, explicit=True)
+    count.seen_at = 100.0
+    count.done, count.bytes_done = 271, int(31.2 * (1 << 20))
+    assert count.describe(110.0, advance=False) == (
+        "pass 2/2 edges  271/2210 files  31.2 MB/88.0 MB  27.1 files/s"
+    )
+    assert count.seen_at == 100.0  # a report does not move the rate's reference
+    count.describe(110.0, advance=True)
+    count.done += 10
+    assert count.describe(115.0, advance=True).endswith("2.0 files/s")
+    assert count.describe(115.0, advance=False).endswith("0.0 files/s")  # no time elapsed
+
+
+def test_count_says_what_it_does_not_know() -> None:
+    no_total = run_status._Count("pass 1/2 symbols", "files", None, None, explicit=True)
+    no_total.done, no_total.bytes_done = 3, 5000
+    assert no_total.describe(no_total.seen_at, False) == (
+        "pass 1/2 symbols  3 files (total not counted)  4 KB  0.0 files/s"
+    )
+    implicit = run_status._Count("parsed", "files", None, None, explicit=False)
+    implicit.done = 7
+    assert implicit.describe(implicit.seen_at, False) == (
+        "parsed 7 files (total and later passes not counted)  0.0 files/s"
+    )
+    symbols = run_status._Count("fingerprints", "symbols", 9, None, explicit=True)
+    symbols.ended = True
+    assert symbols.describe(0.0, False) == "after fingerprints: not counted"
+
+
+@pytest.mark.parametrize("n, text", [
+    (0, "0 KB"), (5000, "4 KB"), (3 << 20, "3.0 MB"), (5 << 30, "5.00 GB"),
+])
+def test_format_bytes(n: int, text: str) -> None:
+    assert run_status.format_bytes(n) == text
+
+
+def test_counting_is_a_no_op_without_a_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    status = RunStatus(io.StringIO())
+    monkeypatch.setattr(run_status, "STATUS", status)
+    # A path that does not exist: no stat is taken when nothing will read it.
+    run_status.stage_begin("pass 1/2 symbols", [tmp_path / "absent"])
+    run_status.count_step(tmp_path / "absent", -1)
+    run_status.count_parsed("a.js", 10)
+    run_status.stage_end()
+    assert status._counts == {}
+
+
+def test_stage_counts_files_and_bytes_and_ends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any,
+) -> None:
+    status = _active(monkeypatch)
+    a, b = tmp_path / "a.cpp", tmp_path / "b.cpp"
+    a.write_bytes(b"x" * 100)
+    b.write_bytes(b"y" * 50)
+    run_status.stage_begin("pass 1/2 symbols", [a, b, tmp_path / "gone.cpp"])
+    count = status._counts[threading.get_ident()]
+    assert (count.total, count.bytes_total) == (3, 150)  # the unreadable file counts 0 bytes
+    run_status.count_step(a, 100)
+    run_status.count_step(b, -1)  # stat on request
+    run_status.count_step(tmp_path / "gone.cpp", -1)
+    assert (count.done, count.bytes_done, count.path) == (3, 150, tmp_path / "gone.cpp")
+    run_status.stage_end()
+    run_status.count_step(a, 100)  # past the stage: not counted
+    assert count.done == 3 and count.ended
+    run_status.stage_begin("fingerprints", total=4, unit="symbols")
+    assert status._counts[threading.get_ident()].describe(0, False).startswith(
+        "fingerprints  0/4 symbols")
+    status.end(True)
+    assert status._counts == {}
+
+
+def test_count_parsed_counts_only_where_no_explicit_stage_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    status = _active(monkeypatch)
+    me = threading.get_ident()
+    run_status.count_parsed("a.js", 10)
+    run_status.count_parsed("b.js", 20)
+    implicit = status._counts[me]
+    assert (implicit.stage, implicit.explicit, implicit.done, implicit.bytes_done,
+            implicit.path) == ("parsed", False, 2, 30, "b.js")
+    run_status.stage_begin("pass 1/2 symbols", total=1)
+    run_status.count_parsed("c.js", 5)  # the open explicit stage counts its own files
+    assert status._counts[me].done == 0
+    run_status.stage_end()
+    run_status.count_parsed("d.js", 5)  # past it: a fresh implicit count
+    assert (status._counts[me].stage, status._counts[me].done) == ("parsed", 1)
+
+
+def test_worker_pass_end_and_phase_change_drop_the_thread_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    status = _active(monkeypatch)
+    me = threading.get_ident()
+    with run_status.worker_pass("cpp"):
+        run_status.stage_begin("pass 1/2 symbols", total=1)
+        with run_status.worker_pass("inner"):
+            pass
+        assert me in status._counts  # an inner pass leaves the outer count
+    assert me not in status._counts
+    status._owner_ident = me
+    status.phase("Stamping fingerprints")
+    run_status.stage_begin("fingerprints", total=1, unit="symbols")
+    status.phase("Stamping fingerprints")  # a repeat is not a new phase
+    assert me in status._counts
+    status.phase("Classifying symbols")
+    assert me not in status._counts
+
+
+def test_heartbeat_line_carries_counts_and_says_not_counted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    status = RunStatus(_Tty())
+    status._depth = 1
+    status._start = time.monotonic()
+    status._phases = [("Running analyzers", status._start)]
+    status._owner_ident = 1
+    frames = {
+        1: _stack(("hypergumbo_core.cli", "run_survey", 5)),
+        2: _stack(("hypergumbo_core.analyze.base", "iter_tree", 4924)),
+        3: _stack(("hypergumbo_core.yaml_ansible", "find", 189)),
+        4: _stack(("hypergumbo_core.ranking", "score", 9)),
+    }
+    monkeypatch.setattr(sys, "_current_frames", lambda: frames)
+    monkeypatch.setattr(run_status, "_WORKER_PASSES", {2: "cpp", 3: "yaml_ansible"})
+    cpp = run_status._Count("pass 1/2 symbols", "files", 526, 4 << 20, explicit=True)
+    cpp.done, cpp.bytes_done = 5, 150 * 1024
+    main = run_status._Count("fingerprints", "symbols", 9, None, explicit=True)
+    status._counts = {2: cpp, 1: main}
+    lines = status.heartbeat_line(cpp.seen_at).split("\n")
+    assert lines[0].startswith("[    0s] Running analyzers (0s) · fingerprints  0/9 symbols")
+    assert lines[0].endswith("| main: cli.run_survey:5")
+    assert lines[1] == (
+        "           cpp           pass 1/2 symbols  5/526 files  150 KB/4.0 MB"
+        "  0.0 files/s  | base.iter_tree:4924"
+    )
+    assert lines[2] == "           ranking       ranking.score:9"  # no pass: no count claimed
+    assert lines[3] == "           yaml_ansible  not counted  | yaml_ansible.find:189"
+
+
+def test_current_files_report_names_each_counted_thread() -> None:
+    status = RunStatus(io.StringIO())
+    status._start = time.monotonic()
+    status._owner_ident = 1
+    started = run_status._Count("pass 2/2 edges", "files", 3, None, explicit=True)
+    started.path = "/t/dom/bindings/Foo.cpp"
+    fresh = run_status._Count("pass 1/2 symbols", "files", 3, None, explicit=True)
+    ended = run_status._Count("pass 1 parse", "files", 3, None, explicit=True)
+    ended.ended = True
+    main = run_status._Count("fingerprints", "symbols", 3, None, explicit=True)
+    main.path = "a.py"
+    status._counts = {10: started, 11: fresh, 12: ended, 1: main}
+    run_status._WORKER_PASSES.update({10: "cpp", 12: "python"})
+    try:
+        lines = status.current_files_report().split("\n")
+    finally:
+        run_status._WORKER_PASSES.pop(10)
+        run_status._WORKER_PASSES.pop(12)
+    assert lines[0].startswith("Current files (SIGUSR1) [")
+    assert sorted(lines[1:]) == sorted([
+        "           cpp  pass 2/2 edges  /t/dom/bindings/Foo.cpp",
+        "           thread 11  pass 1/2 symbols  (no item started yet)",
+        "           python  pass 1 parse  (between counted stages)",
+        "           main  fingerprints  a.py",
+    ])
+    status._counts = {}
+    assert status.current_files_report().split("\n")[1] == (
+        "           no thread is in a counted stage")
+
+
+_SIGUSR1 = getattr(__import__("signal"), "SIGUSR1", None)
+
+
+@pytest.mark.skipif(_SIGUSR1 is None, reason="the platform has no SIGUSR1")
+def test_sigusr1_prints_current_files_and_end_restores_the_handler(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal
+
+    seen: list[int] = []
+    previous = signal.signal(signal.SIGUSR1, lambda signum, frame: seen.append(signum))
+    try:
+        out = io.StringIO()
+        status = _active(monkeypatch, out)
+        assert signal.getsignal(signal.SIGUSR1) == status._on_signal
+        run_status.stage_begin("pass 2/2 edges", total=2)
+        run_status.count_step("dom/cache/Cache.cpp", 10)
+        os.kill(os.getpid(), signal.SIGUSR1)
+        assert _wait_for(lambda: "dom/cache/Cache.cpp" in out.getvalue())
+        assert "Current files (SIGUSR1)" in out.getvalue()
+        status.end(True)
+        os.kill(os.getpid(), signal.SIGUSR1)  # the caller's handler is back
+        assert _wait_for(lambda: seen == [signal.SIGUSR1])
+        # A handler installed from C reads as None: put back the default.
+        monkeypatch.setattr(signal, "signal", lambda *a: None)
+        status.begin(True)
+        status.phase("Indexing files")
+        restored: list[Any] = []
+        monkeypatch.setattr(signal, "signal", lambda sig, h: restored.append(h))
+        status.end(True)
+        assert restored == [signal.SIG_DFL]
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+
+
+def test_sigusr1_not_taken_off_the_main_thread_or_without_the_signal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import signal
+
+    taken: list[Any] = []
+    monkeypatch.setattr(signal, "signal", lambda *a: taken.append(a))
+    status = _active(monkeypatch)
+    status.end(True)
+    assert len(taken) == 2  # installed and restored on the main thread
+
+    taken.clear()
+    off_main: list[bool] = []
+
+    def library_call() -> None:
+        token = status.begin(True)
+        status.phase("Indexing files")
+        off_main.append(status._signal_installed)
+        status.end(token)
+
+    worker = threading.Thread(target=library_call)
+    worker.start()
+    worker.join()
+    assert off_main == [False] and taken == []
+
+    monkeypatch.delattr(signal, "SIGUSR1", raising=False)
+    token = status.begin(True)
+    status.phase("Indexing files")
+    assert status._signal_installed is False and taken == []
+    status.end(token)

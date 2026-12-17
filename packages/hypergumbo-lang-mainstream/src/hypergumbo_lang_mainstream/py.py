@@ -367,6 +367,7 @@ from typing import Callable, Iterable, Iterator, Mapping, NamedTuple, Sequence, 
 from hypergumbo_core.axis_meta_keys import call_family_edge_types
 from hypergumbo_core.dataflow import annotate_dataflow_ast, get_dataflow_config
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.run_status import count_step, stage_begin, stage_end
 from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -13188,7 +13189,12 @@ def analyze_python(
     # First pass: collect all symbols and imports from all files
     file_analyses: dict[Path, FileAnalysis] = {}
     files_skipped = 0
-    for py_file in find_python_files(repo_root, max_files=max_files):
+    py_files = list(find_python_files(repo_root, max_files=max_files))
+    # Only this first pass is counted for the heartbeat; the passes after it
+    # show as "after pass 1 parse: not counted" (run_status).
+    stage_begin("pass 1 parse", py_files)
+    for py_file in py_files:
+        count_step(py_file, -1)
         analysis, fail_reason = _extract_file_analysis(py_file, repo_root, source_roots)
         if analysis is not None:
             file_analyses[py_file] = analysis
@@ -13201,6 +13207,7 @@ def analyze_python(
             except ValueError:  # pragma: no cover  # defensive: should always be under repo_root
                 rel = str(py_file)
             run.record_failed_file(rel, fail_reason or "parse failure")
+    stage_end()
 
     # Build global symbol table: (module_name, symbol_name) -> Symbol
     global_symbols: dict[tuple[str, str], Symbol] = {}

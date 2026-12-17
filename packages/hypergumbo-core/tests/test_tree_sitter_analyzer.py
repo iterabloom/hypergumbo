@@ -2133,3 +2133,57 @@ class TestShapeKeywords:
         assert sym.shape_id == compute_shape_id(
             self._form(b"(if (> x 1) 1 2)"), frozenset({"if"}), frozenset({"list_lit"}))
         assert sym.shape_id != compute_shape_id(self._form(b"(if (> x 1) 1 2)"))
+
+
+class TestRunStatusCounts:
+    """Each pass over the files is its own counted stage (run_status, item 9)."""
+
+    @staticmethod
+    def _record(monkeypatch: pytest.MonkeyPatch) -> list:
+        from hypergumbo_core import run_status
+
+        monkeypatch.setenv("HG_HEARTBEAT", "0")
+        status = run_status.RunStatus(__import__("io").StringIO())
+        monkeypatch.setattr(run_status, "STATUS", status)
+        opened: list = []
+        real_open = status.open_stage
+
+        def recording_open(*args, **kwargs):
+            count = real_open(*args, **kwargs)
+            opened.append(count)
+            return count
+
+        monkeypatch.setattr(status, "open_stage", recording_open)
+        assert status.begin(True)
+        status.phase("Running analyzers")
+        return opened
+
+    def test_two_passes_counted_apart_and_ended(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (tmp_path / "foo.stub").write_text("1234567")
+        (tmp_path / "bar.stub").write_text("123")
+        opened = self._record(monkeypatch)
+        StubAnalyzer().analyze(tmp_path)
+        assert [(c.stage, c.total, c.done, c.bytes_total, c.bytes_done, c.ended)
+                for c in opened] == [
+            ("pass 1/2 symbols", 2, 2, 10, 10, True),
+            ("pass 2/2 edges", 2, 2, 10, 10, True),
+        ]
+
+    def test_under_max_files_the_total_is_not_claimed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.stub").write_text("x")
+        opened = self._record(monkeypatch)
+        StubAnalyzer().analyze(tmp_path, max_files=1)
+        assert (opened[0].stage, opened[0].total, opened[0].done) == (
+            "pass 1/2 symbols", None, 1)
+
+    def test_nothing_counted_without_a_run(self, tmp_path: Path) -> None:
+        from hypergumbo_core import run_status
+
+        (tmp_path / "foo.stub").write_text("x")
+        StubAnalyzer().analyze(tmp_path)
+        assert run_status.STATUS._counts == {}

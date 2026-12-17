@@ -94,6 +94,8 @@ import textwrap
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
 
+from .run_status import count_step
+
 if TYPE_CHECKING:
     import tree_sitter
 
@@ -662,6 +664,7 @@ def stamp_symbol_fingerprints(
     source_cache: dict[Path, bytes | None] = {}
     tree_cache: dict[Any, Any] = {}
     for sym in symbols:
+        count_step(sym.path)  # the run status's count of this stage
         if sym.fingerprint is not None:
             # Preserve an existing fingerprint ONLY if it is already canonical
             # (``hgfp2:``) OR it is an identity-derived synthetic fingerprint

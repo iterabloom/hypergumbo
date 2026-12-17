@@ -14530,7 +14530,9 @@ def run_survey(
     # hypergumbo_core.fingerprint so no analyzer change is required.
     run_status.phase("Stamping fingerprints")
     from .fingerprint import stamp_symbol_fingerprints
+    run_status.stage_begin("fingerprints", total=len(all_symbols), unit="symbols")
     stamp_symbol_fingerprints(all_symbols, repo_root)
+    run_status.stage_end()
 
     # Apply supply chain classification to all symbols
     run_status.phase("Classifying symbols")

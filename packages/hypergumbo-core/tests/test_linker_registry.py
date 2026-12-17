@@ -1485,3 +1485,33 @@ class TestAllRegisteredLinkersHavePassVersion:
             if not lnk.pass_version
         ]
         assert missing == [], f"Linkers with empty pass_version: {missing}"
+
+
+class TestRunStatusLinkerCount:
+    """The linker phase counts linkers finished out of the active ones (item 9)."""
+
+    def test_each_finished_or_crashed_linker_is_counted(self, monkeypatch):
+        from hypergumbo_core.linkers import registry
+
+        seen: list = []
+        monkeypatch.setattr(registry, "status_item",
+                            lambda label, current, total: seen.append((label, current, total)))
+
+        @register_linker("count-solo", priority=10)
+        def link_solo(ctx: LinkerContext) -> LinkerResult:
+            return LinkerResult()
+
+        @register_linker("count-par-a", priority=20)
+        def link_par_a(ctx: LinkerContext) -> LinkerResult:
+            return LinkerResult()
+
+        @register_linker("count-par-b", priority=20)
+        def link_par_b(ctx: LinkerContext) -> LinkerResult:
+            raise RuntimeError("boom")
+
+        @register_linker("count-crash", priority=30)
+        def link_crash(ctx: LinkerContext) -> LinkerResult:
+            raise RuntimeError("boom")
+
+        run_all_linkers(LinkerContext(repo_root=Path("/test")))
+        assert seen == [("linkers done", n, 4) for n in range(5)]

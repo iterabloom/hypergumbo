@@ -154,7 +154,7 @@ from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator
 from ..candidates import listed
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
-from ..run_status import worker_pass
+from ..run_status import item as status_item, worker_pass
 
 if TYPE_CHECKING:
     from ..import_scope import ImportScope
@@ -1150,6 +1150,17 @@ def run_all_linkers(
             if pass_id:
                 skipped_pass_codes[pass_id] = skip_record_code(entry)
 
+    # The run status's count for this phase: linkers finished (or crashed)
+    # out of the active ones, so a long linker phase is not blind.
+    linkers_done = 0
+
+    def _linker_done() -> None:
+        nonlocal linkers_done
+        linkers_done += 1
+        status_item("linkers done", linkers_done, len(active_linkers))
+
+    status_item("linkers done", 0, len(active_linkers))
+
     # Group by priority — linkers at the same priority are independent
     # and can run in parallel.  E.g., inheritance linker (priority 15)
     # creates implements edges that type_hierarchy (priority 60) needs,
@@ -1187,6 +1198,8 @@ def run_all_linkers(
                 # move on to the next priority group.
                 _record_linker_crash(limits, linker.name, exc)
                 continue
+            finally:
+                _linker_done()
             _stamp_pass_version(result, linker)
             _stamp_config_fingerprint(result, linker)
             results.append((linker.name, result))
@@ -1235,6 +1248,8 @@ def run_all_linkers(
                         # linker; the rest of the priority group still lands.
                         _record_linker_crash(limits, linker.name, exc)
                         continue
+                    finally:
+                        _linker_done()
                     _stamp_pass_version(result, linker)
                     _stamp_config_fingerprint(result, linker)
                     results.append((linker.name, result))
