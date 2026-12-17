@@ -151,7 +151,6 @@ def _one(root: Path, body: str, parameters: str = "io::Reader* r, io::Writer* w"
     # A forwarding function template, by the declared type of its argument.
     ("status_t s; io::Get(r, &s);", "CodecApp<status_t>::Read"),
     ("bool b; io::Get(r, &b);", "CodecBase<bool>::Read"),
-    ("unsigned n = 0; io::Put(w, n);", "CodecBase<unsigned int>::Write"),
     ("using namespace io; const status_t s = 1; Put(w, s);", "CodecApp<status_t>::Write"),
     ("app::Shape x; Get(r, &x);", "Codec<app::Shape>::Read"),  # found by the argument's namespace
     ("Alias a; io::Get(r, &a);", "CodecApp<status_t>::Read"),
@@ -451,6 +450,84 @@ def test_an_alias_that_names_itself_is_read_once(tmp_path: Path) -> None:
         "void a() { Tr<Foo*>::W(); }\nvoid b() { Tr<struct Foo*>::W(); }\n"
         "void c() { Tr<Bar>::W(); }\nvoid d() { Tr<One>::W(); }\n"
     )) == {"a": ["Tr<Foo*>::W"], "b": ["Tr<Foo*>::W"], "c": [None], "d": [None]}
+
+
+def test_two_names_can_be_one_type(tmp_path: Path) -> None:
+    """``int`` may be the ``int32_t`` that has a specialization one level
+    above its own, and ``long`` the ``int64_t``; no platform's ``int64_t`` is
+    ``int``'s or ``bool``'s type. A name nothing declares may be a typedef of
+    an integer or of a ``void*`` (``Handle``), so ``short`` and ``void*`` are
+    not settled below it; between two such names only the specialization that
+    names the type answers."""
+    calls = _callers(tmp_path, (
+        "namespace io {\nstruct W;\nstruct Shape {}; enum Color { Red };\n"
+        "typedef long long int64_t;\n"  # what one platform's header says
+        "template <class P> struct Base { static void m() {} };\n"
+        "template <> struct Base<int> { static void m() {} };\n"
+        "template <> struct Base<long> { static void m() {} };\n"
+        "template <> struct Base<bool> { static void m() {} };\n"
+        "template <> struct Base<float> { static void m() {} };\n"
+        "template <> struct Base<short> { static void m() {} };\n"
+        "template <> struct Base<void*> { static void m() {} };\n"
+        "template <> struct Base<nsresult> { static void m() {} };\n"
+        "template <class P> struct Base<P*> { static void m() {} };\n"
+        "template <class P> struct Base<List<P>> { static void m() {} };\n"
+        "template <class P> struct Fixed : Base<P> {};\n"
+        "template <> struct Fixed<int32_t> { static void m() {} };\n"
+        "template <> struct Fixed<std::int64_t> { static void m() {} };\n"
+        "template <class P> struct Top : Fixed<P> {};\n"
+        "template <> struct Top<Handle> { static void m() {} };\n"
+        "template <class P, class Q> struct Same { static void m() {} };\n"
+        "template <class P> struct Same<P, P> { static void m() {} };\n"
+        "template <class P> struct Std { static void m() {} };\n"
+        "template <class C> struct Std<std::basic_string<C>> { static void m() {} };\n"
+        "template <class P> struct Alias { static void m() {} };\n"
+        "template <class P> struct Alias<std::enable_if_t<P>> { static void m() {} };\n"
+        "template <class P> void put(P p) { Top<P>::m(); }\n"
+        "void n1(int x) { put(x); }\nvoid n2() { Fixed<int>::m(); }\nvoid n3() { Fixed<long>::m(); }\n"
+        "void n4() { Top<short>::m(); }\nvoid n5() { Top<void*>::m(); }\nvoid n6() { Top<Other>::m(); }\n"
+        "void n7() { Same<int, int32_t>::m(); }\nvoid n8() { Std<std::string>::m(); }\n"
+        "void n9() { Alias<int>::m(); }\nvoid n10() { Top<std::underlying_type_t<Color>>::m(); }\n"
+        "void n11() { Same<Handle, Other>::m(); }\nvoid n12() { Top<Other*>::m(); }\n"
+        "void y1() { Fixed<int32_t>::m(); }\nvoid y2(std::int64_t x) { put(x); }\n"
+        "void y3() { Fixed<bool>::m(); }\nvoid y4(bool x) { put(x); }\nvoid y5(nsresult x) { put(x); }\n"
+        "void y6() { Top<List<Other>>::m(); }\nvoid y7() { Top<float>::m(); }\n"
+        "void y8() { Same<int, int64_t>::m(); }\nvoid y9() { Same<int, int>::m(); }\n"
+        "void y10() { Base<Shape>::m(); }\nvoid y11() { Std<std::vector<int>>::m(); }\n"
+        "void y12() { Same<uint32_t, int64_t>::m(); }\nvoid y13() { Base<Shape*>::m(); }\n"
+        "}\n"
+    ))
+    assert {c: r for c, r in calls.items() if c[0] in "ny"} == {
+        **{f"n{n}": [None] for n in range(2, 13)}, "n1": [None],
+        "y1": ["Fixed<int32_t>::m"], "y2": ["Fixed<std::int64_t>::m", None],
+        "y3": ["Base<bool>::m"], "y4": ["Base<bool>::m", None], "y5": ["Base<nsresult>::m", None],
+        "y6": ["Base<List<P>>::m"], "y7": ["Base<float>::m"], "y8": ["Same::m"], "y9": ["Same<P, P>::m"],
+        "y10": ["Base::m"], "y11": ["Std::m"], "y12": ["Same::m"], "y13": ["Base<P*>::m"],
+    }
+
+
+def test_a_value_is_its_number_not_its_spelling(tmp_path: Path) -> None:
+    """``G<0x10>`` is ``G<16>``. A constant's value is not read: where the
+    template has a specialization for one, a number may be it."""
+    assert _callers(tmp_path, (
+        "enum Kind { kA, kB }; constexpr int kSize = 4;\n"
+        "template <int N> struct G { static void m() {} };\n"
+        "template <> struct G<kSize> { static void m() {} };\n"
+        "template <> struct G<16> { static void m() {} };\n"
+        "template <int N> struct H { static void m() {} };\n"
+        "template <> struct H<010> { static void m() {} };\n"
+        "template <> struct H<true> { static void m() {} };\n"
+        "template <bool B> struct F { static void m() {} };\n"
+        "template <> struct F<false> { static void m() {} };\n"
+        "void a() { G<0x10>::m(); }\nvoid b() { G<16u>::m(); }\nvoid c() { G<kSize>::m(); }\n"
+        "void d() { G<4>::m(); }\nvoid e() { G<kA>::m(); }\nvoid f() { H<8>::m(); }\n"
+        "void g() { H<1>::m(); }\nvoid h() { F<true>::m(); }\nvoid i() { F<false>::m(); }\n"
+        "void j() { H<false>::m(); }\nvoid k() { H<0x>::m(); }\n"
+    )) == {
+        "a": ["G<16>::m"], "b": ["G<16>::m"], "c": ["G<kSize>::m"], "d": [None], "e": [None],
+        "f": ["H<010>::m"], "g": [None], "h": ["F::m"], "i": ["F<false>::m"], "j": [None],
+        "k": [None],
+    }
 
 
 def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:

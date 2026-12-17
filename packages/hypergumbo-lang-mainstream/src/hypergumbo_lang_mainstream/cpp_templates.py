@@ -30,15 +30,20 @@ HOW AN ANSWER IS MADE, in the language's own order:
    chain ``ParamTraits<P> : ParamTraitsMozilla<P> : ..``, at whose end a type
    has its specialization.
 
-A WRONG ANSWER IS WORSE THAN NONE, so every step has a third outcome,
-``OPAQUE`` (a type) or ``None`` (a match): ``auto``, a template parameter of
-the enclosing template, an array, two declarations of one name that disagree,
-a constraint (``requires``, a concept), an alias template. One that could
-change the answer leaves the call unresolved. A name the tree does not declare
-may be a typedef of a type that has a specialization of its own
-(``size_t``): for such a type only a specialization that names it, or its
-template, is an answer, never the primary template by default
-(``_settled``).
+A WRONG ANSWER IS WORSE THAN NONE, so a type can be ``OPAQUE`` and a match
+``UNKNOWN`` (``_Match``): ``auto``, a template parameter of the enclosing
+template, an array, two declarations of one name that disagree, a constraint
+(``requires``, a concept), an alias template. One that could change the
+answer leaves the call unresolved.
+
+TWO NAMES CAN BE ONE TYPE, and where the typedef is in no file of the tree the
+source does not say so (``_apart``). ``int`` may be the ``int32_t`` that has a
+specialization of its own one level above ``int``'s: unresolved. Two names
+nothing declares (``nsresult`` and ``HANDLE``) may be one type too, but every
+name of a system header would then rule out every other; so for a type whose
+specializations include such a name, and for such a type, only a
+specialization that names the type, or its template, is an answer, never the
+primary template by default (``_declaring``).
 
 NOTHING HERE RUNS AWAY. C++'s own template instantiation can: ``template
 <class T> struct B : B<T*>, B<T**> {}`` has no end, and a type can double at
@@ -58,6 +63,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from enum import IntEnum
 from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple, Optional
 
 from hypergumbo_core.analyze.base import iter_tree, node_text
@@ -89,6 +95,21 @@ _FUNDAMENTAL_WORDS = frozenset({
     "unsigned", "signed", "long", "short", "int", "char", "double", "float", "bool",
     "void", "wchar_t", "char8_t", "char16_t", "char32_t",
 })
+#: The other words for a value a template argument can be.
+_LITERALS = frozenset({"true", "false", "nullptr"})
+#: The fundamental types each standard integer name is, on one platform or
+#: another: which of them is not in the source.
+_SIGNED, _UNSIGNED = frozenset({"int", "long", "long long"}), frozenset({
+    "unsigned int", "unsigned long", "unsigned long long"})
+_INTEGER_NAMES: dict[str, frozenset[str]] = {
+    "int8_t": frozenset({"signed char", "char"}), "uint8_t": frozenset({"unsigned char", "char"}),
+    "int16_t": frozenset({"short", "int"}), "uint16_t": frozenset({"unsigned short", "unsigned int"}),
+    "int32_t": frozenset({"int", "long"}), "uint32_t": frozenset({"unsigned int", "unsigned long"}),
+    "int64_t": frozenset({"long", "long long"}),
+    "uint64_t": frozenset({"unsigned long", "unsigned long long"}),
+    "size_t": _UNSIGNED, "uintptr_t": _UNSIGNED, "uintmax_t": _UNSIGNED,
+    "ptrdiff_t": _SIGNED, "intptr_t": _SIGNED, "intmax_t": _SIGNED, "ssize_t": _SIGNED,
+}
 _IGNORED_WORDS = frozenset({"typename", "struct", "class", "enum", "union", "volatile"})
 #: Standard alias templates that only strip a type's qualifiers: what is
 #: left of the argument. (``std::remove_cvref_t<P>`` is how a forwarding
@@ -137,6 +158,27 @@ def _fundamental(words: list[str]) -> str:
     if "long" in rest or "short" in rest:
         rest = [w for w in rest if w != "int"]
     return ("unsigned " if unsigned else "") + " ".join(sorted(rest, key="long".__ne__) or ["int"])
+
+
+def _number(text: str) -> str:
+    """An integer literal as its value: ``0x10``, ``16u`` and ``1'6`` are
+    ``16``."""
+    digits = text.replace("'", "").rstrip("uUlLzZ")
+    try:
+        return str(int(digits, 8 if re.fullmatch("0[0-7]+", digits) else 0))
+    except ValueError:
+        return text
+
+
+def _is_integer(name: str) -> bool:
+    """Whether ``name`` is an integer type's own, ``bool`` apart: what a
+    ``typedef`` most often renames."""
+    return name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS and name not in (
+        "bool", "void", "float", "double", "long double")
+
+
+def _is_literal(name: str) -> bool:
+    return name[0].isdigit() or name in _LITERALS
 
 
 class _TypeReader:
@@ -204,6 +246,8 @@ class _TypeReader:
                 if self.peek() != "::":
                     break
                 name += self.take()
+        if name[:1].isdigit():
+            name = _number(name)
         if not name or name in ("auto", "::") or self.peek() == "::":
             return OPAQUE  # ``auto``, an expression, ``Tp<T>::Inner``
         marks = ""
@@ -307,6 +351,32 @@ class ClassRecord:
     def inside(self) -> Place:
         """The place of a name written in the class body."""
         return Place(tuple(split_outside_arguments(self.qualified, "::")), self.place.path, self.place.variables)
+
+
+class _Match(IntEnum):
+    """Whether a type is an instance of a pattern. Of several that must all
+    hold, the least is the answer.
+
+    ``UNKNOWN``: the source read here does not say, and it may well be.
+    ``UNLIKE``: the two have different names and nothing declares one of
+    them, so it may be a typedef for the other: ``nsresult`` and ``HANDLE``."""
+
+    NO = 0
+    UNLIKE = 1
+    UNKNOWN = 2
+    YES = 3
+
+
+class _Instance(NamedTuple):
+    """The class a type names. ``binding`` is what its parameters stand for.
+    ``sure``: a specialization that names the type, or its template, chose
+    it (True); it is the primary template by default, and a type nothing
+    declares could be another that has a specialization (False); the
+    primary template or a plain class, and nothing else it could be (None)."""
+
+    record: ClassRecord
+    binding: dict[str, CppType]
+    sure: Optional[bool]
 
 
 class _Parameter(NamedTuple):
@@ -805,6 +875,12 @@ class CppTemplates:
         if name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS or name[0].isdigit():
             return written
         found = self._find(name, place)
+        standard = name.removeprefix("::").removeprefix("std::")
+        if standard in _INTEGER_NAMES and (
+            found is None or found[1].removeprefix("std::") == standard
+        ):
+            # A header's own ``typedef long long int64_t;`` is one platform's.
+            return written._replace(name=standard)
         if found is None:
             return _bounded(written._replace(name=name.removeprefix("::"), args=args))
         kind, full = found
@@ -833,11 +909,20 @@ class CppTemplates:
     def _settled(self, of: CppType) -> bool:
         """Whether no type of ``of`` can be another name for a type the tree
         knows under its own: a fundamental type, a class or enum the tree
-        declares, a standard class."""
-        return of != OPAQUE and (
-            of.name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS or of.name[0].isdigit()
-            or of.name in self._types or (of.name.startswith("std::") and of.args is not None)
+        declares, a standard class, a standard integer name (``_apart``
+        knows which types it may be)."""
+        return of != OPAQUE and not self._undeclared(of) and (
+            of.args is None or of.name in self._types or of.name.startswith("std::")
         ) and all(self._settled(a) for a in of.args or ())
+
+    def _undeclared(self, of: CppType) -> bool:
+        """Whether ``of`` is a plain name nothing read here declares: a class
+        or an enum of a header that is not in the tree, or a typedef there."""
+        return of.args is None and not (
+            of.name in self._types or of.name in self._classes
+            or of.name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS
+            or of.name in _INTEGER_NAMES or of.name == _ARRAY.name or _is_literal(of.name)
+        )
 
     # -- matching --------------------------------------------------------
 
@@ -863,48 +948,81 @@ class CppTemplates:
     def _unify(
         self, pattern: CppType, given: CppType, binding: dict[str, CppType],
         guarded: frozenset[str], *, outer: bool = True,
-    ) -> Optional[bool]:
+    ) -> _Match:
         """Whether ``given`` is an instance of ``pattern``, binding its
-        parameters; None when the source read here does not say. ``guarded``
-        are the parameters declared ``Name P``: a value (``size_t N``), or a
-        type under a constraint, which is not judged."""
+        parameters. ``guarded`` are the parameters declared ``Name P``: a
+        value (``size_t N``), or a type under a constraint, which is not
+        judged."""
         if OPAQUE in (pattern, given):
-            return None
+            return _Match.UNKNOWN
         if pattern.name.startswith("$"):
             name, marks = pattern.name[1:], pattern.marks.replace("...", "")
             if not given.marks.endswith(marks) or (pattern.const and not given.const):
-                return False
+                return _Match.UNLIKE if self._undeclared(given) else _Match.NO
             held = given._replace(
                 marks=given.marks[:len(given.marks) - len(marks)],
                 const=given.const and not pattern.const,
             )
-            if binding.setdefault(name, held) != held:
-                return False
-            return None if name in guarded and (outer or marks) else True
+            before = binding.setdefault(name, held)
+            if before != held:
+                return self._unify(before, held, {}, frozenset())
+            return _Match.UNKNOWN if name in guarded and (outer or marks) else _Match.YES
         if pattern.name != given.name:
-            # An alias template's result may be any type.
-            return None if pattern.args is not None and pattern.name.startswith("std::") and (
-                pattern.name.endswith("_t")) else False
+            return self._apart(pattern, given)
         if (pattern.marks, pattern.const) != (given.marks, given.const):
-            return False
+            return _Match.NO
         return self._unify_all(pattern.args or (), given.args or (), binding, guarded, outer=False)
+
+    def _apart(self, one: CppType, other: CppType) -> _Match:
+        """Whether two types of different names may be one type all the same.
+
+        Two names the tree or the language declares are two types. A standard
+        integer name is one of its platforms' types (``int32_t`` is ``int``
+        or ``long``: ``UNKNOWN``) and no other. A name nothing declares may
+        be a typedef: of an integer, of a ``void*``, of a value, of a
+        ``std::basic_string<..>`` (``std::string``) often enough to be
+        ``UNKNOWN``; of another type the tree does not declare, ``UNLIKE``.
+        The tree does not write the typedef, so it is not one of a class the
+        tree declares."""
+        integers = [
+            _INTEGER_NAMES.get(t.name) or frozenset({t.name} if _is_integer(t.name) else ())
+            for t in (one, other)
+        ]
+        if all(integers):
+            same = integers[0] & integers[1] and one.marks == other.marks
+            return _Match.UNKNOWN if same else _Match.NO
+        if _is_literal(one.name) and _is_literal(other.name):
+            # ``F<1>`` of a ``bool`` parameter is ``F<true>``.
+            return _Match.NO if one.name[0].isdigit() == other.name[0].isdigit() else _Match.UNKNOWN
+        answer = _Match.NO
+        for name, of in ((one, other), (other, one)):
+            if name.args is not None and name.name.startswith("std::") and name.name.endswith("_t"):
+                return _Match.UNKNOWN  # an alias template's result is any type
+            if not self._undeclared(name) or not of.marks.endswith(name.marks):
+                continue
+            if _is_integer(of.name) or _is_literal(of.name) or (
+                of.name == "void" and of.marks != name.marks
+            ) or (name.name.startswith("std::") and of.name.startswith("std::basic_")):
+                return _Match.UNKNOWN
+            if of.name not in self._types:
+                answer = _Match.UNLIKE
+        return answer
 
     def _unify_all(
         self, patterns: tuple[CppType, ...], given: tuple[CppType, ...],
         binding: dict[str, CppType], guarded: frozenset[str], *, outer: bool = True,
-    ) -> Optional[bool]:
+    ) -> _Match:
         if patterns and patterns[-1].marks.endswith("..."):
             patterns = patterns[:-1]
             if len(given) < len(patterns):
-                return False
+                return _Match.NO
             given = given[:len(patterns)]  # the pack takes the rest, unread
         if len(patterns) != len(given):
-            return None
-        answers = [
+            return _Match.UNKNOWN
+        return min((
             self._unify(p, g, binding, guarded, outer=outer)
             for p, g in zip(patterns, given, strict=True)
-        ]
-        return False if False in answers else None if None in answers else True
+        ), default=_Match.YES)
 
     def _with_defaults(
         self, table: _Template, args: tuple[CppType, ...],
@@ -921,43 +1039,49 @@ class CppTemplates:
             binding[variable.name] = args[-1]
         return args
 
-    def _instantiate(
-        self, of: CppType,
-    ) -> Optional[tuple[ClassRecord, dict[str, CppType], bool]]:
-        """The class ``of`` names: its record, its parameters' arguments, and
-        whether a specialization that matched chose it. A template named with
-        no arguments is the one around the name (``this``), of unread
-        arguments; where it has specializations, which one is not known."""
+    def _instantiate(self, of: CppType) -> Optional[_Instance]:
+        """The class ``of`` names; None when the source does not say which.
+        A template named with no arguments is the one around the name
+        (``this``), of unread arguments; where it has specializations, which
+        one is not known."""
         table = self._tables().get(of.name)
         if of.args is None:
             plain = self._classes.get(of.name, [])
             one = len(plain) == 1 and (table is None or not table.specializations)
-            return (plain[0], {}, False) if one else None
+            return _Instance(plain[0], {}, None) if one else None
         args = self._with_defaults(table, of.args) if table is not None else None
         if table is None or args is None:
             return None
         matched: list[tuple[tuple[CppType, ...], ClassRecord, dict[str, CppType]]] = []
-        unsure = False
+        unknown = unlike = False
         for pattern, record in table.specializations:
             binding: dict[str, CppType] = {}
             guarded = frozenset(v.name for v in record.variables if v.kind != "type")
             answer = self._unify_all(pattern, args, binding, guarded)
-            if answer and not record.constrained:
+            if answer is _Match.YES and not record.constrained:
                 matched.append((pattern, record, binding))
-            elif answer is not False:
-                unsure = True
+            unknown = unknown or answer is _Match.UNKNOWN or (
+                answer is _Match.YES and record.constrained)
+            unlike = unlike or answer is _Match.UNLIKE
         explicit = [m for m in matched if not m[1].variables]
-        if explicit or unsure:
+        if explicit or unknown:
             # An explicit specialization is the answer whatever partial ones
             # match; two of one type are the branches of an ``#if``.
-            return (explicit[0][1], {}, True) if len(explicit) == 1 else None
+            return _Instance(explicit[0][1], {}, True) if len(explicit) == 1 else None
         if matched:
             most = [m for m in matched if all(m is o or self._narrower(m[0], o) for o in matched)]
-            return (most[0][1], most[0][2], True) if len(most) == 1 else None
+            if len(most) != 1:
+                return None
+            pattern, record, binding = most[0]
+            named = any(not p.name.startswith("$") for p in pattern)  # not ``Tr<T*>``
+            return _Instance(record, binding, named or not unlike)
         if len(table.primaries) != 1:
             return None
         primary = table.primaries[0]
-        return primary, dict(zip((v.name for v in primary.variables), args, strict=False)), False
+        doubted = unlike or (bool(table.specializations) and not self._settled(of))
+        return _Instance(
+            primary, dict(zip((v.name for v in primary.variables), args, strict=False)),
+            False if doubted else None)
 
     def _narrower(
         self, pattern: tuple[CppType, ...],
@@ -969,46 +1093,47 @@ class CppTemplates:
                 name=of.name.replace("$", "#"),
                 args=None if of.args is None else tuple(fixed(a) for a in of.args),
             )
-        return self._unify_all(other[0], tuple(fixed(p) for p in pattern), {}, frozenset()) is True
+        return self._unify_all(
+            other[0], tuple(fixed(p) for p in pattern), {}, frozenset()) is _Match.YES
 
     def _declaring(
-        self, record: ClassRecord, binding: dict[str, CppType], chosen: bool,
-        wanted: Callable[[ClassRecord], bool],
-    ) -> list[tuple[ClassRecord, dict[str, CppType], bool]]:
-        """The class that declares what ``wanted`` asks: ``record``, or those
-        of its bases that do, each instantiated with the arguments ``record``
-        writes. ``chosen`` says a matching specialization led here. A base is
-        visited once, whatever the paths to it; none is the answer past
-        ``_VISITS`` of them."""
-        found: list[tuple[ClassRecord, dict[str, CppType], bool]] = []
-        pending = [(record, binding, chosen)]
+        self, of: CppType, wanted: Callable[[ClassRecord], bool],
+    ) -> Optional[_Instance]:
+        """The one class that declares what ``wanted`` asks of ``of``: its
+        own, or of its bases, each instantiated with the arguments the class
+        below writes. A base is visited once, whatever the paths to it.
+
+        None where several do, past ``_VISITS`` bases, and where the way
+        there is not sure: past a primary template taken by default
+        (``_Instance.sure``), only a specialization that names the type makes
+        it so."""
+        start = self._instantiate(of) if of != OPAQUE else None
+        if start is None:
+            return None
+        found: list[_Instance] = []
+        pending = [start._replace(sure=start.sure is not False)]
         seen: set[CppType] = set()
         while pending:
-            here = record, binding, chosen = pending.pop()
-            if wanted(record):
+            here = pending.pop()
+            if wanted(here.record):
                 found.append(here)
                 continue
-            for written in record.bases:
-                base = self._closed(self._canonical(written, record.place), binding)
+            for written in here.record.bases:
+                base = self._closed(self._canonical(written, here.record.place), here.binding)
                 if base in seen:
                     continue
                 seen.add(base)
                 if len(seen) > _VISITS:
-                    return []
+                    return None
                 made = self._instantiate(base)
                 if made is not None:
-                    pending.append((made[0], made[1], chosen or made[2]))
-        return found
+                    pending.append(made if made.sure is not None else made._replace(sure=here.sure))
+        return found[0] if len(found) == 1 and found[0].sure else None
 
     def _member(self, owner: CppType, method: str) -> Optional[str]:
         """The qualified name of the class whose ``method`` ``owner`` has."""
-        made = self._instantiate(owner)
-        if made is None:
-            return None
-        found = self._declaring(*made, wanted=lambda r: method in r.members)
-        if len(found) != 1 or not (found[0][2] or self._settled(owner)):
-            return None
-        return found[0][0].qualified
+        found = self._declaring(owner, lambda r: method in r.members)
+        return found.record.qualified if found is not None else None
 
     # -- questions -------------------------------------------------------
 
@@ -1108,13 +1233,13 @@ class CppTemplates:
             if pattern.name.startswith("$") and pattern.marks == "&&" and not pattern.const:
                 # A forwarding reference: ``T&`` for an lvalue.
                 deduced = {pattern.name[1:]: _pointing(_value(held), "&" if lvalue else "", False)}
-                sure: Optional[bool] = True
+                sure = True
             else:
                 deduced = {}
                 value = _value(held)
                 if (pattern.const or "&" not in pattern.marks) and not value.marks:
                     value = value._replace(const=pattern.const)
-                sure = self._unify(_value(pattern), value, deduced, frozenset())
+                sure = self._unify(_value(pattern), value, deduced, frozenset()) is _Match.YES
             for variable in function.variables:
                 if not _mentions(pattern, (variable,)):
                     continue
@@ -1201,14 +1326,11 @@ class CppTemplates:
         return self._field_of(owner, node_text(named, source))
 
     def _field_of(self, owner: CppType, name: str) -> CppType:
-        made = self._instantiate(owner) if owner != OPAQUE and not owner.marks else None
-        if made is None:
+        found = self._declaring(owner, lambda r: name in r.fields) if not owner.marks else None
+        if found is None:
             return OPAQUE
-        found = self._declaring(*made, wanted=lambda r: name in r.fields)
-        if len(found) != 1:
-            return OPAQUE
-        [(record, binding, _chosen)] = found
-        held = self._closed(self._canonical(record.fields[name], record.inside()), binding)
+        record = found.record
+        held = self._closed(self._canonical(record.fields[name], record.inside()), found.binding)
         return _pointing(held, "", owner.const)
 
     def _variable(self, node: "tree_sitter.Node", place: Place, source: bytes) -> CppType:
