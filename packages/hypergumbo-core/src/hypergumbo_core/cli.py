@@ -4247,10 +4247,17 @@ def _install_grammars(quiet: bool = False) -> bool:
     """Build all hypergumbo grammars; return True iff every grammar built.
 
     Per-grammar failure warnings go to stderr even in ``--quiet`` mode so
-    partial-build state is observable.
+    partial-build state is observable. Without a C compiler none can be built,
+    which is this machine's lack and no failure (``CannotInstall``). It is asked
+    after the attempt: on Windows the build finds a compiler PATH does not show.
     """
+    from .backend_install import CannotInstall
+    from .c_compiler import has_c_compiler
+
     results = build_all_grammars(quiet=quiet)
     failed = [name for name, ok in results.items() if not ok]
+    if failed and not has_c_compiler():
+        raise CannotInstall("no C compiler")
     if failed:
         print(
             f"Warning: Failed to build grammars: {', '.join(failed)}",

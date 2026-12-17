@@ -77,7 +77,8 @@ SNAPSHOT="docs/hypergumbo.claims.expected.json"
 TYPED_SNAPSHOT="docs/hypergumbo.claims.expected.scip.json"
 TYPED_PASS="scip_python"
 ACTUAL="$(mktemp)"
-trap 'rm -f "$ACTUAL"' EXIT
+WHY="$(mktemp)"
+trap 'rm -f "$ACTUAL" "$WHY"' EXIT
 
 # INVOKE VIA `python -m hypergumbo_core`, NOT the bare `hypergumbo` console
 # script. That script lives in the meta-package, which CI never installs
@@ -142,10 +143,11 @@ fi
 # `sketch` recompute its inputs") does not apply in CI: this step is its own
 # container and no step in either workflow runs `sketch` off that cache.
 "$PY_BIN" -m hypergumbo_core verify-claims . --claims "$CLAIMS" --json --minimal \
-    ${INPUT[@]+"${INPUT[@]}"} > "$ACTUAL" 2>/dev/null || true
+    ${INPUT[@]+"${INPUT[@]}"} > "$ACTUAL" 2>"$WHY" || true
 
 if ! python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$ACTUAL" 2>/dev/null; then
-    echo "check-self-claims: verify-claims produced no parseable JSON." >&2
+    echo "check-self-claims: verify-claims produced no parseable JSON. It said:" >&2
+    tail -n 5 "$WHY" >&2
     echo "  Treated as INFRASTRUCTURE failure (exit 2), not a claim regression." >&2
     exit 2
 fi
