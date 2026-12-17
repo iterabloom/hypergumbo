@@ -145,7 +145,7 @@ class TestCppToRust:
         # C++ file defines its own. The call is the C++ one's.
         for lang, name, kind in (
             ("cpp", "init", "function"),
-            ("c", "close", "function"),
+            ("c", "shutdown_conn", "function"),
             ("cpp", "Other::init", "method"),
         ):
             target = _rust(name.rsplit("::", 1)[-1], NO_MANGLE)
@@ -154,6 +154,17 @@ class TestCppToRust:
             assert _bridge([WRAPPER, target, local], [stub]) == [], name
             # Control: without the C/C++ definition the export is joined.
             assert _bridge([WRAPPER, target], [stub]) == [(WRAPPER.id, target.id)], name
+
+    def test_libc_names_are_refused(self) -> None:
+        # ``close`` / ``read`` are in the C I/O catalogue: a bare call is
+        # libc's, whatever a Rust crate exports under the name.
+        for name in ("close", "read", "fopen"):
+            target = _rust(name, NO_MANGLE)
+            assert _bridge([WRAPPER, target], [_stub(WRAPPER, name)]) == [], name
+        # Control: a name outside the catalogue joins.
+        target = _rust("neqo_close_conn", NO_MANGLE)
+        stub = _stub(WRAPPER, "neqo_close_conn")
+        assert _bridge([WRAPPER, target], [stub]) == [(WRAPPER.id, target.id)]
 
     def test_prototype_is_not_a_definition(self) -> None:
         caller = _sym("c", "c_caller", path="proto.c", line=2)
@@ -246,6 +257,11 @@ class TestRustToC:
         # A wasm_bindgen file's extern block is a JavaScript import.
         wasm = _rust("exported_js", {"name": "wasm_bindgen", "args": [], "kwargs": {}})
         assert _bridge([caller, decl, linked, wasm], [call]) == []
+        # A libc name: the Rust extern declaration means libc's ``close``,
+        # not an in-tree C ``close`` with C linkage.
+        libc_decl = self._decl("close")
+        libc_def = _sym("c", "close", path="shim.c", meta={"c_linkage": True})
+        assert _bridge([caller, libc_decl, libc_def], [_call(caller, libc_decl)]) == []
         # A call to an ordinary Rust function is no FFI.
         plain = _rust("target2", line=50)
         assert _bridge([caller, plain, linked], [_call(caller, plain)]) == []

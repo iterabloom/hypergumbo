@@ -89,12 +89,10 @@ def test_glue_crate_joins_both_directions(tmp_path: Path) -> None:
         ("Conn..Close", "neqo_close"),
         ("Conn..AddRef", "neqo_addref"),
         ("Conn..Global", "global_impl"),
-        # Bare ``close(3)`` reaches the Rust ``close`` export: nothing in the
-        # tree defines ``close``, and the export is a C symbol of that name.
-        ("Conn..Libc", "close"),
         ("neqo_close", "c_side"),
         ("neqo_close", "cpp_side"),
     }
     # Not joined: ``other::neqo_ns`` (qualified, and the Rust fn is mangled),
     # ``c->neqo_member()`` (a member call), ``local_init`` (C++ defines it),
+    # ``close(3)`` (a libc name in the C I/O catalogue, though Rust exports it),
     # ``c_static`` (internal linkage).

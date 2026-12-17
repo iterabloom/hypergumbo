@@ -30,7 +30,12 @@ A stub joins the Rust function exported under exactly its callee name when:
 - no C/C++ function or method of that name is DEFINED in the tree (a prototype
   is not a definition): with an in-tree definition the call is that one's;
 - exactly one Rust function exports the name, or every exporter is a
-  ``#[cfg]``-gated twin in one file (see below).
+  ``#[cfg]``-gated twin in one file (see below);
+- the name is not a C standard library / POSIX function the C I/O catalogue
+  (``io_primitives/c.yaml``: its rows and its ``ambiguous_names``) names.
+  ``close(fd)`` is libc's: a Rust ``#[no_mangle] fn close`` would interpose
+  it only in a binary that links that crate, which the linker cannot see, so
+  the join is refused. The same refusal applies in the Rust-to-C direction.
 
 A C prototype (``modifiers=["declaration"]``, which the C analyzer emits only
 when nothing defines the name) that a C call binds to is the other shape of the
@@ -55,7 +60,8 @@ joins the C/C++ definition of the name the block links to
 (``ffi_import["foreign_name"]`` from ``#[link_name]``, else the declared name)
 when that definition has C linkage: ``meta["c_linkage"]``, which the C and C++
 analyzers write (a non-static C function; a C++ function under ``extern "C"``).
-Exactly one such definition, and no Rust exporter of the same name, or no join.
+Exactly one such definition, no Rust exporter of the same name, and a name the
+C catalogue does not hold as libc / POSIX, or no join.
 A block whose ABI is not ``C`` / ``C-unwind``, a ``wasm_bindgen`` import
 (``js_namespace`` / ``js_module`` keys, or any ``wasm_bindgen`` attribute in the
 file) is a JavaScript or other-ABI import and is skipped.
@@ -146,6 +152,16 @@ def rust_export_name(sym: Symbol) -> str | None:
     return exported
 
 
+def _libc_names() -> frozenset[str]:
+    """C standard library / POSIX function names the shipped C I/O catalogue
+    holds (its rows and its ``ambiguous_names``), community overlays left out.
+    Read once per linker run."""
+    from ..io_boundary import load_catalog
+
+    catalog = load_catalog("c", include_defaults=False)
+    return frozenset(p.name for p in catalog.primitives) | catalog.ambiguous_names
+
+
 def _has_cfg(sym: Symbol) -> bool:
     return any(
         isinstance(ann, dict) and ann.get("name") == "cfg"
@@ -217,6 +233,7 @@ def link_rust_c_ffi(symbols: list[Symbol], edges: list[Edge]) -> RustCFfiLinkRes
                 c_linkage_defs.setdefault(sym.name, []).append(sym)
 
     result_edges: list[Edge] = []
+    libc = _libc_names()
 
     def _emit(stub: Edge, dst: Symbol, twins: bool) -> None:
         meta: dict[str, object] = {"bridge_kind": "ffi"}
@@ -256,14 +273,14 @@ def link_rust_c_ffi(symbols: list[Symbol], edges: list[Edge]) -> RustCFfiLinkRes
                 name = target.name
             elif target.language == "rust" and edge.src.split(":", 1)[0] == "rust":
                 _link_rust_import(
-                    edge, target, wasm_files, exporters, c_linkage_defs, _emit,
+                    edge, target, wasm_files, exporters, c_linkage_defs, libc, _emit,
                 )
                 continue
             else:
                 continue
         else:
             continue
-        if not name or name in c_defined:
+        if not name or name in c_defined or name in libc:
             continue
         targets, twins = _rust_targets(exporters.get(name, []))
         for dst in targets:
@@ -279,6 +296,7 @@ def _link_rust_import(
     wasm_files: set[str],
     exporters: dict[str, list[Symbol]],
     c_linkage_defs: dict[str, list[Symbol]],
+    libc: frozenset[str],
     emit: _Emit,
 ) -> None:
     """A Rust call bound to an ``extern "C"`` declaration joins the one C/C++
@@ -290,7 +308,7 @@ def _link_rust_import(
         return
     name = str(binding.get("foreign_name") or decl.name)
     defs = c_linkage_defs.get(name, [])
-    if len(defs) != 1 or name in exporters:
+    if len(defs) != 1 or name in exporters or name in libc:
         return
     emit(edge, defs[0], False)
 
