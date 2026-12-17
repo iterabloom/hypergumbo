@@ -152,7 +152,7 @@ HEADERS = (".h", ".hpp", ".hxx", ".hh")
 #: The node types ``CppTemplates.read`` reads.
 READ_NODES = _CLASSES | {
     "enum_specifier", "alias_declaration", "type_definition", "function_definition",
-    "declaration", "using_declaration",
+    "declaration", "using_declaration", "preproc_include",
 }
 #: How deep an alias, a nested argument or an expression is followed; how
 #: many types one type may be built of; how many base classes one question

@@ -269,6 +269,11 @@ class CppReceivers(CppTemplates):
         #: The classes of an unnamed namespace of a source file, which no
         #: other file can name.
         self._internal: set[ClassRecord] = set()
+        #: The last part of each name some file includes; and for a class or
+        #: an alias, once asked, the source files that can name it, and
+        #: whether a header can (None: any file can).
+        self._included: set[str] = set()
+        self._naming: dict[tuple[str, str], Optional[tuple[frozenset[str], bool]]] = {}
         #: A free function's signature, by its name and position.
         self._results: dict[tuple[str, int, int], Signature] = {}
         #: What the free functions of a name return, once asked.
@@ -286,6 +291,11 @@ class CppReceivers(CppTemplates):
     # -- reading ---------------------------------------------------------
 
     def read_declarations(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:
+        if node.type == "preproc_include":
+            written = node.child_by_field_name("path")
+            if written is not None:
+                self._included.add(node_text(written, source).strip('"<> ').rpartition("/")[2])
+            return
         super().read_declarations(node, source, path)
         if node.type == "function_definition" and _is_const_member(node, source):
             self._const.add((path, node.start_point[0] + 1, node.start_point[1]))
@@ -348,13 +358,36 @@ class CppReceivers(CppTemplates):
     # -- types -----------------------------------------------------------
 
     def _look_up(self, name: str, place: Place) -> Optional[tuple[str, str]]:
-        """``CppTemplates._look_up``, where a class of another file's unnamed
-        namespace is not what the name means."""
+        """``CppTemplates._look_up``, where a class or an alias that only
+        other files can name (``_files_naming``) is not what the name means:
+        a ``Helper`` of ``b.cpp`` is not the one ``a.cpp`` has from a library's
+        header."""
         found = super()._look_up(name, place)
-        records = self._classes.get(found[1], ()) if found is not None else ()
-        if records and all(r in self._internal and r.place.path != place.path for r in records):
-            return "opaque", name
+        if found is not None:
+            naming = self._files_naming(*found)
+            if naming is not None and place.path not in naming[0] and not (
+                naming[1] and place.path.endswith(HEADERS)
+            ):
+                return "opaque", name
         return found
+
+    def _files_naming(self, kind: str, full: str) -> Optional[tuple[frozenset[str], bool]]:
+        """The source files that can name the class or alias ``full``, and
+        whether a header can; None for any file. A declaration in a source
+        file that no file of the tree includes, or in an unnamed namespace of
+        a source file, is that file's own. A header can name the first by a
+        ``class Inner;`` (``RefPtr<Inner> mInner;``, whose members the source
+        file then calls), and never the second."""
+        if (kind, full) not in self._naming:
+            own = [
+                (r.place.path, r in self._internal) for r in self._classes.get(full, ())
+            ] if kind == "type" else [(at.path, False) for _target, at in self._aliases.get(full, ())]
+            shared = not own or any(
+                path.endswith(HEADERS) or (path.rpartition("/")[2] in self._included and not internal)
+                for path, internal in own)
+            self._naming[kind, full] = None if shared else (
+                frozenset(path for path, _internal in own), not all(internal for _path, internal in own))
+        return self._naming[kind, full]
 
     def type_of(
         self, node: "tree_sitter.Node", place: Place, source: bytes, depth: int = 0,

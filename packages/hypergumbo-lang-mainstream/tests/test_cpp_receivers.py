@@ -662,3 +662,25 @@ def test_a_destructor_two_bases_share_is_called_once(tmp_path: Path) -> None:
     destroyed = [(names.get(e.src), names.get(e.dst)) for e in result.edges if e.edge_type == "calls"]
     assert destroyed.count(("f", "B::~B")) == 1
     assert destroyed.count(("E::~E", "B::~B")) == 1
+
+
+@pytest.mark.parametrize("declared", [
+    "struct Thing { void Run() {} };", "struct R { void Run() {} };\nusing Thing = R;",
+])
+def test_what_a_source_file_declares_types_no_other_files_receiver(
+    tmp_path: Path, declared: str,
+) -> None:
+    """``Thing`` of ``a.cpp`` is the library's: ``b.cpp`` is no header, so its
+    ``Thing`` cannot be named there, unless a file includes ``b.cpp``."""
+    (tmp_path / "a.cpp").write_text("#include <lib.h>\nvoid f(Thing* p) { p->Run(); }\n")
+    (tmp_path / "b.cpp").write_text(f"{declared}\nvoid g(Thing* p) {{ p->Run(); }}\n")
+    ran = declared.split()[1] + "::Run"
+    assert _calls(tmp_path, "f") == ["?Run"]
+    assert _calls(tmp_path, "g") == [ran]
+    (tmp_path / "c.h").write_text(
+        "class Inner;\nclass Outer { Inner* held_; void Go(); };\n")
+    (tmp_path / "c.cpp").write_text(
+        '#include "c.h"\nclass Inner { public: void Run() {} };\nvoid Outer::Go() { held_->Run(); }\n')
+    assert _calls(tmp_path, "Outer::Go") == ["Inner::Run"]
+    (tmp_path / "all.cpp").write_text('#include "src/b.cpp"\n#include MACRO\n')
+    assert _calls(tmp_path, "f") == [ran]
