@@ -194,11 +194,6 @@ fs_read:
     notes: The read twin of the deliver_text / deliver_binary fs_write row.
 
 fs_write:
-  - module: huggingface_hub
-    functions: [snapshot_download]
-    notes: >-
-      Read in huggingface_hub 1.33.0 (_snapshot_download.py). The files land
-      in the Hugging Face cache ($HF_HOME, default ~/.cache/huggingface).
   - module: numpy
     functions: [save, savez, savez_compressed, savetxt, tofile]
   - module: cairosvg
@@ -290,6 +285,12 @@ net_send:
       Read in huggingface_hub 1.33.0 (_snapshot_download.py). Fetches a
       repository's files from huggingface.co: the one call that downloads
       hypergumbo's embedding model (sketch_embeddings.fetch_embedding_models).
+      It also WRITES them into the library's own cache ($HF_HOME, default
+      ~/.cache/huggingface). That write is the library's, as site-packages is
+      pip's, and the claim install-embeddings-no-host-fs names it in words.
+  - module: huggingface_hub._snapshot_download
+    functions: [snapshot_download]
+    notes: The same function at its defining module, as scip-python names it.
   - module: starlette.websockets.WebSocket
     methods: [send_text, send_json, send_bytes]
     notes: Tracker preview websocket; data leaves the process here.
