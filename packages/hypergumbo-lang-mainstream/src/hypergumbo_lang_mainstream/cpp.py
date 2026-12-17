@@ -4518,8 +4518,10 @@ _CPP_ATTRIBUTE_ARGS = rb"(?:[ \t]*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?"
 #: Group 1 is the ``)``. At most nine macros: the repeat crosses lines, and
 #: unbounded, from each ``)`` of ``E(A, 1)`` lines (an error table, damaged
 #: elsewhere) it took in every line after it, time quadratic in the lines.
+#: A run of ``&`` is read in one way only (``&&?(?!&)``): read as ``&&`` or
+#: ``&`` at each step, ``)`` and a ruler of them took time exponential in it.
 _CPP_ATTRIBUTE_AFTER_PARAMETERS = re.compile(
-    rb"(\))(?:[ \t]*(?:const\b|volatile\b|override\b|final\b|noexcept\b|&&|&))*\s*("
+    rb"(\))(?:[ \t]*(?:const\b|volatile\b|override\b|final\b|noexcept\b|&&?(?!&)))*\s*("
     + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS
     + rb"(?:\s+" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS + rb"){0,8}"
     + rb")(?=\s*(?:\{|;|=|:|->|override\b|final\b|const\b|noexcept\b))"

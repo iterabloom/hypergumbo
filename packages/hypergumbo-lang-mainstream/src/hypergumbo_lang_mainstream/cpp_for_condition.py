@@ -40,8 +40,9 @@ from hypergumbo_lang_mainstream.objcxx import _Token, _match_groups, _tokenize, 
 #: A cheap sign of a declaration in a ``for`` condition: ``for (`` .. ``;``
 #: then a name after a word, ``>``, ``*`` or ``&``, then ``=``. A file without
 #: it is not tokenized; one with it may still hold none (in a comment, say),
-#: which the tokens decide. Over Gecko's 629 C++ files it matches one.
-_SIGN = re.compile(rb"\bfor\s*\([^;{}]*;[^;{}]*?(?:[\w>]\s+[*&]*|[*&]+\s*)[A-Za-z_]\w*\s*=(?!=)")
+#: which the tokens decide. Over Gecko's 629 C++ files it matches one. A run
+#: of ``*`` and ``&`` is entered at its start alone, not at each of its marks.
+_SIGN = re.compile(rb"\bfor\s*\([^;{}]*;[^;{}]*?(?:[\w>]\s+[*&]*|(?<![*&])[*&]+\s*)[A-Za-z_]\w*\s*=(?!=)")
 #: The punctuation a declared type may hold outside template arguments.
 _TYPE_PUNCT = frozenset({"::", "*", "&", "&&"})
 #: The tokens the declared name may follow.
