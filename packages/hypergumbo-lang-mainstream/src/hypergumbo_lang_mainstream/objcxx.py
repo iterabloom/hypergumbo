@@ -42,8 +42,9 @@ balanced), then rewrites:
 - the ownership qualifiers ``__weak``, ``__strong``, ``__block`` and the like:
   blanked.
 
-A file in which none of this occurs comes back unchanged, byte for byte:
-that is what keeps C++ without ObjC exactly as it was.
+A file with no ObjC construct (an ``@`` one, a send, a fast enumeration)
+comes back unchanged, byte for byte, blocks and qualifiers included (clang
+C++ has them too): that is what keeps C++ without ObjC exactly as it was.
 """
 
 from __future__ import annotations
@@ -280,13 +281,15 @@ class ObjCRegions(NamedTuple):
     containers: list[tuple[int, int]]
 
 
-#: Text no C++ file holds outside a comment or a string: an ``@`` construct,
-#: a send's head (``[w isVisible]``, ``[w setTitle:``) or a block (``^{``,
-#: ``(^``). A file without it is not scanned at all, so the C++ analyzer pays
-#: nothing for the rule on C++ without ObjC, and little on a view (which keeps
-#: its ``#import`` lines) when it parses one again.
+#: Text no C++ file holds outside a comment or a string: an ``@`` construct
+#: or a send's head (``[w isVisible]``, ``[w setTitle:``). A file without it
+#: is not scanned at all, so the C++ analyzer pays nothing for the rule on C++
+#: without ObjC, and little on a view (which keeps its ``#import`` lines)
+#: when it parses one again. A block alone is no sign: blocks are a clang
+#: extension of C and C++ too (Gecko's ``GeckoChildProcessHost.cpp`` passes
+#: one to ``xpc_connection_set_event_handler``), and such a file is C++.
 _OBJC_SIGN = re.compile(
-    rb"@[\"A-Za-z0-9\[{(]|\^[ \t]*\{|\([ \t]*\^"
+    rb"@[\"A-Za-z0-9\[{(]"
     rb"|\[[ \t]*[A-Za-z_][\w.]*(?:->\w+)*[ \t]+[A-Za-z_]\w*[ \t]*[:\]]",
     re.MULTILINE,
 )
@@ -319,9 +322,8 @@ def objcxx_scan(source: bytes) -> ObjCRegions:
             k += 1
             continue
         if tok.kind == "punct" and tok.text == "^" and nxt is not None:
-            after = _rewrite_caret(tokens, match, k, out)
-            found = found or out[tok.start] != source[tok.start]
-            k = after
+            # Rewritten, but no sign of ObjC by itself (``_OBJC_SIGN``).
+            k = _rewrite_caret(tokens, match, k, out)
             continue
         if tok.kind == "id" and tok.text == "for" and nxt is not None and nxt.text == "(":
             if _rewrite_fast_enumeration(tokens, match, k + 1, out):
@@ -329,8 +331,8 @@ def objcxx_scan(source: bytes) -> ObjCRegions:
         if tok.kind == "id" and tok.text in _OWNERSHIP_QUALIFIERS:
             _blank(out, tok.start, tok.end)
         k += 1
-    # A file with no ObjC construct comes back as read, ownership qualifiers
-    # and all (``_Nonnull`` is clang C++ too).
+    # A file with no ObjC construct comes back as read, blocks and ownership
+    # qualifiers and all (clang C++ has them too).
     if not found:
         return ObjCRegions(source, [])
     return ObjCRegions(bytes(out), containers)

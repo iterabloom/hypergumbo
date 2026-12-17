@@ -108,8 +108,8 @@ def _view(text: str) -> str:
     pytest.param("b = @YES;", "b =  YES;", id="boxed literal loses @"),
     pytest.param("f(@selector(foo:));", "f(0              );", id="selector"),
     pytest.param("if (@available(macOS 11, *)) {}", "if (1                      ) {}", id="available"),
-    pytest.param("run(^{ go(); });", "run(0         );", id="block literal"),
-    pytest.param("void (^cb)(int);", "void (*cb)(int);", id="block pointer"),
+    pytest.param('run(^{ go(); }); s = @"x";', 'run(0         ); s =  "x";', id="block literal"),
+    pytest.param("void (^cb)(int); b = @YES;", "void (*cb)(int); b =  YES;", id="block pointer"),
     pytest.param("@try { f(); } @catch (NSException* e) { g(); }",
                  "     { f(); }                         { g(); }", id="try catch"),
     pytest.param("for (NSView* v in views) { [v display]; }",
@@ -138,6 +138,7 @@ def test_a_container_is_blanked_but_its_directives_kept() -> None:
     pytest.param("// mail me@example.org [a b]\nint x = y[i];", id="ObjC-looking text in a comment"),
     pytest.param('const char* s = "@interface [a b]"; int z = q ^ {1}.x;', id="in a string"),
     pytest.param("_Nonnull int* p;", id="clang qualifier alone"),
+    pytest.param("f(q, ^(int e) { g(e); }); void (^cb)(int);", id="clang blocks alone"),
 ])
 def test_cpp_without_objc_is_unchanged(text: str) -> None:
     assert cpp_view(text.encode()) == text.encode()
