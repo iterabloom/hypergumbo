@@ -247,3 +247,43 @@ class TestScopingUnderAnErrorRecoveredParse:
         ))
         edge = _call(edges, "removeItem")
         assert edge.dst == "swift:FileManager:0-0:removeItem:unresolved", edge.dst
+
+
+class TestAChainTooLongToTypeNamesNoType:
+    """The expression walker and the call typer recurse into each other once
+    per step of a chain; past ``_SWIFT_TYPE_WALK_DEPTH`` steps the chain names
+    no type, so a generated chain thousands of steps long no longer exhausts
+    Python's stack (it lost its file's edges)."""
+
+    def test_a_chain_deeper_than_the_stack_is_walked_without_recursing(self) -> None:
+        import sys
+
+        import tree_sitter
+        import tree_sitter_swift
+
+        from hypergumbo_lang_mainstream import swift
+
+        source = ("let v = a" + ".b()" * (sys.getrecursionlimit() * 3) + "\n").encode()
+        tree = tree_sitter.Parser(tree_sitter.Language(tree_sitter_swift.language())).parse(source)
+        call = next(n for n in swift.iter_tree(tree.root_node) if n.type == "call_expression")
+        env = swift._SwiftTyping(
+            name=lambda _n: "Store", field=lambda _n: None,
+            member=lambda _t, _n: None, returns=lambda _t, _m: "Store",
+        )
+        assert swift._swift_receiver_expr_type(call, source, env) is None
+        short = next(n for n in swift.iter_tree(
+            tree_sitter.Parser(tree_sitter.Language(tree_sitter_swift.language()))
+            .parse(b"let v = a.b().b()\n").root_node,
+        ) if n.type == "call_expression")
+        assert swift._swift_receiver_expr_type(short, b"let v = a.b().b()\n", env) == "Store"
+
+    def test_the_bound_is_what_stops_the_walk(self, tmp_path: Path, monkeypatch) -> None:
+        from hypergumbo_lang_mainstream import swift
+
+        monkeypatch.setattr(swift, "_SWIFT_TYPE_WALK_DEPTH", 0)
+        edges = _edges(tmp_path / "bound", STORE + (
+            "func go(store: Store) {\n"
+            "    store.inner().session().invalidateAndCancel()\n"
+            "}\n"
+        ))
+        assert "receiver_type_hint" not in (_call(edges, "invalidateAndCancel").meta or {})
