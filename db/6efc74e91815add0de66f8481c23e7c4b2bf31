@@ -1,0 +1,3 @@
+Original commit body from 68efcf501d26afceb6e0eb2d7735beeb48d75e7a:
+
+The release notes section scripts/prepare-release asks for before it can prepare 11.2.0. One file: docs/RELEASE-NOTES-11.X.md.
