@@ -62,6 +62,7 @@ a template instance, and a using-directive of an included header are not read.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from enum import IntEnum
 from typing import TYPE_CHECKING, Callable, Generic, Iterator, NamedTuple, Optional, TypeVar
@@ -387,6 +388,17 @@ class _Instance(NamedTuple):
     args: tuple[CppType, ...] = ()
 
 
+class _Block(NamedTuple):
+    """What the children of one syntax node declare, in their order: each
+    name's types and each type alias, with where the child starts. ``node``
+    keeps the tree, so that no later node is given this one's id."""
+
+    node: "tree_sitter.Node"
+    types: dict[str, list[tuple[int, CppType]]]
+    starts: list[int]
+    aliases: list[tuple[str, str]]
+
+
 class _Parameter(NamedTuple):
     type: CppType
     default: bool
@@ -657,19 +669,6 @@ def variables_around(node: "tree_sitter.Node", source: bytes) -> frozenset[str]:
     return frozenset(found)
 
 
-def _function_aliases(node: "tree_sitter.Node", source: bytes) -> tuple[tuple[str, str], ...]:
-    """The ``using X = ..;`` and ``typedef .. X;`` of the function around
-    ``node`` that stand before it, the nearest first."""
-    found: list[tuple[str, str]] = []
-    child, parent = node, node.parent
-    while parent is not None and child.type != "function_definition":
-        for sibling in reversed(parent.children):
-            if sibling.start_byte < child.start_byte:
-                found.extend(_aliases_of(sibling, source))
-        child, parent = parent, parent.parent
-    return tuple(found)
-
-
 def _aliases_of(node: "tree_sitter.Node", source: bytes) -> Iterator[tuple[str, str]]:
     """``(name, type text)`` of each alias one declaration declares."""
     if node.type == "alias_declaration":
@@ -721,6 +720,15 @@ class CppTemplates:
         self._holders: dict[tuple[CppType, str], Optional[_Member]] = {}
         self._fields: dict[tuple[CppType, str], CppType] = {}
         self._listed: dict[tuple[str, str], list[str]] = {}
+        self._hidden: dict[tuple[str, str], bool] = {}
+        self._overloads: dict[tuple[str, int, int], list[FunctionRecord]] = {}
+        self._spaces: dict[CppType, set[str]] = {}
+        self._owners: dict[tuple[str, int, int], list[tuple[CppType, _Forward]]] = {}
+        #: The blocks read of the file whose source this is, by node id, and
+        #: the types written in its functions.
+        self._source: Optional[bytes] = None
+        self._blocks: dict[int, _Block] = {}
+        self._local: dict[tuple[CppType, Place], CppType] = {}
         self._classes: dict[str, list[ClassRecord]] = {}
         #: Last names of the templates with a specialization, and each class's
         #: direct bases by full name, once asked.
@@ -894,7 +902,7 @@ class CppTemplates:
                     forwards.append(_Forward(parse_type(owner), method, _argument_count(inner)))
         self._functions.setdefault("::".join([*scope, node_text(named, source)]), []).append(
             FunctionRecord(
-                variables, parameters, tuple(forwards),
+                variables, parameters, tuple(dict.fromkeys(forwards)),
                 Place(tuple(scope), path, variables_around(node, source), tuple(aliases)),
                 position,
             ))
@@ -1003,8 +1011,11 @@ class CppTemplates:
         nearest base that declares it answers, two that declare it apart are
         ``opaque``. So is a member of a template instance that depends on the
         instance: an alias of its parameter, any member where the template
-        has specializations. A base the tree does not define says nothing."""
+        has specializations, or of a base past the ``_VISITS`` read. A base
+        the tree does not define says nothing."""
+        read = 0
         for bases in self._levels(owner):
+            read += len(bases)
             hits = set()
             for base, template in bases:
                 found = self._known(f"{base}::{name}")
@@ -1017,7 +1028,7 @@ class CppTemplates:
                 hits.add(found)
             if hits:
                 return hits.pop() if len(hits) == 1 else ("opaque", name)
-        return None
+        return ("opaque", name) if read >= _VISITS else None
 
     def _levels(self, owner: str) -> Iterator[list[tuple[str, bool]]]:
         """The bases of the class ``owner``, nearest level first: full name,
@@ -1047,6 +1058,14 @@ class CppTemplates:
     def _canonical(self, written: CppType, place: Place, depth: int = 0) -> CppType:
         """``written`` with every name full and every alias replaced; a
         template parameter ``T`` in scope is ``$T``."""
+        if written.args is None or not place.aliases:
+            return self._spelled_out(written, place, depth)
+        # Read once: ``using B = P<A, A>; using C = P<B, B>; ..`` in a function.
+        if (written, place) not in self._local:
+            self._local[written, place] = self._spelled_out(written, place, depth)
+        return self._local[written, place]
+
+    def _spelled_out(self, written: CppType, place: Place, depth: int) -> CppType:
         name = written.name
         if written in (OPAQUE, _ARRAY) or depth > _DEPTH:
             return written if written == _ARRAY else OPAQUE
@@ -1420,22 +1439,21 @@ class CppTemplates:
         function template it means, when that forwards to a member of a class
         template its parameters select."""
         given = [self.type_of(a, place, source) for a in arguments]
-        meant = self._functions_meant(name, place, [g[0] for g in given])
-        taking = [f for f in meant if f.takes(len(arguments)) and (
-            explicit is None or len(explicit) <= len(f.variables))]
+        taking = list(dict.fromkeys(
+            f for full in self._functions_meant(name, place, [g[0] for g in given])
+            for f in self._taking(full, len(arguments), len(explicit or ()))))
         if len(taking) != 1 or not taking[0].forwards:
             return None
         function = taking[0]
         binding = self._deduce(function, explicit, given, place)
         reached: set[tuple[Optional[_Member], str]] = set()
         counts: set[int] = set()
-        for forward in function.forwards:
-            owner = self._canonical(forward.owner, function.place)
-            if not _mentions(owner, function.variables):
-                continue  # not chosen by the call's types
+        for owner, forward in self._chosen_by_the_call(function):
             closed = self._closed(owner, binding)
             reached.add((self._member(closed, forward.method), forward.method))
             counts.add(forward.arguments)
+            if len(reached) > 1:
+                break
         if len(reached) != 1:
             return None
         member, method = reached.pop()
@@ -1446,10 +1464,30 @@ class CppTemplates:
             not given[-1][1] if given else None, function.position, member.at,
         )
 
-    def _functions_meant(self, name: str, place: Place, given: list[CppType]) -> list[FunctionRecord]:
-        """The overloads ``name`` means: those of the nearest enclosing scope
-        that declares it, else of the file's using-declarations and
-        directives; with them, for a name written alone, those of the
+    def _chosen_by_the_call(self, function: FunctionRecord) -> list[tuple[CppType, _Forward]]:
+        """What ``function`` forwards to by the types of its arguments, with
+        the class each names."""
+        if function.position not in self._owners:
+            owners = [(self._canonical(f.owner, function.place), f) for f in function.forwards]
+            self._owners[function.position] = [
+                (owner, f) for owner, f in owners if _mentions(owner, function.variables)]
+        return self._owners[function.position]
+
+    def _taking(self, full: str, arguments: int, explicit: int) -> list[FunctionRecord]:
+        """The functions of this full name that take so many arguments, so
+        many template arguments written: two at most, as many as it takes to
+        know that the call has no one answer here."""
+        asked = full, arguments, explicit
+        if asked not in self._overloads:
+            self._overloads[asked] = [
+                f for f in self._functions.get(full, ())
+                if f.takes(arguments) and explicit <= len(f.variables)][:2]
+        return self._overloads[asked]
+
+    def _functions_meant(self, name: str, place: Place, given: list[CppType]) -> list[str]:
+        """The full names of the overloads ``name`` means: those of the
+        nearest enclosing scope that declares it, else of the file's
+        using-declarations and directives; with them, for a name written alone, those of the
         namespaces of the arguments' types (argument-dependent lookup). A
         member of the caller's class, its own or inherited, hides them all."""
         named: Optional[list[str]] = None
@@ -1458,9 +1496,7 @@ class CppTemplates:
             full = f"{outer}::{name}" if outer else name
             if named is None and full in self._functions:
                 named = [full]
-            if outer in self._classes and any(
-                name in r.members for c in self._lineage(outer) for r in self._classes.get(c, ())
-            ):
+            if outer in self._classes and self._hides(outer, name):
                 return []
         if named is None:
             used = self._usings.get(place.path, {}).get(name)
@@ -1468,8 +1504,15 @@ class CppTemplates:
                 f"{s}::{name}" for s in self._wildcards.get(place.path, ())]
         if "::" not in name:
             named += [f"{s}::{name}" if s else name for g in given for s in self._spaces_of(g)]
-        return list(dict.fromkeys(
-            f for full in dict.fromkeys(named) for f in self._functions.get(full, ())))
+        return list(dict.fromkeys(named))
+
+    def _hides(self, owner: str, name: str) -> bool:
+        """Whether the class ``owner`` has a member of this name, or may."""
+        if (owner, name) not in self._hidden:
+            lineage = list(self._lineage(owner))
+            self._hidden[owner, name] = len(lineage) > _VISITS or any(
+                name in r.members for c in lineage for r in self._classes.get(c, ()))
+        return self._hidden[owner, name]
 
     def _lineage(self, owner: str) -> Iterator[str]:
         """The class ``owner`` and each of its bases."""
@@ -1480,6 +1523,11 @@ class CppTemplates:
     def _spaces_of(self, of: CppType) -> set[str]:
         """The namespaces argument-dependent lookup reads for an argument of
         this type: its own, its bases', its template arguments'."""
+        if of not in self._spaces:
+            self._spaces[of] = self._read_spaces(of)
+        return self._spaces[of]
+
+    def _read_spaces(self, of: CppType) -> set[str]:
         found: set[str] = set()
         for name in self._lineage(of.name):
             segments = split_outside_arguments(name, "::")[:-1]
@@ -1614,21 +1662,52 @@ class CppTemplates:
         before it in the blocks around it, a parameter, else a data member of
         the class the caller belongs to."""
         name = node_text(node, source)
-        child, parent = node, node.parent
-        while parent is not None:
-            for sibling in reversed(parent.children):
-                if sibling.start_byte >= child.start_byte:
-                    continue
-                declared = _declaration_of(sibling, name, source)
-                if declared is not None:
-                    return self._closed(self._canonical(declared, place), {})
-            if parent.type == "function_definition":
-                break
-            child, parent = parent, parent.parent
-        if parent is None:
+        outermost = node
+        for block, start in self._blocks_around(node, source):
+            outermost = block.node
+            declared = block.types.get(name, [])
+            before = bisect_left(declared, start, key=lambda d: d[0])
+            if before:
+                return self._closed(self._canonical(declared[before - 1][1], place), {})
+        if outermost.type != "function_definition":
             return OPAQUE
         own = self._own_class(place)
         return self._field_of(CppType(own), name) if own is not None else OPAQUE
+
+    def _blocks_around(
+        self, node: "tree_sitter.Node", source: bytes,
+    ) -> Iterator[tuple[_Block, int]]:
+        """The syntax nodes around ``node`` up to its function's definition,
+        or the file's, the nearest first, with where the child that holds it
+        starts: what stands before ``node`` in a block is what starts before
+        that child. Each is read once: a function can make thousands of
+        calls."""
+        if source is not self._source:
+            self._source = source
+            self._blocks.clear()
+            self._local.clear()
+        child, parent = node, node.parent
+        while parent is not None:
+            if parent.id not in self._blocks:
+                self._blocks[parent.id] = _read_block(parent, source)
+            yield self._blocks[parent.id], child.start_byte
+            if parent.type == "function_definition":
+                return
+            child, parent = parent, parent.parent
+
+    def place_of_call(
+        self, call: "tree_sitter.Node", source: bytes, scope: tuple[str, ...], path: str,
+    ) -> Place:
+        """The place of a call written in ``scope``, with the type aliases
+        its function declares before it, the nearest first."""
+        aliases: list[tuple[str, str]] = []
+        outermost = call
+        for block, start in self._blocks_around(call, source):
+            outermost = block.node
+            aliases.extend(reversed(block.aliases[:bisect_left(block.starts, start)]))
+        if outermost.type != "function_definition":
+            aliases = []  # the file's own, which ``_find`` knows in full
+        return Place(scope, path, variables_around(call, source), tuple(aliases))
 
     def _own_class(self, place: Place) -> Optional[str]:
         """The class a member function's place is in. Parse recovery can drop
@@ -1654,47 +1733,76 @@ _DECLARATIONS = frozenset({
 })
 
 
-def _binds(declarator: "tree_sitter.Node", name: str, source: bytes) -> bool:
-    """Whether ``name`` is one of the names of a structured binding (``auto&
-    [a, b]``), whose types are not written."""
+def _bound_names(declarator: "tree_sitter.Node", source: bytes) -> Optional[list[str]]:
+    """The names of a structured binding (``auto& [a, b]``), whose types are
+    not written; None for any other declarator."""
     bound = declarator
     while bound.type in ("init_declarator", "reference_declarator"):
         bound = bound.child_by_field_name("declarator") or bound.named_children[0]
-    return bound.type == "structured_binding_declarator" and any(
-        n.type == "identifier" and node_text(n, source) == name for n in iter_tree(bound)
-    )
+    if bound.type != "structured_binding_declarator":
+        return None
+    return [node_text(n, source) for n in iter_tree(bound) if n.type == "identifier"]
 
 
-def _declaration_of(
-    node: "tree_sitter.Node", name: str, source: bytes,
-) -> Optional[CppType]:
-    """The type ``node``, standing before a use of ``name``, declares it
-    with; None when it does not declare it. ``OPAQUE`` for a declaration whose
-    type is not written (``auto``, a structured binding, a lambda's init
-    capture) and for two that disagree (``#if`` branches)."""
-    if node.type in _DECLARATIONS:
-        for declarator in node.children_by_field_name("declarator"):
-            if _binds(declarator, name, source):
-                return OPAQUE
-            if _declared(declarator, source)[0] == name:
-                return OPAQUE if "variadic" in node.type else _declared_type(node, declarator, source)
-        return None
-    loop = node.parent
-    if loop is not None and loop.type == "for_range_loop" and (
-        loop.child_by_field_name("declarator") == node
-    ):
-        if _binds(node, name, source):
-            return OPAQUE
-        return _declared_type(loop, node, source) if _declared(node, source)[0] == name else None
-    if node.type == "lambda_capture_initializer":
-        return OPAQUE if node_text(node, source).split("=")[0].strip(" &") == name else None
-    if node.type not in _DECLARATION_HOLDERS:
-        return None
-    found = {
-        held for child in node.children
-        if (held := _declaration_of(child, name, source)) is not None
-    }
-    return None if not found else found.pop() if len(found) == 1 else OPAQUE
+def _read_block(parent: "tree_sitter.Node", source: bytes) -> _Block:
+    """What each child of ``parent`` declares for what stands after it."""
+    types: dict[str, list[tuple[int, CppType]]] = {}
+    starts: list[int] = []
+    aliases: list[tuple[str, str]] = []
+    looped = parent.child_by_field_name("declarator") if parent.type == "for_range_loop" else None
+    for child in parent.children:
+        declared: dict[str, CppType] = {}
+        named: dict[str, str] = {}
+        for holder, declarator, node in _declarators(child, looped):
+            if declarator is None:
+                for name, text in (*_aliases_of(node, source), *_local_class(node, source)):
+                    named[name] = text if named.get(name, text) == text else "?"
+                if node.type == "lambda_capture_initializer":
+                    declared[node_text(node, source).split("=")[0].strip(" &")] = OPAQUE
+                continue
+            bound = _bound_names(declarator, source)
+            name_text = _declared(declarator, source)[0]
+            held = OPAQUE if bound is not None or "variadic" in holder.type else (
+                _declared_type(holder, declarator, source))
+            for name in bound if bound is not None else [name_text] if name_text else []:
+                declared[name] = held if declared.get(name, held) == held else OPAQUE
+        for name, held in declared.items():
+            types.setdefault(name, []).append((child.start_byte, held))
+        starts.extend([child.start_byte] * len(named))
+        aliases.extend(named.items())
+    return _Block(parent, types, starts, aliases)
+
+
+def _declarators(
+    child: "tree_sitter.Node", looped: Optional["tree_sitter.Node"],
+) -> Iterator[tuple["tree_sitter.Node", Optional["tree_sitter.Node"], "tree_sitter.Node"]]:
+    """``(declaration, declarator, declaration)`` of each name ``child``
+    declares, in the nodes that hold declarations for what follows them
+    (``_DECLARATION_HOLDERS``), and ``(node, None, node)`` of each other node
+    there. ``looped`` is the declarator of the ``for (T x : xs)`` that
+    ``child`` is a part of."""
+    if looped is not None and looped == child and child.parent is not None:
+        yield child.parent, child, child
+        return
+    pending = [child]
+    while pending:
+        node = pending.pop()
+        if node.type in _DECLARATIONS:
+            for declarator in node.children_by_field_name("declarator"):
+                yield node, declarator, node
+        elif node.type in _DECLARATION_HOLDERS:
+            pending.extend(reversed(node.children))
+        else:
+            yield node, None, node
+
+
+def _local_class(node: "tree_sitter.Node", source: bytes) -> Iterator[tuple[str, str]]:
+    """``(name, "?")`` of a class or an enum declared in a function: a type
+    of its own, not the one of its name outside."""
+    parent = node.parent
+    named = node.child_by_field_name("name") if node.type in _ELABORATED else None
+    if named is not None and parent is not None and parent.type in _BLOCKS | {"compound_statement"}:
+        yield node_text(named, source), "?"
 
 
 def call_arguments(call: "tree_sitter.Node") -> list["tree_sitter.Node"]:
@@ -1741,10 +1849,3 @@ def explicit_arguments(call: "tree_sitter.Node", source: bytes) -> Optional[tupl
     if listed is None:
         return None
     return tuple(node_text(c, source) for c in listed.named_children if c.type != "comment")
-
-
-def place_of_call(
-    call: "tree_sitter.Node", source: bytes, scope: tuple[str, ...], path: str,
-) -> Place:
-    """The place of a call written in ``scope``."""
-    return Place(scope, path, variables_around(call, source), _function_aliases(call, source))

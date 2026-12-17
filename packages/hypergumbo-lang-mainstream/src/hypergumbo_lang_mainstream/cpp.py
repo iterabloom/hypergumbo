@@ -342,7 +342,7 @@ from hypergumbo_core.analyze.edge_source import mark_stand_in
 from hypergumbo_lang_mainstream.c import c_family_is_not_a_call
 from hypergumbo_lang_mainstream.cpp_templates import (
     READ_NODES, CppTemplates, CppType, Place, Reached, call_arguments,
-    explicit_arguments, parse_type, place_of_call, qualified_callee,
+    explicit_arguments, parse_type, qualified_callee,
 )
 from hypergumbo_lang_mainstream.cpp_xpcom import (
     foreign_definitions, runtime_caller, xpcom_macro_calls, xpcom_members, xpcom_parse,
@@ -3476,7 +3476,7 @@ def _extract_edges_from_tree(
             _cpp_segments(caller.qualified_name)[:-1] if caller.qualified_name
             else _cpp_scope_chain(node, source)
         )
-        place = place_of_call(
+        place = templates.declared.place_of_call(
             node, source, tuple(s for s in around if not s.startswith(_CPP_UNIT_PREFIX)),
             _caller_path,
         )

@@ -444,7 +444,8 @@ def test_an_alias_that_names_itself_is_read_once(tmp_path: Path) -> None:
     assert _callers(tmp_path, (
         "#ifdef X\ntypedef struct Foo Foo;\n#else\ntypedef struct Foo Foo;\n#endif\n"
         "#ifdef X\ntypedef Bar Bar;\n#else\ntypedef Bar *Bar;\n#endif\n"
-        "#ifdef X\ntypedef Two One;\n#else\ntypedef const Two One;\n#endif\ntypedef One Two;\n"
+        "#ifdef X\ntypedef Two One;\n#else\ntypedef const Two One;\n#endif\n"
+        "#ifdef X\ntypedef One Two;\n#else\ntypedef const One Two;\n#endif\n"
         "template <class P> struct Tr;\n"
         "template <> struct Tr<Foo*> { static void W() {} };\n"
         "template <> struct Tr<int> { static void W() {} };\n"
@@ -461,8 +462,8 @@ def test_two_names_can_be_one_type(tmp_path: Path) -> None:
     not settled below it; between two such names only the specialization that
     names the type answers."""
     calls = _callers(tmp_path, (
-        "namespace io {\nstruct W;\nstruct Shape {}; enum Color { Red };\n"
         "typedef long long int64_t;\n"  # what one platform's header says
+        "namespace io {\nstruct W;\nstruct Shape {}; enum Color { Red };\n"
         "template <class P> struct Base { static void m() {} };\n"
         "template <> struct Base<int> { static void m() {} };\n"
         "template <> struct Base<long> { static void m() {} };\n"
@@ -621,12 +622,12 @@ def test_a_value_is_its_number_not_its_spelling(tmp_path: Path) -> None:
         "void a() { G<0x10>::m(); }\nvoid b() { G<16u>::m(); }\nvoid c() { G<kSize>::m(); }\n"
         "void d() { G<4>::m(); }\nvoid e() { G<kA>::m(); }\nvoid f() { H<8>::m(); }\n"
         "void g() { H<1>::m(); }\nvoid h() { F<true>::m(); }\nvoid i() { F<false>::m(); }\n"
-        "void j() { H<false>::m(); }\nvoid k() { H<0x>::m(); }\n"
+        "void j() { H<false>::m(); }\nvoid k() { H<0x>::m(); }\nvoid l() { F<kTrait<int>>::m(); }\n"
     )) == {
         "a": ["G<16>::m"], "b": ["G<16>::m"], "c": ["G<kSize>::m"], "d": [None], "e": [None],
         "f": ["H<010>::m"], "g": [None], "h": ["F::m"], "i": ["F<false>::m"],
         "j": ["H::m"],  # ``H<true>`` is ``H<1>``, not ``H<8>`` or ``H<0>``
-        "k": [None],
+        "k": [None], "l": [None],
     }
 
 
@@ -647,6 +648,9 @@ def test_a_default_argument_is_read_on_both_sides(tmp_path: Path) -> None:
         "template <bool B, int N> struct Li { static void m() {} };\n"
         "template <> struct Li<std::is_enum_v<int>, 1> { static void m() {} };\n"
         "template <> struct Li<kOn, 2> { static void m() {} };\n"
+        "template <> struct Ext<int> { static void m() {} };\n"  # its defaults are not in the tree
+        "template <> struct Ext<int, bool> { static void m() {} };\n"
+        "void o() { Ext<char, int>::m(); }\nvoid p() { Ext<int, bool>::m(); }\n"
         "void a() { Tr<char>::m(); }\nvoid b() { Tr<char, int>::m(); }\nvoid c() { Tr<bool>::m(); }\n"
         "void d() { Tr<bool, bool>::m(); }\nvoid e() { Tr<float, int>::m(); }\n"
         "void f() { Va<Shape>::m(); }\nvoid g() { Va<Shape, true>::m(); }\nvoid h() { Va<Shape, false>::m(); }\n"
@@ -656,7 +660,8 @@ def test_a_default_argument_is_read_on_both_sides(tmp_path: Path) -> None:
         "a": ["Tr<char>::m"], "b": ["Tr<char>::m"], "c": ["Tr::m"], "d": ["Tr<bool, bool>::m"],
         "e": ["Tr<float>::m"], "f": [None], "g": ["Va<A, true>::m"], "h": ["Va::m"],
         "i": ["Pa<char, B...>::m"], "j": ["Pa<char, B...>::m"], "k": ["Pa::m"],
-        "l": [None], "m": [None], "n": ["Li::m"],
+        "l": [None], "m": [None], "n": ["Li::m"], "o": [None],
+        "p": ["Ext<int, bool>::m"],
     }
 
 
@@ -688,17 +693,62 @@ def test_the_work_is_not_specializations_times_calls(
         ) + "".join(
             f"struct T{n} {{}};\ntemplate <> struct Tr<T{n}> {{ static void m(W*, const T{n}&) {{}} }};\n"
             f"template <> struct Tr<Far{n}> {{ static void m(W*, const Far{n}&) {{}} }};\n"
+            f"template <class T> struct Tr<Box<T, T{n}>> {{ static void m() {{}} }};\n"
+            f"void g{n}(W* w, Box<int, int> x) {{ put(w, x); }}\n"
             f"void f{n}(W* w, T{n} x, T{n}* y) {{ put(w, x); put(w, y); Tr<T{n}>::m(w, x); Tr<U{n}>::m(w, x); }}\n"
             for n in range(n))
     small, large = (_work(tmp_path, monkeypatch, "_unify", code(n)) for n in (20, 80))
     assert small > 40 and large < 5 * small
 
 
+def test_the_work_is_not_declarations_times_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The declarations of a function's body are read once, whatever the
+    number of calls that look a name up in them."""
+    def code(n: int) -> str:
+        return (
+            "struct W; template <class P> struct Tr { static void m(W*, const P&) {} };\n"
+            "template <> struct Tr<bool> { static void m(W*, const bool&) {} };\n"
+            "template <class P> void put(W* w, const P& p) { Tr<P>::m(w, p); }\n"
+            "void go(W* w) {\n"
+        ) + "".join(f"using A{n} = bool; A{n} x{n}; put(w, x{n});\n" for n in range(n)) + "}\n"
+    for name in ("_declared", "_aliases_of"):
+        small, large = (_work(tmp_path, monkeypatch, name, code(n)) for n in (20, 80))
+        assert small > 20 and large < 5 * small
+
+
+def test_a_functions_own_types(tmp_path: Path) -> None:
+    """A type alias or a class declared in a function is not the one of its
+    name outside; the branches of an ``#if`` can disagree about either."""
+    calls = _callers(tmp_path, (
+        "using Id = int; struct Shape {}; struct Round {};\n"
+        "template <class P> struct Tr { static void m() {} };\n"
+        "template <> struct Tr<int> { static void m() {} };\n"
+        "template <> struct Tr<Shape> { static void m() {} };\n"
+        "template <> struct Tr<Round> { static void m() {} };\n"
+        "template <class P> void put(const P& p) { Tr<P>::m(); }\n"
+        "void a(Id x) { put(x); }\nvoid b() { using Id = bool; Id x; put(x); }\n"
+        "void c() {\n#ifdef X\nusing Id = bool;\n#else\nusing Id = char;\n#endif\nId x; put(x); }\n"
+        "void d() { struct Shape { int y; }; Shape x; put(x); }\nvoid e(Shape x) { put(x); }\n"
+        "void f() { { using Id = bool; } Id x; put(x); }\nvoid g() { enum Round { kA }; Round x; put(x); }\n"
+        "void h() { Id x; { Shape x; put(x); } put(x); }\n"
+        "struct Shape k(struct Shape x) { struct Shape y = x; put(y); }\n"
+        "void i() { int x, *y; auto [p, q] = two(); put(*y); put(p); }\n"
+        "void j() { for (Shape x : all()) put(x); for (auto [x, y] : all()) put(x); }\n"
+    ))
+    assert {c: [x for x in r if x] for c, r in calls.items() if c != "put"} == {
+        "a": ["Tr<int>::m"], "b": ["Tr::m"], "c": [], "d": [], "e": ["Tr<Shape>::m"],
+        "f": ["Tr<int>::m"], "g": [], "h": ["Tr<Shape>::m", "Tr<int>::m"], "i": ["Tr<int>::m"],
+        "j": ["Tr<Shape>::m"], "k": ["Tr<Shape>::m"],
+    }
+
+
 def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
     """Base classes that never end (``e1`` .. ``e4``), types that double at
-    each alias (``e5``) or default argument (``e6``), arguments and
+    each alias (``e5``; a function's: ``e12``) or default argument (``e6``), arguments and
     expressions nested thousands deep (``e7`` .. ``e9``), a long ``#elif``
-    chain in a class body (``e10``), 300 base classes (``e11``): no answer, and at once. Within the
+    chain in a class body (``e10``), 300 base classes (``e11``, ``e13``): no answer, and at once. Within the
     bounds the same shapes are answered (``a1`` .. ``a3``)."""
     doubled = "typedef int A0;\n" + "".join(
         f"typedef P<A{n}, A{n}> A{n + 1};\n" for n in range(60))
@@ -707,7 +757,7 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
     inner = "(" * 1500 + "x" + ")" * 1500
     chain = "#if C0\nint x0;\n" + "".join(f"#elif C{n}\nint x{n};\n" for n in range(1, 300))
     calls = _callers(tmp_path, (
-        "template <class A, class B> struct P {};\n" + doubled +
+        "template <class A, class B> struct P {}; template <class... A> struct Q {};\n" + doubled +
         "template <class T> struct Two : Two<T*>, Two<T**> {};\n"
         "template <> struct Two<void> { static void m() {} };\n"
         "template <class T> struct Wide : Wide<P<T, T>> {};\n"
@@ -738,6 +788,10 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
         + "".join(f"struct C{n + 1} : C{n} {{}};\n" for n in range(300)) +
         "template <class T> struct Last : C300 {}; template <> struct Last<void> {};\n"
         "template <class T> struct Near : C9 {}; template <> struct Near<void> {};\n"
+        "void e12() { using B0 = int; "
+        + "".join(f"using B{n + 1} = Q<{', '.join([f'B{n}'] * 8)}>; " for n in range(60)) + "Tr<B60>::m(); }\n"
+        "using Id = bool; struct C301 : C300 { void e13(Id x) { put(x); } };\n"
+        "struct C10a : C9 { void a5(Id x) { put(x); } };\n"
         "void e11() { Last<int>::m(); }\nvoid a4() { Near<int>::m(); }\n"
         "void a1() { Far<int>::m(); }\nvoid a2(bool x) { put(((x))); }\n"
         "void a3() { Diamond<int>::m(); }\n"
@@ -746,7 +800,8 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
         "a1": ["Far<int***>::m"], "a2": ["Tr<bool>::m", None], "a3": ["Top::m"],
         "a4": ["C0::m"]}
     assert (calls["e10"], calls["e6"]) == (["Tr<char>::m"], ["Many::m"])
-    assert all(set(calls[f"e{n}"]) == {None} for n in (*range(1, 6), 7, 8, 9, 11))
+    assert all(set(calls[f"e{n}"]) == {None} for n in (*range(1, 6), 7, 8, 9, 11, 12))
+    assert set(calls["C301::e13"]) == {None} and "Tr<bool>::m" in calls["C10a::a5"]
 
 
 def test_names_come_from_the_files_using_declarations(tmp_path: Path) -> None:
