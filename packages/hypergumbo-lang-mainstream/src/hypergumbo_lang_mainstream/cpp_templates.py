@@ -50,8 +50,9 @@ NOTHING HERE RUNS AWAY. C++'s own template instantiation can: ``template
 each step. Every walk is therefore bounded, whatever the source says: text is
 read to ``_DEPTH`` levels of ``<``, an alias is read once and one that leads
 to itself is ``OPAQUE``, a type past ``_PARTS`` parts is ``OPAQUE``, a
-question visits each base class once and ``_VISITS`` at most, an expression
-is followed ``_DEPTH`` deep.
+question visits each base class once and ``_VISITS`` at most, the name of a
+base is looked up through ``_OUTWARD`` classes around it, an expression is
+followed ``_DEPTH`` deep.
 
 WHAT IS NOT READ. A specialization that a macro writes
 (``DEFINE_IPC_SERIALIZER_WITH_FIELDS(T, ..)``) is not in the syntax tree: its
@@ -158,6 +159,9 @@ READ_NODES = _CLASSES | {
 _DEPTH = 24
 _PARTS = 256
 _VISITS = 256
+#: Through how many classes the name of a base is followed, when to read it
+#: takes the bases of another class.
+_OUTWARD = 4
 
 
 def _fundamental(words: list[str]) -> str:
@@ -744,7 +748,9 @@ class CppTemplates:
         #: Last names of the templates with a specialization, and each class's
         #: direct bases by full name, once asked.
         self._specialized: set[str] = set()
-        self._bases: dict[str, tuple[tuple[str, bool], ...]] = {}
+        self._bases: dict[str, Optional[tuple[tuple[str, bool], ...]]] = {}
+        self._outward = 0  # classes whose bases are being read, one for the next
+        self._stopped = False  # a name of one was not, for the depth it took
         self._functions: dict[str, list[FunctionRecord]] = {}
         #: ``template <> void Tp<int>::f()``: the class and the member as
         #: written, the place and the position.
@@ -980,9 +986,10 @@ class CppTemplates:
         return tables
 
     def _find(self, name: str, place: Place) -> Optional[tuple[str, str]]:
-        """What ``name`` is from ``place``: ``("type" | "alias" | "opaque",
-        full name)``, None when the tree does not say. A class scope also has
-        the names its bases declare, after its own."""
+        """What ``name`` is from ``place``: ``("type" | "alias" |
+        "inherited" | "opaque", full name)``, None when the tree does not say.
+        A class scope also has the names its bases declare, after its own: an
+        alias among them is ``inherited``."""
         asked = name, place.scope, place.path
         if asked not in self._found:
             self._found[asked] = self._look_up(name, place)
@@ -1021,49 +1028,66 @@ class CppTemplates:
         """What ``name`` is as a member of a base of the class ``owner``: the
         nearest base that declares it answers, two that declare it apart are
         ``opaque``. So is a member of a template instance that depends on the
-        instance: an alias of its parameter, any member where the template
-        has specializations, or of a base past the ``_VISITS`` read. A base
-        the tree does not define says nothing."""
-        read = 0
+        instance: an alias of its parameter (``_spelled_out``), any member
+        where the template has specializations; and any name where the bases
+        are too many to read. A base the tree does not define says nothing."""
         for bases in self._levels(owner):
-            read += len(bases)
+            if bases is None:
+                return "opaque", name
             hits = set()
             for base, template in bases:
                 found = self._known(f"{base}::{name}")
                 if found is None:
                     continue
-                if (template and base.rpartition("::")[2] in self._specialized) or (
-                    found[0] == "alias" and "$" in repr(self._aliased(found[1], 0))
-                ):
+                if template and base.rpartition("::")[2] in self._specialized:
                     found = "opaque", found[1]
-                hits.add(found)
+                hits.add(("inherited", found[1]) if found[0] == "alias" else found)
             if hits:
                 return hits.pop() if len(hits) == 1 else ("opaque", name)
-        return ("opaque", name) if read >= _VISITS else None
+        return None
 
-    def _levels(self, owner: str) -> Iterator[list[tuple[str, bool]]]:
+    def _levels(self, owner: str) -> Iterator[Optional[list[tuple[str, bool]]]]:
         """The bases of the class ``owner``, nearest level first: full name,
-        and whether it is written as a template's instance. Each once, and
-        ``_VISITS`` at most."""
+        and whether it is written as a template's instance. Each once; None,
+        and no more, past ``_VISITS`` of them and for those ``_bases_of``
+        does not read."""
         seen = {owner}
         level = [owner]
-        while level and len(seen) <= _VISITS:
-            bases = dict.fromkeys(b for c in level for b in self._bases_of(c) if b[0] not in seen)
+        while level:
+            read = [self._bases_of(c) for c in level]
+            if None in read or len(seen) > _VISITS:
+                yield None
+                return
+            bases = dict.fromkeys(b for group in read for b in group or () if b[0] not in seen)
             level = [name for name, _template in bases]
             seen.update(level)
             yield list(bases)
 
-    def _bases_of(self, owner: str) -> tuple[tuple[str, bool], ...]:
+    def _bases_of(self, owner: str) -> Optional[tuple[tuple[str, bool], ...]]:
         """The direct bases of the class ``owner`` a name in it is looked up
-        in: not one that depends on the class's own template parameters."""
+        in: not one that depends on the class's own template parameters. None
+        where to read their names takes the bases of more than ``_OUTWARD``
+        classes in turn. Those of the classes around ``owner`` are read
+        first, the outermost first, so that nesting alone takes no more than
+        one."""
+        if owner not in self._classes:
+            return ()
         if owner not in self._bases:
+            segments = split_outside_arguments(owner, "::") if not self._outward else []
+            for end in range(1, len(segments)):
+                self._bases_of("::".join(segments[:end]))
             self._bases[owner] = ()  # while it is read: ``struct A : A::B``
-            self._bases[owner] = tuple(dict.fromkeys(
+            self._outward += 1
+            depth = self._outward * (_DEPTH // _OUTWARD)  # nothing is read past ``_DEPTH``
+            bases = tuple(dict.fromkeys(
                 (base.name, base.args is not None)
-                for record in self._classes.get(owner, ()) for written in record.bases
-                if (base := self._canonical(written, record.place)) != OPAQUE
+                for record in self._classes[owner] for written in record.bases
+                if (base := self._canonical(written, record.place, depth)) != OPAQUE
                 and "$" not in repr(base)
             ))
+            self._outward -= 1
+            self._bases[owner] = None if self._stopped else bases
+            self._stopped = self._stopped and self._outward > 0
         return self._bases[owner]
 
     def _canonical(self, written: CppType, place: Place, depth: int = 0) -> CppType:
@@ -1078,8 +1102,11 @@ class CppTemplates:
 
     def _spelled_out(self, written: CppType, place: Place, depth: int) -> CppType:
         name = written.name
-        if written in (OPAQUE, _ARRAY) or depth > _DEPTH:
-            return written if written == _ARRAY else OPAQUE
+        if written in (OPAQUE, _ARRAY):
+            return written
+        if depth > _DEPTH:
+            self._stopped = self._outward > 0
+            return OPAQUE
         if name in place.variables:
             return written._replace(name=f"${name}") if written.args is None else OPAQUE
         if name.partition("::")[0] in place.variables:
@@ -1110,9 +1137,12 @@ class CppTemplates:
         kind, full = found
         if kind == "type":
             return _bounded(written._replace(name=full, args=args))
-        if kind != "alias" or args is not None:
+        if kind == "opaque" or args is not None:
             return OPAQUE
-        return _pointing(self._aliased(full, depth), written.marks, written.const)
+        aliased = self._aliased(full, depth)
+        if kind == "inherited" and "$" in repr(aliased):
+            return OPAQUE  # of the base's own template parameter
+        return _pointing(aliased, written.marks, written.const)
 
     def _aliased(self, full: str, depth: int) -> CppType:
         """The type the alias ``full`` names: each alias is read once.
@@ -1520,16 +1550,17 @@ class CppTemplates:
     def _hides(self, owner: str, name: str) -> bool:
         """Whether the class ``owner`` has a member of this name, or may."""
         if (owner, name) not in self._hidden:
-            lineage = list(self._lineage(owner))
-            self._hidden[owner, name] = len(lineage) > _VISITS or any(
-                name in r.members for c in lineage for r in self._classes.get(c, ()))
+            self._hidden[owner, name] = any(
+                c is None or any(name in r.members for r in self._classes.get(c, ()))
+                for c in self._lineage(owner))
         return self._hidden[owner, name]
 
-    def _lineage(self, owner: str) -> Iterator[str]:
-        """The class ``owner`` and each of its bases."""
+    def _lineage(self, owner: str) -> Iterator[Optional[str]]:
+        """The class ``owner`` and each of its bases; None for those that are
+        not read."""
         yield owner
         for bases in self._levels(owner):
-            yield from (name for name, _template in bases)
+            yield from (name for name, _template in bases) if bases is not None else [None]
 
     def _spaces_of(self, of: CppType) -> set[str]:
         """The namespaces argument-dependent lookup reads for an argument of
@@ -1540,7 +1571,7 @@ class CppTemplates:
 
     def _read_spaces(self, of: CppType) -> set[str]:
         found: set[str] = set()
-        for name in self._lineage(of.name):
+        for name in filter(None, self._lineage(of.name)):
             segments = split_outside_arguments(name, "::")[:-1]
             while segments and "::".join(segments) in self._types:
                 segments.pop()  # a class around it

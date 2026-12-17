@@ -750,7 +750,8 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
     """Base classes that never end (``e1`` .. ``e4``), types that double at
     each alias (``e5``; a function's: ``e12``) or default argument (``e6``), arguments and
     expressions nested thousands deep (``e7`` .. ``e9``), a long ``#elif``
-    chain in a class body (``e10``), 300 base classes (``e11``, ``e13``): no answer, and at once. Within the
+    chain in a class body (``e10``), 300 base classes (``e11``, ``e13``),
+    names each looked up in the bases of another class (``e14`` .. ``e16``): no answer, and at once. Within the
     bounds the same shapes are answered (``a1`` .. ``a3``)."""
     doubled = "typedef int A0;\n" + "".join(
         f"typedef P<A{n}, A{n}> A{n + 1};\n" for n in range(60))
@@ -794,6 +795,19 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
         + "".join(f"using B{n + 1} = Q<{', '.join([f'B{n}'] * 8)}>; " for n in range(60)) + "Tr<B60>::m(); }\n"
         "using Id = bool; struct C301 : C300 { void e13(Id x) { put(x); } };\n"
         "struct C10a : C9 { void a5(Id x) { put(x); } };\n"
+        "struct L0 { using Id0 = bool; }; "
+        + "".join(f"struct L{n + 1} : L{n} {{ using Id{n + 1} = Id{n}; }}; " for n in range(200)) +
+        "struct Lx : L200 { void e14(Id200 x) { put(x); } };\n"
+        + "".join(f"struct M{n} : N{n} {{ " for n in range(120)) +
+        "void e15(Id x) { put(x); }" + " };" * 120 + "\n"
+        + "".join(f"struct {c}{n + 1} : {c}{n}::T {{ using T = {c}{n + 1}; }}; "
+                  for c, count in (("X", 200), ("Y", 3)) for n in range(count)) +
+        "struct Xx : X200::T { void e16(Id x) { put(x); } };\n"
+        "struct Yy : Y3::T { void a8(Id x) { put(x); } };\n"
+        "void q6(C301 x) { put(x); }\n"
+        "struct U0 { struct Up { using Id = int; }; "
+        + "".join(f"struct U{n + 1} : N {{ " for n in range(8)) +
+        "struct Deep : Up { void a7(Id x) { put(x); } };" + " };" * 9 + "\n"
         "void e11() { Last<int>::m(); }\nvoid a4() { Near<int>::m(); }\n"
         "void a1() { Far<int>::m(); }\nvoid a2(bool x) { put(((x))); }\n"
         "void a3() { Diamond<int>::m(); }\n"
@@ -803,6 +817,10 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
         "a4": ["C0::m"]}
     assert (calls["e10"], calls["e6"]) == (["Tr<char>::m"], ["Many::m"])
     assert all(set(calls[f"e{n}"]) == {None} for n in (*range(1, 6), 7, 8, 9, 11, 12))
+    assert set(calls["Lx::e14"]) == {None} and "Tr::m" in calls["q6"]
+    assert [r for c, r in calls.items() if c.endswith("::a7")] == [["Tr::m", None]]
+    assert [r for c, r in calls.items() if c.endswith(("::e15", "::a8"))] == [["Tr<bool>::m", None]] * 2
+    assert set(calls["Xx::e16"]) == {None}
     assert set(calls["C301::e13"]) == {None} and "Tr<bool>::m" in calls["C10a::a5"]
 
 
