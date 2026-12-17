@@ -624,3 +624,22 @@ def test_sigusr1_not_taken_off_the_main_thread_or_without_the_signal(
     status.phase("Indexing files")
     assert status._signal_installed is False and taken == []
     status.end(token)
+
+
+def test_a_run_that_ends_before_its_first_phase_keeps_its_own_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``end()`` after no phase printed nothing but a ValueError from the summary,
+    raised from ``reports_run``'s ``finally`` over the pipeline's real exception."""
+    monkeypatch.setenv("HG_HEARTBEAT", "0")
+    status = RunStatus(io.StringIO())
+    monkeypatch.setattr(run_status, "STATUS", status)
+
+    @run_status.reports_run
+    def pipeline(progress: bool = True) -> None:
+        raise KeyError("the real failure")
+
+    with pytest.raises(KeyError, match="the real failure"):
+        pipeline()
+    assert status.slowest_phases(time.monotonic()) == ""
+    assert status._stream_override.getvalue().splitlines() == ["Complete in 0s"]

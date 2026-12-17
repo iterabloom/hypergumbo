@@ -538,7 +538,7 @@ class RunStatus:
     def slowest_phases(self, now: float) -> str:
         """The longest phases, by total time spent under each label."""
         totals: dict[str, float] = {}
-        bounds = [since for _, since in self._phases[1:]] + [now]
+        bounds = [since for _, since in self._phases[1:]] + ([now] if self._phases else [])
         for (label, since), until in zip(self._phases, bounds, strict=True):
             totals[label] = totals.get(label, 0.0) + until - since
         longest = sorted(totals.items(), key=lambda kv: -kv[1])[:_SUMMARY_PHASES]
