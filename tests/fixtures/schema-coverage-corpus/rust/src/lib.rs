@@ -43,3 +43,10 @@ use std::collections::HashMap;
 pub fn platform() -> &'static str {
     std::env::consts::OS
 }
+
+// Exported with C linkage; called from c/pump.c
+// (Edge.evidence_type "rust_c_ffi_call").
+#[no_mangle]
+pub extern "C" fn pump_level(handle: u32) -> u32 {
+    handle + 1
+}
