@@ -82,6 +82,60 @@ codes and a configuration key differ from 10.x.
 
 ---
 
+## Unreleased
+
+> No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
+> `--json` envelope version changes.
+
+### At a glance
+
+- **A run with no terminal can now stop with exit 2** when rust-analyzer or
+  scip-java is installed and would run the repository's code. 11.1.0 went on
+  with the built-in analyzer.
+- **Every installed backend is used**: scip-python now, as scip-typescript
+  already was; rust-analyzer and scip-java after a yes.
+- **`hypergumbo install-backend NAME`** installs a backend and what it needs.
+
+### If you run hypergumbo in CI, cron or an agent
+
+Say in advance which you want. `--backend` can sit anywhere on the command
+line and can be given more than once:
+
+    hypergumbo survey . --backend tree-sitter     # don't run the repository's code
+
+`--backend rust-analyzer` or `--backend scip-java` runs it instead; do that
+only for a repository you trust. At a terminal hypergumbo asks: this time,
+always for this repository, no, or never.
+
+### Turning backends off
+
+`--backend tree-sitter` turns every backend off for one run.
+`HYPERGUMBO_SCIP_PYTHON=0` or `[backends] scip_python = false` in your own
+`config.toml` keeps scip-python off.
+
+### Installing a backend
+
+    hypergumbo install-backend scip-python
+
+It takes scip-python, scip-typescript, scip-java or rust-analyzer, one or
+more. Programs go into `~/.local/share/hypergumbo/backends/`, with a private
+Node.js, JDK or Rust toolchain if you have none; your `PATH` and shell files
+are not changed. `--check` says what is installed. `add-extras` now installs
+all four.
+
+### Security
+
+- **The programs `install-backend` downloads are checked against SHA-256
+  values in the release.** Not pinned: what pip installs, and a
+  rust-analyzer your own rustup adds.
+- **scip-python no longer starts a `python` or `pip` that the repository's
+  version file picks** through asdf, mise or pyenv.
+- **The embedding model is one fixed revision, checked by hash** before it
+  loads.
+- **scip-java says when it is running the repository's build.**
+
+---
+
 ## 11.1.0 — 2026-12-15
 
 > `repeat-finder --json` carries its own `schema_version`, 0.2.0 (it carried
