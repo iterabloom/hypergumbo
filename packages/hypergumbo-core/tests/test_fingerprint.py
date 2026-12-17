@@ -670,6 +670,6 @@ def test_stamping_counts_files_for_the_run_status(
     stamp_symbol_fingerprints(symbols, tmp_path)
     (count,) = status._counts.values()
     size = (tmp_path / "a.py").stat().st_size
-    assert (count.done, count.total, count.ended) == (2, 2, True)
+    assert (count.done, count.expected, count.ended) == (2, 2, True)
     assert (count.bytes_done, count.bytes_total) == (size, size)
     status.end(True)

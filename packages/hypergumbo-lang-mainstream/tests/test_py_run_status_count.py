@@ -32,7 +32,7 @@ def test_first_pass_counts_files_and_bytes(
     analyze_python(tmp_path)
     (count,) = status._counts.values()
     size = sum(p.stat().st_size for p in tmp_path.glob("*.py"))
-    assert (count.stage, count.total, count.done, count.bytes_total, count.bytes_done,
+    assert (count.stage, count.expected, count.done, count.bytes_total, count.bytes_done,
             count.ended) == ("pass 1 parse", 2, 2, size, size, True)
-    assert count.describe(0.0, False) == "after pass 1 parse: not counted"
+    assert count.progress_text(0.0, False) == "after pass 1 parse: not counted"
     status.end(True)

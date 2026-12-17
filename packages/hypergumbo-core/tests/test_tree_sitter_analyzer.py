@@ -2165,7 +2165,7 @@ class TestRunStatusCounts:
         (tmp_path / "bar.stub").write_text("123")
         opened = self._record(monkeypatch)
         StubAnalyzer().analyze(tmp_path)
-        assert [(c.stage, c.total, c.done, c.bytes_total, c.bytes_done, c.ended)
+        assert [(c.stage, c.expected, c.done, c.bytes_total, c.bytes_done, c.ended)
                 for c in opened] == [
             ("pass 1/2 symbols", 2, 2, 10, 10, True),
             ("pass 2/2 edges", 2, 2, 10, 10, True),
@@ -2178,7 +2178,7 @@ class TestRunStatusCounts:
             (tmp_path / f"{name}.stub").write_text("x")
         opened = self._record(monkeypatch)
         StubAnalyzer().analyze(tmp_path, max_files=1)
-        assert (opened[0].stage, opened[0].total, opened[0].done) == (
+        assert (opened[0].stage, opened[0].expected, opened[0].done) == (
             "pass 1/2 symbols", None, 1)
 
     def test_nothing_counted_without_a_run(self, tmp_path: Path) -> None:
