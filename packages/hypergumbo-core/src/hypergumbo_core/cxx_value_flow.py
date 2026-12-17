@@ -1682,7 +1682,16 @@ def _class_aliases(function: Any, source: bytes) -> dict[str, str]:
 
 
 class _Repo:
-    """Parses the C++ files asked for, once each, and finds callees in the map."""
+    """Parses the C++ files asked for, once each, and finds callees in the map.
+
+    ONLY WHAT IS READ IS BUILT. The files worth a look are the ones whose text
+    holds a read call (:attr:`reading`); of their functions, the ones whose
+    lines name a read (:attr:`walked`) are walked. Calls are indexed from those
+    and from what they reach in :data:`MAX_DEPTH` calls, one scan of the edges
+    per call deep, and from any other function when the walk asks of it (a
+    callee found through a typedef). A map of millions of edges holds a few
+    thousand reading functions, so nothing is kept per edge of the rest.
+    """
 
     def __init__(
         self, root: Path, nodes: Sequence[Mapping[str, Any]],
@@ -1699,6 +1708,10 @@ class _Repo:
         #: Any of the rows' read calls, textually: which files and unparsed
         #: bodies are worth a look at all.
         self.reads = re.compile(rb"\b(?:" + "|".join(names).encode() + rb")\s*[(<]")
+        #: Any word of a read's name: a function whose lines hold none makes no
+        #: read call and names no reader's method, so it needs no walk.
+        words = sorted({w for row in rows.sources for n in row.names for w in n.split("::")})
+        self.mentions = re.compile(rb"\b(?:" + "|".join(words).encode() + rb")\b")
         self._files: dict[str, dict[str, _Function]] = {}
         self._asked: dict[tuple[str, int, bool, int], Answer] = {}
         #: path -> (start line, end line) -> [(symbol id, name)]
@@ -1713,16 +1726,46 @@ class _Repo:
                 self.symbols[n["path"]][key].append((n["id"], n.get("name") or ""))
                 self.path_of[n["id"]] = n["path"]
                 self.by_qualified[n.get("qualified_name") or ""].append(n["id"])
+        self._edges = edges
+        #: The files whose text holds a read call, and their functions whose
+        #: lines name one.
+        self.reading: list[str] = []
+        self.walked: set[str] = set()
+        for rel in sorted(self.symbols):
+            try:
+                text = (root / rel).read_bytes()
+            except OSError:
+                continue
+            if self.reads.search(text):
+                self.reading.append(rel)
+                lines = text.split(b"\n")
+                self.walked.update(
+                    symbol for (start, end), named in self.symbols[rel].items()
+                    if self.mentions.search(b"\n".join(lines[start - 1:end]))
+                    for symbol, _ in named)
         self.callees: dict[tuple[str, int], set[str]] = defaultdict(set)
-        for e in edges:
-            meta = e.get("meta") or {}
-            if (
-                e.get("type") == "calls" and e.get("is_resolved")
-                and e["dst"] in self.path_of and e["src"] in self.path_of
-                and meta.get("resolution_quality") != "recovery"
-            ):
-                for line in {e.get("line"), *(meta.get("call_lines") or ())}:
-                    self.callees[(e["src"], line or 0)].add(e["dst"])
+        self._indexed: set[str] = set()
+        frontier = set(self.walked)
+        for _ in range(MAX_DEPTH + 1):
+            frontier = self._index(frontier)
+
+    def _index(self, functions: set[str]) -> set[str]:
+        """Index the resolved calls ``functions`` make; the callees not seen yet."""
+        functions = functions - self._indexed
+        self._indexed |= functions
+        reached = set()
+        if functions:
+            for e in self._edges:
+                meta = e.get("meta") or {}
+                if (
+                    e["src"] in functions and e.get("type") == "calls"
+                    and e.get("is_resolved") and e["dst"] in self.path_of
+                    and meta.get("resolution_quality") != "recovery"
+                ):
+                    for line in {e.get("line"), *(meta.get("call_lines") or ())}:
+                        self.callees[(e["src"], line or 0)].add(e["dst"])
+                    reached.add(e["dst"])
+        return reached - self._indexed
 
     def functions(self, rel: str) -> dict[str, _Function]:
         """``symbol id -> function`` for one file, matched by exact span."""
@@ -1828,6 +1871,7 @@ class _Repo:
         self, fn: _Function, line: int, name: str, count: int,
     ) -> tuple[list[_Function], bool]:
         """The definitions a call may reach, and whether the first is sure."""
+        self._index({fn.symbol_id})
         ids = {
             d for d in self.callees.get((fn.symbol_id, line), ())
             if _last(d.split(":")[3].replace("..", "::")) == name
@@ -1862,11 +1906,10 @@ def analyze_value_flow(
     """Walk every C++ function of the map that holds one of the rows' reads."""
     repo = _Repo(root, nodes, edges, rows)
     facts: dict[str, FunctionFacts] = {}
-    for rel in sorted(repo.symbols):
-        path = root / rel
-        if not path.is_file() or not repo.reads.search(path.read_bytes()):
-            continue
+    for rel in repo.reading:
         for symbol, fn in repo.functions(rel).items():
+            if symbol not in repo.walked:
+                continue
             found = repo.facts(fn, MAX_DEPTH)
             if found.read_lines or found.unread_lines:
                 facts[symbol] = found
@@ -1981,14 +2024,16 @@ def arbitrate(
     """
     from .taint import _edge_call_sites, _is_taint_call_edge
 
-    if not any(_decidable(f, result, source_lines) for f in findings):
+    decided = {f.source_symbol for f in findings if _decidable(f, result, source_lines)}
+    if not decided:
         return list(findings)
     forward: dict[str, set[str]] = defaultdict(set)
     sites: dict[str, dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
     for e in edges:
         if _is_taint_call_edge(e):
             forward[e["src"]].add(e["dst"])
-            sites[e["src"]][e["dst"]].extend(_edge_call_sites(e))
+            if e["src"] in decided:
+                sites[e["src"]][e["dst"]].extend(_edge_call_sites(e))
     zones = result.rows.zones()
     # One search per (reading function, kind of zone): ``enters`` depends on
     # nothing else, so the findings that share both share the routes.
@@ -2133,16 +2178,20 @@ def apply_value_flow(
     # findings, so arbitration must see it too, or it removes a true flow.
     cpp_edges = [e for e in edges if e.get("src", "").startswith("cpp:")
                  or e.get("dst", "").startswith("cpp:")]
-    by_pair: dict[tuple[str, str], set[int]] = defaultdict(set)
-    for e in cpp_edges:
-        by_pair[(e["src"], e.get("dst", ""))].update(_edge_call_sites(e))
     out = list(findings)
     for rows in rowsets:
         result = analyze_value_flow(root, nodes, cpp_edges, rows)
+        # Where the source calls are matters only in a function the walk holds
+        # facts of, or one a finding starts from.
+        asked = set(result.facts) | {f.source_symbol for f in out}
+        theirs = [e for e in cpp_edges if e["src"] in asked]
+        by_pair: dict[tuple[str, str], set[int]] = defaultdict(set)
+        for e in theirs:
+            by_pair[(e["src"], e.get("dst", ""))].update(_edge_call_sites(e))
         read_at: dict[str, set[int]] = defaultdict(set)
         labelled = [s for s in sources if s.taint_label == rows.label]
         for caller, callee, _row in find_source_callers(
-            cpp_edges, labelled, ambiguous, "cpp",
+            theirs, labelled, ambiguous, "cpp",
         ):
             read_at[caller] |= by_pair[(caller, callee)]
         kept = arbitrate(out, result, cpp_edges, read_at)

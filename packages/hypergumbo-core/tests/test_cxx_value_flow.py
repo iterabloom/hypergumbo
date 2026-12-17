@@ -1018,3 +1018,83 @@ def test_sizing_another_buffer_does_not_hide_a_fixed_array(tmp_path: Path, sizin
              sizing, "char fixed[16];", "memcpy(fixed, src, len);", "fixed[len] = 0;"]
     _, result = _analyze(tmp_path, _body(*dict.fromkeys(lines)))
     assert _zones(result) == sorted([COPY, INDEX])
+
+
+
+# -- only what is read is built ---------------------------------------------
+
+
+def _chain(root: Path) -> tuple[list[dict], list[dict]]:
+    """a.cpp reads (Read calls Fill); d.cpp holds D1 -> ... -> D5 called from
+    Fill; lone.cpp holds Lone, which nothing reading reaches."""
+    (root / "a.cpp").write_text(_CALLEE + _body(READ, "Fill(dst, len);") + "void Plain() {\n}\n")
+    (root / "d.cpp").write_text("".join(f"void D{i}() {{ D{i + 1}(); }}\n" for i in range(1, 6)))
+    (root / "lone.cpp").write_text("void Lone() { D1(); }\n")
+    end = 3 + len(_body(READ, "Fill(dst, len);").splitlines())
+    fill, read, plain = _symbol("Fill", 1, 3), _symbol("Read", 4, end), _symbol("Plain", end + 1, end + 2)
+    ds = [_symbol(f"D{i}", i, i, "d.cpp") for i in range(1, 7)]
+    lone = _symbol("Lone", 1, 1, "lone.cpp")
+    edges = [_call(read, fill, end - 1), _call(fill, ds[0], 2), _call(lone, ds[0], 1)] + [
+        _call(a, b, n) for n, (a, b) in enumerate(itertools.pairwise(ds), 1)]
+    return [fill, read, plain, *ds, lone], edges
+
+
+def test_calls_are_indexed_only_from_what_reads_and_what_it_reaches(tmp_path: Path) -> None:
+    nodes, edges = _chain(tmp_path)
+    repo = cxx_value_flow._Repo(tmp_path, nodes, edges, ROWS)
+    sources = {src for src, _ in repo.callees}
+    by_name = {n["name"]: n["id"] for n in nodes}
+    assert sources == {by_name[n] for n in ("Read", "Fill", "D1", "D2")}
+    assert by_name["Lone"] not in sources and repo.reading == ["a.cpp"]
+
+
+def test_only_a_function_that_names_a_read_is_walked_from_the_top(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    nodes, edges = _chain(tmp_path)
+    walked = []
+    real = cxx_value_flow._Repo.facts
+
+    def spy(self, fn, depth, *rest, **kw):
+        if depth == cxx_value_flow.MAX_DEPTH:
+            walked.append(fn.symbol_id.split(":")[3])
+        return real(self, fn, depth, *rest, **kw)
+
+    monkeypatch.setattr(cxx_value_flow._Repo, "facts", spy)
+    result = analyze_value_flow(tmp_path, nodes, edges, ROWS)
+    assert walked == ["Read"] and _zones(result) == [COPY]
+
+
+def test_a_callee_reached_through_an_alias_has_its_calls_indexed(tmp_path: Path) -> None:
+    """``Allocate`` is reached by the class's typedef, not by an edge: its own
+    calls are indexed when it is asked, so ``Grow``'s allocation is seen."""
+    (tmp_path / "Parcel.h").write_text(
+        "bool Allocate(size_t n) {\n  return Grow(n);\n}\n"
+        "bool Grow(size_t m) {\n  mData = malloc(m);\n  return true;\n}\n")
+    (tmp_path / "a.cpp").write_text(
+        "template <> struct ParamTraits<Parcel> {\n  typedef ns::Parcel paramType;\n"
+        "  static bool Read(MessageReader* aReader, paramType* aResult) {\n"
+        f"    uint32_t len;\n    {READ}\n    return aResult->Allocate(len);\n  }}\n}};\n")
+    allocate = _symbol("ns::Parcel::Allocate", 1, 3, "Parcel.h")
+    grow = _symbol("ns::Parcel::Grow", 4, 7, "Parcel.h")
+    nodes = [allocate, grow, _symbol("Read", 3, 7)]
+    result = analyze_value_flow(tmp_path, nodes, [_call(allocate, grow, 2)], ROWS)
+    assert _zones(result) == [ALLOC]
+
+
+def test_source_calls_are_matched_only_where_a_finding_or_a_walk_is(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    from hypergumbo_core import taint
+
+    nodes, edges = _chain(tmp_path)
+    asked = []
+    real = taint.find_source_callers
+
+    def spy(edges, *rest):
+        asked.extend(e["src"] for e in edges)
+        return real(edges, *rest)
+
+    monkeypatch.setattr(taint, "find_source_callers", spy)
+    apply_value_flow(tmp_path, nodes, edges, [ROWS], [], [], frozenset(), [], ValueFlowReport())
+    assert set(asked) == {nodes[1]["id"]}
