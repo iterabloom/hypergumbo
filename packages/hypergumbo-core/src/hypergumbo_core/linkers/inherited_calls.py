@@ -379,7 +379,7 @@ import json
 import re
 import time
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 
@@ -416,7 +416,7 @@ from ..receiver_origin import CALL, stated as stated_origin
 from ..symbol_kinds import is_initializer, runs_on_a_value, type_like_kind_names
 from ..type_visibility import (
     call_language, callable_in_a_named_file, declaring_files, dotted, module_keys,
-    visible_declarations,
+    stub_call_language, visible_declarations,
     visible_types, without_type_arguments, written_arity,
 )
 from .method_call_recovery import short_name, stub_callee_name
@@ -2267,6 +2267,12 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         qualifier = meta.get("qualifier")
 
         src_sym = symbol_by_id.get(edge.src)
+        if src_sym is not None and src_sym.language:
+            # An ObjC send in a C++ function of an Objective-C++ file is an
+            # ObjC call (``stub_call_language``): its caller is read in ObjC.
+            stub_lang = stub_call_language(src_sym.language, edge.dst.split(":", 1)[0])
+            if stub_lang != src_sym.language:
+                src_sym = replace(src_sym, language=stub_lang)
         src_lang = src_sym.language if src_sym else None
         if src_sym is None or src_lang is None:
             return []

@@ -148,6 +148,23 @@ _ONE_CALL_LANGUAGE = {"typescript": "javascript", "vue": "javascript", "svelte":
 _INCLUDES_FILES_LABELLED = {"c": "cpp"}
 
 
+#: A caller of one language whose file holds calls written in another: a
+#: C++ function of an Objective-C++ file (``.mm``) sends ObjC messages, and the
+#: ObjC analyzer draws each from the C++ function's symbol
+#: (``hypergumbo_lang_mainstream.objcxx``). Such a call is an ObjC call, bound
+#: among ObjC declarations, whatever its caller is labelled.
+_CALLS_IN_ANOTHER_LANGUAGE = frozenset({("cpp", "objc")})
+
+
+def stub_call_language(caller_language: str, stub_language: str) -> str:
+    """The language an unresolved call is bound in: its caller's, but for a
+    call written in another language of the caller's file
+    (``_CALLS_IN_ANOTHER_LANGUAGE``), whose stub says which."""
+    if (caller_language, stub_language) in _CALLS_IN_ANOTHER_LANGUAGE:
+        return stub_language
+    return caller_language
+
+
 def call_language(language: str) -> str:
     """The language ``language`` binds calls in: itself, but for the members
     of a family that share one (JavaScript, TypeScript, Vue, Svelte). Every
