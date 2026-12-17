@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Choosing among the nodes that stand for a class an interface definition generates.
 
-``class PCacheParent`` is C++ no checkout holds: the build writes it from
-``PCache.ipdl``. The IDL analyzers mint it at the definition's line
+``class PFooParent`` is C++ no checkout holds: the build writes it from
+``PFoo.ipdl``. The IDL analyzers mint it at the definition's line
 (``meta["generated_from"]``), and the C++ analyzer may keep a node for a forward
-declaration of it as well (``class PCacheParent;`` in some header). Linkers that
+declaration of it as well (``class PFooParent;`` in some header). Linkers that
 bind a class by name meet both, and all must choose the same one: the
 inheritance linker ends ``extends`` edges on it, and the method index files
 ``nsIWeakReference::QueryReferent`` under it. This module is that one choice.

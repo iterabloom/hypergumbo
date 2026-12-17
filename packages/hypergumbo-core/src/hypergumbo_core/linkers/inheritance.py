@@ -57,7 +57,7 @@ How It Works
    and ``using`` namespaces; ``_namespace_fit``). PHP ``\\Foo\\Bar`` bases
    are split on ``\\``.
    A class an interface definition generates (``meta["generated_from"]``:
-   ``PCacheParent`` from ``PCache.ipdl``) stands for the forward declaration
+   ``PFooParent`` from ``PFoo.ipdl``) stands for the forward declaration
    of the same qualified name (``generated_class_first``).
 5. Also emits ``includes`` edges (evidence_type=ast_includes) from
    ``included_modules`` metadata for Ruby mixins (WI-hatip), resolving module

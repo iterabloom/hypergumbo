@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Framework linker: WebIDL members to the C++ methods Gecko's bindings call.
 
-``caches.open(name)`` in a page runs ``CacheStorage::Open`` in Gecko, and the
+``foo.open(name)`` in a page runs ``Foo::Open`` in Gecko, and the
 call is in generated code no checkout holds. The ``webidl`` analyzer works out,
 by the generator's naming rules, which C++ class and method names each member
 runs (``meta["idl"]``); this linker finds those methods:
 
-    CacheStorage.open --dispatches_to--> CacheStorage::Open
+    Foo.open --dispatches_to--> Foo::Open
 
 How It Works
 ------------

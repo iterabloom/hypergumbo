@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """WebIDL analyzer: a hand-written parser, and the C++ names Gecko binds to.
 
-A ``.webidl`` file declares what script sees (``caches.open(name)``); a build
+A ``.webidl`` file declares what script sees (``foo.open(name)``); a build
 generates the C++ between the script engine and the class that implements it.
-Without the build no line of the tree calls ``CacheStorage::Open``. This
+Without the build no line of the tree calls ``Foo::Open``. This
 analyzer reads the declarations and works out, by the generator's own naming
 rules, which C++ method each member runs; the linker
 (``linkers/webidl_binding.py``) looks those methods up.
@@ -16,7 +16,7 @@ What it emits
   not from ``base_classes`` by the inheritance linker: a name has one whole
   declaration and any number of partial ones, which only this pass tells apart.
 - ``method`` / ``attribute`` / ``constructor``: the members, named
-  ``CacheStorage.open``.
+  ``Foo.open``.
 - ``struct`` for a dictionary and ``enum`` for an enum.
 - ``contains`` edges from a container to its members.
 

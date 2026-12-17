@@ -1,20 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """XPIDL (XPCOM interface) analyzer: a hand-written parser.
 
-An ``.idl`` file of Gecko declares an XPCOM interface (``nsIConsoleMessage``);
+An ``.idl`` file of Gecko declares an XPCOM interface (``nsIFoo``);
 the build writes the C++ header with the abstract class of the same name, which
 C++ classes derive from and script calls through. Without the build that class
-is not in the tree: ``class nsConsoleMessage : public nsIConsoleMessage`` has
-no base, and no declaration says what ``GetLogLevel`` implements.
+is not in the tree: ``class nsFoo : public nsIFoo`` has
+no base, and no declaration says what ``GetBar`` implements.
 
 What it emits
 -------------
 - ``interface``: one per declaration, with ``base_classes`` (its one base).
 - ``class``, in C++: the generated abstract class, same name and lines,
   with ``meta["generated_from"]``, so the inheritance linker has a base to
-  bind ``: public nsIConsoleMessage`` to. It carries ``base_classes`` too, and
-  so ``nsIConsoleMessage`` reaches ``nsISupports``.
-- ``method`` / ``attribute``: the members, named ``nsIConsoleMessage.logLevel``.
+  bind ``: public nsIFoo`` to. It carries ``base_classes`` too, and
+  so ``nsIFoo`` reaches ``nsISupports``.
+- ``method`` / ``attribute``: the members, named ``nsIFoo.bar``.
   ``meta["idl"]`` holds ``calls``, the C++ methods each one is (one for a
   method, a getter and a setter for an attribute), and ``argument_counts``, how
   many parameters each of those takes; both by the rules of the XPIDL header

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Framework linker: XPCOM interface members to the C++ methods implementing them.
 
-``service->GetLogLevel(&level)`` and ``message.logLevel`` in script both call a
-virtual method the header generated from ``nsIConsoleMessage.idl`` declares. A
-class that derives from ``nsIConsoleMessage`` implements it, and the
+``foo->GetBar(&bar)`` and ``foo.bar`` in script both call a
+virtual method the header generated from ``nsIFoo.idl`` declares. A
+class that derives from ``nsIFoo`` implements it, and the
 declaration is the one place both sides meet:
 
-    nsIConsoleMessage.logLevel --dispatches_to--> nsConsoleMessage::GetLogLevel
+    nsIFoo.bar --dispatches_to--> nsFoo::GetBar
 
 How It Works
 ------------

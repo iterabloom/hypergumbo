@@ -1014,7 +1014,7 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
     MetaKeySpec("generated_from", AXIS_SYMBOL_META,
                 "The qualified name of the interface definition whose code "
                 "generator writes this class. The class is C++ no file of "
-                "the tree holds (``PCacheParent``, from ``protocol PCache``); "
+                "the tree holds (``PFooParent``, from ``protocol PFoo``); "
                 "the symbol sits at the definition's line, so that a class "
                 "deriving from it has a base to end on. Written by the ipdl "
                 "and xpidl analyzers; read by the inheritance linker, which lets it "

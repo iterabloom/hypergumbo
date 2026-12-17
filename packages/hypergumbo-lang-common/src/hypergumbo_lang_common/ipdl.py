@@ -2,27 +2,27 @@
 """IPDL (Gecko inter-process protocol) analyzer: a hand-written parser.
 
 An ``.ipdl`` file declares a protocol between two processes; a build turns it
-into C++: two base classes (``PCacheParent``, ``PCacheChild``), a ``SendFoo``
-method on the side that may send ``Foo``, and the dispatch that calls
-``RecvFoo`` on the other side. Without the build that C++ is not in the tree,
-so a C++ analyzer sees a ``RecvFoo`` nobody calls and a class whose base does
+into C++: two base classes (``PFooParent``, ``PFooChild``), a ``SendBar``
+method on the side that may send ``Bar``, and the dispatch that calls
+``RecvBar`` on the other side. Without the build that C++ is not in the tree,
+so a C++ analyzer sees a ``RecvBar`` nobody calls and a class whose base does
 not exist. This analyzer reads the declarations themselves.
 
 What it emits
 -------------
-- ``protocol``: one per protocol, named as written (``PCache``).
-- ``method``: one per message, named ``PCache::Teardown``. Its
+- ``protocol``: one per protocol, named as written (``PFoo``).
+- ``method``: one per message, named ``PFoo::Bar``. Its
   ``meta["idl"]`` holds ``received_by`` (the sides whose ``Recv`` runs:
   ``parent`` for a message of a ``parent:`` block, both for ``both:``), the
   ``sync`` keyword, the ``returns`` types, ``cpp_types`` (the C++ type of each
   parameter and return value, read through the file's ``using`` lines) and,
-  for a message named after a protocol (``async PCacheOp(...)``: the
+  for a message named after a protocol (``async PFooOp(...)``: the
   constructor of a managed actor), ``constructs``.
 - ``struct`` / ``union``, with their fields in the signature.
 - ``class``, in C++: the two generated base classes of each protocol, at the
   protocol's line, with ``meta["generated_from"]`` naming the protocol. They
   are C++ declarations whose only text is the ``.ipdl`` file, and they are
-  what ``class CacheParent : public PCacheParent`` derives from: the
+  what ``class FooParent : public PFooParent`` derives from: the
   inheritance linker binds the base by name.
 - ``contains`` edges from a protocol to its messages, and ``imports`` edges
   for ``include protocol PFoo;`` / ``include Foo;`` / ``include "x.h";``.

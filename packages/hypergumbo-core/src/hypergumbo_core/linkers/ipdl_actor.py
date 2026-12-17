@@ -2,13 +2,12 @@
 """Framework linker: IPDL messages to the C++ actors that send and receive them.
 
 Gecko's processes talk through protocols declared in ``.ipdl`` files. The build
-generates the C++ between the two ends: ``actor->SendTeardown()`` in one process
-ends in ``CacheParent::RecvTeardown()`` in the other, and no hand-written line
+generates the C++ between the two ends: ``actor->SendBar()`` in one process
+ends in ``FooParent::RecvBar()`` in the other, and no hand-written line
 calls the ``Recv`` method. This linker draws what the generated code does, from
 the ``ipdl`` analyzer's symbols and with no build:
 
-    CacheChild::DestroyInternal --calls--> PCache::Teardown
-        --dispatches_to--> CacheParent::RecvTeardown
+    FooChild::Shutdown --calls--> PFoo::Bar --dispatches_to--> FooParent::RecvBar
 
 How It Works
 ------------
@@ -103,7 +102,7 @@ class _Actors:
     def side_named(
         self, written: str, path: str,
     ) -> Optional[tuple["Symbol", str]]:
-        """The protocol and side a name like ``dom::PCacheParent`` means to the
+        """The protocol and side a name like ``dom::PFooParent`` means to the
         C++ file ``path``, or ``None``."""
         name = pointed_class(written)
         for suffix, side in (("Parent", "parent"), ("Child", "child")):

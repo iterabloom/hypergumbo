@@ -1188,7 +1188,7 @@
               "description": "Framework-specific role of a symbol whose canonical ``Symbol.kind`` is a generic language construct (e.g. 'event_publisher', 'route', 'graphql_resolver'). Fold residue per audit-findings 0013 / WI-habut Wave 5."
             },
             "generated_from": {
-              "description": "The qualified name of the interface definition whose code generator writes this class. The class is C++ no file of the tree holds (``PCacheParent``, from ``protocol PCache``); the symbol sits at the definition's line, so that a class deriving from it has a base to end on. Written by the ipdl and xpidl analyzers; read by the inheritance linker, which lets it stand for a forward declaration of the same name."
+              "description": "The qualified name of the interface definition whose code generator writes this class. The class is C++ no file of the tree holds (``PFooParent``, from ``protocol PFoo``); the symbol sits at the definition's line, so that a class deriving from it has a base to end on. Written by the ipdl and xpidl analyzers; read by the inheritance linker, which lets it stand for a forward declaration of the same name."
             },
             "http_method": {
               "description": "HTTP method a route marker handles (e.g. 'GET', 'POST', 'ANY'). Older producers also smuggle transport sentinels ('WS', 'LIVE', 'RPC') into this key \u2014 a mechanism-vs-category leak ``routes.route_of`` lifts 'WS' out into ``route_protocol`` and INV-tibap folds LIVE/RPC out of."
