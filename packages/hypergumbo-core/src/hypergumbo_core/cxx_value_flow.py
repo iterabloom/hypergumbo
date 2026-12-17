@@ -80,7 +80,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import re
-from collections import defaultdict, deque
+from collections import OrderedDict, defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, Optional
@@ -94,6 +94,12 @@ _VALUE_FLOW_DIR = Path(__file__).parent / "taint_value_flow"
 
 #: How many calls a value is followed through.
 MAX_DEPTH = 3
+
+#: How many parsed files are kept at once. A tree costs about 40 bytes per
+#: source byte, so a repository's worth is gigabytes; the walk goes file by
+#: file and its callees are few files, so the last few parses are the ones it
+#: comes back to, and any other is parsed again.
+MAX_FILES = 16
 
 #: A loop body is walked until its entry state stops growing. Origins only
 #: accumulate at a join, so this bound is a guard, not a tuning knob.
@@ -1712,7 +1718,8 @@ class _Repo:
         #: read call and names no reader's method, so it needs no walk.
         words = sorted({w for row in rows.sources for n in row.names for w in n.split("::")})
         self.mentions = re.compile(rb"\b(?:" + "|".join(words).encode() + rb")\b")
-        self._files: dict[str, dict[str, _Function]] = {}
+        #: The last :data:`MAX_FILES` parses, the oldest first.
+        self._files: OrderedDict[str, dict[str, _Function]] = OrderedDict()
         self._asked: dict[tuple[str, int, bool, int], Answer] = {}
         #: path -> (start line, end line) -> [(symbol id, name)]
         self.symbols: dict[str, dict[tuple[int, int], list[tuple[str, str]]]] = (
@@ -1769,9 +1776,13 @@ class _Repo:
 
     def functions(self, rel: str) -> dict[str, _Function]:
         """``symbol id -> function`` for one file, matched by exact span."""
-        if rel not in self._files:
+        if rel in self._files:
+            self._files.move_to_end(rel)
+        else:
             found: dict[str, _Function] = {}
             self._files[rel] = found
+            if len(self._files) > MAX_FILES:
+                self._files.popitem(last=False)
             try:
                 source = (self.root / rel).read_bytes()
             except OSError:

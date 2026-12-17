@@ -1098,3 +1098,35 @@ def test_source_calls_are_matched_only_where_a_finding_or_a_walk_is(
     monkeypatch.setattr(taint, "find_source_callers", spy)
     apply_value_flow(tmp_path, nodes, edges, [ROWS], [], [], frozenset(), [], ValueFlowReport())
     assert set(asked) == {nodes[1]["id"]}
+
+
+def test_at_most_a_few_parsed_files_are_kept(tmp_path: Path, monkeypatch) -> None:
+    """Trees cost ~40 bytes per source byte: the walk keeps the last
+    ``MAX_FILES`` parses and parses a file again when it comes back to it."""
+    monkeypatch.setattr(cxx_value_flow, "MAX_FILES", 2)
+    nodes = []
+    for i in range(3):
+        (tmp_path / f"f{i}.cpp").write_text(f"void F{i}() {{}}\n")
+        nodes.append(_symbol(f"F{i}", 1, 1, f"f{i}.cpp"))
+    repo = cxx_value_flow._Repo(tmp_path, nodes, [], ROWS)
+    parses = []
+    real = repo._parser.parse
+    monkeypatch.setattr(repo, "_parser", type("P", (), {
+        "parse": staticmethod(lambda b: parses.append(b) or real(b))})())
+    for rel in ("f0.cpp", "f1.cpp", "f0.cpp", "f2.cpp", "f1.cpp", "f0.cpp"):
+        assert set(repo.functions(rel)) == {nodes[int(rel[1])]["id"]}
+    assert len(repo._files) == 2 and len(parses) == 5  # f1 and f0 parsed again
+
+
+def test_one_kept_file_gives_the_same_answer(tmp_path: Path, monkeypatch) -> None:
+    """A callee in another file, the caller's tree evicted while it is walked."""
+    (tmp_path / "b.cpp").write_text(_CALLEE)
+    source = _body(READ, "Fill(dst, len);")
+    fill = _symbol("Fill", 1, 3, "b.cpp")
+    at = next(n for n, t in enumerate(source.splitlines(), 1) if "Fill(dst" in t)
+    (tmp_path / "a.cpp").write_text(source)
+    read = _symbol("Read", 1, len(source.splitlines()))
+    want = _zones(analyze_value_flow(tmp_path, [fill, read], [_call(read, fill, at)], ROWS))
+    monkeypatch.setattr(cxx_value_flow, "MAX_FILES", 1)
+    got = _zones(analyze_value_flow(tmp_path, [fill, read], [_call(read, fill, at)], ROWS))
+    assert got == want == [COPY]
