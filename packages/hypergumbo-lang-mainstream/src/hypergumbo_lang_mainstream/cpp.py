@@ -1577,11 +1577,16 @@ def _cpp_data_declarators(
     ``char* p`` yields ``p``); ``is_function`` is True if any declarator is a
     function declarator (member fn / prototype); ``has_nested_type`` is True if a
     nested struct/class/enum/union specifier is present (a nested type decl).
+    A default member initializer (``int mY = other;``, the ``default_value``
+    field) declares nothing: its identifier is a value, not a member.
     """
     names: list[str] = []
     is_function = False
     has_nested_type = False
+    values = {node.id for node in decl_node.children_by_field_name("default_value")}
     for child in decl_node.children:
+        if child.id in values:
+            continue
         if child.type in _CPP_NESTED_TYPE_NODES:
             has_nested_type = True
         elif child.type in _CPP_DECLARATOR_TYPES:
@@ -4214,6 +4219,143 @@ def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
     return bytes(out)
 
 
+#: An attribute macro's spelling: capitals and digits with an underscore
+#: (``MOZ_OWNING_REF``, ``NS_FASTCALL``, ``MOZ_GUARDED_BY``).
+_CPP_ATTRIBUTE_NAME = rb"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b"
+#: Its arguments, if it takes any: two levels of parentheses, any lines.
+_CPP_ATTRIBUTE_ARGS = rb"(?:[ \t]*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?"
+#: After a parameter list and its qualifiers, one macro or several:
+#: ``void Lock() MOZ_CAPABILITY_ACQUIRE() {``, ``bool Connect(L* l)
+#: MOZ_EXCLUDES(M()) = 0;``, ``void F() MOZ_REQUIRES(*this) MOZ_ASSERT_CAPABILITY(a) {``.
+#: Group 1 is the ``)``.
+_CPP_ATTRIBUTE_AFTER_PARAMETERS = re.compile(
+    rb"(\))(?:[ \t]*(?:const\b|volatile\b|override\b|final\b|noexcept\b|&&|&))*\s*("
+    + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS
+    + rb"(?:\s+" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS + rb")*"
+    + rb")(?=\s*(?:\{|;|=|:|->|override\b|final\b|const\b|noexcept\b))"
+)
+#: Between a type and the declarator: ``T* MOZ_OWNING_REF mRawPtr;``,
+#: ``nsresult NS_FASTCALL operator()(..)``, ``void MOZ_ALWAYS_INLINE F() {``,
+#: ``T* const MOZ_NON_OWNING_REF mObject;``, the name on the next line or not.
+#: Group 1 is the word or symbol before it.
+_CPP_ATTRIBUTE_BEFORE_DECLARATOR = re.compile(
+    rb"(\b[A-Za-z_]\w*|[*&>]|[*&][ \t]*const)[ \t]+(" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS
+    + rb")(?=\s+(?:operator\b|~?[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)*[ \t]*[(;=\[{,]))"
+)
+#: After a field or variable name: ``Mutex mMutex MOZ_UNANNOTATED;``,
+#: ``nsresult mStatus MOZ_GUARDED_BY(*mMutex) = NS_OK;``. Group 1 is the type's
+#: last word, group 2 the name.
+_CPP_ATTRIBUTE_AFTER_NAME = re.compile(
+    rb"\b([A-Za-z_]\w*)(?:[ \t]*[*&]+[ \t]*|[ \t]+)([A-Za-z_]\w*)[ \t]+("
+    + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS + rb")(?=[ \t]*(?:=|;|\{|,))"
+)
+#: Words after which no declarator follows: a statement's, or a type's head.
+_CPP_STATEMENT_WORDS = frozenset({
+    b"return", b"case", b"throw", b"goto", b"else", b"do", b"new", b"delete",
+    b"co_return", b"co_yield", b"co_await", b"sizeof", b"typedef", b"using",
+    b"namespace", b"class", b"struct", b"union", b"enum", b"typename",
+    b"template", b"public", b"private", b"protected", b"if", b"while", b"for",
+    b"switch", b"catch", b"decltype", b"alignof", b"noexcept", b"static_assert",
+    b"operator",
+})
+#: Those and the qualifiers, after which a word in capitals is the type
+#: (``const ULONG_PTR handle``), not an attribute.
+_CPP_NOT_BEFORE_DECLARATOR = _CPP_STATEMENT_WORDS | frozenset({
+    b"const", b"volatile", b"static", b"extern", b"inline", b"virtual",
+    b"explicit", b"friend", b"constexpr", b"mutable", b"unsigned", b"signed",
+})
+#: The built-in type words a declared name cannot be.
+_CPP_BUILTIN_TYPE_WORDS = frozenset({
+    b"int", b"char", b"short", b"long", b"float", b"double", b"bool", b"void",
+    b"auto", b"unsigned", b"signed", b"wchar_t", b"char8_t", b"char16_t", b"char32_t",
+})
+
+
+def _cpp_parameters_owner(source: bytes, close: int) -> bool:
+    """Whether the ``)`` at ``close`` ends a function's parameter list: the
+    word before its ``(`` names a function (not a macro in capitals, not
+    ``if`` / ``while`` and the other words after which ``(`` is no parameter
+    list), or ``operator`` precedes it."""
+    depth, i = 0, close
+    while i >= 0:
+        byte = source[i]
+        if byte == 0x29:
+            depth += 1
+        elif byte == 0x28:
+            depth -= 1
+            if depth == 0:
+                break
+        i -= 1
+    head = re.search(rb"(\b[A-Za-z_~]\w*|operator\s*\S{1,3})\s*$", source[max(0, i - 200):max(i, 0)])
+    if i < 0 or head is None:
+        return False
+    word = head.group(1)
+    return word.startswith(b"operator") or (
+        word not in _CPP_NOT_BEFORE_DECLARATOR
+        and re.fullmatch(_CPP_ATTRIBUTE_NAME, word) is None
+    )
+
+
+def cpp_attribute_macro_spans(source: bytes) -> list[tuple[int, int]]:
+    """Where ``source`` writes an attribute macro in capitals beside a
+    declarator, where the grammar expects nothing: after a function's
+    parameter list, between a type and the declared name, or after a field's
+    or variable's name, each with its arguments (module-level patterns).
+    tree-sitter-cpp reads such a macro as the declared name
+    (``TraceLogMutex::MOZ_CAPABILITY_ACQUIRE``, ``StaticRefPtr::MOZ_OWNING_REF``).
+    A shape only: :func:`_cpp_blank_attribute_macros` keeps a blanking only
+    where the parse has less damage."""
+    spans: set[tuple[int, int]] = set()
+    for match in _CPP_ATTRIBUTE_AFTER_PARAMETERS.finditer(source):
+        if _cpp_parameters_owner(source, match.start(1)):
+            spans.add(match.span(2))
+    for match in _CPP_ATTRIBUTE_BEFORE_DECLARATOR.finditer(source):
+        if match.group(1).endswith(b"const") and match.group(1)[:1] in b"*&":
+            spans.add(match.span(2))  # ``T* const ATTR name``: a const pointer
+        elif match.group(1) not in _CPP_NOT_BEFORE_DECLARATOR:
+            spans.add(match.span(2))
+    for match in _CPP_ATTRIBUTE_AFTER_NAME.finditer(source):
+        type_word, name = match.group(1), match.group(2)
+        if not (
+            type_word in _CPP_STATEMENT_WORDS or name in _CPP_NOT_BEFORE_DECLARATOR
+            or name in _CPP_BUILTIN_TYPE_WORDS or re.fullmatch(_CPP_ATTRIBUTE_NAME, name)
+        ):
+            spans.add(match.span(3))
+    return sorted(spans)
+
+
+def _cpp_blank_attribute_macros(
+    parser: "tree_sitter.Parser", tree: "tree_sitter.Tree", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree]":
+    """``source`` with its attribute macros (:func:`cpp_attribute_macro_spans`)
+    blanked byte for byte, and its parse: all at once when that has less
+    damage (ERROR and MISSING nodes), else each on its own, kept when it has
+    less; ``source`` and ``tree`` when none has. A macro the parse took for a
+    declared name always leaves damage beside it (the real name in an ERROR,
+    or a ``;`` MISSING before it), so a blanking that removes none is of a
+    word that was no such macro."""
+    spans = cpp_attribute_macro_spans(source)
+    if not spans:
+        return source, tree
+
+    def better(retry: "tree_sitter.Tree", best: "tree_sitter.Tree") -> bool:
+        return c_family_parse_damage(retry) < c_family_parse_damage(best)
+
+    whole = bytearray(source)
+    for start, end in spans:
+        whole[start:end] = re.sub(rb"[^\r\n]", b" ", source[start:end])
+    retry = parser.parse(bytes(whole))
+    if better(retry, tree):
+        return bytes(whole), retry
+    text, best = source, tree
+    for start, end in spans:
+        trial = text[:start] + re.sub(rb"[^\r\n]", b" ", text[start:end]) + text[end:]
+        retry = parser.parse(trial)
+        if better(retry, best):
+            text, best = trial, retry
+    return text, best
+
+
 def _cpp_better_parse(retry: "tree_sitter.Tree", tree: "tree_sitter.Tree", source: bytes) -> bool:
     """Whether ``retry`` reads ``source`` better than ``tree``: less damage
     (ERROR and MISSING nodes), or as much and fewer misread class heads."""
@@ -4440,7 +4582,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
     def parse_source(
         self, parser: "tree_sitter.Parser", source: bytes,
     ) -> "tuple[bytes, tree_sitter.Tree]":
-        """The file's own bytes and, for a damaged file or one whose parse
+        """The file's own bytes and its parse, first with the attribute
+        macros beside a declarator blanked where that has less damage
+        (``void Lock() MOZ_CAPABILITY_ACQUIRE() {``;
+        :func:`_cpp_blank_attribute_macros`); then, for a damaged file or one whose parse
         misreads a class head (``struct MOZ_STACK_CLASS Closure {`` parses,
         with no ERROR, as a function ``Closure``), the best parse with its
         class macros blanked (``_cpp_reparse``; WI-divus); for a
@@ -4463,12 +4608,13 @@ class CppAnalyzer(TreeSitterAnalyzer):
             if c_family_parse_damage(retry) < c_family_parse_damage(tree):
                 tree, parsed = retry, respelled
         calls = xpcom_macro_calls(tree, parsed, self._xpcom_foreign or frozenset())
+        text, tree = _cpp_blank_attribute_macros(parser, tree, parsed)
         if calls:
-            text, tree = xpcom_parse(parser, parsed, calls, _cpp_macro_respelling)
+            text, tree = xpcom_parse(parser, text, calls, _cpp_macro_respelling)
             return source, _cpp_respell_heads(parser, tree, text, parsed)
-        if not tree.root_node.has_error and not cpp_misread_class_heads(tree, parsed):
+        if not tree.root_node.has_error and not cpp_misread_class_heads(tree, text):
             return source, tree
-        return source, _cpp_reparse(parser, tree, parsed)
+        return source, _cpp_reparse(parser, tree, text)
 
     #: WI-hilum, live only inside ``analyze()``. Every prototype's parameters
     #: by qualified name (Pass 1), merged into the matching definitions'
