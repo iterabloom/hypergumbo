@@ -9,6 +9,7 @@ import pytest
 
 from hypergumbo_core.analyze.base import AnalysisResult
 from hypergumbo_core.ir import Symbol
+from hypergumbo_lang_common import webidl
 from hypergumbo_lang_common.webidl import analyze_webidl, parse_webidl, read_bindings_conf
 
 VAULT = """\
@@ -162,6 +163,21 @@ def test_a_getter_is_named_by_how_its_type_comes_back(tmp_path: Path) -> None:
     ]
 
 
+def test_a_binary_name_with_no_name_in_it_is_the_members_own(tmp_path: Path) -> None:
+    # ``Foo::`` names no method; the member keeps its own name, and the file
+    # its other members.
+    result = _tree(tmp_path, {"A.webidl": """
+        interface A {
+          undefined ok();
+          [BinaryName="Foo::"] undefined bar();
+        };
+    """})
+    assert result.run.files_skipped == 0
+    symbols = _by_name(result)
+    assert symbols["A.bar"].meta["idl"]["calls"] == [["Bar"]]
+    assert symbols["A.ok"].meta["idl"]["calls"] == [["Ok"]]
+
+
 @pytest.mark.parametrize(("member", "results"), [
     ("attribute long f", ["value", "value"]), ("readonly attribute DOMString? f", ["out"]),
     ("attribute Box? f", ["out", "value"]), ("readonly attribute Node? f", ["value"]),
@@ -184,11 +200,21 @@ def test_a_file_that_ends_after_a_keyword_costs_nothing(tmp_path: Path, word: st
     assert (result.run.files_analyzed, result.run.failed_files) == (2, [])
 
 
-def test_a_file_the_analyzer_raises_on_is_recorded_and_the_rest_stays(tmp_path: Path) -> None:
-    # A qualified name with nothing after it: the emitter raises.
+def test_a_file_the_analyzer_raises_on_is_recorded_and_the_rest_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Text no rule foresaw, stood for by an emitter that raises on one file.
+    declaration = webidl._FileEmitter.declaration
+
+    def raising(self: webidl._FileEmitter, found: webidl.IdlDeclaration) -> None:
+        if found.name == "B":
+            raise IndexError("string index out of range")
+        declaration(self, found)
+
+    monkeypatch.setattr(webidl._FileEmitter, "declaration", raising)
     result = _tree(tmp_path, {
         "A.webidl": "interface A { undefined f(); };",
-        "B.webidl": 'interface B { [BinaryName="B::"] undefined f(); };',
+        "B.webidl": "interface B { undefined f(); };",
     })
     assert {s.name for s in result.symbols} == {"A", "A.f"}
     assert result.run.failed_files == [

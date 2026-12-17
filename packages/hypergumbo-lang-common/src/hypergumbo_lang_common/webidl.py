@@ -511,9 +511,10 @@ class _Bindings:
             return [] if "HTMLConstructor" in attributes else [["Constructor"]]
         if not member.name:
             return [[_special_name(member, self)]]
-        written = attributes.get("BinaryName") or member.name
-        # ``Class::Method`` is a qualified call of ``Method``.
-        written = written.rpartition("::")[2].replace("-", "_")
+        # ``Class::Method`` is a qualified call of ``Method``; a value that
+        # names no method (``Foo::``) leaves the member's own name.
+        binary = attributes.get("BinaryName", "").rpartition("::")[2]
+        written = (binary or member.name).replace("-", "_")
         native = written[0].upper() + written[1:]
         if member.kind == "method":
             return [[native]]
