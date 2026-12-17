@@ -982,3 +982,29 @@ def test_a_read_on_a_receiver_the_walk_cannot_type(
     assert _zones(result) == [] and escapes == ["read_not_followed"]
     flow = _structural(nodes[0], "cpp:f.cpp:1-9:Flush:function", _MEMCPY, "network")
     assert arbitrate([flow], result, [], {nodes[0]["id"]: set()}) == [flow]
+
+
+_ONE = "bool {name}(MessageReader* aReader) {{ uint32_t {v} = 0; if (!ReadParam(aReader, &{v})) return false; char t[4]; t[{v}] = 1; return true; }}"
+
+
+def test_two_functions_on_one_line_are_told_apart_by_name(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_text(_ONE.format(name="OneLine", v="len") + " "
+                                    + _ONE.format(name="Two", v="n").replace("bool Two", "bool* Two")
+                                    + "\n")
+    nodes = [_symbol("OneLine", 1, 1), _symbol("Two", 1, 1)]
+    result = analyze_value_flow(tmp_path, nodes, [], ROWS)
+    found = {f.source_symbol: f.value_route[0] for f in value_findings(result)}
+    assert found == {nodes[0]["id"]: "read at a.cpp:1 ReadParam(aReader, &len)",
+                     nodes[1]["id"]: "read at a.cpp:1 ReadParam(aReader, &n)"}
+
+
+def test_two_functions_one_line_one_name_are_not_walked(tmp_path: Path) -> None:
+    """Overloads on one line: which body is which symbol is not known, so
+    neither is walked, and both say so."""
+    (tmp_path / "a.cpp").write_text(_ONE.format(name="F", v="len") + " "
+                                    + _ONE.format(name="F", v="n").replace("(Message", "(int x, Message") + "\n")
+    nodes = [_symbol("F", 1, 1), {**_symbol("F", 1, 1), "id": "cpp:a.cpp:1-1:F:function#2"}]
+    result = analyze_value_flow(tmp_path, nodes, [], ROWS)
+    assert value_findings(result) == []
+    assert sorted((e.source_symbol, e.construct) for e in value_escapes(result)) == sorted(
+        (n["id"], "unwalked_function") for n in nodes)

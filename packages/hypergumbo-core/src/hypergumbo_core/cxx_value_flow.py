@@ -1584,6 +1584,37 @@ class _Function(NamedTuple):
     outer: _Scope
     #: The enclosing class's ``typedef X T;`` / ``using T = X;``.
     aliases: Mapping[str, str]
+    #: Every definition on this one's lines, when the map's span cannot tell
+    #: which is this symbol: then none of them is walked as it.
+    shared: tuple[Any, ...] = ()
+
+
+def _function_name(node: Any, source: bytes) -> str:
+    """The last name of a ``function_definition`` (``Read`` for ``ns::C::Read``)."""
+    declarator = node.child_by_field_name("declarator")
+    while declarator is not None and declarator.type != "function_declarator":
+        declarator = declarator.child_by_field_name("declarator")
+    name = declarator.child_by_field_name("declarator") if declarator is not None else None
+    return _last(_text(name, source)) if name is not None else ""
+
+
+def _pair_by_name(
+    symbols: Sequence[tuple[str, str]], nodes: Sequence[Any], source: bytes,
+) -> list[tuple[str, Any, tuple[Any, ...]]]:
+    """``(symbol id, definition, shared)`` for the symbols and definitions of
+    one span. One of each is a pair; several are paired by their last name
+    where that is unique to one of each, and the rest are ``shared``: which
+    body is which symbol is not known, so none is walked as one."""
+    if len(symbols) == 1 and len(nodes) == 1:
+        return [(symbols[0][0], nodes[0], ())]
+    names = [_function_name(n, source) for n in nodes]
+    out = []
+    for symbol, name in symbols:
+        hits = [n for n, defined in zip(nodes, names, strict=True) if defined == _last(name)]
+        unique = sum(_last(other) == _last(name) for _, other in symbols) == 1
+        out.append((symbol, hits[0], ()) if len(hits) == 1 and unique
+                   else (symbol, nodes[0], tuple(nodes)))
+    return out
 
 
 def _owner(symbol_id: str) -> str:
@@ -1667,15 +1698,16 @@ class _Repo:
         self.reads = re.compile(rb"\b(?:" + "|".join(names).encode() + rb")\s*[(<]")
         self._files: dict[str, dict[str, _Function]] = {}
         self._asked: dict[tuple[str, int, bool, int], Answer] = {}
-        #: path -> (start line, end line) -> symbol id
-        self.symbols: dict[str, dict[tuple[int, int], str]] = defaultdict(dict)
+        #: path -> (start line, end line) -> [(symbol id, name)]
+        self.symbols: dict[str, dict[tuple[int, int], list[tuple[str, str]]]] = (
+            defaultdict(lambda: defaultdict(list)))
         self.path_of: dict[str, str] = {}
         self.by_qualified: dict[str, list[str]] = defaultdict(list)
         for n in nodes:
             if n.get("language") == "cpp" and n.get("kind") in ("function", "method"):
                 span = n.get("span") or {}
                 key = (span.get("start_line", 0), span.get("end_line", 0))
-                self.symbols[n["path"]][key] = n["id"]
+                self.symbols[n["path"]][key].append((n["id"], n.get("name") or ""))
                 self.path_of[n["id"]] = n["path"]
                 self.by_qualified[n.get("qualified_name") or ""].append(n["id"])
         self.callees: dict[tuple[str, int], set[str]] = defaultdict(set)
@@ -1701,15 +1733,19 @@ class _Repo:
             tree = self._parser.parse(source)
             outer = _file_scope(tree.root_node, source)
             spans = self.symbols.get(rel, {})
+            defined: dict[tuple[int, int], list[Any]] = defaultdict(list)
             stack = [tree.root_node]
             while stack:
                 node = stack.pop()
-                if node.type == "function_definition":
-                    symbol = spans.get((node.start_point[0] + 1, node.end_point[0] + 1))
-                    if symbol is not None and node.child_by_field_name("body") is not None:
-                        found[symbol] = _Function(
-                            symbol, rel, source, node, outer, _class_aliases(node, source))
+                span = (node.start_point[0] + 1, node.end_point[0] + 1)
+                if (node.type == "function_definition" and span in spans
+                        and node.child_by_field_name("body") is not None):
+                    defined[span].append(node)
                 stack.extend(node.named_children)
+            for span, nodes in defined.items():
+                for symbol, node, shared in _pair_by_name(spans[span], nodes, source):
+                    found[symbol] = _Function(
+                        symbol, rel, source, node, outer, _class_aliases(node, source), shared)
         return self._files[rel]
 
     def facts(
@@ -1718,6 +1754,8 @@ class _Repo:
         """Walk ``fn``: from its own reads, and from parameter ``seed`` if asked."""
         out = FunctionFacts(fn.symbol_id, fn.path)
         body = fn.node.child_by_field_name("body")
+        if fn.shared:
+            return self._not_walked(fn, "shares its lines with another function")
         if body.has_error:
             return self._not_walked(fn, "a parse error")
         params = _parameters(fn.node, fn.source)
@@ -1757,12 +1795,15 @@ class _Repo:
         return out
 
     def _not_walked(self, fn: _Function, why: str) -> FunctionFacts:
-        """No fact but where its reads are, textually."""
-        body = fn.node.child_by_field_name("body")
-        text = fn.source[body.start_byte:body.end_byte]
-        return FunctionFacts(fn.symbol_id, fn.path, uncovered=why, unread_lines={
-            body.start_point[0] + 1 + text.count(b"\n", 0, m.start())
-            for m in self.reads.finditer(text)})
+        """No fact but where its reads are, textually (in every definition
+        it may be, when it shares its lines)."""
+        lines = set()
+        for node in fn.shared or (fn.node,):
+            body = node.child_by_field_name("body")
+            text = fn.source[body.start_byte:body.end_byte]
+            lines |= {body.start_point[0] + 1 + text.count(b"\n", 0, m.start())
+                      for m in self.reads.finditer(text)}
+        return FunctionFacts(fn.symbol_id, fn.path, uncovered=why, unread_lines=lines)
 
     def ask(self, fn: _Function, index: int, sized: bool, depth: int) -> Answer:
         """What ``fn`` does with its parameter ``index``."""
