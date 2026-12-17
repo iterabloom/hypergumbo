@@ -1828,6 +1828,9 @@ def _swift_split_call_head(
         return None
     first = call.children[0]
     while first.type in ("try_expression", "await_expression"):
+        if not first.named_children:
+            # ``await = } { }``: error recovery leaves the operand out.
+            return None
         first = first.named_children[-1]
     generic = _swift_generic_comparison_call(first, source)
     if generic is not None:
@@ -2128,7 +2131,7 @@ def _swift_call_arguments(
             value = arg.named_children[-1] if arg.named_children else None
             closure = value is not None and value.type == "lambda_literal"
             entries.append(argument_entry(
-                label=_swift_name(label, source) if label is not None else None,
+                label=_swift_label(label, source),
                 shape=LAMBDA if closure else KEY_PATH if _swift_is_key_path(value) else None,
                 arity=_swift_closure_arity(value) if closure and value is not None else None,
                 trailing=False if closure else None,
@@ -2138,7 +2141,7 @@ def _swift_call_arguments(
     closures = find_child_by_type(call, suffix_type)
     for child in closures.children if closures is not None else []:
         if child.type == "simple_identifier":
-            pending = _swift_name(child, source)
+            pending = _swift_label(child, source)
         elif child.type == "lambda_literal":
             first = pending is None and trailing is None
             if first:
@@ -2149,6 +2152,17 @@ def _swift_call_arguments(
             ))
             pending = None
     return entries, trailing
+
+
+def _swift_label(node: "tree_sitter.Node | None", source: bytes) -> str | None:
+    """The argument label ``node`` spells (:func:`_swift_name`), or ``None``
+    when there is none to read: no node, or one of zero width. Error
+    recovery invents an identifier of no text before a ``:`` that has no
+    name in front of it (``f { } : T { }``, ``x[ : y``); it labels nothing,
+    and the contract refuses an empty label (``arguments.argument_entry``)."""
+    if node is None or node.start_byte == node.end_byte:
+        return None
+    return _swift_name(node, source)
 
 
 def _swift_written_type_of_value(call: "tree_sitter.Node", source: bytes) -> str | None:
