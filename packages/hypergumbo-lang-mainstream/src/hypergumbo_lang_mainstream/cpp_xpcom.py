@@ -63,6 +63,11 @@ turns that one name off. ``NS_DECL_NSIFOO`` is generated from ``.idl`` into a
 header the tree does not hold, and is matched by the pattern ``NS_DECL_*``; a
 ``NS_DECL_*`` the tree ``#define``s outside XPCOM's headers (Gecko's
 ``NS_DECL_NSIMUTATIONOBSERVER_CHARACTERDATACHANGED``) is off like any other.
+The set is one per analysis run (:func:`run_foreign_definitions`, kept on the
+run's FileIndex): the C++ analyzer and the ObjC analyzer's C++ reading of
+Objective-C++ files blank the same names, so a send in a C++ function is drawn
+from the id the C++ analyzer emits. Under a ``max_files`` cap the C++ analyzer
+reads only its capped files for it, and the two may differ.
 
 NOT modelled
 ------------
@@ -91,9 +96,11 @@ from __future__ import annotations
 import bisect
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, Iterable, Literal, NamedTuple, Optional
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator, Literal, NamedTuple, Optional
 
 from hypergumbo_core.analyze.c_family import c_family_parse_damage
+from hypergumbo_core.discovery import analyzer_file_budget, run_memo
 
 if TYPE_CHECKING:  # pragma: no cover
     import tree_sitter
@@ -361,6 +368,37 @@ def foreign_definitions(files: Iterable[tuple[str, bytes]]) -> frozenset[str]:
             if _known(name):
                 found.add(name)
     return frozenset(found)
+
+
+def run_foreign_definitions(
+    repo_root: Path, files: Callable[[], Iterable[Path]],
+) -> frozenset[str]:
+    """:func:`foreign_definitions` of the C++ files ``files()`` lists (every
+    one under ``repo_root``, found with no file budget), computed once per
+    analysis run (``discovery.run_memo``): the C++ analyzer and the ObjC
+    analyzer's C++ reading of Objective-C++ files then blank the same
+    macros, so both read one tree of each file."""
+    def compute() -> frozenset[str]:
+        with analyzer_file_budget(None):
+            return foreign_definitions(_read_each(files()))
+    return run_memo(repo_root, ("xpcom_foreign", repo_root), compute)
+
+
+def _read_each(paths: Iterable[Path]) -> Iterator[tuple[str, bytes]]:
+    """``(path, bytes)`` of each readable one of ``paths``."""
+    for path in paths:
+        try:
+            yield str(path), path.read_bytes()
+        except OSError:
+            continue
+
+
+def mentions_table_macro(source: bytes) -> bool:
+    """Whether ``source`` names a table macro anywhere: only such a file's
+    parse depends on which names the tree defines itself."""
+    return b"NS_" in source and any(
+        _known(match.group().decode()) for match in _MACRO_TOKEN.finditer(source)
+    )
 
 
 #: How far a call's arguments may run past its ``(``: an unclosed ``NAME(``

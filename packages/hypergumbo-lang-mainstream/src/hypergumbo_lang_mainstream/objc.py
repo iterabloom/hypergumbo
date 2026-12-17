@@ -166,7 +166,7 @@ import re
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Optional
 
 from hypergumbo_core.library_signatures import load_library_signatures
 from hypergumbo_core.discovery import classify_dot_m_file, find_files
@@ -176,6 +176,7 @@ from hypergumbo_core.ir import (
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
 from hypergumbo_lang_mainstream.header_owner import headers_owned_by, is_objcxx_header
+from hypergumbo_lang_mainstream.cpp_xpcom import mentions_table_macro, run_foreign_definitions
 from hypergumbo_lang_mainstream.objcxx import objcxx_scan
 from hypergumbo_lang_mainstream import cpp as _cpp
 from hypergumbo_core.analyze.base import (
@@ -1962,11 +1963,15 @@ def _objcxx_bare_visible(function: Symbol, before: bytes) -> bool:
     return named in opened
 
 
-def _objcxx_cpp_callers(path: Path, rel_path: str, run: AnalysisRun) -> _ObjCxxCallers:
+def _objcxx_cpp_callers(
+    path: Path, rel_path: str, run: AnalysisRun, foreign: Callable[[], frozenset[str]],
+) -> _ObjCxxCallers:
     """The C++ analyzer's functions and methods of ``path``, read by its own
     parse and symbol pass over the file's C++ view, so each id is the one
     it emits. None when the C++ grammar is missing: sends are then drawn
-    from the file."""
+    from the file. ``foreign()``: the run's XPCOM table names the tree
+    defines itself (``cpp_xpcom.run_foreign_definitions``), asked only of a
+    file that names a table macro, the parse of no other depending on it."""
     try:
         source = path.read_bytes()
     except OSError:  # pragma: no cover - read moments ago by pass 1
@@ -1974,7 +1979,10 @@ def _objcxx_cpp_callers(path: Path, rel_path: str, run: AnalysisRun) -> _ObjCxxC
     containers = objcxx_scan(source).containers
     if not _cpp._analyzer._check_grammar_available():  # pragma: no cover - cpp ships with objc
         return _ObjCxxCallers(containers, [])
-    view, tree = _cpp._analyzer.parse_source(_cpp._analyzer._create_parser(), source)
+    view, tree = _cpp._analyzer.parse_source(
+        _cpp._analyzer._create_parser(), source,
+        foreign() if mentions_table_macro(source) else frozenset(),
+    )
     analysis = _cpp._extract_symbols_from_tree(tree, view, path, rel_path, run)
     functions = [s for s in analysis.symbols if s.kind in ("function", "method")]
     return _ObjCxxCallers(containers, functions)
@@ -2045,8 +2053,20 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
         # Objective-C++: each file's ObjC containers and C++ functions, read
         # once: a function outside the containers is C++'s, a send in one is
         # drawn from it, and a C++ call in an ObjC method can bind one.
+        foreign: list[frozenset[str]] = []
+
+        def run_foreign() -> frozenset[str]:
+            """The run's XPCOM foreign set, found on first need."""
+            if not foreign:
+                foreign.append(run_foreign_definitions(
+                    repo_root, lambda: _cpp.find_cpp_files(repo_root),
+                ))
+            return foreign[0]
+
         _cxx_callers = {
-            objc_file: _objcxx_cpp_callers(objc_file, str(objc_file.relative_to(repo_root)), run)
+            objc_file: _objcxx_cpp_callers(
+                objc_file, str(objc_file.relative_to(repo_root)), run, run_foreign,
+            )
             for objc_file in all_files if _is_objcxx(objc_file)
         }
         for objc_file in all_files:

@@ -2678,6 +2678,12 @@ def within_file_budget(path: Path) -> bool:
     return budget is None or budget.admit(path)
 
 
+def file_budget_active() -> bool:
+    """Whether the running analyzer finds its files under a budget (a
+    ``max_files`` cap): what it finds is then not the whole tree's set."""
+    return _analyzer_budget.get() is not None
+
+
 @contextmanager
 def analyzer_file_budget(limit: int | None) -> Iterator["FileBudget | None"]:
     """Bound :func:`find_files` to ``limit`` files for the enclosed analyzer run.

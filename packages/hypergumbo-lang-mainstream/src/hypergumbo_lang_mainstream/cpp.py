@@ -317,7 +317,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, NamedTuple, Optional, TypeAlias
 
-from hypergumbo_core.discovery import find_files
+from hypergumbo_core.discovery import file_budget_active, find_files
 from hypergumbo_core.module_sets import module_slot
 from hypergumbo_core.ir import (
     AnalysisRun, Edge, NodeId, Span, Symbol, UsageContext, make_pass_id,
@@ -348,7 +348,8 @@ from hypergumbo_lang_mainstream.cpp_templates import (
 )
 from hypergumbo_lang_mainstream.cpp_receivers import CppReceivers, Member, same_but_namespaces
 from hypergumbo_lang_mainstream.cpp_xpcom import (
-    foreign_definitions, runtime_caller, xpcom_macro_calls, xpcom_members, xpcom_parse,
+    foreign_definitions, run_foreign_definitions, runtime_caller, xpcom_macro_calls,
+    xpcom_members, xpcom_parse,
 )
 from hypergumbo_lang_mainstream.header_owner import cpp_headers
 from hypergumbo_lang_mainstream.objcxx import cpp_view
@@ -4949,6 +4950,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
 
     def parse_source(
         self, parser: "tree_sitter.Parser", source: bytes,
+        foreign: Optional[frozenset[str]] = None,
     ) -> "tuple[bytes, tree_sitter.Tree]":
         """The file's own bytes and its parse, first with the attribute
         macros beside a declarator blanked where that has less damage
@@ -4971,13 +4973,18 @@ class CppAnalyzer(TreeSitterAnalyzer):
         ObjC, and for the view itself). A damaged parse is first retried with
         each declaration in a ``for`` condition respelled
         (``for_condition_respelling``), kept when it has less damage, and the
-        later steps parse those bytes.
+        later steps parse those bytes. ``foreign``: the XPCOM table names the
+        tree defines itself, for a caller outside ``analyze()`` (the ObjC
+        analyzer's reading of Objective-C++ files); else the run's.
 
         Inside ``analyze()`` the choice is made once for a file: Pass 2 asks
         again with the bytes returned here and parses the text chosen in
-        Pass 1 (``_respelled``)."""
-        if self._respelled is None:
-            source, _text, tree = self._respell(parser, source)
+        Pass 1 (``_respelled``). A caller that names ``foreign`` is another
+        analyzer, possibly on another thread while this one's run is going,
+        and its set may differ from the run's, so its answer is neither kept
+        nor taken from what is kept."""
+        if self._respelled is None or foreign is not None:
+            source, _text, tree = self._respell(parser, source, foreign)
             return source, tree
         replaced = self._respelled.get(_cpp_digest(source))
         if replaced is not None:
@@ -4985,12 +4992,13 @@ class CppAnalyzer(TreeSitterAnalyzer):
             for at, other in replaced:
                 chosen[at:at + len(other)] = other
             return source, parser.parse(bytes(chosen))
-        source, text, tree = self._respell(parser, source)
+        source, text, tree = self._respell(parser, source, None)
         self._respelled[_cpp_digest(source)] = _cpp_replaced(source, text)
         return source, tree
 
     def _respell(
         self, parser: "tree_sitter.Parser", source: bytes,
+        foreign: Optional[frozenset[str]],
     ) -> "tuple[bytes, bytes, tree_sitter.Tree]":
         """``parse_source``'s bytes, the text of the same length its tree is
         the parse of, and that tree."""
@@ -5002,7 +5010,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
             retry = parser.parse(respelled)
             if c_family_parse_damage(retry) < c_family_parse_damage(tree):
                 tree, parsed = retry, respelled
-        calls = xpcom_macro_calls(tree, parsed, self._xpcom_foreign or frozenset())
+        if foreign is None:
+            foreign = self._xpcom_foreign or frozenset()
+        calls = xpcom_macro_calls(tree, parsed, foreign)
         text, tree = _cpp_blank_attribute_macros(parser, tree, parsed)
         if calls:
             blanked, retry = xpcom_parse(parser, text, calls, _cpp_macro_respelling)
@@ -5079,7 +5089,11 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._table_symbols = []
         self._forward_classes = []
         self._run_files = list(find_cpp_files(repo_root))
-        self._xpcom_foreign = foreign_definitions(self._readable_files(repo_root, max_files))
+        self._xpcom_foreign = (
+            run_foreign_definitions(repo_root, lambda: self._run_files or ())
+            if max_files is None and not file_budget_active()
+            else foreign_definitions(self._readable_files(repo_root, max_files))
+        )
         self._respelled = {}
         try:
             result = super().analyze(repo_root, max_files)

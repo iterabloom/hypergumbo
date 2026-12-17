@@ -336,3 +336,22 @@ def test_the_class_around_a_call_is_named_without_reading_every_member() -> None
     names = {_get_enclosing_class_objc(body, source) for body in bodies}
     assert time.process_time() - began < 2.0
     assert names == {"Big"}
+
+
+def test_a_send_is_drawn_from_the_cpp_symbol_the_run_emits(tmp_path: Path) -> None:
+    """A tree that ``#define``s an XPCOM table macro itself turns the name off
+    for the C++ analyzer (``cpp_xpcom.foreign_definitions``). The ObjC
+    analyzer's C++ reading of an Objective-C++ file must use the run's set
+    too: with none, it blanked ``NS_DECL_ISUPPORTS``, read ``Foo::Bar`` one
+    line lower than the C++ analyzer did, and drew the send from an id no
+    analyzer emits."""
+    _write(tmp_path, {
+        "compat.h": "#define NS_DECL_ISUPPORTS /* this tree's own meaning */\n",
+        "util.cpp": "int u() { return 0; }\n",
+        "a.mm": '#include "compat.h"\n#import <Foundation/Foundation.h>\n'
+                "class Foo {\n public:\n  NS_DECL_ISUPPORTS\n  void Bar(id obj) { [obj ping]; }\n};\n",
+    })
+    cpp_ids = {s.id for s in analyze_cpp(tmp_path).symbols}
+    objc = analyze_objc(tmp_path)
+    sends = [e for e in objc.edges if e.edge_type == "calls" and e.dst.split(":")[-2] == "ping"]
+    assert len(sends) == 1 and sends[0].src in cpp_ids
