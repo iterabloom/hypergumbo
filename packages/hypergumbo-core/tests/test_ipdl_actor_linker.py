@@ -208,6 +208,37 @@ def test_a_namesake_in_another_namespace_is_not_the_actor(tmp_path: Path) -> Non
     assert _pairs(by_id, edges, "dispatches_to") == set()
 
 
+DOUBLE_CPP = """\
+namespace mozilla::dom {
+class VaultParent : public PVaultParent {
+ public:
+  IPCResult RecvTeardown() { return IPC_OK(); }
+};
+}
+"""
+
+
+def test_a_test_double_is_the_actor_only_of_a_test_protocol(tmp_path: Path) -> None:
+    # A test class of the actor's own name is a double, never the class a
+    # production protocol calls; a protocol declared in a test file calls a
+    # test file's class only, as a WebIDL member of a test file does.
+    by_id, edges, _ctx = _link(tmp_path, _vault() | {
+        "dom/test/TestVault.cpp": DOUBLE_CPP,
+        "dom/test/PProbe.ipdl": PVAULT.replace("PVault", "PProbe") % "",
+        "dom/test/ProbeParent.cpp": DOUBLE_CPP.replace("Vault", "Probe"),
+        "dom/ProbeParent.cpp": DOUBLE_CPP.replace("Vault", "Probe"),
+        "dom/test/PLone.ipdl": PVAULT.replace("PVault", "PLone") % "",
+        "dom/LoneParent.cpp": DOUBLE_CPP.replace("Vault", "Lone"),
+    })
+    assert {
+        (by_id[e.src].name, by_id[e.dst].path) for e in edges
+        if e.edge_type == "dispatches_to" and by_id[e.dst].name.endswith("::RecvTeardown")
+    } == {
+        ("PVault::Teardown", "dom/VaultParent.cpp"),
+        ("PProbe::Teardown", "dom/test/ProbeParent.cpp"),
+    }
+
+
 PLATFORM_CPP = """\
 namespace mozilla::dom {
 class VaultChild : public PVaultChild {

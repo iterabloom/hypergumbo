@@ -17,6 +17,9 @@ generated ``PFooParent`` calls the implementation directly:
 - by default the class ``FooParent`` in the protocol's namespace, and only it:
   another class that derives from ``PFooParent`` is never the one called;
 - ``[ParentImpl="ns::Name"]``: that class;
+- of the classes so named, a protocol of a test file calls only those of test
+  files, and any other protocol a test file's (a double) only when no other
+  class has the name (``built_with``);
 - ``[ParentImpl=virtual]``: through a virtual function, so every class deriving
   from ``PFooParent``, directly or through another class, that declares the
   method is a possible receiver and gets an edge.
@@ -58,7 +61,7 @@ from .. import resolved_by
 from ..ir import PASS_VERSION, AnalysisRun, Edge, make_pass_id
 from ..member_names import split_member_name
 from ..pass_silence import silence_reason_for_candidates
-from ._cpp_classes import CppClasses, names_fit, pointed_class
+from ._cpp_classes import CppClasses, built_with, names_fit, pointed_class
 from ._generated_classes import path_affinity
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
@@ -135,9 +138,11 @@ class _Actors:
         via_of = {cls.id: via for cls, via in deriving}
         return [
             (cls, via_of.get(cls.id, ()))
-            for cls in self.cpp.named(named)
-            if cls.qualified_name in wanted
-            and self.side_named(generated, cls.path) == (protocol, side)
+            for cls in built_with([
+                cls for cls in self.cpp.named(named)
+                if cls.qualified_name in wanted
+                and self.side_named(generated, cls.path) == (protocol, side)
+            ], protocol)
         ]
 
     def sent_by(

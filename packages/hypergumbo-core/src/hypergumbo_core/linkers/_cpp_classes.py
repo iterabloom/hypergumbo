@@ -3,12 +3,15 @@
 
 Gecko's IPDL, WebIDL and XPIDL declarations are compiled to C++ that calls
 hand-written classes by a documented naming rule. Their linkers
-(``ipdl_actor`` and its siblings) ask the same three questions of the C++ side,
+(``ipdl_actor`` and its siblings) ask the same four questions of the C++ side,
 answered here once:
 
 - which classes derive from a generated base (:meth:`CppClasses.deriving`),
-- which class a written name means (:meth:`CppClasses.named`), and
-- which method a class answers a name with (:meth:`CppClasses.method`).
+- which class a written name means (:meth:`CppClasses.named`),
+- which method a class answers a name with (:meth:`CppClasses.method`), and
+- which of the classes of one name the code generated from a declaration
+  calls: a test file's double is the class of a test file's declaration
+  (:func:`built_with`).
 
 Every answer is the strict one, because an edge built on a guess is worse than
 none: a name two unrelated classes answer to names neither, an inheritance edge
@@ -31,6 +34,7 @@ from typing import TYPE_CHECKING, Optional
 
 from ..member_names import member_short_name, split_member_name
 from ..overload_arity import arity_bounds
+from ..paths import is_test_node
 from ._transitive_bases import (
     build_inheritance_edge_index,
     collect_transitive_base_origins,
@@ -86,6 +90,21 @@ def names_fit(declared: str, written: str) -> bool:
     """Can ``written`` name the class declared as ``declared``? One of the two
     ends with the other on a ``::`` boundary."""
     return f"::{declared}".endswith(f"::{written}") or f"::{written}".endswith(f"::{declared}")
+
+
+def built_with(found: list["Symbol"], declaration: "Symbol") -> list["Symbol"]:
+    """Of the classes ``found`` for an interface definition's ``declaration``,
+    those the code generated from it calls.
+
+    A declaration in a test file is built with the tests and calls a test
+    file's class only. Any other calls a class outside the test files, and a
+    test file's (a double of the same name) only when no other has the name:
+    a partial checkout may hold the double alone.
+    """
+    in_test = [is_test_node(c.path, c.meta) for c in found]
+    if is_test_node(declaration.path, declaration.meta):
+        return [c for c, test in zip(found, in_test, strict=True) if test]
+    return [c for c, test in zip(found, in_test, strict=True) if not test] or found
 
 
 class CppClasses:

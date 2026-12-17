@@ -46,8 +46,7 @@ from typing import TYPE_CHECKING, NamedTuple, Optional
 
 from ..ir import PASS_VERSION, AnalysisRun, Edge, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
-from ..paths import is_test_node
-from ._cpp_classes import CppClasses, one_function
+from ._cpp_classes import CppClasses, built_with, one_function
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
 if TYPE_CHECKING:
@@ -192,11 +191,9 @@ def _native_classes(
     classes: CppClasses, native: str, member: "Symbol",
 ) -> list["Symbol"]:
     """The classes ``native`` is for ``member`` (module docstring)."""
-    found = [c for c in classes.named(native) if c.qualified_name == native]
-    in_test = [c for c in found if is_test_node(c.path, c.meta)]
-    if is_test_node(member.path, member.meta):
-        return in_test
-    return [c for c in found if c not in in_test] or in_test
+    return built_with(
+        [c for c in classes.named(native) if c.qualified_name == native], member,
+    )
 
 
 def _called(
