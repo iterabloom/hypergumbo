@@ -209,10 +209,12 @@ and are disclosed as named community files.
   length or a pointer of a raw copy (`raw_memory_copy`), the size of an
   allocation (`allocation_size`), the index of a raw array or pointer
   (`raw_index`), or an operand of pointer arithmetic (`pointer_arithmetic`).
-  Such a flow is `precise` and names the lines of the read and of the use.
-  Where that walk cannot decide (a parse error, a `goto`, a call it could not
-  follow) a raw copy is reported by call-graph reachability, marked
-  `approximate`. Handler parameters (`Recv*`) and values read back from a
+  Such a flow is `followed` and names the lines of the read and of the use; it
+  claims that no check was found between them, not that none exists. Where that
+  walk cannot decide (a parse error, a `goto`, a call it could not follow) the
+  function is listed as not walked or as reaching a sink by call path only, and
+  the zone's verdict is withheld, not violated. A value not declared as an
+  integer (a struct's field, an enum class) is not reported. Handler parameters (`Recv*`) and values read back from a
   member by another function are not seen.
 
 ```yaml

@@ -19,13 +19,14 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core import cxx_value_flow
 from hypergumbo_core.cli import cmd_verify_claims
 from hypergumbo_core.cxx_value_flow import (
+    ValueFlowReport,
     analyze_value_flow,
     apply_value_flow,
     arbitrate,
     load_value_flow_rows,
-    summary_line,
     value_escapes,
     value_findings,
 )
@@ -73,8 +74,9 @@ UNCHECKED = {
     "length of memcpy": ([READ, "memcpy(dst, src, len);"], [COPY]),
     "element count of PodCopy": ([READ, "mozilla::PodCopy(dst, src, len);"], [COPY]),
     "std::memmove": ([READ, "std::memmove(dst, src, size_t(len) * 4);"], [COPY]),
-    "a source pointer read whole": (
-        ["void* p;", "if (!ReadParam(aReader, &p)) return false;", "memcpy(dst, p, 4);"], [COPY]),
+    "an address read as an integer": (
+        ["uintptr_t p;", "if (!ReadParam(aReader, &p)) return false;",
+         "memcpy(dst, reinterpret_cast<void*>(p), 4);"], [COPY]),
     "allocation": ([READ, "void* p = malloc(len * sizeof(int));"], [ALLOC]),
     "calloc count": ([READ, "void* p = calloc(len, 4);"], [ALLOC]),
     "new[]": ([READ, "auto* p = new char[len];"], [ALLOC]),
@@ -92,11 +94,6 @@ UNCHECKED = {
     "through a local, a cast and arithmetic": (
         [READ, "size_t n = static_cast<size_t>(len) + 4;", "n <<= 1;", "memcpy(dst, src, n);"],
         [COPY]),
-    "a field of a struct": (["Params p;", "if (!ReadParam(aReader, &p)) return false;",
-                             "memcpy(dst, src, p.mLength);"], [COPY]),
-    "into a field, through the out-parameter": (
-        ["if (!ReadParam(aReader, &aResult->mLen)) return false;",
-         "aResult->mBuf = malloc(aResult->mLen);"], [ALLOC]),
     "through a pointer variable": (["uint32_t* p = &len;", "if (!ReadParam(aReader, p)) return false;",
                                     "memcpy(dst, src, *p);"], [COPY]),
     "non-zero is not a bound": ([READ, "if (len == 0) return true;", "if (!len) return true;",
@@ -107,6 +104,41 @@ UNCHECKED = {
     "a check on one branch only": ([READ, "if (src) { if (len > 64) return false; }",
                                     "memcpy(dst, src, len);"], [COPY]),
     "a debug-only assertion": ([READ, "MOZ_ASSERT(len <= 64);", "memcpy(dst, src, len);"], [COPY]),
+    "an assertion of pre-release builds": (
+        [READ, "MOZ_DIAGNOSTIC_ASSERT(len <= 64);", "memcpy(dst, src, len);"], [COPY]),
+    "a 16-bit length into a smaller array": (
+        ["char out[256]; uint16_t n;", "if (!ReadParam(aReader, &n)) return false;",
+         "memcpy(out, src, n);"], [COPY]),
+    "a narrow length into a buffer of unknown size": (
+        ["uint8_t n;", "if (!ReadParam(aReader, &n)) return false;", "memcpy(dst, src, n);"], [COPY]),
+    "a byte index into an array of 255": (
+        ["int table[0xFF]; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+         "return table[i];"], [INDEX]),
+    "a scaled byte index": (
+        ["int table[256]; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+         "return table[i * 4 + 1];"], [INDEX]),
+    "an array of counted elements": (
+        ["uint16_t out[256]; uint16_t n;", "if (!ReadParam(aReader, &n)) return false;",
+         "PodCopy(out, src, n);"], [COPY]),
+    "an array initialised with its elements": (
+        ["int table[] = {1, /* two */ 2}; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+         "return table[i];"], [INDEX]),
+    "a signed narrow size": (
+        ["int8_t n;", "if (!ReadParam(aReader, &n)) return false;", "void* p = malloc(n);"], [ALLOC]),
+    "an array whose extent is no literal": (
+        ["int table[kCount]; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+         "return table[i];"], [INDEX]),
+    "a table of two dimensions, the first too small": (
+        ["int table[4][256]; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+         "return table[i][0];"], [INDEX]),
+    "an array sized by its string": (
+        ["char s[] = \"abc\"; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+         "return s[i];"], [INDEX]),
+    "an array of binary size": (
+        ["char s[0b100]; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+         "return s[i];"], [INDEX]),
+    "a check of the name's shadow": (
+        [READ, "{ uint32_t len = 4; if (len > 64) return false; }", "memcpy(dst, src, len);"], [COPY]),
     "the loop counter is bounded, the value is not": (
         [READ, "for (uint32_t i = 0; i < len; ++i) { Use(i); }", "memcpy(dst, src, len);"], [COPY]),
     "checked, then read again": ([READ, "if (len > 64) return false;", READ,
@@ -139,8 +171,8 @@ UNCHECKED = {
          "memcpy(dst, src, len);"], [COPY]),
     "an #else": ([READ, "#if A", "Use(1);", "#else", "memcpy(dst, src, len);", "#endif"], [COPY]),
     "an outer loop variable and parentheses": (
-        ["uint32_t i; Params p;", "for (i = 0; i < 4; i++) { ReadParam(aReader, &(p).mLen); }",
-         "memcpy(dst, src, (p).mLen);"], [COPY]),
+        ["uint32_t i;", "for (i = 0; i < 4; i++) { ReadParam(aReader, &(len)); }",
+         "memcpy(dst, src, (len));"], [COPY]),
     "GNU ?:": ([READ, "memcpy(dst, src, len ?: 4);"], [COPY]),
     "a declaration behind a macro": (
         [READ, "void PRIV(Set)(char* a, size_t b);", "memcpy(dst, src, len);"], [COPY]),
@@ -164,6 +196,38 @@ def test_an_unchecked_value_is_reported(tmp_path: Path, name: str) -> None:
 
 
 SAFE = {
+    # Not declared an integer: what reads the struct may have validated it.
+    "a field of a struct": ["Params p;", "if (!ReadParam(aReader, &p)) return false;",
+                            "memcpy(dst, src, p.mLength); void* q = malloc(p.mLength);",
+                            "char* end = dst + p.mLength;"],
+    "into a field, through the out-parameter": [
+        "if (!ReadParam(aReader, &aResult->mLen)) return false;",
+        "aResult->mBuf = malloc(aResult->mLen);"],
+    "an enumerator as a size": ["Kind k;", "if (!ReadParam(aReader, &k)) return false;",
+                                "void* p = malloc(static_cast<size_t>(k));"],
+    "a byte index into an array of 256": [
+        "int table[256]; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;", "return table[i];"],
+    "a byte index into a table of two dimensions": [
+        "int table[256][4]; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+        "return table[i][0];"],
+    "a byte length into rows that hold it": [
+        "char rows[16][64]; uint8_t n;", "if (!ReadParam(aReader, &n)) return false;",
+        "memcpy(rows, src, n);"],
+    "an index cast to a byte": [READ, "int table[256];", "return table[static_cast<uint8_t>(len)];"],
+    "an index cast to a byte, C style": [READ, "int table[256];", "return table[(uint8_t)(len)];"],
+    "an index built as a byte": [READ, "int table[256];", "return table[uint8_t(len)];"],
+    "a narrow allocation": ["uint16_t n;", "if (!ReadParam(aReader, &n)) return false;",
+                            "void* p = malloc(n); auto* q = new char[n * 4 + 1];"],
+    "a 16-bit length into a buffer that holds it": [
+        "char out[65536]; uint16_t n;", "if (!ReadParam(aReader, &n)) return false;",
+        "memcpy(out, src, n);"],
+    "a byte length into an array of wide elements": [
+        "uint32_t out[0x40]; uint8_t n;", "if (!ReadParam(aReader, &n)) return false;",
+        "memcpy(out, src, n);"],
+    "a byte offset into an array of 256": [
+        "char out[256]; uint8_t n;", "if (!ReadParam(aReader, &n)) return false;", "char* e = out + n;"],
+    "a narrow value returned by the read": [
+        "int table[256];", "auto i = ReadParam<uint8_t>(aReader);", "return table[*i];"],
     "read after the copy": ["memcpy(dst, src, len);", READ],
     "upper bound rejects": [READ, "if (len > 64) return false;", "memcpy(dst, src, len);"],
     "upper bound rejects, reversed": [READ, "if (64 < len) { return false; }", "memcpy(dst, src, len);"],
@@ -212,8 +276,8 @@ SAFE = {
                            "if (!n.isValid() || n.value() > 64) return false;", "memcpy(dst, src, len);"],
     "bound on what was computed from it": [READ, "size_t total = len * 4;", "if (total > 64) return false;",
                                            "memcpy(dst, src, len);"],
-    "bound on a function of it": [READ, "size_t need = PageAligned(len);",
-                                  "if (mapping.Size() != need) return false;", "memcpy(dst, src, len);"],
+    "bound on a function of it": [READ, "size_t need = RoundedUp(len);",
+                                  "if (Space(dst) != need) return false;", "memcpy(dst, src, len);"],
     "size of, not value of": [READ, "memcpy(dst, &len, sizeof(len));"],
     "destination is the variable": [READ, "memcpy(&len, src, 4);"],
     "a buffer sized by the value": [READ, "nsCString s;", "s.SetLength(len);", "memcpy(s.Data(), src, len);"],
@@ -256,7 +320,8 @@ def test_a_use_names_its_own_lines(tmp_path: Path) -> None:
     )
     assert finding.source_symbol == finding.sink_symbol == nodes[0]["id"]
     assert finding.path == [nodes[0]["id"]]
-    assert (finding.confidence, finding.analysis_method) == ("precise", "ddg")
+    assert (finding.confidence, finding.analysis_method) == ("followed", "cxx_value_flow")
+    assert finding.walk_verdict == ""
     assert finding.source_primitives == ("chrome/common/ipc_message_utils.ReadParam",)
     assert finding.to_dict()["value_route"] == list(finding.value_route)
 
@@ -267,6 +332,20 @@ def test_a_table_at_file_scope_is_a_raw_array(tmp_path: Path) -> None:
     assert _zones(raw) == [INDEX]
     _, checked = _analyze(tmp_path, table + _body(READ, "return kOk[len];"))
     assert _zones(checked) == []
+
+
+def test_an_extent_may_be_a_constant_of_the_file(tmp_path: Path) -> None:
+    """A byte cannot pass 256 elements; it can pass 255."""
+    read = ["uint8_t i;", "if (!ReadParam(aReader, &i)) return false;", "return kTable[i];"]
+    for size, zones in ((256, []), (255, [INDEX])):
+        scope = (f"static int kTable[kSize];\nstatic const size_t kSize = {size};\n"
+                 "static const size_t kOther = kSize * 2;\nstatic const int kUnset;\n")
+        _, result = _analyze(tmp_path, scope + _body(*read))
+        assert _zones(result) == zones
+    _, clamped = _analyze(tmp_path, "constexpr int kOne = 1;\n" + _body(
+        "int wide[256]; uint8_t i;", "if (!ReadParam(aReader, &i)) return false;",
+        "return wide[i + kElsewhere] + wide[i + 0] + wide[i + kOne];"))
+    assert [u.text for f in clamped.facts.values() for u in f.uses] == ["wide[i + kOne]"]
 
 
 # -- callees ----------------------------------------------------------------
@@ -315,6 +394,14 @@ def test_a_value_is_followed_into_a_resolved_callee(tmp_path: Path) -> None:
                  id="a CheckedInt parameter"),
     pytest.param(_CALLEE.replace("  memcpy", "  goto out;\n  memcpy"), [READ, "Fill(dst, len);"], {},
                  id="a callee with a goto"),
+    pytest.param(_CALLEE, ["Kind k;", "if (!ReadParam(aReader, &k)) return false;", "Fill(dst, k);"],
+                 {}, id="not an integer in the caller"),
+    pytest.param(_CALLEE.replace("memcpy(out, kZero, n)", "mBuf = malloc(n)"),
+                 ["uint8_t b;", "if (!ReadParam(aReader, &b)) return false;", "Fill(dst, b);"], {},
+                 id="a byte, to a callee that allocates"),
+    pytest.param("void Fill(char* out, size_t n) {\n  char all[256];\n  memcpy(all, kZero, n);\n}\n",
+                 ["uint8_t b;", "if (!ReadParam(aReader, &b)) return false;", "Fill(dst, b);"], {},
+                 id="a byte, to a callee with room for it"),
 ])
 def test_a_callee_that_is_safe_or_unsure_reports_nothing(
     tmp_path: Path, callee: str, lines: list[str], meta: dict,
@@ -322,6 +409,52 @@ def test_a_callee_that_is_safe_or_unsure_reports_nothing(
     _, result = _with_callee(tmp_path, callee, *lines, **meta)
     assert len(result.facts) == 1
     assert _zones(result) == []
+
+
+_LIMIT = "void Fill(char* out, {param}) {{\n{body}}}\n"
+
+
+@pytest.mark.parametrize(("param", "body", "lines", "zones"), [
+    pytest.param("size_t n", "  if (n > 8) MOZ_CRASH();\n", ["Fill(dst, len);"], [],
+                 id="crashes when too large"),
+    pytest.param("size_t n", "  if (!out) { NS_ENSURE_TRUE_VOID(n < 8); return; }\n  MOZ_RELEASE_ASSERT(n < 8);\n",
+                 ["Fill(dst, len);"], [COPY], id="one way out through a returning macro"),
+    pytest.param("size_t n", "  if (!out) return;\n  if (n > 8) MOZ_CRASH();\n", ["Fill(dst, len);"],
+                 [COPY], id="checks on one way out only"),
+    pytest.param("size_t n", "  if (n > 8) Log(n);\n", ["Fill(dst, len);"], [COPY], id="only logs"),
+    pytest.param("size_t& n", "  Elsewhere(n);\n", ["Fill(dst, len);"], [], id="may change it"),
+    pytest.param("const size_t& n", "  Elsewhere(n);\n", ["Fill(dst, len);"], [COPY],
+                 id="cannot change it"),
+    pytest.param("size_t n", "  return n <= 8;\n", ["if (!Fill(dst, len)) return false;"], [],
+                 id="its answer is the check"),
+    pytest.param("size_t n", "  return n <= 8;\n", ["bool ok = true;", "ok = Fill(dst, len);",
+                                                  "if (!ok) return false;"], [],
+                 id="its answer, kept"),
+])
+def test_a_check_made_by_the_callee_counts_in_the_caller(
+    tmp_path: Path, param: str, body: str, lines: list[str], zones: list[str],
+) -> None:
+    callee = _LIMIT.format(param=param, body=body)
+    source = callee + _body(READ, *lines, "memcpy(dst, src, len);")
+    at = next(n for n, t in enumerate(source.splitlines(), 1) if "Fill(dst" in t)
+    nodes, _ = _analyze(tmp_path, source, ["Fill", "Read"])
+    _, result = _analyze(tmp_path, source, ["Fill", "Read"], [_call(nodes[1], nodes[0], at)])
+    assert _zones(result) == zones
+
+
+def test_two_candidates_one_of_which_may_change_it(tmp_path: Path) -> None:
+    """Overloads the map could not tell apart: no body is followed, and the
+    value is not called unchecked after a call that may have bounded it."""
+    for second, zones in (("size_t&", []), ("size_t", [COPY])):
+        source = (
+            "void Fill(char* out, size_t n) {\n  mLength = n;\n}\n"
+            f"void Fill(char* out, {second} n) {{\n  mOther = n;\n}}\n"
+            + _body(READ, "Fill(dst, len);", "memcpy(dst, src, len);"))
+        names = ["Fill", "Fill", "Read"]
+        nodes, _ = _analyze(tmp_path, source, names)
+        _, result = _analyze(tmp_path, source, names, [
+            _call(nodes[2], nodes[0], 10), _call(nodes[2], nodes[1], 10)])
+        assert _zones(result) == zones
 
 
 def test_a_value_a_callee_keeps_has_left(tmp_path: Path) -> None:
@@ -340,23 +473,24 @@ def test_recursion_and_depth_end(tmp_path: Path) -> None:
     nodes, _ = _analyze(tmp_path, source, ["Fill", "Read"])
     _, result = _analyze(tmp_path, source, ["Fill", "Read"], [
         _call(nodes[1], nodes[0], 8), _call(nodes[0], nodes[0], 2)])
-    assert _zones(result) == [COPY]
+    (finding,) = value_findings(result)  # one place, by its shortest route
+    assert finding.path == [nodes[1]["id"], nodes[0]["id"]]
 
 
 def test_a_param_traits_typedef_names_the_callee(tmp_path: Path) -> None:
-    """``typedef mozilla::ipc::ByteBuf paramType;`` then
+    """``typedef ns::Parcel paramType;`` then
     ``aResult->Allocate(n)``: no resolver followed the typedef, and the map
-    holds exactly one ``ByteBuf::Allocate``."""
-    (tmp_path / "ByteBuf.h").write_text(
+    holds exactly one ``Parcel::Allocate``."""
+    (tmp_path / "Parcel.h").write_text(
         "bool Allocate(size_t n) {\n  mData = malloc(n);\n  return true;\n}\n")
     source = (
-        "template <> struct ParamTraits<ByteBuf> {{\n  {alias}\n"
+        "template <> struct ParamTraits<Parcel> {{\n  {alias}\n"
         "  static bool Read(MessageReader* aReader, paramType* aResult) {{\n"
         "    uint32_t len;\n    {read}\n    return aResult->Allocate(len);\n  }}\n}};\n")
-    nodes = [_symbol("ns::ByteBuf::Allocate", 1, 4, "ByteBuf.h"), _symbol("Read", 3, 7)]
+    nodes = [_symbol("ns::Parcel::Allocate", 1, 4, "Parcel.h"), _symbol("Read", 3, 7)]
     for alias, expected in (
-        ("typedef ns::ByteBuf paramType;", [ALLOC]),
-        ("using paramType = ns::ByteBuf;", [ALLOC]),
+        ("typedef ns::Parcel paramType;", [ALLOC]),
+        ("using paramType = ns::Parcel;", [ALLOC]),
         ("typedef ns::Other paramType;", []),
         ("int mUnrelated;", []),
     ):
@@ -375,13 +509,13 @@ def test_a_param_traits_typedef_names_the_callee(tmp_path: Path) -> None:
 def test_an_unwalked_function_says_so(tmp_path: Path, lines: list[str], why: str) -> None:
     _, result = _analyze(tmp_path, _body(*lines))
     assert [f.uncovered for f in result.facts.values()] == [why]
-    assert "NOT walked: 1 (a.cpp (" + why in summary_line(result, 0)
+    assert value_findings(result) == []  # nor what was found before it gave up
     (escape,) = [e for e in value_escapes(result) if e.construct == "unwalked_function"]
     assert (escape.source, escape.site_line) == (f"not walked: {why}", 3)
 
 
 @pytest.mark.parametrize(("lines", "leaves"), [
-    (["if (!ReadParam(aReader, aPid)) return false;"], True),
+    (["if (!ReadParam(aReader, aOut)) return false;"], True),
     (["if (!ReadParam(aReader, &mLen)) return false;"], True),
     (["if (!ReadParam(aReader, &len)) return false;", "mCount = len;"], True),
     (["if (!ReadParam(aReader, &len)) return false;", "aOut[0] = len;"], True),
@@ -403,8 +537,46 @@ def test_an_expression_past_pythons_stack_is_not_walked(tmp_path: Path) -> None:
     deep = "(" * 3000 + "len" + ")" * 3000
     _, result = _analyze(tmp_path, _body(READ, f"memcpy(dst, src, {deep});"))
     assert [f.uncovered for f in result.facts.values()] == ["nested too deeply"]
+    assert [f.unread_lines for f in result.facts.values()] == [{3}]
     assert value_findings(result) == []
-    assert len(value_escapes(result)) == 1
+    assert [e.construct for e in value_escapes(result)] == ["unwalked_function"]
+
+
+def test_the_work_on_one_function_is_bounded(tmp_path: Path, monkeypatch) -> None:
+    """Past the bound a function is not walked, and listed as that."""
+    source = _body(*[f"uint32_t v{i}; ReadParam(aReader, &v{i}); bool b{i} = v{i} < 9;"
+                     for i in range(40)], READ, "memcpy(dst, src, len);")
+    _, walked = _analyze(tmp_path, source)
+    assert _zones(walked) == [COPY]
+    monkeypatch.setattr(cxx_value_flow, "MAX_WORK", 2000)
+    _, bounded = _analyze(tmp_path, source)
+    assert [f.uncovered for f in bounded.facts.values()] == ["too large"]
+    assert _zones(bounded) == [] and len(value_escapes(bounded)) == 1
+
+
+def test_a_comparison_costs_no_more_than_the_state_it_splits(tmp_path: Path) -> None:
+    """``bool b = v < 9;`` with n reads held: work grows as n squared, not cubed.
+
+    Counted in the walk's own units, which include the paths touched.
+    """
+    def work(n: int) -> int:
+        spent = []
+
+        class Counting(cxx_value_flow._Walk):
+            def _exit(self, st) -> None:
+                spent.append(self.spent)
+                super()._exit(st)
+
+        body = _body(*[f"uint32_t v{i}; ReadParam(aReader, &v{i}); bool b{i} = v{i} < 9;"
+                       for i in range(n)])
+        original, cxx_value_flow._Walk = cxx_value_flow._Walk, Counting
+        try:
+            _analyze(tmp_path, body)
+        finally:
+            cxx_value_flow._Walk = original
+        return spent[-1]
+
+    assert work(160) < 5 * work(80)
 
 
 def test_a_missing_file_is_no_error(tmp_path: Path) -> None:
@@ -430,45 +602,45 @@ _MEMCPY = "cpp:external:0-0:memcpy:external_symbol"
 
 
 @pytest.mark.parametrize(("lines", "zone", "kept"), [
-    # The slice's false flow: Recv() copies before the pid is read.
-    (["if (!Recv(reply)) return false;", READ, "Use(len);"], COPY, False),
-    (["if (!Recv(reply)) return false;", READ, "Use(len);"], "network", False),
+    # Flush() copies before anything is read.
+    (["if (!Flush(dst)) return false;", READ, "Use(len);"], COPY, False),
+    (["if (!Flush(dst)) return false;", READ, "Use(len);"], "network", False),
     # Controls: the value enters the call, or sits where the call may look.
-    ([READ, "Recv(reply, len);"], COPY, True),
-    (["if (!ReadParam(aReader, &mLen)) return false;", "Recv(reply);"], COPY, True),
-    ([READ, "Recv(reply);"], COPY, False),
+    ([READ, "Flush(dst, len);"], COPY, True),
+    (["if (!ReadParam(aReader, &mLen)) return false;", "Flush(dst);"], COPY, True),
+    ([READ, "Flush(dst);"], COPY, False),
     # A bounds check does not stop a value from being sent.
-    ([READ, "if (len > 64) return false;", "Recv(reply, len);"], "network", True),
-    ([READ, "if (len > 64) return false;", "Recv(reply, len);"], COPY, False),
-    ([READ, "if (len > 64) return false;", "mLen = len;", "Recv(reply);"], "network", True),
-    ([READ, "Recv(reply, Hash(len));"], "network", True),
-    (["bool ok;", "if (!ReadParam(aReader, &ok)) return false;", "Recv(reply, ok);"],
+    ([READ, "if (len > 64) return false;", "Flush(dst, len);"], "network", True),
+    ([READ, "if (len > 64) return false;", "Flush(dst, len);"], COPY, False),
+    ([READ, "if (len > 64) return false;", "mLen = len;", "Flush(dst);"], "network", True),
+    ([READ, "Flush(dst, Hash(len));"], "network", True),
+    (["bool ok;", "if (!ReadParam(aReader, &ok)) return false;", "Flush(dst, ok);"],
      "network", True),
-    (["if (!ReadParam(aReader, &mOk)) return false;", "Recv(reply);"], "network", True),
-    (["Key k;", "if (!ReadParam(aReader, &k)) return false;", "Recv(reply, k.mBytes[0]);"],
+    (["if (!ReadParam(aReader, &mOk)) return false;", "Flush(dst);"], "network", True),
+    (["Key k;", "if (!ReadParam(aReader, &k)) return false;", "Flush(dst, k.mBytes[0]);"],
      "network", True),
-    (["if (!ReadParam(aReader, aOk)) return false;", "Recv(reply);"], "network", True),
+    (["if (!ReadParam(aReader, aOk)) return false;", "Flush(dst);"], "network", True),
     # Filled through something the walk has no name for: any call may have it.
-    (["if (!ReadParam(aReader, &v[3])) return false;", "Recv(v);"], COPY, True),
-    (["if (!ReadParam(aReader, &len)) { Recv(reply); return false; }"], "network", False),
+    (["if (!ReadParam(aReader, &v[3])) return false;", "Flush(v);"], COPY, True),
+    (["if (!ReadParam(aReader, &len)) { Flush(dst); return false; }"], "network", False),
     # Read before the call only on the next turn of the loop: still before it.
-    (["uint32_t n = 0;", "while (src) { Recv(n);", READ, "n = len; }"], COPY, True),
+    (["uint32_t n = 0;", "while (src) { Flush(n);", READ, "n = len; }"], COPY, True),
     # Not walked: the reachability answer stands.
-    (["if (!Recv(reply)) return false;", READ, "goto out;"], COPY, True),
+    (["if (!Flush(dst)) return false;", READ, "goto out;"], COPY, True),
 ])
 def test_reachability_is_kept_only_from_a_call_the_value_enters(
     tmp_path: Path, lines: list[str], zone: str, kept: bool,
 ) -> None:
     source = _body(*lines)
-    recv = _symbol("Recv", 1, 9, "recv.cpp")
+    flush = _symbol("Flush", 1, 9, "flush.cpp")
     nodes, _ = _analyze(tmp_path, source)
-    at = next(n for n, t in enumerate(source.splitlines(), 1) if "Recv(" in t)
-    edges = [_call(nodes[0], recv, at),
-             {"src": recv["id"], "dst": _MEMCPY, "type": "calls", "line": 5}]
+    at = next(n for n, t in enumerate(source.splitlines(), 1) if "Flush(" in t)
+    edges = [_call(nodes[0], flush, at),
+             {"src": flush["id"], "dst": _MEMCPY, "type": "calls", "line": 5}]
     result = analyze_value_flow(tmp_path, nodes, edges, ROWS)
-    before = _structural(nodes[0], recv["id"], _MEMCPY, zone)
+    before = _structural(nodes[0], flush["id"], _MEMCPY, zone)
     after = arbitrate([before], result, edges, {nodes[0]["id"]: set()})
-    assert [f.path for f in after] == ([[nodes[0]["id"], recv["id"]]] if kept else [])
+    assert [f.path for f in after] == ([[nodes[0]["id"], flush["id"]]] if kept else [])
 
 
 def test_arbitration_leaves_what_it_cannot_decide(tmp_path: Path) -> None:
@@ -502,9 +674,9 @@ def test_a_sink_the_function_calls_in_another_zone(tmp_path: Path) -> None:
 def _verify(root: Path, capsys, source: str, zone: str, *, overlay=("gecko_ipc",), **args):
     from argparse import Namespace
 
-    nodes, _ = _analyze(root, source, ["Recv", "Read"])
+    nodes, _ = _analyze(root, source, ["Flush", "Read"])
     at = {name: next(n for n, t in enumerate(source.splitlines(), 1) if name in t)
-          for name in ("memcpy(", "ReadParam(", "!Recv(")}
+          for name in ("memcpy(", "ReadParam(", "!Flush(")}
 
     def external(src: dict, name: str, line: int) -> dict:
         return {"src": src["id"], "dst": f"cpp:external:0-0:{name}:external_symbol",
@@ -514,7 +686,7 @@ def _verify(root: Path, capsys, source: str, zone: str, *, overlay=("gecko_ipc",
 
     edges = [external(nodes[0], "memcpy", at["memcpy("]),
              external(nodes[1], "ReadParam", at["ReadParam("]),
-             _call(nodes[1], nodes[0], at["!Recv("])]
+             _call(nodes[1], nodes[0], at["!Flush("])]
     map_path = root / "map.json"
     map_path.write_text(json.dumps({
         "schema_version": SCHEMA_VERSION, "view": "behavior_map", "nodes": nodes, "edges": edges}))
@@ -523,34 +695,75 @@ def _verify(root: Path, capsys, source: str, zone: str, *, overlay=("gecko_ipc",
         "claims:\n  - id: C\n    text: t\n    constraint:\n      taint_flow:\n"
         f"        source_taint: ipc_message\n        prohibited_sink_zone: {zone}\n")
     rc = cmd_verify_claims(Namespace(
-        path=str(root), input=str(map_path), claims=str(claims), json=False, format=None,
+        path=str(root), input=str(map_path), claims=str(claims), format=None,
         taint_overlay=list(overlay), taint_sources=None, taint_sinks=None, taint_sanitizers=None,
         **args))
     out = capsys.readouterr()
     return rc, out.out, out.err
 
 
-_RECV = "bool Recv(char* p) {\n  memcpy(p, fds, 4);\n  return true;\n}\n"
+_FLUSH = "bool Flush(char* p) {\n  memcpy(p, kEmpty, 4);\n  return true;\n}\n"
 
 
 def test_the_flow_that_runs_backwards_is_gone_and_the_claim_not_confirmed(
     tmp_path: Path, capsys,
 ) -> None:
     """Reachability alone reports this pair (the control drops the rows)."""
-    source = _RECV + _body("if (!Recv(dst)) return false;",
-                           "if (!ReadParam(aReader, aPid)) return false;")
+    source = _FLUSH + _body("if (!Flush(dst)) return false;",
+                           "if (!ReadParam(aReader, aOut)) return false;")
     rc, out, _ = _verify(tmp_path, capsys, source, COPY)
     assert rc == 4 and "Verdict: inconclusive" in out
-    assert "1 function(s) that read such a value walked, 0 unchecked use(s) found" in out
-    assert "1 call-reachability flow(s) it contradicts removed" in out
+    assert ("No value read from an IPC message was found used as the length or a pointer "
+            "of a raw copy without an upper-bound check.") in out
+    assert "1 function(s) that read such a value were walked; 0 use(s)" in out
+    assert "1 call-graph flow(s) it contradicts removed." in out
+    assert "NOT walked" not in out and "By call path only" not in out
+
+
+def test_a_function_not_walked_is_listed_apart_from_the_followed_flows(
+    tmp_path: Path, capsys,
+) -> None:
+    """Its call path to a copy is no finding beside a followed one."""
+    source = _FLUSH + _body("if (!Flush(dst)) return false;", READ, "goto out;", "out:", "return true;")
+    rc, out, _ = _verify(tmp_path, capsys, source, COPY)
+    assert rc == 4 and "Verdict: inconclusive" in out
+    _, listed = out.split("NOT walked: 1 function(s)")
+    assert ":Read:function (goto)" in listed
+    assert "By call path only: 1 function(s)" in listed
+    assert ":Read:function -> string.memcpy" in listed
+    assert "unsanitized ipc_message" not in out
+
+
+def test_json_carries_the_route_the_method_and_what_was_not_walked(
+    tmp_path: Path, capsys,
+) -> None:
+    source = _FLUSH + _body("if (!Flush(dst)) return false;", READ,
+                            *["memcpy(dst, src, len);"] * 12)
+    rc, out, _ = _verify(tmp_path, capsys, source, COPY, json_output=True)
+    report = json.loads(out)
+    (verdict,) = report["verdicts"]
+    assert rc == 1 and "And 2 more, in --json." in verdict["details"]
+    assert len(verdict["evidence"]) == 12
+    assert {(e["confidence"], e["analysis_method"]) for e in verdict["evidence"]} == {
+        ("followed", "cxx_value_flow")}
+    assert all(e["value_route"] for e in verdict["evidence"])
+    scope = report["dataflow_coverage"]
+    assert scope["walk_verdicts"]["unrecorded"] == 0
+    (run,) = scope["cxx_value_flow"]
+    assert (run["functions_walked"], run["uses_found"], run["not_walked"]) == (1, 12, [])
+    assert "except cxx_value_flow" in scope["inclusion_decided_by"]
 
 
 def test_a_non_call_sink_is_a_zone_a_claim_can_name(tmp_path: Path, capsys) -> None:
-    source = _RECV + _body("if (!Recv(dst)) return false;", READ, "char* end = dst + len;")
+    source = _FLUSH + _body("if (!Flush(dst)) return false;", READ, "char* end = dst + len;")
     rc, out, _ = _verify(tmp_path, capsys, source, PTR)
     assert rc == 1
     assert "read at a.cpp:8 ReadParam(aReader, &len)" in out
     assert "used as offset at a.cpp:9 dst + len" in out
+    assert ("1 place(s) where a value read from an IPC message is used as an offset added to a "
+            "raw pointer with no upper-bound check found between the read and the use (followed "
+            "through the code): (1) read at") in out
+    assert "unsanitized ipc_message" not in out and "precise" not in out
     rc, _, err = _verify(tmp_path, capsys, source, PTR, overlay=())
     assert rc == 2 and "pass --taint-overlay gecko_ipc" in err
     rc, _, _ = _verify(tmp_path, capsys, source, PTR, no_default_overlays=True)
@@ -560,14 +773,14 @@ def test_a_non_call_sink_is_a_zone_a_claim_can_name(tmp_path: Path, capsys) -> N
 
 def test_without_the_rows_the_backwards_flow_is_reported(tmp_path: Path) -> None:
     """The control of the two above, at the seam: same findings in, kept out."""
-    nodes, _ = _analyze(tmp_path, _RECV + _body("if (!Recv(dst)) return false;", READ),
-                        ["Recv", "Read"])
+    nodes, _ = _analyze(tmp_path, _FLUSH + _body("if (!Flush(dst)) return false;", READ),
+                        ["Flush", "Read"])
     edges = [_call(nodes[1], nodes[0], 7),
              {"src": nodes[0]["id"], "dst": _MEMCPY, "type": "calls", "line": 2}]
     flow = _structural(nodes[1], nodes[0]["id"], _MEMCPY)
     args = (tmp_path, nodes, edges)
-    assert apply_value_flow(*args, [], [flow], [], frozenset(), [], []) == [flow]
-    assert apply_value_flow(*args, [ROWS], [flow], [], frozenset(), [], []) == []
+    assert apply_value_flow(*args, [], [flow], [], frozenset(), [], ValueFlowReport()) == [flow]
+    assert apply_value_flow(*args, [ROWS], [flow], [], frozenset(), [], ValueFlowReport()) == []
 
 
 def test_on_the_real_analyzer_map(tmp_path: Path) -> None:

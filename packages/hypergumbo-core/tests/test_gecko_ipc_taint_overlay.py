@@ -74,13 +74,13 @@ def _resolved(caller: str, callee: str, line: int) -> dict:
             "is_resolved": True, "meta": {}}
 
 
-_READ_BUFFER = "cpp:ipc/glue/Buf.cpp:10-30:ReadBuffer:function"
-_COPY_ONLY = "cpp:ipc/glue/Buf.cpp:40-45:CopyOnly:function"
-_NO_HEADER = "cpp:ipc/glue/Other.cpp:5-9:ReadElsewhere:function"
-_NEW_SPELLING = "cpp:ipc/glue/A.cpp:1-9:ReadResult:function"
-_OLD_SPELLING = "cpp:ipc/glue/B.cpp:1-9:ReadIntro:function"
-_SPECIALISED = "cpp:dom/cache/IPCUtils.h:20-30:ParamTraits<nsresult>..Read:method"
-_UNSPECIALISED = "cpp:ipc/glue/NodeChannel.cpp:29-34:IPC..ParamTraits..Read:method"
+_READ_BUFFER = "cpp:x/Buf.cpp:10-30:ReadBuffer:function"
+_COPY_ONLY = "cpp:x/Buf.cpp:40-45:CopyOnly:function"
+_NO_HEADER = "cpp:x/Other.cpp:5-9:ReadElsewhere:function"
+_NEW_SPELLING = "cpp:x/A.cpp:1-9:ReadResult:function"
+_OLD_SPELLING = "cpp:x/B.cpp:1-9:ReadIntro:function"
+_SPECIALISED = "cpp:x/Traits.h:20-30:ParamTraits<nsresult>..Read:method"
+_UNSPECIALISED = "cpp:x/Node.cpp:40-48:IPC..ParamTraits..Read:method"
 
 
 def _edges() -> list[dict]:
@@ -196,12 +196,25 @@ def _run(tmp_path: Path, overlays: list[str] | None,
 
 
 def test_cli_overlay_flag_finds_the_flow(tmp_path: Path, capsys) -> None:
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x/Buf.cpp").write_text(
+        "bool ReadBuffer(MessageReader* aReader, char* aOut) {\n  uint32_t len;\n"
+        "  if (!ReadParam(aReader, &len)) return false;\n  memcpy(aOut, kSrc, len);\n"
+        "  Done();\n  Done();\n  Done();\n  return true;\n}\n")
     rc = _run(tmp_path, ["gecko_ipc"])
     out = capsys.readouterr()
     assert rc == 1, out
-    assert "ReadBuffer" in out.out
+    assert "used as length at x/Buf.cpp:4 memcpy(aOut, kSrc, len)" in out.out
     # Disclosed as community rows named by flag.
     assert "provenance: community" in out.err
+
+
+def test_cli_overlay_without_the_source_claims_nothing(tmp_path: Path, capsys) -> None:
+    """A map whose source is gone: a call path alone is listed, not reported."""
+    rc = _run(tmp_path, ["gecko_ipc"])
+    out = capsys.readouterr().out
+    assert rc == 4
+    assert "By call path only: 1 function(s)" in out and "ReadBuffer:function" in out
 
 
 def test_cli_without_the_flag_cannot_express_the_claim(tmp_path: Path, capsys) -> None:

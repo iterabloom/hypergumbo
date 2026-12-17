@@ -79,7 +79,8 @@ being asserted by this module. Structural analysis produces ``approximate``
 confidence; the ADR-0017 §3a data-dependence walk produces ``precise`` where it
 confirms a dependence and ``approximate`` everywhere else, including where it
 never ran (the ``analysis_method`` field records the separate ``ddg`` /
-``ddg_mixed`` / ``structural`` axis). A verdict's ``analysis_methods``
+``ddg_mixed`` / ``structural`` axis). A C++ value-flow finding, which an overlay
+run adds, is ``followed`` / ``cxx_value_flow`` and worded by its own rows. A verdict's ``analysis_methods``
 breakdown and each evidence row's ``confidence`` / ``analysis_method``
 report what actually happened; no confidence label is hardcoded here, so a
 ``precise`` finding stays distinguishable from a structural one.
@@ -304,6 +305,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Collection, NamedTuple, Optional
 
 if TYPE_CHECKING:
+    from .cxx_value_flow import ZoneWording
     from .taint import TaintFlowFinding
 
 import yaml
@@ -5971,6 +5973,10 @@ def _flow_identity(v: "TaintFlowFinding") -> tuple[Any, ...]:
 #: The full sets are always in the structured ``evidence`` row.
 _MAX_RENDERED_PRIMITIVES = 3
 
+#: How many followed flows a verdict's sentence spells out; each is its own
+#: read and use, so a cut-off one is a place the reader would not see.
+_MAX_FOLLOWED_ROWS = 10
+
 
 def _render_primitives(names: "tuple[str, ...]") -> str:
     """Comma-joined primitive names, capped with an explicit remainder."""
@@ -6009,10 +6015,29 @@ def _render_flow(v: "TaintFlowFinding") -> str:
             f", the value returned to it by {len(v.source_returned_by)} "
             "function(s)"
         )
-    # A value followed step by step names its own lines.
-    if v.value_route:
-        row += f": {'; '.join(v.value_route)}"
     return row
+
+
+def _followed_details(
+    distinct: list["TaintFlowFinding"], wording: "ZoneWording",
+) -> str:
+    """The sentence of a violated claim whose flows were followed value by value.
+
+    It claims what that walk established and no more: a read, a use, and no
+    check FOUND in between. "Unsanitized" and "precise" are the call-graph
+    arm's words and would say the rest was judged.
+    """
+    places = " ".join(
+        f"({n}) {'; '.join(v.value_route)}."
+        for n, v in enumerate(distinct[:_MAX_FOLLOWED_ROWS], 1))
+    more = len(distinct) - _MAX_FOLLOWED_ROWS
+    aside = f"; {wording.aside}" if wording.aside else ""
+    return (
+        f"{len(distinct)} place(s) where a {wording.value} is used as "
+        f"{wording.noun} with no upper-bound check found between the read and "
+        f"the use (followed through the code{aside}): {places}"
+        + (f" And {more} more, in --json." if more > 0 else "")
+    )
 
 
 def _flow_evidence_dict(v: "TaintFlowFinding") -> dict[str, Any]:
@@ -6300,6 +6325,7 @@ def verify_taint_claim(
     credited_user_summaries: "AbstractSet[str] | None" = None,
     withheld_community_summaries: "Sequence[str]" = (),
     withheld_community_trust: "Sequence[str]" = (),
+    followed_wording: "Mapping[tuple[str, str], ZoneWording] | None" = None,
 ) -> ClaimVerdict:
     """Verify a taint claim and stamp the fidelity behind the answer.
 
@@ -6314,6 +6340,7 @@ def verify_taint_claim(
         credited_user_summaries=credited_user_summaries,
         withheld_community_summaries=withheld_community_summaries,
         withheld_community_trust=withheld_community_trust,
+        followed_wording=followed_wording,
     )
     if coverage is not None:
         verdict.analysis_fidelity = dict(coverage.analysis_fidelity)
@@ -6331,6 +6358,7 @@ def _verify_taint_claim_uncredited(
     credited_user_summaries: "AbstractSet[str] | None" = None,
     withheld_community_summaries: "Sequence[str]" = (),
     withheld_community_trust: "Sequence[str]" = (),
+    followed_wording: "Mapping[tuple[str, str], ZoneWording] | None" = None,
 ) -> ClaimVerdict:
     """Verify a single taint-flow claim against propagation findings.
 
@@ -6374,6 +6402,9 @@ def _verify_taint_claim_uncredited(
                 "verify_taint_claim cannot assert anything."
             ),
         )
+
+    # A zone the C++ value walk decides is worded by what that walk asks.
+    wording = (followed_wording or {}).get((tf.source_taint, tf.prohibited_sink_zone))
 
     # Filter findings matching this claim's taint label and sink zone.
     #
@@ -6741,6 +6772,15 @@ def _verify_taint_claim_uncredited(
                     f"calls."
                 ),
             })
+        clean = (
+            f"No unsanitized {tf.source_taint} data reaches "
+            f"{tf.prohibited_sink_zone} zone."
+        )
+        if wording is not None:
+            clean = (
+                f"No {wording.value} was found used as {wording.noun} without "
+                f"an upper-bound check."
+            )
         return ClaimVerdict(
             claim_id=claim.id,
             claim_text=claim.text,
@@ -6750,8 +6790,7 @@ def _verify_taint_claim_uncredited(
             evidence=_deferred_evidence,
             evidence_count=deferred_flows,
             details=(
-                f"No unsanitized {tf.source_taint} data reaches "
-                f"{tf.prohibited_sink_zone} zone."
+                f"{clean}"
                 f"{sanitized_clause}{resource_naming_clause}{trusted_sink_clause}"
                 f"{command_line_clause}{excluded_clause}{deferred_clause}"
             ),
@@ -6970,6 +7009,9 @@ def _verify_taint_claim_uncredited(
             for v in distinct_violations[:_MAX_EVIDENCE_ROWS]
         ],
         details=(
+            f"{_followed_details(distinct_violations, wording)}{excluded_clause}"
+            if wording is not None and all(v.value_route for v in distinct_violations)
+            else
             f"{len(violations)} unsanitized {tf.source_taint} flow(s)"
             f"{distinct_clause}{pair_clause} "
             f"to {tf.prohibited_sink_zone} zone "
@@ -7170,6 +7212,7 @@ def verify_claims(
     withheld_community_trust: "Sequence[str]" = (),
     blind_by_source_taint: Mapping[str, ScopedBlindness] | None = None,
     sink_zone_gaps: Mapping[tuple[str, str], SinkZoneGap] | None = None,
+    followed_wording: "Mapping[tuple[str, str], ZoneWording] | None" = None,
     unfollowed_escapes: Sequence[Any] = (),
     unseeded_ingress: Sequence[str] = (),
     unseeded_ingress_boundary: Sequence[str] | None = None,
@@ -7202,6 +7245,8 @@ def verify_claims(
         sink_zone_gaps: Per ``(source_taint, prohibited_sink_zone)``, what the
             claim's sink zone cannot see in the languages present (INV-pivam);
             applied after the coverage gate by :func:`_apply_sink_zone_gap`.
+        followed_wording: ``(label, zone)`` -> how to word a verdict the C++
+            value walk decided (``cxx_value_flow.ValueFlowReport``).
         unfollowed_escapes: :class:`taint.UnfollowedEscape` records from
             :func:`taint.find_unfollowed_escapes`; a clean taint verdict whose
             label has one is withheld (INV-nohob,
@@ -7241,6 +7286,7 @@ def verify_claims(
                 credited_user_summaries=credited_user_summaries,
                 withheld_community_summaries=withheld_community_summaries,
                 withheld_community_trust=withheld_community_trust,
+                followed_wording=followed_wording,
             )
         else:
             verdict = verify_claim(claim, boundary_map, coverage=coverage)

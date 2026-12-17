@@ -7941,7 +7941,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # A shipped opt-in overlay (``--taint-overlay gecko_ipc``) is a pair of
     # files the run names by NAME instead of by path; it joins the CLI layer
     # ahead of the user's own files, so their rows outrank it.
-    from .cxx_value_flow import load_value_flow_rows
+    from .cxx_value_flow import CXX_VALUE_FLOW, ValueFlowReport, load_value_flow_rows
     from .taint import shipped_taint_overlay_paths
     try:
         overlay_sources, overlay_sinks = shipped_taint_overlay_paths(
@@ -7953,7 +7953,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # files, so the same flag omits them.
     value_flow_rows = [] if getattr(args, "no_default_overlays", False) else (
         load_value_flow_rows(getattr(args, "taint_overlay", None) or []))
-    value_flow_lines: list[str] = []
+    value_flow_report = ValueFlowReport()
     cli_sources = overlay_sources + [
         Path(p) for p in (getattr(args, "taint_sources", None) or [])]
     cli_sinks = overlay_sinks + [
@@ -8369,7 +8369,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     value_flow_rows, taint_findings,
                     per_lang_sources["cpp"],
                     taint_catalog.ambiguous_names_for_language("cpp"),
-                    unfollowed_escapes, value_flow_lines,
+                    unfollowed_escapes, value_flow_report,
                 )
             from .function_summaries import load_function_summaries
             from .taint import withheld_community_summaries
@@ -8408,7 +8408,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # can remove a flow, so ``flows_removed_by_walk`` is uninterpretable
         # without this. Same denominator, deliberately -- both count findings
         # the propagators produced, post-collapse.
-        walk_verdict_counts = count_walk_verdicts(taint_findings or [])
+        # The ADR-0017 walk made no attempt at a flow the C++ value walk followed.
+        walk_verdict_counts = count_walk_verdicts(
+            f for f in (taint_findings or []) if f.analysis_method != CXX_VALUE_FLOW)
         # ``withheld`` counts the flows the walk WITHHELD (WI-buzup). They are
         # not findings, so the per-finding count above is always 0 there --
         # the key carries the diverted flows instead, beside
@@ -8496,6 +8498,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         blind_by_source_taint=blind_by_source_taint,
         sink_zone_gaps=sink_zone_gaps,
         unfollowed_escapes=unfollowed_escapes,
+        followed_wording=value_flow_report.wording,
         withheld_flows=withheld_flows,
         # The request handlers no taint source represents -- read off the
         # graph's own request handlers, so it holds whatever the catalogue
@@ -8626,6 +8629,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     walk_verdicts=walk_verdict_counts,
                     functions_walkable=ddg_walkable_count,
                     functions_forfeited=ddg_forfeited_count,
+                    cxx_value_flow=value_flow_report.runs,
                 ),
                 # Which catalogues this verdict rested on (INV-zosun). Always
                 # present, like dataflow_coverage above, so `user_supplied:
@@ -8693,9 +8697,10 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             walk_verdicts=walk_verdict_counts,
             functions_walkable=ddg_walkable_count,
             functions_forfeited=ddg_forfeited_count,
+            cxx_value_flow=value_flow_report.runs,
         ):
             print(line)
-        for line in value_flow_lines:
+        for line in value_flow_report.lines():
             print(line)
 
         # Catalogue provenance (INV-zosun) on the TEXT surface, for the same

@@ -1,19 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Value flow inside C++ functions: a read's OUT-ARGUMENT to a dangerous use.
 
-``verify-claims --taint-overlay gecko_ipc`` asks whether a value read from an
-IPC message becomes the length of a raw copy, the size of an allocation, the
-index of a raw array or an operand of pointer arithmetic with nothing checking
-it on the way. Call-graph reachability cannot answer that: it says only that
-one function calls both a read and a copy, and reports a copy that runs before
-the read.
+``verify-claims --taint-overlay NAME`` asks whether a value read from another
+process becomes the length of a raw copy, the size of an allocation, the index
+of a raw array or an operand of pointer arithmetic with nothing bounding it on
+the way. Call-graph reachability cannot answer that: it says only that one
+function calls both a read and a copy, and reports a copy that runs before the
+read. WHICH calls read, copy, allocate and check is data, one file per code
+base under ``taint_value_flow/``; nothing here names a project's function.
 
 WHY NOT THE ADR-0017 WALK. C++ bodies parse into nearly C's nodes and C's
 def/use extractor runs on them, but :func:`taint.propagate_taint_ddg` is built
 on facts this question does not have or needs more of:
 
-* ``ReadParam(reader, &len)`` defines ``len``. The C extractor records a use of
-  it and no definition, so the walk never starts (C has the same gap for
+* ``Get(reader, &len)`` defines ``len``. The C extractor records a use of it
+  and no definition, so the walk never starts (C has the same gap for
   ``read(fd, buf, n)``).
 * a use on the sink's LINE counts as reaching it. Here the argument position is
   the point: ``memcpy(&len, src, 4)`` is not a copy of length ``len``.
@@ -23,37 +24,43 @@ on facts this question does not have or needs more of:
 How It Works
 ------------
 One structured walk per function body, over the syntax tree. The state maps a
-MEMORY PATH (``len``, ``aResult*.mSize``) to the reads whose value it holds.
-An assignment moves the set, arithmetic unions it, a branch splits the state
-and the arms join. A condition is evaluated for BOTH outcomes (``&&``, ``||``
-and ``!`` included), and on the outcome where a comparison bounds a value from
+MEMORY PATH (``len``, ``out*.size``) to the reads whose value it holds. An
+assignment moves the set, arithmetic unions it, a branch splits the state and
+the arms join. A condition is evaluated for BOTH outcomes (``&&``, ``||`` and
+``!`` included), and on the outcome where a comparison bounds a value from
 above that read is dropped from every path at once, so a check of ``total``
 also clears the ``len`` it was computed from.
 
 WHAT COUNTS AS A CHECK, deliberately wide, because a wrong report costs more
 than a missing one: an upper-bounding or equality comparison on the surviving
 branch, with any other operand; a predicate the value is passed to
-(``IsLegalValue(v)``) on both branches; an asserting macro of the rows; ``%``
-and ``&`` by a trusted operand; ``min``; a ``switch`` on it; a ``CheckedInt``
-(its ``value()`` is the result of a call, and no call's result carries the
-value). NOT a check: the read's own success test, ``v != 0``, ``MOZ_ASSERT``
-(absent from release builds), and ``i < count`` for ``count``.
+(``IsSane(v)``) on both branches; a callee that bounds its parameter on every
+way back, or takes it by a reference that is not const; an assertion the
+rows say is kept in release builds; ``%`` and ``&`` by a trusted operand;
+``min``; a ``switch`` on it; an overflow-checked integer type of the rows. NOT a
+check: the read's own success test, ``v != 0``, an assertion absent from
+release builds, and ``i < count`` for ``count``.
 
-A value handed to a call that sizes storage (``buf.SetLength(len)``) is still
+WHAT IS NEVER REPORTED however unchecked: a value not DECLARED as an integer
+(a struct's field, an enum class: their deserializer may validate them, in code
+the walk does not read), and one whose type is too narrow to matter (an
+allocation sized by a ``uint16_t``, a ``uint8_t`` into an array of 256).
+
+A value handed to a call that sizes storage (``buf.resize(len)``) is still
 unchecked, but the buffer used next may be exactly that long, so from there on
 only an allocation is reported, not a copy, an index or pointer arithmetic.
 
 CALLEES. A value passed as an argument is followed into the callee's parameter
 when the map resolved that call, up to :data:`MAX_DEPTH` calls.
 
-WHAT IT DOES NOT SEE, and then either says nothing or leaves the structural
-answer alone: a value stored in a member or returned and used by another
-function, a loop bounded by the value that indexes with its counter, aliases
-through references, a function with a parse error or a ``goto``.
-:class:`FunctionFacts` carries which of these applied, and :func:`arbitrate`
-uses it. One source of a WRONG report is known: two branches on the same
-condition are joined in between, so a check under the first ``if (has)`` does
-not count under the second.
+WHAT IT DOES NOT SEE, and then says nothing: a value stored in a member or
+returned and used by another function, a loop bounded by the value that indexes
+with its counter, an alias made through a reference, a signed value that is
+negative after ``v < max``, a narrow value made wide again by arithmetic it went
+through in another statement. A function with a parse error or a ``goto``, or past
+:data:`MAX_WORK`, is listed as not walked. One source of a WRONG report is
+known: two branches on the same condition are joined in between, so a check
+under the first ``if (has)`` does not count under the second.
 """
 from __future__ import annotations
 
@@ -63,7 +70,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Optional
 
 from .yaml_catalogs import read_catalogue_yaml
 
@@ -81,14 +88,33 @@ _MAX_LOOP_PASSES = 8
 
 _INTEGRAL = re.compile(
     r"^(?:(?:unsigned|signed|long|short|int|char|const|volatile|constexpr)\s*)+$"
-    r"|^(?:const\s+)?(?:std::|mozilla::)?(?:u?int(?:8|16|32|64|ptr|max)_t|s?size_t|ptrdiff_t|off_t"
-    r"|u?int(?:8|16|32|64)|PR(?:Ui|I)nt(?:8|16|32|64)|PRSize|DWORD|UINT|SIZE_T|ULONG)(?:\s+const)?$"
+    r"|^(?:const\s+)?(?:std::)?(?:u?int(?:8|16|32|64|ptr|max)_t|s?size_t|ptrdiff_t|off_t"
+    r"|char(?:8|16|32)_t)(?:\s+const)?$"
 )
+#: Unsigned types whose every value is small. A signed one is not here: a
+#: negative value converts to a huge size.
+_NARROW = {
+    "uint8_t": 0xFF, "unsigned char": 0xFF, "char8_t": 0xFF,
+    "uint16_t": 0xFFFF, "unsigned short": 0xFFFF, "char16_t": 0xFFFF,
+}
+#: Bytes per element, for a byte length against an array's declared extent.
+_WIDTHS = {
+    "char": 1, "signed char": 1, "unsigned char": 1, "uint8_t": 1, "int8_t": 1, "bool": 1,
+    "char16_t": 2, "uint16_t": 2, "int16_t": 2, "short": 2, "uint32_t": 4, "int32_t": 4,
+    "int": 4, "unsigned int": 4, "float": 4, "uint64_t": 8, "int64_t": 8, "size_t": 8,
+    "double": 8,
+}
+#: What one function may cost, in nodes visited plus paths touched; past it the
+#: function is listed as not walked. Counted, not timed, so a run repeats.
+MAX_WORK = 5_000_000
+
 _COMPARISONS = frozenset({"<", "<=", ">", ">=", "==", "!="})
+#: Standard names; a rows file adds its code base's own.
+_FLAGS = frozenset({"bool", "float", "double"})
 _CASTS = frozenset({"static_cast", "reinterpret_cast", "const_cast", "dynamic_cast",
-                    "bit_cast", "AssertedCast", "move", "forward"})
+                    "bit_cast", "move", "forward"})
 #: Accessors of the optional or result a read returned.
-_UNWRAPS = frozenset({"value", "ref", "get", "unwrap", "extract", "TakeMaybe"})
+_UNWRAPS = frozenset({"value", "get"})
 #: Operators whose result is bounded when the OTHER operand is trusted.
 _MASKS = frozenset({"%", "&"})
 
@@ -100,6 +126,17 @@ class Origin(NamedTuple):
     line: int
     text: str
     callee: str
+    #: Declared as an integer. A struct's field, an enum class and an unknown
+    #: typedef are not: their deserializer may have validated them, in code
+    #: this walk does not read, so no use of them is reported.
+    integral: bool = True
+    #: The largest value its declared type holds, where that is small
+    #: (:data:`_NARROW`).
+    limit: Optional[int] = None
+
+
+Origins = frozenset[Origin]
+_NONE: Origins = frozenset()
 
 
 class Use(NamedTuple):
@@ -115,6 +152,8 @@ class Use(NamedTuple):
     text: str
     #: The function holding the use, as the map names it.
     symbol_id: str
+    #: The largest value the position can take, where a declared extent says it.
+    capacity: Optional[int]
     #: ``(caller id, path:line)`` of each call the value was passed through,
     #: outermost first; empty when the read's own function uses it.
     via: tuple[tuple[str, str], ...]
@@ -128,6 +167,9 @@ class FunctionFacts:
     path: str
     #: "" when every construct of the body was followed, else why not.
     uncovered: str = ""
+    #: A read sits in a lambda: what runs before it is not known, though the
+    #: value was followed there.
+    unordered: bool = False
     #: Lines of the read calls the walk saw.
     read_lines: set[int] = dataclasses.field(default_factory=set)
     #: call line -> may an UNCHECKED value read before it enter that call, as
@@ -141,6 +183,10 @@ class FunctionFacts:
     #: Reads whose value left the function by memory it does not own, by
     #: return or into a call that was not followed, with nothing bounding it.
     leaves: set[Origin] = dataclasses.field(default_factory=set)
+    #: What is bounded at each way out, and what the returned value was
+    #: computed from: the two ways a callee tells its caller of a check.
+    exits: list[Origins] = dataclasses.field(default_factory=list)
+    told: set[Origin] = dataclasses.field(default_factory=set)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -153,6 +199,17 @@ class CallRow:
     out_argument: int = 0
     zone: str = ""
     arguments: tuple[tuple[int, str], ...] = ()
+    #: The argument written to, and whether a length counts bytes of it.
+    destination: Optional[int] = None
+    in_bytes: bool = True
+
+
+class ZoneWording(NamedTuple):
+    """``a <value> is used as <noun>``, and what that does not judge."""
+
+    value: str
+    noun: str
+    aside: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -164,16 +221,42 @@ class ValueFlowRows:
     sinks: tuple[CallRow, ...]
     constructs: Mapping[str, str]
     asserts: frozenset[str]
+    returning: frozenset[str]
     debug_only: re.Pattern[str]
     wrappers: frozenset[str]
     no_return: frozenset[str]
     bounding: frozenset[str]
     sizing: re.Pattern[str]
     checking: re.Pattern[str]
+    #: Last components of type and function names, beyond the standard's.
+    integral_types: frozenset[str]
+    flag_types: frozenset[str]
+    checked_types: re.Pattern[str]
+    casts: frozenset[str]
+    unwraps: frozenset[str]
+    value_phrase: str
+    nouns: Mapping[str, str]
+    asides: Mapping[str, str]
 
     def zones(self) -> frozenset[str]:
         """Every sink zone a claim may name because these rows are loaded."""
         return frozenset(r.zone for r in self.sinks) | frozenset(self.constructs.values())
+
+    def is_integral(self, type_text: str) -> bool:
+        """Is this the declared type of an integer, as far as a name says it?"""
+        return bool(_INTEGRAL.match(type_text)) or _last(type_text) in self.integral_types
+
+    def is_checked(self, type_text: str) -> bool:
+        """Does the type itself carry the check (an overflow-checked integer)?"""
+        return bool(self.checked_types.search(type_text))
+
+    def wording(self) -> dict[tuple[str, str], ZoneWording]:
+        """How a verdict speaks of each ``(label, zone)`` this walk decides."""
+        return {
+            (self.label, zone): ZoneWording(
+                self.value_phrase, self.nouns[zone], self.asides.get(zone, ""))
+            for zone in self.zones()
+        }
 
 
 def load_value_flow_rows(overlays: Sequence[str]) -> list[ValueFlowRows]:
@@ -195,6 +278,8 @@ def _parse_rows(data: Mapping[str, Any]) -> ValueFlowRows:
             out_argument=entry.get("out_argument", 0),
             zone=entry.get("zone", ""),
             arguments=tuple(sorted((entry.get("arguments") or {}).items())),
+            destination=entry.get("destination"),
+            in_bytes=entry.get("length_in", "bytes") == "bytes",
         )
 
     return ValueFlowRows(
@@ -203,22 +288,27 @@ def _parse_rows(data: Mapping[str, Any]) -> ValueFlowRows:
         sinks=tuple(call_row(e) for e in data["sinks"]),
         constructs=dict(data["constructs"]),
         asserts=frozenset(data["asserts"]),
+        returning=frozenset(data["returning_asserts"]),
         debug_only=re.compile(data["debug_only_name"]),
         wrappers=frozenset(data["condition_wrappers"]),
         no_return=frozenset(data["no_return"]),
         bounding=frozenset(data["bounding"]),
         sizing=re.compile(data["sizing_name"]),
         checking=re.compile(data["checking_name"]),
+        integral_types=frozenset(data["integral_types"]),
+        flag_types=_FLAGS | frozenset(data["flag_types"]),
+        checked_types=re.compile(data["checked_type"]),
+        casts=_CASTS | frozenset(data["casts"]),
+        unwraps=_UNWRAPS | frozenset(data["unwraps"]),
+        value_phrase=data["value_phrase"],
+        nouns=dict(data["zone_nouns"]),
+        asides=dict(data["zone_asides"]),
     )
 
 
 # --------------------------------------------------------------------------
 # State
 # --------------------------------------------------------------------------
-
-Origins = frozenset[Origin]
-_NONE: Origins = frozenset()
-
 
 class _Value(NamedTuple):
     """An expression's origins, by what became of them."""
@@ -263,34 +353,37 @@ class _State:
     away: Origins = _NONE
     #: Reads whose data, checked or not, is in such memory.
     gone: Origins = _NONE
+    #: Reads something bounded on EVERY way here: what a caller may rely on.
+    bounded: Origins = _NONE
     dead: bool = False
 
     def copy(self) -> "_State":
-        return _State(dict(self.paths), self.sized, self.away, self.gone, self.dead)
+        return _State(dict(self.paths), self.sized, self.away, self.gone,
+                      self.bounded, self.dead)
 
     def drop(self, origins: Origins) -> None:
         """``origins`` are bounded here: no path carries them unchecked."""
         if origins:
-            self.paths = {
-                p: _Value(v.held - origins, v.derived - origins,
-                          v.checked | (v.any() & origins))
-                for p, v in self.paths.items()
-            }
+            for p, v in self.paths.items():
+                if v.held & origins or v.derived & origins:
+                    self.paths[p] = _Value(v.held - origins, v.derived - origins,
+                                           v.checked | (v.any() & origins))
             self.away -= origins
+            self.bounded |= origins
 
     def store(self, path: str, value: _Value) -> None:
         """Overwrite ``path`` and everything under it."""
-        for old in [p for p in self.paths if _under(p, path)]:
+        for old in [p for p in self.paths if p.startswith(path) and _under(p, path)]:
             del self.paths[old]
         if value.data():
             self.paths[path] = value
 
     def load(self, path: str) -> _Value:
         """What ``path`` holds, or the object it is a part of."""
-        out = _CLEAN
-        for p, v in self.paths.items():
-            if _under(path, p):
-                out |= v
+        out = self.paths.get(path, _CLEAN)
+        for i, c in enumerate(path):
+            if c in ".*" and path[:i] in self.paths:
+                out |= self.paths[path[:i]]
         return out
 
 
@@ -304,7 +397,8 @@ def _join(a: _State, b: _State) -> _State:
     paths = dict(a.paths)
     for p, v in b.paths.items():
         paths[p] = paths.get(p, _CLEAN) | v
-    return _State(paths, a.sized | b.sized, a.away | b.away, a.gone | b.gone)
+    return _State(paths, a.sized | b.sized, a.away | b.away, a.gone | b.gone,
+                  a.bounded & b.bounded)
 
 
 def _join_all(states: Iterable[_State]) -> _State:
@@ -324,10 +418,26 @@ class _Declared(NamedTuple):
     raw: bool
     #: A reference, or a pointer: writing through it leaves the function.
     indirect: bool
+    #: What an index into it must stay below, where that is a literal (the
+    #: first dimension), and the product of the literal dimensions after it.
+    extent: Optional[int] = None
+    stride: int = 1
+    const: bool = False
 
     @property
-    def integral(self) -> bool:
-        return bool(_INTEGRAL.match(self.type_text))
+    def limit(self) -> Optional[int]:
+        """The largest value a variable declared so can hold, where small."""
+        return None if self.raw else _NARROW.get(_bare(self.type_text))
+
+    @property
+    def writes_back(self) -> bool:
+        """A parameter through which the callee may change the argument."""
+        return self.indirect and not self.raw and not self.const
+
+
+def _bare(type_text: str) -> str:
+    """``const std::uint8_t`` -> ``uint8_t``; ``unsigned char`` stays."""
+    return " ".join(re.sub(r"\bconst\b|\bstd::", " ", type_text).split())
 
 
 def _text(node: Any, source: bytes) -> str:
@@ -347,13 +457,45 @@ def _short(node: Any, source: bytes) -> str:
     return text if len(text) <= 80 else text[:77] + "..."
 
 
-def _declarator(node: Any, type_text: str, source: bytes) -> Optional[tuple[str, _Declared]]:
+def _literal(node: Any, source: bytes, names: Mapping[str, int]) -> Optional[int]:
+    """The value of an integer literal, or of a constant ``names`` knows."""
+    text = _text(node, source)
+    if node.type == "number_literal":
+        hit = re.fullmatch(r"(0[xX][0-9a-fA-F]+|[0-9]+)[uUlL]*", text.replace("'", ""))
+        if hit is None:
+            return None
+        return int(str(hit.group(1)), 16 if "x" in text.lower() else 10)
+    return names.get(text)
+
+
+def _extent(
+    array: Any, value: Optional[Any], source: bytes, constants: Mapping[str, int],
+) -> Optional[int]:
+    """How many elements ``T name[N]`` / ``T name[] = {...}`` has."""
+    size = array.child_by_field_name("size")
+    if size is not None:
+        return _literal(size, source, constants)
+    if value is not None and value.type == "initializer_list":
+        return len([c for c in value.named_children if c.type != "comment"])
+    return None
+
+
+def _declarator(
+    node: Any, type_text: str, source: bytes, constants: Mapping[str, int],
+    const: bool = False,
+) -> Optional[tuple[str, _Declared]]:
     """``(name, declaration)`` of one declarator, or None (a function's)."""
     raw = indirect = False
+    extent, stride = None, 1
+    value = node.child_by_field_name("value") if node.type == "init_declarator" else None
     while node is not None and node.type not in ("identifier", "field_identifier"):
-        if node.type in ("pointer_declarator", "array_declarator"):
+        if node.type == "array_declarator":
             raw = True
-            indirect = indirect or node.type == "pointer_declarator"
+            # The last dimension comes first; the one beside the name indexes.
+            stride *= extent or 1
+            extent = _extent(node, value, source, constants)
+        elif node.type == "pointer_declarator":
+            raw = indirect = True
         elif node.type == "reference_declarator":
             indirect = True
         elif node.type not in ("init_declarator", "parenthesized_declarator"):
@@ -363,20 +505,39 @@ def _declarator(node: Any, type_text: str, source: bytes) -> Optional[tuple[str,
              if c.type.endswith("declarator") or c.type == "identifier"), None)
     if node is None:
         return None  # pragma: no cover - a declarator ends in its name
-    return _text(node, source), _Declared(type_text, raw, indirect)
+    return _text(node, source), _Declared(
+        type_text, raw, indirect, extent, stride, const)
 
 
-def _declarations(node: Any, source: bytes) -> list[tuple[str, _Declared]]:
+def _declarations(
+    node: Any, source: bytes, constants: Mapping[str, int],
+) -> list[tuple[str, _Declared]]:
     """The names a ``declaration`` / ``parameter_declaration`` declares."""
     type_node = node.child_by_field_name("type")
     type_text = " ".join(_text(type_node, source).split()) if type_node else ""
+    const = any(
+        c.type == "type_qualifier" and _text(c, source) in ("const", "constexpr")
+        for c in node.children)
     found = []
     for i, child in enumerate(node.children):
         if node.field_name_for_child(i) == "declarator":
-            hit = _declarator(child, type_text, source)
+            hit = _declarator(child, type_text, source, constants, const)
             if hit is not None:
                 found.append(hit)
     return found
+
+
+def _constants(node: Any, source: bytes) -> dict[str, int]:
+    """``kMax -> 4096`` for ``static const uint32_t kMax = 4096;``."""
+    out = {}
+    if any(_text(c, source) in ("const", "constexpr") for c in node.children):
+        for child in node.named_children:
+            value = child.child_by_field_name("value") if (
+                child.type == "init_declarator") else None
+            number = _literal(value, source, {}) if value is not None else None
+            if number is not None:
+                out[_text(child.child_by_field_name("declarator"), source)] = number
+    return out
 
 
 def _parameters(function: Any, source: bytes) -> list[tuple[str, _Declared]]:
@@ -393,12 +554,12 @@ def _parameters(function: Any, source: bytes) -> list[tuple[str, _Declared]]:
     out = []
     for p in plist.named_children:
         if p.type in ("parameter_declaration", "optional_parameter_declaration"):
-            out.extend(_declarations(p, source)[:1] or [("", _Declared("", False, False))])
+            out.extend(_declarations(p, source, {})[:1] or [("", _Declared("", False, False))])
     return out
 
 
 def _last(name: str) -> str:
-    """``mozilla::ipc::MessageReader`` -> ``MessageReader``."""
+    """``ns::Reader<T>&`` -> ``Reader``."""
     return re.sub(r"<.*", "", name, flags=re.S).replace("const", "").strip(" *&").rsplit("::", 1)[-1].strip()
 
 
@@ -406,13 +567,33 @@ def _last(name: str) -> str:
 # The walk
 # --------------------------------------------------------------------------
 
-#: What a callee does with one parameter: the uses, and whether the value also
-#: leaves it. ``None`` when the callee is not known or was not walked.
-Answer = Optional[tuple[list[Use], bool]]
+class Answer(NamedTuple):
+    """What a callee does with one argument."""
+
+    uses: tuple[Use, ...] = ()
+    #: The value is stored, returned or passed on out of sight.
+    leaves: bool = True
+    #: It is bounded on every way back to the caller, or may be changed there
+    #: (the parameter is a reference that is not const).
+    bounds: bool = False
+    #: It is bounded on some way back: the call's result may say which.
+    may_bound: bool = False
+
 
 #: ``(call line, callee name, argument count, argument index, was it handed to a
 #: sizing call) -> Answer``: how the walk asks about a callee's parameter.
 Follow = Callable[[int, str, int, int, bool], Answer]
+
+
+class _TooMuchWork(Exception):
+    """:data:`MAX_WORK` is spent."""
+
+
+class _Scope(NamedTuple):
+    """What a file declares outside its functions and classes."""
+
+    names: Mapping[str, _Declared]
+    constants: Mapping[str, int]
 
 
 class _Walk:
@@ -425,9 +606,12 @@ class _Walk:
 
     def __init__(
         self, rows: ValueFlowRows, source: bytes, facts: FunctionFacts,
-        declared: Mapping[str, _Declared], outer: Mapping[str, _Declared],
+        declared: Mapping[str, _Declared], outer: _Scope,
         follow: Follow, owner: str = "",
     ) -> None:
+        self.spent = 0
+        #: What the last call evaluated was handed by value.
+        self.passed = _NONE
         self.owner = owner
         #: Names a loop changes, while its own test is being evaluated.
         self.moving: set[str] = set()
@@ -442,10 +626,16 @@ class _Walk:
 
     # -- statements ---------------------------------------------------------
 
+    def _spend(self, work: int) -> None:
+        self.spent += work
+        if self.spent > MAX_WORK:
+            raise _TooMuchWork
+
     def run(self, node: Any, st: _State) -> _State:
         """The state after ``node``; ``dead`` when control does not pass it."""
         if st.dead:
             return st
+        self._spend(1)
         handler: Optional[Callable[[Any, _State], _State]] = getattr(
             self, f"_s_{node.type}", None)
         if handler is not None:
@@ -459,16 +649,28 @@ class _Walk:
         return st
 
     def _s_compound_statement(self, node: Any, st: _State) -> _State:
-        before = dict(self.locals)
+        before, held = self._open(st)
         st = self._seq(node.named_children, st)
-        self._close(before, st)
+        self._close(before, held, st)
         return st
 
-    def _close(self, before: dict[str, _Declared], st: _State) -> None:
-        """End a scope: a name it declared (or shadowed) holds nothing more."""
+    def _open(self, st: _State) -> tuple[dict[str, _Declared], dict[str, _Value]]:
+        self._spend(len(st.paths))
+        return dict(self.locals), dict(st.paths)
+
+    def _close(
+        self, before: dict[str, _Declared], held: dict[str, _Value], st: _State,
+    ) -> None:
+        """End a scope: a name it declared holds nothing more, and one it
+        shadowed holds again what it held, less what was bounded inside."""
         for name, decl in self.locals.items():
-            if before.get(name) is not decl:
-                st.store(name, _CLEAN)
+            if before.get(name) is decl:
+                continue
+            st.store(name, _CLEAN)
+            for path, v in held.items() if name in before else ():
+                if _under(path, name):
+                    st.paths[path] = _Value(v.held - st.bounded, v.derived - st.bounded,
+                                            v.checked | (v.any() & st.bounded))
         self.locals = before
 
     _s_declaration_list = _s_compound_statement
@@ -487,7 +689,7 @@ class _Walk:
         return st
 
     def _s_declaration(self, node: Any, st: _State) -> _State:
-        names = dict(_declarations(node, self.source))
+        names = dict(_declarations(node, self.source, self.outer.constants))
         for i, child in enumerate(node.children):
             if node.field_name_for_child(i) != "declarator":
                 continue
@@ -502,16 +704,16 @@ class _Walk:
                 # ``Table t(count);`` parses as a function taking a ``count``.
                 value = self._vexing(child, st)
                 child = child.child_by_field_name("declarator")
-            hit = _declarator(child, "", self.source)
+            hit = _declarator(child, "", self.source, {})
             if hit is None:
                 continue
             name = hit[0]
             decl = names.get(name) or _Declared(
                 _text(node.child_by_field_name("type"), self.source), False, False)
             self.locals[name] = decl
-            if "Checked" in decl.type_text:
+            if self.rows.is_checked(decl.type_text):
                 value = value.result()
-            elif not (decl.integral or decl.type_text == "auto"):
+            elif not (self.rows.is_integral(decl.type_text) or decl.type_text == "auto"):
                 value = self._built_from(value, st)
             st.store(name, value)
         return st
@@ -603,17 +805,17 @@ class _Walk:
 
     def _s_for_statement(self, node: Any, st: _State) -> _State:
         init = node.child_by_field_name("initializer")
-        before = dict(self.locals)
+        before, held = self._open(st)
         if init is not None:
             st = self.run(init, st)
         st = self._loop(node, st, test_first=True)
-        self._close(before, st)
+        self._close(before, held, st)
         return st
 
     def _s_for_range_loop(self, node: Any, st: _State) -> _State:
         self.value(node.child_by_field_name("right"), st)
-        before = dict(self.locals)
-        for name, decl in _declarations(node, self.source):
+        before, held = self._open(st)
+        for name, decl in _declarations(node, self.source, {}):
             self.locals[name] = decl
             st.store(name, _CLEAN)
         self.breaks.append([])
@@ -628,7 +830,7 @@ class _Walk:
             entry = grown
         self.continues.pop()
         out = _join_all([entry, *self.breaks.pop()])
-        self._close(before, out)
+        self._close(before, held, out)
         return out
 
     def _s_switch_statement(self, node: Any, st: _State) -> _State:
@@ -661,9 +863,17 @@ class _Walk:
 
     def _s_return_statement(self, node: Any, st: _State) -> _State:
         for child in node.named_children:
-            self._leave(self.value(child, st), st)
-        self.facts.leaves |= st.away
+            value = self.value(child, st)
+            self._leave(value, st)
+            self.facts.told |= value.derived
+        self._exit(st)
         return _State(dead=True)
+
+    def _exit(self, st: _State) -> None:
+        """Control goes back to the caller here."""
+        if not st.dead:
+            self.facts.leaves |= st.away
+            self.facts.exits.append(st.bounded)
 
     _s_co_return_statement = _s_return_statement
 
@@ -706,6 +916,7 @@ class _Walk:
     def branch(self, node: Any, st: _State) -> tuple[_State, _State]:
         """The states where ``node`` is true and where it is false."""
         kind = node.type
+        self._spend(1 + len(st.paths))
         if kind in ("parenthesized_expression", "condition_clause") and node.named_children:
             return self.branch(node.named_children[-1], st)
         op = self._operator(node)
@@ -744,28 +955,19 @@ class _Walk:
             args = node.child_by_field_name("arguments")
             if name in self.rows.wrappers and args is not None and args.named_children:
                 return self.branch(args.named_children[0], st)
-            passed = self._passed(node, st)
             value = self.value(node, st)
+            passed = self.passed
             reads = self._row(self.rows.sources, name, qualified, receiver) is not None
             if not reads and not self.rows.sizing.search(name):
-                # ``IsLegalValue(v)``: which answer means "good" is not known.
-                st.drop(passed | value.derived)
+                # ``IsSane(v)``: which answer means "good" is not known.
+                st.drop(passed)
+            st.drop(value.derived)
             return st.copy(), st.copy()
         value = self.value(node, st)
         st.drop(value.derived)
         no = st.copy()
         no.drop(value.held)  # false is zero
         return st.copy(), no
-
-    def _passed(self, call: Any, st: _State) -> Origins:
-        """Origins handed to ``call`` by value (its sinks are not re-run)."""
-        probe = _Walk(self.rows, self.source, FunctionFacts("", ""), self.locals,
-                      self.outer, lambda *_: None, self.owner)
-        out = _NONE
-        args = call.child_by_field_name("arguments")
-        for arg in args.named_children if args is not None else ():
-            out |= probe.value(arg, st.copy()).any()
-        return out
 
     # -- expressions --------------------------------------------------------
 
@@ -806,7 +1008,7 @@ class _Walk:
                 node = node.named_children[0]
             elif node.type == "cast_expression":
                 node = node.child_by_field_name("value")
-            elif node.type == "call_expression" and self._callee(node)[0] in _CASTS:
+            elif node.type == "call_expression" and self._callee(node)[0] in self.rows.casts:
                 args = node.child_by_field_name("arguments").named_children
                 if len(args) != 1:
                     return node
@@ -825,15 +1027,48 @@ class _Walk:
         return not decl.indirect or (path == self._root(path) and decl.raw)
 
     def _declared(self, name: str) -> Optional[_Declared]:
-        return self.locals.get(name) or self.outer.get(name)
+        return self.locals.get(name) or self.outer.names.get(name)
 
-    def _is_raw(self, node: Any) -> bool:
-        """Is ``node`` a name DECLARED as a raw array or pointer?"""
+    def _base(self, node: Any) -> Optional[_Declared]:
+        """The declaration of ``node`` if it is a name DECLARED as a raw array
+        or pointer; indexing and arithmetic on anything else is not reported."""
         node = self._uncast(node)
-        if node.type != "identifier":
-            return False
-        decl = self._declared(_text(node, self.source))
-        return decl is not None and decl.raw
+        decl = self._declared(_text(node, self.source)) if node.type == "identifier" else None
+        return decl if decl is not None and decl.raw else None
+
+    def _most(self, node: Any) -> Optional[int]:
+        """The largest value ``node`` can have, where its type or digits say it."""
+        kind = node.type
+        if kind == "parenthesized_expression" and len(node.named_children) == 1:
+            return self._most(node.named_children[0])
+        if kind == "number_literal":
+            return _literal(node, self.source, {})
+        if kind == "identifier":
+            name = _text(node, self.source)
+            decl = self._declared(name)
+            limit = decl.limit if decl is not None else None
+            return limit if limit is not None else self.outer.constants.get(name)
+        if kind == "cast_expression":
+            return self._narrowest(
+                _text(node.child_by_field_name("type"), self.source),
+                node.child_by_field_name("value"))
+        if kind == "call_expression":
+            name, qualified, _ = self._callee(node)
+            args = node.child_by_field_name("arguments").named_children
+            if len(args) == 1 and (name in self.rows.casts or _bare(qualified) in _NARROW):
+                hit = re.search(r"<(.*)>$", _text(
+                    node.child_by_field_name("function"), self.source), re.S)
+                return self._narrowest(hit.group(1) if hit else qualified, args[0])
+        if kind == "binary_expression" and self._operator(node) in ("+", "*"):
+            a = self._most(node.child_by_field_name("left"))
+            b = self._most(node.child_by_field_name("right"))
+            if a is not None and b is not None:
+                return a + b if self._operator(node) == "+" else a * b
+        return None
+
+    def _narrowest(self, type_text: str, value: Any) -> Optional[int]:
+        known = [n for n in (_NARROW.get(_bare(type_text)), self._most(value)) if n is not None]
+        return min(known, default=None)
 
     def _built_from(self, value: _Value, st: _State) -> _Value:
         """An object constructed from the value: ``std::vector<char> v(len)``,
@@ -850,19 +1085,35 @@ class _Walk:
 
     def _report(
         self, held: Origins, st: _State, zone: str, sink: str, module: str,
-        role: str, node: Any,
+        role: str, node: Any, used: Any, capacity: Optional[int] = None,
     ) -> None:
-        if zone != self.rows.constructs["array_new"]:
+        """``used`` (an operand of ``node``) holds ``held`` in a sink position.
+
+        Nothing is said of a value that was not declared an integer, nor of one
+        whose type is too small to matter there: any allocation, or a position
+        whose declared extent (``capacity``) it cannot pass.
+        """
+        most = self._most(used)
+        held = frozenset(o for o in held if o.integral)
+        if zone == self.rows.constructs["array_new"]:
+            held = _NONE if most is not None else frozenset(
+                o for o in held if o.limit is None)
+        else:
             held = held - st.sized
+            if capacity is not None and most is not None:
+                held = held if most > capacity else _NONE
+            elif capacity is not None:
+                held = frozenset(o for o in held if o.limit is None or o.limit > capacity)
         for origin in held:
             self.facts.uses.add(Use(
                 origin, zone, sink, module, role, self.facts.path,
                 node.start_point[0] + 1, _short(node, self.source),
-                self.facts.symbol_id, (),
+                self.facts.symbol_id, capacity, (),
             ))
 
     def value(self, node: Any, st: _State) -> _Value:
         """Evaluate ``node`` in order, updating ``st``; what its value holds."""
+        self._spend(1)
         handler: Optional[Callable[[Any, _State], _Value]] = getattr(
             self, f"_e_{node.type}", None)
         if handler is not None:
@@ -908,9 +1159,11 @@ class _Walk:
         state, as a function of their own.
         """
         body = node.child_by_field_name("body")
+        self._spend(len(st.paths))
+        words = set(re.findall(r"\w+", _text(node, self.source)))
         mentioned = _CLEAN
-        for path, value in list(st.paths.items()):
-            if re.search(rf"\b{re.escape(self._root(path))}\b", _text(node, self.source)):
+        for path, value in st.paths.items():
+            if self._root(path) in words:
                 mentioned |= value
         self._leave(mentioned, st)
         for path, value in list(st.paths.items()):
@@ -921,10 +1174,11 @@ class _Walk:
             _parameters(node, self.source))}
         breaks, self.breaks = self.breaks, []
         continues, self.continues = self.continues, []
+        exits, self.facts.exits = self.facts.exits, []
         self.run(body, _State())
         self.locals, self.breaks, self.continues = saved, breaks, continues
-        if len(self.facts.read_lines) > seen:
-            self.facts.uncovered = self.facts.uncovered or "a read inside a lambda"
+        self.facts.exits = exits
+        self.facts.unordered |= len(self.facts.read_lines) > seen
         return _CLEAN
 
     def _e_conditional_expression(self, node: Any, st: _State) -> _Value:
@@ -945,19 +1199,19 @@ class _Walk:
         op = self._operator(node)
         if op in _COMPARISONS or op in ("&&", "||", "and", "or"):
             yes, no = self.branch(node, st)
-            tested = _NONE
-            for v in st.paths.values():
-                tested |= v.any() - (_load_all(yes) & _load_all(no))
+            # What one outcome bounds: carried before, and not after both.
+            tested = _load_all(st) - (_load_all(yes) & _load_all(no))
             self._become(st, _join(yes, no))
             # ``bool ok = len <= kMax;``: testing ``ok`` later tests ``len``.
             return _Value(_NONE, tested)
         left, right = node.child_by_field_name("left"), node.child_by_field_name("right")
         a, b = self.value(left, st), self.value(right, st)
         if op in ("+", "-"):
-            for base, other in ((left, b), (right, a)):
-                if other.held and self._is_raw(base):
-                    self._report(other.held, st, self.rows.constructs["pointer_arithmetic"],
-                                 "pointer arithmetic", "", "offset", node)
+            for pointer, other, held in ((left, right, b.held), (right, left, a.held)):
+                base = self._base(pointer) if held else None
+                if base is not None:
+                    self._report(held, st, self.rows.constructs["pointer_arithmetic"],
+                                 "pointer arithmetic", "", "offset", node, other, base.extent)
                     return (a | b).result()
         if op in _MASKS and not (a.any() and b.any()):
             return (a | b).result()
@@ -968,9 +1222,9 @@ class _Walk:
         op = self._operator(node)
         value = self._initial(right, st)
         old = self.value(left, st) if op != "=" or self.path_of(left) is None else _CLEAN
-        if op in ("+=", "-=") and value.held and self._is_raw(left):
+        if op in ("+=", "-=") and value.held and self._base(left) is not None:
             self._report(value.held, st, self.rows.constructs["pointer_arithmetic"],
-                         "pointer arithmetic", "", "offset", node)
+                         "pointer arithmetic", "", "offset", node, right)
             return value.result()
         if op[:-1] in _MASKS and not value.any():
             value = old.result()
@@ -981,7 +1235,7 @@ class _Walk:
             self._leave(value, st)
             return value
         decl = self.locals.get(path)
-        if decl is not None and "Checked" in decl.type_text:
+        if decl is not None and self.rows.is_checked(decl.type_text):
             value = value.result()
         st.store(path, value)
         if value.data() and not self._is_own(path):
@@ -989,19 +1243,17 @@ class _Walk:
         return value
 
     def _e_subscript_expression(self, node: Any, st: _State) -> _Value:
-        base = node.child_by_field_name("argument")
-        element = self.value(base, st)
+        element = self.value(node.child_by_field_name("argument"), st)
+        base = self._base(node.child_by_field_name("argument"))
         indices = node.child_by_field_name("indices") or node.child_by_field_name("index")
         children = indices.named_children if indices.type == "subscript_argument_list" else [indices]
         for index in children:
             at = self.value(index, st)
             element |= at
-            # An enumerator's deserializer checks it, so only a value DECLARED
-            # an integer indexes as one.
-            held = frozenset(o for o in at.held if not o.callee.endswith("?"))
-            if held and self._is_raw(base):
-                self._report(held, st, self.rows.constructs["raw_index"],
-                             "raw array index", "", "index", node)
+            if at.held and base is not None:
+                self._report(at.held, st, self.rows.constructs["raw_index"],
+                             "raw array index", "", "index", node, index,
+                             base.extent - 1 if base.extent else None)
         return element.result()
 
     def _e_new_expression(self, node: Any, st: _State) -> _Value:
@@ -1013,7 +1265,7 @@ class _Walk:
         if length is not None:
             held = self.value(length, st).held
             self._report(held, st, self.rows.constructs["array_new"], "new[]", "",
-                         "element count", node)
+                         "element count", node, length)
             st.sized |= held
         return _CLEAN
 
@@ -1023,9 +1275,9 @@ class _Walk:
     def _e_compound_literal_expression(self, node: Any, st: _State) -> _Value:
         value = self._initial(node.child_by_field_name("value"), st)
         type_node = node.child_by_field_name("type")
-        if _INTEGRAL.match(_text(type_node, self.source)):
+        if self.rows.is_integral(_text(type_node, self.source)):
             return value
-        if "Checked" in _text(type_node, self.source):
+        if self.rows.is_checked(_text(type_node, self.source)):
             return value.result()
         return self._built_from(value, st)
 
@@ -1051,7 +1303,7 @@ class _Walk:
                 if name not in row.names:
                     continue
                 if receiver is None:
-                    # ``ReadUInt32(iter, &n)`` in a method of Message itself.
+                    # ``Get(&n)`` in a method of the reading class itself.
                     if self.owner in row.receivers:
                         return row
                     continue
@@ -1066,6 +1318,11 @@ class _Walk:
         return None
 
     def _e_call_expression(self, node: Any, st: _State) -> _Value:
+        value, self.passed = self._call(node, st)
+        return value
+
+    def _call(self, node: Any, st: _State) -> tuple[_Value, Origins]:
+        """``(the result, what was handed over by value)``."""
         rows = self.rows
         name, qualified, receiver = self._callee(node)
         args_node = node.child_by_field_name("arguments")
@@ -1078,32 +1335,33 @@ class _Walk:
         ):
             self.value(node.child_by_field_name("function"), st)
         if rows.debug_only.search(name):
-            return _CLEAN
-        if name in _CASTS or _INTEGRAL.match(qualified):
+            return _CLEAN, _NONE
+        if name in rows.casts or rows.is_integral(qualified):
             values = [self.value(a, st) for a in args]
-            return values[0] if len(values) == 1 else _CLEAN
-        if name in rows.asserts and args:
-            passing, _ = self.branch(args[0], st)
+            return (values[0] if len(values) == 1 else _CLEAN), _NONE
+        if name in rows.asserts | rows.returning and args:
+            passing, failing = self.branch(args[0], st)
+            if name in rows.returning:
+                self._exit(failing)
             self._become(st, passing)
-            return _CLEAN
+            return _CLEAN, _NONE
         if name in rows.wrappers and args:
-            return self.value(args[0], st)
+            return self.value(args[0], st), _NONE
         row = self._row(rows.sources, name, qualified, receiver)
         if row is not None:
-            return self._read(node, row, qualified, args, st)
+            return self._read(node, row, qualified, args, st), _NONE
         values = [self.value(a, st) for a in args]
-        if receiver is not None and not args and name in _UNWRAPS:
-            # ``*elt`` spelled as a call, on what a read returned. A
-            # CheckedInt holds nothing here, so its ``value()`` yields nothing.
-            return base
+        if receiver is not None and not args and name in rows.unwraps:
+            # ``*elt`` spelled as a call, on what a read returned. A checked
+            # integer holds nothing here, so its ``value()`` yields nothing.
+            return base, _NONE
         if name in rows.no_return:
             st.dead = True
-            return _CLEAN
+            return _CLEAN, _NONE
         passed = functools.reduce(_Value.__or__, values, _CLEAN)
         if name in rows.bounding:
-            if all(v.any() for v in values):
-                return passed
-            return passed.result()
+            whole = all(v.any() for v in values)
+            return (passed if whole else passed.result()), passed.any()
         # ``Send(&len)``: the callee can read it there, or bound it in place.
         targets = [
             path for a in map(self._uncast, args)
@@ -1113,22 +1371,33 @@ class _Walk:
         self._carry(line, functools.reduce(
             _Value.__or__, map(st.load, targets), passed | base), st)
         sink = self._row(rows.sinks, name, qualified, receiver)
+        told = _NONE
         if sink is not None:
             for index, role in sink.arguments:
                 if index < len(values):
-                    self._report(values[index].held, st, sink.zone, qualified,
-                                 sink.module, role, node)
-        sizing = bool(rows.sizing.search(name))
-        if sink is None:
-            self._enter(node, name, args, values, st)
-            if not sizing and rows.checking.search(name):
+                    self._report(
+                        values[index].held, st, sink.zone, qualified, sink.module, role,
+                        node, args[index], self._room(sink, role, args))
+        else:
+            told = self._enter(node, name, args, values, st)
+            if not rows.sizing.search(name) and rows.checking.search(name):
                 st.drop(passed.any())
-        for path in targets if sink is None else ():
-            st.store(path, _CLEAN)
-        if sizing:
+            for path in targets:
+                st.store(path, _CLEAN)
+        if rows.sizing.search(name):
             st.sized |= passed.any()
-            return _CLEAN
-        return (passed | base).result()
+            return _Value(_NONE, told), passed.any()
+        return (passed | base).result(), passed.any()
+
+    def _room(self, sink: CallRow, role: str, args: list[Any]) -> Optional[int]:
+        """The length ``sink``'s destination has room for, if declared."""
+        if sink.destination is None or role.endswith("pointer"):
+            return None
+        base = self._base(args[sink.destination])
+        if base is None or base.extent is None:
+            return None
+        width = _WIDTHS.get(_bare(base.type_text), 1) if sink.in_bytes else 1
+        return base.extent * base.stride * width
 
     def _carry(self, line: int, enters: _Value, st: _State) -> None:
         self.facts.carries[line] = self.facts.carries.get(line, False) or bool(
@@ -1138,29 +1407,54 @@ class _Walk:
 
     def _enter(
         self, node: Any, name: str, args: list[Any], values: list[_Value], st: _State,
-    ) -> None:
-        """Follow the arguments that hold a read into the callee's parameters."""
+    ) -> Origins:
+        """Follow the arguments that hold a read into the callee's parameters.
+
+        Bounds in ``st`` what the callee bounds, and returns what it bounds on
+        some ways only, which its result tells of.
+        """
         line = node.start_point[0] + 1
+        here = (self.facts.symbol_id, f"{self.facts.path}:{line}")
+        bounded = told = _NONE
         for index, value in enumerate(values):
             for origin in value.held:
                 answer = self.follow(line, name, len(args), index, origin in st.sized)
-                uses, leaves = answer if answer is not None else ([], True)
-                if leaves:
+                if answer.leaves:
                     self.facts.leaves.add(origin)
-                here = (self.facts.symbol_id, f"{self.facts.path}:{line}")
+                if answer.bounds:
+                    bounded |= {origin}
+                if answer.may_bound:
+                    told |= {origin}
                 self.facts.uses.update(
-                    use._replace(origin=origin, via=(here, *use.via)) for use in uses)
+                    use._replace(origin=origin, via=(here, *use.via))
+                    for use in answer.uses if self._matters(origin, use))
+        st.drop(bounded)
+        return told - bounded
+
+    def _matters(self, origin: Origin, use: Use) -> bool:
+        """:meth:`_report`'s rule, for the caller's value in a callee's use."""
+        if not origin.integral or origin.limit is None:
+            return origin.integral
+        if use.zone == self.rows.constructs["array_new"]:
+            return False
+        return use.capacity is None or origin.limit > use.capacity
 
     def _read(
         self, node: Any, row: CallRow, qualified: str, args: list[Any], st: _State,
     ) -> _Value:
         """A read: its out-argument holds the value, or its result does.
 
-        ``auto n = ReadParam<uint32_t>(reader)`` names the type and fills
-        nothing; a call with fewer arguments than the row's fill is that form.
+        ``auto n = Get<uint32_t>(reader)`` names the type and fills nothing.
         """
         line = node.start_point[0] + 1
-        returned = re.search(r"\bRead\w*\s*<(.*)>$", _text(
+
+        def origin(integral: bool, limit: Optional[int] = None) -> Origins:
+            read = Origin(node.start_byte, line, _short(node, self.source), qualified,
+                          integral, limit)
+            st.bounded -= {read}
+            return frozenset({read})
+
+        returned = re.search(r"^[\w:]+\s*<(.*)>$", _text(
             node.child_by_field_name("function"), self.source), re.S)
         out = None if returned or not args else args[row.out_argument]
         enters = _CLEAN
@@ -1170,37 +1464,29 @@ class _Walk:
         self.facts.read_lines.add(line)
         self._carry(line, enters, st)
         if out is None:
-            kind = "" if returned and _INTEGRAL.match(returned.group(1).strip()) else "?"
-            return _Value(frozenset({Origin(
-                node.start_byte, line, _short(node, self.source), qualified + kind)}))
+            as_type = returned.group(1).strip() if returned else ""
+            return _Value(origin(self.rows.is_integral(as_type), _NARROW.get(_bare(as_type))))
         path = self.pointee_of(out)
         if path is None:
-            # ``ReadParam(r, &v[i])``, ``ReadParam(r, p->get())``: what is
-            # filled has no name the walk could follow.
+            # ``Read(r, &v[i])``, ``Read(r, p->get())``: what is filled has no
+            # name the walk could follow.
             self.value(out, st)
-            self._leave(_Value(frozenset({Origin(
-                node.start_byte, line, _short(node, self.source), qualified)})), st)
+            self._leave(_Value(origin(False)), st)
             return _CLEAN
         decl = self.locals.get(self._root(path))
-        direct = path.rstrip("*") == self._root(path)
-        kind = ""
-        if direct and decl is not None:
-            if _last(decl.type_text) in ("bool", "nsresult", "float", "double"):
-                # No length or index, but still the read's data.
-                flag = _Value(checked=frozenset({Origin(
-                    node.start_byte, line, _short(node, self.source), qualified)}))
-                st.store(path, flag)
-                if not self._is_own(path):
-                    self._leave(flag, st)
-                return _CLEAN
-            kind = "" if decl.integral else "?"
+        if path.rstrip("*") != self._root(path):
+            decl = None  # a field: its own declaration is not looked up
+        if decl is not None and _last(decl.type_text) in self.rows.flag_types:
+            # No length or index, but still the read's data.
+            value = _Value(checked=origin(False))
+        elif decl is not None:
+            limit = _NARROW.get(_bare(decl.type_text))
+            value = _Value(origin(self.rows.is_integral(decl.type_text), limit))
         else:
-            kind = "?"
-        # A trailing ``?`` records that the value was not declared an integer.
-        origin = Origin(node.start_byte, line, _short(node, self.source), qualified + kind)
-        st.store(path, _Value(frozenset({origin})))
+            value = _Value(origin(False))
+        st.store(path, value)
         if not self._is_own(path):
-            self._leave(_Value(frozenset({origin})), st)
+            self._leave(value, st)
         return _CLEAN
 
 
@@ -1223,13 +1509,13 @@ class _Function(NamedTuple):
     path: str
     source: bytes
     node: Any
-    outer: Mapping[str, _Declared]
-    #: The enclosing class's ``typedef X paramType;`` / ``using paramType = X;``.
+    outer: _Scope
+    #: The enclosing class's ``typedef X T;`` / ``using T = X;``.
     aliases: Mapping[str, str]
 
 
 def _owner(symbol_id: str) -> str:
-    """``Message`` for ``cpp:a.cc:1-9:IPC..Message..Consume:method``."""
+    """``Reader`` for ``cpp:a.cc:1-9:ns..Reader..Get:method``."""
     scopes = symbol_id.split(":")[3].split("..")
     return _last(scopes[-2]) if len(scopes) > 1 else ""
 
@@ -1241,24 +1527,29 @@ class ValueFlowResult(NamedTuple):
     facts: dict[str, FunctionFacts]
 
 
-def _file_scope(root: Any, source: bytes) -> dict[str, _Declared]:
+def _file_scope(root: Any, source: bytes) -> _Scope:
     """The variables declared outside any function or class of one file."""
-    out: dict[str, _Declared] = {}
+    names: dict[str, _Declared] = {}
+    constants: dict[str, int] = {}
+    found = []
     stack = [root]
     while stack:
         node = stack.pop()
         if node.type == "declaration":
-            out.update(_declarations(node, source))
+            found.append(node)
+            constants.update(_constants(node, source))
         elif node.type in (
             "translation_unit", "namespace_definition", "declaration_list",
             "linkage_specification", "preproc_if", "preproc_ifdef", "preproc_else",
         ):
             stack.extend(node.named_children)
-    return out
+    for node in found:  # an extent may be a constant declared further down
+        names.update(_declarations(node, source, constants))
+    return _Scope(names, constants)
 
 
 def _class_aliases(function: Any, source: bytes) -> dict[str, str]:
-    """``paramType -> mozilla::ipc::ByteBuf`` in the classes around a function."""
+    """``T -> X`` for each ``typedef X T;`` in the classes around a function."""
     out: dict[str, str] = {}
     node = function.parent
     while node is not None:
@@ -1297,7 +1588,7 @@ class _Repo:
         #: bodies are worth a look at all.
         self.reads = re.compile(rb"\b(?:" + "|".join(names).encode() + rb")\s*[(<]")
         self._files: dict[str, dict[str, _Function]] = {}
-        self._asked: dict[tuple[str, int, bool], Answer] = {}
+        self._asked: dict[tuple[str, int, bool, int], Answer] = {}
         #: path -> (start line, end line) -> symbol id
         self.symbols: dict[str, dict[tuple[int, int], str]] = defaultdict(dict)
         self.path_of: dict[str, str] = {}
@@ -1350,76 +1641,91 @@ class _Repo:
         out = FunctionFacts(fn.symbol_id, fn.path)
         body = fn.node.child_by_field_name("body")
         if body.has_error:
-            out.uncovered = "a parse error"
-            text = fn.source[body.start_byte:body.end_byte]
-            out.unread_lines = {
-                body.start_point[0] + 1 + text.count(b"\n", 0, m.start())
-                for m in self.reads.finditer(text)}
-            return out
+            return self._not_walked(fn, "a parse error")
         params = _parameters(fn.node, fn.source)
         state = _State()
         if seed is not None:
             name, decl = params[seed]
-            kind = "" if decl.integral else "?"
-            origin = Origin(-1, fn.node.start_point[0] + 1, name, "parameter" + kind)
-            value = _Value(frozenset({origin}))
-            state.store(name, value.result() if "Checked" in decl.type_text else value)
+            value = _Value(frozenset({Origin(
+                -1, fn.node.start_point[0] + 1, name, "",
+                self.rows.is_integral(decl.type_text), decl.limit)}))
+            state.store(
+                name, value.result() if self.rows.is_checked(decl.type_text) else value)
             if sized:
                 state.sized = value.held
 
         def follow(
             line: int, name: str, count: int, index: int, was_sized: bool,
         ) -> Answer:
-            callee = self._callee_at(fn, line, name, count)
-            if callee is None or depth <= 0:
-                return None
-            return self.ask(callee, index, was_sized, depth - 1)
+            callees, sure = self._callees_at(fn, line, name, count)
+            changed = any(
+                _parameters(c.node, c.source)[index][1].writes_back for c in callees)
+            if len(callees) != 1 or not sure or depth <= 0:
+                return Answer(bounds=changed)
+            answer = self.ask(callees[0], index, was_sized, depth - 1)
+            return answer._replace(bounds=answer.bounds or changed)
 
-        walk = _Walk(self.rows, fn.source, out, dict(params), fn.outer, follow, _owner(fn.symbol_id))
+        walk = _Walk(self.rows, fn.source, out, dict(params), fn.outer, follow,
+                     _owner(fn.symbol_id))
         try:
-            end = walk.run(body, state)
+            walk._exit(walk.run(body, state))
         except RecursionError:
             # A generated expression nested past Python's stack.
-            out.uncovered = "nested too deeply"
-            return out
-        if not end.dead:
-            out.leaves |= end.away
+            return self._not_walked(fn, "nested too deeply")
+        except _TooMuchWork:
+            return self._not_walked(fn, "too large")
+        if out.uncovered:
+            return self._not_walked(fn, out.uncovered)
         return out
+
+    def _not_walked(self, fn: _Function, why: str) -> FunctionFacts:
+        """No fact but where its reads are, textually."""
+        body = fn.node.child_by_field_name("body")
+        text = fn.source[body.start_byte:body.end_byte]
+        return FunctionFacts(fn.symbol_id, fn.path, uncovered=why, unread_lines={
+            body.start_point[0] + 1 + text.count(b"\n", 0, m.start())
+            for m in self.reads.finditer(text)})
 
     def ask(self, fn: _Function, index: int, sized: bool, depth: int) -> Answer:
         """What ``fn`` does with its parameter ``index``."""
-        key = (fn.symbol_id, index, sized)
+        key = (fn.symbol_id, index, sized, depth)
         if key not in self._asked:
-            self._asked[key] = None  # a recursive question has no answer yet
+            # Nobody looked yet: the answer a recursive question gets, and the
+            # one that stays when the body cannot be walked.
+            self._asked[key] = Answer(may_bound=True)
             facts = self.facts(fn, depth, index, sized)
             if not facts.uncovered:
-                self._asked[key] = (
-                    sorted(u for u in facts.uses if u.origin.byte < 0),
-                    any(o.byte < 0 for o in facts.leaves),
+                bounded = [any(o.byte < 0 for o in out) for out in facts.exits]
+                self._asked[key] = Answer(
+                    uses=tuple(sorted(u for u in facts.uses if u.origin.byte < 0)),
+                    leaves=any(o.byte < 0 for o in facts.leaves),
+                    bounds=all(bounded),
+                    may_bound=any(bounded) or any(o.byte < 0 for o in facts.told),
                 )
         return self._asked[key]
 
-    def _callee_at(
+    def _callees_at(
         self, fn: _Function, line: int, name: str, count: int,
-    ) -> Optional[_Function]:
-        """The one definition a call reaches, or None: never a guess."""
+    ) -> tuple[list[_Function], bool]:
+        """The definitions a call may reach, and whether the first is sure."""
         ids = {
             d for d in self.callees.get((fn.symbol_id, line), ())
             if _last(d.split(":")[3].replace("..", "::")) == name
         }
         if not ids:
-            # ``aResult->Allocate(n)`` in ``ParamTraits<T>``, whose
-            # ``paramType`` is a typedef of T no call resolver followed.
+            # ``out->Grow(n)`` where ``out`` is of the class's own ``T``, a
+            # typedef of X that no call resolver followed: X::Grow.
             ids = {
                 i for target in fn.aliases.values()
                 for i in self.by_qualified.get(f"{target}::{name}", ())
                 if fn.aliases.get(self._receiver_type(fn, line, name)) == target
             }
         found = [
-            f for i in ids if (f := self.functions(self.path_of[i]).get(i)) is not None
+            f for i in sorted(ids)
+            if (f := self.functions(self.path_of[i]).get(i)) is not None
             and len(_parameters(f.node, f.source)) == count
         ]
-        return found[0] if len(ids) == 1 and len(found) == 1 else None
+        return found, len(ids) == 1
 
     def _receiver_type(self, fn: _Function, line: int, name: str) -> str:
         """The declared type of ``x`` in ``x->name(...)``, for a parameter."""
@@ -1452,14 +1758,30 @@ def analyze_value_flow(
 # --------------------------------------------------------------------------
 
 
+#: ``analysis_method`` and ``confidence`` of a finding this walk made. Neither is
+#: the ADR-0017 walk's ``ddg`` / ``precise``: that walk corroborates a call path,
+#: this one follows the value, and says only that it found no check on the way.
+CXX_VALUE_FLOW: Final = "cxx_value_flow"
+FOLLOWED: Final = "followed"
+
+
 def value_findings(result: ValueFlowResult) -> list["TaintFlowFinding"]:
-    """One ``precise`` finding per read and use: the pair was followed."""
-    from .taint import WALK_VERDICT_REACHED, TaintFlowFinding
+    """One finding per read and use that was followed from one to the other.
+
+    By the shortest route, where several lead there (a recursive callee).
+    """
+    from .taint import TaintFlowFinding
+
+    def place(use: Use) -> tuple[Any, ...]:
+        return (use.origin.byte, use.zone, use.path, use.line, use.role, use.text)
 
     out = []
     for symbol, facts in sorted(result.facts.items()):
-        for use in sorted(facts.uses):
-            read = use.origin.callee.rstrip("?")
+        shortest: dict[tuple[Any, ...], Use] = {}
+        for use in sorted(facts.uses, key=lambda u: (len(u.via), u.via)):
+            shortest.setdefault(place(use), use)
+        for _, use in sorted(shortest.items()):
+            read = use.origin.callee
             module = next(
                 (r.module for r in result.rows.sources
                  if any(read == n or read.endswith("::" + n) for n in r.names)), "")
@@ -1474,9 +1796,8 @@ def value_findings(result: ValueFlowResult) -> list["TaintFlowFinding"]:
                 sink_zone=use.zone,
                 sink_call_sites=((use.symbol_id, use.sink),),
                 sanitized=False,
-                confidence="precise",
-                analysis_method="ddg",
-                walk_verdict=WALK_VERDICT_REACHED,
+                confidence=FOLLOWED,
+                analysis_method=CXX_VALUE_FLOW,
                 path=[symbol, *(s for s, _ in use.via[1:]),
                       *([use.symbol_id] if use.via else [])],
                 value_route=(
@@ -1501,12 +1822,12 @@ def value_escapes(result: ValueFlowResult) -> list["UnfollowedEscape"]:
     for symbol, facts in sorted(result.facts.items()):
         for origin in sorted(facts.leaves):
             out.append(UnfollowedEscape(
-                result.rows.label, symbol, origin.callee.rstrip("?"), origin.line,
+                result.rows.label, symbol, origin.callee, origin.line,
                 "value_leaves_function"))
-        if facts.uncovered and (facts.read_lines or facts.unread_lines):
+        if facts.uncovered:
             out.append(UnfollowedEscape(
                 result.rows.label, symbol, f"not walked: {facts.uncovered}",
-                min(facts.read_lines or facts.unread_lines), "unwalked_function"))
+                min(facts.unread_lines), "unwalked_function"))
     return out
 
 
@@ -1528,7 +1849,8 @@ def arbitrate(
       bounds check does not stop a value from being sent somewhere.
 
     What survives keeps its ``approximate`` label and a path that starts at
-    such a call. A function the walk did not cover keeps its flows as they are.
+    such a call. A function the walk did not cover keeps its flows as they are
+    (:func:`apply_value_flow` decides where they are shown).
     """
     from .taint import _edge_call_sites, _is_taint_call_edge
 
@@ -1586,43 +1908,60 @@ def _decidable(
     """Did the walk see everything ``f``'s source function read?"""
     facts = result.facts.get(f.source_symbol)
     return (
-        facts is not None and not facts.uncovered and f.analysis_method != "ddg"
+        facts is not None and not facts.uncovered and not facts.unordered
+        and f.analysis_method != CXX_VALUE_FLOW
         and f.taint_label == result.rows.label and not f.source_returned_by
         and source_lines.get(f.source_symbol, set()) <= facts.read_lines
     )
 
 
-def summary_line(result: ValueFlowResult, removed: int) -> str:
-    """What was walked and what was not, for the run's text output.
+@dataclasses.dataclass
+class ValueFlowReport:
+    """What the walk did in one run, for the reader of its verdicts."""
 
-    The coverage block above it speaks for the ADR-0017 walk, which adds no
-    flow and does not run on C++; this walk both adds and removes.
-    """
-    reads = [f for f in result.facts.values() if f.read_lines]
-    missed = sorted(
-        f"{f.path} ({f.uncovered})" for f in result.facts.values()
-        if f.uncovered and (f.read_lines or f.unread_lines))
-    line = (
-        f"C++ value flow ({result.rows.label}): {len(reads)} function(s) that read "
-        f"such a value walked, {sum(len(f.uses) for f in reads)} unchecked use(s) found "
-        f"by following the value, {removed} call-reachability flow(s) it contradicts removed"
-    )
-    return line + (
-        f"; NOT walked: {len(missed)} ({'; '.join(missed[:3])})" if missed else "")
+    #: ``(label, zone)`` -> how a verdict on it is worded.
+    wording: dict[tuple[str, str], ZoneWording] = dataclasses.field(default_factory=dict)
+    #: One record per rows file, as ``--json`` emits it.
+    runs: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+
+    def lines(self) -> list[str]:
+        """The records as text. The coverage block above them speaks for the
+        call-graph arm, which neither follows a C++ value nor adds a flow."""
+        out = []
+        for run in self.runs:
+            out.append(
+                f"C++ value flow ({run['label']}): {run['functions_walked']} function(s) that "
+                f"read such a value were walked; {run['uses_found']} use(s) with no upper-bound "
+                f"check found were added by following the value, and "
+                f"{run['call_graph_flows_removed']} call-graph flow(s) it contradicts removed.")
+            if run["not_walked"]:
+                out.append(f"  NOT walked: {len(run['not_walked'])} function(s), "
+                           "so nothing is said of the values they read:")
+                out.extend(f"    {n['function']} ({n['reason']})" for n in run["not_walked"])
+            if run["call_path_only"]:
+                out.append(f"  By call path only: {len(run['call_path_only'])} function(s) that "
+                           "read such a value also start a call path to a sink; whether the "
+                           "value gets there was not established, and no verdict counts them:")
+                out.extend(
+                    f"    {c['function']} -> {', '.join(c['sinks'])}" for c in run["call_path_only"])
+        return out
 
 
 def apply_value_flow(
     root: Path, nodes: Sequence[Mapping[str, Any]], edges: list[dict[str, Any]],
     rowsets: Sequence[ValueFlowRows], findings: Sequence["TaintFlowFinding"],
     sources: list["TaintSource"], ambiguous: frozenset[str],
-    escapes: list["UnfollowedEscape"], lines: list[str],
+    escapes: list["UnfollowedEscape"], report: ValueFlowReport,
 ) -> list["TaintFlowFinding"]:
     """Run every rowset over the repository and settle ``findings`` with it.
 
-    Returns the findings verify-claims should judge; appends to ``escapes``
-    what withholds a clean verdict and to ``lines`` what to tell the reader.
+    Returns the findings verify-claims should judge. In a zone the rows give
+    positions for, those are the followed ones alone: a call path the walk
+    could not settle answers another question, so it goes to ``report`` and to
+    ``escapes``, which withholds a clean verdict, and not into one list with
+    flows that were followed.
     """
-    from .taint import _edge_call_sites, find_source_callers
+    from .taint import UnfollowedEscape, _edge_call_sites, find_source_callers
 
     cpp_edges = [e for e in edges if e.get("src", "").startswith("cpp:")]
     by_pair: dict[tuple[str, str], set[int]] = defaultdict(set)
@@ -1638,7 +1977,26 @@ def apply_value_flow(
         ):
             read_at[caller] |= by_pair[(caller, callee)]
         kept = arbitrate(out, result, cpp_edges, read_at)
-        lines.append(summary_line(result, len(out) - len(kept)))
-        out = kept + value_findings(result)
+        wording = rows.wording()
+        unsettled = [f for f in kept if (f.taint_label, f.sink_zone) in wording]
+        followed = value_findings(result)
+        report.wording.update(wording)
+        report.runs.append({
+            "label": rows.label,
+            "functions_walked": sum(bool(f.read_lines) for f in result.facts.values()),
+            "uses_found": len(followed),
+            "call_graph_flows_removed": len(out) - len(kept),
+            "not_walked": [
+                {"function": symbol, "reason": f.uncovered}
+                for symbol, f in sorted(result.facts.items()) if f.uncovered],
+            "call_path_only": [
+                {"function": f.source_symbol, "zone": f.sink_zone,
+                 "sinks": list(f.sink_primitives), "path": list(f.path)} for f in unsettled],
+        })
         escapes.extend(value_escapes(result))
+        escapes.extend(
+            UnfollowedEscape(rows.label, f.source_symbol, f.source_primitive,
+                             min(read_at[f.source_symbol], default=0), "call_path_only")
+            for f in unsettled)
+        out = [f for f in kept if (f.taint_label, f.sink_zone) not in wording] + followed
     return out

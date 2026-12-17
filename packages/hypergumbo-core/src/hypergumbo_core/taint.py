@@ -678,7 +678,8 @@ class TaintFlowFinding:
             confirmed a data dependence; ``approximate`` everywhere else. NOT
             "DDG-backed" — running the DDG is not the same as having used it,
             and stamping ``precise`` on the strength of a walk whose result was
-            not used would overclaim (INV-sadah).
+            not used would overclaim (INV-sadah). ``followed`` for a finding
+            of ``cxx_value_flow``, which that walk had no part in.
         analysis_method: ``structural`` (the DDG held no reaching-def data
             for THIS FLOW'S SOURCE FUNCTION — the language has no def/use
             extractor, or that particular function was not analyzed — so no
@@ -688,7 +689,8 @@ class TaintFlowFinding:
             the walk failed, ``not_attempted``, or the walk ran and lost the
             value, ``escaped``; a flow the walk refuted is removed, so it never
             carries this label. Inclusion rests on call-graph reachability).
-            ``walk_verdict`` says which. ``confidence``
+            ``walk_verdict`` says which. ``cxx_value_flow``: the finding came
+            from following the value through C++ code, not from a call path. ``confidence``
             collapses the last two into ``approximate``; this is the finer
             axis, because "the analysis looked and found nothing" and "the
             analysis could not look" are different facts. The discriminant is
@@ -714,8 +716,8 @@ class TaintFlowFinding:
     sink_primitive: str
     sink_zone: str
     sanitized: bool
-    confidence: str  # "approximate" or "precise"
-    # "structural" / "ddg" / "ddg_mixed"
+    confidence: str  # "approximate" / "precise" / "followed"
+    # "structural" / "ddg" / "ddg_mixed" / "cxx_value_flow"
     analysis_method: str
     path: list[str] = field(default_factory=list)
     # WHICH sanitizer made this flow safe, and whether the analysed

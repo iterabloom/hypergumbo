@@ -293,6 +293,41 @@ class TestEmittedShape:
         assert render_dataflow_scope_text([], {}) == []
 
 
+_RUN = {"label": "ipc_message", "uses_found": 2}
+_CPP = {"language": "cpp", "cfg_mapping": False, "ddg_spec": False}
+
+
+class TestBesideTheCxxValueWalk:
+    """A run in which C++ values were followed (``--taint-overlay``).
+
+    Its findings were ADDED by a walk, so every sentence that says reachability
+    decides and no walk adds must say which arm it is about.
+    """
+
+    def test_the_dict_says_so(self) -> None:
+        out = dataflow_scope_dict(
+            [_row(**_CPP)], {"cxx_value_flow": 2}, cxx_value_flow=[_RUN])
+        assert out["inclusion_decided_by"].startswith(INCLUSION_DECIDED_BY + ", except cxx_value_flow")
+        assert out["cxx_value_flow"] == [_RUN]
+        # Control: no such walk, no such key.
+        assert "cxx_value_flow" not in dataflow_scope_dict([_row(**_CPP)], {})
+
+    def test_the_text_says_which_arm_it_is_about(self) -> None:
+        rows = [_row(**_CPP), _row(language="objc", ddg_spec=False)]
+        body = "\n".join(render_dataflow_scope_text(
+            rows, {"cxx_value_flow": 2, "structural": 1}, cxx_value_flow=[_RUN]))
+        cpp, objc = (next(ln for ln in body.splitlines() if ln.startswith(f"  {lang}"))
+                     for lang in ("cpp", "objc"))
+        assert "ipc_message values are followed by the C++ value walk" in cpp
+        assert objc.endswith("(missing: ddg_spec)")
+        assert "for every finding above but the 2 cxx_value_flow one(s)" in body
+        assert "no flow is ever added by the §3a walk of the call-graph arm." in body
+        plain = "\n".join(render_dataflow_scope_text(rows, {"structural": 1}))
+        assert "no flow is ever added by the walk." in plain
+        assert "for every finding above, so" in plain
+        assert "C++ value walk" not in plain
+
+
 class TestWalkVerdictDisclosure:
     """Make ``flows_removed_by_walk: 0`` readable (INV-busis, option (c)).
 
