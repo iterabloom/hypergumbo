@@ -114,3 +114,21 @@ def test_nothing_is_kept_of_a_file_outside_a_run(tmp_path: Path) -> None:
 def test_the_replaced_bytes_are_listed_by_run() -> None:
     assert cpp._cpp_replaced(b"abc\0ef", b"abc\0ef") == ()
     assert cpp._cpp_replaced(b"abcdef", b" bc  f") == ((0, b" "), (3, b"  "))
+
+
+def test_a_class_head_read_right_copies_nothing() -> None:
+    """``class K final {`` has the shape of a head with a macro: a file can
+    hold thousands, and each would cost a copy of the file."""
+    class _Text(bytes):
+        slices = 0
+
+        def __getitem__(self, at):  # type: ignore[no-untyped-def]
+            _Text.slices += 1
+            return super().__getitem__(at)
+
+    source = _Text(b"void g() { ) }\n" + b"".join(b"class K%d final {};\n" % i for i in range(50)))
+    parser = _CountingParser()
+    tree = parser.parse(source)
+    assert len(cpp._CPP_TWO_NAME_CLASS_HEAD.findall(source)) == 50
+    text, best = cpp._cpp_respell_heads(parser, tree, source, source)  # type: ignore[arg-type]
+    assert (text, best) == (source, tree) and _Text.slices == 0

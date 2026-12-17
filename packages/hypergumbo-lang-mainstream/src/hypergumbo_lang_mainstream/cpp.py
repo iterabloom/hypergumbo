@@ -4726,6 +4726,8 @@ def _cpp_respell_heads(
     left = max(len(text), _CPP_RETRY_BYTES)
     for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
         start, end = _cpp_class_head_macro(best, head)
+        if start == end:
+            continue  # read right: no copy of the file for each such head
         trial = text[:start] + b" " * (end - start) + text[end:]
         if trial == text:
             continue
