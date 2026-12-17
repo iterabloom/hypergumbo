@@ -139,6 +139,7 @@ def test_a_container_is_blanked_but_its_directives_kept() -> None:
     pytest.param('const char* s = "@interface [a b]"; int z = q ^ {1}.x;', id="in a string"),
     pytest.param("_Nonnull int* p;", id="clang qualifier alone"),
     pytest.param("f(q, ^(int e) { g(e); }); void (^cb)(int);", id="clang blocks alone"),
+    pytest.param("// see @interface\nf(q, ^(int e) { g(e); });", id="blocks and ObjC text in a comment"),
 ])
 def test_cpp_without_objc_is_unchanged(text: str) -> None:
     assert cpp_view(text.encode()) == text.encode()
