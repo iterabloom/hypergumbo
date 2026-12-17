@@ -219,16 +219,18 @@ def _is_const_member(definition: "tree_sitter.Node", source: bytes) -> bool:
         c.type == "type_qualifier" and node_text(c, source) == "const" for c in function.children)
 
 
-def _auto_value(
-    declaration: "tree_sitter.Node", name: str, source: bytes,
-) -> Optional["tree_sitter.Node"]:
-    """The initializer of ``name`` where ``declaration`` is ``auto p = ..``,
-    ``auto* p = ..``, ``auto& p = ..`` or holds a lambda's ``[p = ..]``."""
+def _auto_values(
+    declaration: "tree_sitter.Node", source: bytes,
+) -> dict[str, Optional["tree_sitter.Node"]]:
+    """Each name that ``declaration`` (a statement, or an ``#if`` block of
+    them) declares as ``auto p = ..``, ``auto* p = ..``, ``auto& p = ..`` or
+    in a lambda's ``[p = ..]``, with the first initializer it is given."""
+    found: dict[str, Optional["tree_sitter.Node"]] = {}
     for node in iter_tree(declaration):
         if node.type == "lambda_capture_initializer":
             left = node.child_by_field_name("left")
-            if left is not None and node_text(left, source) == name:
-                return node.child_by_field_name("right")
+            if left is not None:
+                found.setdefault(node_text(left, source), node.child_by_field_name("right"))
         written = node.child_by_field_name("type") if node.type == "declaration" else None
         if written is None or written.type != "placeholder_type_specifier":
             continue
@@ -239,9 +241,9 @@ def _auto_value(
                 declarator = declarator.child_by_field_name("declarator") or declarator
             while declarator.type in ("pointer_declarator", "reference_declarator"):
                 declarator = declarator.named_children[-1]
-            if declarator.type == "identifier" and node_text(declarator, source) == name:
-                return value
-    return None
+            if declarator.type == "identifier":
+                found.setdefault(node_text(declarator, source), value)
+    return found
 
 
 class CppReceivers(CppTemplates):
@@ -408,7 +410,7 @@ class CppReceivers(CppTemplates):
         if declaration is not None:
             held_in, at = declaration
             child = held_in.first_child_for_byte(at) if self._autos < _AUTOS else None
-            value = _auto_value(child, name, source) if child is not None else None
+            value = self._auto_value(child, name, source) if child is not None else None
             if value is None:
                 return OPAQUE
             self._autos += 1
@@ -423,6 +425,14 @@ class CppReceivers(CppTemplates):
             self._canonical(written, at) for written, at in self._globals.get(place.path, {}).get(name, ())
         }
         return supplied.pop() if len(supplied) == 1 else OPAQUE
+
+    def _auto_value(
+        self, declaration: "tree_sitter.Node", name: str, source: bytes,
+    ) -> Optional["tree_sitter.Node"]:
+        """The initializer that ``declaration`` gives ``name`` (``_auto_values``)."""
+        if declaration.id not in self._initializers:
+            self._initializers[declaration.id] = _auto_values(declaration, source)
+        return self._initializers[declaration.id].get(name)
 
     def _in_const_member(self, node: "tree_sitter.Node", source: bytes) -> bool:
         function = next(

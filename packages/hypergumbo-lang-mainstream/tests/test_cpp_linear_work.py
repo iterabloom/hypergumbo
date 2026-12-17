@@ -168,3 +168,25 @@ def test_the_nodes_around_a_call_are_found_by_one_walk(
         monkeypatch.setattr(module, "c_family_around", watched)
     analyze_cpp(tmp_path)
     assert climbs == []
+
+
+def test_an_if_block_is_read_once_for_its_auto_variables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    count = 30
+    (tmp_path / "a.cpp").write_text(
+        "struct R { void Run() {} };\nR* Make() { return 0; }\nvoid g() {\n#if X\n"
+        + "".join(f"  auto r{i} = Make(); auto q{i} = [r{i}, t = Make()] {{ t->Run(); }};\n" for i in range(count))
+        + "  auto twice = Make(); auto twice = 1;\n#endif\n"
+        + "".join(f"  r{i}->Run();\n" for i in range(count)) + "  twice->Run();\n}\n")
+    read: list[int] = []
+    values = cpp_receivers._auto_values
+
+    def counted(declaration, source):  # type: ignore[no-untyped-def]
+        read.append(declaration.id)
+        return values(declaration, source)
+
+    monkeypatch.setattr(cpp_receivers, "_auto_values", counted)
+    result = analyze_cpp(tmp_path)
+    assert _calls(result, "g") == {"R::Run"}
+    assert len(read) == len(set(read)) == count + 1
