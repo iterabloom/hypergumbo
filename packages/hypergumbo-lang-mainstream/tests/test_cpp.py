@@ -2669,6 +2669,27 @@ class TestCppPureVirtualEmission:
         methods = {s.name: s for s in syms if s.kind == "method"}
         assert "Shape::area" in methods, f"pure virtual missing: {[s.name for s in syms]}"
 
+    def test_a_pure_virtual_is_emitted_whatever_it_returns(self, tmp_path: Path) -> None:
+        """A pointer or a reference returned wraps the function's declarator;
+        the symbol, its parameters and the class's ``abstract`` are the same."""
+        (tmp_path / "q.h").write_text(
+            "struct Item {};\nstruct Queue {\n  virtual Item* Pop(int wait) = 0;\n"
+            "  virtual const Item& Peek() const = 0;\n  virtual Item** All() = 0;\n"
+            "  virtual Item&& Take() = 0;\n  virtual Item* Hint();\n};\n"
+        )
+        (tmp_path / "q.cpp").write_text(
+            '#include "q.h"\nvoid drain(Queue* q) { q->Pop(1); q->Peek(); }\n')
+        result = analyze_cpp(tmp_path)
+        held = {s.name: s for s in result.symbols if s.kind in ("method", "class", "struct")}
+        assert set(held) == {
+            "Item", "Queue", "Queue::Pop", "Queue::Peek", "Queue::All", "Queue::Take"}
+        pop = held["Queue::Pop"]
+        assert pop.modifiers == ["public", "virtual", "abstract"]
+        assert [p["name"] for p in (pop.meta or {})["parameters"]] == ["wait"]
+        assert (pop.span.start_line, held["Queue::All"].span.start_line) == (3, 5)
+        assert {e.dst for e in result.edges if e.resolved_by == "receiver_type"} == {
+            pop.id, held["Queue::Peek"].id}
+
     def test_non_pure_declaration_is_still_skipped(self, tmp_path: Path) -> None:
         """The decl/def duplication guard — this is why the fix is narrow."""
         (tmp_path / "s.cpp").write_text(

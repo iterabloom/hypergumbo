@@ -523,8 +523,9 @@ def _cpp_pure_virtual_name(
     """The method name if *field_decl* is a PURE virtual, else None.
 
     A pure virtual is ``virtual T f() = 0;`` — the grammar gives it a
-    ``virtual`` child, a ``function_declarator``, and an ``=`` followed by a
-    ``number_literal`` of ``0``. Scoped to pure virtuals on purpose: a
+    ``virtual`` child, a ``function_declarator`` (inside the declarator of a
+    pointer or a reference, for a function that returns one), and an ``=``
+    followed by a ``number_literal`` of ``0``. Scoped to pure virtuals on purpose: a
     non-pure declaration has its definition in another translation unit and
     hypergumbo has no decl/def merging for cpp, so emitting those would yield
     two symbols for one method. A pure virtual has no definition anywhere by
@@ -541,7 +542,7 @@ def _cpp_pure_virtual_name(
                 return None  # pragma: no cover - `virtual T f() = 1;` is not
                 # valid C++; tree-sitter parses permissively, so the guard is
                 # kept for malformed or macro-expanded input.
-            declarator = _find_child_by_type(field_decl, "function_declarator")
+            declarator = _cpp_member_function_declarator(field_decl)
             if declarator is None:
                 return None  # pragma: no cover - a `virtual` data member with
                 # an initializer (`virtual int x = 0;`) is not valid C++, so no
@@ -874,7 +875,7 @@ def _emit_cpp_pure_virtual(
     end_line = field_decl.end_point[0] + 1
     full_name = f"{owner_name}::{method_name}"
     hashed = f"{hashed_owner}::{method_name}"
-    declarator = _find_child_by_type(field_decl, "function_declarator")
+    declarator = _cpp_member_function_declarator(field_decl)
     param_list = (
         _find_child_by_type(declarator, "parameter_list")
         if declarator is not None else None
