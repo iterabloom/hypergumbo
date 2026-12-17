@@ -170,4 +170,5 @@ def test_owner_of_and_by_class_read_a_plain_index_and_a_narrowed_one() -> None:
     assert dict(inherited_calls._by_class(narrowed, "f")) == {cls.id: f}
     assert len(inherited_calls._by_class(narrowed, "f")) == 1
     assert len(inherited_calls._by_class(narrowed, "g")) == 0
+    assert cls.id not in inherited_calls._by_class(narrowed, "g")
     assert not inherited_calls._by_class(refusing, "f")
