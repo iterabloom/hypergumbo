@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Ask before a backend runs the analysed repository's code (ADR-0045 ruling 8).
+"""Ask before a backend runs the analysed repository's code (ADR-0045 ruling 9).
 
 Every type-checker backend is used when it is installed. Two of them cannot
 read a repository without running it: rust-analyzer runs the crate's
@@ -28,7 +28,7 @@ revoked grant reads as a refusal. Here it is told apart from one: the person
 said yes to other code than what is there now.
 
 ONLY WHAT WOULD RUN IS ASKED ABOUT: both halves of the backend are installed,
-and the repository holds what it would run. The cheap questions come first;
+and the repository holds what it would run, where the backend would find it. The cheap questions come first;
 the probe that starts the program comes last.
 
 The answer travels to the backend's gate in the environment variable, as the
@@ -52,6 +52,7 @@ from .backend_selection import (
 )
 from .backend_trust import read_decision, record_decision
 from .discovery import find_files
+from .rust_analyzer_install import finds_a_cargo_project
 
 #: The build files scip-java looks for at the repository root, per tool.
 _JVM_BUILDS = (
@@ -83,7 +84,7 @@ def _holds(repo_root: Path, patterns: "list[str]") -> bool:
 
 def _rust_work(repo_root: Path) -> Optional[str]:
     """What rust-analyzer would run here, or None."""
-    return "Rust code" if _holds(repo_root, ["Cargo.toml"]) else None
+    return "Rust code" if finds_a_cargo_project(repo_root) else None
 
 
 def _java_work(repo_root: Path) -> Optional[str]:

@@ -1138,6 +1138,17 @@ class TestRustAnalyzerDisclosureRespectsTheGate:
         monkeypatch.setenv("HYPERGUMBO_RUST_ANALYZER", "0")
         assert check_rust_analyzer_disclosure(self._profile(), available=available, enabled=False) == []
 
+    @pytest.mark.parametrize("available", [True, False])
+    def test_no_advice_to_turn_on_what_would_find_nothing(self, tmp_path, available):
+        """rust-analyzer indexes a crate at the root or one level down, no deeper."""
+        deep = tmp_path / "tests" / "fixtures" / "crate"
+        deep.mkdir(parents=True)
+        (deep / "Cargo.toml").write_text("[package]\n")
+        ask = {"available": available, "enabled": False, "repo_root": tmp_path}
+        assert check_rust_analyzer_disclosure(self._profile(), **ask) == []
+        (tmp_path / "Cargo.toml").write_text("[workspace]\n")
+        assert len(check_rust_analyzer_disclosure(self._profile(), **ask)) == 1
+
     def test_the_trust_caveat_survives_in_every_arm_that_speaks(self):
         """The build.rs / proc-macro caveat is the point of the disclosure.
 

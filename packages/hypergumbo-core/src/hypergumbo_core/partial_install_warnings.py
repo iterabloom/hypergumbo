@@ -396,7 +396,11 @@ def check_rust_analyzer_disclosure(
             return []
     if not enabled and repo_root is not None:
         from .backend_trust import read_decision
+        from .rust_analyzer_install import finds_a_cargo_project
 
+        # Advice to turn on a backend that would find nothing to index here.
+        if not finds_a_cargo_project(repo_root):
+            return []
         if read_decision(repo_root, "rust_analyzer") is not None:
             return []
 

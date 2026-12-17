@@ -72,6 +72,20 @@ from .tool_path import Which, neutral_directory
 from .tool_probe import unavailable_reason
 
 
+def finds_a_cargo_project(repo_root: Path) -> bool:
+    """Whether ``rust-analyzer scip <repo_root>`` has a Cargo project to index there.
+
+    It looks for a ``Cargo.toml`` in the directory it is given and in that
+    directory's own subdirectories, and no deeper. Read off rust-analyzer 1.94.0
+    by a build script that leaves a mark: at those two depths it ran; two and
+    four levels down rust-analyzer stopped with "no project" and it did not. A
+    repository whose only Rust lies deeper (a test fixture, say) is one the
+    backend neither runs nor helps, so nobody is asked about it. (It also looks
+    upward; a directory inside a crate is not asked about and not indexed.)
+    """
+    return (repo_root / "Cargo.toml").is_file() or any(repo_root.glob("*/Cargo.toml"))
+
+
 def is_rust_analyzer_integration_installed() -> bool:
     """Return True iff the ``hypergumbo-lang-rust-analyzer`` Python wrapper imports.
 
