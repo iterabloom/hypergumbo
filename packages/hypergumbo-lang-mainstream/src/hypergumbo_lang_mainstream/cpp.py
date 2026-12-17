@@ -4363,17 +4363,25 @@ def cpp_attribute_macro_spans(source: bytes) -> list[tuple[int, int]]:
     return sorted(spans)
 
 
+#: How many bytes a file's one-at-a-time retries may parse again in all, for
+#: each of the two steps that try blankings singly. Every try parses the whole
+#: file, so without a limit a file with many spans costs spans x size; past
+#: the limit the best parse so far stands.
+_CPP_RETRY_BYTES = 1_000_000
+
+
 def _cpp_blank_attribute_macros(
     parser: "tree_sitter.Parser", tree: "tree_sitter.Tree", source: bytes,
 ) -> "tuple[bytes, tree_sitter.Tree]":
     """``source`` with its attribute macros (:func:`cpp_attribute_macro_spans`)
     blanked byte for byte, and its parse: all at once when that has less
     damage (ERROR and MISSING nodes), else each on its own, kept when it has
-    less; ``source`` and ``tree`` when none has. A macro the parse took for a
+    less, within ``_CPP_RETRY_BYTES``; ``source`` and ``tree`` when none has,
+    or when the parse has no damage to remove. A macro the parse took for a
     declared name always leaves damage beside it (the real name in an ERROR,
     or a ``;`` MISSING before it), so a blanking that removes none is of a
     word that was no such macro."""
-    spans = cpp_attribute_macro_spans(source)
+    spans = cpp_attribute_macro_spans(source) if tree.root_node.has_error else []
     if not spans:
         return source, tree
 
@@ -4387,7 +4395,7 @@ def _cpp_blank_attribute_macros(
     if better(retry, tree):
         return bytes(whole), retry
     text, best = source, tree
-    for start, end in spans:
+    for start, end in spans[:max(1, _CPP_RETRY_BYTES // len(source))]:
         trial = text[:start] + re.sub(rb"[^\r\n]", b" ", text[start:end]) + text[end:]
         retry = parser.parse(trial)
         if better(retry, best):
@@ -4432,12 +4440,16 @@ def _cpp_respell_heads(
     """``best`` (the parse of ``text``, ``source`` partly blanked) improved by
     blanking, one at a time, each class head it still misreads, with the
     macro lines its repaired class body then holds, each kept only when the
-    parse is better (:func:`_cpp_reparse`)."""
+    parse is better (:func:`_cpp_reparse`), within ``_CPP_RETRY_BYTES``."""
+    left = max(len(text), _CPP_RETRY_BYTES)
     for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
         start, end = _cpp_class_head_macro(best, head)
         trial = text[:start] + b" " * (end - start) + text[end:]
         if trial == text:
             continue
+        if left < len(text):
+            break
+        left -= len(text)
         retry = parser.parse(trial)
         # The head read as a class puts its body's macro lines in a class
         # body (``FORWARD_WRITE(Bool, bool)`` in ``class MOZ_STACK_CLASS
