@@ -1659,6 +1659,8 @@ class CppTemplates:
         """A named cast is its target type; ``std::move(x)`` and
         ``std::forward<T>(x)`` are ``x``. Any other call is not read."""
         function = node.child_by_field_name("function")
+        if function is not None and function.type == "field_expression":
+            return OPAQUE, False  # its text is the whole chain before it
         arguments = call_arguments(node)
         text = "".join(node_text(function, source).split()) if function is not None else ""
         name = mask_type_arguments(text).partition("<")[0]

@@ -74,10 +74,22 @@ from typing import Final
 MEMBER_NAME_SEPARATORS: Final[tuple[str, ...]] = ("#", "::", ".")
 
 
-#: What stands before a ``<`` that opens an argument list: the name it
-#: belongs to. An operator's own name (``operator<``, Ruby ``Foo#<=>``) is
-#: no such name.
-_BEFORE_ARGUMENTS = re.compile(r"(?<!\w)(?!operator\s*$)\w+\s*$")
+_WORD_CHARACTER = re.compile(r"\w")
+
+
+def _opens_arguments(name: str, at: int) -> bool:
+    """Whether the ``<`` at ``name[at]`` opens an argument list: a name
+    stands before it. An operator's own name (``operator<``, Ruby
+    ``Foo#<=>``) is no such name. Only that one word is read, whatever
+    stands before it: ``name`` can be the text of a long method chain with
+    arguments at every link."""
+    end = at
+    while end and name[end - 1].isspace():
+        end -= 1
+    start = end
+    while start and _WORD_CHARACTER.match(name[start - 1]):
+        start -= 1
+    return start < end and name[start:end] != "operator"
 
 
 def mask_type_arguments(name: str) -> str:
@@ -92,7 +104,7 @@ def mask_type_arguments(name: str) -> str:
     out = list(name)
     opened: list[int] = []
     for at, char in enumerate(name):
-        if char == "<" and (opened or _BEFORE_ARGUMENTS.search(name[:at])):
+        if char == "<" and (opened or _opens_arguments(name, at)):
             opened.append(at)
         elif char == ">" and opened and name[at - 1] != "-":
             start = opened.pop()

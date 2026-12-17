@@ -160,3 +160,13 @@ def test_the_template_a_specialization_names() -> None:
     assert specialized_template("n::Tp<a::B<C>>") == "n::Tp"
     assert specialized_template("n::Tp<a::B>::Inner") is None
     assert specialized_template("n::Tp") is None
+
+
+def test_only_the_word_before_a_bracket_is_read() -> None:
+    """The text before each outermost ``<`` is not searched again for it: 20,000
+    argument lists in one text (a generated method chain) are masked at once."""
+    chain = ".Add<a::B>(1)" * 20_000
+    assert mask_type_arguments(chain) == ".Add<    >(1)" * 20_000
+    assert mask_type_arguments("f <a::b>") == "f <    >"
+    assert mask_type_arguments("operator <a>") == "operator <a>"
+    assert mask_type_arguments("<a>") == "<a>"
