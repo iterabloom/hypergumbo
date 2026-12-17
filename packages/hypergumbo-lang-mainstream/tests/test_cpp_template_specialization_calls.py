@@ -17,6 +17,7 @@ from typing import Iterator, Optional
 
 import pytest
 
+from hypergumbo_lang_mainstream import cpp_templates
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
 from hypergumbo_lang_mainstream.cpp_templates import OPAQUE, CppType, parse_type
 
@@ -623,9 +624,74 @@ def test_a_value_is_its_number_not_its_spelling(tmp_path: Path) -> None:
         "void j() { H<false>::m(); }\nvoid k() { H<0x>::m(); }\n"
     )) == {
         "a": ["G<16>::m"], "b": ["G<16>::m"], "c": ["G<kSize>::m"], "d": [None], "e": [None],
-        "f": ["H<010>::m"], "g": [None], "h": ["F::m"], "i": ["F<false>::m"], "j": [None],
+        "f": ["H<010>::m"], "g": [None], "h": ["F::m"], "i": ["F<false>::m"],
+        "j": ["H::m"],  # ``H<true>`` is ``H<1>``, not ``H<8>`` or ``H<0>``
         "k": [None],
     }
+
+
+def test_a_default_argument_is_read_on_both_sides(tmp_path: Path) -> None:
+    """``Tr<char>`` is ``Tr<char, int>``, written so in the specialization or
+    in the call. A default that computes a value (``std::is_enum_v<T>``) may
+    be the one a specialization is for."""
+    assert _callers(tmp_path, (
+        "struct Shape {}; struct Round {};\n"
+        "template <class A, class B = int> struct Tr { static void m() {} };\n"
+        "template <> struct Tr<char> { static void m() {} };\n"
+        "template <> struct Tr<bool, bool> { static void m() {} };\n"
+        "template <> void Tr<float>::m() {}\n"
+        "template <class A, bool B = std::is_enum_v<A>, class C = int> struct Va { static void m() {} };\n"
+        "template <class A> struct Va<A, true> { static void m() {} };\n"
+        "template <class A, class... B> struct Pa { static void m() {} };\n"
+        "template <class... B> struct Pa<char, B...> { static void m() {} };\n"
+        "template <bool B, int N> struct Li { static void m() {} };\n"
+        "template <> struct Li<std::is_enum_v<int>, 1> { static void m() {} };\n"
+        "template <> struct Li<kOn, 2> { static void m() {} };\n"
+        "void a() { Tr<char>::m(); }\nvoid b() { Tr<char, int>::m(); }\nvoid c() { Tr<bool>::m(); }\n"
+        "void d() { Tr<bool, bool>::m(); }\nvoid e() { Tr<float, int>::m(); }\n"
+        "void f() { Va<Shape>::m(); }\nvoid g() { Va<Shape, true>::m(); }\nvoid h() { Va<Shape, false>::m(); }\n"
+        "void i() { Pa<char>::m(); }\nvoid j() { Pa<char, int, int>::m(); }\nvoid k() { Pa<Shape, int>::m(); }\n"
+        "void l() { Li<true, 1>::m(); }\nvoid m() { Li<true, 2>::m(); }\nvoid n() { Li<true, 3>::m(); }\n"
+    )) == {
+        "a": ["Tr<char>::m"], "b": ["Tr<char>::m"], "c": ["Tr::m"], "d": ["Tr<bool, bool>::m"],
+        "e": ["Tr<float>::m"], "f": [None], "g": ["Va<A, true>::m"], "h": ["Va::m"],
+        "i": ["Pa<char, B...>::m"], "j": ["Pa<char, B...>::m"], "k": ["Pa::m"],
+        "l": [None], "m": [None], "n": ["Li::m"],
+    }
+
+
+def _work(root: Path, monkeypatch: pytest.MonkeyPatch, name: str, code: str) -> int:
+    """How often the analysis of ``code`` calls the function ``name``."""
+    owner = cpp_templates.CppTemplates if hasattr(cpp_templates.CppTemplates, name) else cpp_templates
+    made, calls = getattr(owner, name), [0]
+
+    def counted(*args: object, **more: object) -> object:
+        calls[0] += 1
+        return made(*args, **more)
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, name, counted)
+        _callers(root, code)
+    return calls[0]
+
+
+def test_the_work_is_not_specializations_times_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each type is matched once, against the patterns it can be: with every
+    specialization and every call counted, four times the source is four
+    times the work (a scan per call makes it sixteen)."""
+    def code(n: int) -> str:
+        return (
+            "struct W; template <class P> struct Tr;\n"
+            "template <class P> void put(W* w, const P& p) { Tr<P>::m(w, p); }\n"
+            "template <class T> struct Tr<T*> { static void m(W*, T* const&) {} };\n"
+        ) + "".join(
+            f"struct T{n} {{}};\ntemplate <> struct Tr<T{n}> {{ static void m(W*, const T{n}&) {{}} }};\n"
+            f"template <> struct Tr<Far{n}> {{ static void m(W*, const Far{n}&) {{}} }};\n"
+            f"void f{n}(W* w, T{n} x, T{n}* y) {{ put(w, x); put(w, y); Tr<T{n}>::m(w, x); Tr<U{n}>::m(w, x); }}\n"
+            for n in range(n))
+    small, large = (_work(tmp_path, monkeypatch, "_unify", code(n)) for n in (20, 80))
+    assert small > 40 and large < 5 * small
 
 
 def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
@@ -679,8 +745,8 @@ def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
     assert {c: r for c, r in calls.items() if c[0] == "a"} == {
         "a1": ["Far<int***>::m"], "a2": ["Tr<bool>::m", None], "a3": ["Top::m"],
         "a4": ["C0::m"]}
-    assert calls["e10"] == ["Tr<char>::m"]
-    assert all(set(calls[f"e{n}"]) == {None} for n in (*range(1, 10), 11))
+    assert (calls["e10"], calls["e6"]) == (["Tr<char>::m"], ["Many::m"])
+    assert all(set(calls[f"e{n}"]) == {None} for n in (*range(1, 6), 7, 8, 9, 11))
 
 
 def test_names_come_from_the_files_using_declarations(tmp_path: Path) -> None:

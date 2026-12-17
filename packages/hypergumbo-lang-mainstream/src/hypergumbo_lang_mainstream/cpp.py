@@ -2386,6 +2386,7 @@ class _CppTemplateMembers:
         self.declared = CppTemplates(_cpp_scope_chain, _cpp_type_name)
         self._methods: dict[tuple[str, str], list[tuple[str, Symbol]]] = {}
         self._functions: dict[tuple[str, int, int], Symbol] = {}
+        self._possible: dict[tuple[int, str], list[str]] = {}
 
     def index(self, symbols: list[Symbol]) -> None:
         """Take in one file's functions and methods."""
@@ -2434,11 +2435,14 @@ class _CppTemplateMembers:
 
     def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
         """The ids of the definitions ``owner::method`` can mean."""
-        return [
-            symbol.id for named in self.declared.possible(owner, method, place)
-            for held, symbol in self._methods.get((_cpp_segments(named)[-1], method), ())
-            if held == named
-        ]
+        names = self.declared.possible(owner, method, place)
+        if (id(names), method) not in self._possible:
+            self._possible[id(names), method] = [
+                symbol.id for named in dict.fromkeys(names)
+                for held, symbol in self._methods.get((_cpp_segments(named)[-1], method), ())
+                if held == named
+            ]
+        return self._possible[id(names), method]
 
     def forwarder(self, reached: Reached) -> list[str]:
         """The id of the function template that forwards."""

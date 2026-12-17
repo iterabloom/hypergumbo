@@ -64,7 +64,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple, Optional
+from typing import TYPE_CHECKING, Callable, Generic, Iterator, NamedTuple, Optional, TypeVar
 
 from hypergumbo_core.analyze.base import iter_tree, node_text
 from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
@@ -162,12 +162,12 @@ def _fundamental(words: list[str]) -> str:
 
 def _number(text: str) -> str:
     """An integer literal as its value: ``0x10``, ``16u`` and ``1'6`` are
-    ``16``."""
+    ``16``; empty for one this does not read."""
     digits = text.replace("'", "").rstrip("uUlLzZ")
     try:
         return str(int(digits, 8 if re.fullmatch("0[0-7]+", digits) else 0))
     except ValueError:
-        return text
+        return ""
 
 
 def _is_integer(name: str) -> bool:
@@ -175,6 +175,12 @@ def _is_integer(name: str) -> bool:
     ``typedef`` most often renames."""
     return name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS and name not in (
         "bool", "void", "float", "double", "long double")
+
+
+def _is_result(of: "CppType") -> bool:
+    """Whether ``of`` is what a standard alias or variable template gives
+    (``std::enable_if_t<..>``, ``std::is_enum_v<T>``): any type or value."""
+    return of.args is not None and of.name.startswith("std::") and of.name.endswith(("_t", "_v"))
 
 
 def _is_literal(name: str) -> bool:
@@ -437,13 +443,93 @@ class Reached(NamedTuple):
     at: tuple[tuple[str, int, int], ...] = ()
 
 
+class _Kind(IntEnum):
+    """What a type's outer name is, for which others ``_apart`` can hold it
+    to be the same as: ``ANY`` type (``OPAQUE``, a parameter, an alias
+    template's result); an ``INTEGER``, by its own or a standard name; a
+    ``LITERAL``; a plain name nothing declares (``UNDECLARED``); a class or
+    enum the tree ``DECLARED``; any ``OTHER`` (``bool``, ``std::vector<..>``,
+    a template nothing declares)."""
+
+    ANY = 0
+    INTEGER = 1
+    LITERAL = 2
+    UNDECLARED = 3
+    DECLARED = 4
+    OTHER = 5
+
+
+_Item = TypeVar("_Item")
+
+
+class _Patterns(Generic[_Item]):
+    """The patterns of one template's specializations, each with what it
+    stands for (``items``), so that a type is matched against the few it can
+    be an instance of and not against each: a traits template has thousands.
+
+    Those are the ones whose first argument has its outer name, or none
+    (``ANY``), and those ``_apart`` does not tell from it. For the last only
+    the names' kinds and the marks count, so of the patterns alike in them
+    two, of different names, stand for all."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[tuple[CppType, ...], _Item]] = []
+        self.exact: dict[tuple[CppType, ...], list[_Item]] = {}
+        self._lengths: set[int] = set()
+        self._named: dict[str, list[tuple[tuple[CppType, ...], _Item]]] = {}
+        self._alike: dict[_Kind, dict[object, list[tuple[tuple[CppType, ...], _Item]]]] = {}
+
+    def add(self, pattern: tuple[CppType, ...], item: _Item, kind: _Kind) -> None:
+        entry = pattern, item
+        self.items.append(entry)
+        self.exact.setdefault(pattern, []).append(item)
+        if not (pattern and pattern[-1].marks.endswith("...")):
+            self._lengths.add(len(pattern))
+        if not pattern or kind is _Kind.ANY:
+            self._alike.setdefault(_Kind.ANY, {})[len(self.items)] = [entry]
+            return
+        first = pattern[0]
+        self._named.setdefault(first.name, []).append(entry)
+        if kind is _Kind.DECLARED:
+            return  # no other name is it
+        key = first.name.startswith("std::"), first.name.startswith("std::basic_"), first.marks, (
+            first.name if kind is _Kind.INTEGER else first.name == "void"), pattern[1:]
+        alike = self._alike.setdefault(kind, {}).setdefault(key, [])
+        if not alike or (len(alike) == 1 and alike[0][0][0].name != first.name):
+            alike.append(entry)
+
+    def against(
+        self, given: tuple[CppType, ...], kind: _Kind,
+    ) -> Optional[list[tuple[tuple[CppType, ...], _Item]]]:
+        """The patterns ``given``, whose first argument is of ``kind``, is to
+        be matched against; None where one is of another length (a default
+        that is not read), so that none can be ruled out."""
+        if self._lengths - {len(given)}:
+            return None
+        if not given or kind is _Kind.ANY:
+            return self.items
+        name = given[0].name
+        truth = {"true": "1", "false": "0", "1": "true", "0": "false"}.get(name)
+        found = [*self._named.get(name, ()), *(self._named.get(truth, ()) if truth else ())]
+        kinds = {
+            _Kind.INTEGER: (_Kind.ANY, _Kind.UNDECLARED, _Kind.INTEGER),
+            _Kind.UNDECLARED: (
+                _Kind.ANY, _Kind.UNDECLARED, _Kind.INTEGER, _Kind.LITERAL, _Kind.OTHER),
+            _Kind.LITERAL: (_Kind.ANY, _Kind.UNDECLARED, _Kind.OTHER),
+        }.get(kind, (_Kind.ANY, _Kind.UNDECLARED, _Kind.LITERAL))
+        for other in kinds:
+            for alike in self._alike.get(other, {}).values():
+                found.extend(
+                    entry for entry in alike if other is _Kind.ANY or entry[0][0].name != name)
+        return found
+
+
 @dataclass
 class _Template:
     primaries: list[ClassRecord] = field(default_factory=list)
-    specializations: list[tuple[tuple[CppType, ...], ClassRecord]] = field(default_factory=list)
-    #: The arguments and the position of each specialization of one member.
-    members: dict[str, list[tuple[tuple[CppType, ...], tuple[str, int, int]]]] = field(
-        default_factory=dict)
+    specializations: _Patterns[ClassRecord] = field(default_factory=_Patterns)
+    #: Each specialization of one member alone, by the member: its position.
+    members: dict[str, _Patterns[tuple[str, int, int]]] = field(default_factory=dict)
     variables: tuple[_Variable, ...] = ()
     variables_place: Optional[Place] = None
 
@@ -629,6 +715,12 @@ class CppTemplates:
         #: met again while it is read names itself, which is no type.
         self._meanings: dict[str, CppType] = {}
         self._reading: set[str] = set()
+        #: What each question was answered, by what it asks.
+        self._found: dict[tuple[str, tuple[str, ...], str], Optional[tuple[str, str]]] = {}
+        self._made: dict[CppType, Optional[_Instance]] = {}
+        self._holders: dict[tuple[CppType, str], Optional[_Member]] = {}
+        self._fields: dict[tuple[CppType, str], CppType] = {}
+        self._listed: dict[tuple[str, str], list[str]] = {}
         self._classes: dict[str, list[ClassRecord]] = {}
         #: Last names of the templates with a specialization, and each class's
         #: direct bases by full name, once asked.
@@ -838,6 +930,9 @@ class CppTemplates:
             plain = named.name.removeprefix("::")
             if "::" in plain and self._find(named.name, record.place) is None:
                 self._named.add(plain)
+        for before in (self._found, self._bases, self._meanings):
+            before.clear()  # answered without those names
+        patterns: list[tuple[ClassRecord, tuple[CppType, ...]]] = []
         for record in records:
             if record.pattern is None:
                 if record.variables:
@@ -846,24 +941,35 @@ class CppTemplates:
             found = self._find(record.template, record.place)
             record.template = found[1] if found is not None and found[0] == "type" else (
                 "::".join([*record.place.scope, record.template]))
-            tables.setdefault(record.template, _Template()).specializations.append((
-                tuple(self._canonical(t, record.place) for t in record.pattern), record,
-            ))
-        for owner, member, place, position in self._member_specializations:
-            of = self._canonical(owner, place)
-            table = tables.get(of.name)
-            if table is not None and of.args is not None:
-                table.members.setdefault(member, []).append((of.args, position))
+            tables.setdefault(record.template, _Template())
+            patterns.append((record, tuple(self._canonical(t, record.place) for t in record.pattern)))
         for name, declared in self._parameters.items():
             if name in tables:
                 tables[name].variables, tables[name].variables_place = max(
                     declared, key=lambda d: sum(v.default is not None for v in d[0]))
+        for record, pattern in patterns:
+            table = tables[record.template]
+            pattern = self._with_defaults(table, pattern) or pattern
+            table.specializations.add(pattern, record, self._kind(pattern))
+        for owner, member, place, position in self._member_specializations:
+            of = self._canonical(owner, place)
+            held = tables.get(of.name)
+            if held is not None and of.args is not None:
+                pattern = self._with_defaults(held, of.args) or of.args
+                held.members.setdefault(member, _Patterns()).add(
+                    pattern, position, self._kind(pattern))
         return tables
 
     def _find(self, name: str, place: Place) -> Optional[tuple[str, str]]:
         """What ``name`` is from ``place``: ``("type" | "alias" | "opaque",
         full name)``, None when the tree does not say. A class scope also has
         the names its bases declare, after its own."""
+        asked = name, place.scope, place.path
+        if asked not in self._found:
+            self._found[asked] = self._look_up(name, place)
+        return self._found[asked]
+
+    def _look_up(self, name: str, place: Place) -> Optional[tuple[str, str]]:
         known = self._known
         if name.startswith("::"):
             return known(name[2:])
@@ -1081,14 +1187,17 @@ class CppTemplates:
             return _Match.UNKNOWN if same else _Match.NO
         if _is_literal(one.name) and _is_literal(other.name):
             # ``F<1>`` of a ``bool`` parameter is ``F<true>``.
-            return _Match.NO if one.name[0].isdigit() == other.name[0].isdigit() else _Match.UNKNOWN
+            same = {one.name, other.name} in ({"true", "1"}, {"false", "0"})
+            return _Match.UNKNOWN if same else _Match.NO
+        if _is_literal(one.name) or _is_literal(other.name):
+            return _Match.UNKNOWN  # a constant, ``std::is_enum_v<T>``
         answer = _Match.NO
         for name, of in ((one, other), (other, one)):
-            if name.args is not None and name.name.startswith("std::") and name.name.endswith("_t"):
-                return _Match.UNKNOWN  # an alias template's result is any type
+            if _is_result(name):
+                return _Match.UNKNOWN
             if not self._undeclared(name) or not of.marks.endswith(name.marks):
                 continue
-            if _is_integer(of.name) or _is_literal(of.name) or (
+            if _is_integer(of.name) or (
                 of.name == "void" and of.marks != name.marks
             ) or (name.name.startswith("std::") and of.name.startswith("std::basic_")):
                 return _Match.UNKNOWN
@@ -1116,6 +1225,8 @@ class CppTemplates:
         self, table: _Template, args: tuple[CppType, ...],
     ) -> Optional[tuple[CppType, ...]]:
         """``args`` and the defaults of the parameters they leave out."""
+        if args and args[-1].marks.endswith("..."):
+            return args
         binding = dict(zip((v.name for v in table.variables), args, strict=False))
         for variable in table.variables[len(args):]:
             if variable.pack:
@@ -1127,7 +1238,25 @@ class CppTemplates:
             binding[variable.name] = args[-1]
         return args
 
+    def _kind(self, args: tuple[CppType, ...]) -> _Kind:
+        """The kind of the first of ``args``."""
+        if not args or args[0] == OPAQUE or args[0].name.startswith("$") or _is_result(args[0]):
+            return _Kind.ANY
+        name = args[0].name
+        if name in _INTEGER_NAMES or _is_integer(name):
+            return _Kind.INTEGER
+        if _is_literal(name):
+            return _Kind.LITERAL
+        if self._undeclared(args[0]):
+            return _Kind.UNDECLARED
+        return _Kind.DECLARED if name in self._types else _Kind.OTHER
+
     def _instantiate(self, of: CppType) -> Optional[_Instance]:
+        if of not in self._made:
+            self._made[of] = self._choose(of)
+        return self._made[of]
+
+    def _choose(self, of: CppType) -> Optional[_Instance]:
         """The class ``of`` names; None when the source does not say which.
         A template named with no arguments is the one around the name
         (``this``), of unread arguments; where it has specializations, which
@@ -1135,38 +1264,45 @@ class CppTemplates:
         table = self._tables().get(of.name)
         if of.args is None:
             plain = self._classes.get(of.name, [])
-            one = len(plain) == 1 and (table is None or not table.specializations)
+            one = len(plain) == 1 and (table is None or not table.specializations.items)
             return _Instance(plain[0], {}, None) if one else None
         args = self._with_defaults(table, of.args) if table is not None else None
         if table is None or args is None:
             return None
+        explicit = table.specializations.exact.get(args, ())
+        if explicit and OPAQUE.name not in repr(args):
+            # An explicit specialization is the answer whatever partial ones
+            # match; two of one type are the branches of an ``#if``.
+            return _Instance(explicit[0], {}, True, args) if len(explicit) == 1 else None
+        patterns = table.specializations.against(args, self._kind(args))
+        if patterns is None:
+            return None
         matched: list[tuple[tuple[CppType, ...], ClassRecord, dict[str, CppType]]] = []
-        unknown = unlike = False
-        for pattern, record in table.specializations:
+        unlike = False
+        for pattern, record in patterns:
             binding: dict[str, CppType] = {}
             guarded = frozenset(v.name for v in record.variables if v.kind != "type")
             answer = self._unify_all(pattern, args, binding, guarded)
-            if answer is _Match.YES and not record.constrained:
-                matched.append((pattern, record, binding))
-            unknown = unknown or answer is _Match.UNKNOWN or (
-                answer is _Match.YES and record.constrained)
-            unlike = unlike or answer is _Match.UNLIKE
-        explicit = [m for m in matched if not m[1].variables]
-        if explicit or unknown:
-            # An explicit specialization is the answer whatever partial ones
-            # match; two of one type are the branches of an ``#if``.
-            return _Instance(explicit[0][1], {}, True, args) if len(explicit) == 1 else None
-        if matched:
-            most = [m for m in matched if all(m is o or self._narrower(m[0], o) for o in matched)]
-            if len(most) != 1:
+            if answer is _Match.UNKNOWN or (answer is _Match.YES and record.constrained):
                 return None
-            pattern, record, binding = most[0]
+            if answer is _Match.YES:
+                matched.append((pattern, record, binding))
+            unlike = unlike or answer is _Match.UNLIKE
+        if matched:
+            most = matched[0]
+            for other in matched:
+                if self._narrower(other[0], most):
+                    most = other
+            if not all(o is most or (
+                self._narrower(most[0], o) and not self._narrower(o[0], most)) for o in matched):
+                return None
+            pattern, record, binding = most
             named = any(not p.name.startswith("$") for p in pattern)  # not ``Tr<T*>``
             return _Instance(record, binding, named or not unlike, args)
         if len(table.primaries) != 1:
             return None
         primary = table.primaries[0]
-        doubted = unlike or (bool(table.specializations) and not self._settled(of))
+        doubted = unlike or (bool(table.specializations.items) and not self._settled(of))
         return _Instance(
             primary, dict(zip((v.name for v in primary.variables), args, strict=False)),
             False if doubted else None, args)
@@ -1195,7 +1331,7 @@ class CppTemplates:
         there is not sure: past a primary template taken by default
         (``_Instance.sure``), only a specialization that names the type makes
         it so."""
-        start = self._instantiate(of) if of != OPAQUE else None
+        start = self._instantiate(of)
         if start is None:
             return None
         found: list[_Instance] = []
@@ -1219,18 +1355,26 @@ class CppTemplates:
         return found[0] if len(found) == 1 and found[0].sure else None
 
     def _member(self, owner: CppType, method: str) -> Optional[_Member]:
+        if (owner, method) not in self._holders:
+            self._holders[owner, method] = self._holder(owner, method)
+        return self._holders[owner, method]
+
+    def _holder(self, owner: CppType, method: str) -> Optional[_Member]:
         """The class whose ``method`` ``owner`` has."""
         found = self._declaring(owner, lambda r: method in r.members)
         if found is None:
             return None
         table = self._tables().get(found.record.template, _Template())
-        alone = table.members.get(method, [])
-        at = tuple(position for args, position in alone if args == found.args)
-        if not at and any(
-            self._unify_all(args, found.args, {}, frozenset()) is not _Match.NO for args, _at in alone
-        ):
+        alone = table.members.get(method)
+        if alone is None:
+            return _Member(found.record.qualified, ())
+        at = alone.exact.get(found.args, [])
+        others = alone.against(found.args, self._kind(found.args))
+        if not at and (others is None or any(
+            self._unify_all(args, found.args, {}, frozenset()) is not _Match.NO for args, _at in others
+        )):
             return None
-        return _Member(found.record.qualified, at)
+        return _Member(found.record.qualified, tuple(at))
 
     # -- questions -------------------------------------------------------
 
@@ -1242,14 +1386,17 @@ class CppTemplates:
         """Whether the class template ``owner`` writes has a specialization
         in the tree, of itself or of a member."""
         table = self._tables().get(self._canonical(owner, place).name)
-        return table is not None and bool(table.specializations or table.members)
+        return table is not None and bool(table.specializations.items or table.members)
 
     def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
         """The qualified names of the classes ``owner::method`` can mean: the
         primary template and each specialization that declares ``method``."""
-        table = self._tables().get(self._canonical(owner, place).name) or _Template()
-        records = [*table.primaries, *(record for _pattern, record in table.specializations)]
-        return [r.qualified for r in records if method in r.members]
+        name = self._canonical(owner, place).name
+        if (name, method) not in self._listed:
+            table = self._tables().get(name, _Template())
+            records = [*table.primaries, *(r for _pattern, r in table.specializations.items)]
+            self._listed[name, method] = [r.qualified for r in records if method in r.members]
+        return self._listed[name, method]
 
     def member_called(self, owner: str, method: str, arguments: int, place: Place) -> Optional[Reached]:
         """What ``owner::method(..)``, ``owner`` written with arguments,
@@ -1453,12 +1600,14 @@ class CppTemplates:
         return self._field_of(owner, node_text(named, source))
 
     def _field_of(self, owner: CppType, name: str) -> CppType:
-        found = self._declaring(owner, lambda r: name in r.fields) if not owner.marks else None
-        if found is None:
-            return OPAQUE
-        record = found.record
-        held = self._closed(self._canonical(record.fields[name], record.inside()), found.binding)
-        return _pointing(held, "", owner.const)
+        if (owner, name) not in self._fields:
+            found = self._declaring(owner, lambda r: name in r.fields) if not owner.marks else None
+            held = OPAQUE
+            if found is not None:
+                written = self._canonical(found.record.fields[name], found.record.inside())
+                held = _pointing(self._closed(written, found.binding), "", owner.const)
+            self._fields[owner, name] = held
+        return self._fields[owner, name]
 
     def _variable(self, node: "tree_sitter.Node", place: Place, source: bytes) -> CppType:
         """The declared type of the name ``node``: the nearest declaration
