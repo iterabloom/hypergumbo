@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-core/src/hypergumbo_core/analyze/c_family.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/dataflow.py
 """The nodes around a node, found by one walk down from the root.
 
 tree-sitter answers ``node.parent`` by such a walk each time, so climbing from
 every call of a long chain costs the cube of its length. These tests hold the
-one walk (``CFamilyAncestors``) to what a climb by ``parent`` finds, for every
-node of trees with damage in them."""
+one walk (``CFamilyAncestors``), and the line index that carries the nearest
+node of interest down with it (``dataflow._build_line_index``), to what a
+climb by ``parent`` finds, for every node of trees with damage in them."""
 from __future__ import annotations
 
 import pytest
 import tree_sitter
 import tree_sitter_language_pack as tlp
 
+from hypergumbo_core import dataflow
 from hypergumbo_core.analyze.base import iter_tree
 from hypergumbo_core.analyze.c_family import (
     CFamilyAncestors,
@@ -68,3 +71,11 @@ def test_a_functions_names_are_read_once_for_all_its_calls() -> None:
         for name in ("call", "f", "xs", "T"):
             assert not c_family_declares_local(call, name, source, frozenset({"g"}))
     assert len(calls) == 20 and _names_of_a_function.cache_info().misses == 1
+
+
+@pytest.mark.parametrize("source", _SOURCES)
+def test_the_line_index_carries_the_nearest_node_of_interest(source: bytes) -> None:
+    root = tlp.get_parser("cpp").parse(source).root_node
+    wanted = {"binary_expression", "if_statement", "declaration"}
+    for node, around in dataflow._build_line_index(root, wanted).values():
+        assert around == next((n for n in (node, *_climbed(node)) if n.type in wanted), None)

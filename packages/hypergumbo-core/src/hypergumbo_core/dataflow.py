@@ -51,7 +51,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, TYPE_CHECKING
+from typing import Any, Container, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from . import kept_work
 from .axis_meta_keys import is_access_mode_not_applicable
@@ -342,8 +342,13 @@ def _with_user_library_patterns(
                    library_patterns=[*config.library_patterns, *extra])
 
 
-def _build_line_index(root_node: Any) -> Dict[int, Any]:
-    """Build an index mapping 0-indexed line numbers to deepest AST nodes.
+def _build_line_index(
+    root_node: Any, positional: Container[str] = (),
+) -> Dict[int, Tuple[Any, Any]]:
+    """Build an index mapping 0-indexed line numbers to deepest AST nodes,
+    each with the nearest node at or around it of a type in ``positional``
+    (None where there is none): what a climb from the node would find, at no
+    cost for a chain of calls as deep as it is long.
 
     Walks the entire tree once and records the deepest (last-seen) node
     for each start line. This enables O(1) lookup by line number instead
@@ -363,18 +368,20 @@ def _build_line_index(root_node: Any) -> Dict[int, Any]:
     ``block_comment``, ``doc_comment``), so the substring check covers
     every grammar without per-language hardcoding.
     """
-    index: Dict[int, Any] = {}
-    stack = [root_node]
+    index: Dict[int, Tuple[Any, Any]] = {}
+    stack = [(root_node, None)]
     while stack:
-        node = stack.pop()
+        node, around = stack.pop()
+        if node.type in positional:
+            around = node
         # Record this node for its start line (deeper nodes overwrite shallower).
         # Skip comments so they don't shadow the real-code node on the same line.
         if "comment" not in node.type:
-            index[node.start_point[0]] = node
+            index[node.start_point[0]] = node, around
         # Push children in reverse order so left-to-right processing
         # means later (deeper) children overwrite earlier ones
         for child in reversed(node.children):
-            stack.append(child)
+            stack.append((child, around))
     return index
 
 
@@ -485,7 +492,7 @@ def annotate_dataflow(
         return edges
 
     # Build line index once for O(1) per-edge lookup
-    line_index = _build_line_index(tree.root_node)
+    line_index = _build_line_index(tree.root_node, positional_map)
 
     for edge in edges:
         # ADR-0038 ruling 2 (INV-tibob / WI-hapab): N/A edge types (instantiates
@@ -502,17 +509,9 @@ def annotate_dataflow(
 
         # First try AST positional rules at this edge's line
         target_line = edge.line - 1  # tree-sitter uses 0-indexed lines
-        node = line_index.get(target_line)
-        if node is not None and positional_map:
-            current = node
-            while current is not None:
-                if current.type in positional_map:
-                    child_modes = positional_map[current.type]
-                    access_mode = _classify_by_position(
-                        node, current, child_modes,
-                    )
-                    break
-                current = getattr(current, "parent", None)
+        node, around = line_index.get(target_line, (None, None))
+        if around is not None:
+            access_mode = _classify_by_position(node, around, positional_map[around.type])
 
         # Fall back to library_patterns matched against the source line
         if access_mode is None and library_modes_by_line:
