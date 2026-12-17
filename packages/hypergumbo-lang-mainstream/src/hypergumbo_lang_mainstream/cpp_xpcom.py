@@ -85,7 +85,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Iterable, Literal, NamedTuple, Optional
 
-from hypergumbo_core.analyze.base import iter_tree
+from hypergumbo_core.analyze.c_family import c_family_parse_damage
 
 if TYPE_CHECKING:  # pragma: no cover
     import tree_sitter
@@ -355,28 +355,27 @@ def xpcom_blanked(source: bytes, calls: list[MacroCall]) -> bytes:
     return bytes(out)
 
 
-def _damage(tree: "tree_sitter.Tree") -> int:
-    return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
-
-
 def xpcom_parse(
     parser: "tree_sitter.Parser",
     source: bytes,
     calls: list[MacroCall],
     respell: Callable[["tree_sitter.Tree", bytes], bytes],
-) -> "tree_sitter.Tree":
+) -> "tuple[bytes, tree_sitter.Tree]":
     """The parse of ``source`` with ``calls`` blanked, then respelled by
     ``respell`` (the analyzer's class-macro respelling) when that adds no
-    damage. A file that calls XPCOM macros is Gecko code, whose class-head
-    macros (``struct MOZ_STACK_CLASS Closure {``) misparse without any
-    ``ERROR``: the respelling must not wait for damage to be tried."""
+    damage, and the bytes it parsed. A file that calls XPCOM macros is Gecko
+    code, whose class-head macros (``struct MOZ_STACK_CLASS Closure {``)
+    misparse without any ``ERROR``: the respelling must not wait for damage
+    to be tried."""
     text = xpcom_blanked(source, calls)
     tree = parser.parse(text)
     respelled = respell(tree, text)
     if respelled == text:
-        return tree
+        return text, tree
     retry = parser.parse(respelled)
-    return retry if _damage(retry) <= _damage(tree) else tree
+    if c_family_parse_damage(retry) <= c_family_parse_damage(tree):
+        return respelled, retry
+    return text, tree
 
 
 def _scope_of(tree: "tree_sitter.Tree", call: MacroCall) -> "tree_sitter.Node":

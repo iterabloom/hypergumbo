@@ -13,9 +13,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from hypergumbo_lang_mainstream.cpp import analyze_cpp
+import tree_sitter
+import tree_sitter_cpp
+
+from hypergumbo_lang_mainstream.cpp import _cpp_macro_respelling, analyze_cpp
 from hypergumbo_lang_mainstream.cpp_xpcom import (
-    XPCOM_MACROS, _split_args, foreign_definitions, xpcom_macro_calls,
+    XPCOM_MACROS, _split_args, foreign_definitions, xpcom_blanked, xpcom_macro_calls,
+    xpcom_parse,
 )
 
 _HEADER = """\
@@ -219,10 +223,11 @@ class Parent {
     symbols = _analyze(tmp_path, {"parent.cpp": text})
     assert symbols["Parent::Closure"].kind == "struct"
     assert symbols["Parent::Closure::mCount"].kind == "field"
-    # Control: the file without the XPCOM macro keeps today's parse.
+    # The file without the XPCOM macro reads the same (the misread head itself
+    # asks for the respelling: test_cpp_class_macro_parse.py).
     (tmp_path / "parent.cpp").write_text(text.replace("NS_DECL_ISUPPORTS", ""))
     plain = {s.qualified_name: s for s in analyze_cpp(tmp_path).symbols}
-    assert "Parent::Closure::mCount" not in plain
+    assert plain["Parent::Closure::mCount"].kind == "field"
 
 
 def test_a_nested_namespace_and_a_partly_qualified_class(tmp_path: Path) -> None:
@@ -270,3 +275,14 @@ NS_IMPL_CI_INTERFACE_GETTER(nsConsoleService, nsIConsoleService, nsIObserver)
     query = symbols["nsConsoleService::QueryInterface"]
     assert query.meta["expanded_from_macro"] == "NS_IMPL_QUERY_INTERFACE_CI"
     assert query.span.start_line == 5
+
+
+def test_a_respelling_that_adds_damage_is_not_kept() -> None:
+    """A macro-headed member whose body starts on the next line reads whole;
+    blanking the head line as a member macro would leave a stray body."""
+    parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_cpp.language()))
+    source = b"class Holder {\n  NS_DECL_ISUPPORTS\n  FOO_METHOD(x)\n  { return 1; }\n};\n"
+    calls = xpcom_macro_calls(parser.parse(source), source, frozenset())
+    text, tree = xpcom_parse(parser, source, calls, _cpp_macro_respelling)
+    assert text == xpcom_blanked(source, calls)
+    assert not tree.root_node.has_error

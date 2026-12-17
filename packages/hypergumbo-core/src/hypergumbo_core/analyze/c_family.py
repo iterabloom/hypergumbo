@@ -714,10 +714,12 @@ def c_family_reparse(
     if respelled == source:
         return tree
     retry = parser.parse(respelled)
-    return retry if _parse_damage(retry) < _parse_damage(tree) else tree
+    return retry if c_family_parse_damage(retry) < c_family_parse_damage(tree) else tree
 
 
-def _parse_damage(tree: "tree_sitter.Tree") -> int:
+def c_family_parse_damage(tree: "tree_sitter.Tree") -> int:
+    """How many ERROR and MISSING nodes ``tree`` holds: the measure
+    :func:`c_family_reparse` compares two parses of one file by."""
     return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
 
 

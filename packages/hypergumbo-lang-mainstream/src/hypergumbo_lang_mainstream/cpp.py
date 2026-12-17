@@ -334,7 +334,7 @@ from hypergumbo_core.analyze.c_family import (
     c_family_file_scope_variables, c_family_has_c_linkage, c_family_in_unnamed_namespace,
     c_family_is_static, c_family_is_value_operand,
     c_family_parameter_list, c_family_parameters,
-    c_family_callable_label, c_family_function_qualifiers, c_family_reparse,
+    c_family_callable_label, c_family_function_qualifiers, c_family_parse_damage,
     c_family_scope_chain, c_family_with_guards,
 )
 from hypergumbo_core.analyze.edge_source import mark_stand_in
@@ -4053,9 +4053,12 @@ def _merge_prototype_defaults(
 
 #: A class head with two names before its base list or body: an export
 #: macro before the name (sherpa-onnx ``class SHERPA_ONNX_API X : ..``) or a
-#: macro after it (libzmq ``class pipe_t ZMQ_FINAL : ..``) (WI-divus).
+#: macro after it (libzmq ``class pipe_t ZMQ_FINAL : ..``) (WI-divus). The
+#: first may take arguments (Gecko ``class MOZ_CAPABILITY("mutex") Mutex``,
+#: group 2) and the second be followed by ``final``.
 _CPP_TWO_NAME_CLASS_HEAD = re.compile(
-    rb"\b(?:class|struct|union)[ \t]+([A-Za-z_]\w*)[ \t\r\n]+([A-Za-z_]\w*)(?=[ \t\r\n]*[:{])"
+    rb"\b(?:class|struct|union)[ \t]+([A-Za-z_]\w*)((?:[ \t]*\((?:[^()\n]|\([^()\n]*\))*\))?)"
+    rb"[ \t\r\n]+([A-Za-z_]\w*)(?=(?:[ \t\r\n]+final\b)?[ \t\r\n]*[:{])"
 )
 #: A macro's spelling: capitals, digits and underscores, three or more.
 _CPP_MACRO_NAME = re.compile(rb"[A-Z][A-Z0-9_]{2,}")
@@ -4079,12 +4082,57 @@ def _cpp_bytes_in_class_body(tree: "tree_sitter.Tree", start: int, end: int) -> 
     return False  # pragma: no cover - every node is under the translation_unit
 
 
+def _cpp_head_misread(tree: "tree_sitter.Tree", head: "re.Match[bytes]") -> bool:
+    """Whether the parse misread the class head ``head`` (a match of
+    ``_CPP_TWO_NAME_CLASS_HEAD``): its keyword opens a class with no body
+    under a function definition, an ERROR or a damaged declaration
+    (``class MOZ_RAII R final : public T, ..`` reads as a declaration of a
+    variable ``R`` with an ERROR for its base list). ``struct MOZ_STACK_CLASS
+    Closure { .. };`` parses, with no ERROR, as a function ``Closure``
+    returning ``struct MOZ_STACK_CLASS``. A class with its body is read
+    right, and so is an undamaged declaration (``struct timeval tv{0, 0};``)."""
+    keyword = tree.root_node.descendant_for_byte_range(head.start(), head.start() + 1)
+    specifier = keyword.parent if keyword is not None else None
+    return (
+        specifier is not None
+        and specifier.type in ("class_specifier", "struct_specifier", "union_specifier")
+        and specifier.child_by_field_name("body") is None
+        and specifier.parent is not None
+        and (specifier.parent.type in ("function_definition", "ERROR") or specifier.parent.has_error)
+    )
+
+
+def _cpp_class_head_macro(tree: "tree_sitter.Tree", head: "re.Match[bytes]") -> tuple[int, int]:
+    """The bytes of the misread class head ``head`` to blank (none when the
+    parse read it right): the name spelled as a macro, the first when both
+    are, with the first's arguments; when neither is spelled as one, the
+    first name, which the misread put where the class name goes (a macro
+    named in lower case)."""
+    if not _cpp_head_misread(tree, head):
+        return head.start(1), head.start(1)
+    for group in (1, 3):
+        if _CPP_MACRO_NAME.fullmatch(head.group(group)):
+            return head.start(group), head.end(2 if group == 1 else 3)
+    if not head.group(2):
+        return head.start(1), head.end(1)
+    return head.start(1), head.start(1)
+
+
+def cpp_misread_class_heads(tree: "tree_sitter.Tree", source: bytes) -> int:
+    """How many class heads of ``source`` (two names, as in
+    ``_CPP_TWO_NAME_CLASS_HEAD``) the parse ``tree`` read as a bodiless class
+    named by the first name: the shape a class macro leaves, damage or not."""
+    return sum(1 for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source) if _cpp_head_misread(tree, head))
+
+
 def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
     """``source`` with the class macros tree-sitter-cpp cannot read blanked,
     byte for byte (WI-divus):
 
     - of a class head with two names before its base list or body, the one
-      spelled as a macro (the first when both are). Unblanked, ``class
+      spelled as a macro (the first when both are), with its arguments, or
+      when neither is the first, and only where the parse misread the head
+      (:func:`_cpp_class_head_macro`). Unblanked, ``class
       SHERPA_ONNX_API X : public MoveOnly<..> {`` parses as a function
       definition whose class and methods have no symbol, beside a one-line
       class ``SHERPA_ONNX_API``; ``class pipe_t ZMQ_FINAL : public object_t
@@ -4097,15 +4145,60 @@ def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
     """
     out = bytearray(source)
     for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
-        group = next(
-            (g for g in (1, 2) if _CPP_MACRO_NAME.fullmatch(head.group(g))), None,
-        )
-        if group is not None:
-            out[head.start(group):head.end(group)] = b" " * (head.end(group) - head.start(group))
+        start, end = _cpp_class_head_macro(tree, head)
+        out[start:end] = b" " * (end - start)
     for line in _CPP_MACRO_LINE.finditer(source):
         if _cpp_bytes_in_class_body(tree, line.start(), line.end()):
             out[line.start():line.end()] = b" " * (line.end() - line.start())
     return bytes(out)
+
+
+def _cpp_better_parse(retry: "tree_sitter.Tree", tree: "tree_sitter.Tree", source: bytes) -> bool:
+    """Whether ``retry`` reads ``source`` better than ``tree``: less damage
+    (ERROR and MISSING nodes), or as much and fewer misread class heads."""
+    damage, before = c_family_parse_damage(retry), c_family_parse_damage(tree)
+    return damage < before or (
+        damage == before
+        and cpp_misread_class_heads(retry, source) < cpp_misread_class_heads(tree, source)
+    )
+
+
+def _cpp_reparse(
+    parser: "tree_sitter.Parser", tree: "tree_sitter.Tree", source: bytes,
+) -> "tree_sitter.Tree":
+    """The best parse of ``source`` (byte for byte: its spans are the file's)
+    that its class macros blanked give, ``tree`` when none is better
+    (:func:`_cpp_better_parse`; WI-divus).
+
+    First the whole respelling (:func:`_cpp_macro_respelling`). Then each
+    class head the best parse so far still misreads, one at a time on top of
+    it, each kept only when better: blanking one head can repair its class
+    and let damage further down show, so all heads at once can read worse
+    than the original while some of them alone read better."""
+    best, text = tree, source
+    respelled = _cpp_macro_respelling(tree, source)
+    if respelled != source:
+        retry = parser.parse(respelled)
+        if _cpp_better_parse(retry, best, source):
+            best, text = retry, respelled
+    return _cpp_respell_heads(parser, best, text, source)
+
+
+def _cpp_respell_heads(
+    parser: "tree_sitter.Parser", best: "tree_sitter.Tree", text: bytes, source: bytes,
+) -> "tree_sitter.Tree":
+    """``best`` (the parse of ``text``, ``source`` partly blanked) improved by
+    blanking, one at a time, each class head it still misreads, each kept
+    only when the parse is better (:func:`_cpp_reparse`)."""
+    for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
+        start, end = _cpp_class_head_macro(best, head)
+        trial = text[:start] + b" " * (end - start) + text[end:]
+        if trial == text:
+            continue
+        retry = parser.parse(trial)
+        if _cpp_better_parse(retry, best, source):
+            best, text = retry, trial
+    return best
 
 
 def _xpcom_qualified_name(
@@ -4280,9 +4373,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
     def parse_source(
         self, parser: "tree_sitter.Parser", source: bytes,
     ) -> "tuple[bytes, tree_sitter.Tree]":
-        """The file's own bytes and, for a damaged file, the parse with its
-        class macros blanked when that has less damage
-        (``_cpp_macro_respelling``, ``c_family_reparse``; WI-divus); for a
+        """The file's own bytes and, for a damaged file or one whose parse
+        misreads a class head (``struct MOZ_STACK_CLASS Closure {`` parses,
+        with no ERROR, as a function ``Closure``), the best parse with its
+        class macros blanked (``_cpp_reparse``; WI-divus); for a
         file that calls Gecko's XPCOM macros, those calls blanked first and
         the class macros then whenever that adds no damage (``xpcom_parse``). The
         analyzer reads text from the bytes, which the respelling does not
@@ -4294,12 +4388,11 @@ class CppAnalyzer(TreeSitterAnalyzer):
         tree = parser.parse(source)
         calls = xpcom_macro_calls(tree, source, self._xpcom_foreign or frozenset())
         if calls:
-            return source, xpcom_parse(parser, source, calls, _cpp_macro_respelling)
-        if not tree.root_node.has_error:
+            text, tree = xpcom_parse(parser, source, calls, _cpp_macro_respelling)
+            return source, _cpp_respell_heads(parser, tree, text, source)
+        if not tree.root_node.has_error and not cpp_misread_class_heads(tree, source):
             return source, tree
-        return source, c_family_reparse(
-            parser, tree, source, _cpp_macro_respelling(tree, source),
-        )
+        return source, _cpp_reparse(parser, tree, source)
 
     #: WI-hilum, live only inside ``analyze()``. Every prototype's parameters
     #: by qualified name (Pass 1), merged into the matching definitions'
