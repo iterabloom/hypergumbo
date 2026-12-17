@@ -9801,6 +9801,7 @@ class TestStModelOfflineFirst:
         and the network-allowing path is never tried."""
         from unittest.mock import MagicMock
         from hypergumbo_core.sketch_embeddings import (
+            EMBEDDING_MODEL_REVISION,
             _load_st_model_offline_first,
         )
 
@@ -9811,7 +9812,7 @@ class TestStModelOfflineFirst:
         assert result is sentinel
         # Exactly one call, with local_files_only=True.
         assert st_cls.call_count == 1
-        st_cls.assert_called_once_with("model-name", local_files_only=True)
+        st_cls.assert_called_once_with("model-name", revision=EMBEDDING_MODEL_REVISION, local_files_only=True)
 
     def test_a_cache_miss_raises_without_a_network_attempt(self) -> None:
         """INV-gujus: a local-only miss is the end. There is no second,
@@ -9834,12 +9835,14 @@ class TestStModelOfflineFirst:
         through the offline-first wrapper with local_files_only."""
         from unittest.mock import MagicMock
         from hypergumbo_core.sketch_embeddings import (
+            EMBEDDING_MODEL_REVISION,
             _load_st_model_offline_first,
         )
 
         st_cls = MagicMock(return_value=object())
         _load_st_model_offline_first(st_cls, "m", truncate_dim=256)
-        st_cls.assert_called_once_with("m", local_files_only=True, truncate_dim=256)
+        st_cls.assert_called_once_with(
+            "m", revision=EMBEDDING_MODEL_REVISION, local_files_only=True, truncate_dim=256)
 
     def test_a_value_error_cache_miss_is_also_unavailable(self) -> None:
         """huggingface_hub raises ValueError variants in some cases too —
@@ -9943,14 +9946,16 @@ class TestHfOfflineBeforeImport:
     def _make_fake_hf_cache(hf_home, model_names) -> None:
         """Create a minimal HF Hub snapshot layout for each model name."""
         from pathlib import Path
+        from hypergumbo_core.sketch_embeddings import EMBEDDING_MODEL_REVISION, EMBEDDING_MODEL_SHA256
         for name in model_names:
             snap = (
                 Path(hf_home) / "hub"
                 / ("models--" + name.replace("/", "--"))
-                / "snapshots" / "rev0"
+                / "snapshots" / EMBEDDING_MODEL_REVISION
             )
             snap.mkdir(parents=True, exist_ok=True)
-            (snap / "config.json").write_text("{}")
+            for file_name in EMBEDDING_MODEL_SHA256:
+                (snap / file_name).write_text("{}")
 
     def test_model_cached_probe_true_false(
         self, tmp_path, monkeypatch: pytest.MonkeyPatch
@@ -9968,11 +9973,11 @@ class TestHfOfflineBeforeImport:
     ) -> None:
         """An empty snapshots/ revision dir does not count as cached."""
         from pathlib import Path
-        from hypergumbo_core.sketch_embeddings import _hf_model_is_cached
+        from hypergumbo_core.sketch_embeddings import EMBEDDING_MODEL_REVISION, _hf_model_is_cached
 
         monkeypatch.setenv("HF_HOME", str(tmp_path))
         (Path(tmp_path) / "hub" / "models--microsoft--unixcoder-base"
-         / "snapshots" / "rev0").mkdir(parents=True)
+         / "snapshots" / EMBEDDING_MODEL_REVISION).mkdir(parents=True)
         assert _hf_model_is_cached("microsoft/unixcoder-base") is False
 
     def test_ensure_offline_sets_env_when_all_cached(
