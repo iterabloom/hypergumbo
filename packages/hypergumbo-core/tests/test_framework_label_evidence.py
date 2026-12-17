@@ -258,6 +258,30 @@ class TestPerFileImport:
                        edges=[_imports(main, "go", "github.com/gin-gonic/gin")])
         assert _labels(handler) == set()
 
+    def test_a_package_importing_a_package_that_imports_the_framework_does_not(
+        self,
+    ) -> None:
+        """Java has no re-export: a class whose package imports another
+        package of the repository, one that uses Guice, takes none of
+        Guice's names from it (an event bus ``@Subscribe`` of its own is not
+        Guice's)."""
+        glue = _file("java", "src/org/x/glue/Module.java")
+        listener = _file("java", "src/org/x/bus/Listener.java")
+        handle = Symbol(
+            id="java:src/org/x/bus/Listener.java:3-9:Listener.handle:method",
+            name="Listener.handle", kind="method", language="java",
+            path="src/org/x/bus/Listener.java", span=Span(3, 9, 0, 0),
+            meta={"decorators": [{"name": "Subscribe", "args": []}]},
+        )
+        enrich_symbols(
+            [glue, listener, handle], {"guice"},
+            edges=[
+                _imports(glue, "java", "com.google.inject.AbstractModule"),
+                _imports(listener, "java", "src/org/x/glue/Module.java"),
+            ],
+        )
+        assert _labels(handle) == set()
+
     def test_a_convention_language_takes_the_declared_dependency(self) -> None:
         """Rails: a model names ApplicationRecord and imports nothing."""
         model = _class("ruby", "app/models/user.rb", "User",
