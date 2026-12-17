@@ -20,9 +20,12 @@ non-comment named child is treated as a docstring. Regular string
 literals are preserved, because several linkers (``database_query``,
 ``graphql``, ``openapi``) rely on matching inside literals.
 
-Parsed trees go through a contextvar-bound parse cache that
+The ranges a parse finds go through a contextvar-bound cache that
 ``run_all_linkers`` installs (the same dict as ``LinkerContext.parsed_trees``),
-so several linkers masking one file share a single parse.
+so several linkers masking one file share a single parse. The cache keeps the
+ranges, as a flat ``array`` of start/end byte offsets, and never the tree: a
+tree-sitter tree takes about 23 times its file's bytes, and a cache of trees
+held one for every file any linker masked until the last linker ended.
 
 The module is also the linkers' counted file-read layer (WI-finij). Every
 reader here (``read_masked_source``, ``read_source_text`` for linkers that
@@ -42,7 +45,9 @@ from __future__ import annotations
 
 import contextvars
 import logging
+from array import array
 from functools import lru_cache
+from itertools import chain
 from pathlib import Path
 from typing import Any, Optional
 
@@ -55,12 +60,13 @@ from ..taxonomy import (
 
 logger = logging.getLogger(__name__)
 
-# When set, the masker reads/writes parsed trees through this dict instead of
-# re-parsing. Populated by ``run_all_linkers`` so multiple linkers running on
-# the same file share one parse. ``LinkerContext.parsed_trees`` is the same
-# object this var points at — see ``linkers/registry.py``.
+# When set, the masker reads/writes the mask ranges of a parse through this
+# dict instead of re-parsing. Populated by ``run_all_linkers`` so multiple
+# linkers running on the same file share one parse. ``LinkerContext.parsed_trees``
+# is the same object this var points at — see ``linkers/registry.py``.
 #
-# Key: ``(absolute_path_str, language)``. Value: ``tree_sitter.Tree``.
+# Key: ``(absolute_path_str, language)``. Value: ``{mask_string_literals_too:
+# array("q", [start, end, start, end, ...])}``, the byte ranges to blank.
 _active_parse_cache: contextvars.ContextVar[
     Optional[dict[tuple[str, str], Any]]
 ] = contextvars.ContextVar("_active_parse_cache", default=None)
@@ -333,8 +339,9 @@ def mask_doc_regions(
             Default False to preserve linkers that match inside literals.
         cache_key: Optional ``(path, language)`` key for the active parse cache
             (see ``set_active_parse_cache``). When provided, the masker reuses
-            an already-parsed tree if one is registered, and stores its own
-            parse result for later linkers in the same run.
+            the ranges an earlier parse of the file found for the same
+            ``mask_string_literals_too``, and stores its own for later linkers
+            in the same run.
 
     The mask never reduces detections. All failure modes return the original
     content; only successfully-identified comment/docstring ranges are removed.
@@ -352,25 +359,28 @@ def mask_doc_regions(
 
     source_bytes = content.encode("utf-8", errors="replace")
     cache = _active_parse_cache.get()
-    tree = None
+    entry = None
     if cache is not None and cache_key is not None:
-        tree = cache.get(cache_key)
-    if tree is None:
+        entry = cache.get(cache_key)
+    ranges = entry.get(mask_string_literals_too) if entry is not None else None
+    if ranges is None:
         try:
             tree = parser.parse(source_bytes)
         except Exception:  # pragma: no cover - defensive; parse rarely raises
             return content
+        ranges = array("q", chain.from_iterable(
+            _collect_mask_ranges(tree.root_node, language, mask_string_literals_too)))
         if cache is not None and cache_key is not None:
-            cache[cache_key] = tree
-
-    ranges = _collect_mask_ranges(tree.root_node, language, mask_string_literals_too)
+            if entry is None:
+                entry = cache.setdefault(cache_key, {})
+            entry[mask_string_literals_too] = ranges
     if not ranges:
         return content
 
     buf = bytearray(source_bytes)
     space = ord(b" ")
     newline = ord(b"\n")
-    for start, end in ranges:
+    for start, end in zip(ranges[::2], ranges[1::2], strict=True):
         end = min(end, len(buf))
         for i in range(start, end):
             if buf[i] != newline:
@@ -390,8 +400,8 @@ def read_masked_source(
 
     Drop-in replacement for ``file_path.read_text(...)`` in linkers. When
     ``language`` is omitted, it's inferred from the file extension. Reuses
-    a previously-parsed tree from the active parse cache if one is available,
-    keyed by ``(str(file_path), language)``. ``mask_string_literals_too``
+    the mask ranges of an earlier parse from the active parse cache if one is
+    available, keyed by ``(str(file_path), language)``. ``mask_string_literals_too``
     blanks every string as well, for a linker whose pattern is never
     inside one (:func:`mask_doc_regions`).
     """
