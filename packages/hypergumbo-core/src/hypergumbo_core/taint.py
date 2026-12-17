@@ -1257,6 +1257,38 @@ def _retry_name_unqualified(
     return callee_name
 
 
+def _cxx_callee_spelling(callee_name: str) -> Optional[str]:
+    """The catalogue spelling of a qualified C++ callee, or ``None``.
+
+    A cpp symbol id escapes ``::`` as ``..`` (``IPC..ReadParam``) and keeps the
+    template arguments the source or the analyzer wrote
+    (``ParamTraits<nsresult>..Read``). A catalogue row is written
+    ``IPC::ReadParam`` / ``ParamTraits::Read``: one row for every
+    specialisation, since no catalogue can list every ``T``. So the id is read
+    with ``::`` restored and every balanced ``<...>`` removed, and
+    ``ParamTraits<nsresult>::Read`` and ``ParamTraits::Read`` name one row.
+
+    Only a QUALIFIED result is returned (it still contains ``::``). A bare name
+    is what every other row is keyed on, and stripping ``foo<int>`` down to
+    ``foo`` would hand an unrelated template to a row written for a plain
+    function. Unbalanced brackets (``operator<``) return ``None``.
+    """
+    name = callee_name.replace("..", "::")
+    kept: list[str] = []
+    depth = 0
+    for char in name:
+        if char == "<":
+            depth += 1
+        elif char == ">" and depth:
+            depth -= 1
+        elif not depth:
+            kept.append(char)
+    spelled = "".join(kept)
+    if depth or "::" not in spelled or spelled == callee_name:
+        return None
+    return spelled
+
+
 def _build_callee_index(
     entries: Sequence[TaintEntry],
 ) -> dict[str, list[TaintEntry]]:
@@ -1398,6 +1430,12 @@ def _match_propagation_entry(
         bare = strip_redundant_module_qualifier(
             _extract_callee_module(edge_dst, dst_ref), callee_name,
         )
+        if bare is None and language == "cpp":
+            # A qualified C++ callee as its row spells it (``IPC..ReadParam``
+            # -> ``IPC::ReadParam``, ``ParamTraits<T>..Read`` ->
+            # ``ParamTraits::Read``). On a miss only, so no edge that matches
+            # today is re-pointed.
+            bare = _cxx_callee_spelling(callee_name)
         if bare is None:
             return None
         hits = index.get(bare)
