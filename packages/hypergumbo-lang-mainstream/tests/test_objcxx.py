@@ -311,3 +311,28 @@ def test_a_cpp_name_in_a_send_argument_is_no_selector_keyword(tmp_path: Path) ->
     )})
     names = [(e.meta or {}).get("callee_name") for e in analyze_objc(tmp_path).edges if e.edge_type == "calls"]
     assert names == ["setObject:forKey:", "setObject:forKey:"]  # the second: control
+
+
+def test_the_class_around_a_call_is_named_without_reading_every_member() -> None:
+    """``_get_enclosing_class_objc`` names the ``@implementation`` around a
+    node from its first identifier, without building the list of every
+    method in it: once per C++ call and per send, that list made a class of
+    n methods cost n per call (quadratic in the class)."""
+    import time
+
+    import tree_sitter
+    import tree_sitter_objc
+
+    from hypergumbo_lang_mainstream.objc import _get_enclosing_class_objc
+
+    methods = 10000
+    source = ("@implementation Big\n" + "".join(
+        f"- (int)m{i} {{ return {i}; }}\n" for i in range(methods)) + "@end\n").encode()
+    tree = tree_sitter.Parser(tree_sitter.Language(tree_sitter_objc.language())).parse(source)
+    implementation = tree.root_node.children[0]
+    bodies = [d.children[0] for d in implementation.children if d.type == "implementation_definition"]
+    assert len(bodies) == methods
+    began = time.process_time()
+    names = {_get_enclosing_class_objc(body, source) for body in bodies}
+    assert time.process_time() - began < 2.0
+    assert names == {"Big"}

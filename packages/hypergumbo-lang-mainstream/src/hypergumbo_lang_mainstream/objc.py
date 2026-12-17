@@ -381,11 +381,17 @@ class FileAnalysis:
 
 
 def _extract_class_name(node: "tree_sitter.Node", source: bytes) -> str | None:
-    """Extract class name from class_interface or class_implementation node."""
-    # Find the identifier that follows @interface or @implementation
-    for child in node.children:
+    """Extract class name from class_interface or class_implementation node.
+
+    The identifier that follows ``@interface`` / ``@implementation``, met by
+    walking the children from the first and stopping there: ``node.children``
+    would build the list of every member of the class, and this runs for each
+    send and each C++ call in it."""
+    child = node.child(0)
+    while child is not None:
         if child.type == "identifier":
             return node_text(child, source)
+        child = child.next_sibling
     return None  # pragma: no cover
 
 
