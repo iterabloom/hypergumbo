@@ -1151,7 +1151,10 @@ class _Walk:
             held = _NONE if most is not None else frozenset(
                 o for o in held if o.limit is None)
         else:
-            held = held - st.sized
+            # A value that sized a buffer fits that buffer; it says nothing of
+            # one whose extent is declared, which is judged by that extent.
+            if capacity is None:
+                held = held - st.sized
             if capacity is not None and most is not None:
                 held = held if most > capacity else _NONE
             elif capacity is not None:

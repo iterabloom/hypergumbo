@@ -1008,3 +1008,13 @@ def test_two_functions_one_line_one_name_are_not_walked(tmp_path: Path) -> None:
     assert value_findings(result) == []
     assert sorted((e.source_symbol, e.construct) for e in value_escapes(result)) == sorted(
         (n["id"], "unwalked_function") for n in nodes)
+
+
+@pytest.mark.parametrize("sizing", ["nsCString other;", "other.SetLength(len);",
+                                    "std::vector<char> other(len);"])
+def test_sizing_another_buffer_does_not_hide_a_fixed_array(tmp_path: Path, sizing: str) -> None:
+    """``other`` may be exactly ``len`` long; ``fixed`` is 16 whatever happened."""
+    lines = [READ, *([] if sizing.startswith("std") else ["nsCString other;"]),
+             sizing, "char fixed[16];", "memcpy(fixed, src, len);", "fixed[len] = 0;"]
+    _, result = _analyze(tmp_path, _body(*dict.fromkeys(lines)))
+    assert _zones(result) == sorted([COPY, INDEX])
