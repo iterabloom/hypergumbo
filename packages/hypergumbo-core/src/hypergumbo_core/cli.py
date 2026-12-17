@@ -402,7 +402,7 @@ from .schema import (
 from .sketch import generate_sketch, ConfigExtractionMode, SketchStats, display_representativeness_table
 from .slice import (
     SliceQuery, slice_graph, AmbiguousEntryError, prefer_definitions, raise_if_ambiguous,
-    rank_slice_nodes,
+    qualified_name_ends_with, rank_slice_nodes,
 )
 from .selection.filters import is_excluded_kind
 from .limits import Limits
@@ -3138,7 +3138,8 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
     # Find matching symbols using priority-based matching (same rules as
     # slice --entry for consistency — WI-gipop).
-    # Priority: exact ID → exact path → path suffix → exact name → partial name
+    # Priority: exact ID → exact path → path suffix → exact name → qualified
+    # name → partial name
     spec = args.symbol
     matches = [n for n in match_pool if n.get("id") == spec]
     if not matches:
@@ -3151,6 +3152,10 @@ def cmd_explain(args: argparse.Namespace) -> int:
         ]
     if not matches:
         matches = [n for n in match_pool if n.get("name") == spec]
+    if not matches:
+        matches = [
+            n for n in match_pool if qualified_name_ends_with(n.get("qualified_name"), spec)
+        ]
     if not matches:
         # Case-insensitive name match (NOT present in slice's find_entry_nodes;
         # kept here deliberately, WI-dazob).

@@ -424,6 +424,16 @@ class SliceResult:
         return result
 
 
+def qualified_name_ends_with(qualified_name: str | None, spec: str) -> bool:
+    """Whether ``spec`` is ``qualified_name`` or its end from a ``::`` or
+    ``.`` on: ``stock::Shelf::Put`` for ``shop::stock::Shelf::Put``, not
+    ``tock::Shelf::Put``."""
+    if not qualified_name or not qualified_name.endswith(spec):
+        return False
+    before = qualified_name[: len(qualified_name) - len(spec)]
+    return not before or before.endswith(("::", "."))
+
+
 def find_entry_nodes(
     nodes: List[Symbol], entry_spec: str, language: str | None = None
 ) -> List[Symbol]:
@@ -435,7 +445,9 @@ def find_entry_nodes(
     3. Path suffix match (relative path matches absolute path ending with suffix)
     4. ``module:name`` shorthand — file stem + symbol name (WI-hogun)
     5. Exact match on symbol name
-    6. Partial match (contains) on symbol name
+    6. The qualified name, or the end of it from a separator on
+       (:func:`qualified_name_ends_with`)
+    7. Partial match (contains) on symbol name
 
     Args:
         nodes: All available nodes.
@@ -489,6 +501,12 @@ def find_entry_nodes(
     exact_name_matches = [n for n in nodes if n.name == entry_spec]
     if exact_name_matches:
         return exact_name_matches
+
+    qualified_matches = [
+        n for n in nodes if qualified_name_ends_with(n.qualified_name, entry_spec)
+    ]
+    if qualified_matches:
+        return qualified_matches
 
     # Try partial name match (contains)
     partial_matches = [n for n in nodes if entry_spec in n.name]
