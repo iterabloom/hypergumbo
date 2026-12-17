@@ -9,6 +9,8 @@ no blanking repairs would cost spans times size. These tests count the parses
 budget leaves the first repairs in place."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import tree_sitter
 import tree_sitter_cpp
@@ -62,7 +64,53 @@ def test_class_heads_are_retried_within_the_budget(monkeypatch: pytest.MonkeyPat
     parser = _CountingParser()
     tree = parser.parse(source)
     monkeypatch.setattr(cpp, "_CPP_RETRY_BYTES", 5 * len(source))
-    best = cpp._cpp_respell_heads(parser, tree, source, source)  # type: ignore[arg-type]
+    text, best = cpp._cpp_respell_heads(parser, tree, source, source)  # type: ignore[arg-type]
     assert parser.parses <= 1 + 2 * 5
     left = cpp.cpp_misread_class_heads(best, source)
     assert 0 < left < cpp.cpp_misread_class_heads(tree, source)
+    assert len(text) == len(source) and best.root_node.end_byte == len(source)
+
+
+_DAMAGED = b"""\
+class SOME_ATTR Held final {
+  void F() { Run(); }
+  void Run() {}
+};
+void Lock() MY_CAPABILITY_ACQUIRE() {
+  for (int d = 0; Window depth = depths[d]; d++) { Use(depth); }
+}
+void g() { ) }
+"""
+
+
+def test_the_second_pass_parses_what_the_first_one_chose(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One parse, of the text chosen among the retries, gives the same tree."""
+    analyzer = cpp.CppAnalyzer()
+    monkeypatch.setattr(analyzer, "_respelled", {})
+    parser = _CountingParser()
+    source, first = analyzer.parse_source(parser, _DAMAGED)  # type: ignore[arg-type]
+    assert source == _DAMAGED
+    tried, parser.parses = parser.parses, 0
+    again, second = analyzer.parse_source(parser, source)  # type: ignore[arg-type]
+    assert tried > 2 and parser.parses == 1
+    assert again == source
+    assert str(second.root_node) == str(first.root_node)
+    assert "SOME_ATTR" not in str(first.root_node.text) and "Held" in str(first.root_node.text)
+
+
+def test_nothing_is_kept_of_a_file_outside_a_run(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_bytes(_DAMAGED)
+    analyzer = cpp.CppAnalyzer()
+    names = {s.name for s in analyzer.analyze(tmp_path).symbols}
+    assert {"Held::Run", "Lock"} <= names
+    assert analyzer._respelled is None
+    parser = _CountingParser()
+    for _ in range(2):
+        parser.parses = 0
+        analyzer.parse_source(parser, _DAMAGED)  # type: ignore[arg-type]
+        assert parser.parses > 1
+
+
+def test_the_replaced_bytes_are_listed_by_run() -> None:
+    assert cpp._cpp_replaced(b"abc\0ef", b"abc\0ef") == ()
+    assert cpp._cpp_replaced(b"abcdef", b" bc  f") == ((0, b" "), (3, b"  "))

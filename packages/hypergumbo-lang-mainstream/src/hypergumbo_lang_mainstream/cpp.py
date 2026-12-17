@@ -311,6 +311,7 @@ Why This Design
 from __future__ import annotations
 
 import bisect
+import hashlib
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -4668,21 +4669,19 @@ def _cpp_blank_attribute_macros(
     if not spans:
         return source, tree
 
-    def better(retry: "tree_sitter.Tree", best: "tree_sitter.Tree") -> bool:
-        return c_family_parse_damage(retry) < c_family_parse_damage(best)
-
     whole = bytearray(source)
     for start, end in spans:
         whole[start:end] = re.sub(rb"[^\r\n]", b" ", source[start:end])
     retry = parser.parse(bytes(whole))
-    if better(retry, tree):
+    least = c_family_parse_damage(tree)
+    if c_family_parse_damage(retry) < least:
         return bytes(whole), retry
     text, best = source, tree
     for start, end in spans[:max(1, _CPP_RETRY_BYTES // len(source))]:
         trial = text[:start] + re.sub(rb"[^\r\n]", b" ", text[start:end]) + text[end:]
         retry = parser.parse(trial)
-        if better(retry, best):
-            text, best = trial, retry
+        if (damage := c_family_parse_damage(retry)) < least:
+            text, best, least = trial, retry, damage
     return text, best
 
 
@@ -4698,10 +4697,10 @@ def _cpp_better_parse(retry: "tree_sitter.Tree", tree: "tree_sitter.Tree", sourc
 
 def _cpp_reparse(
     parser: "tree_sitter.Parser", tree: "tree_sitter.Tree", source: bytes,
-) -> "tree_sitter.Tree":
+) -> "tuple[bytes, tree_sitter.Tree]":
     """The best parse of ``source`` (byte for byte: its spans are the file's)
     that its class macros blanked give, ``tree`` when none is better
-    (:func:`_cpp_better_parse`; WI-divus).
+    (:func:`_cpp_better_parse`; WI-divus), and the text it is the parse of.
 
     First the whole respelling (:func:`_cpp_macro_respelling`). Then each
     class head the best parse so far still misreads, one at a time on top of
@@ -4719,7 +4718,7 @@ def _cpp_reparse(
 
 def _cpp_respell_heads(
     parser: "tree_sitter.Parser", best: "tree_sitter.Tree", text: bytes, source: bytes,
-) -> "tree_sitter.Tree":
+) -> "tuple[bytes, tree_sitter.Tree]":
     """``best`` (the parse of ``text``, ``source`` partly blanked) improved by
     blanking, one at a time, each class head it still misreads, with the
     macro lines its repaired class body then holds, each kept only when the
@@ -4748,7 +4747,21 @@ def _cpp_respell_heads(
             trial, retry = lines, parser.parse(lines)
         if _cpp_better_parse(retry, best, source):
             best, text = retry, trial
-    return best
+    return text, best
+
+
+def _cpp_digest(source: bytes) -> bytes:
+    """What names a file's bytes without holding them."""
+    return hashlib.blake2b(source, digest_size=16).digest()
+
+
+def _cpp_replaced(source: bytes, text: bytes) -> tuple[tuple[int, bytes], ...]:
+    """Where ``text``, of the length of ``source``, has other bytes, and
+    which: each run of them with its offset."""
+    if text == source:
+        return ()
+    apart = (int.from_bytes(source, "big") ^ int.from_bytes(text, "big")).to_bytes(len(source), "big")
+    return tuple((run.start(), text[run.start():run.end()]) for run in re.finditer(rb"[^\0]+", apart))
 
 
 def _xpcom_qualified_name(
@@ -4953,7 +4966,29 @@ class CppAnalyzer(TreeSitterAnalyzer):
         ObjC, and for the view itself). A damaged parse is first retried with
         each declaration in a ``for`` condition respelled
         (``for_condition_respelling``), kept when it has less damage, and the
-        later steps parse those bytes."""
+        later steps parse those bytes.
+
+        Inside ``analyze()`` the choice is made once for a file: Pass 2 asks
+        again with the bytes returned here and parses the text chosen in
+        Pass 1 (``_respelled``)."""
+        if self._respelled is None:
+            source, _text, tree = self._respell(parser, source)
+            return source, tree
+        replaced = self._respelled.get(_cpp_digest(source))
+        if replaced is not None:
+            chosen = bytearray(source)
+            for at, other in replaced:
+                chosen[at:at + len(other)] = other
+            return source, parser.parse(bytes(chosen))
+        source, text, tree = self._respell(parser, source)
+        self._respelled[_cpp_digest(source)] = _cpp_replaced(source, text)
+        return source, tree
+
+    def _respell(
+        self, parser: "tree_sitter.Parser", source: bytes,
+    ) -> "tuple[bytes, bytes, tree_sitter.Tree]":
+        """``parse_source``'s bytes, the text of the same length its tree is
+        the parse of, and that tree."""
         source = cpp_view(source)
         tree = parser.parse(source)
         parsed = source
@@ -4967,10 +5002,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
         if calls:
             blanked, retry = xpcom_parse(parser, text, calls, _cpp_macro_respelling)
             if c_family_parse_damage(retry) <= c_family_parse_damage(tree):
-                return source, _cpp_respell_heads(parser, retry, blanked, parsed)
+                return (source, *_cpp_respell_heads(parser, retry, blanked, parsed))
         if not tree.root_node.has_error and not cpp_misread_class_heads(tree, text):
-            return source, tree
-        return source, _cpp_reparse(parser, tree, text)
+            return source, text, tree
+        return (source, *_cpp_reparse(parser, tree, text))
 
     #: WI-hilum, live only inside ``analyze()``. Every prototype's parameters
     #: by qualified name (Pass 1), merged into the matching definitions'
@@ -5001,6 +5036,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: The XPCOM table macros the run's tree ``#define``s with its own meaning
     #: (``cpp_xpcom.foreign_definitions``), live only inside ``analyze()``.
     _xpcom_foreign: Optional[frozenset[str]] = None
+    #: What Pass 1 respelled of each file for its parse (``_cpp_replaced``),
+    #: by the digest of the file's bytes, live only inside ``analyze()``: the
+    #: offsets and bytes alone, no text and no tree.
+    _respelled: Optional[dict[bytes, tuple[tuple[int, bytes], ...]]] = None
 
     def _readable_files(
         self, repo_root: Path, max_files: Optional[int],
@@ -5032,6 +5071,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._table_symbols = []
         self._forward_classes = []
         self._xpcom_foreign = foreign_definitions(self._readable_files(repo_root, max_files))
+        self._respelled = {}
         try:
             result = super().analyze(repo_root, max_files)
             result.import_scopes = dict(self._import_scopes)
@@ -5046,6 +5086,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._table_symbols = None
             self._forward_classes = None
             self._xpcom_foreign = None
+            self._respelled = None
 
     def post_process(
         self,

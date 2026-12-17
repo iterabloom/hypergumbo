@@ -719,8 +719,21 @@ def c_family_reparse(
 
 def c_family_parse_damage(tree: "tree_sitter.Tree") -> int:
     """How many ERROR and MISSING nodes ``tree`` holds: the measure
-    :func:`c_family_reparse` compares two parses of one file by."""
-    return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
+    :func:`c_family_reparse` compares two parses of one file by.
+
+    Only the nodes above damage are entered (``has_error``), so a large file
+    with one error costs little. A child is counted before that is asked of
+    it: an ERROR inside an ERROR can have no error of its own."""
+    root = tree.root_node
+    if not root.has_error:
+        return 0
+    count, pending = int(root.type == "ERROR"), [root]
+    while pending:
+        for child in pending.pop().children:
+            count += child.type == "ERROR" or child.is_missing
+            if child.has_error:
+                pending.append(child)
+    return count
 
 
 #: The C-family nodes that scope a definition, and the child naming each. A
