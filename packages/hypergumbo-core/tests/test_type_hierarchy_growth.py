@@ -17,8 +17,14 @@ The transitive closure of the parent -> children map reads its queue by
 index; the order of each class's descendants is breadth-first, as pinned
 below.
 
+A parent method's overrides are the holders of its name whose class is a
+descendant, in the index's order. Each name's holders are grouped by class
+once, so a name held by thousands of classes is not read in full for each
+parent method that has it.
+
 These tests count the reads the walk makes on a wide base, the walks the
-linker makes on a deep chain and the ``virtual_members`` it reads there, and check the edges, their order and their
+linker makes on a deep chain, the ``virtual_members`` it reads there and
+the holders of a common name it reads, and check the edges, their order and their
 ``derived_from`` against the per-edge walk the one walk replaces.
 """
 
@@ -203,3 +209,74 @@ def test_the_closure_keeps_breadth_first_order() -> None:
         "D": ["A", "F", "B", "C", "E"],
         "E": [],
     }
+
+
+class _CountedHolders(list):  # type: ignore[type-arg]
+    """A name's holders that count the entries read from them."""
+
+    reads = 0
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        for entry in super().__iter__():
+            type(self).reads += 1
+            yield entry
+
+
+def test_the_holders_of_a_common_name_are_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """G base/child pairs all holding ``Init``: each base's overrides are
+    found among its own descendants, not by reading all 2G holders."""
+    real = type_hierarchy.build_method_index
+
+    def counted(*args, **kwargs):  # type: ignore[no-untyped-def]
+        index = real(*args, **kwargs)
+        for name, holders in index.methods_by_short_name.items():
+            index.methods_by_short_name[name] = _CountedHolders(holders)
+        return index
+
+    monkeypatch.setattr(type_hierarchy, "build_method_index", counted)
+    pairs = 100
+    symbols: list[Symbol] = []
+    edges: list[Edge] = []
+    expected = []
+    for i in range(pairs):
+        base, child = _class(f"b{i}.h", f"B{i}", ["Init"]), _class(f"c{i}.h", f"C{i}", [])
+        init, override = _method(f"b{i}.h", f"B{i}", 2, "Init"), _method(f"c{i}.h", f"C{i}", 2, "Init")
+        symbols += [base, child, init, override]
+        edges.append(_extends(child, base))
+        expected.append((init.id, override.id, [init.id, override.id, edges[-1].id]))
+    _CountedHolders.reads = 0
+    assert _run(symbols, edges) == expected
+    assert _CountedHolders.reads <= 8 * pairs
+
+
+def test_overrides_keep_the_order_of_the_holders() -> None:
+    """A parent's overrides come in the order the index holds them, which
+    is the order of the input symbols, not of the descendants."""
+    base = _class("b.h", "Base", ["f"])
+    children = [_class(f"c{i}.h", f"C{i}", []) for i in range(4)]
+    methods = [_method(f"c{i}.h", f"C{i}", 2, "f") for i in range(4)]
+    others = [_class(f"o{i}.h", f"O{i}", []) for i in range(8)]
+    other_methods = [_method(f"o{i}.h", f"O{i}", 2, "f") for i in range(8)]
+    f = _method("b.h", "Base", 2, "f")
+    # Methods listed in the reverse of the children's order.
+    symbols = [base, f, *children, *others, *reversed(methods), *other_methods]
+    edges = [_extends(c, base) for c in children]
+    assert [dst for _, dst, _ in _run(symbols, edges)] == [m.id for m in reversed(methods)]
+
+
+def test_find_implementing_methods_with_an_index_answers_as_the_linker() -> None:
+    base = _class("b.h", "Base", ["f"])
+    child, other = _class("c.h", "C", []), _class("o.h", "O", [])
+    f, cf, of = (_method(p, o, 2, "f") for p, o in (("b.h", "Base"), ("c.h", "C"), ("o.h", "O")))
+    symbols = [base, child, other, f, cf, of]
+    names: dict[str, list[str]] = {}
+    for s in (base, child, other):
+        names.setdefault(s.name, []).append(s.id)
+    index = type_hierarchy.build_method_index(
+        symbols, names, {s.id: s for s in (base, child, other)},
+    )
+    found = type_hierarchy.find_implementing_methods(
+        f, base, {base.id: [child.id]}, symbols, index=index,
+    )
+    assert found == [cf]
+    assert [dst for _, dst, _ in _run(symbols, [_extends(child, base)])] == [cf.id]

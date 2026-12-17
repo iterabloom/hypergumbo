@@ -991,6 +991,28 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
             types_by_method[key] = parameter_types(method, normalized=True)
         return types_by_method[key]
 
+    # A parent method's overrides are the holders of its short name whose
+    # class is a descendant, in the order the index holds them
+    # (``_find_implementing_methods_indexed``). A common name has holders
+    # all over the run, so reading every holder for every parent method is
+    # (parents) x (holders): each name's holders are grouped by class, with
+    # their position, once, and a parent with fewer descendants than holders
+    # gathers its descendants' and sorts them back into holder order.
+    held_by_class: dict[str, dict[str, list[tuple[int, Symbol]]]] = {}
+
+    def implementing(name: str, descendants: list[str], among: set[str]) -> list[Symbol]:
+        holders = hierarchy_index.methods_by_short_name.get(name, [])
+        if len(descendants) >= len(holders):
+            return _find_implementing_methods_indexed(name, descendants, hierarchy_index)
+        by_class = held_by_class.get(name)
+        if by_class is None:
+            by_class = held_by_class[name] = {}
+            for position, (class_id, sym) in enumerate(holders):
+                by_class.setdefault(class_id, []).append((position, sym))
+        found = [held for class_id in among for held in by_class.get(class_id, ())]
+        found.sort(key=lambda held: held[0])
+        return [sym for _, sym in found]
+
     # Create dispatches_to edges
     new_edges: list[Edge] = []
     seen_pairs: set[tuple[str, str]] = set()
@@ -1004,15 +1026,13 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
 
         # Get methods on this parent class
         parent_methods = methods_by_class.get(parent_id, [])
+        descendant_set = set(child_ids)
 
         for parent_method in parent_methods:
-            overrides = find_implementing_methods(
-                parent_method,
-                parent_class,
-                all_parents_to_children,
-                ctx.symbols,
-                index=hierarchy_index,
-            )
+            # find_implementing_methods with the index, read per name.
+            overrides = implementing(
+                _get_method_short_name(parent_method.name), child_ids, descendant_set,
+            ) if child_ids else []
             if (
                 parent_class.language in DECLARED_VIRTUAL_LANGUAGES
                 and _get_method_short_name(parent_method.name).startswith("~")
