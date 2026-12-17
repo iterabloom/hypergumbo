@@ -2738,10 +2738,17 @@ def run_memo(path: Path, key: Any, compute: Callable[[], _Fact]) -> _Fact:
     With no index covering ``path`` (a direct analyzer call) it is computed
     for each call. ``key`` names the fact and the file or root it is about;
     the value must not depend on which analyzer asks (no file budget)."""
-    index = _global_file_index
-    if index is None or not path.is_relative_to(index.repo_root):
+    if not run_memo_active(path):
         return compute()
-    return cast(_Fact, index.memo(key, compute))
+    assert _global_file_index is not None  # run_memo_active says so
+    return cast(_Fact, _global_file_index.memo(key, compute))
+
+
+def run_memo_active(path: Path) -> bool:
+    """Whether :func:`run_memo` keeps facts about ``path`` (an installed
+    FileIndex covers it): a fact only worth computing to share."""
+    index = _global_file_index
+    return index is not None and path.is_relative_to(index.repo_root)
 
 
 class FileIndex:

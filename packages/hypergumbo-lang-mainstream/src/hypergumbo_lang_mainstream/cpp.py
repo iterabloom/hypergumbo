@@ -352,7 +352,7 @@ from hypergumbo_lang_mainstream.cpp_xpcom import (
     xpcom_members, xpcom_parse,
 )
 from hypergumbo_lang_mainstream.header_owner import cpp_headers
-from hypergumbo_lang_mainstream.objcxx import cpp_view
+from hypergumbo_lang_mainstream.objcxx import cpp_view, share_cxx_functions
 from hypergumbo_lang_mainstream.cpp_for_condition import for_condition_respelling
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_core.analyze.base import (
@@ -5058,6 +5058,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: The run's files (``find_cpp_files``), found once: the XPCOM pre-scan
     #: and pass 1 walk this list. Live only inside ``analyze()``.
     _run_files: Optional[list[Path]] = None
+    #: Whether this run reads every file (no cap): its XPCOM set and its
+    #: Objective-C++ files' functions are then the run's, shared with ObjC.
+    _shares_run_facts: bool = False
 
     def _readable_files(
         self, repo_root: Path, max_files: Optional[int],
@@ -5089,9 +5092,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._table_symbols = []
         self._forward_classes = []
         self._run_files = list(find_cpp_files(repo_root))
+        self._shares_run_facts = max_files is None and not file_budget_active()
         self._xpcom_foreign = (
             run_foreign_definitions(repo_root, lambda: self._run_files or ())
-            if max_files is None and not file_budget_active()
+            if self._shares_run_facts
             else foreign_definitions(self._readable_files(repo_root, max_files))
         )
         self._respelled = {}
@@ -5111,6 +5115,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._xpcom_foreign = None
             self._respelled = None
             self._run_files = None
+            self._shares_run_facts = False
 
     def post_process(
         self,
@@ -5142,6 +5147,8 @@ class CppAnalyzer(TreeSitterAnalyzer):
             tree, source, file_path, rel_path, run, prototypes=self._prototypes,
             forward_classes=self._forward_classes, templates=self._templates,
         )
+        if self._shares_run_facts:
+            share_cxx_functions(file_path, analysis.symbols)
         _emit_xpcom_members(
             analysis, tree, source, file_path, rel_path, run, self._xpcom_foreign or frozenset(),
         )

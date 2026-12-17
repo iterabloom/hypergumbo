@@ -55,7 +55,14 @@ C++ has them too): that is what keeps C++ without ObjC exactly as it was.
 from __future__ import annotations
 
 import re
-from typing import NamedTuple
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable, Iterable, NamedTuple, Optional
+
+from hypergumbo_core.discovery import run_memo, run_memo_active
+from hypergumbo_lang_mainstream.header_owner import is_objcxx_header
+
+if TYPE_CHECKING:  # pragma: no cover
+    from hypergumbo_core.ir import NodeId, Span, Symbol
 
 _IDENT_START = frozenset(b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$")
 _IDENT_CHARS = _IDENT_START | frozenset(b"0123456789")
@@ -547,3 +554,48 @@ def _rewrite_fast_enumeration(
 #: What follows a C++ variable named ``in`` in a ``for`` head, and never
 #: starts the collection of a fast enumeration.
 _NOT_A_COLLECTION = frozenset({":", "=", ",", ";", ")"})
+
+
+class CxxFunction(NamedTuple):
+    """What the ObjC analyzer needs of one C++ function or method of an
+    Objective-C++ file (``objc._objcxx_cpp_callers``): its id, names, kind,
+    path and span, as the C++ analyzer emits them."""
+
+    id: "NodeId"
+    name: str
+    qualified_name: Optional[str]
+    kind: str
+    path: str
+    span: "Optional[Span]"
+
+
+def cxx_functions(symbols: "Iterable[Symbol]") -> tuple[CxxFunction, ...]:
+    """The :class:`CxxFunction` of each function and method of ``symbols``."""
+    return tuple(
+        CxxFunction(s.id, s.name, s.qualified_name, s.kind, s.path, s.span)
+        for s in symbols if s.kind in ("function", "method")
+    )
+
+
+def shared_cxx_functions(
+    path: Path, compute: Callable[[], tuple[CxxFunction, ...]],
+) -> tuple[CxxFunction, ...]:
+    """The C++ functions of the Objective-C++ file ``path``, once per run.
+
+    The C++ analyzer, which parses the file anyway, keeps them on the run's
+    FileIndex (``discovery.run_memo``) after its symbol pass, and the ObjC
+    analyzer takes them from there instead of running the C++ front end on
+    the file again; whichever comes first computes them, by the same parse
+    and symbol pass, so the answer is the same either way. With no index it
+    is ``compute()``."""
+    return run_memo(path, ("objcxx_cpp_functions", str(path)), compute)
+
+
+def share_cxx_functions(path: Path, symbols: "Iterable[Symbol]") -> None:
+    """Keep the C++ functions of ``path`` for the ObjC analyzer
+    (:func:`shared_cxx_functions`) when it is an Objective-C++ file and the
+    run keeps facts (no index: nothing to share, no header to read)."""
+    if not run_memo_active(path):
+        return
+    if path.suffix == ".mm" or (path.suffix == ".h" and is_objcxx_header(path)):
+        shared_cxx_functions(path, lambda: cxx_functions(symbols))

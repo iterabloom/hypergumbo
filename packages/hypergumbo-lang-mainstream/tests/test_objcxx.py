@@ -355,3 +355,63 @@ def test_a_send_is_drawn_from_the_cpp_symbol_the_run_emits(tmp_path: Path) -> No
     objc = analyze_objc(tmp_path)
     sends = [e for e in objc.edges if e.edge_type == "calls" and e.dst.split(":")[-2] == "ping"]
     assert len(sends) == 1 and sends[0].src in cpp_ids
+
+
+_SHARED_TREE = {
+    "util.cpp": "int u() { return 0; }\n",
+    "V.h": "#import <Foundation/Foundation.h>\nnamespace v { int twice(int); }\n@interface V : NSObject\n@end\n",
+    "a.mm": '#import "V.h"\nnamespace v { int twice(int x) { return x * 2; } }\n'
+            "@implementation V\n- (void)go { v::twice(1); [self ping]; }\n@end\n"
+            "void Run(id obj) { [obj ping]; }\n",
+}
+
+
+def test_a_run_reads_an_objcxx_file_through_the_cpp_front_end_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under the run's FileIndex, the ObjC analyzer takes the C++ functions of
+    an Objective-C++ file from the C++ analyzer's pass instead of parsing the
+    file again, and draws the same edges as when it reads them itself."""
+    from hypergumbo_core.discovery import FileIndex, set_file_index
+    from hypergumbo_lang_mainstream import cpp
+
+    _write(tmp_path, _SHARED_TREE)
+    alone = analyze_objc(tmp_path)
+    parses: list[int] = []
+    real = cpp.CppAnalyzer.parse_source
+
+    def counted(self, parser, source, *args):  # type: ignore[no-untyped-def]
+        parses.append(1)
+        return real(self, parser, source, *args)
+
+    monkeypatch.setattr(cpp.CppAnalyzer, "parse_source", counted)
+    set_file_index(FileIndex.build(tmp_path))
+    try:
+        cpp_result = analyze_cpp(tmp_path)
+        after_cpp = len(parses)
+        shared = analyze_objc(tmp_path)
+    finally:
+        set_file_index(None)
+    assert len(parses) == after_cpp  # the ObjC run parsed nothing again
+    key = lambda r: sorted((e.src, e.dst, e.edge_type, e.line) for e in r.edges)  # noqa: E731
+    assert key(shared) == key(alone)
+    cpp_ids = {s.id for s in cpp_result.symbols}
+    sends = [e for e in shared.edges if e.edge_type == "calls" and e.src.startswith("cpp:")]
+    assert sends and all(e.src in cpp_ids for e in sends)
+
+
+def test_an_objc_run_first_keeps_its_reading_for_the_cpp_run(tmp_path: Path) -> None:
+    """Whichever analyzer comes first computes the record, by the same parse
+    and symbol pass; the C++ run then finds it kept and keeps its own result."""
+    from hypergumbo_core.discovery import FileIndex, set_file_index
+
+    _write(tmp_path, _SHARED_TREE)
+    set_file_index(FileIndex.build(tmp_path))
+    try:
+        objc_first = analyze_objc(tmp_path)
+        cpp_result = analyze_cpp(tmp_path)
+    finally:
+        set_file_index(None)
+    cpp_ids = {s.id for s in cpp_result.symbols}
+    sends = [e for e in objc_first.edges if e.edge_type == "calls" and e.src.startswith("cpp:")]
+    assert sends and all(e.src in cpp_ids for e in sends)

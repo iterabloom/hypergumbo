@@ -166,7 +166,7 @@ import re
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Optional, Sequence
 
 from hypergumbo_core.library_signatures import load_library_signatures
 from hypergumbo_core.discovery import classify_dot_m_file, find_files
@@ -177,7 +177,9 @@ from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
 from hypergumbo_lang_mainstream.header_owner import headers_owned_by, is_objcxx_header
 from hypergumbo_lang_mainstream.cpp_xpcom import mentions_table_macro, run_foreign_definitions
-from hypergumbo_lang_mainstream.objcxx import objcxx_scan
+from hypergumbo_lang_mainstream.objcxx import (
+    CxxFunction, cxx_functions, objcxx_scan, shared_cxx_functions,
+)
 from hypergumbo_lang_mainstream import cpp as _cpp
 from hypergumbo_core.analyze.base import (
     record_partial_parse,
@@ -1385,7 +1387,7 @@ def _extract_edges_from_file(
     ivar_types: dict[str, str] | None = None,
     merged_parts: dict[tuple[int, int], Symbol] | None = None,
     objcxx_callers: "_ObjCxxCallers | None" = None,
-    objcxx_index: "dict[str, list[Symbol]] | None" = None,
+    objcxx_index: "dict[str, list[CxxFunction]] | None" = None,
 ) -> list[Edge]:
     """The ``imports`` edges and one call edge per message send of a file.
 
@@ -1799,8 +1801,8 @@ class _ObjCxxCallers:
     methods as the C++ analyzer emits them."""
 
     containers: list[tuple[int, int]]
-    functions: list[Symbol]
-    _by_start: list[Symbol] = field(init=False, repr=False)
+    functions: Sequence[CxxFunction]
+    _by_start: list[CxxFunction] = field(init=False, repr=False)
     _starts: list[tuple[int, int]] = field(init=False, repr=False)
     _ends: list[tuple[int, int]] = field(init=False, repr=False)
     _reach: list[tuple[int, int]] = field(init=False, repr=False)
@@ -1817,7 +1819,7 @@ class _ObjCxxCallers:
         self._ends = [_span_end(f) for f in self._by_start]
         self._reach = list(itertools.accumulate(self._ends, max))
 
-    def caller_at(self, node: "tree_sitter.Node") -> Symbol | None:
+    def caller_at(self, node: "tree_sitter.Node") -> CxxFunction | None:
         """The innermost C++ function holding ``node``: of those starting at
         or before it, the latest that has not ended, searched back from the
         last such start while any earlier function reaches past it."""
@@ -1830,7 +1832,7 @@ class _ObjCxxCallers:
         return None
 
 
-def _span_start(function: Symbol) -> tuple[int, int]:
+def _span_start(function: CxxFunction) -> tuple[int, int]:
     """``function``'s first line and column."""
     span = function.span
     if span is None:  # pragma: no cover - filtered out by the caller
@@ -1838,7 +1840,7 @@ def _span_start(function: Symbol) -> tuple[int, int]:
     return (span.start_line, span.start_col)
 
 
-def _span_end(function: Symbol) -> tuple[int, int]:
+def _span_end(function: CxxFunction) -> tuple[int, int]:
     """``function``'s last line and its end column."""
     span = function.span
     if span is None:  # pragma: no cover - filtered out by the caller
@@ -1854,10 +1856,10 @@ _OBJCXX_QUALIFIER = re.compile(rb"((?:[A-Za-z_]\w*\s*::\s*)+)$")
 _OBJCXX_SOURCE_SUFFIXES = (".mm", ".cpp", ".cc", ".cxx")
 
 
-def _objcxx_index(callers: Iterable[_ObjCxxCallers]) -> dict[str, list[Symbol]]:
+def _objcxx_index(callers: Iterable[_ObjCxxCallers]) -> dict[str, list[CxxFunction]]:
     """The C++ functions and methods of the run's Objective-C++ files, by
     their name and their qualified name."""
-    index: dict[str, list[Symbol]] = {}
+    index: dict[str, list[CxxFunction]] = {}
     for file_callers in callers:
         for sym in file_callers.functions:
             for key in {sym.name, sym.qualified_name or sym.name}:
@@ -1865,7 +1867,7 @@ def _objcxx_index(callers: Iterable[_ObjCxxCallers]) -> dict[str, list[Symbol]]:
     return index
 
 
-def _objcxx_target(candidates: list[Symbol]) -> Symbol | None:
+def _objcxx_target(candidates: list[CxxFunction]) -> CxxFunction | None:
     """The one definition of a name, else its one declaration; else None."""
     defined = [s for s in candidates if s.path.endswith(_OBJCXX_SOURCE_SUFFIXES)]
     pool = defined or candidates
@@ -1876,7 +1878,7 @@ def _objcxx_cpp_call(
     node: "tree_sitter.Node",
     source: bytes,
     decl_index: Any,
-    index: dict[str, list[Symbol]],
+    index: dict[str, list[CxxFunction]],
     rel_path: str,
     run: AnalysisRun,
     declared_class: Any,
@@ -1946,7 +1948,7 @@ def _objcxx_cpp_call(
 _OBJCXX_USING_NAMESPACE = re.compile(rb"\busing\s+namespace\s+((?:\w+\s*::\s*)*\w+)\s*;")
 
 
-def _objcxx_bare_visible(function: Symbol, before: bytes) -> bool:
+def _objcxx_bare_visible(function: CxxFunction, before: bytes) -> bool:
     """Whether a bare call can mean ``function``: it is global, in anonymous
     namespaces only, or in a namespace a using-directive written in
     ``before`` (the file up to the call) opens. A function of a named
@@ -1968,24 +1970,29 @@ def _objcxx_cpp_callers(
 ) -> _ObjCxxCallers:
     """The C++ analyzer's functions and methods of ``path``, read by its own
     parse and symbol pass over the file's C++ view, so each id is the one
-    it emits. None when the C++ grammar is missing: sends are then drawn
-    from the file. ``foreign()``: the run's XPCOM table names the tree
-    defines itself (``cpp_xpcom.run_foreign_definitions``), asked only of a
-    file that names a table macro, the parse of no other depending on it."""
+    it emits; under the run's FileIndex, the record the C++ analyzer's pass
+    kept (``objcxx.shared_cxx_functions``), so the run reads the file through
+    the C++ front end once. None when the C++ grammar is missing: sends are
+    then drawn from the file. ``foreign()``: the run's XPCOM table names the
+    tree defines itself (``cpp_xpcom.run_foreign_definitions``), asked only
+    of a file that names a table macro, the parse of no other depending on
+    it."""
     try:
         source = path.read_bytes()
     except OSError:  # pragma: no cover - read moments ago by pass 1
         return _ObjCxxCallers([], [])
-    containers = objcxx_scan(source).containers
+    regions = objcxx_scan(source)
     if not _cpp._analyzer._check_grammar_available():  # pragma: no cover - cpp ships with objc
-        return _ObjCxxCallers(containers, [])
-    view, tree = _cpp._analyzer.parse_source(
-        _cpp._analyzer._create_parser(), source,
-        foreign() if mentions_table_macro(source) else frozenset(),
-    )
-    analysis = _cpp._extract_symbols_from_tree(tree, view, path, rel_path, run)
-    functions = [s for s in analysis.symbols if s.kind in ("function", "method")]
-    return _ObjCxxCallers(containers, functions)
+        return _ObjCxxCallers(regions.containers, [])
+
+    def read() -> tuple[CxxFunction, ...]:
+        view, tree = _cpp._analyzer.parse_source(
+            _cpp._analyzer._create_parser(), regions.cpp_view,
+            foreign() if mentions_table_macro(source) else frozenset(),
+        )
+        return cxx_functions(_cpp._extract_symbols_from_tree(tree, view, path, rel_path, run).symbols)
+
+    return _ObjCxxCallers(regions.containers, shared_cxx_functions(path, read))
 
 
 class ObjCAnalyzer(TreeSitterAnalyzer):
