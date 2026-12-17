@@ -40,6 +40,14 @@ may be a typedef of a type that has a specialization of its own
 template, is an answer, never the primary template by default
 (``_settled``).
 
+NOTHING HERE RUNS AWAY. C++'s own template instantiation can: ``template
+<class T> struct B : B<T*>, B<T**> {}`` has no end, and a type can double at
+each step. Every walk is therefore bounded, whatever the source says: text is
+read to ``_DEPTH`` levels of ``<``, an alias is read once and one that leads
+to itself is ``OPAQUE``, a type past ``_PARTS`` parts is ``OPAQUE``, a
+question visits each base class once and ``_VISITS`` at most, an expression
+is followed ``_DEPTH`` deep.
+
 WHAT IS NOT READ. A specialization that a macro writes
 (``DEFINE_IPC_SERIALIZER_WITH_FIELDS(T, ..)``) is not in the syntax tree: its
 type gets no answer here unless the primary template has the member itself.
@@ -110,8 +118,13 @@ READ_NODES = _CLASSES | {
     "enum_specifier", "alias_declaration", "type_definition", "function_definition",
     "declaration", "using_declaration",
 }
-#: How deep an alias, a base chain or a nested argument is followed.
+#: How deep an alias, a nested argument or an expression is followed; how
+#: many types one type may be built of; how many base classes one question
+#: visits. Past any of them the answer is "not known" (module docstring,
+#: NOTHING HERE RUNS AWAY).
 _DEPTH = 24
+_PARTS = 256
+_VISITS = 256
 
 
 def _fundamental(words: list[str]) -> str:
@@ -132,6 +145,7 @@ class _TypeReader:
     def __init__(self, text: str) -> None:
         self.tokens = _TOKEN.findall(text)
         self.at = 0
+        self.nested = 0
 
     def peek(self) -> str:
         return self.tokens[self.at] if self.at < len(self.tokens) else ""
@@ -145,8 +159,10 @@ class _TypeReader:
         """The arguments after a ``<``, up to and over its ``>``. One that is
         not a type or a plain value is ``OPAQUE``."""
         found: list[CppType] = []
+        self.nested += 1
         while self.peek() and self.peek() != ">":
-            read = self.type()
+            # Past the depth the argument's tokens are skipped as one.
+            read = self.type() if self.nested <= _DEPTH else OPAQUE
             depth = 0
             while self.peek() and (depth or self.peek() not in (",", ">")):
                 if self.peek() == "[" and not depth and read is not OPAQUE:
@@ -159,6 +175,7 @@ class _TypeReader:
             if self.peek() == ",":
                 self.take()
         self.take()
+        self.nested -= 1
         return tuple(found)
 
     def type(self) -> CppType:
@@ -223,6 +240,26 @@ def _pointing(base: CppType, marks: str, const: bool) -> CppType:
             return OPAQUE  # there is no pointer to a reference
         marks = "&&" if reference == marks == "&&" else "&"
     return base._replace(marks=held + marks, const=base.const or (const and not base.marks))
+
+
+def _bounded(of: CppType) -> CppType:
+    """``of``, or ``OPAQUE`` where it has grown past ``_PARTS`` types, marks
+    or ``_DEPTH`` levels of arguments: ``template <class T> struct B : B<P<T,
+    T>> {}`` doubles its argument at each step."""
+    level, parts, depth = [of], 0, 0
+    while level:
+        parts += sum(1 + len(t.marks) for t in level)
+        depth += 1
+        if parts > _PARTS or depth > _DEPTH + 1:
+            return OPAQUE
+        level = [a for t in level for a in t.args or ()]
+    return of
+
+
+def _mentions(of: CppType, variables: tuple["_Variable", ...]) -> bool:
+    """Whether one of the template parameters ``variables`` is in ``of``."""
+    return of.name[1:] in {v.name for v in variables if of.name.startswith("$")} or any(
+        _mentions(a, variables) for a in of.args or ())
 
 
 def _value(of: CppType) -> CppType:
@@ -326,9 +363,13 @@ class _Template:
 
 
 def _members_of(body: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
-    for child in body.children:
+    """A class body's members, those in an ``#if`` block too. Each ``#elif``
+    is nested in the one before it, so a long chain is a deep tree."""
+    pending = body.children[::-1]
+    while pending:
+        child = pending.pop()
         if child.type in _BLOCKS:
-            yield from _members_of(child)
+            pending.extend(reversed(child.children))
         else:
             yield child
 
@@ -765,10 +806,10 @@ class CppTemplates:
             return written
         found = self._find(name, place)
         if found is None:
-            return written._replace(name=name.removeprefix("::"), args=args)
+            return _bounded(written._replace(name=name.removeprefix("::"), args=args))
         kind, full = found
         if kind == "type":
-            return written._replace(name=full, args=args)
+            return _bounded(written._replace(name=full, args=args))
         if kind != "alias" or args is not None:
             return OPAQUE
         return _pointing(self._aliased(full, depth), written.marks, written.const)
@@ -805,7 +846,7 @@ class CppTemplates:
         gives them; ``OPAQUE`` for one it does not."""
         if of.name.startswith("$"):
             held = binding.get(of.name[1:], OPAQUE)
-            return _pointing(held, of.marks.replace("...", ""), of.const)
+            return _bounded(_pointing(held, of.marks.replace("...", ""), of.const))
         if of.args is None:
             return of
         args = tuple(self._closed(a, binding) for a in of.args)
@@ -817,7 +858,7 @@ class CppTemplates:
             if strips[1] and not inner.marks:
                 inner = inner._replace(const=False)
             return _pointing(inner, of.marks, of.const)
-        return of._replace(args=args)
+        return _bounded(of._replace(args=args))
 
     def _unify(
         self, pattern: CppType, given: CppType, binding: dict[str, CppType],
@@ -932,18 +973,31 @@ class CppTemplates:
 
     def _declaring(
         self, record: ClassRecord, binding: dict[str, CppType], chosen: bool,
-        wanted: Callable[[ClassRecord], bool], depth: int = 0,
+        wanted: Callable[[ClassRecord], bool],
     ) -> list[tuple[ClassRecord, dict[str, CppType], bool]]:
         """The class that declares what ``wanted`` asks: ``record``, or those
         of its bases that do, each instantiated with the arguments ``record``
-        writes. ``chosen`` says a matching specialization led here."""
-        if wanted(record):
-            return [(record, binding, chosen)]
+        writes. ``chosen`` says a matching specialization led here. A base is
+        visited once, whatever the paths to it; none is the answer past
+        ``_VISITS`` of them."""
         found: list[tuple[ClassRecord, dict[str, CppType], bool]] = []
-        for base in record.bases if depth < _DEPTH else ():
-            made = self._instantiate(self._closed(self._canonical(base, record.place), binding))
-            if made is not None:
-                found += self._declaring(made[0], made[1], chosen or made[2], wanted, depth + 1)
+        pending = [(record, binding, chosen)]
+        seen: set[CppType] = set()
+        while pending:
+            here = record, binding, chosen = pending.pop()
+            if wanted(record):
+                found.append(here)
+                continue
+            for written in record.bases:
+                base = self._closed(self._canonical(written, record.place), binding)
+                if base in seen:
+                    continue
+                seen.add(base)
+                if len(seen) > _VISITS:
+                    return []
+                made = self._instantiate(base)
+                if made is not None:
+                    pending.append((made[0], made[1], chosen or made[2]))
         return found
 
     def _member(self, owner: CppType, method: str) -> Optional[str]:
@@ -1002,7 +1056,7 @@ class CppTemplates:
         counts: set[int] = set()
         for forward in function.forwards:
             owner = self._canonical(forward.owner, function.place)
-            if not any(f"${v.name}" in repr(owner) for v in function.variables):
+            if not _mentions(owner, function.variables):
                 continue  # not chosen by the call's types
             closed = self._closed(owner, binding)
             reached.add((self._member(closed, forward.method), forward.method))
@@ -1061,24 +1115,26 @@ class CppTemplates:
                 if (pattern.const or "&" not in pattern.marks) and not value.marks:
                     value = value._replace(const=pattern.const)
                 sure = self._unify(_value(pattern), value, deduced, frozenset())
-            for variable in (v.name for v in function.variables):
-                if f"${variable}" not in repr(pattern):
+            for variable in function.variables:
+                if not _mentions(pattern, (variable,)):
                     continue
-                answer = deduced.get(variable, OPAQUE) if sure else OPAQUE
-                if binding.setdefault(variable, answer) != answer:
-                    binding[variable] = OPAQUE
+                answer = deduced.get(variable.name, OPAQUE) if sure else OPAQUE
+                if binding.setdefault(variable.name, answer) != answer:
+                    binding[variable.name] = OPAQUE
         return binding
 
     # -- the type of an argument -------------------------------------------
 
     def type_of(
-        self, node: "tree_sitter.Node", place: Place, source: bytes,
+        self, node: "tree_sitter.Node", place: Place, source: bytes, depth: int = 0,
     ) -> tuple[CppType, bool]:
         """The declared type of an expression, and whether it is an lvalue;
         ``OPAQUE`` when no declaration read here says."""
         kind = node.type
+        if depth > _DEPTH:
+            return OPAQUE, True
         if kind == "parenthesized_expression" and len(node.named_children) == 1:
-            return self.type_of(node.named_children[0], place, source)
+            return self.type_of(node.named_children[0], place, source, depth + 1)
         if kind in ("true", "false"):
             return CppType("bool"), False
         if kind == "this":
@@ -1087,7 +1143,7 @@ class CppTemplates:
         if kind == "identifier":
             return self._variable(node, place, source), True
         if kind == "pointer_expression":
-            inner, _lvalue = self.type_of(node.named_children[-1], place, source)
+            inner, _lvalue = self.type_of(node.named_children[-1], place, source, depth + 1)
             inner = _value(inner)
             if inner == OPAQUE:
                 return OPAQUE, True
@@ -1095,12 +1151,12 @@ class CppTemplates:
                 return _pointing(inner, "*", False), False
             return (inner._replace(marks=inner.marks[:-1]) if inner.marks else OPAQUE), True
         if kind == "field_expression":
-            return self._field(node, place, source), True
+            return self._field(node, place, source, depth + 1), True
         if kind == "cast_expression":
             target = node.child_by_field_name("type")
             return self._stated(target, place, source), False
         if kind == "call_expression":
-            return self._call_type(node, place, source)
+            return self._call_type(node, place, source, depth + 1)
         return OPAQUE, True
 
     def _stated(
@@ -1110,7 +1166,7 @@ class CppTemplates:
         return self._closed(self._canonical(parse_type(written), place), {})
 
     def _call_type(
-        self, node: "tree_sitter.Node", place: Place, source: bytes,
+        self, node: "tree_sitter.Node", place: Place, source: bytes, depth: int,
     ) -> tuple[CppType, bool]:
         """A named cast is its target type; ``std::move(x)`` and
         ``std::forward<T>(x)`` are ``x``. Any other call is not read."""
@@ -1124,15 +1180,17 @@ class CppTemplates:
             stated = self._stated(target, place, source)
             return stated, stated.marks.endswith("&")
         if name == "std::move" and len(arguments) == 1:
-            return _value(self.type_of(arguments[0], place, source)[0]), False
+            return _value(self.type_of(arguments[0], place, source, depth)[0]), False
         return OPAQUE, False
 
-    def _field(self, node: "tree_sitter.Node", place: Place, source: bytes) -> CppType:
+    def _field(
+        self, node: "tree_sitter.Node", place: Place, source: bytes, depth: int,
+    ) -> CppType:
         """The declared type of ``x.f`` / ``p->f``, ``const`` with its object."""
         argument, named = node.child_by_field_name("argument"), node.child_by_field_name("field")
         if argument is None or named is None or named.type != "field_identifier":
             return OPAQUE
-        owner = _value(self.type_of(argument, place, source)[0])
+        owner = _value(self.type_of(argument, place, source, depth)[0])
         if any(c.type == "->" for c in node.children):
             if owner.name in _SMART_POINTERS and owner.args and not owner.marks:
                 owner = owner.args[0]

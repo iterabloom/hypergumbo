@@ -10,7 +10,10 @@ the type they are given. None of its names is known to the analyzer.
 """
 from __future__ import annotations
 
+import signal
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator, Optional
 
 import pytest
 
@@ -90,6 +93,34 @@ using Alias = status_t;
 %s
 }
 """
+
+
+@contextmanager
+def _ends() -> Iterator[None]:
+    """Fail, not hang, where the analysis of a few lines does not end."""
+    def expire(*_: object) -> None:
+        raise AssertionError("the analysis did not end in 60 seconds")
+    before = signal.signal(signal.SIGALRM, expire)
+    signal.alarm(60)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
+
+
+def _callers(root: Path, code: str) -> dict[str, list[Optional[str]]]:
+    """What the calls of each function of ``code`` reach, in the source's
+    order; None for one left unresolved."""
+    (root / "a.cpp").write_text(code)
+    with _ends():
+        result = analyze_cpp(root)
+    named = {s.id: s.name for s in result.symbols}
+    found: dict[str, list[Optional[str]]] = {}
+    for edge in sorted(result.edges, key=lambda e: e.line):
+        if edge.edge_type == "calls" and edge.src in named:
+            found.setdefault(named[edge.src], []).append(named.get(edge.dst))
+    return found
 
 
 def _calls(root: Path, code: str) -> set[tuple[str, str]]:
@@ -410,7 +441,7 @@ def test_an_alias_that_names_itself_is_read_once(tmp_path: Path) -> None:
     an ``#if``, names the class; ``typedef Bar Bar;`` and two aliases of each
     other name nothing. Each is read once: followed to its 24 levels, a name
     with two declarations doubles the work at every level."""
-    (tmp_path / "a.cpp").write_text(
+    assert _callers(tmp_path, (
         "#ifdef X\ntypedef struct Foo Foo;\n#else\ntypedef struct Foo Foo;\n#endif\n"
         "#ifdef X\ntypedef Bar Bar;\n#else\ntypedef Bar *Bar;\n#endif\n"
         "#ifdef X\ntypedef Two One;\n#else\ntypedef const Two One;\n#endif\ntypedef One Two;\n"
@@ -419,12 +450,56 @@ def test_an_alias_that_names_itself_is_read_once(tmp_path: Path) -> None:
         "template <> struct Tr<int> { static void W() {} };\n"
         "void a() { Tr<Foo*>::W(); }\nvoid b() { Tr<struct Foo*>::W(); }\n"
         "void c() { Tr<Bar>::W(); }\nvoid d() { Tr<One>::W(); }\n"
-    )
-    result = analyze_cpp(tmp_path)
-    by_id = {s.id: s.name for s in result.symbols}
-    assert {by_id[e.src]: by_id.get(e.dst) for e in result.edges if e.edge_type == "calls"} == {
-        "a": "Tr<Foo*>::W", "b": "Tr<Foo*>::W", "c": None, "d": None,
-    }
+    )) == {"a": ["Tr<Foo*>::W"], "b": ["Tr<Foo*>::W"], "c": [None], "d": [None]}
+
+
+def test_a_walk_the_source_makes_endless_ends(tmp_path: Path) -> None:
+    """Base classes that never end (``e1`` .. ``e4``), types that double at
+    each alias (``e5``) or default argument (``e6``), arguments and
+    expressions nested thousands deep (``e7`` .. ``e9``), a long ``#elif``
+    chain in a class body (``e10``): no answer, and at once. Within the
+    bounds the same shapes are answered (``a1`` .. ``a3``)."""
+    doubled = "typedef int A0;\n" + "".join(
+        f"typedef P<A{n}, A{n}> A{n + 1};\n" for n in range(60))
+    defaults = ", ".join(f"class T{n + 1} = P<T{n}, T{n}>" for n in range(60))
+    deep = "P<" * 4000 + "int" + ", int>" * 4000
+    inner = "(" * 1500 + "x" + ")" * 1500
+    chain = "#if C0\nint x0;\n" + "".join(f"#elif C{n}\nint x{n};\n" for n in range(1, 300))
+    calls = _callers(tmp_path, (
+        "template <class A, class B> struct P {};\n" + doubled +
+        "template <class T> struct Two : Two<T*>, Two<T**> {};\n"
+        "template <> struct Two<void> { static void m() {} };\n"
+        "template <class T> struct Wide : Wide<P<T, T>> {};\n"
+        "template <> struct Wide<void> { static void m() {} };\n"
+        "template <class T> struct Self : Self<T> {};\n"
+        "template <> struct Self<void> { static void m() {} };\n"
+        "template <class T> struct Far : Far<T*> {};\n"
+        "template <> struct Far<int***> { static void m() {} };\n"
+        "template <class T> struct Tr { static void m() {} };\n"
+        "template <> struct Tr<void> { static void m() {} };\n"
+        "template <> struct Tr<bool> { static void m() {} };\n"
+        f"template <class T0, {defaults}> struct Many {{ static void m() {{}} }};\n"
+        "template <> struct Many<void> { static void m() {} };\n"
+        "template <class T> struct Top { static void m() {} };\n"
+        "template <class T> struct Left : Top<T> {}; template <class T> struct Right : Top<T> {};\n"
+        "template <class T> struct Diamond : Left<T>, Right<T> {};\n"
+        "template <> struct Diamond<void> {};\n"
+        "template <class T> void put(T x) { Tr<T>::m(); }\n"
+        f"template <> struct Tr<char> {{\n{chain}#endif\nstatic void m() {{}}\n}};\n"
+        "void e1() { Two<int>::m(); }\nvoid e2() { Wide<int>::m(); }\n"
+        "void e3() { Self<int>::m(); }\nvoid e4() { Far<char>::m(); }\n"
+        "void e5() { Tr<A60>::m(); }\nvoid e6() { Many<int>::m(); }\n"
+        f"void e7() {{ Tr<{deep}>::m(); }}\n"
+        f"void e8(bool x) {{ put({inner}); }}\n"
+        f"void e9(bool x) {{ put({'std::move(' * 200}x{')' * 200}); }}\n"
+        "void e10() { Tr<char>::m(); }\n"
+        "void a1() { Far<int>::m(); }\nvoid a2(bool x) { put(((x))); }\n"
+        "void a3() { Diamond<int>::m(); }\n"
+    ))
+    assert {c: r for c, r in calls.items() if c[0] == "a"} == {
+        "a1": ["Far<int***>::m"], "a2": ["Tr<bool>::m", None], "a3": ["Top::m"]}
+    assert calls["e10"] == ["Tr<char>::m"]
+    assert all(set(calls[f"e{n}"]) == {None} for n in range(1, 10))
 
 
 def test_names_come_from_the_files_using_declarations(tmp_path: Path) -> None:
