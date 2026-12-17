@@ -176,6 +176,29 @@ def test_objcxx_files_go_to_both_analyzers(tmp_path: Path) -> None:
     assert is_objcxx_header(tmp_path / "missing.h") is False
 
 
+@pytest.mark.parametrize(("text", "objcxx"), [
+    pytest.param("/// may trigger `CA::copy_image`\nstatic inline int f(int a) { return a; }\n",
+                 False, id="a :: name in a line comment"),
+    pytest.param("/* namespace a {\n class K { }; */\nint g(void);\n", False,
+                 id="C++ in a block comment"),
+    pytest.param('static const char* s = "a::b";\nchar c = \':\';\n', False,
+                 id="a :: in a string"),
+    pytest.param("// see std::max\nnamespace n { int h(); }\n", True,
+                 id="C++ after the comment"),
+    pytest.param('char q = \'"\'; int k = std::abs(-1);\n', True,
+                 id="a quote in a character literal does not hide what follows"),
+])
+def test_cpp_in_comments_or_strings_does_not_make_a_header_objcxx(
+    tmp_path: Path, text: str, objcxx: bool,
+) -> None:
+    """A pure ObjC header whose prose names a C++ entity (SDWebImage's
+    ``SDImageCoderHelper.h``) stays ObjC's alone, its C function with it."""
+    _write(tmp_path, {"H.h": "#import <Foundation/Foundation.h>\n" + text,
+                      "a.m": "@implementation A\n@end\n"})
+    assert is_objcxx_header(tmp_path / "H.h") is objcxx
+    assert ("H.h" in {p.name for p in find_cpp_files(tmp_path)}) is objcxx
+
+
 # ------------------------------------------------------- owners and anchors
 
 @pytest.fixture()

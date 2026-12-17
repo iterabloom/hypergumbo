@@ -53,7 +53,8 @@ loses the ObjC analyzer's 7 methods from that class.
 
 Objective-C++ files go to two analyzers. A ``.mm`` and an ObjC header that
 also holds C++ (a ``namespace``, a ``template``, a class definition, an
-access label or a ``::`` name: :data:`_CPP_MARKER`) are Objective-C++: ObjC
+access label or a ``::`` name: :data:`_CPP_MARKER`, outside comments and
+literals, so prose naming ``CA::copy_image`` is no C++) are Objective-C++: ObjC
 still owns them, and :func:`objcxx_headers` (and ``cpp.py``'s finder, for ``.mm``) gives them to the C++ analyzer as
 well, which parses their C++ view (``objcxx.py``: the ObjC respelled away) and
 emits the C++ the ObjC grammar cannot read (``class nsCocoaWindow``, the
@@ -88,6 +89,14 @@ _CPP_MARKER = re.compile(
     re.MULTILINE,
 )
 
+#: Comments and string or character literals, which hold prose (``CA::copy``
+#: in a doc comment of a pure ObjC header), not code: blanked, newlines kept,
+#: before :data:`_CPP_MARKER` is searched.
+_NOT_CODE = re.compile(
+    rb'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'',
+    re.DOTALL,
+)
+
 _READ_LIMIT = 65536
 
 _CPP_FILES = ["*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hxx", "*.mm"]
@@ -108,7 +117,14 @@ def is_objcxx_header(path: Path) -> bool:
         head = path.read_bytes()[:_READ_LIMIT]
     except OSError:
         return False
-    return bool(_OBJC_MARKER.search(head)) and bool(_CPP_MARKER.search(head))
+    return bool(_OBJC_MARKER.search(head)) and holds_cpp(head)
+
+
+def holds_cpp(head: bytes) -> bool:
+    """Whether ``head`` holds C++ (:data:`_CPP_MARKER`) outside its comments
+    and literals."""
+    code = _NOT_CODE.sub(lambda m: b"\n" * m.group().count(b"\n"), head)
+    return bool(_CPP_MARKER.search(code))
 
 
 class HeaderOwnership:
