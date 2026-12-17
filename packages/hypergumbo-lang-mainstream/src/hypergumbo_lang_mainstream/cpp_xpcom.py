@@ -256,6 +256,20 @@ XPCOM_MACROS: dict[str, XpcomMacro] = {
     )),
 }
 
+def runtime_caller(member: str) -> str:
+    """Who calls a member an XPCOM macro defines, with no call the tree
+    spells (the symbol fact ``called_by_runtime``): smart pointers and XPCOM
+    call ``AddRef`` / ``Release`` ('refcounting') and ``QueryInterface``
+    ('query_interface'); the cycle collector calls a participant's methods
+    ('cycle_collector'). Every member the table defines is one of these."""
+    if member.startswith("cycleCollection::"):
+        return "cycle_collector"
+    if member == "QueryInterface":
+        return "query_interface"
+    assert member in ("AddRef", "Release"), member
+    return "refcounting"
+
+
 #: Section and entry macros that only fill a body a table macro opens:
 #: blanked, nothing emitted.
 XPCOM_BLANK_PREFIXES: tuple[str, ...] = (

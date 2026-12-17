@@ -1124,6 +1124,9 @@
             "c_linkage": {
               "description": "True on a C / C++ function definition with C language linkage, visible outside its translation unit: a non-static C function, or a C++ function under ``extern \"C\"`` (``c_family_has_c_linkage``). Absent otherwise. Written by the C and C++ analyzers; read by the rust-c-ffi linker, which joins a Rust ``extern \"C\"`` declaration's callers only to such a definition."
             },
+            "called_by_runtime": {
+              "description": "On a callable Symbol a runtime or framework calls with no call the tree spells, who calls it: 'refcounting' (XPCOM ``AddRef`` / ``Release``, called by smart pointers and XPCOM), 'query_interface' (``QueryInterface``, called by ``do_QueryInterface`` and XPConnect), 'cycle_collector' (a cycle-collection participant's method). ``dead-code-maybe`` withholds an unreached one in ``called_by_runtime_withheld`` with this value as the reason, never lists it as dead. Written by the C++ analyzer on the members its XPCOM macro table makes (``cpp_xpcom.runtime_caller``)."
+            },
             "component_framework": {
               "description": "Framework on single-file-component symbols (e.g. 'vue', 'svelte', 'astro'). Fold residue for the ``component_file`` \u2192 ``file`` migration per audit-findings 0011."
             },

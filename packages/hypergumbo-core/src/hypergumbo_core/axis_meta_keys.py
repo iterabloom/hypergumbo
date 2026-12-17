@@ -1423,6 +1423,20 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note="Sole writer: the C++ analyzer "
                 "(``cpp._emit_xpcom_members``)."),
+    MetaKeySpec("called_by_runtime", AXIS_SYMBOL_META,
+                "On a callable Symbol a runtime or framework calls with no "
+                "call the tree spells, who calls it: 'refcounting' (XPCOM "
+                "``AddRef`` / ``Release``, called by smart pointers and "
+                "XPCOM), 'query_interface' (``QueryInterface``, called by "
+                "``do_QueryInterface`` and XPConnect), 'cycle_collector' (a "
+                "cycle-collection participant's method). ``dead-code-maybe`` "
+                "withholds an unreached one in ``called_by_runtime_withheld`` "
+                "with this value as the reason, never lists it as dead. "
+                "Written by the C++ analyzer on the members its XPCOM macro "
+                "table makes (``cpp_xpcom.runtime_caller``).",
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note="Sole writer: the C++ analyzer "
+                "(``cpp._emit_xpcom_members``)."),
     MetaKeySpec("declares_interfaces", AXIS_SYMBOL_META,
                 "On a C++ class, the XPIDL interfaces whose methods an "
                 "``NS_DECL_NSIFOO`` macro in its body declares, each spelled "

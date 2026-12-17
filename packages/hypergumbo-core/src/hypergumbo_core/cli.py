@@ -10393,10 +10393,17 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     walk's figures (``reachable_functions``, the disclosure buckets, each
     candidate's ``reachability``) do not move.
 
+    A callable a runtime calls with no call the tree spells carries the
+    symbol fact ``called_by_runtime`` (who calls it: an XPCOM refcount or
+    QueryInterface member a macro made, a cycle-collection participant's
+    method). Unreached, it is withheld from ``dead_candidates`` and listed in
+    ``called_by_runtime_withheld`` (always present) with the fact as
+    ``called_by``, counted in ``summary.withheld_called_by_runtime``.
+
     What only withheld code reaches (a cross-language demotion, an override
-    of a reached method, a group with no call evidence) is withheld with it,
-    listed in ``withheld_reached_from_withheld`` with the rules it hangs from
-    (WI-jatob).
+    of a reached method, a group with no call evidence, a callable a runtime
+    calls) is withheld with it, listed in ``withheld_reached_from_withheld``
+    with the rules it hangs from (WI-jatob).
     """
     repo_root = Path(args.path).resolve()
 
@@ -10590,6 +10597,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         nodes, edges, production_keys | test_symbols,
     )
     withheld_no_evidence: list[dict[str, Any]] = []
+    withheld_called_by_runtime: list[dict[str, Any]] = []
     dead_candidates = []
     exclude_annotated = getattr(args, "exclude_annotated", False)
     exclude_exports = getattr(args, "exclude_exports", False)
@@ -10665,6 +10673,15 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 sc = node.get("supply_chain") or {}
                 if sc.get("is_exported"):
                     continue
+            # A callable a runtime calls with no call the tree spells (the
+            # symbol fact ``called_by_runtime``: an XPCOM refcount or
+            # QueryInterface member a macro made, called by smart pointers
+            # and XPCOM; a cycle-collection participant's method, called by
+            # the collector) is withheld with the fact as its reason: its
+            # caller is outside the tree, never a sign it is dead.
+            if (node.get("meta") or {}).get("called_by_runtime"):
+                withheld_called_by_runtime.append(node)
+                continue
             if group_of[sym_id] not in evidenced_groups:
                 withheld_no_evidence.append(node)
                 continue
@@ -10814,6 +10831,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         "cross_language": cross_lang_demoted_ids,
         "dispatch_inherited": dispatch_inherited_ids,
         "no_call_evidence": {n["id"] for n in withheld_no_evidence},
+        "called_by_runtime": {n["id"] for n in withheld_called_by_runtime},
     }
     through: dict[str, list[str]] = {}
     for reason, withheld_ids in sorted(withheld_by_reason.items()):
@@ -10977,6 +10995,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 # edge lands on any callable of their language and kind in
                 # this run. Not in dead_candidates or dead_percent.
                 "withheld_no_call_evidence": len(withheld_no_evidence),
+                "withheld_called_by_runtime": len(withheld_called_by_runtime),
                 # WI-foliz: unreached callables NOT reported because a walk
                 # that reads each unresolved call as a call of what its
                 # facts admit does reach them. Not in dead_candidates or
@@ -11050,6 +11069,21 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for n in withheld_no_evidence
             ],
+            # ALWAYS PRESENT, empty when no unreached callable carries the
+            # ``called_by_runtime`` fact; ``called_by`` is its reason.
+            "called_by_runtime_withheld": [
+                {
+                    "name": n.get("name", ""),
+                    "path": n.get("path", ""),
+                    "language": n.get("language", ""),
+                    "kind": n.get("kind", ""),
+                    "line_span": n.get("line_span"),
+                    "span": n.get("span"),
+                    "id": n["id"],
+                    "called_by": n["meta"]["called_by_runtime"],
+                }
+                for n in withheld_called_by_runtime
+            ],
             # WI-foliz. ALWAYS PRESENT, empty when no unreached callable is
             # reached through an unresolved call: "nothing was withheld" and
             # "this build has no such rule" must read apart.
@@ -11111,6 +11145,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         # WI-konil, unconditionally for the same reason: a reader must be
         # able to tell "nothing was withheld" from "this view does not say".
         print(f"  withheld, no call evidence:      {len(withheld_no_evidence)}")
+        print(f"  withheld, called by a runtime:   {len(withheld_called_by_runtime)}")
+        for called_by, count in sorted(Counter(
+            n["meta"]["called_by_runtime"] for n in withheld_called_by_runtime
+        ).items()):
+            print(f"    {called_by}: {count}")
         for group in no_evidence_groups:
             print(
                 f"    {group['language']} {group['kind']}: {group['withheld']} of "

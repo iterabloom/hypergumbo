@@ -345,7 +345,7 @@ from hypergumbo_lang_mainstream.cpp_templates import (
     explicit_arguments, parse_type, place_of_call, qualified_callee,
 )
 from hypergumbo_lang_mainstream.cpp_xpcom import (
-    foreign_definitions, xpcom_macro_calls, xpcom_members, xpcom_parse,
+    foreign_definitions, runtime_caller, xpcom_macro_calls, xpcom_members, xpcom_parse,
 )
 from hypergumbo_lang_mainstream.header_owner import headers_owned_by, objcxx_headers
 from hypergumbo_lang_mainstream.objcxx import cpp_view
@@ -4551,7 +4551,10 @@ def _emit_xpcom_members(
             ),
             origin=PASS_ID,
             origin_run_id=run.execution_id,
-            meta={"expanded_from_macro": call.name, "runs_with_type": "trait_impl"},
+            meta={
+                "expanded_from_macro": call.name, "runs_with_type": "trait_impl",
+                "called_by_runtime": runtime_caller(found.member),
+            },
             # No node of its own: no parameters, decorators or async marker
             # to read, so the shared formula takes them as absent, at a cost
             # that does not grow with the scope (a file of macros).

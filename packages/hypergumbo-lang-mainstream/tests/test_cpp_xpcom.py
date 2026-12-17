@@ -521,3 +521,45 @@ def test_the_table_follows_xpcom_s_headers() -> None:
     assert all(name.startswith(XPCOM_BLANK_PREFIXES) for name in _HEADER_BODY_MACROS)
     assert not [name for name in _HEADER_HELPER_MACROS if _known(name)
                 and not name.startswith("NS_DECL_")]
+
+
+def test_every_member_the_table_defines_names_its_runtime_caller() -> None:
+    from hypergumbo_lang_mainstream.cpp_xpcom import runtime_caller
+
+    assert {
+        member: runtime_caller(member)
+        for macro in XPCOM_MACROS.values() for member in macro.defines
+    } == {
+        "AddRef": "refcounting", "Release": "refcounting",
+        "QueryInterface": "query_interface",
+        **{f"cycleCollection::{name}": "cycle_collector" for name in (
+            "CanSkipInCCReal", "CanSkipReal", "CanSkipThisReal", "Trace",
+            "TraverseNative", "Unlink",
+        )},
+    }
+
+
+def test_a_macro_made_member_says_who_calls_it(tmp_path: Path) -> None:
+    (tmp_path / "pond.cpp").write_text(
+        "#include \"nsISupportsImpl.h\"\n"
+        "class Pond final : public nsISupports {\n public:\n"
+        "  NS_DECL_CYCLE_COLLECTING_ISUPPORTS\n"
+        "  NS_DECL_CYCLE_COLLECTION_CLASS(Pond)\n};\n"
+        "NS_IMPL_CYCLE_COLLECTION(Pond)\n"
+        "NS_IMPL_CYCLE_COLLECTING_ADDREF(Pond)\n"
+        "NS_IMPL_CYCLE_COLLECTING_RELEASE(Pond)\n"
+        "NS_INTERFACE_MAP_BEGIN_CYCLE_COLLECTION(Pond)\nNS_INTERFACE_MAP_END\n",
+        encoding="utf-8",
+    )
+    from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+    facts = {
+        s.name: s.meta["called_by_runtime"]
+        for s in analyze_cpp(tmp_path).symbols if (s.meta or {}).get("expanded_from_macro")
+    }
+    assert facts == {
+        "Pond::AddRef": "refcounting", "Pond::Release": "refcounting",
+        "Pond::QueryInterface": "query_interface",
+        "Pond::cycleCollection::TraverseNative": "cycle_collector",
+        "Pond::cycleCollection::Unlink": "cycle_collector",
+    }
