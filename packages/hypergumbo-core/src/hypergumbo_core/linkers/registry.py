@@ -47,7 +47,8 @@ How It Works
 3. ``run_all_linkers()`` groups linkers by priority and dispatches
    each priority cohort to a ``ThreadPoolExecutor`` so independent
    linkers run in parallel. A shared ``parsed_trees`` cross-linker
-   parse cache (per-language) avoids re-parsing the same files, and a
+   parse cache (per-language) avoids re-parsing the same files (it keeps
+   the comment ranges a parse found, not the tree), and a
    ``GroupIndexes`` per cohort lets its linkers build an index over the whole
    map once and share it; it is dropped when the cohort is done.
    Because cohort members share a pool, a linker's wall-clock
@@ -267,11 +268,12 @@ class LinkerContext:
     # (WI-dabup / ADR-0056 W3)
     skipped_pass_codes: dict[str, str] = field(default_factory=dict)
 
-    # Cross-linker tree-sitter parse cache. Populated lazily by the linker
+    # Cross-linker parse cache. Populated lazily by the linker
     # docstring/comment masker (linkers/_text_filters) so the second linker
-    # to scan a given file reuses the first linker's parse. Forward-compat
-    # entry point for the analyze pass to pre-populate trees.
-    # Key: (absolute_path_str, language). Value: tree_sitter.Tree.
+    # to scan a given file reuses the first linker's parse. It holds the mask
+    # ranges the parse found, never the tree (a tree is ~23x its file's bytes).
+    # Key: (absolute_path_str, language).
+    # Value: {mask_string_literals_too: array("q", [start, end, ...])}.
     parsed_trees: dict[tuple[str, str], Any] = field(default_factory=dict)
 
     # The indexes the linkers of this priority group share (GroupIndexes);
