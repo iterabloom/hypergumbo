@@ -225,6 +225,23 @@ class AmbiguousEntryError(Exception):
         super().__init__("\n".join(lines))
 
 
+def prefer_definitions(candidates: List[Symbol]) -> List[Symbol]:
+    """Drop ``external_symbol`` placeholders when a real node also matched.
+
+    A name the repository defines AND calls unresolved from elsewhere (a Rust
+    ``#[no_mangle]`` function a C++ wrapper calls through a generated header)
+    matches twice: the definition and the boundary placeholder
+    ``cpp:external:0-0:<name>:external_symbol``, whose path is ``<external>``.
+    The placeholder is no second definition, so it must not make the name
+    ambiguous. Two real definitions in two files are still ambiguous
+    (:func:`raise_if_ambiguous`), and a name that matches only placeholders
+    keeps them, so an external call target can still be looked up. Shared by
+    ``slice --entry`` (:func:`slice_graph`) and ``explain``.
+    """
+    real = [sym for sym in candidates if sym.kind != "external_symbol"]
+    return real if real else candidates
+
+
 def raise_if_ambiguous(entry_spec: str, candidates: List[Symbol]) -> None:
     """Enforce the shared ambiguity policy for a resolved entry spec (INV-nogof).
 
@@ -577,8 +594,10 @@ def slice_graph(
         if file_id not in file_node_ids[node.path]:
             file_node_ids[node.path].append(file_id)
 
-    # Find entry nodes
-    entry_nodes = find_entry_nodes(nodes, query.entrypoint, query.language)
+    # Find entry nodes; a placeholder yields to a real definition of the name.
+    entry_nodes = prefer_definitions(
+        find_entry_nodes(nodes, query.entrypoint, query.language)
+    )
     if not entry_nodes:
         return SliceResult(
             entry_nodes=[],

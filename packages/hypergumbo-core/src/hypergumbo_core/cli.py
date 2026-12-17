@@ -398,7 +398,7 @@ from .schema import (
 )
 from .sketch import generate_sketch, ConfigExtractionMode, SketchStats, display_representativeness_table
 from .slice import (
-    SliceQuery, slice_graph, AmbiguousEntryError, raise_if_ambiguous,
+    SliceQuery, slice_graph, AmbiguousEntryError, prefer_definitions, raise_if_ambiguous,
     rank_slice_nodes,
 )
 from .selection.filters import is_excluded_kind
@@ -3173,6 +3173,10 @@ def cmd_explain(args: argparse.Namespace) -> int:
     # flag and `slice` does not, so naming it in a message the two SHARE would
     # be inapplicable advice one command over. The full node ID is the remedy
     # both can act on, and it is always printed.
+    # A boundary placeholder (``external_symbol``) yields to a real
+    # definition of the name, as in ``slice --entry`` (prefer_definitions).
+    kept_ids = {s.id for s in prefer_definitions([Symbol.from_dict(n) for n in matches])}
+    matches = [n for n in matches if n.get("id") in kept_ids]
     if first_only:
         matches = matches[:1]
     else:
