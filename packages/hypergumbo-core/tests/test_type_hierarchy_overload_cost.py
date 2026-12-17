@@ -136,3 +136,16 @@ def test_a_wide_base_reads_each_childs_short_names_a_bounded_number_of_times(
         edges.append(_extends(child, base))
     assert len(_dispatches(symbols, edges)) == 3 * n
     assert counted["short"].calls <= 3 * len(symbols)
+
+
+def test_a_virtual_destructor_skips_a_child_with_no_methods() -> None:
+    """``~Base`` dispatches to each child's destructor read from the child's
+    methods by name; a child with no method at all has none to give."""
+    base = _class("b.h", "Base", ["~Base"])
+    dtor = _method("b.h", "Base", 2, "~Base")
+    bare, child = _class("e.h", "Empty", []), _class("c.h", "C", [])
+    child_dtor = _method("c.h", "C", 2, "~C")
+    pairs = _dispatches(
+        [base, dtor, bare, child, child_dtor], [_extends(bare, base), _extends(child, base)],
+    )
+    assert pairs == [(dtor.id, child_dtor.id)]
