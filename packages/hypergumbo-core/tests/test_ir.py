@@ -38,6 +38,31 @@ def test_symbol_has_required_fields() -> None:
     assert symbol.span.end_col == 10
 
 
+@pytest.mark.parametrize("cls", [Span, Symbol, Edge])
+def test_hot_records_keep_fields_in_slots(cls: type) -> None:
+    """Span, Symbol and Edge exist once per declaration or relationship, so
+    their per-instance size is what a large survey's memory is made of.
+    Python gives a 33-field Symbol a 1.6 KB ``__dict__``; slots make it 0.3 KB
+    (an Edge 257 -> 209 B, a Span 105 -> 73 B). A field added later stays a
+    slot; an attribute that is not a field is refused rather than kept."""
+    assert "__slots__" in cls.__dict__
+    assert set(cls.__slots__) == {f.name for f in dataclasses.fields(cls)}
+    span = Span(start_line=1, end_line=2, start_col=0, end_col=1)
+    record = {
+        Span: lambda: span,
+        Symbol: lambda: Symbol(
+            id="python:t.py:1-2:f:function", name="f", kind="function",
+            language="python", path="t.py", span=span, origin="python",
+            origin_run_id="r"),
+        Edge: lambda: Edge.create(
+            src="python:t.py:1-2:f:function", dst="python:t.py:1-2:g:function",
+            edge_type="calls", line=1, origin="python", origin_run_id="r"),
+    }[cls]()
+    assert not hasattr(record, "__dict__")
+    with pytest.raises(AttributeError):
+        record.not_a_field = 1  # type: ignore[attr-defined]
+
+
 def test_symbol_line_properties_none_span() -> None:
     """A span-less Symbol reports line 0 through the compat properties —
     the codebase-wide line-0 convention, matching the 0 these properties

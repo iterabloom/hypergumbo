@@ -388,7 +388,7 @@ def compute_pass_version(target: types.ModuleType | Callable[..., Any]) -> str:
     return "sha256:" + hashlib.sha256(source.encode("utf-8")).hexdigest()
 
 
-@dataclass
+@dataclass(slots=True)
 class Span:
     """Source code location with line and column info."""
 
@@ -726,7 +726,7 @@ def _normalize_origin(raw: object) -> List[str]:
     return []  # pragma: no cover
 
 
-@dataclass
+@dataclass(slots=True)
 class Symbol:
     """A code symbol (function, class, etc.) detected by analysis.
 
@@ -1147,7 +1147,7 @@ def _known_languages_for_evidence() -> "frozenset[str]":
 
 
 # RCT-pinned surface — see tests/test_rct_public_api_pinned.py before changing field names, types, or defaults.
-@dataclass
+@dataclass(slots=True)
 class Edge:
     """A relationship between two symbols (e.g., function calls).
 
