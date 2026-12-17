@@ -71,6 +71,17 @@ def pointed_class(written: str) -> str:
     return words[-1].removeprefix("::") if words else ""
 
 
+def body_declares(cls: "Symbol", name: str) -> bool:
+    """Whether the body of the C++ class ``cls`` declares a member function
+    ``name``, or a keyword on it, as the analyzer recorded (``meta``): such a
+    name hides a base's, with its definition in the run or not."""
+    meta = cls.meta or {}
+    return any(
+        name in (meta.get(key) or ())
+        for key in ("virtual_members", "static_members", "declared_members")
+    )
+
+
 def names_fit(declared: str, written: str) -> bool:
     """Can ``written`` name the class declared as ``declared``? One of the two
     ends with the other on a ``::`` boundary."""
@@ -118,10 +129,7 @@ class CppClasses:
     def _declares(self, class_id: str, name: str) -> bool:
         """May the body of the class declare ``name`` (module docstring)?"""
         meta = self.by_id[class_id].meta or {}
-        return any(
-            name in (meta.get(key) or ())
-            for key in ("virtual_members", "static_members", "declared_members")
-        ) or any(
+        return body_declares(self.by_id[class_id], name) or any(
             interface not in self._interfaces or name in self._interfaces[interface]
             for interface in meta.get("declares_interfaces") or ()
         )

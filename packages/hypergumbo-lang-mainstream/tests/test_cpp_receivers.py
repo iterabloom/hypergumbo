@@ -502,3 +502,44 @@ def test_the_linkers_keep_what_the_analyzer_settled(tmp_path: Path) -> None:
         and nodes[e["dst"]]["kind"] != "external_symbol"
     }
     assert reached == {"Circle::Draw", "Shape::Draw", "Circle::~Circle"}
+
+
+def _drawn(repo: Path) -> tuple[dict[str, set[str]], set[tuple[str, str]]]:
+    """Of a whole run: what each function calls, and the ``(name, module)`` of
+    each call left unresolved."""
+    out = repo.parent / "map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    nodes = {n["id"]: n for n in data["nodes"]}
+    reached: dict[str, set[str]] = {}
+    for e in data["edges"]:
+        if e["type"] == "calls" and nodes[e["dst"]]["kind"] != "external_symbol":
+            reached.setdefault(nodes[e["src"]]["name"], set()).add(nodes[e["dst"]]["name"])
+    return reached, {
+        (e["meta"]["callee_name"], (e.get("dst_ref") or {}).get("module_path", ""))
+        for e in data["edges"] if e["type"] == "calls" and not e.get("is_resolved")
+        and "superseded_by" not in e["meta"]
+    }
+
+
+def test_a_bare_call_stops_at_the_class_that_declares_the_member(tmp_path: Path) -> None:
+    """``Stop()`` and ``this->Stop()`` in ``Mid``, which declares ``Stop`` and
+    whose definition the tree lacks: not the ``Stop`` of its base, nor the
+    free function; the call names ``Mid``. So too from a class under it. A
+    member no class between declares is the base's as before."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.h").write_text(
+        "namespace app {\nstruct Base { void Stop() {} void Rest() {} void Log(int) {} };\n"
+        "struct Mid : Base { void Stop(); virtual void Spin(); static int Count(); void Log(int);\n"
+        "  void Run(); void Wait(); };\n"
+        "struct Leaf : Mid { void Turn() { Stop(); Rest(); } };\n}\n")
+    (repo / "a.cpp").write_text(
+        '#include "a.h"\nstatic void Stop() {}\nvoid Spin() {}\n'
+        "namespace app { void Mid::Run() { Stop(); Rest(); Spin(); Count(); }\n"
+        "void Mid::Wait() { this->Stop(); this->Rest(); this->Log(1); } }\n"
+        "void free() { Stop(); Spin(); }\n")
+    reached, left = _drawn(repo)
+    assert reached["Mid::Run"] == reached["Mid::Wait"] == reached["Leaf::Turn"] == {"Base::Rest"}
+    assert reached["free"] == {"Stop", "Spin"}
+    assert left == {(name, "app::Mid") for name in ("Stop", "Spin", "Count", "Log")}

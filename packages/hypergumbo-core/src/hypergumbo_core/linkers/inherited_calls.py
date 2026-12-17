@@ -167,6 +167,11 @@ asked before one in a header, and, where the call shows whether it names a
 value of the type or the type itself, a class before or after its
 companion singleton (``_definitions_first``).
 
+In C++ a walk, from the enclosing type or from a receiver's, ends at a class
+that DECLARES the name (``_cpp_classes.body_declares``) and has no method of it
+in the run: the name hides every base's, and the call stays unresolved, with no
+function of the name outside the class taken for it either (:class:`_Hidden`).
+
 Language scoping (INV-milud)
 ----------------------------
 ``class_ids_by_name`` is a language-AGNOSTIC short-name index — a Python
@@ -423,6 +428,7 @@ from ..type_visibility import (
     stub_call_language, visible_declarations,
     visible_types, without_type_arguments, written_arity,
 )
+from ._cpp_classes import body_declares
 from .method_call_recovery import short_name, stub_callee_name
 from .registry import (
     LinkerActivation,
@@ -2102,7 +2108,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         if isinstance(emitted, _NameUnsettled):
             ledger.refuse_by_name(edge, emitted)
             return []
-        if emitted is None:
+        if not isinstance(emitted, Edge):
             return []
         ledger.calls.add((emitted.src, emitted.dst))
         return [emitted]
@@ -2415,6 +2421,8 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             # The enclosing or receiving type's own overloads tie: the call
             # is left among them, not handed to a function of the name.
             ledger.refused.append((edge.id, emitted.ids))
+            return []
+        if isinstance(emitted, _Hidden):
             return []
         unsettled: _NameUnsettled | None = None
         if isinstance(emitted, _NameUnsettled):
@@ -3286,7 +3294,7 @@ def _try_resolve(
     member_index: _TypeHierarchyIndex | None = None,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
     standing: _Standing | None = None,
-) -> Edge | _Tie | _NameUnsettled | None:
+) -> Edge | _Hidden | _Tie | _NameUnsettled | None:
     """Dispatch an unresolved edge to the right Site resolver.
 
     ``narrow``: the step after the argument count, for a call that states
@@ -3344,7 +3352,7 @@ def _try_resolve(
         return _NameUnsettled(sorted({
             tied for found in emitted.ids for tied in ties.get(found, [found])
         }))
-    if emitted is not None and emitted.dst in ties:
+    if isinstance(emitted, Edge) and emitted.dst in ties:
         stands = (
             standing(
                 ties[emitted.dst],
@@ -3424,7 +3432,7 @@ def _dispatched_to_a_site(
     settled_type_ids: list[str] | None,
     super_receiver: bool,
     member_index: _TypeHierarchyIndex | None,
-) -> Edge | _NameUnsettled | None:
+) -> Edge | _Hidden | _NameUnsettled | None:
     """The Site the stub's hints choose, over the index :func:`_try_resolve`
     narrowed for the call."""
 
@@ -3513,6 +3521,13 @@ class _Tie:
     and ``ids`` are the candidates the stub keeps (ADR-0064 ruling 4)."""
 
     ids: list[str]
+
+
+@dataclass(frozen=True)
+class _Hidden:
+    """A C++ call whose name a class on the walk declares and the run does not
+    define (:func:`_declared_before_defined`): it runs that class's member, so
+    no edge is drawn, to a base's member or to a function outside."""
 
 
 class _TiesAnswerNothing(_AnsweredPairs):
@@ -3669,7 +3684,7 @@ def _resolve_site1(
     run: AnalysisRun,
     settled_type_ids: list[str] | None = None,
     super_receiver: bool = False,
-) -> Edge | _NameUnsettled | None:
+) -> Edge | _Hidden | _NameUnsettled | None:
     """Site 1: bare / ``this`` call → walk enclosing class's MRO.
 
     ``super_receiver``: the call is written on the parent (``super.m()``,
@@ -3739,6 +3754,10 @@ def _resolve_site1(
     resolved_target: Symbol | None = None
     resolved_start_id: str = ""
     for start_id in _definitions_first(start_class_ids, class_symbols):
+        if _declared_before_defined(
+            start_id, callee_short, src_lang, inheritance_index, method_index, class_symbols,
+        ):
+            return _Hidden()
         candidate = walker(
             start_id, callee_short, inheritance_index,
             method_index, _DEFAULT_DEPTH_CAP,
@@ -3888,6 +3907,11 @@ def _resolve_site2(
     # Step 2: MRO walk (requires a registered walker).
     if walker is not None:
         for type_class_id in type_class_ids:
+            if _declared_before_defined(
+                type_class_id, method_short, src_lang, inheritance_index, method_index,
+                class_symbols,
+            ):
+                return None
             via_mro = walker(
                 type_class_id, method_short, inheritance_index,
                 method_index, _DEFAULT_DEPTH_CAP,
@@ -4103,7 +4127,9 @@ def _method_on_type(
     direct = methods_by_class.get(type_class_id)
     if direct is not None:
         return direct
-    if walker is None:
+    if walker is None or _declared_before_defined(
+        type_class_id, method_short, src_lang, inheritance_index, method_index, class_symbols,
+    ):
         return None
     via = walker(
         type_class_id, method_short, inheritance_index, method_index, _DEFAULT_DEPTH_CAP,
@@ -4113,6 +4139,37 @@ def _method_on_type(
     ):
         return None
     return via
+
+
+def _declared_before_defined(
+    start_id: str,
+    short_name: str,
+    src_lang: str,
+    inheritance_index: dict[str, list[tuple[str, str]]],
+    method_index: _TypeHierarchyIndex,
+    class_symbols: dict[str, Symbol],
+) -> bool:
+    """Whether the walk from ``start_id`` (``_walk_insertion_order``) comes to
+    a C++ class whose body declares ``short_name`` and that has no method of
+    the name, before one that has: C++ looks no further than that class, so
+    what a base has is hidden and is not what the call runs. Other languages
+    write a member where they declare it."""
+    if src_lang != "cpp":
+        return False
+    holders = {class_id for class_id, _m in method_index.methods_by_short_name.get(short_name, ())}
+    visited = {start_id}
+    queue: deque[tuple[str, int]] = deque([(start_id, 0)])
+    while queue:
+        class_id, depth = queue.popleft()
+        if class_id in holders:
+            return False
+        if class_id in class_symbols and body_declares(class_symbols[class_id], short_name):
+            return True
+        for parent_id, _edge_type in inheritance_index.get(class_id, ()):
+            if parent_id not in visited and depth < _DEFAULT_DEPTH_CAP:
+                visited.add(parent_id)
+                queue.append((parent_id, depth + 1))
+    return False
 
 
 def _site1_walk(

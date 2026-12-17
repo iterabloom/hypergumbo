@@ -14,8 +14,13 @@ one gets no ancestor walk. (history: WI-hatip, INV-nilud)
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
+from hypergumbo_core.analyze.base import make_unresolved_edge
+from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.inherited_calls import (
     _MRO_WALKERS,
@@ -4075,3 +4080,54 @@ class TestSameNameRefusalStatesItsCandidates:
         ledger.refuse_by_name(stub, _NameUnsettled(["c", "d"]))
         ledger.refuse_by_name(other, _NameUnsettled(["c", "d"]))
         assert ledger.refused == [(stub.id, ["a", "b"]), (other.id, ["c", "d"])]
+
+
+def _cpp_class(sid: str, name: str, **meta: list[str]) -> Symbol:
+    return replace(_cls(sid, name, "/a.h", "cpp"), meta=dict(meta))
+
+
+@pytest.mark.parametrize(("hint", "declares", "reached"), [
+    ("enclosing_class", {}, "sym:Base::Stop"),
+    ("enclosing_class", {"declared_members": ["Other"]}, "sym:Base::Stop"),
+    ("enclosing_class", {"declared_members": ["Stop"]}, None),
+    ("enclosing_class", {"virtual_members": ["Stop"]}, None),
+    ("enclosing_class", {"static_members": ["Stop"]}, None),
+    ("receiver_type_hint", {}, "sym:Base::Stop"),
+    ("receiver_type_hint", {"declared_members": ["Stop"]}, None),
+])
+@pytest.mark.parametrize("start", ["Mid", "Leaf"])
+def test_cpp_walk_ends_at_the_class_that_declares_the_name(
+    hint: str, declares: dict[str, list[str]], reached: str | None, start: str,
+) -> None:
+    """``Leaf`` : ``Mid`` : ``Base``, where ``Base`` defines ``Stop`` and
+    ``Mid`` may declare one the run does not define. A free ``Stop`` the
+    caller's file sees is not taken for the hidden one."""
+    base, mid, leaf = _cpp_class("sym:Base", "Base"), _cpp_class("sym:Mid", "Mid", **declares), (
+        _cpp_class("sym:Leaf", "Leaf"))
+    stop = _method("sym:Base::Stop", "Base::Stop", "/a.h", "cpp")
+    free = replace(_method("sym:Stop", "Stop", "/caller.cpp", "cpp"), kind="function")
+    caller = replace(_caller(language="cpp"), path="/caller.cpp", name="run", kind="function")
+    stub = make_unresolved_edge(
+        "cpp", caller.id, "Stop", 12, "test-pass", "test-run", **{hint: start})
+    result = link_inherited_calls(LinkerContext(
+        repo_root=Path("/"), symbols=[base, mid, leaf, stop, free, caller],
+        edges=[_edge(leaf.id, mid.id, "extends"), _edge(mid.id, base.id, "extends"),
+               _edge(base.id, leaf.id, "extends"), stub],
+        import_scopes={"/caller.cpp": ImportScope()},
+    ))
+    assert [e.dst for e in result.edges] == ([reached] if reached else [])
+
+
+def test_cpp_walk_takes_a_member_the_class_declares_and_the_run_defines() -> None:
+    """``Mid`` declares ``Stop`` in its body and a source file defines it."""
+    base, mid = _cpp_class("sym:Base", "Base"), _cpp_class("sym:Mid", "Mid", declared_members=["Stop"])
+    own, other = _method("sym:Mid::Stop", "Mid::Stop", "/m.cpp", "cpp"), (
+        _method("sym:Base::Stop", "Base::Stop", "/a.h", "cpp"))
+    caller = _caller(language="cpp")
+    stub = make_unresolved_edge(
+        "cpp", caller.id, "Stop", 12, "test-pass", "test-run", enclosing_class="Mid")
+    result = link_inherited_calls(LinkerContext(
+        repo_root=Path("/"), symbols=[base, mid, own, other, caller],
+        edges=[_edge(mid.id, base.id, "extends"), stub],
+    ))
+    assert [e.dst for e in result.edges] == [own.id]

@@ -576,6 +576,12 @@ class CppReceivers(CppTemplates):
             s.takes(arguments) for s in self._signatures[record].get(method, ())),
             record.inside(), binding)
 
+    def own_member(self, place: Place, name: str, arguments: Optional[int]) -> Optional[Member]:
+        """The member a bare ``name(..)`` or ``this->name(..)`` in ``place``
+        names: of the caller's class or the nearest base that declares it."""
+        own = self._own_class(place)
+        return self.member_on(CppType(own), name, arguments) if own is not None else None
+
     def is_const(self, position: tuple[str, int, int]) -> bool:
         """Whether the function defined there is ``f(..) const``."""
         return position in self._const

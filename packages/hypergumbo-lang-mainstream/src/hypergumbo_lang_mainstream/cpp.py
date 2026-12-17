@@ -2486,6 +2486,14 @@ class _CppTemplateMembers:
             member, w, call_arguments(call), place, source)]
         return member.qualified, exact if len(exact) == 1 else taking
 
+    def declared_only(self, name: str, arguments: Optional[int], place: Place) -> str:
+        """The class whose member a bare ``name(..)`` in ``place`` runs, when
+        the tree declares that member and defines none of the name in that
+        class; else ``""``."""
+        member = self.declared.own_member(place, name, arguments)
+        known = member is not None and member.overloads and not self._definitions(member)
+        return member.qualified if member is not None and known else ""
+
     def _is_const(self, symbol: Symbol) -> bool:
         return symbol.span is not None and self.declared.is_const(
             (symbol.path, symbol.span.start_line, symbol.span.start_col))
@@ -3661,7 +3669,11 @@ def _extract_edges_from_tree(
           member, ``Base::f()``). The run's names choose which of the two
           FORMS the call is reported in; neither binds it (the linkers'
           table and scope walk do). ``std::`` is the library's: qualified;
-        - a bare ``f()`` / ``this->f()`` in a member function: its class
+        - a bare ``f()`` / ``this->f()`` in a member function, of a member the
+          class or the nearest base that has it declares and the run does not
+          define: unresolved, with that class as its module
+          (``declared_only``), so that no hidden member of a base and no
+          function outside is taken for it; of any other name: its class
           (``enclosing_class``; in a googletest fixture test body the
           fixture, ``_cpp_gtest_fixture``); outside one: the bare name. A bare name the
           caller declares as a local value (a parameter, a local, a lambda, a
@@ -3731,6 +3743,16 @@ def _extract_edges_from_tree(
                 stub(caller, node, written, short, qualifier=qualifier)
             return
         mine = own_member(caller, node, short)
+        if mine is None and templates is not None and caller.kind == "method":
+            hiding = templates.declared_only(
+                short, _cpp_call_arity(node), place_of(templates.declared, node, caller))
+            if hiding:
+                edges.append(make_unresolved_edge(
+                    "cpp", caller.id, short, node.start_point[0] + 1, PASS_ID, run.execution_id,
+                    module_hint=hiding, call_construct="method" if receiver is not None else None,
+                    argument_count=_cpp_call_arity(node), enclosing_class=owner,
+                ))
+                return
         found = mine if mine is not None or receiver is not None else own_internal(
             caller, node, short,
         )
