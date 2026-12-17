@@ -1118,6 +1118,9 @@
             "build_constraint": {
               "description": "Go: the file's build constraint (``//go:build ...``), stamped on every symbol of the file (WI-potun)."
             },
+            "c_linkage": {
+              "description": "True on a C / C++ function definition with C language linkage, visible outside its translation unit: a non-static C function, or a C++ function under ``extern \"C\"`` (``c_family_has_c_linkage``). Absent otherwise. Written by the C and C++ analyzers; read by the rust-c-ffi linker, which joins a Rust ``extern \"C\"`` declaration's callers only to such a definition."
+            },
             "component_framework": {
               "description": "Framework on single-file-component symbols (e.g. 'vue', 'svelte', 'astro'). Fold residue for the ``component_file`` \u2192 ``file`` migration per audit-findings 0011."
             },
@@ -2305,6 +2308,7 @@
                 "require_dynamic": "inference_pathway",
                 "require_statement": "inference_pathway",
                 "require_static": "inference_pathway",
+                "rust_c_ffi_call": "inference_pathway",
                 "schema_relation": "inference_pathway",
                 "scip_occurrence_ref": "inference_pathway",
                 "scip_relationship": "inference_pathway",

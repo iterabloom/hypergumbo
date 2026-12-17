@@ -81,3 +81,12 @@ def test_the_flag_moves_no_stable_id(tmp_path: Path) -> None:
     plain = {s.name: s for s in analyze_cpp(other).symbols}
     assert plain["api_single"].is_exported is None
     assert plain["api_single"].stable_id == found["api_single"].stable_id
+
+
+def test_c_linkage_is_recorded_as_a_fact(tmp_path: Path) -> None:
+    """``meta["c_linkage"]`` marks exactly the C-linkage definitions: the name a
+    foreign ``extern "C"`` declaration links to. ``is_exported`` alone cannot
+    say it, since an export macro sets it on a C++-linkage function too."""
+    found = _callables(tmp_path)
+    linked = {name for name, s in found.items() if (s.meta or {}).get("c_linkage") is True}
+    assert linked == {"api_open", "api_single", "in_namespace", "in_guarded"}

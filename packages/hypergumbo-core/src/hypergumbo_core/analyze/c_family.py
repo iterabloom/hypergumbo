@@ -479,13 +479,17 @@ def _linkage_is_unreadable(definition: "tree_sitter.Node", source: bytes) -> boo
     return len(type_names) > (0 if any(word in _BUILTIN_TYPE_WORDS for word in words) else 1)
 
 
-def c_family_has_c_linkage(definition: "tree_sitter.Node", source: bytes) -> bool:
+def c_family_has_c_linkage(
+    definition: "tree_sitter.Node", source: bytes, *, default_c: bool = False,
+) -> bool:
     """Whether the function ``definition`` defines has C language linkage and
     is visible outside its translation unit.
 
     True when the NEAREST linkage specification above it is ``extern "C"``,
     the block form (at any depth: inside a named namespace, or under the
-    ``#ifdef __cplusplus`` guard) or the one-declaration prefix. False for:
+    ``#ifdef __cplusplus`` guard) or the one-declaration prefix, or, with
+    ``default_c`` (a C translation unit, where every function has C linkage),
+    when no linkage specification is above it. False for:
 
     - a ``static`` function and one in an unnamed namespace (internal
       linkage, whatever the block says), and an ``inline`` one (no symbol is
@@ -515,7 +519,7 @@ def c_family_has_c_linkage(definition: "tree_sitter.Node", source: bytes) -> boo
             value = current.child_by_field_name("value")
             c_linkage = value is not None and source[value.start_byte:value.end_byte] == b'"C"'
         current = current.parent
-    return bool(c_linkage)
+    return default_c if c_linkage is None else c_linkage
 
 
 def c_family_parameter_list(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:

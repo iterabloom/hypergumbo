@@ -2021,6 +2021,12 @@ def _extract_file_symbols(
                         fn_meta["runs_with_type"] = "conversion"
                     else:
                         fn_meta["runs_with_type"] = "operator"
+                # A definition with C language linkage is the one a foreign
+                # ``extern "C"`` declaration (Rust, cgo) links to by name.
+                c_linkage = c_family_has_c_linkage(node, source)
+                if c_linkage:
+                    fn_meta = fn_meta if fn_meta is not None else {}
+                    fn_meta["c_linkage"] = True
 
                 symbol = Symbol(
                     id=_make_symbol_id(str(file_path), start_line, end_line, name, kind),
@@ -2042,7 +2048,7 @@ def _extract_file_symbols(
                     # A function defined ``extern "C"`` is callable from
                     # outside the program: public API. Any other definition
                     # says nothing about who may call it (unobserved).
-                    is_exported=True if c_family_has_c_linkage(node, source) else None,
+                    is_exported=True if c_linkage else None,
                     # WI-digaj: an inline in-class definition carries its own
                     # virtual / override / final / static keywords.
                     modifiers=_cpp_inline_member_modifiers(node, source),

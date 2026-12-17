@@ -378,6 +378,7 @@ Values that name the inference pathway by which the analyzer concluded this edge
 - **`require_dynamic`** — Edge inferred from a dynamic `require(...)` call. _(derived confidence 0.40)_
 - **`require_statement`** — Edge inferred from a top-level `require` statement. _(derived confidence 0.95)_
 - **`require_static`** — Edge inferred from a static `require(...)` invocation. _(derived confidence 0.90)_
+- **`rust_c_ffi_call`** — Edge inferred across the C ABI between C/C++ and Rust: a bare-name C/C++ call to a Rust `#[no_mangle]` / `#[export_name]` function, or a Rust call through an `extern "C"` declaration to a C-linkage definition.
 - **`schema_relation`** — Edge inferred from a schema-declared relation.
 - **`scip_occurrence_ref`** — Edge inferred from a SCIP occurrence cross-reference.
 - **`scip_relationship`** — Edge inferred from a SCIP-emitted symbol-relationship record.
@@ -424,7 +425,7 @@ Values deferred to per-cluster audit-findings docs at `docs/audits/<NN>-<topic>.
 
 `Edge.create` derives `Edge.confidence` from the edge's `evidence_type` via `derive_confidence(evidence_type, is_resolved)` — detection *reliability*, not ranking prominence (that lives on `rank_score`). Values sit in the analyzer/linker band **0.30–0.95**; 1.0 is a reserved ceiling, since no detection method is certain. See [spec §12](hypergumbo-spec.md#12-confidence-scoring) for the model and [ADR-0039](adr/0039-confidence-separation.md) for the ruling.
 
-**82 of 115 pathways are seeded.** Each base is the edge-weighted modal confidence that pathway's producers historically hardcoded, so the migration off literal `confidence=` sites preserved the dominant cohort and collapsed per-emitter outliers onto one canonical value.
+**82 of 116 pathways are seeded.** Each base is the edge-weighted modal confidence that pathway's producers historically hardcoded, so the migration off literal `confidence=` sites preserved the dominant cohort and collapsed per-emitter outliers onto one canonical value.
 
 | Derived confidence | Pathways |
 |---|---|
@@ -453,11 +454,11 @@ Values deferred to per-cluster audit-findings docs at `docs/audits/<NN>-<topic>.
 | `receiver_type` | 0.90 |
 | `name` | 0.70 |
 
-**Unseeded (33).** `derive_confidence` returns `None` for these, so the producer keeps whatever literal it emits and `confidence_source` stays `emitter_constant`. That is the honest state, not a gap to paper over: an unseeded pathway has no measured modal cohort to seed from. Seeding one is a producer-side migration (the ADR-0039 ruling-1 shape), not a documentation change.
+**Unseeded (34).** `derive_confidence` returns `None` for these, so the producer keeps whatever literal it emits and `confidence_source` stays `emitter_constant`. That is the honest state, not a gap to paper over: an unseeded pathway has no measured modal cohort to seed from. Seeding one is a producer-side migration (the ADR-0039 ruling-1 shape), not a documentation change.
 
 <details><summary>Unseeded pathways</summary>
 
-`alias_resolution`, `ast_cite`, `ast_include`, `ast_includes`, `ast_package`, `ast_ref`, `cffi_call`, `cffi_stdlib_call`, `cgo_call`, `cmake_target_link`, `ctypes_call`, `ctypes_stdlib_call`, `import_resolution`, `interface_dispatch`, `ipc_channel_match`, `jsx_element`, `luajit_ffi_c`, `luajit_ffi_load`, `luajit_ffi_lookup`, `make_prerequisite`, `napi_addon_api`, `napi_create_function`, `qualified_call`, `recipe_dependency`, `require_alias_call`, `schema_relation`, `scip_occurrence_ref`, `scip_relationship`, `topic_match`, `tree_sitter`, `variable_match`, `verilog_instantiation`, `vhdl_architecture`
+`alias_resolution`, `ast_cite`, `ast_include`, `ast_includes`, `ast_package`, `ast_ref`, `cffi_call`, `cffi_stdlib_call`, `cgo_call`, `cmake_target_link`, `ctypes_call`, `ctypes_stdlib_call`, `import_resolution`, `interface_dispatch`, `ipc_channel_match`, `jsx_element`, `luajit_ffi_c`, `luajit_ffi_load`, `luajit_ffi_lookup`, `make_prerequisite`, `napi_addon_api`, `napi_create_function`, `qualified_call`, `recipe_dependency`, `require_alias_call`, `rust_c_ffi_call`, `schema_relation`, `scip_occurrence_ref`, `scip_relationship`, `topic_match`, `tree_sitter`, `variable_match`, `verilog_instantiation`, `vhdl_architecture`
 
 </details>
 

@@ -1336,6 +1336,14 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "True on virtual / abstract method Symbols. "
                 "Distinct from ``override`` (a virtual method may "
                 "or may not also override)."),
+    MetaKeySpec("c_linkage", AXIS_SYMBOL_META,
+                "True on a C / C++ function definition with C language "
+                "linkage, visible outside its translation unit: a non-static "
+                "C function, or a C++ function under ``extern \"C\"`` "
+                "(``c_family_has_c_linkage``). Absent otherwise. Written by "
+                "the C and C++ analyzers; read by the rust-c-ffi linker, "
+                "which joins a Rust ``extern \"C\"`` declaration's callers "
+                "only to such a definition."),
     MetaKeySpec("runs_with_type", AXIS_SYMBOL_META,
                 "On a method Symbol the language runs by itself on values of "
                 "its owner type, with no call expression naming it: how it "
