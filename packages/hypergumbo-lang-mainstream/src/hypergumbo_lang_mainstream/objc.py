@@ -2070,13 +2070,21 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 ))
             return foreign[0]
 
-        _cxx_callers = {
-            objc_file: _objcxx_cpp_callers(
-                objc_file, str(objc_file.relative_to(repo_root)), run, run_foreign,
-            )
-            for objc_file in all_files if _is_objcxx(objc_file)
-        }
+        # One file's exception records that file as failed and skips it.
+        _cxx_callers: dict[Path, _ObjCxxCallers] = {}
+        failed: set[Path] = set()
         for objc_file in all_files:
+            if not _is_objcxx(objc_file):
+                continue
+            rel = str(objc_file.relative_to(repo_root))
+            try:
+                _cxx_callers[objc_file] = _objcxx_cpp_callers(objc_file, rel, run, run_foreign)
+            except Exception as exc:
+                run.record_failed_file(rel, f"{type(exc).__name__}: {exc}")
+                failed.add(objc_file)
+        for objc_file in all_files:
+            if objc_file in failed:
+                continue
             # Repo-relative path for the file-identity anchor (WI-bokab).
             # ``find_objc_files`` yields absolute paths, so we derive the
             # repo-relative form here (where ``repo_root`` is in scope) and

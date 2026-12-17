@@ -277,3 +277,23 @@ def test_a_literal_receiver_is_a_send() -> None:
     assert lines[1].startswith("id w = (0") and "copy" not in lines[1]
     assert lines[2] == "void f() { { } (a  ); }"
     assert cpp_view(view) == view
+
+
+def test_a_file_whose_cpp_reading_fails_is_failed_alone(tmp_path: Path, monkeypatch) -> None:
+    """The C++ reading of each Objective-C++ file runs before pass 1; one
+    file's exception there records that file as failed and skips it, and the
+    run goes on with the others."""
+    (tmp_path / "a.mm").write_text("#import <Foundation/Foundation.h>\nvoid A() { [x a]; }\n")
+    (tmp_path / "b.mm").write_text("#import <Foundation/Foundation.h>\nvoid B() { [x b]; }\n")
+    real = objc._objcxx_cpp_callers
+
+    def failing(path, *args, **kwargs):
+        if path.name == "b.mm":
+            raise ValueError("bad bytes")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(objc, "_objcxx_cpp_callers", failing)
+    result = analyze_objc(tmp_path)
+    assert any(e.edge_type == "calls" and "a.mm:" in e.src for e in result.edges)
+    assert not any("b.mm" in s.path for s in result.symbols)
+    assert result.run.failed_files == [{"path": "b.mm", "reason": "ValueError: bad bytes"}]
