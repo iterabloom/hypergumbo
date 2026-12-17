@@ -45,7 +45,7 @@ costs time on every sketch, not a wrong answer.
 The module also hosts the per-repo XDG cache layout under
 ``$XDG_CACHE_HOME/hypergumbo/<fingerprint>/`` (``_get_repo_fingerprint``,
 ``_get_xdg_cache_base``): the analysis-results cache
-(``_get_results_cache_dir``), keyed by repo state hash, resolved opt-in
+(``_get_results_cache_dir``), keyed by repo state hash, resolved
 backend set, trace_deps token,
 digests of the analysis-stage user catalogue channels and the config tiers,
 a digest of the run's ``--exclude`` patterns, and analyzer identity.
@@ -290,7 +290,7 @@ def _load_st_model_offline_first(st_cls, model_name, **kwargs):
 
     There is deliberately no network-allowed fallback: ``runtime-cli-no-network``
     says analysis never downloads, and a retry without ``local_files_only``
-    would fetch both models from huggingface.co on the first ``sketch`` after
+    would fetch the model from huggingface.co on the first ``sketch`` after
     the library is installed (INV-gujus).
 
     Catching the broader ``(OSError, ValueError)`` covers all the
@@ -1388,16 +1388,16 @@ def _get_results_cache_dir(
         ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>[-<backends>]/<analyzer_identity>/
 
     The third segment is the repo state hash, suffixed with the RESOLVED
-    opt-in backend set when it is non-empty — ``-rust_analyzer`` for a
-    two-arm run — because which backends were ENABLED is run configuration
-    the analyzer identity (code identity) cannot see: without the suffix a
-    tree-sitter-only run and a two-arm run of one tree would share a dir and
-    return each other's artifact (WI-givib). The suffix is added only when a
-    backend will actually run (opt-in chain AND binary installed —
-    ``backend_selection.resolved_backend_set``), so a run with no backend
-    keeps the plain key, and a read command finds a two-arm artifact only
-    under the same resolved set (the environment variable or the
-    per-repository trust grant, not a one-off flag).
+    backend set when it is non-empty, names joined by ``+``
+    (``-scip_python+scip_typescript``), because which backends were ENABLED
+    is run configuration the analyzer identity (code identity) cannot see:
+    without the suffix a tree-sitter-only run and a two-arm run of one tree
+    would share a dir and return each other's artifact (WI-givib). The suffix
+    names only backends that will actually run (on by their chain or by
+    default, AND binary installed — ``backend_selection.resolved_backend_set``),
+    so a run with none keeps the plain key, and a read command finds such an
+    artifact only under the same resolved set (defaults, the environment,
+    config or a trust grant, not a one-off flag).
     The same segment is suffixed ``-deps-all`` / ``-deps-<hash>`` when
     installed dependency source is traced (``--trace-deps`` or the
     ``trace_deps`` config key; ``discovery.resolve_trace_deps``), so a traced

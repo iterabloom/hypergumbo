@@ -32,12 +32,12 @@ trust grant (``backend_trust.read_decision``): rust-analyzer runs the crate's
 ``build.rs`` and proc macros, scip-java runs the project's Maven or Gradle
 build.
 :func:`resolved_backend_set` combines them into the names of the backends
-that will actually run (opted in AND installed), the run configuration the
+that will actually run (on AND installed), the run configuration the
 results-cache key is built from. The built-in default, the tier below all of
-them, is off for rust_analyzer, scip_python and scip_java and ON for
-scip_typescript (``SCIP_TYPESCRIPT_DEFAULT``, read through
-:func:`scip_typescript_enabled`): with nothing said, every run probes for the
-scip-typescript binary.
+them, is off for rust_analyzer and scip_java and ON for scip_python and
+scip_typescript (``SCIP_PYTHON_DEFAULT``, ``SCIP_TYPESCRIPT_DEFAULT``, read
+through :func:`scip_python_enabled` and :func:`scip_typescript_enabled`): with
+nothing said, every run probes for both binaries.
 
 THE THREE-VALUED RETURN IS THE POINT. :func:`resolve_optin` returns
 ``True`` / ``False`` / ``None``, where ``None`` means *no tier consulted so far
@@ -64,7 +64,8 @@ decision into the environment variable, because the gate runs deep inside the
 analyzer registry and threading a parameter to it would touch every caller.
 That is sound *only* under a rule this module's callers must keep: **the CLI
 may write the variable only with a decision that came from a tier ABOVE it**
-— in practice, the flag. Writing a decision sourced from a config tier into
+— in practice, the flag, or the answer typed at ``backend_consent``'s
+question, which is asked only while the variable is unset. Writing a decision sourced from a config tier into
 the variable would make it shadow the environment it is supposed to lose to,
 which is the same class of bug as the one above, pointed the other way.
 """
@@ -416,20 +417,19 @@ def resolved_backend_set(
     enabled set is run configuration, like ``max_files``, and this is the one
     place it is resolved for the cache key.
 
-    It names what will run, not what was asked for: the opt-in is the output
-    of the ADR-0045 ruling-4 chain (:func:`resolve_rust_analyzer_optin` —
-    flag > environment > per-repository trust grant), and it counts only when
-    the binary is actually installed (:func:`rust_analyzer_install
-    .is_rust_analyzer_available`, the same probe the backend's gate makes),
-    because an opt-in with no binary falls through to the tree-sitter arm
-    (WI-luvud) and must be keyed as tree-sitter-only. A run that starts and
+    It names what will run, not what was asked for: each backend's answer
+    comes from its own ADR-0045 ruling-4 chain (flag > environment > trust
+    grant for rust_analyzer and scip_java; flag > environment > config > the
+    ON default for scip_python and scip_typescript), and it counts only when
+    that backend's binary answers the probe its gate makes, because a backend
+    on with no binary falls through to the tree-sitter arm (WI-luvud) and must
+    be keyed as tree-sitter-only. A run that starts and
     produces nothing (a wasmtime-class OOM) cannot be known before it runs
     and is accepted as the residual.
 
     The vocabulary is owned here for the reason the module docstring gives —
     the CLI must resolve the same choice and cannot import the optional
-    backend package. Each further opt-in backend adds its own clause beside
-    this one.
+    backend package. Each further backend adds its own clause beside these.
     """
     names: "list[str]" = []
     if resolve_rust_analyzer_optin(

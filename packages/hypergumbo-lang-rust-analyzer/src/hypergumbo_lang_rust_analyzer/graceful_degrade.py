@@ -33,9 +33,9 @@ with its own message rather than escaping, and also gets
 index is a success, not a failure.
 
 The caller (the analyzer-registry wrapper in ``analyzer.py``, which is
-shipped and passes a real ``log``) branches on ``result.failed`` and is
-responsible for the actual fall-through to ``rust.py``, reporting the
-failure as a skip carrying ``result.detail``. Keeping the decision point
+shipped and passes a real ``log``) branches on ``result.failed`` and reports
+the failure as a skip carrying ``result.detail``; the tree-sitter ``rust``
+analyzer, a separate registered pass, runs either way. Keeping the decision point
 narrow lets the fall-through logic stay testable without mounting a real
 analyzer registry.
 

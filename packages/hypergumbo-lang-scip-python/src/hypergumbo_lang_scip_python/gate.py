@@ -11,9 +11,9 @@ backend cannot have: enabling rust-analyzer executes the analysed crate's
 pyright executes nothing, so ``[backends] scip_python = false`` in the
 user's ``config.toml`` is an ordinary preference (ruling 5). The analysed
 project's ``.hypergumbo.toml`` may not carry it (ruling 3): scip-python
-starts pip and python with the project as working directory, where the
-project can choose them, so the loader refuses that file and this tier
-abstains.
+starts pip and python with the project as working directory
+(``starts_programs_in_project``), so the loader refuses that file and this
+tier abstains.
 The vocabulary and the ordering live in core, shared with the CLI, so the
 two cannot disagree about what ``--backend tree-sitter`` means.
 

@@ -18,8 +18,10 @@ The ZONE-ENFORCED ones are not: :func:`cache_rmtree`, :func:`cache_unlink`,
 :func:`tmp_artifact_write_bytes`, :func:`tmp_artifact_rmtree`,
 :func:`tmp_artifact_extract` (``dest`` and
 every archive member; non-regular tar members refused) and
-:func:`install_artifact_copy`, :func:`install_artifact_chmod` and
-:func:`install_artifact_unlink` first resolve the path and raise
+:func:`install_artifact_copy`, :func:`install_artifact_chmod`,
+:func:`install_artifact_unlink` and the four ``backend_tools_*`` wrappers
+(``dest`` and every archive member for :func:`backend_tools_extract`) first
+resolve the path and raise
 :class:`SafetyZoneViolation` if it escapes its zone root (symlinks
 included). That check is a real runtime guard, not a label.
 
@@ -61,10 +63,13 @@ How to use — the full wrapper inventory, by zone:
   :func:`tmp_artifact_mkdir`, :func:`tmp_artifact_dir` (a context-managed
   scratch directory), and the zone-enforced :func:`tmp_artifact_write_bytes`,
   :func:`tmp_artifact_rmtree` and :func:`tmp_artifact_extract`.
-- **install_artifact** (the installed gitleaks binary under ``~/.local/bin``):
-  :func:`install_artifact_mkdir`, and the zone-enforced
-  :func:`install_artifact_copy`, :func:`install_artifact_chmod` and
-  :func:`install_artifact_unlink`.
+- **install_artifact** (the installed gitleaks binary under ``~/.local/bin``,
+  and the programs ``install-backend`` keeps under
+  ``tool_path.backend_tools_root()``): :func:`install_artifact_mkdir`, and the
+  zone-enforced :func:`install_artifact_copy`, :func:`install_artifact_chmod`,
+  :func:`install_artifact_unlink`, :func:`backend_tools_mkdir`,
+  :func:`backend_tools_write`, :func:`backend_tools_remove` and
+  :func:`backend_tools_extract`.
 
 - **repo_inspection** — not writes at all. This family wraps SUBPROCESS
   launches against the analysed repository so the taint pass can bin them
@@ -665,8 +670,8 @@ def tmp_artifact_dir(*, prefix: str | None = None) -> Iterator[str]:
     extraction), ``gitleaks._scan`` (the scan's working directory),
     ``build_grammars.build_all_grammars`` (the default grammar build directory,
     which must be private: pip runs the ``setup.py`` written into it), the
-    rust-analyzer run in ``graceful_degrade``, scip-python's index scratch and
-    scip-typescript's (its index, and the scratch project that names the
+    rust-analyzer run in ``graceful_degrade``, scip-python's and scip-java's
+    index scratch, and scip-typescript's (its index, and the scratch project that names the
     files no ``tsconfig.json`` of the repository includes; its availability
     probe runs from the filesystem root, not from here).
 
@@ -1192,8 +1197,9 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros
     when it INDEXES; that is the single most dangerous capability reachable
-    from this tree. A default run probes ``--version`` and never asks it to
-    index, so no code from the analysed repository is executed.
+    from this tree. A run with no yes for it (flag, variable, grant or the
+    answer at ``backend_consent``'s question) probes ``--version`` and never
+    asks it to index, so no code from the analysed repository is executed.
     ``test_repo_inspection_zone.py::TestTheProbeDoesNotIndex`` pins that, and
     if it goes red the disclosure in SECURITY.md is wrong.
     """
@@ -1287,8 +1293,8 @@ def backend_index_scip_java(argv: list[str], **kwargs: Any) -> "subprocess.Compl
     build declares: that network access is the build's, made by the build
     tool's own process, not by hypergumbo. It is reached only when the
     scip-java backend is selected -- ``--backend scip-java``,
-    ``HYPERGUMBO_SCIP_JAVA=1``, or a ``trust-backend scip-java`` grant for the
-    repository (ADR-0045); never by a config file.
+    ``HYPERGUMBO_SCIP_JAVA=1``, a ``trust-backend scip-java`` grant, or a yes
+    at ``backend_consent``'s question (ADR-0045); never by a config file.
 
     The build writes where a build writes: ``target/`` or ``build/`` in the
     repository (cleaned first: the default goals begin with ``clean``), and
@@ -1314,10 +1320,11 @@ def backend_index_rust_analyzer(argv: list[str], **kwargs: Any) -> "subprocess.C
     SAFETY ZONE: ``analyser_backend``. THE MOST DANGEROUS LAUNCH IN THIS TREE:
     indexing EXECUTES the analysed project's ``build.rs`` and proc macros. It
     is reached only when the rust-analyzer backend is selected -- by
-    ``--backend rust-analyzer``, by ``HYPERGUMBO_RUST_ANALYZER=1``, or by a
-    ``trust-backend`` grant for the repository (ADR-0045); those are
-    ALTERNATIVES, so the flag or the variable alone launches it. A default run
-    only probes ``--version`` through :func:`repo_inspect_probe`. The program
+    ``--backend rust-analyzer``, by ``HYPERGUMBO_RUST_ANALYZER=1``, by a
+    ``trust-backend`` grant, or by a yes at ``backend_consent``'s question
+    (ADR-0045); those are ALTERNATIVES, so the flag or the variable alone
+    launches it. A run with none of these only probes ``--version`` through
+    :func:`repo_inspect_probe`. The program
     launched is the caller's resolution outside the workspace (``tool_path``),
     and the child's ``PATH`` holds no entry inside it; what cargo runs from
     there is the grant's.

@@ -15,7 +15,8 @@ backend the user installed wins over one installed here.
 PINNED. What is downloaded is named and hashed here, so a file that changed
 since is refused, whoever changed it:
 
-* Node.js, the JDK, coursier and rustup-init: a SHA-256 per platform below;
+* Node.js, the JDK and rustup-init: a SHA-256 per platform below; coursier:
+  one SHA-256;
 * the npm indexers: a lockfile with a hash for every package
   (``backend_locks``), installed by ``npm ci``, which refuses a mismatch, with
   ``--ignore-scripts``, so no package runs code while it is installed;

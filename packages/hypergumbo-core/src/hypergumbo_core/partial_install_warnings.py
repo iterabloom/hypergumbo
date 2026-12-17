@@ -42,9 +42,10 @@ so the lookup never hit and the third gate and the suggestions never ran;
 declaring them on the requirement leaves no second key to drift.
 
 The Rust disclosure is emitted whether or not the binary is installed. It
-is skipped when the backend is off and the user has already recorded a
-decision for this repository (``backend_trust.read_decision``); when the
-backend is on, it states that build scripts are running now.
+is skipped when this run said no to the backend, and, with the backend off,
+when the repository has no Cargo project or a decision is recorded for it
+(``backend_trust.read_decision``); when the backend is on, it states that
+build scripts are running now.
 
 Why This Design
 ---------------
@@ -193,7 +194,8 @@ class PartialInstallWarning:
     """A warning about partial installation.
 
     Attributes:
-        category: Type of warning ("unanalyzed_files" or "partial_linker")
+        category: Type of warning ("unanalyzed_files", "partial_linker" or
+            "rust_analyzer_optin")
         message: Human-readable warning message
         language: For unanalyzed_files, the language missing an analyzer
         linker: For partial_linker, the linker name
@@ -308,8 +310,9 @@ def rust_analyzer_backend_enabled(
 ) -> bool:
     """True when this run has the SCIP backend switched on.
 
-    ``--backend rust-analyzer`` is normalised into ``HYPERGUMBO_RUST_ANALYZER=1``
-    during argv pre-parse (``cli.py``), so the env var carries both flag routes.
+    ``--backend rust-analyzer`` is written into ``HYPERGUMBO_RUST_ANALYZER``
+    before the command runs (``cli._apply_backend_choice``), as is the answer
+    to ``backend_consent``'s question, so the variable carries both.
 
     IT IS NO LONGER THE ONLY SIGNAL, and reading it as such was briefly a real
     defect: once a per-repository TRUST GRANT could enable the backend
@@ -362,9 +365,8 @@ def check_rust_analyzer_disclosure(
     code, which is why the backend never runs without a yes
     (``backend_consent``) and why this text says so.
 
-    The opt-in gate's own docstring justifies itself on indexing cost (~10x
-    slower than tree-sitter, WI-zakub §4). That reason is real but it is no
-    longer the only one, and it is the weaker one.
+    The gate's own docstring also cites indexing cost (WI-zakub §4); that
+    reason is real, and it is the weaker one.
 
     Emitted whether or not the binary is present: someone deciding whether to
     install it deserves the caveat BEFORE they do, not after.

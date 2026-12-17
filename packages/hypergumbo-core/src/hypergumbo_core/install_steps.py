@@ -3,7 +3,8 @@
 
 ``hypergumbo install-backend`` installs all of them. These steps are for the
 machines it has no download for (Alpine, Windows, a processor nothing is
-built for): :func:`steps_by_hand` gives a backend's.
+built for): :func:`steps_by_hand` gives a backend's. ``install-rust-analyzer``
+also prints rust-analyzer's when rustup or the binary is missing.
 
 The SCIP backends run programs hypergumbo does not ship: ``scip-python``
 and ``scip-typescript`` (npm packages), ``rust-analyzer`` (a rustup
@@ -28,8 +29,8 @@ Choices the steps make, and why:
 
 * An npm indexer goes into ``~/.local`` with ``npm install -g --prefix``,
   which needs no root and puts the binary in ``~/.local/bin`` — the folder
-  pipx already uses for hypergumbo itself, so it is usually on ``PATH``
-  already. Both npm indexers are rendered by one function
+  pipx installs programs into; the steps put it on ``PATH`` when it is not
+  there. Both npm indexers are rendered by one function
   (:func:`_npm_indexer_install_steps`); what differs is the package, its
   pinned version and the Node.js it needs.
 * Node.js, when absent, comes from nvm at a pinned release: one route that

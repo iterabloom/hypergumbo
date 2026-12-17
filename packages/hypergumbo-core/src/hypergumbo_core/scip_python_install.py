@@ -11,20 +11,22 @@ turning it off is an ordinary preference (ADR-0045 rulings 5 and 9,
 
 Two probes, mirroring :mod:`rust_analyzer_install`:
 
-* :func:`is_scip_python_available` — the ``scip-python`` binary resolves on
-  ``PATH`` and answers ``--version`` (a rustup-proxy-shaped failure is the
+* :func:`is_scip_python_available` — the ``scip-python`` binary resolves
+  outside the repository (``PATH``, then hypergumbo's own ``bin``) and
+  answers ``--version`` (a rustup-proxy-shaped failure is the
   reason a bare ``which`` is not enough). Through the ``repo_inspection``
   safety zone's probe wrapper: it reads nothing and indexes nothing.
 * :func:`is_scip_python_integration_installed` — the Python wrapper package
   imports, so ``--backend scip-python`` cannot silently no-op the way the
   Rust backend once did (BUG-06).
 
-No installer command ships yet: a global npm prefix is a machine-level
-choice this tool should not make for a user. A run that cannot find the
-binary prints copy-paste steps instead, worked out for the machine by
-:mod:`install_steps` (Node.js when npm is absent, a no-root ``--prefix``
-install, the ``PATH`` lines when ``~/.local/bin`` is not on it). The pinned version is the
-one every recorded fixture was produced with (ADR-0057 §12).
+``hypergumbo install-backend scip-python`` installs the program and the
+package (:mod:`backend_install`), the program in hypergumbo's own folder. On
+a machine it has no download for, it prints copy-paste steps instead, worked
+out for the machine by :mod:`install_steps` (Node.js when npm is absent, a
+no-root ``--prefix`` install, the ``PATH`` lines when ``~/.local/bin`` is not
+on it). The pinned version is the one every recorded fixture was produced
+with (ADR-0057 §12).
 """
 from __future__ import annotations
 
