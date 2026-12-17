@@ -31,7 +31,7 @@ def test_each_pass_counts_its_files_and_bytes(tmp_path: Path, monkeypatch: pytes
     status.phase("Running analyzers")
     analyze_javascript(tmp_path)
     source = sum(p.stat().st_size for p in tmp_path.glob("*.js"))
-    assert [(c.stage, c.done, c.total, c.bytes_done, c.bytes_total) for c in opened] == [
+    assert [(c.stage, c.done, c.expected, c.bytes_done, c.bytes_total) for c in opened] == [
         ("pass 1/3 parse", 3, 3, source + 3, source + 3),
         ("pass 2/3 edges", 2, 2, source, source),
         ("pass 3/3 usages", 2, 2, source, source),

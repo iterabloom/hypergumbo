@@ -372,7 +372,7 @@ class _FileEmitter:
             scope=block.namespace,
         )
 
-    def block(self, block: IpdlBlock, protocol_names: frozenset[str]) -> None:
+    def emit_block(self, block: IpdlBlock, protocol_names: frozenset[str]) -> None:
         """The symbol of one block; for a protocol also its messages, its two
         generated base classes and the ``contains`` edges."""
         qualified = "::".join((*block.namespace, block.name))
@@ -452,7 +452,7 @@ class _FileEmitter:
             origin=PASS_ID, origin_run_id=self.run_id,
         ))
 
-    def include(self, include: IpdlInclude, by_name: dict[str, list[str]]) -> None:
+    def emit_include(self, include: IpdlInclude, by_name: dict[str, list[str]]) -> None:
         """The ``imports`` edge of one include (module docstring)."""
         found = included_file(self.rel_path, include.target, by_name)
         self.edges.append(Edge.create(
@@ -490,9 +490,9 @@ def analyze_ipdl(repo_root: Path) -> AnalysisResult:
             if include.target.endswith(".ipdl")
         )
         for include in parsed.includes:
-            emitter.include(include, by_name)
+            emitter.emit_include(include, by_name)
         for block in parsed.blocks:
-            emitter.block(block, protocol_names)
+            emitter.emit_block(block, protocol_names)
         return emitter
 
     emitters = each_file(run, files, emitted)

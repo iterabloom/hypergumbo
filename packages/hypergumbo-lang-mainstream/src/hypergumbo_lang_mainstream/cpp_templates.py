@@ -765,7 +765,7 @@ class CppTemplates:
 
     # -- reading ---------------------------------------------------------
 
-    def read(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:
+    def read_declarations(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:
         """Take in one node of ``READ_NODES``."""
         if _in_function(node):
             return

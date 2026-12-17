@@ -2146,7 +2146,7 @@ def _extract_file_symbols(
         ):
             _record_cpp_prototype(node, source, prototypes)
         if templates is not None and node.type in READ_NODES:
-            templates.declared.read(node, source, str(file_path))
+            templates.declared.read_declarations(node, source, str(file_path))
 
         # Class / struct / union DEFINITION. A specifier with no body -- a
         # forward declaration (``class Fwd;``, nested ``class Impl;``), a

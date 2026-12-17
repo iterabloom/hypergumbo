@@ -283,8 +283,8 @@ class CppReceivers(CppTemplates):
 
     # -- reading ---------------------------------------------------------
 
-    def read(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:
-        super().read(node, source, path)
+    def read_declarations(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:
+        super().read_declarations(node, source, path)
         if node.type == "function_definition" and _is_const_member(node, source):
             self._const.add((path, node.start_point[0] + 1, node.start_point[1]))
 

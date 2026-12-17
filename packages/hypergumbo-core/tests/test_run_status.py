@@ -391,30 +391,30 @@ def test_count_describes_stage_counts_bytes_and_rate_over_the_interval() -> None
     count = run_status._Count("pass 2/2 edges", "files", 2210, 88 << 20, explicit=True)
     count.seen_at = 100.0
     count.done, count.bytes_done = 271, int(31.2 * (1 << 20))
-    assert count.describe(110.0, advance=False) == (
+    assert count.progress_text(110.0, advance=False) == (
         "pass 2/2 edges  271/2210 files  31.2 MB/88.0 MB  27.1 files/s"
     )
     assert count.seen_at == 100.0  # a report does not move the rate's reference
-    count.describe(110.0, advance=True)
+    count.progress_text(110.0, advance=True)
     count.done += 10
-    assert count.describe(115.0, advance=True).endswith("2.0 files/s")
-    assert count.describe(115.0, advance=False).endswith("0.0 files/s")  # no time elapsed
+    assert count.progress_text(115.0, advance=True).endswith("2.0 files/s")
+    assert count.progress_text(115.0, advance=False).endswith("0.0 files/s")  # no time elapsed
 
 
 def test_count_says_what_it_does_not_know() -> None:
     no_total = run_status._Count("pass 1/2 symbols", "files", None, None, explicit=True)
     no_total.done, no_total.bytes_done = 3, 5000
-    assert no_total.describe(no_total.seen_at, False) == (
+    assert no_total.progress_text(no_total.seen_at, False) == (
         "pass 1/2 symbols  3 files (total not counted)  4 KB  0.0 files/s"
     )
     implicit = run_status._Count("parsed", "files", None, None, explicit=False)
     implicit.done = 7
-    assert implicit.describe(implicit.seen_at, False) == (
+    assert implicit.progress_text(implicit.seen_at, False) == (
         "parsed 7 files (total and later passes not counted)  0.0 files/s"
     )
     symbols = run_status._Count("fingerprints", "symbols", 9, None, explicit=True)
     symbols.ended = True
-    assert symbols.describe(0.0, False) == "after fingerprints: not counted"
+    assert symbols.progress_text(0.0, False) == "after fingerprints: not counted"
 
 
 @pytest.mark.parametrize("n, text", [
@@ -444,7 +444,7 @@ def test_stage_counts_files_and_bytes_and_ends(
     b.write_bytes(b"y" * 50)
     run_status.stage_begin("pass 1/2 symbols", [a, b, tmp_path / "gone.cpp"])
     count = status._counts[threading.get_ident()]
-    assert (count.total, count.bytes_total) == (3, 150)  # the unreadable file counts 0 bytes
+    assert (count.expected, count.bytes_total) == (3, 150)  # the unreadable file counts 0 bytes
     run_status.count_step(a, 100)
     run_status.count_step(b, -1)  # stat on request
     run_status.count_step(tmp_path / "gone.cpp", -1)
@@ -453,7 +453,7 @@ def test_stage_counts_files_and_bytes_and_ends(
     run_status.count_step(a, 100)  # past the stage: not counted
     assert count.done == 3 and count.ended
     run_status.stage_begin("fingerprints", total=4, unit="symbols")
-    assert status._counts[threading.get_ident()].describe(0, False).startswith(
+    assert status._counts[threading.get_ident()].progress_text(0, False).startswith(
         "fingerprints  0/4 symbols")
     status.end(True)
     assert status._counts == {}

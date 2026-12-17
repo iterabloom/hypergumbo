@@ -276,8 +276,17 @@ class _Count:
     """
 
     __slots__ = (
-        "bytes_done", "bytes_total", "done", "ended", "explicit", "path",
-        "seen_at", "seen_done", "stage", "total", "unit",
+        "bytes_done",
+        "bytes_total",
+        "done",
+        "ended",
+        "expected",
+        "explicit",
+        "path",
+        "seen_at",
+        "seen_done",
+        "stage",
+        "unit",
     )
 
     def __init__(
@@ -286,7 +295,7 @@ class _Count:
     ) -> None:
         self.stage = stage
         self.unit = unit
-        self.total = total
+        self.expected = total
         self.bytes_total = bytes_total
         self.explicit = explicit
         self.ended = False
@@ -296,7 +305,7 @@ class _Count:
         self.seen_done = 0
         self.seen_at = time.monotonic()
 
-    def describe(self, now: float, advance: bool) -> str:
+    def progress_text(self, now: float, advance: bool) -> str:
         """``pass 2/2 edges  812/2210 files  31.2 MB/88.0 MB  27.1 files/s``.
 
         ``advance`` moves the rate's reference point to now: the heartbeat
@@ -312,10 +321,10 @@ class _Count:
             self.seen_done, self.seen_at = done, now
         if not self.explicit:
             parts = [f"{self.stage} {done} {self.unit} (total and later passes not counted)"]
-        elif self.total is None:
+        elif self.expected is None:
             parts = [self.stage, f"{done} {self.unit} (total not counted)"]
         else:
-            parts = [self.stage, f"{done}/{self.total} {self.unit}"]
+            parts = [self.stage, f"{done}/{self.expected} {self.unit}"]
         if self.bytes_total is not None:
             parts.append(f"{format_bytes(bytes_done)}/{format_bytes(self.bytes_total)}")
         elif bytes_done:
@@ -472,7 +481,7 @@ class RunStatus:
     def count_lines(self, now: float, advance: bool) -> dict[int, str]:
         """Each counted thread's count, as the heartbeat shows it."""
         return {
-            ident: count.describe(now, advance)
+            ident: count.progress_text(now, advance)
             for ident, count in list(self._counts.items())
         }
 

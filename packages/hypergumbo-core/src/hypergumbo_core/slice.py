@@ -147,6 +147,7 @@ from .edge_types import (
 )
 from .construction import initializer_hops
 from .ir import Symbol, Edge
+from .member_names import MEMBER_NAME_SEPARATORS
 from .paths import normalize_path, path_ends_with, is_test_node, is_utility_file
 from .ranking import compute_centrality, apply_tier_weights, apply_test_weights
 from .symbol_kinds import container_kind_names
@@ -425,13 +426,13 @@ class SliceResult:
 
 
 def qualified_name_ends_with(qualified_name: str | None, spec: str) -> bool:
-    """Whether ``spec`` is ``qualified_name`` or its end from a ``::`` or
-    ``.`` on: ``stock::Shelf::Put`` for ``shop::stock::Shelf::Put``, not
-    ``tock::Shelf::Put``."""
+    """Whether ``spec`` is ``qualified_name`` or its end from a separator
+    (``MEMBER_NAME_SEPARATORS``) on: ``stock::Shelf::Put`` for
+    ``shop::stock::Shelf::Put``, not ``tock::Shelf::Put``."""
     if not qualified_name or not qualified_name.endswith(spec):
         return False
     before = qualified_name[: len(qualified_name) - len(spec)]
-    return not before or before.endswith(("::", "."))
+    return not before or before.endswith(MEMBER_NAME_SEPARATORS)
 
 
 def find_entry_nodes(
