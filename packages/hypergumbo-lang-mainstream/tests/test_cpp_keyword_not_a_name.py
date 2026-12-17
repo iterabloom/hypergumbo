@@ -66,15 +66,17 @@ def _members(tmp_path: Path, head: str, word: str = "operator") -> set[str]:
     return {s.name for s in analyze_cpp(tmp_path).symbols if s.kind == "method"}
 
 
-def test_a_conversion_operator_behind_a_macro_is_named_as_one(tmp_path: Path) -> None:
+@pytest.mark.parametrize("macro", ["EXPORT_IMPLICIT", "IMPLICIT", "ExportImplicit"])
+def test_a_conversion_operator_behind_a_macro_is_named_as_one(tmp_path: Path, macro: str) -> None:
     """``EXPORT_IMPLICIT operator bool()``: the macro pushes ``operator`` into
     an ERROR and leaves ``bool`` as the name. It is ``operator bool``, the
-    name it has without the macro (the control)."""
-    assert "Result::operator bool" in _members(tmp_path, "EXPORT_IMPLICIT")
-    assert "Result::bool" not in _members(tmp_path, "EXPORT_IMPLICIT")
+    name it has without the macro (the control). A macro in capitals with an
+    underscore is blanked before the parse; the others are named here."""
+    assert "Result::operator bool" in _members(tmp_path, macro)
+    assert "Result::bool" not in _members(tmp_path, macro)
     assert "Result::operator bool" in _members(tmp_path, "explicit")
     # Control: another word pushed out of the parse names no operator.
-    assert _members(tmp_path, "EXPORT_IMPLICIT", "return") == set()
+    assert _members(tmp_path, macro, "return") == set()
 
 
 def test_a_statement_macro_read_as_a_nested_definition_is_no_function(tmp_path: Path) -> None:

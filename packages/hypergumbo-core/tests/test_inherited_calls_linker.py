@@ -4118,6 +4118,23 @@ def test_cpp_walk_ends_at_the_class_that_declares_the_name(
     assert [e.dst for e in result.edges] == ([reached] if reached else [])
 
 
+def test_cpp_walk_over_a_hierarchy_without_the_name_binds_nothing() -> None:
+    """No class of ``Mid`` : ``Base`` declares or defines ``Stop``; a method
+    of an unrelated class is not what ``Mid``'s unqualified call runs. The
+    bases name each other, so the walk also has to end."""
+    base, mid, other = (
+        _cpp_class("sym:Base", "Base"), _cpp_class("sym:Mid", "Mid"), _cpp_class("sym:Other", "Other"))
+    stop = _method("sym:Other::Stop", "Other::Stop", "/o.h", "cpp")
+    caller = _caller(language="cpp")
+    stub = make_unresolved_edge(
+        "cpp", caller.id, "Stop", 12, "test-pass", "test-run", enclosing_class="Mid")
+    result = link_inherited_calls(LinkerContext(
+        repo_root=Path("/"), symbols=[base, mid, other, stop, caller],
+        edges=[_edge(mid.id, base.id, "extends"), _edge(base.id, mid.id, "extends"), stub],
+    ))
+    assert [e.dst for e in result.edges] == []
+
+
 def test_cpp_walk_takes_a_member_the_class_declares_and_the_run_defines() -> None:
     """``Mid`` declares ``Stop`` in its body and a source file defines it."""
     base, mid = _cpp_class("sym:Base", "Base"), _cpp_class("sym:Mid", "Mid", declared_members=["Stop"])
