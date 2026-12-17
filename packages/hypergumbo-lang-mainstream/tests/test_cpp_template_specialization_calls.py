@@ -1,0 +1,471 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp_templates.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp.py
+"""A call reaches the class-template specialization its types select.
+
+The fixture has the shape of a serialization library: a traits template whose
+levels inherit one another, a specialization per type at one of the levels,
+and free function templates (``Get`` / ``Put``) that forward to the trait of
+the type they are given. None of its names is known to the analyzer.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from hypergumbo_lang_mainstream.cpp import analyze_cpp
+from hypergumbo_lang_mainstream.cpp_templates import OPAQUE, CppType, parse_type
+
+_HEADER = """\
+namespace io {
+class Reader; class Writer;
+template <class P> struct Codec;
+
+template <typename P> void Put(Writer* w, P&& p) {
+  Codec<std::remove_cvref_t<P>>::Write(w, std::forward<P>(p));
+}
+template <typename P> bool Get(Reader* r, P* p) {
+  if constexpr (!UsesOut<P>()) { auto m = Codec<P>::Read(r); return !!m; }
+  else { return Codec<P>::Read(r, p); }
+}
+template <typename P> Result<P> Get(Reader* r) {
+  using Kept = std::remove_cv_t<P>;
+  if constexpr (!UsesOut<Kept>()) { return Codec<Kept>::Read(r); }
+  else { Result<Kept> p; p.Set(Codec<Kept>::Read(r, &p.Storage())); return p; }
+}
+
+template <class P> struct CodecBase;
+template <> struct CodecBase<bool> {
+  static void Write(Writer* w, const bool& p) {} static bool Read(Reader* r, bool* p) { return true; }
+};
+template <> struct CodecBase<unsigned int> {
+  static void Write(Writer* w, const unsigned& p) {} static bool Read(Reader* r, unsigned* p) { return true; }
+};
+template <class P> struct CodecApp : CodecBase<P> {};
+template <> struct CodecApp<status_t> {
+  typedef status_t param_type;
+  static void Write(Writer* w, const param_type& p) {}
+  static bool Read(Reader* r, param_type* p) { return true; }
+};
+template <class T> struct CodecApp<app::Box<T>> {
+  static void Write(Writer* w, const app::Box<T>& p) { Put(w, p.ref()); }
+  static void Write(Writer* w, app::Box<T>&& p) { bool some = true; Put(w, some); }
+  static bool Read(Reader* r, app::Box<T>* p) { return true; }
+};
+template <class P> struct Codec : CodecApp<P> {};
+template <> struct Codec<app::Shape> {
+  using param_type = app::Shape;
+  static void Write(Writer* w, const param_type& p);
+  static bool Read(Reader* r, param_type* p);
+};
+template <> struct Codec<app::Thing*> {
+  static bool Read(Reader* r, app::Thing** p) { return true; }
+};
+template <class E, class V> struct EnumCodec {
+  static bool Read(Reader* r, E* p) { return true; }
+};
+template <> struct Codec<app::Color> : EnumCodec<app::Color, Limits<app::Color(0), app::kLast>> {};
+}
+"""
+_SOURCE = """\
+namespace io {
+void Codec<app::Shape>::Write(Writer* w, const param_type& p) { Put(w, p.mOk); }
+bool Codec<app::Shape>::Read(Reader* r, param_type* p) { return Get(r, &p->mOk) && Get(r, &(p->mCode)); }
+}
+"""
+_APP = """\
+namespace app {
+enum class Color { Red }; constexpr Color kLast = Color::Red;
+struct Thing { int x; };
+struct Base { status_t mInherited; };
+struct Shape : Base { bool mOk; status_t mCode; Color mColor; bool mMany[4]; std::unique_ptr<Base> mBase; };
+struct Branched {
+#ifdef A
+  bool mIn;
+#endif
+  template <class U> void f(U);
+};
+using Alias = status_t;
+%s
+}
+"""
+
+
+def _calls(root: Path, code: str) -> set[tuple[str, str]]:
+    """``(caller, callee)`` of every call edge to a ``Codec`` member, and
+    ``(caller, "?written")`` of one left unresolved."""
+    (root / "io.h").write_text(_HEADER)
+    (root / "io.cpp").write_text('#include "io.h"\n' + _SOURCE)
+    (root / "app.cpp").write_text('#include "io.h"\n' + _APP % code)
+    result = analyze_cpp(root)
+    named = {s.id: s.name for s in result.symbols}
+    found: set[tuple[str, str]] = set()
+    for edge in result.edges:
+        if edge.edge_type != "calls" or not edge.src.split(":")[1].endswith("app.cpp"):
+            continue
+        if edge.dst in named:
+            found.add((named.get(edge.src, "<file>"), named[edge.dst]))
+        elif "Codec" in str((edge.meta or {}).get("qualifier")):
+            found.add((named.get(edge.src, "<file>"), "?" + str((edge.meta or {})["qualifier"])))
+    return found
+
+
+def _one(root: Path, body: str, parameters: str = "io::Reader* r, io::Writer* w") -> list[str]:
+    calls = _calls(root, f"void go({parameters}) {{ {body} }}")
+    return sorted(callee for caller, callee in calls if caller == "go")
+
+
+@pytest.mark.parametrize(("body", "reached"), [
+    # A forwarding function template, by the declared type of its argument.
+    ("status_t s; io::Get(r, &s);", "CodecApp<status_t>::Read"),
+    ("bool b; io::Get(r, &b);", "CodecBase<bool>::Read"),
+    ("unsigned n = 0; io::Put(w, n);", "CodecBase<unsigned int>::Write"),
+    ("using namespace io; const status_t s = 1; Put(w, s);", "CodecApp<status_t>::Write"),
+    ("app::Shape x; Get(r, &x);", "Codec<app::Shape>::Read"),  # found by the argument's namespace
+    ("Alias a; io::Get(r, &a);", "CodecApp<status_t>::Read"),
+    ("using Near = bool; Near b; io::Get(r, &b);", "CodecBase<bool>::Read"),
+    ("typedef status_t Local; Local s; io::Get(r, &s);", "CodecApp<status_t>::Read"),
+    ("Thing* t; io::Get(r, &t);", "Codec<app::Thing*>::Read"),
+    ("Color c; io::Get(r, &c);", "EnumCodec::Read"),
+    ("io::Put(w, true);", "CodecBase<bool>::Write"),
+    ("io::Put(w, static_cast<status_t>(f()));", "CodecApp<status_t>::Write"),
+    ("io::Put(w, (bool)f());", "CodecBase<bool>::Write"),
+    # The argument's value category chooses among one specialization's members.
+    ("app::Box<int> x; io::Put(w, x);", "CodecApp<app::Box<T>>::Write"),
+    ("app::Box<int> x; io::Put(w, std::move(x));", "CodecApp<app::Box<T>>::Write"),
+    # Members, through their class and its bases.
+    ("Shape x; io::Get(r, &x.mCode);", "CodecApp<status_t>::Read"),
+    ("Shape* x; io::Get(r, &(x->mOk));", "CodecBase<bool>::Read"),
+    ("Shape x; io::Get(r, &x.mInherited);", "CodecApp<status_t>::Read"),
+    ("Shape x; io::Put(w, x.mBase->mInherited);", "CodecApp<status_t>::Write"),
+    ("Shape* x; io::Put(w, (*x).mOk);", "CodecBase<bool>::Write"),
+    ("struct Shape x; io::Get(r, &x.mOk);", "CodecBase<bool>::Read"),
+    ("Branched x; io::Get(r, &x.mIn);", "CodecBase<bool>::Read"),
+    ("bool from; bool x(from); io::Get(r, &x);", "CodecBase<bool>::Read"),
+    ("using Ref = bool&; Ref&& x = f(); io::Get(r, &x);", "CodecBase<bool>::Read"),
+    # The type written at the call.
+    ("io::Get<status_t>(r);", "CodecApp<status_t>::Read"),
+    ("io::Codec<bool>::Write(w, f());", "CodecBase<bool>::Write"),
+    ("io::Codec<app::Shape>::Read(r, f());", "Codec<app::Shape>::Read"),
+    # The nearest declaration before the use, whatever its block.
+    ("bool x; { status_t x; io::Get(r, &x); }", "CodecApp<status_t>::Read"),
+    ("bool x; { status_t x; } io::Get(r, &x);", "CodecBase<bool>::Read"),
+    ("for (bool x : f()) { io::Put(w, x); }", "CodecBase<bool>::Write"),
+    ("for (bool& x : f()) { io::Put(w, x); }", "CodecBase<bool>::Write"),
+    ("if (bool x = f()) { io::Put(w, x); }", "CodecBase<bool>::Write"),
+    ("auto l = [&](bool x) { io::Put(w, x); };", "CodecBase<bool>::Write"),
+    ("bool x; auto l = [&]() { io::Put(w, x); };", "CodecBase<bool>::Write"),
+])
+def test_a_call_reaches_the_specialization_its_types_select(
+    tmp_path: Path, body: str, reached: str,
+) -> None:
+    assert [c for c in _one(tmp_path, body) if not c.startswith("?")] == [reached]
+
+
+@pytest.mark.parametrize("body", [
+    "auto s = f(); io::Get(r, &s);",
+    "auto [s, t] = f(); io::Get(r, &s);",
+    "bool t; { auto& [s, t] = f(); io::Get(r, &t); }",
+    "bool t; for (auto& [s, t] : f()) { io::Get(r, &t); }",
+    "bool t; for (auto [s, t] : f()) { io::Get(r, &t); }",
+    "bool s[3]; io::Get(r, &s);",
+    "Shape x; io::Get(r, &x.mMany);",
+    "Shape x; io::Get(r, &x.mAbsent);",
+    "Shape x; io::Get(r, &x->mOk);",
+    "Shape x; io::Put(w, x.Base::mInherited);",
+    "Gone x; io::Get(r, &x.mOk);",
+    "struct { int x; } s; io::Get(r, &s);",
+    "using Ref = bool&; Ref* x = f(); io::Put(w, *x);",
+    "bool b; io::Put(w, *b);",
+    "bool x; auto l = [x = f()]() { io::Put(w, x); };",
+    "bool x; auto l = [](auto... x) { io::Put(w, x); };",
+    "io::Put(w, f());",
+    "io::Put(w, 1 + 1);",
+    "io::Put(w, f() ? true : false);",
+    "io::Put(w, absent);",
+    "io::Put(w, this);",
+    # Not declared here: it may be a typedef of a type that has its own.
+    "size_t n; io::Get(r, &n);",
+    # Declared, and nothing specializes the trait for it.
+    "Base x; io::Get(r, &x);",
+    "Thing t; io::Get(r, &t);",
+    # A pointer is not its pointee, a const pointee not the plain one.
+    "bool* b; io::Get(r, &b);",
+    "const Thing* t; io::Get(r, &t);",
+    # The branches of an ``#if`` that disagree.
+    "\n#ifdef A\nbool x;\n#else\nstatus_t x;\n#endif\nio::Get(r, &x);",
+    # No overload takes the count, and no such function.
+    "bool b; io::Get(r, &b, 1);",
+    "bool b; io::Gone(r, &b);",
+    "io::Get(r);",
+])
+def test_a_type_the_source_does_not_give_binds_nothing(tmp_path: Path, body: str) -> None:
+    assert _one(tmp_path, body) == []
+
+
+def test_branches_of_an_if_that_agree_are_one_declaration(tmp_path: Path) -> None:
+    """Control for the disagreeing branches above."""
+    body = "\n#ifdef A\nbool x;\n#else\nbool x = true;\n#endif\nio::Get(r, &x);"
+    assert _one(tmp_path, body) == ["CodecBase<bool>::Read"]
+
+
+def test_a_value_category_chooses_the_overload(tmp_path: Path) -> None:
+    (tmp_path / "io.h").write_text(_HEADER)
+    (tmp_path / "app.cpp").write_text(_APP % (
+        "void keep(io::Writer* w, app::Box<int> x) { io::Put(w, x); }\n"
+        "void give(io::Writer* w, app::Box<int> x) { io::Put(w, std::move(x)); }"
+    ))
+    result = analyze_cpp(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    marks = {
+        by_id[e.src].name: by_id[e.dst].meta["parameters"][-1]["declarator"]
+        for e in result.edges if e.dst in by_id and e.edge_type == "calls"
+        and by_id[e.src].name in ("keep", "give")
+    }
+    assert marks == {"keep": "&", "give": "&&"}
+
+
+def test_the_edge_names_the_function_template_it_goes_through(tmp_path: Path) -> None:
+    (tmp_path / "io.h").write_text(_HEADER)
+    (tmp_path / "app.cpp").write_text(_APP % "void go(io::Reader* r) { status_t s; io::Get(r, &s); }")
+    result = analyze_cpp(tmp_path)
+    by_id = {s.id: s for s in result.symbols}
+    [edge] = [e for e in result.edges if e.dst in by_id and by_id[e.src].name == "go"]
+    assert [by_id[i].name for i in edge.derived_from] == ["Get"]
+    assert (edge.resolved_by, edge.evidence_type) == ("qualified", "ast_call")
+    # The call of the function template itself is reported beside it.
+    assert [
+        (e.meta or {}).get("callee_name") for e in result.edges
+        if by_id.get(e.src) is not None and by_id[e.src].name == "go" and e.dst not in by_id
+    ] == ["io::Get"]
+
+
+def test_a_member_function_reads_its_own_fields(tmp_path: Path) -> None:
+    calls = _calls(tmp_path, (
+        "struct Own { status_t mCode; void In(io::Writer* w) { io::Put(w, mCode); } void Out(io::Writer* w);\n"
+        " void Par(io::Writer* w, bool mCode) { io::Put(w, mCode); } void This(io::Writer* w) { io::Put(w, this->mCode); } };\n"
+        "void Own::Out(io::Writer* w) { io::Put(w, mCode); }"
+    ))
+    assert calls == {
+        ("Own::In", "CodecApp<status_t>::Write"), ("Own::Out", "CodecApp<status_t>::Write"),
+        ("Own::Par", "CodecBase<bool>::Write"), ("Own::This", "CodecApp<status_t>::Write"),
+    }
+
+
+def test_a_class_template_names_its_fields_types(tmp_path: Path) -> None:
+    """A field of a template instance is read with the instance's arguments;
+    in the template itself its parameter is no type."""
+    calls = _calls(tmp_path, (
+        "template <class T> struct Pair { T mFirst; bool mSecond;\n"
+        " void Go(io::Writer* w) { io::Put(w, mFirst); io::Put(w, this->mSecond); } };\n"
+        "void one(io::Writer* w, Pair<status_t> p) { io::Put(w, p.mFirst); }"
+    ))
+    assert calls == {
+        ("Pair::Go", "CodecBase<bool>::Write"), ("one", "CodecApp<status_t>::Write"),
+    }
+
+
+def test_a_dependent_type_is_not_bound_and_lists_what_it_can_mean(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_text(
+        "template <class T> struct Tp { static void f() {} };\n"
+        "template <> struct Tp<int> { static void f() {} };\n"
+        "template <> struct Tp<char> {};\n"
+        "template <class T> void any() { Tp<T>::f(); }\n"
+        "void one() { Tp<int>::f(); Tp<bool>::f(); Tp<word>::f(); }\n"
+    )
+    result = analyze_cpp(tmp_path)
+    by_id = {s.id: s.name for s in result.symbols}
+    assert {
+        (by_id[e.src], by_id.get(e.dst, (e.meta or {}).get("qualifier"))): [
+            by_id[i] for i in (e.meta or {}).get("candidates", [])]
+        for e in result.edges if e.edge_type == "calls"
+    } == {
+        ("any", "Tp<T>"): ["Tp::f", "Tp<int>::f"],
+        ("one", "Tp<int>::f"): [],
+        ("one", "Tp::f"): [],  # no specialization is for ``bool``
+        ("one", "Tp<word>"): ["Tp::f", "Tp<int>::f"],  # ``word`` may be ``int``
+    }
+
+
+def test_the_definition_of_a_member_the_class_declares(tmp_path: Path) -> None:
+    """The definition is found by the specialization's name, whatever file it
+    is in, and with a namespace more or less than the class was read under
+    (parse recovery drops one); two definitions are not chosen among."""
+    (tmp_path / "a.h").write_text(
+        "namespace n { template <class T> struct Tp;\n"
+        "template <> struct Tp<int> { static void f(); static void g(); static void h(); }; }\n"
+    )
+    (tmp_path / "b.cpp").write_text(
+        "void n::Tp<int>::f() {}\nvoid m::n::Tp<int>::g() {}\nvoid n::Tp<int>::h() {}\n"
+        "void go() { n::Tp<int>::f(); n::Tp<int>::g(); n::Tp<int>::h(); }\n"
+    )
+    (tmp_path / "c.cpp").write_text("void n::Tp<int>::h() {}\n")
+    result = analyze_cpp(tmp_path)
+    by_id = {s.id: s.name for s in result.symbols}
+    calls = [e for e in result.edges if e.edge_type == "calls"]
+    assert [by_id.get(e.dst) for e in calls] == ["n::Tp<int>::f", "m::n::Tp<int>::g", None]
+    assert sorted(by_id[i] for i in calls[2].meta["candidates"]) == ["n::Tp<int>::h"] * 2
+
+
+def test_a_receiver_declared_as_a_specialization(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_text(
+        "template <class T> struct Tp { void f() {} void h() {} };\n"
+        "template <> struct Tp<int> { void f() {} };\n"
+        "template <class T> struct Plain { void f() {} };\n"
+        "void one() { Tp<int> a; a.f(); Tp<bool>* b; b->h(); Plain<int> p; p.f(); }\n"
+        "template <class T> void any(Tp<T> a) { a.f(); }\n"
+    )
+    result = analyze_cpp(tmp_path)
+    by_id = {s.id: s.name for s in result.symbols}
+    assert {
+        (by_id[e.src], by_id.get(e.dst, (e.meta or {}).get("receiver_type_hint")), e.resolved_by)
+        for e in result.edges if e.edge_type == "calls"
+    } == {
+        ("one", "Tp<int>::f", "receiver_type"), ("one", "Tp::h", "receiver_type"),
+        ("one", "Plain<int>", None), ("any", "Tp<T>", None),
+    }
+
+
+@pytest.mark.parametrize(("templates", "owner", "reached"), [
+    # The most specialized of the partial specializations that match.
+    ("template <class T> struct Q { %s }; template <class T> struct Q<T*> { %s };"
+     "template <class T> struct Q<const T*> { %s };", "Q<const int*>", "Q<const T*>::f"),
+    ("template <class T> struct Q { %s }; template <class T> struct Q<T*> { %s };"
+     "template <class T> struct Q<const T*> { %s };", "Q<int*>", "Q<T*>::f"),
+    # Neither of two is more specialized.
+    ("template <class T, class U> struct Q { %s }; template <class T> struct Q<T, int> { %s };"
+     "template <class T> struct Q<int, T> { %s };", "Q<int, int>", None),
+    # A parameter named twice takes one type.
+    ("template <class T, class U> struct Q { %s }; template <class T> struct Q<T, T> { %s };",
+     "Q<int, int>", "Q<T, T>::f"),
+    ("template <class T, class U> struct Q { %s }; template <class T> struct Q<T, T> { %s };",
+     "Q<int, bool>", "Q::f"),
+    # Default arguments, from the declaration that writes them.
+    ("template <class T, class U = int, int N = 3> struct Q;"
+     "template <class T, class U, int N> struct Q { %s };"
+     "template <class T> struct Q<T, int, 3> { %s };", "Q<bool>", "Q<T, int, 3>::f"),
+    ("template <class T, class U> struct Q { %s }; template <> struct Q<int, int> { %s };",
+     "Q<int>", None),
+    # A condition is not judged: whether it holds decides the answer.
+    ("template <class T, class U = void> struct Q { %s };"
+     "template <class T> struct Q<T, std::enable_if_t<is<T>>> { %s };", "Q<int>", None),
+    ("template <class T> struct Q { %s }; template <class T> requires(is<T>) struct Q<T*> { %s };",
+     "Q<int*>", None),
+    ("template <class T> struct Q { %s }; template <ns::Some T> struct Q<T*> { %s };", "Q<int*>", None),
+    ("template <class T> struct Q { %s }; template <template <class> class C, class T>"
+     "struct Q<C<T>> { %s };", "Q<V<int>>", None),
+    # An explicit specialization wins over a condition.
+    ("template <class T> struct Q { %s }; template <ns::Some T> struct Q<T*> { %s };"
+     "template <> struct Q<int*> { %s };", "Q<int*>", "Q<int*>::f"),
+    # A pack, an array, two branches, a missing primary.
+    ("template <class... Ts> struct Q { %s }; template <class T, class... Ts>"
+     "struct Q<V<T, Ts...>> { %s };", "Q<V<int, bool, int>>", "Q<V<T, Ts...>>::f"),
+    ("template <class... Ts> struct Q { %s }; template <class T, class... Ts>"
+     "struct Q<V<T, Ts...>> { %s };", "Q<V<>>", "Q::f"),
+    ("template <class T /* the key */, class... Ts> struct Q { %s };"
+     "template <> struct Q<int> { %s };", "Q<int>", "Q<int>::f"),
+    ("template <class T> struct Q { %s }; template <class T, int N> struct Q<T[N]> { %s };",
+     "Q<int>", "Q::f"),
+    ("template <class T> struct Q { %s };\n#ifdef A\ntemplate <> struct Q<int> { %s };\n#else\n"
+     "template <> struct Q<int> { %s };\n#endif\n", "Q<int>", None),
+    ("template <class T> struct Q; template <> struct Q<int> { %s };", "Q<bool>", None),
+    ("template <class T> struct Q { %s }; template <class R, class A> struct Q<R(A)> { %s };",
+     "Q<int>", None),
+    ("template <class T> struct Q { %s }; template <> struct Q<V<int>> { %s };", "Q<V<int, int>>", None),
+    # A specialization that inherits another one of the template.
+    ("template <class T> struct Q; template <class T> struct Q<V<T>> { %s };"
+     "template <class T> struct Q<W<T>> : Q<V<T>> {};", "Q<W<int>>", "Q<V<T>>::f"),
+    # A member brought in by a using-declaration is declared, its definition not read.
+    ("template <class T> struct Q { %s }; template <> struct Q<int> : B { using B::f; };", "Q<int>", None),
+])
+def test_which_specialization(tmp_path: Path, templates: str, owner: str, reached: str | None) -> None:
+    (tmp_path / "a.cpp").write_text(
+        "template <class... A> struct V {};\n"
+        + templates.replace("%s", "static void f() {}") + f"\nvoid go() {{ {owner}::f(); }}\n"
+    )
+    result = analyze_cpp(tmp_path)
+    by_id = {s.id: s.name for s in result.symbols}
+    assert [by_id.get(e.dst) for e in result.edges if e.edge_type == "calls"] == [reached]
+
+
+def test_aliases_that_do_not_settle_a_type(tmp_path: Path) -> None:
+    calls = _calls(tmp_path, (
+        "\n#ifdef A\nusing Either = bool;\n#else\nusing Either = status_t;\n#endif\n"
+        "template <class T> using Same = T;\n"
+        "status_t here; bool ok = io::Get(nullptr, &here); bool no = io::Get(nullptr, &absent);\n"
+        "typedef struct { int x; } Plain; typedef bool Row[4]; typedef const bool Fixed;\n"
+        "void a(io::Writer* w, Either x) { io::Put(w, x); }\n"
+        "void b(io::Writer* w, Same<bool> x) { io::Put(w, x); }\n"
+        "void c(io::Writer* w, Plain x) { io::Put(w, x); }\n"
+        "void d(io::Writer* w, Row x) { io::Put(w, x); }\n"
+        "void e(io::Writer* w, Fixed x) { io::Put(w, x); }\n"
+        "template <class T> void f(io::Writer* w, typename T::Inner x, T* y) { io::Put(w, x); io::Put(w, *y); }\n"
+    ))
+    assert calls == {("e", "CodecBase<bool>::Write"), ("<file>", "CodecApp<status_t>::Read")}
+
+
+def test_names_come_from_the_files_using_declarations(tmp_path: Path) -> None:
+    (tmp_path / "io.h").write_text(_HEADER)
+    (tmp_path / "app.h").write_text(_APP % "")
+    (tmp_path / "b.cpp").write_text(
+        "using app::Shape; using io::Get; using namespace other; using namespace app;\n"
+        "struct K { using B::m; };\n"
+        "void a(io::Reader* r) { Shape x; Get(r, &x); }\n"
+        "void b(io::Reader* r) { Color c; Get(r, &c); }\n"
+        "void c(io::Reader* r) { ::app::Shape x; ::io::Get(r, &x); }\n"
+    )
+    (tmp_path / "c.cpp").write_text(
+        "namespace p { struct Two {}; } namespace q { struct Two {}; }\n"
+        "using namespace p; using namespace q;\n"
+        "void d(io::Writer* w, Two x) { io::Put(w, x); }\n"
+    )
+    result = analyze_cpp(tmp_path)
+    by_id = {s.id: s.name for s in result.symbols}
+    assert {
+        (by_id[e.src], by_id[e.dst]) for e in result.edges
+        if e.edge_type == "calls" and e.dst in by_id and by_id[e.src] in "abcd"
+    } == {("b", "EnumCodec::Read")}  # ``Shape``'s member has no definition in this tree
+
+
+def test_an_overload_or_a_member_of_the_name_is_not_the_template(tmp_path: Path) -> None:
+    """C++ prefers a plain function to a template, and a member function of
+    the caller's class hides a free one."""
+    calls = _calls(tmp_path, (
+        "template <class P> void Put2(io::Writer* w, const P& p, int n = 0) { io::Codec<P>::Write(w, p); }\n"
+        "void a(io::Writer* w, bool b) { Put2(w, b); }\n"
+        "template <class P> void Put3(io::Writer* w, const P& p) { io::Codec<P>::Write(w, p); }\n"
+        "void Put3(io::Writer*, bool);\n"
+        "void c(io::Writer* w, bool b) { Put3(w, b); }\n"
+        "struct K { void Put2(io::Writer* w, bool b); void d(io::Writer* w, bool b) { Put2(w, b); } };\n"
+        "template <class P> void Put4(io::Writer* w, P a, P b) { io::Codec<P>::Write(w, a); }\n"
+        "void e(io::Writer* w, bool a, status_t b) { Put4(w, a, b); Put4(w, a, a); }\n"
+        "template <class P> void Put5(io::Writer* w, P a) { io::Codec<P>::Write(w, a); io::Codec<P>::Read(w, a); }\n"
+        "void g(io::Writer* w, bool a) { Put5(w, a); }\n"
+        "template <class P> void Put6(io::Writer* w, P a) { io::Codec<bool>::Write(w, true); }\n"
+        "void h(io::Writer* w, bool a) { Put6(w, a); }\n"
+        "template <class... P> void Put7(io::Writer* w, P... a) { io::Codec<P>::Write(w, a); }\n"
+        "void i(io::Writer* w, bool a) { Put7(w, a); Put7(w, a, a); }\n"
+    ))
+    assert {c for c in calls if len(c[0]) == 1 and not c[1].startswith("?")} == {
+        ("a", "CodecBase<bool>::Write"), ("e", "CodecBase<bool>::Write"),
+    }
+
+
+@pytest.mark.parametrize(("text", "read"), [
+    ("const ns::Box<T, 3>*", CppType("ns::Box", (CppType("T"), CppType("3")), "*", True)),
+    ("long unsigned int", CppType("unsigned long")),
+    ("signed", CppType("int")),
+    ("unsigned char", CppType("unsigned char")),
+    ("long long int", CppType("long long")),
+    ("long double", CppType("long double")),
+    ("T* const&", CppType("T", None, "*&")),
+    ("::ns::T volatile", CppType("::ns::T")),
+    ("F<R(A, B)>", CppType("F", (OPAQUE,))),
+    ("F<T[3], B>", CppType("F", (CppType("[]"), CppType("B")))),
+    ("T[3]", CppType("[]")),
+    ("auto", OPAQUE), ("Tp<T>::Inner", OPAQUE), ("R(A)", OPAQUE), ("", OPAQUE),
+    ("decltype(x)", OPAQUE),
+])
+def test_a_type_as_written(text: str, read: CppType) -> None:
+    assert parse_type(text) == read

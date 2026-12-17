@@ -3018,8 +3018,8 @@ def _print_edge_provenance(
         # --provenance must have a VISIBLE effect even on edges with no
         # derivation chain; otherwise `explain --provenance` would match the
         # no-flag form for the analyzer-produced edges that dominate most
-        # symbols (INV-rarol). derived_from is recorded only on
-        # linker-inferred edges; say so. Extending it to every edge is
+        # symbols (INV-rarol). derived_from is recorded on linker-inferred
+        # edges (and a C++ call made through a function template); say so. Extending it to every edge is
         # deferred (declared-fields:F5).
         print("      (no derivation chain — analyzer-produced edge)")
         return

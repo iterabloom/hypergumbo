@@ -82,8 +82,9 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   internal ``helper`` stay apart; a header's get no such scope
 - Function call relationships: a call is bound here only to a member of
   the caller's own class (``own_member``) or an internal-linkage function
-  (``own_internal``) that this file defines; every other call goes out as
-  an unresolved stub with its facts, and the linkers bind it (ADR-0064;
+  (``own_internal``) that this file defines, or to a member of a
+  class-template specialization (``report_template_call``); every other
+  call goes out as an unresolved stub with its facts, and the linkers bind it (ADR-0064;
   details below)
 - Include directives
 - Object instantiation (new expressions, ``std::make_unique<T>`` /
@@ -179,6 +180,15 @@ Call-edge details:
   an ``enclosing_class`` stamp: those are implicit-``this`` evidence, and the
   pimpl idiom (``X::Generate`` forwarding to ``impl_->Generate``) turns them
   into a false SELF-call.
+- **Class-template specializations** (``cpp_templates``): ``Tp<X>::f()``, and
+  ``x.f()`` on an ``x`` declared ``Tp<X>``, where the run specializes ``Tp``,
+  is bound here to the member of the specialization ``X`` selects (or of the
+  class it inherits ``f`` from), and is otherwise unresolved with the
+  definitions it can mean as its ``candidates``; no linker binds it to the
+  primary template's ``f``. A call of a free function template whose body
+  calls ``Tp<P>::m(..)`` gets, beside its own edge, one to the ``m`` that the
+  declared types of its arguments select, with the function template in
+  ``derived_from`` (``report_template_call``).
 - **Included-header primitives**: a free, unqualified call of a name the I/O
   catalogue says a header the file sees declares
   (``declared_by_an_included_header``) is emitted unresolved with the
@@ -271,8 +281,9 @@ How It Works
 3. Two-pass analysis:
    - Pass 1: Parse all files, extract all symbols into global registry
    - Pass 2: Report calls and instantiations with their facts; bind only a
-     call of the caller's own class's member or of an internal-linkage
-     function this file defines (the linkers decide the rest, ADR-0064)
+     call of the caller's own class's member, of an internal-linkage
+     function this file defines, or of a member of a class-template
+     specialization (the linkers decide the rest, ADR-0064)
 4. Detect include directives and new expressions
 5. Header dedup: a ``.h`` file is included only when ``header_owner``
    gives it to C++: the repo holds a C++ file (``.cpp``/``.cc``/``.cxx``
@@ -303,7 +314,7 @@ from hypergumbo_core.ir import (
 )
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY, choose_overload, declared_arity,
-    declared_arity_stable_id, nested_member_qualified_name,
+    declared_arity_stable_id, narrow_by_arity, nested_member_qualified_name,
     nested_qualified_name, node_declared_arity_stable_id,
 )
 from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
@@ -321,6 +332,10 @@ from hypergumbo_core.analyze.c_family import (
 )
 from hypergumbo_core.analyze.edge_source import mark_stand_in
 from hypergumbo_lang_mainstream.c import c_family_is_not_a_call
+from hypergumbo_lang_mainstream.cpp_templates import (
+    READ_NODES, CppTemplates, CppType, Place, Reached, call_arguments,
+    explicit_arguments, parse_type, place_of_call, qualified_callee,
+)
 from hypergumbo_lang_mainstream.header_owner import headers_owned_by
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_core.analyze.base import (
@@ -730,6 +745,10 @@ def _cpp_scope_chain(
 _CPP_HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp")
 
 
+#: How the name of a file's own scope starts (``_cpp_unit``).
+_CPP_UNIT_PREFIX = "(anonymous namespace of "
+
+
 def _cpp_unit(rel_path: str) -> Optional[str]:
     """The name ``_cpp_full_name`` gives the unnamed namespace of the file
     ``rel_path``: C++ gives each translation unit's unnamed namespace a name
@@ -744,7 +763,7 @@ def _cpp_unit(rel_path: str) -> Optional[str]:
     namespace and statics are named as if they were not."""
     if rel_path.lower().endswith(_CPP_HEADER_SUFFIXES):
         return None
-    return f"(anonymous namespace of {rel_path})"
+    return f"{_CPP_UNIT_PREFIX}{rel_path})"
 
 
 def _cpp_internal(node: "tree_sitter.Node", source: bytes) -> bool:
@@ -1913,12 +1932,13 @@ def _extract_symbols_from_tree(
     run: AnalysisRun,
     prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
     forward_classes: Optional[list[Symbol]] = None,
+    templates: Optional["_CppTemplateMembers"] = None,
 ) -> FileAnalysis:
     """:func:`_extract_file_symbols` with the file's hashed parameter types
     written through its using-declarations (``_cpp_type_names``)."""
     with resolving_type_names(_cpp_type_names(tree.root_node, source)):
         return _extract_file_symbols(
-            tree, source, file_path, rel_path, run, prototypes, forward_classes,
+            tree, source, file_path, rel_path, run, prototypes, forward_classes, templates,
         )
 
 
@@ -1930,13 +1950,15 @@ def _extract_file_symbols(
     run: AnalysisRun,
     prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
     forward_classes: Optional[list[Symbol]] = None,
+    templates: Optional["_CppTemplateMembers"] = None,
 ) -> FileAnalysis:
     """Extract symbols from a single C++ file.
 
     ``prototypes``, when given, collects every function prototype's parameters
     by qualified name (``_record_cpp_prototype``, WI-hilum); ``forward_classes``
     the class each forward declaration or elaborated specifier would mint
-    (``_emit_cpp_type_definition``).
+    (``_emit_cpp_type_definition``); ``templates`` what the file declares of
+    class templates, aliases and member types (``_CppTemplateMembers``).
     """
     analysis = FileAnalysis()
 
@@ -1961,6 +1983,8 @@ def _extract_file_symbols(
             and _cpp_prototype_scope(node)
         ):
             _record_cpp_prototype(node, source, prototypes)
+        if templates is not None and node.type in READ_NODES:
+            templates.declared.read(node, source, str(file_path))
 
         # Class / struct / union DEFINITION. A specifier with no body -- a
         # forward declaration (``class Fwd;``, nested ``class Impl;``), a
@@ -2222,6 +2246,69 @@ def _extract_file_symbols(
                         analysis.add_symbol(symbol, node)
 
     return analysis
+
+
+class _CppTemplateMembers:
+    """The run's class templates (``cpp_templates.CppTemplates``) and the
+    symbols their members and forwarding functions are."""
+
+    def __init__(self) -> None:
+        self.declared = CppTemplates(_cpp_scope_chain, _cpp_type_name)
+        self._methods: dict[tuple[str, str], list[tuple[str, Symbol]]] = {}
+        self._functions: dict[tuple[str, int, int], Symbol] = {}
+
+    def index(self, symbols: list[Symbol]) -> None:
+        """Take in one file's functions and methods."""
+        for symbol in symbols:
+            if symbol.kind == "function" and symbol.span is not None:
+                position = (symbol.path, symbol.span.start_line, symbol.span.start_col)
+                self._functions[position] = symbol
+            elif symbol.kind == "method" and symbol.qualified_name:
+                owner = [
+                    s for s in _cpp_segments(_cpp_owner_name(symbol.qualified_name))
+                    if not s.startswith(_CPP_UNIT_PREFIX)
+                ]
+                self._methods.setdefault(
+                    (owner[-1] if owner else "", _cpp_segments(symbol.qualified_name)[-1]), [],
+                ).append(("::".join(owner), symbol))
+
+    def target(self, reached: Optional[Reached], caller: Symbol) -> Optional[Symbol]:
+        """The one definition ``reached`` is: the member of that class, of
+        those that take the argument count and, for a forwarded value, of
+        ``f(const T&)`` and ``f(T&&)`` the one its value category chooses.
+        None when the tree holds no definition, or several remain. The owner
+        a definition is named under may have lost or gained an enclosing
+        namespace to parse recovery (``_cpp_undefined_forward_classes``)."""
+        if reached is None:
+            return None
+        held = self._methods.get((_cpp_segments(reached.qualified)[-1], reached.method), ())
+        found = [s for owner, s in held if owner == reached.qualified] or [
+            s for owner, s in held
+            if f"::{owner}".endswith(f"::{reached.qualified}")
+            or f"::{reached.qualified}".endswith(f"::{owner}")
+        ]
+        found = [s for s in found if any(narrow_by_arity([s], n) for n in reached.arguments)]
+        if len(found) > 1 and reached.rvalue is not None:
+            def takes_rvalue(symbol: Symbol) -> bool:
+                entries = (symbol.meta or {}).get(PARAMETERS_KEY) or [{}]
+                return str(entries[-1].get("declarator", "")).endswith("&&")
+            found = [s for s in found if takes_rvalue(s) == reached.rvalue] or found
+        if len(found) > 1 and not _alternatives_of_one_function(tuple(found)):
+            return None
+        return found[0] if found and found[0].id != caller.id else None
+
+    def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
+        """The ids of the definitions ``owner::method`` can mean."""
+        return [
+            symbol.id for named in self.declared.possible(owner, method, place)
+            for held, symbol in self._methods.get((_cpp_segments(named)[-1], method), ())
+            if held == named
+        ]
+
+    def forwarder(self, reached: Reached) -> list[str]:
+        """The id of the function template that forwards."""
+        symbol = self._functions.get(reached.through) if reached.through is not None else None
+        return [symbol.id] if symbol is not None else []
 
 
 def _mark_exported_functions(analysis: FileAnalysis, source: bytes, exported: set[str]) -> None:
@@ -2888,6 +2975,7 @@ def _extract_edges_from_tree(
     run_namespaces: "frozenset[str] | set[str]" = frozenset(),
     table_symbols: list[Symbol] | None = None,
     constructed_parts: Optional[dict[str, Optional[_CppConstructedParts]]] = None,
+    templates: Optional[_CppTemplateMembers] = None,
 ) -> list[Edge]:
     """Extract include, call, and instantiation edges from a parsed tree.
 
@@ -2914,6 +3002,9 @@ def _extract_edges_from_tree(
             a constructor, or a class that declares none, reports the
             construction of its bases and object members
             (``construct_parts``).
+        templates: The run's class templates (``CppAnalyzer._templates``),
+            asked which specialization a call reaches
+            (``report_template_call``).
     """
     if namespace_aliases is None:
         namespace_aliases = {}  # pragma: no cover - always passed by caller
@@ -3197,13 +3288,105 @@ def _extract_edges_from_tree(
 
         return None  # pragma: no cover - defensive
 
+    def bound(
+        caller: Symbol, call: "tree_sitter.Node", callee: Symbol, scoped: str,
+        construct: str, consumed: Optional[list[str]] = None,
+    ) -> None:
+        """Report a call this pass decides: ``scoped`` is what scoped the
+        choice (``resolved_by``), ``consumed`` the symbols it was made
+        through."""
+        edges.append(Edge.create(
+            src=caller.id,
+            dst=callee.id,
+            edge_type="calls",
+            line=call.start_point[0] + 1,
+            evidence_type="ast_call",
+            resolution_score=1.0,
+            origin=PASS_ID,
+            origin_run_id=run.execution_id,
+            meta={"call_construct": construct},
+            resolved_by=scoped,
+            derived_from=consumed,
+        ))
+
+    def report_template_call(
+        node: "tree_sitter.Node", caller: Symbol, short: str, hint: Optional[str],
+        receiver: bool,
+    ) -> bool:
+        """A call that a class-template specialization answers
+        (``cpp_templates``); True when the call is thereby reported.
+
+        - ``Tp<X>::f(..)``, and ``x.f()`` on an ``x`` declared ``Tp<X>``
+          (``hint``), where the run specializes ``Tp``: the member of the
+          specialization ``X`` selects, or of the class it inherits ``f``
+          from. Where the source does not say which, the call is unresolved,
+          keeps ``Tp<X>`` as written (the linkers do not bind it to the
+          primary template's ``f``) and lists the definitions it can mean in
+          ``meta["candidates"]``.
+        - ``f(reader, &x)`` where ``f`` is a function template whose body
+          calls ``Tp<P>::m(..)``: a second call edge, beside the one to ``f``,
+          to the ``m`` that the declared type of ``x`` selects. It names ``f``
+          in ``derived_from``."""
+        if templates is None:
+            return False
+        written, method = (hint, short) if receiver else qualified_callee(node, source)
+        forwards = not receiver and written is None and templates.declared.forwards(short)
+        if not forwards and (written is None or "<" not in written):
+            return False
+        around = (
+            _cpp_segments(caller.qualified_name)[:-1] if caller.qualified_name
+            else _cpp_scope_chain(node, source)
+        )
+        place = place_of_call(
+            node, source, tuple(s for s in around if not s.startswith(_CPP_UNIT_PREFIX)),
+            _caller_path,
+        )
+        arguments = call_arguments(node)
+        if written is None:
+            name = _cpp_strip_template_args(get_callee_name(node) or "")
+            reached = templates.declared.forwarded(
+                name, explicit_arguments(node, source), arguments, place, source,
+            )
+            target = templates.target(reached, caller)
+            if reached is not None and target is not None:
+                bound(
+                    caller, node, target, resolved_by.QUALIFIED, "function",
+                    templates.forwarder(reached),
+                )
+            return False
+        owner = parse_type(written)
+        if not templates.declared.specialized(owner, place):
+            return False
+        target = templates.target(
+            templates.declared.member_called(written, method, len(arguments), place), caller,
+        )
+        if target is not None:
+            bound(
+                caller, node, target,
+                resolved_by.RECEIVER_TYPE if receiver else resolved_by.QUALIFIED,
+                "method" if receiver else "function",
+            )
+        elif receiver:
+            stub(
+                caller, node, short, short, method=True, receiver_type_hint=written,
+                candidates=templates.possible(owner, method, place),
+            )
+        else:
+            stub(
+                caller, node, f"{written}::{method}", method,
+                qualifier=_cpp_spelled_arguments(written),
+                candidates=templates.possible(owner, method, place),
+            )
+        return True
+
     def report_call(
         node: "tree_sitter.Node", callee_name: str, caller: Symbol,
         file_scope_vars: frozenset[str],
     ) -> None:
         """One call: bound here only to the caller's own class's member this
-        file defines (``own_member``), or to a function of internal linkage
-        this file defines around the caller (``own_internal``); every other
+        file defines (``own_member``), to a function of internal linkage this
+        file defines around the caller (``own_internal``), or to a member of
+        a class-template specialization (``report_template_call``); every other
         call is reported with its facts and decided by the linkers through
         the file's table (ADR-0064):
 
@@ -3254,6 +3437,8 @@ def _extract_edges_from_tree(
                     node, receiver, source, _cpp_owner_class(node, source, caller),
                     field_type_registry or {},
                 )
+            if report_template_call(node, caller, short, hint, True):
+                return
             if hint:
                 stub(caller, node, short, short, method=True, receiver_type_hint=hint)
             else:
@@ -3265,6 +3450,8 @@ def _extract_edges_from_tree(
         if receiver is None and "::" not in written and c_family_declares_local(
             node, short, source, file_scope_vars,
         ):
+            return
+        if receiver is None and report_template_call(node, caller, short, None, False):
             return
         constructed = global_symbols.get(short) if receiver is None else None
         if constructed is not None and constructed.kind in ("class", "struct"):
@@ -3297,19 +3484,12 @@ def _extract_edges_from_tree(
                     enclosing_class=owner, candidates=[c.id for c in tied],
                 )
             else:
-                edges.append(Edge.create(
-                    src=caller.id,
-                    dst=callee.id,
-                    edge_type="calls",
-                    line=node.start_point[0] + 1,
-                    evidence_type="ast_call",
-                    resolution_score=1.0,
-                    origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    # ``this->f()`` is written on a receiver; ``f()`` is not.
-                    meta={"call_construct": "method" if receiver is not None else "function"},
-                    resolved_by=resolved_by.OWN_TYPE if mine is not None else resolved_by.LEXICAL_SCOPE,
-                ))
+                # ``this->f()`` is written on a receiver; ``f()`` is not.
+                bound(
+                    caller, node, callee,
+                    resolved_by.OWN_TYPE if mine is not None else resolved_by.LEXICAL_SCOPE,
+                    "method" if receiver is not None else "function",
+                )
         elif receiver is not None:
             stub(caller, node, short, short, method=True, enclosing_class=owner)
         else:
@@ -4007,6 +4187,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: by the class's qualified name; None where two definitions of one name
     #: disagree. Live only inside ``analyze()``.
     _constructed_parts: Optional[dict[str, Optional[_CppConstructedParts]]] = None
+    #: What the run's files declare of class templates, and their members'
+    #: symbols (``report_template_call``). Live only inside ``analyze()``.
+    _templates: Optional[_CppTemplateMembers] = None
     #: Every namespace name the run's files define (each segment), live only
     #: inside ``analyze()``: which form a qualified call is reported in
     #: (``report_call``).
@@ -4026,6 +4209,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._prototypes = {}
         self._import_scopes = {}
         self._constructed_parts = {}
+        self._templates = _CppTemplateMembers()
         self._namespaces = set()
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
@@ -4038,6 +4222,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._prototypes = None
             self._import_scopes = None
             self._constructed_parts = None
+            self._templates = None
             self._namespaces = None
             self._include_closure = None
             self._table_symbols = None
@@ -4070,8 +4255,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         analysis = _extract_symbols_from_tree(
             tree, source, file_path, rel_path, run, prototypes=self._prototypes,
-            forward_classes=self._forward_classes,
+            forward_classes=self._forward_classes, templates=self._templates,
         )
+        if self._templates is not None:
+            self._templates.index(analysis.symbols)
         if self._namespaces is not None:
             self._namespaces.update(_cpp_namespace_names(tree.root_node, source))
         if self._constructed_parts is not None:
@@ -4138,6 +4325,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             file_symbols=self.file_symbols(local_symbols),
             import_scopes=self._import_scopes,
             constructed_parts=self._constructed_parts or {},
+            templates=self._templates,
             run_namespaces=self._namespaces or frozenset(),
             include_closure=self._include_closure,
             table_symbols=self._table_symbols,

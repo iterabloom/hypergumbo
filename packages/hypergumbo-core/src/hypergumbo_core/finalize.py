@@ -161,7 +161,7 @@ def _relativize_ir_paths(
     idempotent backstop (the prefix-guarded ``str.replace`` is a no-op on already-relative
     values) catching any absolute path minted after Phase B in a *string* or one-level
     *dict-of-str* meta value (e.g. by a linker or boundary synthesis). SHAPE SCOPE: only
-    ``sym.id``/``sym.path``/``edge.src``/``edge.dst`` and string, one-level dict-of-str and
+    ``sym.id``/``sym.path``/``edge.src``/``edge.dst``/``edge.derived_from`` and string, one-level dict-of-str and
     flat list-of-str ``meta`` values are relativized (the list for a refused tie's
     ``candidates``); **nested list and nested-dict meta shapes
     are intentionally out of scope** because no current producer mints a repo-root-absolute
@@ -217,6 +217,9 @@ def _relativize_ir_paths(
             edge.src = relativize_node_id(edge.src, prefix)
         if prefix in edge.dst:
             edge.dst = edge.dst.replace(prefix, "")
+        if edge.derived_from and any(prefix in ref for ref in edge.derived_from):
+            # An analyzer's: a linker's are minted from the ids rewritten here.
+            edge.derived_from = [ref.replace(prefix, "") for ref in edge.derived_from]
         _relativize_meta(edge.meta)
     for uc in usage_contexts:
         path_was_absolute = prefix in uc.path

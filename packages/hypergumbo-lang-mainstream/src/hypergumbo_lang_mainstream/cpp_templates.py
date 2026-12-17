@@ -1,0 +1,1267 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Which class-template specialization a C++ call reaches, read from the source.
+
+THE QUESTION. ``ParamTraits<nsresult>::Read(reader, p)`` is a member of the
+specialization that the argument ``nsresult`` selects, and ``ReadParam(reader,
+&rv)`` reaches the same member through a free function template whose body is
+``ParamTraits<P>::Read(reader, p)``. The template's bare name does not say
+which: a traits template has a specialization per type, each with a ``Read``.
+The C++ analyzer (``cpp.py``) reads the declarations into one
+``CppTemplates`` in its first pass, over every file, and asks it in the second.
+
+HOW AN ANSWER IS MADE, in the language's own order:
+
+1. The argument's type. Written (``ParamTraits<nsID>``, ``ReadParam<nsID>``),
+   or the DECLARED type of the argument expression: a local of an enclosing
+   block, a parameter, a data member of a class whose definition is in the
+   tree, through ``&``, ``*``, ``.``, ``->``, a cast, ``std::move``
+   (``type_of``). A type name is looked up from the place it is written: the
+   enclosing scopes from the innermost out, then the file's using-directives
+   and using-declarations; a ``typedef`` or ``using X = ..`` is replaced by
+   what it names (``_canonical``).
+2. A function template's parameters are deduced from those types
+   (``_deduce``), and each ``Trait<..P..>::m`` in its body is read with them
+   (``forwarded``).
+3. The specialization: every pattern is matched against the arguments
+   (``_unify``); an explicit specialization wins, else the one most
+   specialized partial, else the primary template (``_instantiate``).
+4. The member: the specialization's own, or the one its bases give, each base
+   read with the arguments it is written with (``_declaring``). That is the
+   chain ``ParamTraits<P> : ParamTraitsMozilla<P> : ..``, at whose end a type
+   has its specialization.
+
+A WRONG ANSWER IS WORSE THAN NONE, so every step has a third outcome,
+``OPAQUE`` (a type) or ``None`` (a match): ``auto``, a template parameter of
+the enclosing template, an array, two declarations of one name that disagree,
+a constraint (``requires``, a concept), an alias template. One that could
+change the answer leaves the call unresolved. A name the tree does not declare
+may be a typedef of a type that has a specialization of its own
+(``size_t``): for such a type only a specialization that names it, or its
+template, is an answer, never the primary template by default
+(``_settled``).
+
+WHAT IS NOT READ. A specialization that a macro writes
+(``DEFINE_IPC_SERIALIZER_WITH_FIELDS(T, ..)``) is not in the syntax tree: its
+type gets no answer here unless the primary template has the member itself.
+The declared type of a function call's result, a conversion, ``T::Inner`` of
+a template instance, and a using-directive of an included header are not read.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Callable, Iterator, NamedTuple, Optional
+
+from hypergumbo_core.analyze.base import iter_tree, node_text
+from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
+
+if TYPE_CHECKING:
+    import tree_sitter
+
+
+class CppType(NamedTuple):
+    """A type as a tree: ``const mozilla::Maybe<T>&`` is ``name``
+    ``mozilla::Maybe``, ``args`` ``(T,)``, ``marks`` ``&``, ``const``. For a
+    pointer ``const`` is the pointee's. A template parameter is ``$T``."""
+
+    name: str
+    args: Optional[tuple["CppType", ...]] = None
+    marks: str = ""
+    const: bool = False
+
+
+#: A type that is not known: it matches nothing and rules nothing out.
+OPAQUE = CppType("?")
+#: An array type: known not to be any type an argument is given here.
+_ARRAY = CppType("[]")
+
+_TOKEN = re.compile(r"\s*(::|&&|\.\.\.|[A-Za-z_]\w*|\d[\w']*|->|\S)")
+#: The words a fundamental type is spelled with, and each spelling's one name.
+_FUNDAMENTAL_WORDS = frozenset({
+    "unsigned", "signed", "long", "short", "int", "char", "double", "float", "bool",
+    "void", "wchar_t", "char8_t", "char16_t", "char32_t",
+})
+_IGNORED_WORDS = frozenset({"typename", "struct", "class", "enum", "union", "volatile"})
+#: Standard alias templates that only strip a type's qualifiers: what is
+#: left of the argument. (``std::remove_cvref_t<P>`` is how a forwarding
+#: function template names the type it was given.)
+_QUALIFIER_STRIPPERS: dict[str, tuple[bool, bool]] = {
+    # name: (drops a reference, drops const)
+    "std::remove_cvref_t": (True, True),
+    "std::decay_t": (True, True),
+    "std::remove_reference_t": (True, False),
+    "std::remove_cv_t": (False, True),
+    "std::remove_const_t": (False, True),
+}
+_SMART_POINTERS = frozenset({"std::unique_ptr", "std::shared_ptr"})
+_CASTS = frozenset({"static_cast", "reinterpret_cast", "const_cast", "dynamic_cast"})
+_BLOCKS = frozenset({
+    "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef",
+})
+_CLASSES = frozenset({"class_specifier", "struct_specifier", "union_specifier"})
+#: Where a type's name is declared by a bodiless ``class X;``.
+_DECLARING_PARENTS = _BLOCKS | {
+    "translation_unit", "declaration_list", "field_declaration_list", "template_declaration",
+}
+#: The node types ``CppTemplates.read`` reads.
+READ_NODES = _CLASSES | {
+    "enum_specifier", "alias_declaration", "type_definition", "function_definition",
+    "declaration", "using_declaration",
+}
+#: How deep an alias, a base chain or a nested argument is followed.
+_DEPTH = 24
+
+
+def _fundamental(words: list[str]) -> str:
+    """One name per fundamental type: ``long unsigned`` is ``unsigned long``,
+    ``signed`` and ``signed int`` are ``int``."""
+    unsigned = "unsigned" in words
+    rest = [w for w in words if w not in ("unsigned", "signed")]
+    if "char" in rest:
+        return " ".join(w for w in words if w in ("unsigned", "signed", "char"))
+    if "long" in rest or "short" in rest:
+        rest = [w for w in rest if w != "int"]
+    return ("unsigned " if unsigned else "") + " ".join(sorted(rest, key="long".__ne__) or ["int"])
+
+
+class _TypeReader:
+    """``parse_type`` over the tokens of one type's text."""
+
+    def __init__(self, text: str) -> None:
+        self.tokens = _TOKEN.findall(text)
+        self.at = 0
+
+    def peek(self) -> str:
+        return self.tokens[self.at] if self.at < len(self.tokens) else ""
+
+    def take(self) -> str:
+        token = self.peek()
+        self.at += 1
+        return token
+
+    def arguments(self) -> tuple[CppType, ...]:
+        """The arguments after a ``<``, up to and over its ``>``. One that is
+        not a type or a plain value is ``OPAQUE``."""
+        found: list[CppType] = []
+        while self.peek() and self.peek() != ">":
+            read = self.type()
+            depth = 0
+            while self.peek() and (depth or self.peek() not in (",", ">")):
+                if self.peek() == "[" and not depth and read is not OPAQUE:
+                    read = _ARRAY
+                elif read is not _ARRAY:
+                    read = OPAQUE
+                token = self.take()
+                depth += (token in "(<[{") - (token in ")>]}")
+            found.append(read)
+            if self.peek() == ",":
+                self.take()
+        self.take()
+        return tuple(found)
+
+    def type(self) -> CppType:
+        const = False
+        words: list[str] = []
+        name, args = "", None
+        while token := self.peek():
+            if token == "const":
+                const = True
+            elif token in _FUNDAMENTAL_WORDS and not name:
+                words.append(token)
+            elif token not in _IGNORED_WORDS:
+                break
+            self.take()
+        if words:
+            name = _fundamental(words)
+        else:
+            if self.peek() == "::":
+                name = self.take()
+            while re.match(r"\w", self.peek()):
+                name += self.take()
+                if self.peek() == "<":
+                    self.take()
+                    args = self.arguments()
+                    break
+                if self.peek() != "::":
+                    break
+                name += self.take()
+        if not name or name in ("auto", "::") or self.peek() == "::":
+            return OPAQUE  # ``auto``, an expression, ``Tp<T>::Inner``
+        marks = ""
+        while self.peek() in ("const", "volatile", "*", "&", "&&", "..."):
+            token = self.take()
+            if token == "const":
+                const = const or not marks
+            elif token != "volatile":
+                marks += token
+        return CppType(name, args, marks, const)
+
+
+def parse_type(text: str) -> CppType:
+    """The type ``text`` writes; ``OPAQUE`` for one this does not read (a
+    function type, ``decltype(..)``, ``Tp<T>::Inner``)."""
+    reader = _TypeReader(text)
+    read = reader.type()
+    if reader.peek() == "[" and read is not OPAQUE:
+        return _ARRAY
+    return OPAQUE if reader.peek() else read
+
+
+def _pointing(base: CppType, marks: str, const: bool) -> CppType:
+    """``base`` with ``marks`` written after it and ``const`` before: what
+    ``const T*`` is for a ``T`` that is itself ``base``."""
+    if base in (OPAQUE, _ARRAY):
+        return OPAQUE
+    if not marks:
+        return base._replace(const=base.const or (const and not base.marks))
+    held = base.marks.rstrip("&")
+    reference = base.marks[len(held):]
+    if reference:
+        if "*" in marks:
+            return OPAQUE  # there is no pointer to a reference
+        marks = "&&" if reference == marks == "&&" else "&"
+    return base._replace(marks=held + marks, const=base.const or (const and not base.marks))
+
+
+def _value(of: CppType) -> CppType:
+    """``of`` without its reference."""
+    return of._replace(marks=of.marks.rstrip("&"))
+
+
+class _Variable(NamedTuple):
+    """A template parameter: ``kind`` is ``type``, ``value`` (``size_t N``;
+    a constrained ``Concept T`` is written the same way) or ``other``."""
+
+    name: str
+    kind: str
+    pack: bool
+    default: Optional[str]
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a name is written: the enclosing namespaces and classes, the
+    file, the template parameters in scope, and the type aliases the
+    enclosing function declares before it."""
+
+    scope: tuple[str, ...]
+    path: str
+    variables: frozenset[str] = frozenset()
+    aliases: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(eq=False)
+class ClassRecord:
+    """One class definition. ``pattern`` is a specialization's arguments,
+    None for a primary template or a plain class."""
+
+    qualified: str
+    template: str
+    pattern: Optional[tuple[CppType, ...]]
+    variables: tuple[_Variable, ...]
+    constrained: bool
+    bases: tuple[CppType, ...]
+    members: frozenset[str]
+    fields: dict[str, CppType]
+    place: Place
+
+    def inside(self) -> Place:
+        """The place of a name written in the class body."""
+        return Place(tuple(split_outside_arguments(self.qualified, "::")), self.place.path, self.place.variables)
+
+
+class _Parameter(NamedTuple):
+    type: CppType
+    default: bool
+    pack: bool
+
+
+class _Forward(NamedTuple):
+    """``Owner<..>::method(..)`` in a function template's body."""
+
+    owner: CppType
+    method: str
+    arguments: int
+
+
+@dataclass(eq=False)
+class FunctionRecord:
+    """One free function: its parameters, and, for a template, what its body
+    forwards to. ``id`` is the symbol the definition is."""
+
+    variables: tuple[_Variable, ...]
+    parameters: tuple[_Parameter, ...]
+    forwards: tuple[_Forward, ...]
+    place: Place
+    position: tuple[str, int, int]
+
+    def takes(self, arguments: int) -> bool:
+        required = sum(not (p.default or p.pack) for p in self.parameters)
+        return required <= arguments and (
+            arguments <= len(self.parameters) or any(p.pack for p in self.parameters)
+        )
+
+
+class Reached(NamedTuple):
+    """The member a call reaches: ``method`` of the class ``qualified``,
+    called with one of ``arguments`` arguments; ``rvalue`` when the value
+    forwarded is a temporary or moved from (None: not asked); ``through`` the
+    position of the function template that forwards."""
+
+    qualified: str
+    method: str
+    arguments: frozenset[int]
+    rvalue: Optional[bool] = None
+    through: Optional[tuple[str, int, int]] = None
+
+
+@dataclass
+class _Template:
+    primaries: list[ClassRecord] = field(default_factory=list)
+    specializations: list[tuple[tuple[CppType, ...], ClassRecord]] = field(default_factory=list)
+    variables: tuple[_Variable, ...] = ()
+    variables_place: Optional[Place] = None
+
+
+def _members_of(body: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
+    for child in body.children:
+        if child.type in _BLOCKS:
+            yield from _members_of(child)
+        else:
+            yield child
+
+
+def _in_function(node: "tree_sitter.Node") -> bool:
+    parent = node.parent
+    while parent is not None:
+        if parent.type in ("compound_statement", "parameter_list"):
+            return True
+        parent = parent.parent
+    return False
+
+
+def _declared(declarator: Optional["tree_sitter.Node"], source: bytes) -> tuple[Optional[str], Optional[str]]:
+    """``(name, marks)`` of a declarator: ``*&p`` is ``("p", "*&")``. Marks
+    None for one that declares no plain object, pointer or reference (an
+    array, a function). ``Foo x(a)`` declares the object ``x``."""
+    marks, node = "", declarator
+    plain = True
+    while node is not None:
+        if node.type in ("identifier", "field_identifier", "type_identifier"):
+            return node_text(node, source), marks if plain else None
+        if node.type in ("pointer_declarator", "abstract_pointer_declarator"):
+            marks += "*"
+        elif node.type in ("reference_declarator", "abstract_reference_declarator"):
+            marks += "&&" if any(c.type == "&&" for c in node.children) else "&"
+        elif node.type == "function_declarator":
+            parameters = node.child_by_field_name("parameters")
+            plain = plain and marks == "" and parameters is not None and bool(parameters.named_children)
+        elif node.type != "init_declarator":
+            plain = False
+        node = node.child_by_field_name("declarator") or next(
+            (c for c in node.named_children if c.type.endswith(("identifier", "declarator"))), None,
+        )
+    return None, marks if plain else None
+
+
+def _written(declaration: "tree_sitter.Node", source: bytes) -> CppType:
+    """The type a declaration writes before its declarators."""
+    node = declaration.child_by_field_name("type")
+    if node is not None and (node.type in _CLASSES or node.type == "enum_specifier"):
+        # ``struct Shape x;``: the name it writes.
+        defines = any(c.type.endswith("_list") for c in node.children)
+        node = None if defines else node.child_by_field_name("name")
+    if node is None:
+        return OPAQUE
+    read = parse_type(node_text(node, source))
+    const = any(
+        c.type == "type_qualifier" and node_text(c, source) == "const" for c in declaration.children
+    )
+    return _pointing(read, "", const)
+
+
+def _declared_type(
+    declaration: "tree_sitter.Node", declarator: Optional["tree_sitter.Node"], source: bytes,
+) -> CppType:
+    _name, marks = _declared(declarator, source)
+    return OPAQUE if marks is None else _pointing(_written(declaration, source), marks, False)
+
+
+def _variables_of(template: "tree_sitter.Node", source: bytes) -> tuple[_Variable, ...]:
+    """The parameters of one ``template <..>``."""
+    parameters = template.child_by_field_name("parameters")
+    found: list[_Variable] = []
+    for node in parameters.named_children if parameters is not None else ():
+        pack = "variadic" in node.type
+        default = node.child_by_field_name("default_type") or node.child_by_field_name("default_value")
+        if "type_parameter" in node.type and "template" not in node.type:
+            kind = "type"
+            named = node.child_by_field_name("name") or next(
+                (c for c in node.children if c.type == "type_identifier"), None)
+            name = node_text(named, source) if named is not None else None
+        elif "parameter_declaration" in node.type and "template" not in node.type:
+            kind = "value"
+            name, _marks = _declared(node.child_by_field_name("declarator"), source)
+        elif node.type == "comment":
+            continue
+        else:
+            # ``template <class> class C``: its name is the last one written.
+            kind = "other"
+            name = next(
+                (node_text(n, source) for n in reversed(list(iter_tree(node)))
+                 if n.type == "type_identifier"), None)
+        found.append(_Variable(
+            name or f"<{len(found)}>", kind, pack,
+            node_text(default, source) if default is not None else None,
+        ))
+    return tuple(found)
+
+
+def _own_template(node: "tree_sitter.Node", source: bytes) -> tuple[tuple[_Variable, ...], bool]:
+    """The template parameters ``node`` is declared with (every ``template
+    <..>`` directly around it), and whether a ``requires`` clause or a
+    template template parameter constrains it."""
+    variables: tuple[_Variable, ...] = ()
+    constrained = False
+    parent = node.parent
+    while parent is not None and parent.type == "template_declaration":
+        variables = (*_variables_of(parent, source), *variables)
+        constrained = constrained or any(c.type == "requires_clause" for c in parent.children)
+        parent = parent.parent
+    return variables, constrained or any(v.kind == "other" for v in variables)
+
+
+def variables_around(node: "tree_sitter.Node", source: bytes) -> frozenset[str]:
+    """Every template parameter in scope at ``node``."""
+    found: set[str] = set()
+    parent = node.parent
+    while parent is not None:
+        if parent.type == "template_declaration":
+            found.update(v.name for v in _variables_of(parent, source))
+        parent = parent.parent
+    return frozenset(found)
+
+
+def _function_aliases(node: "tree_sitter.Node", source: bytes) -> tuple[tuple[str, str], ...]:
+    """The ``using X = ..;`` and ``typedef .. X;`` of the function around
+    ``node`` that stand before it, the nearest first."""
+    found: list[tuple[str, str]] = []
+    child, parent = node, node.parent
+    while parent is not None and child.type != "function_definition":
+        for sibling in reversed(parent.children):
+            if sibling.start_byte < child.start_byte:
+                found.extend(_aliases_of(sibling, source))
+        child, parent = parent, parent.parent
+    return tuple(found)
+
+
+def _aliases_of(node: "tree_sitter.Node", source: bytes) -> Iterator[tuple[str, str]]:
+    """``(name, type text)`` of each alias one declaration declares."""
+    if node.type == "alias_declaration":
+        name, target = node.child_by_field_name("name"), node.child_by_field_name("type")
+        if name is not None and target is not None:
+            yield node_text(name, source), node_text(target, source)
+    elif node.type == "type_definition":
+        target = node.child_by_field_name("type")
+        for declarator in node.children_by_field_name("declarator"):
+            name_text, marks = _declared(declarator, source)
+            if target is not None and name_text is not None:
+                constness = "const " if any(c.type == "type_qualifier" for c in node.children) else ""
+                body = any(c.type.endswith("_list") and c.type != "template_argument_list"
+                           for c in target.children)
+                # ``typedef struct {..} X;`` names a class; an array or
+                # function alias is a type nothing here reads.
+                yield name_text, "?" if marks is None or body else (
+                    f"{constness}{node_text(target, source)}{marks}")
+
+
+class CppTemplates:
+    """The declarations of one run's C++ files, for the questions of the
+    module docstring. ``scope_of(node, source)`` is the analyzer's chain of
+    enclosing namespaces and classes, ``name_of(node, source)`` the name it
+    gives a class specifier."""
+
+    def __init__(
+        self, scope_of: Callable[["tree_sitter.Node", bytes], list[str]],
+        name_of: Callable[["tree_sitter.Node", bytes], Optional[str]],
+    ) -> None:
+        self._scope_of = scope_of
+        self._name_of = name_of
+        #: Types the tree declares, and types a specialization's arguments
+        #: name in full though the tree does not declare them.
+        self._types: set[str] = set()
+        self._named: set[str] = set()
+        self._aliases: dict[str, list[tuple[str, Place]]] = {}
+        self._alias_templates: set[str] = set()
+        self._classes: dict[str, list[ClassRecord]] = {}
+        self._functions: dict[str, list[FunctionRecord]] = {}
+        self._wildcards: dict[str, list[str]] = {}
+        self._usings: dict[str, dict[str, str]] = {}
+        #: A template's parameters, from a declaration without a body too: a
+        #: default argument is often written there.
+        self._parameters: dict[str, list[tuple[tuple[_Variable, ...], Place]]] = {}
+        self._templates: Optional[dict[str, _Template]] = None
+        self._forwarders: frozenset[str] = frozenset()
+
+    # -- reading ---------------------------------------------------------
+
+    def read(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:
+        """Take in one node of ``READ_NODES``."""
+        if _in_function(node):
+            return
+        if node.type == "using_declaration":
+            self._read_using(node, source, path)
+            return
+        scope = self._scope_of(node, source)
+        if node.type in _CLASSES:
+            self._read_class(node, source, path, scope)
+        elif node.type == "enum_specifier":
+            name = self._name_of(node, source)
+            if name is not None:
+                self._types.add("::".join([*scope, name]))
+        elif node.type in ("alias_declaration", "type_definition"):
+            templated = node.parent is not None and node.parent.type == "template_declaration"
+            place = Place(tuple(scope), path, variables_around(node, source))
+            for name, target in _aliases_of(node, source):
+                qualified = "::".join([*scope, name])
+                if templated:
+                    self._alias_templates.add(qualified)
+                elif target == "?":
+                    self._types.add(qualified)
+                else:
+                    self._aliases.setdefault(qualified, []).append((target, place))
+        else:
+            self._read_function(node, source, path, scope)
+
+    def _read_using(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:
+        target = next(
+            (c for c in node.children if c.type in ("identifier", "qualified_identifier")), None)
+        if target is None or (
+            node.parent is not None and node.parent.type == "field_declaration_list"
+        ):
+            return
+        written = "".join(node_text(target, source).split()).removeprefix("::")
+        if any(c.type == "namespace" for c in node.children):
+            self._wildcards.setdefault(path, []).append(written)
+        else:
+            self._usings.setdefault(path, {})[written.rpartition("::")[2]] = written
+
+    def _read_class(
+        self, node: "tree_sitter.Node", source: bytes, path: str, scope: list[str],
+    ) -> None:
+        body = node.child_by_field_name("body")
+        variables, constrained = _own_template(node, source)
+        place = Place(tuple(scope), path, variables_around(node, source))
+        if body is None:
+            name_node = node.child_by_field_name("name")
+            if (
+                name_node is not None and name_node.type == "type_identifier"
+                and node.parent is not None and node.parent.type in _DECLARING_PARENTS
+            ):
+                qualified = "::".join([*scope, node_text(name_node, source)])
+                self._types.add(qualified)
+                if variables:
+                    self._parameters.setdefault(qualified, []).append((variables, place))
+            return
+        name = self._name_of(node, source)
+        if name is None:
+            return
+        qualified = "::".join([*scope, name])
+        outside = mask_type_arguments(name)
+        pattern: Optional[tuple[CppType, ...]] = None
+        template = qualified
+        if outside.endswith(">") and "<" in outside:
+            start = outside.rfind("<")
+            template = name[:start]
+            pattern = parse_type(f"X{name[start:]}").args
+        else:
+            self._types.add(qualified)
+            if variables:
+                self._parameters.setdefault(qualified, []).append((variables, place))
+        members: set[str] = set()
+        fields: dict[str, CppType] = {}
+        for member in _members_of(body):
+            while member.type == "template_declaration":
+                member = member.named_children[-1]
+            if member.type == "using_declaration":
+                members.add(node_text(member, source).rstrip("; \n").rpartition("::")[2])
+            elif member.type in ("field_declaration", "function_definition", "declaration"):
+                for declarator in member.children_by_field_name("declarator"):
+                    function = next(
+                        (n for n in iter_tree(declarator) if n.type == "function_declarator"), None)
+                    if function is not None:
+                        named = function.child_by_field_name("declarator")
+                        if named is not None:
+                            members.add(node_text(named, source))
+                        continue
+                    field_name, _marks = _declared(declarator, source)
+                    if field_name is not None:
+                        held = _declared_type(member, declarator, source)
+                        seen = fields.setdefault(field_name, held)
+                        fields[field_name] = held if seen == held else OPAQUE
+        base_clause = next((c for c in node.children if c.type == "base_class_clause"), None)
+        bases = tuple(
+            parse_type(node_text(c, source))
+            for c in (base_clause.named_children if base_clause is not None else ())
+            if c.type in ("type_identifier", "qualified_identifier", "template_type")
+        )
+        self._classes.setdefault(qualified, []).append(ClassRecord(
+            qualified, template, pattern, variables, constrained, bases,
+            frozenset(members), fields, place,
+        ))
+
+    def _read_function(
+        self, node: "tree_sitter.Node", source: bytes, path: str, scope: list[str],
+    ) -> None:
+        """A free function's definition, or the prototype of one that is not
+        a template (an overload of a template, which C++ would prefer)."""
+        if any(self._classes_around(node)):
+            return
+        declarator = node.child_by_field_name("declarator")
+        while declarator is not None and declarator.type != "function_declarator":
+            declarator = declarator.child_by_field_name("declarator") or next(
+                (c for c in declarator.named_children if c.type.endswith("declarator")), None)
+        named = declarator.child_by_field_name("declarator") if declarator is not None else None
+        variables, _constrained = _own_template(node, source)
+        if declarator is None or named is None or named.type != "identifier" or (
+            node.type == "declaration" and variables
+        ):
+            return
+        parameter_list = declarator.child_by_field_name("parameters")
+        parameters = tuple(
+            _Parameter(
+                _declared_type(p, p.child_by_field_name("declarator"), source),
+                p.type == "optional_parameter_declaration", "variadic" in p.type,
+            )
+            for p in (parameter_list.named_children if parameter_list is not None else ())
+            if "parameter" in p.type
+        )
+        forwards: list[_Forward] = []
+        aliases: list[tuple[str, str]] = []
+        body = node.child_by_field_name("body")
+        if variables and body is not None:
+            for inner in iter_tree(body):
+                aliases.extend(_aliases_of(inner, source))
+                if inner.type != "call_expression":
+                    continue
+                owner, method = qualified_callee(inner, source)
+                if owner is not None:
+                    forwards.append(_Forward(parse_type(owner), method, _argument_count(inner)))
+        self._functions.setdefault("::".join([*scope, node_text(named, source)]), []).append(
+            FunctionRecord(
+                variables, parameters, tuple(forwards),
+                Place(tuple(scope), path, variables_around(node, source), tuple(aliases)),
+                (path, node.start_point[0] + 1, node.start_point[1]),
+            ))
+
+    @staticmethod
+    def _classes_around(node: "tree_sitter.Node") -> Iterator[bool]:
+        parent = node.parent
+        while parent is not None:
+            yield parent.type in _CLASSES
+            parent = parent.parent
+
+    # -- names -----------------------------------------------------------
+
+    def _tables(self) -> dict[str, _Template]:
+        """The templates by qualified name, built at the first question, when
+        every file is read."""
+        if self._templates is not None:
+            return self._templates
+        tables: dict[str, _Template] = {}
+        self._templates = tables
+        records = [r for group in self._classes.values() for r in group]
+        self._forwarders = frozenset(
+            name.rpartition("::")[2] for name, group in self._functions.items()
+            if any(f.forwards for f in group)
+        )
+        # A type the tree does not declare, named in full by some
+        # specialization: ``TimeStamp`` in ``namespace mozilla`` is the
+        # ``mozilla::TimeStamp`` of ``ParamTraits<mozilla::TimeStamp>``.
+        pending = [(t, r) for r in records for t in r.pattern or ()]
+        while pending:
+            named, record = pending.pop()
+            pending.extend((t, record) for t in named.args or ())
+            plain = named.name.removeprefix("::")
+            if "::" in plain and self._find(named.name, record.place) is None:
+                self._named.add(plain)
+        for record in records:
+            if record.pattern is None:
+                if record.variables:
+                    tables.setdefault(record.qualified, _Template()).primaries.append(record)
+                continue
+            found = self._find(record.template, record.place)
+            record.template = found[1] if found is not None and found[0] == "type" else (
+                "::".join([*record.place.scope, record.template]))
+            tables.setdefault(record.template, _Template()).specializations.append((
+                tuple(self._canonical(t, record.place) for t in record.pattern), record,
+            ))
+        for name, declared in self._parameters.items():
+            if name in tables:
+                tables[name].variables, tables[name].variables_place = max(
+                    declared, key=lambda d: sum(v.default is not None for v in d[0]))
+        return tables
+
+    def _find(self, name: str, place: Place) -> Optional[tuple[str, str]]:
+        """What ``name`` is from ``place``: ``("type" | "alias" | "opaque",
+        full name)``, None when the tree does not say."""
+        def known(full: str) -> Optional[tuple[str, str]]:
+            if full in self._aliases:
+                return "alias", full
+            if full in self._alias_templates:
+                return "opaque", full
+            return ("type", full) if full in self._types or full in self._named else None
+
+        if name.startswith("::"):
+            return known(name[2:])
+        for end in range(len(place.scope), -1, -1):
+            found = known("::".join([*place.scope[:end], name]))
+            if found is not None:
+                return found
+        head, separator, rest = name.partition("::")
+        imported = self._usings.get(place.path, {}).get(head)
+        if imported is not None:
+            full = f"{imported}{separator}{rest}"
+            return known(full) or ("type", full)
+        supplied = {
+            found for module in self._wildcards.get(place.path, ())
+            for end in range(len(place.scope) + 1)
+            if (found := known("::".join([*place.scope[:end], module, name]))) is not None
+        }
+        return supplied.pop() if len(supplied) == 1 else ("opaque", name) if supplied else None
+
+    def _canonical(self, written: CppType, place: Place, depth: int = 0) -> CppType:
+        """``written`` with every name full and every alias replaced; a
+        template parameter ``T`` in scope is ``$T``."""
+        name = written.name
+        if written in (OPAQUE, _ARRAY) or depth > _DEPTH:
+            return written if written == _ARRAY else OPAQUE
+        if name in place.variables:
+            return written._replace(name=f"${name}") if written.args is None else OPAQUE
+        if name.partition("::")[0] in place.variables:
+            return OPAQUE
+        args = written.args
+        if args is not None:
+            args = tuple(self._canonical(a, place, depth + 1) for a in args)
+        elif not name.startswith("::"):
+            local = next((target for alias, target in place.aliases if alias == name), None)
+            if local is not None:
+                outside = Place(place.scope, place.path, place.variables, tuple(
+                    a for a in place.aliases if a[0] != name))
+                return _pointing(
+                    self._canonical(parse_type(local), outside, depth + 1),
+                    written.marks, written.const,
+                )
+        if name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS or name[0].isdigit():
+            return written
+        found = self._find(name, place)
+        if found is None:
+            return written._replace(name=name.removeprefix("::"), args=args)
+        kind, full = found
+        if kind == "type":
+            return written._replace(name=full, args=args)
+        targets = {
+            self._canonical(parse_type(target), at, depth + 1)
+            for target, at in self._aliases.get(full, ())
+        } if kind == "alias" and args is None else set()
+        # Two declarations of one alias that disagree (``#if`` branches).
+        return _pointing(targets.pop(), written.marks, written.const) if len(targets) == 1 else OPAQUE
+
+    def _settled(self, of: CppType) -> bool:
+        """Whether no type of ``of`` can be another name for a type the tree
+        knows under its own: a fundamental type, a class or enum the tree
+        declares, a standard class."""
+        return of != OPAQUE and (
+            of.name.split(" ", 1)[0] in _FUNDAMENTAL_WORDS or of.name[0].isdigit()
+            or of.name in self._types or (of.name.startswith("std::") and of.args is not None)
+        ) and all(self._settled(a) for a in of.args or ())
+
+    # -- matching --------------------------------------------------------
+
+    def _closed(self, of: CppType, binding: dict[str, CppType]) -> CppType:
+        """``of`` with its template parameters replaced by what ``binding``
+        gives them; ``OPAQUE`` for one it does not."""
+        if of.name.startswith("$"):
+            held = binding.get(of.name[1:], OPAQUE)
+            return _pointing(held, of.marks.replace("...", ""), of.const)
+        if of.args is None:
+            return of
+        args = tuple(self._closed(a, binding) for a in of.args)
+        strips = _QUALIFIER_STRIPPERS.get(of.name)
+        if strips is not None and len(args) == 1:
+            inner = args[0]
+            if strips[0]:
+                inner = _value(inner)
+            if strips[1] and not inner.marks:
+                inner = inner._replace(const=False)
+            return _pointing(inner, of.marks, of.const)
+        return of._replace(args=args)
+
+    def _unify(
+        self, pattern: CppType, given: CppType, binding: dict[str, CppType],
+        guarded: frozenset[str], *, outer: bool = True,
+    ) -> Optional[bool]:
+        """Whether ``given`` is an instance of ``pattern``, binding its
+        parameters; None when the source read here does not say. ``guarded``
+        are the parameters declared ``Name P``: a value (``size_t N``), or a
+        type under a constraint, which is not judged."""
+        if OPAQUE in (pattern, given):
+            return None
+        if pattern.name.startswith("$"):
+            name, marks = pattern.name[1:], pattern.marks.replace("...", "")
+            if not given.marks.endswith(marks) or (pattern.const and not given.const):
+                return False
+            held = given._replace(
+                marks=given.marks[:len(given.marks) - len(marks)],
+                const=given.const and not pattern.const,
+            )
+            if binding.setdefault(name, held) != held:
+                return False
+            return None if name in guarded and (outer or marks) else True
+        if pattern.name != given.name:
+            # An alias template's result may be any type.
+            return None if pattern.args is not None and pattern.name.startswith("std::") and (
+                pattern.name.endswith("_t")) else False
+        if (pattern.marks, pattern.const) != (given.marks, given.const):
+            return False
+        return self._unify_all(pattern.args or (), given.args or (), binding, guarded, outer=False)
+
+    def _unify_all(
+        self, patterns: tuple[CppType, ...], given: tuple[CppType, ...],
+        binding: dict[str, CppType], guarded: frozenset[str], *, outer: bool = True,
+    ) -> Optional[bool]:
+        if patterns and patterns[-1].marks.endswith("..."):
+            patterns = patterns[:-1]
+            if len(given) < len(patterns):
+                return False
+            given = given[:len(patterns)]  # the pack takes the rest, unread
+        if len(patterns) != len(given):
+            return None
+        answers = [
+            self._unify(p, g, binding, guarded, outer=outer)
+            for p, g in zip(patterns, given, strict=True)
+        ]
+        return False if False in answers else None if None in answers else True
+
+    def _with_defaults(
+        self, table: _Template, args: tuple[CppType, ...],
+    ) -> Optional[tuple[CppType, ...]]:
+        """``args`` and the defaults of the parameters they leave out."""
+        binding = dict(zip((v.name for v in table.variables), args, strict=False))
+        for variable in table.variables[len(args):]:
+            if variable.pack:
+                break
+            if variable.default is None or table.variables_place is None:
+                return None
+            args = (*args, self._closed(
+                self._canonical(parse_type(variable.default), table.variables_place), binding))
+            binding[variable.name] = args[-1]
+        return args
+
+    def _instantiate(
+        self, of: CppType,
+    ) -> Optional[tuple[ClassRecord, dict[str, CppType], bool]]:
+        """The class ``of`` names: its record, its parameters' arguments, and
+        whether a specialization that matched chose it. A template named with
+        no arguments is the one around the name (``this``), of unread
+        arguments; where it has specializations, which one is not known."""
+        table = self._tables().get(of.name)
+        if of.args is None:
+            plain = self._classes.get(of.name, [])
+            one = len(plain) == 1 and (table is None or not table.specializations)
+            return (plain[0], {}, False) if one else None
+        args = self._with_defaults(table, of.args) if table is not None else None
+        if table is None or args is None:
+            return None
+        matched: list[tuple[tuple[CppType, ...], ClassRecord, dict[str, CppType]]] = []
+        unsure = False
+        for pattern, record in table.specializations:
+            binding: dict[str, CppType] = {}
+            guarded = frozenset(v.name for v in record.variables if v.kind != "type")
+            answer = self._unify_all(pattern, args, binding, guarded)
+            if answer and not record.constrained:
+                matched.append((pattern, record, binding))
+            elif answer is not False:
+                unsure = True
+        explicit = [m for m in matched if not m[1].variables]
+        if explicit or unsure:
+            # An explicit specialization is the answer whatever partial ones
+            # match; two of one type are the branches of an ``#if``.
+            return (explicit[0][1], {}, True) if len(explicit) == 1 else None
+        if matched:
+            most = [m for m in matched if all(m is o or self._narrower(m[0], o) for o in matched)]
+            return (most[0][1], most[0][2], True) if len(most) == 1 else None
+        if len(table.primaries) != 1:
+            return None
+        primary = table.primaries[0]
+        return primary, dict(zip((v.name for v in primary.variables), args, strict=False)), False
+
+    def _narrower(
+        self, pattern: tuple[CppType, ...],
+        other: tuple[tuple[CppType, ...], ClassRecord, dict[str, CppType]],
+    ) -> bool:
+        """Whether every type ``pattern`` matches, ``other`` matches too."""
+        def fixed(of: CppType) -> CppType:
+            return of._replace(
+                name=of.name.replace("$", "#"),
+                args=None if of.args is None else tuple(fixed(a) for a in of.args),
+            )
+        return self._unify_all(other[0], tuple(fixed(p) for p in pattern), {}, frozenset()) is True
+
+    def _declaring(
+        self, record: ClassRecord, binding: dict[str, CppType], chosen: bool,
+        wanted: Callable[[ClassRecord], bool], depth: int = 0,
+    ) -> list[tuple[ClassRecord, dict[str, CppType], bool]]:
+        """The class that declares what ``wanted`` asks: ``record``, or those
+        of its bases that do, each instantiated with the arguments ``record``
+        writes. ``chosen`` says a matching specialization led here."""
+        if wanted(record):
+            return [(record, binding, chosen)]
+        found: list[tuple[ClassRecord, dict[str, CppType], bool]] = []
+        for base in record.bases if depth < _DEPTH else ():
+            made = self._instantiate(self._closed(self._canonical(base, record.place), binding))
+            if made is not None:
+                found += self._declaring(made[0], made[1], chosen or made[2], wanted, depth + 1)
+        return found
+
+    def _member(self, owner: CppType, method: str) -> Optional[str]:
+        """The qualified name of the class whose ``method`` ``owner`` has."""
+        made = self._instantiate(owner)
+        if made is None:
+            return None
+        found = self._declaring(*made, wanted=lambda r: method in r.members)
+        if len(found) != 1 or not (found[0][2] or self._settled(owner)):
+            return None
+        return found[0][0].qualified
+
+    # -- questions -------------------------------------------------------
+
+    def specialized(self, owner: CppType, place: Place) -> bool:
+        """Whether the class template ``owner`` writes has a specialization
+        in the tree."""
+        table = self._tables().get(self._canonical(owner, place).name)
+        return table is not None and bool(table.specializations)
+
+    def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
+        """The qualified names of the classes ``owner::method`` can mean: the
+        primary template and each specialization that declares ``method``."""
+        table = self._tables().get(self._canonical(owner, place).name) or _Template()
+        records = [*table.primaries, *(record for _pattern, record in table.specializations)]
+        return [r.qualified for r in records if method in r.members]
+
+    def member_called(self, owner: str, method: str, arguments: int, place: Place) -> Optional[Reached]:
+        """What ``owner::method(..)``, ``owner`` written with arguments,
+        reaches."""
+        of = self._closed(self._canonical(parse_type(owner), place), {})
+        qualified = self._member(of, method)
+        return Reached(qualified, method, frozenset({arguments})) if qualified is not None else None
+
+    def forwards(self, name: str) -> bool:
+        """Whether some function template of this last name forwards."""
+        self._tables()
+        return name in self._forwarders
+
+    def forwarded(
+        self, name: str, explicit: Optional[tuple[str, ...]],
+        arguments: list["tree_sitter.Node"], place: Place, source: bytes,
+    ) -> Optional[Reached]:
+        """What a call ``name<explicit..>(arguments..)`` reaches through the
+        function template it means, when that forwards to a member of a class
+        template its parameters select."""
+        given = [self.type_of(a, place, source) for a in arguments]
+        meant = self._functions_meant(name, place, [g[0] for g in given])
+        taking = [f for f in meant if f.takes(len(arguments)) and (
+            explicit is None or len(explicit) <= len(f.variables))]
+        if len(taking) != 1 or not taking[0].forwards:
+            return None
+        function = taking[0]
+        binding = self._deduce(function, explicit, given, place)
+        reached: set[tuple[Optional[str], str]] = set()
+        counts: set[int] = set()
+        for forward in function.forwards:
+            owner = self._canonical(forward.owner, function.place)
+            if not any(f"${v.name}" in repr(owner) for v in function.variables):
+                continue  # not chosen by the call's types
+            closed = self._closed(owner, binding)
+            reached.add((self._member(closed, forward.method), forward.method))
+            counts.add(forward.arguments)
+        if len(reached) != 1:
+            return None
+        qualified, method = reached.pop()
+        if qualified is None:
+            return None
+        return Reached(
+            qualified, method, frozenset(counts),
+            not given[-1][1] if given else None, function.position,
+        )
+
+    def _functions_meant(self, name: str, place: Place, given: list[CppType]) -> list[FunctionRecord]:
+        """The overloads ``name`` means: the nearest enclosing scope that
+        declares it, the file's using-declarations and directives, then the
+        namespaces of the arguments' types (argument-dependent lookup)."""
+        for end in range(len(place.scope), -1, -1):
+            outer = "::".join(place.scope[:end])
+            found = self._functions.get(f"{outer}::{name}" if outer else name)
+            if found is not None:
+                return found
+            if any(name in r.members for r in self._classes.get(outer, ())):
+                return []  # a member of the caller's class hides the function
+        if "::" not in name and name in self._usings.get(place.path, {}):
+            return self._functions.get(self._usings[place.path][name], [])
+        spaces = list(dict.fromkeys(self._wildcards.get(place.path, ())))
+        if "::" not in name:
+            spaces += dict.fromkeys("::".join(split_outside_arguments(g.name, "::")[:-1]) for g in given)
+        supplied = [f for s in spaces for f in self._functions.get(f"{s}::{name}", ())]
+        return list(dict.fromkeys(supplied))
+
+    def _deduce(
+        self, function: FunctionRecord, explicit: Optional[tuple[str, ...]],
+        given: list[tuple[CppType, bool]], place: Place,
+    ) -> dict[str, CppType]:
+        """The template arguments of a call, by parameter name; a parameter
+        the call does not settle is left out or ``OPAQUE``."""
+        binding = {
+            v.name: self._closed(self._canonical(parse_type(text), place), {})
+            for v, text in zip(function.variables, explicit or (), strict=False)
+        }
+        stated = frozenset(binding)
+        for parameter, (held, lvalue) in zip(function.parameters, given, strict=False):
+            pattern = self._canonical(parameter.type, function.place)
+            if parameter.pack or pattern.name[1:] in stated:
+                continue
+            if pattern.name.startswith("$") and pattern.marks == "&&" and not pattern.const:
+                # A forwarding reference: ``T&`` for an lvalue.
+                deduced = {pattern.name[1:]: _pointing(_value(held), "&" if lvalue else "", False)}
+                sure: Optional[bool] = True
+            else:
+                deduced = {}
+                value = _value(held)
+                if (pattern.const or "&" not in pattern.marks) and not value.marks:
+                    value = value._replace(const=pattern.const)
+                sure = self._unify(_value(pattern), value, deduced, frozenset())
+            for variable in (v.name for v in function.variables):
+                if f"${variable}" not in repr(pattern):
+                    continue
+                answer = deduced.get(variable, OPAQUE) if sure else OPAQUE
+                if binding.setdefault(variable, answer) != answer:
+                    binding[variable] = OPAQUE
+        return binding
+
+    # -- the type of an argument -------------------------------------------
+
+    def type_of(
+        self, node: "tree_sitter.Node", place: Place, source: bytes,
+    ) -> tuple[CppType, bool]:
+        """The declared type of an expression, and whether it is an lvalue;
+        ``OPAQUE`` when no declaration read here says."""
+        kind = node.type
+        if kind == "parenthesized_expression" and len(node.named_children) == 1:
+            return self.type_of(node.named_children[0], place, source)
+        if kind in ("true", "false"):
+            return CppType("bool"), False
+        if kind == "this":
+            own = self._own_class(place)
+            return (CppType(own, None, "*") if own is not None else OPAQUE), False
+        if kind == "identifier":
+            return self._variable(node, place, source), True
+        if kind == "pointer_expression":
+            inner, _lvalue = self.type_of(node.named_children[-1], place, source)
+            inner = _value(inner)
+            if inner == OPAQUE:
+                return OPAQUE, True
+            if node.children[0].type == "&":
+                return _pointing(inner, "*", False), False
+            return (inner._replace(marks=inner.marks[:-1]) if inner.marks else OPAQUE), True
+        if kind == "field_expression":
+            return self._field(node, place, source), True
+        if kind == "cast_expression":
+            target = node.child_by_field_name("type")
+            return self._stated(target, place, source), False
+        if kind == "call_expression":
+            return self._call_type(node, place, source)
+        return OPAQUE, True
+
+    def _stated(
+        self, target: Optional["tree_sitter.Node"], place: Place, source: bytes,
+    ) -> CppType:
+        written = node_text(target, source) if target is not None else ""
+        return self._closed(self._canonical(parse_type(written), place), {})
+
+    def _call_type(
+        self, node: "tree_sitter.Node", place: Place, source: bytes,
+    ) -> tuple[CppType, bool]:
+        """A named cast is its target type; ``std::move(x)`` and
+        ``std::forward<T>(x)`` are ``x``. Any other call is not read."""
+        function = node.child_by_field_name("function")
+        arguments = call_arguments(node)
+        text = "".join(node_text(function, source).split()) if function is not None else ""
+        name = mask_type_arguments(text).partition("<")[0]
+        if name in _CASTS and function is not None:
+            listed = function.child_by_field_name("arguments")
+            target = listed.named_children[0] if listed is not None and listed.named_children else None
+            stated = self._stated(target, place, source)
+            return stated, stated.marks.endswith("&")
+        if name == "std::move" and len(arguments) == 1:
+            return _value(self.type_of(arguments[0], place, source)[0]), False
+        return OPAQUE, False
+
+    def _field(self, node: "tree_sitter.Node", place: Place, source: bytes) -> CppType:
+        """The declared type of ``x.f`` / ``p->f``, ``const`` with its object."""
+        argument, named = node.child_by_field_name("argument"), node.child_by_field_name("field")
+        if argument is None or named is None or named.type != "field_identifier":
+            return OPAQUE
+        owner = _value(self.type_of(argument, place, source)[0])
+        if any(c.type == "->" for c in node.children):
+            if owner.name in _SMART_POINTERS and owner.args and not owner.marks:
+                owner = owner.args[0]
+            elif owner.marks.endswith("*"):
+                owner = owner._replace(marks=owner.marks[:-1])
+            else:
+                return OPAQUE
+        return self._field_of(owner, node_text(named, source))
+
+    def _field_of(self, owner: CppType, name: str) -> CppType:
+        made = self._instantiate(owner) if owner != OPAQUE and not owner.marks else None
+        if made is None:
+            return OPAQUE
+        found = self._declaring(*made, wanted=lambda r: name in r.fields)
+        if len(found) != 1:
+            return OPAQUE
+        [(record, binding, _chosen)] = found
+        held = self._closed(self._canonical(record.fields[name], record.inside()), binding)
+        return _pointing(held, "", owner.const)
+
+    def _variable(self, node: "tree_sitter.Node", place: Place, source: bytes) -> CppType:
+        """The declared type of the name ``node``: the nearest declaration
+        before it in the blocks around it, a parameter, else a data member of
+        the class the caller belongs to."""
+        name = node_text(node, source)
+        child, parent = node, node.parent
+        while parent is not None:
+            for sibling in reversed(parent.children):
+                if sibling.start_byte >= child.start_byte:
+                    continue
+                declared = _declaration_of(sibling, name, source)
+                if declared is not None:
+                    return self._closed(self._canonical(declared, place), {})
+            if parent.type == "function_definition":
+                break
+            child, parent = parent, parent.parent
+        if parent is None:
+            return OPAQUE
+        own = self._own_class(place)
+        return self._field_of(CppType(own), name) if own is not None else OPAQUE
+
+    def _own_class(self, place: Place) -> Optional[str]:
+        """The class a member function's place is in. Parse recovery can drop
+        a namespace around the class's definition, so the longest suffix of
+        the scope that is a class answers."""
+        suffixes = ("::".join(place.scope[start:]) for start in range(len(place.scope)))
+        return next((s for s in suffixes if s in self._classes), None)
+
+
+#: What can hold the declaration of a name used after it in the same parent:
+#: a statement's own head (``if (T x = ..)``, ``for (T x : xs)``, ``catch (T
+#: x)``), a function's or lambda's parameters, an ``#if`` block.
+_DECLARATION_HOLDERS = _BLOCKS | {
+    "condition_clause", "init_statement", "parameter_list", "abstract_function_declarator",
+    "function_declarator", "pointer_declarator", "reference_declarator",
+    "lambda_capture_specifier", "lambda_declarator",
+}
+
+
+_DECLARATIONS = frozenset({
+    "declaration", "parameter_declaration", "optional_parameter_declaration",
+    "variadic_parameter_declaration",
+})
+
+
+def _binds(declarator: "tree_sitter.Node", name: str, source: bytes) -> bool:
+    """Whether ``name`` is one of the names of a structured binding (``auto&
+    [a, b]``), whose types are not written."""
+    bound = declarator
+    while bound.type in ("init_declarator", "reference_declarator"):
+        bound = bound.child_by_field_name("declarator") or bound.named_children[0]
+    return bound.type == "structured_binding_declarator" and any(
+        n.type == "identifier" and node_text(n, source) == name for n in iter_tree(bound)
+    )
+
+
+def _declaration_of(
+    node: "tree_sitter.Node", name: str, source: bytes,
+) -> Optional[CppType]:
+    """The type ``node``, standing before a use of ``name``, declares it
+    with; None when it does not declare it. ``OPAQUE`` for a declaration whose
+    type is not written (``auto``, a structured binding, a lambda's init
+    capture) and for two that disagree (``#if`` branches)."""
+    if node.type in _DECLARATIONS:
+        for declarator in node.children_by_field_name("declarator"):
+            if _binds(declarator, name, source):
+                return OPAQUE
+            if _declared(declarator, source)[0] == name:
+                return OPAQUE if "variadic" in node.type else _declared_type(node, declarator, source)
+        return None
+    loop = node.parent
+    if loop is not None and loop.type == "for_range_loop" and (
+        loop.child_by_field_name("declarator") == node
+    ):
+        if _binds(node, name, source):
+            return OPAQUE
+        return _declared_type(loop, node, source) if _declared(node, source)[0] == name else None
+    if node.type == "lambda_capture_initializer":
+        return OPAQUE if node_text(node, source).split("=")[0].strip(" &") == name else None
+    if node.type not in _DECLARATION_HOLDERS:
+        return None
+    found = {
+        held for child in node.children
+        if (held := _declaration_of(child, name, source)) is not None
+    }
+    return None if not found else found.pop() if len(found) == 1 else OPAQUE
+
+
+def call_arguments(call: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The argument expressions a call writes."""
+    listed = call.child_by_field_name("arguments")
+    return [c for c in listed.named_children if c.type != "comment"] if listed is not None else []
+
+
+def _argument_count(call: "tree_sitter.Node") -> int:
+    return len(call_arguments(call))
+
+
+def qualified_callee(call: "tree_sitter.Node", source: bytes) -> tuple[Optional[str], str]:
+    """``("IPC::Tp<X>", "f")`` for ``IPC::Tp<X>::f(..)``: the owner of a call
+    qualified by a template written with arguments; ``(None, "")`` for any
+    other call."""
+    function = call.child_by_field_name("function")
+    last = function
+    owned = False
+    while last is not None and last.type == "qualified_identifier":
+        scope = last.child_by_field_name("scope")
+        owned = scope is not None and scope.type == "template_type"
+        last = last.child_by_field_name("name")
+    if not owned or function is None or last is None:
+        return None, ""
+    owner = source[function.start_byte:last.start_byte].decode("utf-8", errors="replace").rstrip()
+    named = last.child_by_field_name("name") if last.type == "template_function" else last
+    return owner.removesuffix("::").rstrip(), node_text(named if named is not None else last, source)
+
+
+def explicit_arguments(call: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, ...]]:
+    """The template arguments a call of a function template writes:
+    ``("nsresult",)`` for ``IPC::ReadParam<nsresult>(reader)``."""
+    last = call.child_by_field_name("function")
+    while last is not None and last.type == "qualified_identifier":
+        last = last.child_by_field_name("name")
+    listed = last.child_by_field_name("arguments") if (
+        last is not None and last.type == "template_function") else None
+    if listed is None:
+        return None
+    return tuple(node_text(c, source) for c in listed.named_children if c.type != "comment")
+
+
+def place_of_call(
+    call: "tree_sitter.Node", source: bytes, scope: tuple[str, ...], path: str,
+) -> Place:
+    """The place of a call written in ``scope``."""
+    return Place(scope, path, variables_around(call, source), _function_aliases(call, source))
