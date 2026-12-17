@@ -211,6 +211,24 @@ def test_a_method_the_class_only_declares_hides_the_ancestors(tmp_path: Path) ->
     assert _pairs(by_id, result) == {("Node.go", 4, "Node::Go"), ("Element.plain", 7, "Node::Plain")}
 
 
+def test_a_deleted_method_is_never_the_one_called(tmp_path: Path) -> None:
+    by_id, result = _link(tmp_path, {
+        "A.webidl": "interface A { undefined go(); undefined run(); };",
+        "a.cpp": """\
+namespace mozilla::dom {
+class Base { public: void Go() { W(); } };
+class A : public Base {
+ public:
+  void Go() = delete;
+  void Run() { W(); }
+};
+}
+""",
+    })
+    # Nor is the base's, which the deleted one hides.
+    assert [by_id[e.dst].name for e in result.edges] == ["A::Run"]
+
+
 def test_an_interface_macro_hides_its_methods_and_an_unread_one_everything(tmp_path: Path) -> None:
     cpp = OVERLOADS.replace("public Node {", "public Node, public nsIThing {")
     webidl = "interface Element { undefined go(); undefined plain(); undefined blur(); };"

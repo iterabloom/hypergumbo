@@ -1736,11 +1736,15 @@ def _cpp_type_meta(
 def _cpp_inline_member_modifiers(
     definition: "tree_sitter.Node", source: bytes,
 ) -> list[str]:
-    """Keywords on a member function DEFINED inside its class body (WI-digaj)."""
+    """Keywords on a member function DEFINED inside its class body (WI-digaj),
+    and ``deleted`` on one that is ``= delete``: no call ever runs it."""
     if definition.parent is None or definition.parent.type != "field_declaration_list":
         return []
     found = _cpp_member_keywords(definition, source)
-    return sorted(found[1]) if found is not None else []
+    keywords = found[1] if found is not None else set()
+    if _find_child_by_type(definition, "delete_method_clause") is not None:
+        keywords.add("deleted")
+    return sorted(keywords)
 
 
 def _emit_cpp_field_symbols(

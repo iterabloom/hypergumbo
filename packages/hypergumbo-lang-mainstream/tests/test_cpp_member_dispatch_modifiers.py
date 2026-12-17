@@ -101,7 +101,9 @@ class A : public B {
 };
 struct { void Unnamed(); } gOnly;
 """)
-    meta = next(s for s in analyze_cpp(tmp_path).symbols if s.name == "A").meta or {}
+    symbols = {s.name: s for s in analyze_cpp(tmp_path).symbols}
+    assert (symbols["A::Gone"].modifiers, symbols["A::Defined"].modifiers) == (["deleted"], [])
+    meta = symbols["A"].meta or {}
     # ``MOZ_EXCLUDES`` is where the grammar reads the declarator.
     assert meta["declared_members"] == [
         "Gone", "Guarded", "MOZ_EXCLUDES", "Made", "Pointer", "Reference", "Scripted", "Windows",

@@ -60,8 +60,8 @@ _TEMPLATE_ARGUMENTS = re.compile(r"<.*>", re.DOTALL)
 def pointed_class(written: str) -> str:
     """The class name a written C++ receiver type points at.
 
-    ``RefPtr<dom::CacheChild>`` and ``const dom::CacheChild*`` are both
-    ``dom::CacheChild``; the template arguments of the class itself are
+    ``RefPtr<dom::FooChild>`` and ``const dom::FooChild*`` are both
+    ``dom::FooChild``; the template arguments of the class itself are
     dropped.
     """
     while (match := _POINTER_TEMPLATE.fullmatch(written.strip())) is not None:
@@ -101,6 +101,8 @@ class CppClasses:
         self._methods: dict[tuple[str, str], list[Symbol]] = {}
         for short, found in index.methods_by_short_name.items():
             for class_id, method in found:
+                if "deleted" in method.modifiers:  # declared, and never run
+                    continue
                 owner = _ANONYMOUS.sub("", method.qualified_name or "").rpartition("::")[0]
                 if names_fit(self.by_id[class_id].qualified_name or "", owner):
                     self._methods.setdefault((class_id, short), []).append(method)
