@@ -135,7 +135,6 @@ _QUALIFIER_STRIPPERS: dict[str, tuple[bool, bool]] = {
     "std::remove_cv_t": (False, True),
     "std::remove_const_t": (False, True),
 }
-_SMART_POINTERS = frozenset({"std::unique_ptr", "std::shared_ptr"})
 _CASTS = frozenset({"static_cast", "reinterpret_cast", "const_cast", "dynamic_cast"})
 _BLOCKS = frozenset({
     "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef",
@@ -1638,7 +1637,7 @@ class CppTemplates:
                 return OPAQUE, True
             if node.children[0].type == "&":
                 return _pointing(inner, "*", False), False
-            return (inner._replace(marks=inner.marks[:-1]) if inner.marks else OPAQUE), True
+            return self._pointee(inner), True
         if kind == "field_expression":
             return self._field(node, place, source, depth + 1), True
         if kind == "cast_expression":
@@ -1681,13 +1680,13 @@ class CppTemplates:
             return OPAQUE
         owner = _value(self.type_of(argument, place, source, depth)[0])
         if any(c.type == "->" for c in node.children):
-            if owner.name in _SMART_POINTERS and owner.args and not owner.marks:
-                owner = owner.args[0]
-            elif owner.marks.endswith("*"):
-                owner = owner._replace(marks=owner.marks[:-1])
-            else:
-                return OPAQUE
+            owner = self._pointee(owner)
         return self._field_of(owner, node_text(named, source))
+
+    def _pointee(self, held: CppType) -> CppType:
+        """What a value of type ``held`` points to; ``CppReceivers`` adds the
+        classes that act as pointers."""
+        return held._replace(marks=held.marks[:-1]) if held.marks.endswith("*") else OPAQUE
 
     def _field_of(self, owner: CppType, name: str) -> CppType:
         if (owner, name) not in self._fields:

@@ -1890,15 +1890,11 @@ class Ctrl {
         result = analyze_cpp(tmp_path)
 
         # Should resolve this->_repo->save() to Repo::save, not Service::save
-        # The chain types the receiver; the call is reported with that type
-        # and the shared linkers bind ``Repo::save``.
-        chain_edges = [
-            e for e in result.edges
-            if (e.meta or {}).get("receiver_type_hint") and "run" in e.src
-        ]
-        assert [(e.meta["callee_name"], e.meta["receiver_type_hint"]) for e in chain_edges] == [
-            ("save", "Repo"),
-        ]
+        named = {s.id: s.name for s in result.symbols}
+        assert [
+            (named.get(e.dst), e.resolved_by) for e in result.edges
+            if e.edge_type == "calls" and "run" in e.src
+        ] == [("Repo::save", "receiver_type")]
         assert ("calls", "Controller::run", "Repo::save", "main.cpp", "receiver_type") in (
             _linked(tmp_path)
         )
@@ -1925,13 +1921,11 @@ class Ctrl {
         )
         result = analyze_cpp(tmp_path)
 
-        chain_edges = [
-            e for e in result.edges
-            if (e.meta or {}).get("receiver_type_hint") and "run" in e.src
-        ]
-        assert [(e.meta["callee_name"], e.meta["receiver_type_hint"]) for e in chain_edges] == [
-            ("query", "Db"),
-        ]
+        named = {s.id: s.name for s in result.symbols}
+        assert [
+            (named.get(e.dst), e.resolved_by) for e in result.edges
+            if e.edge_type == "calls" and "run" in e.src
+        ] == [("Db::query", "receiver_type")]
         assert any(
             kind == "calls" and callee == "Db::query" and mark == "receiver_type"
             for kind, _, callee, _, mark in _linked(tmp_path)
@@ -1997,13 +1991,11 @@ class Ctrl {
         )
         result = analyze_cpp(tmp_path)
 
-        chain_edges = [
-            e for e in result.edges
-            if (e.meta or {}).get("receiver_type_hint") and "run" in e.src
-        ]
-        assert [(e.meta["callee_name"], e.meta["receiver_type_hint"]) for e in chain_edges] == [
-            ("query", "Db"),
-        ]
+        named = {s.id: s.name for s in result.symbols}
+        assert [
+            (named.get(e.dst), e.resolved_by) for e in result.edges
+            if e.edge_type == "calls" and "run" in e.src
+        ] == [("Db::query", "receiver_type")]
         assert any(
             kind == "calls" and callee == "Db::query" and mark == "receiver_type"
             for kind, _, callee, _, mark in _linked(tmp_path)

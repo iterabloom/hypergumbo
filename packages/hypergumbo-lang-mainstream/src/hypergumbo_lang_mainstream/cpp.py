@@ -341,9 +341,10 @@ from hypergumbo_core.analyze.c_family import (
 from hypergumbo_core.analyze.edge_source import mark_stand_in
 from hypergumbo_lang_mainstream.c import c_family_is_not_a_call
 from hypergumbo_lang_mainstream.cpp_templates import (
-    READ_NODES, CppTemplates, CppType, Place, Reached, call_arguments,
+    OPAQUE, READ_NODES, CppType, Place, Reached, call_arguments,
     explicit_arguments, parse_type, qualified_callee,
 )
+from hypergumbo_lang_mainstream.cpp_receivers import CppReceivers, Member, same_but_namespaces
 from hypergumbo_lang_mainstream.cpp_xpcom import (
     foreign_definitions, runtime_caller, xpcom_macro_calls, xpcom_members, xpcom_parse,
 )
@@ -2383,7 +2384,7 @@ class _CppTemplateMembers:
     symbols their members and forwarding functions are."""
 
     def __init__(self) -> None:
-        self.declared = CppTemplates(_cpp_scope_chain, _cpp_type_name)
+        self.declared = CppReceivers(_cpp_scope_chain, _cpp_type_name, self._defined)
         self._methods: dict[tuple[str, str], list[tuple[str, Symbol]]] = {}
         self._functions: dict[tuple[str, int, int], Symbol] = {}
         self._possible: dict[tuple[int, str], list[str]] = {}
@@ -2432,6 +2433,60 @@ class _CppTemplateMembers:
         if len(found) > 1 and not _alternatives_of_one_function(tuple(found)):
             return None
         return found[0] if found and found[0].id != caller.id else None
+
+    def _defined(self, qualified: str, method: str) -> bool:
+        held = self._methods.get((_cpp_segments(qualified)[-1], method), ())
+        return any(owner == qualified for owner, _symbol in held)
+
+    def _definitions(self, member: Member) -> list[Symbol]:
+        """The definitions of ``member``. An owner that the tree declares no
+        type of, and whose name is ``member``'s with a namespace missing or
+        added, is that class after parse recovery."""
+        held = self._methods.get((_cpp_segments(member.qualified)[-1], member.method), ())
+        exact = [s for owner, s in held if owner == member.qualified]
+        if exact:
+            return exact
+        return [
+            s for owner, s in held if not self.declared.declares_type(owner)
+            and same_but_namespaces(_cpp_segments(member.qualified), _cpp_segments(owner))
+        ]
+
+    def on_receiver(
+        self, call: "tree_sitter.Node", method: str, arguments: Optional[int],
+        place: Place, source: bytes,
+    ) -> tuple[str, Optional[list[Symbol]]]:
+        """What the member call ``call`` runs, by the declared type of its
+        receiver (``cpp_receivers``): the class that declares the member and
+        its definitions, one when the call is settled, none when the tree
+        holds no definition, several for overloads the count leaves. Where no
+        class is known to declare it, ``None`` for the definitions, with the
+        receiver's class if that is one the tree does not declare."""
+        owner = self.declared.receiver(call, place, source)
+        member = self.declared.member_on(owner, method, arguments)
+        if member is None:
+            outside = owner.args is None and owner != OPAQUE and (
+                not self.declared.declares_type(owner.name))
+            return owner.name if outside else "", None
+        found = self._definitions(member)
+        taking = narrow_by_arity(found, arguments)
+        if len(taking) < 2:
+            return member.qualified, taking if member.overloads < 2 else []
+        written = [
+            [f"{e.get('type')} {e.get('declarator', '')}" for e in (s.meta or {}).get(PARAMETERS_KEY) or ()]
+            for s in taking
+        ]
+        if all(w == written[0] for w in written):
+            # ``f()`` and ``f() const``, by the object; or the definitions of
+            # one function in the branches of an ``#if``.
+            taking = [s for s in taking if self._is_const(s) == owner.const] or taking
+            return member.qualified, taking[:1] if _alternatives_of_one_function(tuple(taking)) else taking
+        exact = [s for s, w in zip(taking, written, strict=True) if self.declared.exactly_takes(
+            member, w, call_arguments(call), place, source)]
+        return member.qualified, exact if len(exact) == 1 else taking
+
+    def _is_const(self, symbol: Symbol) -> bool:
+        return symbol.span is not None and self.declared.is_const(
+            (symbol.path, symbol.span.start_line, symbol.span.start_col))
 
     def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
         """The ids of the definitions ``owner::method`` can mean."""
@@ -3448,6 +3503,45 @@ def _extract_edges_from_tree(
             derived_from=consumed,
         ))
 
+    def place_of(
+        declared: CppReceivers, node: "tree_sitter.Node", caller: Symbol,
+    ) -> Place:
+        """The place (``cpp_templates``) of an expression in ``caller``."""
+        around = (
+            _cpp_segments(caller.qualified_name)[:-1] if caller.qualified_name
+            else _cpp_scope_chain(node, source)
+        )
+        scope = tuple(s for s in around if not s.startswith(_CPP_UNIT_PREFIX))
+        return declared.place_of_call(
+            node, source, declared.scope_meant(scope, _caller_path), _caller_path)
+
+    def report_receiver_call(
+        node: "tree_sitter.Node", caller: Symbol, short: str,
+    ) -> tuple[bool, str]:
+        """A call on a receiver whose declared type says which class's member
+        it runs (``_CppTemplateMembers.on_receiver``): bound to the one
+        definition; left among overloads the count does not separate, as
+        ``candidates``; or, for a member the tree declares and does not
+        define, unresolved and naming that class as its module, so no linker
+        takes a base's hidden member for it. ``(False, type)`` for one left
+        to ``report_call``, with the type to hint if one is known."""
+        if templates is None:  # pragma: no cover - a run always has them
+            return False, ""
+        owner, ran = templates.on_receiver(
+            node, short, _cpp_call_arity(node), place_of(templates.declared, node, caller), source)
+        if ran is None:
+            return False, owner
+        if len(ran) == 1:
+            bound(caller, node, ran[0], resolved_by.RECEIVER_TYPE, "method")
+            return True, owner
+        edges.append(make_unresolved_edge(
+            "cpp", caller.id, short, node.start_point[0] + 1, PASS_ID, run.execution_id,
+            module_hint="external" if ran else owner, call_construct="method",
+            argument_count=_cpp_call_arity(node),
+            receiver_type_hint=owner if ran else None, candidates=[s.id for s in ran],
+        ))
+        return True, owner
+
     def report_template_call(
         node: "tree_sitter.Node", caller: Symbol, short: str, hint: Optional[str],
         receiver: bool,
@@ -3472,14 +3566,7 @@ def _extract_edges_from_tree(
         forwards = not receiver and written is None and templates.declared.forwards(short)
         if not forwards and (written is None or "<" not in written):
             return False
-        around = (
-            _cpp_segments(caller.qualified_name)[:-1] if caller.qualified_name
-            else _cpp_scope_chain(node, source)
-        )
-        place = templates.declared.place_of_call(
-            node, source, tuple(s for s in around if not s.startswith(_CPP_UNIT_PREFIX)),
-            _caller_path,
-        )
+        place = place_of(templates.declared, node, caller)
         arguments = call_arguments(node)
         if written is None:
             name = _cpp_strip_template_args(get_callee_name(node) or "")
@@ -3565,6 +3652,9 @@ def _extract_edges_from_tree(
             if caller.kind == "method" and caller.qualified_name else None
         ) or _cpp_gtest_fixture(node, source)
         if receiver is not None and receiver.type != "this":
+            reported, outside = report_receiver_call(node, caller, short)
+            if reported:
+                return
             hint = None
             if receiver.type == "field_expression" and field_type_registry:
                 hint = _resolve_cpp_field_chain(
@@ -3578,6 +3668,7 @@ def _extract_edges_from_tree(
                 )
             if report_template_call(node, caller, short, hint, True):
                 return
+            hint = outside or hint
             if hint:
                 stub(caller, node, short, short, method=True, receiver_type_hint=hint)
             else:

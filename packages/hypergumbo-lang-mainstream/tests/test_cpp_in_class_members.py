@@ -173,8 +173,8 @@ void use() {
 }
 """)
     result = analyze_cpp(tmp_path)
-    (stub,) = [e for e in result.edges if e.edge_type == "calls" and e.line == 6]
-    assert (stub.meta or {}).get("receiver_type_hint") == "C"
+    (call,) = [e for e in result.edges if e.edge_type == "calls" and e.line == 6]
+    assert call.resolved_by == "receiver_type"
     assert _linked_targets(tmp_path, "calls", 6) == ["C::f"]
 
 

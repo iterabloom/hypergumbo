@@ -354,7 +354,7 @@ def test_a_receiver_declared_as_a_specialization(tmp_path: Path) -> None:
         for e in result.edges if e.edge_type == "calls"
     } == {
         ("one", "Tp<int>::f", "receiver_type"), ("one", "Tp::h", "receiver_type"),
-        ("one", "Plain<int>", None), ("any", "Tp<T>", None),
+        ("one", "Plain::f", "receiver_type"), ("any", "Tp<T>", None),
     }
 
 

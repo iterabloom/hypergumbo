@@ -1,0 +1,401 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp_receivers.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp_templates.py
+# covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp.py
+"""A C++ member call reaches the member the receiver's declared type has.
+
+``->`` on a smart pointer is a call on what it points to, ``.`` one on the
+pointer itself; a class of the tree that declares ``operator->`` is read, the
+well-known ones are a table. The member is the one the static type or its
+nearest base declares, and a member that is declared and not defined in the
+tree is not replaced by the base's it hides.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from hypergumbo_core.cli import run_behavior_map
+from hypergumbo_lang_mainstream.cpp import analyze_cpp
+
+_HEADER = """\
+#include <memory>
+namespace art {
+class Outside;
+class Shape {
+ public:
+  virtual ~Shape();
+  virtual void Draw();
+  void Move(int by) {}
+  void Hidden() {}
+  void Scale(int by) {}
+  void Scale(double by) {}
+  void Tint(int a) {}
+  int& Area() { return area_; }
+  const int& Area() const { return area_; }
+ private:
+  int area_;
+};
+class Circle : public Shape {
+ public:
+  ~Circle();
+  void Draw() override;
+  void Hidden();           // declared here, defined outside the tree
+  void Tint(int a);        // two take one argument, one is defined here
+  void Tint(const char* a) {}
+  using Shape::Move;
+  Circle* Next() { return this; }
+  template <class T> T* As();
+  std::shared_ptr<Shape> Shared();
+  auto Trailing() -> Shape*;
+  UNKNOWN_MACRO Shape* Marked();
+  Shape* Either();
+  const Shape* Either() const;
+  void Log(const char* format, ...) {}
+  void Log(const char* text, int level) {}
+  void Print(int level, ...) {}
+  void Print(const char* format, ...) {}
+  void Fill(int a, int b = 0) {}
+  void Fill(double a) {}
+};
+class Plain : public Circle {};
+class Bare { public: void Go() {} };
+// A smart pointer of the tree's own, and one that holds another.
+template <class T> class Handle {
+ public:
+  T* operator->() const { return raw_; }
+  T& operator*() const { return *raw_; }
+  T* Raw() const { return raw_; }
+  void Draw() {}
+ private:
+  T* raw_;
+};
+template <class T> class Guard {
+ public:
+  using Inner = Handle<T>;
+  Inner operator->() { return held_; }
+  Inner held_;
+};
+template <class T> struct Endless { Endless<T> operator->(); };
+template <class T> struct NoArrow { T* p; };
+template <class T> struct Special { void Draw() {} };
+template <> struct Special<int> { void Draw() {} };
+Circle* MakeCircle();
+std::unique_ptr<Circle> MakeOwned(int size);
+void Overloaded(int);
+namespace deep { Shape* Find(const char* name, int hint = 0); }
+}
+"""
+_SOURCE = """\
+#include "art.h"
+namespace art {
+Shape::~Shape() {}
+void Shape::Draw() {}
+Circle::~Circle() {}
+void Circle::Draw() {}
+std::unique_ptr<Circle> MakeOwned(int size) { return nullptr; }
+static Handle<Circle> sOnly;
+class Studio : public Circle {
+ public:
+  void Run(std::unique_ptr<Circle> p, Handle<Circle> h, const Shape& cs, Circle* raw);
+  void Look() const;
+  Circle* Current() { return nullptr; }
+  static Studio* Get();
+  std::function<Circle*()> Move, MakeCircle;
+  std::unique_ptr<Shape> shape_;
+  RefPtr<Circle> circle_;
+  Shape value_;
+  Opaque<Circle>::Inner odd_;
+  Handle<Circle> sOther;
+};
+void Studio::Look() const { %(look)s }
+void Studio::Run(std::unique_ptr<Circle> p, Handle<Circle> h, const Shape& cs, Circle* raw) { %(run)s }
+}
+"""
+
+
+def _tree(root: Path, run: str = "", look: str = "", more: str = "") -> None:
+    (root / "art.h").write_text(_HEADER)
+    (root / "art.cpp").write_text(_SOURCE % {"run": run, "look": look} + more)
+
+
+def _calls(root: Path, caller: str = "Studio::Run") -> list[str]:
+    """The definitions ``caller`` calls on a receiver, and ``?name`` (with the
+    class that declares it, if one is named) for a call left unresolved."""
+    result = analyze_cpp(root)
+    named = {s.id: s for s in result.symbols}
+    found: list[str] = []
+    for edge in result.edges:
+        meta = edge.meta or {}
+        if edge.edge_type != "calls" or named.get(edge.src) is None or named[edge.src].name != caller:
+            continue
+        if edge.dst in named:
+            if edge.resolved_by == "receiver_type":
+                found.append(named[edge.dst].name)
+        elif meta.get("call_construct") == "method":
+            found.append("?" + str(meta["callee_name"]))
+    return found
+
+
+@pytest.mark.parametrize(("body", "reached"), [
+    # ``->`` on a smart pointer is the pointee's, ``.`` its own member.
+    ("p->Draw();", ["Circle::Draw"]),
+    ("p.reset();", ["?reset"]),
+    ("h->Draw();", ["Circle::Draw"]),
+    ("h.Draw();", ["Handle::Draw"]),
+    ("shape_->Draw();", ["Shape::Draw"]),
+    ("circle_->Draw();", ["Circle::Draw"]),
+    ("this->circle_->Draw();", ["Circle::Draw"]),
+    ("(*p).Draw(); (*h).Draw();", ["Circle::Draw", "Circle::Draw"]),
+    ("std::move(p)->Draw();", ["Circle::Draw"]),
+    ("p.get()->Draw();", ["Circle::Draw", "?get"]),
+    ("h.Raw()->Draw();", ["Circle::Draw", "Handle::Raw"]),
+    # The tree's ``operator->`` returns another smart pointer.
+    ("Guard<Circle> g; g->Draw();", ["Circle::Draw"]),
+    ("NotNull<RefPtr<Circle>> n; n->Draw(); n.get()->Draw();", ["Circle::Draw", "Circle::Draw", "?get"]),
+    ("std::weak_ptr<Circle> w; w.lock()->Draw();", ["Circle::Draw", "?lock"]),
+    ("std::optional<Shape> o; o->Draw(); o.value().Draw();", ["Shape::Draw", "Shape::Draw", "?value"]),
+    ("Maybe<std::unique_ptr<Circle>> m; (*m)->Draw();", ["Circle::Draw"]),
+    # A raw pointer, a value, a reference; heads of statements.
+    ("raw->Draw();", ["Circle::Draw"]),
+    ("Circle c; c.Draw();", ["Circle::Draw"]),
+    ("if (Handle<Circle> c = f()) { c->Draw(); }", ["Circle::Draw"]),
+    ("for (Circle* c = raw; c; c = nullptr) c->Draw();", ["Circle::Draw"]),
+    ("while (RefPtr<Circle> c = f()) { c->Draw(); }", ["Circle::Draw"]),
+    ("for (const auto& x : f()) { RefPtr<Circle> x2 = x; x2->Draw(); }", ["Circle::Draw"]),
+    ("auto l = [](Handle<Shape> h) { h->Draw(); };", ["Shape::Draw"]),
+    ("sOnly->Draw();", ["Circle::Draw"]),
+    # What a call returns.
+    ("raw->Next()->Draw();", ["Circle::Draw", "Circle::Next"]),
+    ("raw->Shared()->Draw();", ["Shape::Draw", "?Shared"]),
+    ("raw->Either()->Draw();", ["Shape::Draw", "?Either"]),
+    ("raw->Trailing()->Draw();", ["Shape::Draw", "?Trailing"]),
+    ("art::MakeCircle()->Draw();", ["Circle::Draw"]),
+    ("MakeOwned(1)->Draw();", ["Circle::Draw"]),
+    ("art::MakeOwned(1)->Draw();", ["Circle::Draw"]),
+    ('deep::Find("a")->Draw();', ["Shape::Draw"]),
+    ("Current()->Draw();", ["Circle::Draw"]),
+    ("Studio::Get()->Current()->Draw();", ["Circle::Draw", "Studio::Current"]),
+    # ``auto`` with an initializer whose type is known.
+    ("auto c = std::make_unique<Circle>(); c->Draw();", ["Circle::Draw"]),
+    ("auto* c = raw; c->Draw();", ["Circle::Draw"]),
+    ("auto& c = *raw; c.Draw();", ["Circle::Draw"]),
+    ("auto c = new Circle(); c->Draw();", ["Circle::Draw"]),
+    ("if (auto c = MakeOwned(1)) c->Draw();", ["Circle::Draw"]),
+    ("if (auto* c = art::MakeCircle(); c) c->Draw();", ["Circle::Draw"]),
+    ("const auto c = static_cast<Circle*>(f()); c->Draw();", ["Circle::Draw"]),
+    # A lambda's init capture, and a smart pointer that its argument types.
+    ("auto l = [c = std::move(p), &d = *raw]() { c->Draw(); d.Draw(); };", ["Circle::Draw"] * 2),
+    ("auto l = [self = RefPtr{this}]() { self->Current(); };", ["Studio::Current"]),
+    ("RefPtr(raw)->Draw(); RefPtr<Shape>(raw)->Draw();", ["Circle::Draw", "Shape::Draw"]),
+    ("RefPtr<Shape>{raw}->Draw(); Shape{}.Draw();", ["Shape::Draw", "Shape::Draw"]),
+    ("SafeRefPtr<Circle> s; s.clonePtr()->Draw();", ["Circle::Draw", "?clonePtr"]),
+    # The nearest class that declares it: an inherited member, through
+    # ``using`` too.
+    ("raw->Move(1);", ["Shape::Move"]),
+    ("Plain q; q.Draw();", ["Circle::Draw"]),
+    # The overload the count, the object's ``const`` or the arguments' own
+    # types settle.
+    ("cs.Area(); raw->Area();", ["Shape::Area", "Shape::Area"]),
+    ("double d = 1; raw->Scale(d); raw->Fill(d);", ["Shape::Scale", "Circle::Fill"]),
+    ("int n = 1; const char* t; raw->Fill(n); raw->Log(t, n);", ["Circle::Fill", "Circle::Log"]),
+])
+def test_a_call_reaches_the_member_of_the_receivers_type(
+    tmp_path: Path, body: str, reached: list[str],
+) -> None:
+    _tree(tmp_path, body)
+    assert _calls(tmp_path) == reached
+
+
+@pytest.mark.parametrize("body", [
+    "auto c = f(); c->Draw();",
+    "auto c = MakeOwned; c->Draw();",
+    "auto [c, d] = f(); c->Draw();",
+    "Circle* c; { auto c = f(); c->Draw(); }",
+    "f()->Draw();",
+    "f<Circle>()->Draw();",
+    "(f())()->Draw();",
+    "odd_->Draw();",
+    "absent->Draw();",
+    "Handle<Outside> o; o->Draw();",
+    "Outside* o; o->Draw();",
+    "RefPtr<> e; e->Draw();",
+    "Circle** c; c->Draw();",
+    "Circle* c[3]; c[0]->Draw();",
+    "NoArrow<Circle> n; n->Draw();",
+    "Endless<Circle> e; e->Draw();",
+    "RefPtr{f()}->Draw(); RefPtr()->Draw();",
+    "auto l = [c = f()]() { c->Draw(); };",
+    "auto l = [raw]() { raw(1)->Draw(); };",
+    "Vec<Circle> v; v->Draw();",
+    "auto MakeCircle = f; MakeCircle()->Draw();",
+    "MakeCircle()->Draw();",  # a data member hides the function
+    "Studio s; s.MakeCircle()->Draw();",
+    "raw->Marked()->Draw();",
+    "raw->Next(1)->Draw();",
+    "raw->template As<Circle>()->Draw();",
+    "Overloaded(1)->Draw();",
+    "h.Gone()->Draw();",
+    "std::unique_ptr<Circle> q; q.release()->Draw();",
+    # Which specialization an unknown type selects is not known.
+    "Special<Gone> t; t.Draw();",
+])
+def test_a_receiver_no_declaration_types_is_left_unresolved(tmp_path: Path, body: str) -> None:
+    _tree(tmp_path, body)
+    found = _calls(tmp_path)
+    assert "?Draw" in found and not [c for c in found if c.endswith("::Draw")], found
+
+
+def test_a_member_of_the_class_hides_a_file_scope_variable(tmp_path: Path) -> None:
+    _tree(tmp_path, "odd->Draw();", more=(
+        "namespace art {\nstatic Handle<Circle> odd;\n"
+        "struct Kept { Opaque<Circle>::Inner odd; void A() { odd->Draw(); } };\n"
+        "struct Not { void B() { odd->Draw(); } };\n}\n"))
+    assert _calls(tmp_path, "Kept::A") == ["?Draw"]
+    assert _calls(tmp_path, "Not::B") == ["Circle::Draw"]
+
+
+def test_the_const_overload_is_the_const_objects(tmp_path: Path) -> None:
+    """``Area() const`` for a const reference, and for a member of the object
+    inside a const member function; a pointer member is not const there."""
+    _tree(tmp_path, "cs.Area(); raw->Area();",
+          "value_.Area(); this->value_.Area(); shape_->Area(); Shape s; s.Area();")
+    result = analyze_cpp(tmp_path)
+    line = {s.id: s.span.start_line for s in result.symbols if s.name == "Shape::Area"}
+    plain, const = sorted(line.values())
+
+    def chosen(caller: str) -> list[int]:
+        own = next(s.id for s in result.symbols if s.name == caller)
+        return [line[e.dst] for e in result.edges if e.src == own and e.dst in line]
+
+    assert chosen("Studio::Run") == [const, plain]
+    assert chosen("Studio::Look") == [const, const, plain, plain]
+
+
+def test_a_class_of_an_unnamed_namespace_is_its_own_files(tmp_path: Path) -> None:
+    body = "void Go() {} };%s\nvoid %s(Local* p) { p->Go(); }\n"
+    (tmp_path / "a.cpp").write_text("namespace { struct Local { " + body % (" }", "f"))
+    (tmp_path / "b.cpp").write_text("void g(Local* p) { p->Go(); }\n")
+    assert _calls(tmp_path, "f") == ["Local::Go"]
+    assert _calls(tmp_path, "g") == ["?Go"]
+
+
+def test_a_data_member_hides_a_bases_function(tmp_path: Path) -> None:
+    _tree(tmp_path, "Studio s; s.Move(1); s.Hidden();")
+    assert _calls(tmp_path) == ["?Move", "?Hidden"]
+
+
+def _stub(root: Path, name: str) -> dict[str, object]:
+    result = analyze_cpp(root)
+    (edge,) = [e for e in result.edges if (e.meta or {}).get("callee_name") == name and not e.is_resolved]
+    return {**(edge.meta or {}), "module": edge.dst_ref.module_path if edge.dst_ref else None}
+
+
+def test_a_declared_member_without_a_definition_names_its_class(tmp_path: Path) -> None:
+    """``Circle::Hidden`` is defined outside the tree: the call is its, and
+    not of the ``Shape::Hidden`` it hides."""
+    _tree(tmp_path, "raw->Hidden();")
+    stub = _stub(tmp_path, "Hidden")
+    assert stub["module"] == "art::Circle"
+    assert "receiver_type_hint" not in stub
+
+
+def test_overloads_that_nothing_settles_are_candidates(tmp_path: Path) -> None:
+    _tree(tmp_path, "raw->Scale(f());")
+    stub = _stub(tmp_path, "Scale")
+    assert len(stub["candidates"]) == 2 and stub["receiver_type_hint"] == "art::Shape"
+
+
+def test_an_argument_taken_by_an_ellipsis_matches_nothing_exactly(tmp_path: Path) -> None:
+    _tree(tmp_path, "int n = 1; raw->Print(n, n);")
+    assert len(_stub(tmp_path, "Print")["candidates"]) == 2
+
+
+def test_one_defined_overload_of_two_declared_is_not_chosen(tmp_path: Path) -> None:
+    _tree(tmp_path, "raw->Tint(f());")
+    assert _stub(tmp_path, "Tint")["module"] == "art::Circle"
+
+
+def test_a_pointee_outside_the_tree_is_the_hint(tmp_path: Path) -> None:
+    _tree(tmp_path, "RefPtr<Elsewhere> e; e->Stop();", more="Circle* g(Nowhere* n) { n->Halt(); }\n")
+    assert _stub(tmp_path, "Stop")["receiver_type_hint"] == "Elsewhere"
+    assert _stub(tmp_path, "Halt")["receiver_type_hint"] == "Nowhere"
+
+
+def test_types_that_contain_themselves_end(tmp_path: Path) -> None:
+    """Recursive templates, a base chain that grows, a fan of bases, a class
+    that is its own base, and a chain of calls longer than is read."""
+    chain = "raw" + "->Next()" * 60 + "->Draw();"
+    _tree(tmp_path, chain, more=(
+        "template <class T> struct Wrap {};\ntemplate <class T> struct Wide {};\n"
+        "template <class T> struct Grow : Grow<Wrap<T>> {};\n"
+        "template <class T> struct Fan : Fan<Wrap<T>>, Fan<Wide<T>> {};\n"
+        "template <class T> struct Twice : Twice<Pair<T, T>> {};\n"
+        "struct Self : Self {};\n"
+        "void g(Grow<int> a, Fan<int> b, Self c, Twice<int> d) "
+        "{ a.Go(); b.Go(); c.Go(); d.Go(); }\n"
+        "void k() { auto a0 = art::MakeCircle(); " + "".join(
+            f"auto a{i + 1} = a{i}; " for i in range(60)) + "a2->Draw(); a60->Draw(); }\n"))
+    assert _calls(tmp_path, "g") == ["?Go"] * 4
+    assert _calls(tmp_path)[0] == "?Draw"
+    assert _calls(tmp_path, "k") == ["Circle::Draw", "?Draw"]
+
+
+def test_a_class_the_parse_lost_a_namespace_of(tmp_path: Path) -> None:
+    """A class only declared in its namespace, whose members the parse reads
+    without it: still that class, unless the tree declares the other name."""
+    (tmp_path / "a.h").write_text("namespace a { namespace b { class Lone; class Two; } }\nclass Two;\n")
+    (tmp_path / "a.cpp").write_text(
+        '#include "a.h"\nvoid Lone::Go() {}\nvoid Two::Go() {}\n'
+        "namespace a { namespace b { class Kept { void Stop(); }; void Kept::Stop() {} "
+        "class Far { void Stop(); }; } void Far::Stop() {}\n"
+        "void f(b::Far* p, b::Kept* k) { p->Stop(); k->Stop(); } }\n")
+    assert _calls(tmp_path, "f") == ["Far::Stop", "Kept::Stop"]
+
+
+def test_a_definition_is_in_the_class_its_file_names(tmp_path: Path) -> None:
+    """``using namespace a::b;`` then ``void Window::Go() {}``; a definition
+    whose namespace the parse lost; and a name two namespaces have."""
+    (tmp_path / "w.h").write_text(
+        "namespace a { namespace b {\nstruct Item { void Use() {} };\n"
+        "struct Window { using Held = Item; void Go(); void Stop(); Held* item_; };\n"
+        "struct Twin { void Go(); Item* item_; };\n} namespace c {\n"
+        "struct Twin { void Go(); b::Item* item_; };\n} }\n")
+    (tmp_path / "w.cpp").write_text(
+        '#include "w.h"\nusing namespace a::b;\nvoid Window::Go() { item_->Use(); }\n')
+    (tmp_path / "x.cpp").write_text(
+        '#include "w.h"\nnamespace a { void Window::Stop() { item_->Use(); Held h; h.Use(); } '
+        "void Twin::Go() { item_->Use(); } }\n")
+    assert _calls(tmp_path, "Window::Go") == ["Item::Use"]
+    assert _calls(tmp_path, "Window::Stop") == ["Item::Use", "Item::Use"]
+    assert _calls(tmp_path, "Twin::Go") == ["?Use"]
+
+
+def test_a_class_declared_without_a_body_has_the_members_defined(tmp_path: Path) -> None:
+    (tmp_path / "a.cpp").write_text(
+        "namespace a { class Only; void Only::Go() {}\n"
+        "void f(Only* p) { p->Go(); p->Stop(); } }\n")
+    result = analyze_cpp(tmp_path)
+    named = {s.id: s.name for s in result.symbols}
+    assert [named[e.dst] for e in result.edges if e.dst in named and e.edge_type == "calls"] == [
+        "Only::Go"]
+
+
+def test_the_linkers_keep_what_the_analyzer_settled(tmp_path: Path) -> None:
+    """Through the whole run: the bound call, two receivers of one member name
+    in one caller, and no base member for the hidden one."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _tree(repo, "p->Draw(); shape_->Draw(); raw->Hidden(); raw->Scale(f());")
+    out = tmp_path / "map.json"
+    run_behavior_map(repo_root=repo, out_path=out, include_sketch_precomputed=False)
+    data = json.loads(out.read_text())
+    nodes = {n["id"]: n for n in data["nodes"]}
+    reached = {
+        nodes[e["dst"]]["name"] for e in data["edges"]
+        if e["type"] == "calls" and nodes[e["src"]]["name"] == "Studio::Run"
+        and nodes[e["dst"]]["kind"] != "external_symbol"
+    }
+    assert reached == {"Circle::Draw", "Shape::Draw"}
