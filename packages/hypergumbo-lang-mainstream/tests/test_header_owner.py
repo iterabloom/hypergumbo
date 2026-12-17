@@ -81,6 +81,18 @@ def _all_headers(root: Path) -> set[str]:
         {"a.h": ["cpp"]},
         id="hpp-only: the header C and C++ each left to the other",
     ),
+    pytest.param(
+        {"util.c": "int x(void) { return 0; }\n", "util.h": _PLAIN_HEADER,
+         "V.m": _OBJC_SOURCE, "V.h": _OBJC_HEADER, "Bridge.mm": _OBJC_SOURCE,
+         "Engine.h": "// the engine\nnamespace eng { class Core { public: int f(); }; }\n"},
+        {"util.h": ["c"], "V.h": ["objc"], "Engine.h": ["cpp"]},
+        id="objc-c-and-one-mm: a C header stays C's, a C++ one is C++'s",
+    ),
+    pytest.param(
+        {"a.cpp": "int x() { return 0; }\n", "a.h": _PLAIN_HEADER, "B.mm": _OBJC_SOURCE},
+        {"a.h": ["cpp"]},
+        id="cpp-and-mm: a C++ source still takes every unmarked header",
+    ),
 ])
 def test_every_header_has_exactly_one_owner(
     tmp_path: Path, files: dict[str, str], expected: dict[str, list[str]],
@@ -118,3 +130,29 @@ def test_c_syntax_is_not_objc(tmp_path: Path, text: str) -> None:
 
 def test_an_unreadable_header_is_c_family(tmp_path: Path) -> None:
     assert classify_dot_h_file(tmp_path / "missing.h") == "c_family"
+
+
+def test_one_mm_keeps_the_c_calls_through_a_c_header(tmp_path: Path) -> None:
+    """A lone ``.mm`` in an ObjC and C project: the C analyzer still owns
+    ``util.h``, so its inline ``twice`` calls the C ``add`` and ``use``
+    calls ``twice``, as without the ``.mm``."""
+    from hypergumbo_lang_mainstream.c import analyze_c
+
+    _write(tmp_path, {
+        "util.h": "#ifndef U\n#define U\nint add(int a, int b);\n"
+                  "static inline int twice(int a) { return add(a, a); }\n#endif\n",
+        "util.c": '#include "util.h"\nint add(int a, int b) { return a + b; }\n'
+                  "int use(void) { return twice(3); }\n",
+        "main.m": '#include "util.h"\n@implementation App\n- (int)run { return add(1, 2); }\n@end\n',
+        "bridge.mm": "@implementation Bridge\n- (void)go { }\n@end\n",
+    })
+    result = analyze_c(tmp_path)
+    names = {s.id: s.name for s in result.symbols}
+    calls = {(names.get(e.src), names.get(e.dst)) for e in result.edges if e.edge_type == "calls"}
+    assert {("twice", "add"), ("use", "twice")} <= calls
+
+
+def test_an_unreadable_header_goes_to_c_or_cpp(tmp_path: Path) -> None:
+    from hypergumbo_lang_mainstream.header_owner import HeaderOwnership
+
+    assert HeaderOwnership(tmp_path).owner(tmp_path / "missing.h") == "c"

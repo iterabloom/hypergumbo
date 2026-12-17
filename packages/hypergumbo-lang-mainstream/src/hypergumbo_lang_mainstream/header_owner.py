@@ -22,7 +22,8 @@ One rule, applied by all three finders, so each header has exactly one owner:
    ``#ifdef __OBJC__`` (``vulkan_metal.h``): only the ObjC grammar parses both
    halves.
 2. Otherwise C++ owns it if the repo holds any C++ file (source or
-   ``.hpp``/``.hxx``), else C.
+   ``.hpp``/``.hxx``); in a repo whose only C++ is Objective-C++ (``.mm``),
+   if it holds C++ itself; else C.
 
 An unmarked header goes to C or C++ even in a pure-ObjC project. It is C
 syntax by definition, and the ObjC analyzer emits only ObjC constructs, so
@@ -59,8 +60,11 @@ still owns them, and :func:`objcxx_headers` (and ``cpp.py``'s finder, for ``.mm`
 well, which parses their C++ view (``objcxx.py``: the ObjC respelled away) and
 emits the C++ the ObjC grammar cannot read (``class nsCocoaWindow``, the
 out-of-line ``nsCocoaWindow::Show``). Each construct has one owner, so nothing
-is emitted twice (``objcxx.py``). A ``.mm`` also counts as a C++ file for
-rule 2: an Objective-C++ project's unmarked headers are C++.
+is emitted twice (``objcxx.py``). A ``.mm`` alone does not make every
+unmarked header C++'s (rule 2): in a repository with ``.mm`` files and no
+other C++ file, an unmarked header goes to C++ only when it holds C++
+(:data:`_CPP_MARKER`) and stays C's otherwise, so a C library's header keeps
+its calls into the C sources beside it.
 """
 
 from __future__ import annotations
@@ -99,7 +103,7 @@ _NOT_CODE = re.compile(
 
 _READ_LIMIT = 65536
 
-_CPP_FILES = ["*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hxx", "*.mm"]
+_CPP_FILES = ["*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hxx"]
 
 
 def classify_dot_h_file(path: Path) -> Literal["objc", "c_family"]:
@@ -128,15 +132,24 @@ def holds_cpp(head: bytes) -> bool:
 
 
 class HeaderOwnership:
-    """The per-repository fact the rule needs, read once."""
+    """The per-repository facts the rule needs, read once: whether the repo
+    holds a C++ file (source or ``.hpp`` / ``.hxx``) and whether it holds an
+    Objective-C++ ``.mm``."""
 
     def __init__(self, repo_root: Path) -> None:
         self.has_cpp = any(find_files(repo_root, _CPP_FILES))
+        self.has_objcxx = not self.has_cpp and any(find_files(repo_root, ["*.mm"]))
 
     def owner(self, header: Path) -> HeaderOwner:
-        if classify_dot_h_file(header) == "objc":
+        try:
+            head = header.read_bytes()[:_READ_LIMIT]
+        except OSError:
+            head = b""
+        if _OBJC_MARKER.search(head):
             return "objc"
-        return "cpp" if self.has_cpp else "c"
+        if self.has_cpp or (self.has_objcxx and holds_cpp(head)):
+            return "cpp"
+        return "c"
 
 
 def headers_owned_by(repo_root: Path, lang: HeaderOwner) -> list[Path]:
