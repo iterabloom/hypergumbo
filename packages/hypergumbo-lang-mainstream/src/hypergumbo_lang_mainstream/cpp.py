@@ -2408,14 +2408,17 @@ class _CppTemplateMembers:
         ``f(const T&)`` and ``f(T&&)`` the one its value category chooses.
         None when the tree holds no definition, or several remain. The owner
         a definition is named under may have lost or gained an enclosing
-        namespace to parse recovery (``_cpp_undefined_forward_classes``)."""
+        namespace to parse recovery (``_cpp_undefined_forward_classes``): the
+        member of a longer or shorter name answers when the tree declares no
+        class of that name (it is then no other namespace's ``Tp<int>``)."""
         if reached is None:
             return None
         held = self._methods.get((_cpp_segments(reached.qualified)[-1], reached.method), ())
         found = [s for owner, s in held if owner == reached.qualified] or [
             s for owner, s in held
-            if f"::{owner}".endswith(f"::{reached.qualified}")
-            or f"::{reached.qualified}".endswith(f"::{owner}")
+            if not self.declared.defines(owner) and (
+                f"::{owner}".endswith(f"::{reached.qualified}")
+                or f"::{reached.qualified}".endswith(f"::{owner}"))
         ]
         if reached.at:
             found = [self._functions[p] for p in reached.at if p in self._functions]

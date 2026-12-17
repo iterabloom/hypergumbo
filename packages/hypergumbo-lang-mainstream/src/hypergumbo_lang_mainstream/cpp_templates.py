@@ -1179,6 +1179,10 @@ class CppTemplates:
 
     # -- questions -------------------------------------------------------
 
+    def defines(self, qualified: str) -> bool:
+        """Whether the tree has a class definition of this full name."""
+        return qualified in self._classes
+
     def specialized(self, owner: CppType, place: Place) -> bool:
         """Whether the class template ``owner`` writes has a specialization
         in the tree, of itself or of a member."""

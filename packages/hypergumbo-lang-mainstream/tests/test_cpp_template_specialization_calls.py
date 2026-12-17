@@ -534,6 +534,17 @@ def test_one_member_can_be_specialized_alone(tmp_path: Path) -> None:
     }
 
 
+def test_another_namespaces_member_is_not_the_one_declared(tmp_path: Path) -> None:
+    """``Tr<int>::W`` is declared and not defined here; ``x::Tr<int>::W`` is
+    another class's."""
+    assert _callers(tmp_path, (
+        "template <class P> struct Tr;\ntemplate <> struct Tr<int> { static void W(int); };\n"
+        "namespace x {\ntemplate <class P> struct Tr;\n"
+        "template <> struct Tr<int> { static void W(int) {} };\n}\n"
+        "void a() { Tr<int>::W(1); }\nvoid b() { x::Tr<int>::W(1); }\n"
+    )) == {"a": [None], "b": ["Tr<int>::W"]}
+
+
 def test_a_value_is_its_number_not_its_spelling(tmp_path: Path) -> None:
     """``G<0x10>`` is ``G<16>``. A constant's value is not read: where the
     template has a specialization for one, a number may be it."""
