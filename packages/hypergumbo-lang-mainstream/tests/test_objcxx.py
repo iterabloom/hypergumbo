@@ -140,6 +140,12 @@ def test_a_container_is_blanked_but_its_directives_kept() -> None:
     pytest.param("_Nonnull int* p;", id="clang qualifier alone"),
     pytest.param("f(q, ^(int e) { g(e); }); void (^cb)(int);", id="clang blocks alone"),
     pytest.param("// see @interface\nf(q, ^(int e) { g(e); });", id="blocks and ObjC text in a comment"),
+    # A C++ loop variable named ``in``, in a file a comment's ``@`` opens to
+    # the scan: no fast enumeration.
+    pytest.param("// @brief sum\nfor (auto in : ins) {}", id="range-for over a variable named in"),
+    pytest.param("// @brief\nfor (std::string in : lines) {}", id="qualified type, variable in"),
+    pytest.param("// @brief\nfor (int in = 0; in < n; ++in) {}", id="counting for, variable in"),
+    pytest.param("// @brief\nfor (int in, j; in < j;) {}", id="declarators, variable in"),
 ])
 def test_cpp_without_objc_is_unchanged(text: str) -> None:
     assert cpp_view(text.encode()) == text.encode()

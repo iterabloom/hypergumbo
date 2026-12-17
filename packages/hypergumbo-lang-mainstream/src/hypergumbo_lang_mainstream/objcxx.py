@@ -523,16 +523,27 @@ def _rewrite_caret(tokens: list[_Token], match: dict[int, int], k: int, out: byt
 def _rewrite_fast_enumeration(
     tokens: list[_Token], match: dict[int, int], opener: int, out: bytearray,
 ) -> bool:
-    """``for (T* x in xs)`` to the range-for ``for (T* x  : xs)``."""
+    """``for (T* x in xs)`` to the range-for ``for (T* x  : xs)``.
+
+    A fast enumeration's head holds no top-level ``;`` (a counting ``for``)
+    and its ``in`` is followed by the collection, an expression: an ``in``
+    followed by ``:``, ``=``, ``,``, ``;`` or ``)`` is a C++ variable of that
+    name (``for (auto in : ins)``, ``for (int in = 0; ..)``)."""
     close = match.get(opener)
     if close is None:
         return False
     top = _top_level(tokens, match, opener + 1, close)
+    if any(tokens[k].text == ";" for k in top):
+        return False
     for pos in range(1, len(top) - 1):
         tok = tokens[top[pos]]
-        if tok.kind == "id" and tok.text == "in" and tokens[top[pos - 1]].kind == "id":
+        if tok.kind == "id" and tok.text == "in" and tokens[top[pos - 1]].kind == "id" \
+                and tokens[top[pos + 1]].text not in _NOT_A_COLLECTION:
             out[tok.start:tok.end] = b" :"
             return True
-        if tok.text == ";":
-            return False
     return False
+
+
+#: What follows a C++ variable named ``in`` in a ``for`` head, and never
+#: starts the collection of a fast enumeration.
+_NOT_A_COLLECTION = frozenset({":", "=", ",", ";", ")"})
