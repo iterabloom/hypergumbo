@@ -1,0 +1,3 @@
+Original commit body from cf57e9a8fec9da923d6be09b52b7cb26c41cd569:
+
+The row scripts/prepare-release asks for before it can prepare 11.2.0. One line in CHANGELOG.md.
