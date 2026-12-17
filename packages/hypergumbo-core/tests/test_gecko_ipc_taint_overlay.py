@@ -34,6 +34,7 @@ from hypergumbo_core.taint import (
     TaintCatalogError,
     find_source_callers,
     load_full_taint_catalog,
+    overlays_declaring,
     propagate_taint_structural,
     shipped_taint_overlay_paths,
     shipped_taint_overlays,
@@ -204,7 +205,16 @@ def test_cli_overlay_flag_finds_the_flow(tmp_path: Path, capsys) -> None:
 def test_cli_without_the_flag_cannot_express_the_claim(tmp_path: Path, capsys) -> None:
     """Control: the label and zone exist only in the overlay."""
     assert _run(tmp_path, None) == 2
-    assert "ipc_message" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "ipc_message" in err
+    # The refusal names the overlay that declares the label.
+    assert "--taint-overlay gecko_ipc" in err
+
+
+def test_overlays_declaring_names_only_the_declaring_overlay() -> None:
+    assert overlays_declaring({"raw_memory_copy"}) == ["gecko_ipc"]
+    assert overlays_declaring({"ipc_message", "x"}) == ["gecko_ipc"]
+    assert overlays_declaring({"plaintext", "host_fs"}) == []
 
 
 def test_cli_unknown_overlay_is_bad_input(tmp_path: Path, capsys) -> None:

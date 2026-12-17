@@ -8067,7 +8067,23 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 taint_catalog.all_sink_zones(),
             )
         except ClaimsFileError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
+            # The vocabulary the error lists is the loaded one; a label or
+            # zone only a shipped overlay declares is named here with the
+            # flag that loads it.
+            from .taint import overlays_declaring
+            named = {
+                value for claim in claims
+                if claim.constraint_taint_flow is not None
+                for value in (claim.constraint_taint_flow.source_taint,
+                              claim.constraint_taint_flow.prohibited_sink_zone)
+            } - set(taint_catalog.all_source_labels()) - set(
+                taint_catalog.all_sink_zones())
+            hint = "".join(
+                f" The shipped overlay {name} declares it: pass "
+                f"--taint-overlay {name}."
+                for name in overlays_declaring(named)
+            )
+            print(f"Error: {exc}{hint}", file=sys.stderr)
             return EXIT_BAD_INPUT
         # Build per-language source/sink/sanitizer tables. Running
         # propagation per-language avoids cross-language short-name

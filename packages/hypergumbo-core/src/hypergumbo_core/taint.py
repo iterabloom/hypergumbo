@@ -2591,6 +2591,25 @@ def shipped_taint_overlays() -> dict[str, tuple[list[Path], list[Path]]]:
     return found
 
 
+def overlays_declaring(values: "AbstractSet[str]") -> list[str]:
+    """The shipped overlays whose source label or sink zone is in ``values``.
+
+    A claim naming ``ipc_message`` without ``--taint-overlay gecko_ipc`` is
+    refused as an unknown label (exit 2); this is what lets that refusal say
+    which overlay declares it, since the vocabulary it lists cannot.
+    """
+    names: list[str] = []
+    for name, (sources, sinks) in sorted(shipped_taint_overlays().items()):
+        declared = {
+            str(read_catalogue_yaml(path).get(key, ""))
+            for key, paths in (("taint_label", sources), ("zone", sinks))
+            for path in paths
+        }
+        if declared & set(values):
+            names.append(name)
+    return names
+
+
 def shipped_taint_overlay_paths(
     names: Sequence[str],
 ) -> tuple[list[Path], list[Path]]:
