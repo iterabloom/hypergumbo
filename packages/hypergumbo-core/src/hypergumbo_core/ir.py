@@ -129,6 +129,7 @@ import hashlib
 import inspect
 import json
 import platform
+import sys
 import types
 import uuid
 from dataclasses import dataclass, field
@@ -1390,7 +1391,8 @@ class Edge:
         if evidence_lang is None:
             cand = src.split(":", 1)[0] if ":" in src else None
             if cand in _known_languages_for_evidence():
-                evidence_lang = cand
+                # Interned: one string per language, not one per edge.
+                evidence_lang = sys.intern(cand)
         # Generate deterministic edge ID from src, dst, type, AND line
         # Line is included to ensure uniqueness for multiple call sites
         # edge_key excludes line for deduplication across passes
