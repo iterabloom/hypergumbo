@@ -411,6 +411,7 @@ from hypergumbo_core.analyze.base import (
     iter_tree,
     make_file_id,
     record_partial_parse,
+    skipping_failed_file,
     make_file_stable_id,
     make_route_stable_id,
     make_route_symbol,
@@ -2976,8 +2977,20 @@ def _extract_route_objects(
 
     Each entry in routes is (full_path, component_name, extra_meta) where
     extra_meta may contain 'loader_ref', 'action_ref', and 'lazy_import'.
+
+    Routes come out parent first, then its children, then the parent's next
+    sibling; the nested arrays are walked with a stack of their own, so a
+    configuration nested thousands deep is no ``RecursionError``.
     """
-    for child in array_node.children:
+    pending: list[tuple[Iterator["tree_sitter.Node"], str]] = [
+        (iter(array_node.children), parent_path),
+    ]
+    while pending:
+        children, parent_path = pending[-1]
+        child = next(children, None)
+        if child is None:
+            pending.pop()
+            continue
         if child.type != "object":
             continue
 
@@ -3040,10 +3053,10 @@ def _extract_route_objects(
             full_path = parent_path.rstrip("/") + "/" + path.lstrip("/") if parent_path else path
             routes.append((full_path, component, extra_meta))
             if children_array is not None:
-                _extract_route_objects(children_array, source, full_path, routes)
+                pending.append((iter(children_array.children), full_path))
         elif children_array is not None:  # pragma: no cover - layout route (no path)
             # Layout route (no path) — children inherit parent path
-            _extract_route_objects(children_array, source, parent_path, routes)
+            pending.append((iter(children_array.children), parent_path))
 
 
 def _extract_component_from_jsx(
@@ -3129,20 +3142,28 @@ def _get_receiver_name(member_expr: "tree_sitter.Node", source: bytes) -> str | 
     For 'fetchMock.get()', returns 'fetchMock'.
 
     Returns None if the receiver cannot be determined.
+
+    A chain is as long as the source writes it (``p.then(..).then(..)``, a
+    builder), so the walk down it is a loop, not a recursion.
     """
-    # Get the object part of the member_expression (first child before '.')
-    for child in member_expr.children:
-        if child.type == "identifier":
-            return _node_text(child, source).lower()
-        elif child.type == "call_expression":
-            # Chained call: router.route('/path').get()
-            # Recurse into the call's callee to find the root receiver
-            for subchild in child.children:
-                if subchild.type == "member_expression":
-                    return _get_receiver_name(subchild, source)
-        elif child.type == "member_expression":  # pragma: no cover
-            # Nested member: express.Router().get()
-            return _get_receiver_name(child, source)
+    node: "tree_sitter.Node | None" = member_expr
+    while node is not None:
+        inner = None
+        # Get the object part of the member_expression (first child before '.')
+        for child in node.children:
+            if child.type == "identifier":
+                return _node_text(child, source).lower()
+            elif child.type == "call_expression":
+                # Chained call: router.route('/path').get()
+                # Go on into the call's callee to find the root receiver
+                inner = next((c for c in child.children if c.type == "member_expression"), None)
+                if inner is not None:
+                    break
+            elif child.type == "member_expression":  # pragma: no cover
+                # Nested member: express.Router().get()
+                inner = child
+                break
+        node = inner
     return None
 
 
@@ -4643,12 +4664,15 @@ def _collect_type_identifiers(node: "tree_sitter.Node", source: bytes) -> list[s
     string, number, boolean, etc.
     """
     names: list[str] = []
-    if node.type == "type_identifier":
-        name = _node_text(node, source)
-        if name and name not in _TS_BUILTIN_TYPES:
-            names.append(name)
-    for child in node.children:
-        names.extend(_collect_type_identifiers(child, source))
+    # Its own stack, in document order: a type nests as deep as it is written.
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if current.type == "type_identifier":
+            name = _node_text(current, source)
+            if name and name not in _TS_BUILTIN_TYPES:
+                names.append(name)
+        stack.extend(reversed(current.children))
     return names
 
 
@@ -5344,11 +5368,21 @@ def _make_jsts_qualified_name(
     return sep.join(parts)
 
 
-def _ts_value_to_python(node: "tree_sitter.Node", source: bytes) -> str | int | float | bool | list | None:
+#: How deep ``_ts_value_to_python`` reads arrays into lists; one nested
+#: deeper is kept as its text. The value lands in a symbol's ``meta``, which
+#: every later step copies and serializes, so a list as deep as the source
+#: (``[[[...]]]``) would hand them the recursion this bound keeps out.
+_VALUE_ARRAY_DEPTH = 32
+
+
+def _ts_value_to_python(
+    node: "tree_sitter.Node", source: bytes, depth: int = 0,
+) -> str | int | float | bool | list | None:
     """Convert a tree-sitter AST node to a Python value representation.
 
     Handles strings, numbers, booleans, arrays, and identifiers.
-    Returns the value or a string representation for identifiers.
+    Returns the value or a string representation for identifiers. An array
+    nested deeper than ``_VALUE_ARRAY_DEPTH`` is its text.
     """
     if node.type == "string":
         # Strip quotes from string literals
@@ -5374,11 +5408,11 @@ def _ts_value_to_python(node: "tree_sitter.Node", source: bytes) -> str | int | 
             return text
     elif node.type in ("true", "false"):
         return node.type == "true"
-    elif node.type == "array":
+    elif node.type == "array" and depth < _VALUE_ARRAY_DEPTH:
         result = []
         for child in node.children:
             if child.type not in ("[", "]", ","):
-                result.append(_ts_value_to_python(child, source))
+                result.append(_ts_value_to_python(child, source, depth + 1))
         return result
     elif node.type == "identifier":
         # Return identifier as a string (variable reference)
@@ -5386,8 +5420,8 @@ def _ts_value_to_python(node: "tree_sitter.Node", source: bytes) -> str | int | 
     elif node.type == "member_expression":
         # Handle qualified names like AuthGuard.jwt
         return _node_text(node, source)
-    # For other types, return the text representation
-    return _node_text(node, source)  # pragma: no cover
+    # For other types, and an array nested past the bound, the text
+    return _node_text(node, source)
 
 
 def _extract_decorator_info(
@@ -7297,30 +7331,38 @@ def _pattern_binding_names(node: "tree_sitter.Node", source: bytes) -> list[str]
 
     Reads only binding positions: ``{a, b: c, d = 1}`` binds ``a``, ``c`` and
     ``d`` -- not ``b`` (a property key) and not anything in a default value.
+
+    A pattern nests as deep as the source writes it (``{a: {b: {c}}}``), so
+    the walk keeps its own stack rather than Python's: the names come out in
+    the order written, and a nesting thousands deep is no ``RecursionError``.
     """
-    t = node.type
-    if t in ("identifier", "shorthand_property_identifier_pattern"):
-        return [_node_text(node, source)]
-    if t in ("object_pattern", "array_pattern", "formal_parameters"):
-        out: list[str] = []
-        for c in node.named_children:
-            out.extend(_pattern_binding_names(c, source))
-        return out
-    if t == "pair_pattern":
-        value = node.child_by_field_name("value")
-        return _pattern_binding_names(value, source) if value is not None else []
-    if t in ("assignment_pattern", "object_assignment_pattern"):
-        left = node.child_by_field_name("left")
-        return _pattern_binding_names(left, source) if left is not None else []
-    if t in ("required_parameter", "optional_parameter"):
-        pattern = node.child_by_field_name("pattern")
-        return _pattern_binding_names(pattern, source) if pattern is not None else []
-    if t == "rest_pattern":
-        out = []
-        for c in node.named_children:
-            out.extend(_pattern_binding_names(c, source))
-        return out
-    return []
+    out: list[str] = []
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        t = n.type
+        if t in ("identifier", "shorthand_property_identifier_pattern"):
+            out.append(_node_text(n, source))
+        elif t in _PATTERN_CONTAINERS:
+            stack.extend(reversed(n.named_children))
+        elif t in _PATTERN_FIELD:
+            inner = n.child_by_field_name(_PATTERN_FIELD[t])
+            if inner is not None:
+                stack.append(inner)
+    return out
+
+
+#: Pattern nodes whose every named child is a pattern (``_pattern_binding_names``).
+_PATTERN_CONTAINERS = frozenset({"object_pattern", "array_pattern", "formal_parameters", "rest_pattern"})
+#: Pattern nodes with one binding field: a key's value, a default's left side,
+#: a TypeScript parameter's pattern (``_pattern_binding_names``).
+_PATTERN_FIELD = {
+    "pair_pattern": "value",
+    "assignment_pattern": "left",
+    "object_assignment_pattern": "left",
+    "required_parameter": "pattern",
+    "optional_parameter": "pattern",
+}
 
 
 def _is_require_binding(declarator: "tree_sitter.Node", source: bytes) -> bool:
@@ -7850,24 +7892,37 @@ def _registration_receiver(node: "tree_sitter.Node", source: bytes) -> str | Non
     ``program.command('x').description('d')`` reads ``program``,
     ``io.of('/ns')`` reads ``io`` and ``yargs(argv)`` reads ``yargs``. Any
     other expression (a subscript, ``new X()``, a parenthesis) reads ``None``.
+
+    The chain is walked down in a loop (it is as long as the source writes
+    it), the properties met on the way kept to be appended to its base.
     """
-    if node.type in ("identifier", "this"):
-        return _node_text(node, source)
-    if node.type == "member_expression":
-        obj = node.child_by_field_name("object")
-        prop = node.child_by_field_name("property")
-        if obj is None or prop is None or prop.type != "property_identifier":
-            return None
-        base = _registration_receiver(obj, source)
-        return f"{base}.{_node_text(prop, source)}" if base else None
-    if node.type == "call_expression":
-        fn = node.child_by_field_name("function")
+    properties: list[str] = []
+    base = ""  # every exit from the loop below that does not return sets it
+    while True:
+        if node.type in ("identifier", "this"):
+            base = _node_text(node, source)
+            break
+        if node.type == "member_expression":
+            obj = node.child_by_field_name("object")
+            prop = node.child_by_field_name("property")
+            if obj is None or prop is None or prop.type != "property_identifier":
+                return None
+            properties.append(_node_text(prop, source))
+            node = obj
+            continue
+        fn = node.child_by_field_name("function") if node.type == "call_expression" else None
         if fn is not None and fn.type == "identifier":
-            return _node_text(fn, source)
-        if fn is not None and fn.type == "member_expression":
-            inner = fn.child_by_field_name("object")
-            return _registration_receiver(inner, source) if inner is not None else None
-    return None
+            base = _node_text(fn, source)
+            break
+        inner = fn.child_by_field_name("object") if (
+            fn is not None and fn.type == "member_expression"
+        ) else None
+        if inner is None:
+            return None
+        node = inner
+    if not properties:
+        return base
+    return ".".join([base, *reversed(properties)]) if base else None
 
 
 def _registration_call_name(
@@ -9709,6 +9764,48 @@ def _get_parser_for_lang(
         return parser
 
 
+def _rel_or_abs(path: Path, repo_root: Path) -> str:
+    """``path`` relative to ``repo_root``, or as given when it is not under it."""
+    try:
+        return str(path.relative_to(repo_root))
+    except ValueError:  # pragma: no cover - defensive: every analysed file is under the root
+        return str(path)
+
+
+def _parse_js_ts_file(
+    file_path: Path, parser: "tree_sitter.Parser", source: bytes, run: AnalysisRun,
+    repo_root: Path,
+) -> tuple["_ParsedFile", list[Symbol]]:
+    """Pass 1 of one JavaScript/TypeScript file: its parse with the import
+    facts Pass 2 reads, and its symbols. Nothing is added to the run's
+    collections here, so a file that raises adds nothing."""
+    tree = parser.parse(source)
+    record_partial_parse(run, str(file_path.relative_to(repo_root)), tree)  # WI-bulaz
+    lang = _get_language_for_file(file_path)
+    # One walk serves every filtered pass of this file (``_NodeIndex``).
+    nodes = _NodeIndex(tree.root_node, (
+        _IMPORT_STATEMENTS, _VARIABLE_DECLARATORS, _VARIABLE_DECLARATIONS,
+        _TS_TYPE_DECLARATION_NODES,
+    ))
+    module_objects: set[str] = set()
+    ns_imports = _extract_namespace_imports(tree, source, module_objects, nodes)
+    nm_imports, nm_originals = _extract_named_imports(tree, source, nodes)
+    parsed = _ParsedFile(
+        path=file_path, tree=tree, source=source, lang=lang,
+        namespace_imports=ns_imports, named_imports=nm_imports,
+        named_import_originals=nm_originals,
+        default_export=_default_export_name(tree, source),
+        module_objects=frozenset(module_objects),
+        require_bindings=_require_bindings(tree, source, nodes),
+    )
+    symbols = _extract_symbols(
+        tree, source, file_path, lang, run, repo_root=repo_root, nodes=nodes,
+    )
+    del nodes
+    populate_docstrings_from_tree(tree.root_node, source, symbols)
+    return parsed, symbols
+
+
 def _parse_sfc_blocks(
     file_path: Path,
     blocks: list[SfcScriptBlock],
@@ -9940,41 +10037,26 @@ def _analyze_javascript_impl(
 
         try:
             source = file_path.read_bytes()
-            # Skip binary files: .ts extension is ambiguous between TypeScript
-            # and MPEG Transport Stream.  Null bytes in the first 8 KB indicate
-            # binary content (same heuristic git uses).
-            if b"\x00" in source[:8192]:
-                files_skipped += 1
-                continue
-            tree = parser.parse(source)
-            record_partial_parse(run, str(file_path.relative_to(repo_root)), tree)  # WI-bulaz
-            lang = _get_language_for_file(file_path)
-            # One walk serves every filtered pass of this file (``_NodeIndex``).
-            nodes = _NodeIndex(tree.root_node, (
-                _IMPORT_STATEMENTS, _VARIABLE_DECLARATORS, _VARIABLE_DECLARATIONS,
-                _TS_TYPE_DECLARATION_NODES,
-            ))
-            module_objects: set[str] = set()
-            ns_imports = _extract_namespace_imports(tree, source, module_objects, nodes)
-            nm_imports, nm_originals = _extract_named_imports(tree, source, nodes)
-            parsed_files.append(_ParsedFile(
-                path=file_path, tree=tree, source=source, lang=lang,
-                namespace_imports=ns_imports, named_imports=nm_imports,
-                named_import_originals=nm_originals,
-                default_export=_default_export_name(tree, source),
-                module_objects=frozenset(module_objects),
-                require_bindings=_require_bindings(tree, source, nodes),
-            ))
-            symbols = _extract_symbols(
-                tree, source, file_path, lang, run, repo_root=repo_root, nodes=nodes,
-            )
-            del nodes
-            populate_docstrings_from_tree(tree.root_node, source, symbols)
-            all_symbols.extend(symbols)
-            files_analyzed += 1
         except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
             files_skipped += 1
             run.record_failed_file(str(file_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")
+            continue
+        # Skip binary files: .ts extension is ambiguous between TypeScript
+        # and MPEG Transport Stream.  Null bytes in the first 8 KB indicate
+        # binary content (same heuristic git uses).
+        if b"\x00" in source[:8192]:
+            files_skipped += 1
+            continue
+        # A file that raises is skipped whole: its parsed file and its symbols
+        # are added together, after both are made (``skipping_failed_file``).
+        with skipping_failed_file(run, str(file_path.relative_to(repo_root)), "symbols") as failure:
+            parsed, symbols = _parse_js_ts_file(file_path, parser, source, run, repo_root)
+            parsed_files.append(parsed)
+            all_symbols.extend(symbols)
+        if failure.failed:
+            files_skipped += 1
+            continue
+        files_analyzed += 1
 
     # Analyze Svelte and Vue single-file components: one extractor and one
     # pass-1 helper serve both hosts, and each file yields one file symbol
@@ -9983,16 +10065,21 @@ def _analyze_javascript_impl(
         for file_path in find_sfc_files(repo_root, max_files=max_files):
             try:
                 source_text = file_path.read_text(encoding="utf-8", errors="replace")
+            except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
+                files_skipped += 1
+                run.record_failed_file(str(file_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")
+                continue
+            with skipping_failed_file(run, str(file_path.relative_to(repo_root)), "symbols") as failure:
                 sfc_parsed, sfc_symbols = _parse_sfc_blocks(
                     file_path, _extract_sfc_scripts(source_text), run,
                     repo_root=repo_root,
                 )
                 parsed_files.extend(sfc_parsed)
                 all_symbols.extend(sfc_symbols)
-                files_analyzed += 1
-            except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
+            if failure.failed:
                 files_skipped += 1
-                run.record_failed_file(str(file_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")
+                continue
+            files_analyzed += 1
 
     # Build global symbol registries
     global_symbols: dict[str, Symbol] = {}
@@ -10037,154 +10124,163 @@ def _analyze_javascript_impl(
     stage_begin("pass 2/3 edges", total=len(parsed_files), bytes_total=source_bytes)
     for pf in parsed_files:
         count_step(pf.path, len(pf.source))
-        # Look up the file pseudo-node by its canonical name (the
-        # repo-relative path the Pass 1 emitter stamped; INV-kokaj). Fall
-        # back to absolute path for repo_root-less callers.
-        try:
-            pf_name = str(pf.path.relative_to(repo_root))
-        except ValueError:  # pragma: no cover - defensive
-            pf_name = str(pf.path)
-        file_mod_sym = global_symbols.get(pf_name)
-        edges = _extract_edges(
-            pf.tree, pf.source, pf.path, pf.lang, run,
-            global_symbols, global_classes, pf.line_offset,
-            pf.namespace_imports or {},
-            resolver, class_resolver,
-            symbol_by_position,
-            pf.named_imports or {},
-            symbols_by_name,
-            module_symbol=file_mod_sym,
-            named_import_originals=pf.named_import_originals or {},
-            file_symbols=symbols_for_path(_symbols_by_path, str(pf.path), pf_name),
-            module_objects=pf.module_objects,
-            import_scope=import_scopes[pf_name],
-            files_by_rel=files_by_rel,
-            import_scopes=import_scopes,
-            package_index=package_index,
-            registration_contexts=registration_contexts,
-        )
-        # Emit module_attr_ref edges for attribute reads on imported modules
-        # and well-known JS/Node globals (``process``, ``window``,
-        # ``document``, ``navigator``; WI-lozug).  Pairs with the
-        # ``attributes:`` entries in io_primitives/javascript.yaml —
-        # without this emission, env_read / ipc_send / ipc_recv chains
-        # that target ``process.env`` / ``process.stdout`` / etc. would be
-        # silently inert.  The src is the innermost callable containing the
-        # read (``enclosing_symbols`` below, INV-fafol); a read outside any
-        # callable falls back to the file pseudo-symbol ``file_mod_sym``
-        # registered by Pass 1.
-        # The binding's module in the CALL path's spelling, scheme dropped
-        # (``node:path`` -> ``path``; WI-fiham), so a read and a call through
-        # one require name one module. Relative leaders are kept (INV-juvul).
-        combined_imports = {
-            **{name: _strip_import_scheme(module) for name, module in {
-                **(pf.namespace_imports or {}),
-                **(pf.named_imports or {}),
-            }.items()},
-            "process": "process",
-            "window": "window",
-            "document": "document",
-            "navigator": "navigator",
-        }
-        # file_mod_sym is registered by Pass 1 for every file in
-        # parsed_files (see the INV-kokaj file pseudo-node emission in
-        # ``_extract_symbols``), so it is non-None here.  A
-        # defensive ``is not None`` check is omitted intentionally.
-        attr_start = len(edges)
-        emit_module_attribute_refs(
-            pf.tree.root_node,
-            pf.source,
-            combined_imports,
-            file_mod_sym,
-            pf.lang,
-            edges,
-            node_kinds=("member_expression",),
-            object_field_names=("object",),
-            property_field_names=("property",),
-            pass_id=PASS_ID,
-            run_id=run.execution_id,
-            call_node_kinds=("call_expression",),
-            call_function_field_names=("function",),
-            # INV-hopib: record the call a stream is handed to.
-            carrier_call_kinds=("call_expression", "new_expression"),
-            # Anchor each read to the callable that performs it, not to the
-            # file (INV-fafol). Propagation pairs a source and a sink that
-            # share a caller, so a file-anchored source can never reach any
-            # sink: a file-anchored ``process.env.API_KEY`` read would never
-            # pair with an ``fs.writeFileSync`` in the function that reads it.
-            enclosing_symbols=symbols_for_path(
-                _symbols_by_path, str(pf.path), pf_name,
-            ),
-        )
-        _retarget_in_tree_module_attrs(
-            edges, attr_start, pf.path, symbols_by_name, run.execution_id,
-            _module_object_reads(pf),
-        )
-        # ADR-0015 Tier 1: automatic dataflow annotation from AST context
-        if _df_config is not None:
-            annotate_dataflow(edges, pf.tree, pf.source, _df_config)
-        all_edges.extend(edges)
+        # A file whose edges raise loses them and its registration contexts
+        # (gathered per file, added with its edges); its symbols stay.
+        with skipping_failed_file(run, _rel_or_abs(pf.path, repo_root), "edges"):
+            file_registrations: list[UsageContext] = []
+            # Look up the file pseudo-node by its canonical name (the
+            # repo-relative path the Pass 1 emitter stamped; INV-kokaj). Fall
+            # back to absolute path for repo_root-less callers.
+            try:
+                pf_name = str(pf.path.relative_to(repo_root))
+            except ValueError:  # pragma: no cover - defensive
+                pf_name = str(pf.path)
+            file_mod_sym = global_symbols.get(pf_name)
+            edges = _extract_edges(
+                pf.tree, pf.source, pf.path, pf.lang, run,
+                global_symbols, global_classes, pf.line_offset,
+                pf.namespace_imports or {},
+                resolver, class_resolver,
+                symbol_by_position,
+                pf.named_imports or {},
+                symbols_by_name,
+                module_symbol=file_mod_sym,
+                named_import_originals=pf.named_import_originals or {},
+                file_symbols=symbols_for_path(_symbols_by_path, str(pf.path), pf_name),
+                module_objects=pf.module_objects,
+                import_scope=import_scopes[pf_name],
+                files_by_rel=files_by_rel,
+                import_scopes=import_scopes,
+                package_index=package_index,
+                registration_contexts=file_registrations,
+            )
+            # Emit module_attr_ref edges for attribute reads on imported modules
+            # and well-known JS/Node globals (``process``, ``window``,
+            # ``document``, ``navigator``; WI-lozug).  Pairs with the
+            # ``attributes:`` entries in io_primitives/javascript.yaml —
+            # without this emission, env_read / ipc_send / ipc_recv chains
+            # that target ``process.env`` / ``process.stdout`` / etc. would be
+            # silently inert.  The src is the innermost callable containing the
+            # read (``enclosing_symbols`` below, INV-fafol); a read outside any
+            # callable falls back to the file pseudo-symbol ``file_mod_sym``
+            # registered by Pass 1.
+            # The binding's module in the CALL path's spelling, scheme dropped
+            # (``node:path`` -> ``path``; WI-fiham), so a read and a call through
+            # one require name one module. Relative leaders are kept (INV-juvul).
+            combined_imports = {
+                **{name: _strip_import_scheme(module) for name, module in {
+                    **(pf.namespace_imports or {}),
+                    **(pf.named_imports or {}),
+                }.items()},
+                "process": "process",
+                "window": "window",
+                "document": "document",
+                "navigator": "navigator",
+            }
+            # file_mod_sym is registered by Pass 1 for every file in
+            # parsed_files (see the INV-kokaj file pseudo-node emission in
+            # ``_extract_symbols``), so it is non-None here.  A
+            # defensive ``is not None`` check is omitted intentionally.
+            attr_start = len(edges)
+            emit_module_attribute_refs(
+                pf.tree.root_node,
+                pf.source,
+                combined_imports,
+                file_mod_sym,
+                pf.lang,
+                edges,
+                node_kinds=("member_expression",),
+                object_field_names=("object",),
+                property_field_names=("property",),
+                pass_id=PASS_ID,
+                run_id=run.execution_id,
+                call_node_kinds=("call_expression",),
+                call_function_field_names=("function",),
+                # INV-hopib: record the call a stream is handed to.
+                carrier_call_kinds=("call_expression", "new_expression"),
+                # Anchor each read to the callable that performs it, not to the
+                # file (INV-fafol). Propagation pairs a source and a sink that
+                # share a caller, so a file-anchored source can never reach any
+                # sink: a file-anchored ``process.env.API_KEY`` read would never
+                # pair with an ``fs.writeFileSync`` in the function that reads it.
+                enclosing_symbols=symbols_for_path(
+                    _symbols_by_path, str(pf.path), pf_name,
+                ),
+            )
+            _retarget_in_tree_module_attrs(
+                edges, attr_start, pf.path, symbols_by_name, run.execution_id,
+                _module_object_reads(pf),
+            )
+            # ADR-0015 Tier 1: automatic dataflow annotation from AST context
+            if _df_config is not None:
+                annotate_dataflow(edges, pf.tree, pf.source, _df_config)
+            all_edges.extend(edges)
+            registration_contexts.extend(file_registrations)
 
     # Pass 3: Extract usage contexts for call-based frameworks
     all_usage_contexts: list[UsageContext] = []
     stage_begin("pass 3/3 usages", total=len(parsed_files), bytes_total=source_bytes)
     for pf in parsed_files:
         count_step(pf.path, len(pf.source))
-        # One walk serves every extractor of this file (``_NodeIndex``).
-        nodes = _NodeIndex(pf.tree.root_node, _USAGE_CONTEXT_GROUPS)
-        # Express-style route calls (app.get, router.post, etc.)
-        usage_contexts = _extract_express_usage_contexts(
-            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset,
-            symbol_by_position, nodes,
-        )
-        all_usage_contexts.extend(usage_contexts)
-
-        # Hapi config-object route calls (server.route({ method, path, handler }))
-        hapi_contexts = _extract_hapi_usage_contexts(
-            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
-        )
-        all_usage_contexts.extend(hapi_contexts)
-
-        # Next.js file-based route exports (pages/ and app/ directories)
-        nextjs_contexts = _extract_nextjs_usage_contexts(
-            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
-        )
-        all_usage_contexts.extend(nextjs_contexts)
-
-        # Library exports from index files (index.ts, index.js, etc.)
-        library_contexts = _extract_library_export_contexts(
-            pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
-        )
-        all_usage_contexts.extend(library_contexts)
-
-        # SPA bootstrap calls (createRoot, ReactDOM.render, hydrateRoot, etc.)
-        try:
-            pf_name = str(pf.path.relative_to(repo_root))
-        except ValueError:  # pragma: no cover - defensive
-            pf_name = str(pf.path)
-        file_mod_sym = global_symbols.get(pf_name)
-        if file_mod_sym is not None:
-            bootstrap_contexts = _extract_app_bootstrap_contexts(
-                pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
+        # A file whose extractors raise adds none of its contexts.
+        with skipping_failed_file(run, _rel_or_abs(pf.path, repo_root), "usage contexts"):
+            file_contexts: list[UsageContext] = []
+            # One walk serves every extractor of this file (``_NodeIndex``).
+            nodes = _NodeIndex(pf.tree.root_node, _USAGE_CONTEXT_GROUPS)
+            # Express-style route calls (app.get, router.post, etc.)
+            usage_contexts = _extract_express_usage_contexts(
+                pf.tree, pf.source, pf.path, global_symbols, pf.line_offset,
+                symbol_by_position, nodes,
             )
-            all_usage_contexts.extend(bootstrap_contexts)
+            file_contexts.extend(usage_contexts)
 
-            # HTTP/GraphQL server-handler calls (startStandaloneServer,
-            # runHttpQuery, executeHTTPGraphQLRequest, http.createServer
-            # family, bare createServer). These UCs feed the usage:kind:call
-            # patterns in graphql.yaml / node-http.yaml (WI-tisam, INV-rolul).
-            http_handler_contexts = _extract_http_handler_contexts(
-                pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
+            # Hapi config-object route calls (server.route({ method, path, handler }))
+            hapi_contexts = _extract_hapi_usage_contexts(
+                pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
             )
-            all_usage_contexts.extend(http_handler_contexts)
+            file_contexts.extend(hapi_contexts)
 
-            # Electron preload scripts: a contextBridge exposure in this
-            # file, or the file a webPreferences.preload literal names
-            # (electron.yaml api_bridge / preload_script; WI-jilik).
-            all_usage_contexts.extend(_extract_electron_preload_contexts(
-                pf.tree, pf.source, pf.path, pf_name, file_mod_sym,
-                global_symbols, pf.line_offset, nodes,
-            ))
+            # Next.js file-based route exports (pages/ and app/ directories)
+            nextjs_contexts = _extract_nextjs_usage_contexts(
+                pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
+            )
+            file_contexts.extend(nextjs_contexts)
+
+            # Library exports from index files (index.ts, index.js, etc.)
+            library_contexts = _extract_library_export_contexts(
+                pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
+            )
+            file_contexts.extend(library_contexts)
+
+            # SPA bootstrap calls (createRoot, ReactDOM.render, hydrateRoot, etc.)
+            try:
+                pf_name = str(pf.path.relative_to(repo_root))
+            except ValueError:  # pragma: no cover - defensive
+                pf_name = str(pf.path)
+            file_mod_sym = global_symbols.get(pf_name)
+            if file_mod_sym is not None:
+                bootstrap_contexts = _extract_app_bootstrap_contexts(
+                    pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
+                )
+                file_contexts.extend(bootstrap_contexts)
+
+                # HTTP/GraphQL server-handler calls (startStandaloneServer,
+                # runHttpQuery, executeHTTPGraphQLRequest, http.createServer
+                # family, bare createServer). These UCs feed the usage:kind:call
+                # patterns in graphql.yaml / node-http.yaml (WI-tisam, INV-rolul).
+                http_handler_contexts = _extract_http_handler_contexts(
+                    pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
+                )
+                file_contexts.extend(http_handler_contexts)
+
+                # Electron preload scripts: a contextBridge exposure in this
+                # file, or the file a webPreferences.preload literal names
+                # (electron.yaml api_bridge / preload_script; WI-jilik).
+                file_contexts.extend(_extract_electron_preload_contexts(
+                    pf.tree, pf.source, pf.path, pf_name, file_mod_sym,
+                    global_symbols, pf.line_offset, nodes,
+                ))
+            all_usage_contexts.extend(file_contexts)
     stage_end()
     # The registration contexts recorded in Pass 2 go after the framework
     # extractors' own (route, bootstrap, preload) contexts of the same calls.
