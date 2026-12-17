@@ -339,6 +339,24 @@ int last() { return 0; }
     assert {"After::h", "last", "guarded", "other"} <= set(symbols)
 
 
+def test_a_long_continued_directive_is_read_once() -> None:
+    """Each table macro in a backslash-continued ``#define`` asked whether it
+    is on a directive line: answered from one pass over the file's lines, not
+    by walking back over the continuation lines for each (20,000 lines took
+    about 30 s that way, quadratic; one pass takes a fraction of a second)."""
+    import time
+
+    lines = 20000
+    source = b"#define BIG_MAP \\\n" + b"".join(
+        b"  NS_INTERFACE_MAP_ENTRY(nsIFoo%d) \\\n" % i for i in range(lines)
+    ) + b"  /* end */\nNS_IMPL_ADDREF(Foo)\n"
+    tree = tree_sitter.Parser(_CPP).parse(source)
+    began = time.process_time()
+    calls = xpcom_macro_calls(tree, source)
+    assert time.process_time() - began < 3.0
+    assert [c.name for c in calls] == ["NS_IMPL_ADDREF"]
+
+
 def test_a_macro_member_has_no_docstring(tmp_path: Path) -> None:
     text = """\
 /// Docs for the class.

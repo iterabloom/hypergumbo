@@ -88,6 +88,7 @@ NOT modelled
 """
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, Iterable, Literal, NamedTuple, Optional
@@ -434,19 +435,36 @@ def _strip_comments(text: str) -> str:
     return re.sub(r"/\*.*?\*/|//[^\n]*", " ", text, flags=re.S)
 
 
-def _on_directive_line(source: bytes, start: int) -> bool:
-    """Whether byte ``start`` is on a preprocessor directive's line,
+#: A line that opens a preprocessor directive: ``#`` after blanks.
+_DIRECTIVE_START = re.compile(rb"[ \t]*#")
+_NEWLINE = re.compile(rb"\n")
+
+
+class _DirectiveLines:
+    """Which bytes of a file are on a preprocessor directive's logical line,
     continuation lines included (``#undef NS_IMPL_ADDREF``, ``#if
-    defined(NS_DECL_FOO) && \\`` then the next line)."""
-    line = source.rfind(b"\n", 0, start) + 1
-    while line > 0:
-        last = line - 2  # the byte before the previous line's newline
-        if last >= 0 and source[last] == 0x0D:
-            last -= 1
-        if last < 0 or source[last] != 0x5C:
-            break
-        line = source.rfind(b"\n", 0, line - 1) + 1
-    return source[line:start].lstrip(b" \t").startswith(b"#")
+    defined(NS_DECL_FOO) && \\`` then the next line).
+
+    One pass over the file's lines marks each as on a directive or not (a
+    line continues the logical line before it when that one ends with a
+    backslash, before a ``\\r\\n`` too); a question is then a binary
+    search. Walking back over the continuation lines for each macro name
+    costs, inside a ``#define`` of n continued lines, n steps per name."""
+
+    def __init__(self, source: bytes) -> None:
+        self._starts = [0, *(m.end() for m in _NEWLINE.finditer(source))]
+        self._on: list[bool] = []
+        on = False
+        for start in self._starts:
+            last = start - 2  # the byte before the previous line's newline
+            if last >= 0 and source[last] == 0x0D:
+                last -= 1
+            if last < 0 or source[last] != 0x5C:
+                on = _DIRECTIVE_START.match(source, start) is not None
+            self._on.append(on)
+
+    def __contains__(self, byte: int) -> bool:
+        return self._on[bisect.bisect_right(self._starts, byte) - 1]
 
 
 def _split_args(text: str) -> tuple[str, ...]:
@@ -490,6 +508,7 @@ def xpcom_macro_calls(
         return []
     calls: list[MacroCall] = []
     position = 0
+    directives: Optional[_DirectiveLines] = None
     for match in _MACRO_TOKEN.finditer(source):
         if match.start() < position:
             continue  # inside the previous call's arguments
@@ -507,7 +526,9 @@ def xpcom_macro_calls(
                 continue
             args = _split_args(_strip_comments(source[after + 1:closing - 1].decode("utf-8", "replace")))
             end = closing
-        if _on_directive_line(source, match.start()) or not _is_code(tree, match.start(), match.end()):
+        if directives is None:
+            directives = _DirectiveLines(source)
+        if match.start() in directives or not _is_code(tree, match.start(), match.end()):
             continue
         calls.append(MacroCall(name, match.start(), end, args))
         position = end
