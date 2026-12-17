@@ -1010,6 +1010,14 @@ def _extract_message_selector(node: "tree_sitter.Node", source: bytes) -> str | 
             continue
         # Check if NEXT sibling is ":"
         next_child = children[i + 1] if i + 1 < len(children) else None
+        if next_child is not None and next_child.type == ":" and (
+            source[next_child.end_byte:next_child.end_byte + 1] == b":"
+            or source[max(child.start_byte - 2, 0):child.start_byte] == b"::"
+        ):
+            # Objective-C++: a C++ name in an argument (``[d setObject:
+            # nsCocoaUtils::ToNSString(s) forKey:k]``) is read as keywords
+            # by a grammar with no ``::``; its parts are no keyword.
+            continue
         if next_child is not None and next_child.type == ":":
             # Keyword part: identifier before ":"
             parts.append(node_text(child, source) + ":")

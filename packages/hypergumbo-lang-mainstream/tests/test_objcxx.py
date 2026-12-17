@@ -270,3 +270,13 @@ def test_an_overloaded_name_binds_nothing(tmp_path: Path) -> None:
     k_calls = [e for e in analyze_cpp(tmp_path).symbols if e.name == "K::f"]
     assert len(k_calls) >= 2  # reach: both overloads are there to choose from
 
+
+def test_a_cpp_name_in_a_send_argument_is_no_selector_keyword(tmp_path: Path) -> None:
+    _write(tmp_path, {"a.mm": (
+        "void f(NSDictionary* d, int s) {\n"
+        "  [d setObject:nsCocoaUtils::ToNSString(s) forKey:mozilla::widget::kKey];\n"
+        "  [d setObject:s forKey:s];\n"
+        "}\n"
+    )})
+    names = [(e.meta or {}).get("callee_name") for e in analyze_objc(tmp_path).edges if e.edge_type == "calls"]
+    assert names == ["setObject:forKey:", "setObject:forKey:"]  # the second: control
