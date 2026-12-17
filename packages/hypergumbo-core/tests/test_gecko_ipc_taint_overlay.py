@@ -175,7 +175,8 @@ class _Args:
     pass
 
 
-def _run(tmp_path: Path, overlays: list[str] | None) -> int:
+def _run(tmp_path: Path, overlays: list[str] | None,
+         no_default_overlays: bool = False) -> int:
     claims = tmp_path / "claims.yaml"
     claims.write_text(yaml.dump({"claims": [{
         "id": "GECKO-IPC-1",
@@ -190,6 +191,7 @@ def _run(tmp_path: Path, overlays: list[str] | None) -> int:
     args.claims = str(claims)
     args.json_output = False
     args.taint_overlay = overlays
+    args.no_default_overlays = no_default_overlays
     return cmd_verify_claims(args)
 
 
@@ -228,3 +230,12 @@ def test_parser_takes_repeatable_taint_overlay() -> None:
         "verify-claims", "--claims", "c.yaml",
         "--taint-overlay", "gecko_ipc", "--taint-overlay", "other"])
     assert args.taint_overlay == ["gecko_ipc", "other"]
+
+
+def test_cli_overlay_with_no_default_overlays_says_why(tmp_path: Path, capsys) -> None:
+    """A community overlay named alongside --no-default-overlays is omitted;
+    the refusal says so instead of asking for the flag already given."""
+    assert _run(tmp_path, ["gecko_ipc"], no_default_overlays=True) == 2
+    err = capsys.readouterr().err
+    assert "--no-default-overlays omits" in err
+    assert "pass --taint-overlay" not in err

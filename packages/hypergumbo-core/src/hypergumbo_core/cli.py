@@ -8078,7 +8078,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                               claim.constraint_taint_flow.prohibited_sink_zone)
             } - set(taint_catalog.all_source_labels()) - set(
                 taint_catalog.all_sink_zones())
+            asked = set(getattr(args, "taint_overlay", None) or [])
             hint = "".join(
+                f" The shipped overlay {name} declares it, and its rows are "
+                f"community rows, which --no-default-overlays omits."
+                if name in asked else
                 f" The shipped overlay {name} declares it: pass "
                 f"--taint-overlay {name}."
                 for name in overlays_declaring(named)
