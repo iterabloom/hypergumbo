@@ -563,3 +563,25 @@ def test_a_macro_made_member_says_who_calls_it(tmp_path: Path) -> None:
         "Pond::cycleCollection::TraverseNative": "cycle_collector",
         "Pond::cycleCollection::Unlink": "cycle_collector",
     }
+
+
+def test_a_blanking_with_more_damage_is_not_kept(tmp_path: Path) -> None:
+    """``NS_DECL_NSIMS{G)X``, a damaged call, blanks to a parse with more
+    damage than the file's own: the file's own parse is kept, and the members
+    ``NS_DECL_ISUPPORTS`` declares are still found in it, the macro read
+    there as a name."""
+    from hypergumbo_core.analyze.c_family import c_family_parse_damage
+
+    source = (
+        b"class Msg final : public nsIMsg {\n  NS_DECL_ISUPPORTS\n"
+        b"  NS_DECL_NSIMS{G)X\n  nsString mCategory;\n\n};\n};\n"
+    )
+    parser = tree_sitter.Parser(_CPP)
+    plain = parser.parse(source)
+    calls = xpcom_macro_calls(plain, source, frozenset())
+    _, blanked = xpcom_parse(parser, source, calls, _cpp_macro_respelling)
+    assert c_family_parse_damage(blanked) > c_family_parse_damage(plain)
+    _, tree = CppAnalyzer().parse_source(parser, source)
+    assert c_family_parse_damage(tree) == c_family_parse_damage(plain)
+    symbols = _analyze(tmp_path, {"msg.cpp": source.decode()})
+    assert symbols["Msg"].meta["override_members"] == ["AddRef", "QueryInterface", "Release"]

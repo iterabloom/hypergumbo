@@ -4928,7 +4928,12 @@ class CppAnalyzer(TreeSitterAnalyzer):
         with no ERROR, as a function ``Closure``), the best parse with its
         class macros blanked (``_cpp_reparse``; WI-divus); for a
         file that calls Gecko's XPCOM macros, those calls blanked first and
-        the class macros then whenever that adds no damage (``xpcom_parse``). The
+        the class macros then whenever that adds no damage (``xpcom_parse``),
+        kept when its damage is no greater than the parse it started from's
+        (a damaged call, ``NS_DECL_NSIFOO{`` with a stray brace, can blank
+        badly); else the file goes on as one with no calls. The members the
+        calls declare are found either way (``_emit_xpcom_members`` reads the
+        calls from the source). The
         analyzer reads text from the bytes, which the respelling does not
         change; both passes reparse through here, so they read one tree.
         An Objective-C++ file is first replaced by its C++ view
@@ -4948,8 +4953,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
         calls = xpcom_macro_calls(tree, parsed, self._xpcom_foreign or frozenset())
         text, tree = _cpp_blank_attribute_macros(parser, tree, parsed)
         if calls:
-            text, tree = xpcom_parse(parser, text, calls, _cpp_macro_respelling)
-            return source, _cpp_respell_heads(parser, tree, text, parsed)
+            blanked, retry = xpcom_parse(parser, text, calls, _cpp_macro_respelling)
+            if c_family_parse_damage(retry) <= c_family_parse_damage(tree):
+                return source, _cpp_respell_heads(parser, retry, blanked, parsed)
         if not tree.root_node.has_error and not cpp_misread_class_heads(tree, text):
             return source, tree
         return source, _cpp_reparse(parser, tree, text)

@@ -548,11 +548,17 @@ def xpcom_parse(
 
 
 def _scope_of(tree: "tree_sitter.Tree", call: MacroCall) -> "tree_sitter.Node":
-    """The node around ``call`` in the blanked parse: the smallest node over
-    the blanked bytes, through any ``#if`` / ``#ifdef`` / ``#else`` around it."""
+    """The node around ``call``: the smallest node over its bytes, through any
+    ``#if`` / ``#ifdef`` / ``#else`` around it, and through any node that
+    begins inside the call. In the blanked parse no node begins inside it
+    (its bytes are spaces); in the plain parse, kept when the blanked one has
+    more damage, the macro is read as a name, or as a declaration it heads,
+    and the scope is what holds those."""
     node = tree.root_node.descendant_for_byte_range(call.start, call.end)
     assert node is not None  # pragma: no cover - the root spans every byte
-    while node.type in _PREPROC_BRANCHES and node.parent is not None:
+    while node.parent is not None and (
+        node.type in _PREPROC_BRANCHES or node.start_byte >= call.start
+    ):
         node = node.parent
     return node
 
