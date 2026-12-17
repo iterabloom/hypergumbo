@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Value-flow rows for C++, the third half of the Gecko IPC overlay.
+#
+# NOT LOADED BY DEFAULT: read only by `verify-claims --taint-overlay gecko_ipc`,
+# beside taint_sources/overlays/ and taint_sinks/overlays/ of the same name.
+# cxx_value_flow.py is the reader, and its docstring says what the rows mean.
+#
+# Those two files say WHICH calls read and copy; the engine behind them knows
+# only that one function calls both. These rows add what a value needs: the
+# argument a read FILLS, and the argument position that makes a use dangerous.
+provenance: community
+retrieved: 2026-12-17
+description: "A value read from an IPC message, by the argument it is written through"
+language: cpp
+taint_label: ipc_message
+
+sources:
+  - functions: [ReadParam, ReadIPDLParam, "ParamTraits::Read"]
+    out_argument: -1        # the last one: ReadIPDLParam also takes an actor
+    module: chrome/common/ipc_message_utils
+  - methods: [ReadBool, ReadShort, ReadInt16, ReadUInt16, ReadInt, ReadLong, ReadULong,
+              ReadSize, ReadInt64, ReadUInt32, ReadUInt64, ReadDouble, ReadIntPtr,
+              ReadUnsignedChar, ReadScalar, ReadLength]
+    receiver_types: [MessageReader, Message, Pickle]
+    out_argument: -1
+    module: chrome/common/ipc_message_utils
+
+# A use is a sink only in these positions, and only where nothing bounded the
+# value on the way. `constructs` are the uses that are not calls; raw_index and
+# pointer_arithmetic need a base DECLARED as a raw array or pointer in the
+# function, its parameters or the file (an nsTArray, Span or std::array index
+# is bounds-checked, and a base of unknown type is not reported).
+sinks:
+  - zone: raw_memory_copy
+    functions: [memcpy, memmove]
+    arguments: {0: destination pointer, 1: source pointer, 2: length}
+    module: string
+  - zone: raw_memory_copy
+    functions: [PodCopy, PodMove]
+    arguments: {0: destination pointer, 1: source pointer, 2: element count}
+    module: mozilla/PodOperations
+  - zone: raw_memory_copy
+    methods: [ReadBytesInto]
+    receiver_types: [MessageReader, MessageBufferReader]
+    arguments: {1: length}
+    module: chrome/common/ipc_message_utils
+  - zone: allocation_size
+    functions: [malloc, moz_xmalloc, alloca, js_malloc]
+    arguments: {0: size}
+    module: stdlib
+  - zone: allocation_size
+    functions: [calloc, moz_xcalloc]
+    arguments: {0: element count, 1: element size}
+    module: stdlib
+  - zone: allocation_size
+    functions: [realloc, moz_xrealloc]
+    arguments: {1: size}
+    module: stdlib
+  - zone: allocation_size
+    methods: [AllocateBytes]
+    receiver_types: [BufferList]
+    arguments: {0: size}
+    module: mozilla/BufferList
+
+constructs:
+  array_new: allocation_size
+  raw_index: raw_index
+  pointer_arithmetic: pointer_arithmetic
+
+# Macros and functions that decide a condition or end the path.
+asserts: [MOZ_RELEASE_ASSERT, MOZ_DIAGNOSTIC_ASSERT, NS_ENSURE_TRUE, NS_ENSURE_TRUE_VOID, CHECK]
+# Absent from a release build, so neither a check nor a use.
+debug_only_name: "^(?:MOZ_ASSERT|NS_ASSERT|DCHECK|MOZ_LOG$)"
+condition_wrappers: [NS_WARN_IF, MOZ_LIKELY, MOZ_UNLIKELY]
+no_return: [MOZ_CRASH, MOZ_CRASH_UNSAFE, MOZ_CRASH_UNSAFE_PRINTF, MOZ_ASSERT_UNREACHABLE_CRASH,
+            NS_ABORT_OOM, NS_RUNTIMEABORT, mozalloc_handle_oom, mozalloc_abort, abort, exit, _exit]
+# min-like: the result is bounded by whichever argument is trusted.
+bounding: [min, clamp, PR_MIN, XPCOM_MIN]
+# A call whose name says it sizes storage. The value handed to it is not checked,
+# but what is later copied into or indexed may have been sized by that very value.
+sizing_name: "(?i)alloc|resize|reserve|setlength|setcapacity|ensurecapacity|appendelements|insertelements|makeunique|make_unique|growby"
+# A statement-level call whose name says it validates ends the value's unchecked life.
+checking_name: "(?i)valid|check|verify|ensure|assert|legal|clamp|issafe"

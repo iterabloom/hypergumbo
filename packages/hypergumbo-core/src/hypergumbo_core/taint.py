@@ -876,6 +876,12 @@ class TaintFlowFinding:
     #: A set, not a route: a collapsed row unions its members' sets, and one
     #: chain's order would claim a single route the group does not have.
     source_returned_by: tuple[str, ...] = ()
+    #: The value's own route, for a flow that was followed value by value
+    #: (``cxx_value_flow``): where it was read, each call it was passed at, and
+    #: the position it is used in, each with ``path:line`` and the expression.
+    #: ``path`` names functions only, and a sink that is not a call (an index,
+    #: pointer arithmetic) has no symbol of its own. Empty for every other flow.
+    value_route: tuple[str, ...] = ()
     #: How many (source call site, sink call site) pairs this finding stands
     #: for. 1 for an uncollapsed or adjudicated finding. Kept so the pair count
     #: stays available to a consumer that wants it rather than being traded
@@ -978,6 +984,7 @@ class TaintFlowFinding:
             "collapsed_flow_count": self.collapsed_flow_count,
             # The value reached ``source_symbol`` by return (INV-komoj).
             "source_returned_by": list(self.source_returned_by),
+            "value_route": list(self.value_route),
         }
 
 
@@ -2571,7 +2578,8 @@ _TAINT_SINKS_DIR = Path(__file__).parent / "taint_sinks"
 
 #: Opt-in overlays ship one level down, ``taint_sources/overlays/<name>.yaml``
 #: and ``taint_sinks/overlays/<name>.yaml``, where the default loader's
-#: top-level glob never reads them. A run names one with ``--taint-overlay``.
+#: top-level glob never reads them (their C++ value-flow rows are
+#: ``taint_value_flow/<name>.yaml``, read by ``cxx_value_flow`` alone). A run names one with ``--taint-overlay``.
 _TAINT_OVERLAY_SUBDIR = "overlays"
 
 
