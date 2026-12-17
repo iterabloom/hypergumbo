@@ -1,0 +1,13 @@
+Original commit body from 4dc3ec6dec68babffaf46623c7410f99f85db9fa:
+
+Type-checker backends are used once they are installed, `hypergumbo install-backend NAME` installs one with what it needs, and hypergumbo asks before a backend runs the analysed repository's code.
+
+**Installed means on.** scip-python and scip-typescript execute nothing from the repository and are used without asking. rust-analyzer and scip-java run the repository's build, so hypergumbo asks first (yes, always, no, never). With no terminal to ask at it exits 2 unless `--backend` (repeatable, `tree-sitter` for none), an environment variable or a recorded decision answers. Rust is asked about only where rust-analyzer looks: a `Cargo.toml` at the root or one directory down. ADR-0045 ruling 9.
+
+**`install-backend`.** Programs go into hypergumbo's own data directory; Node.js, a JDK or a Rust toolchain is added there when the machine has none. Downloads are checked against SHA-256 values shipped in the release. `add-extras` and `remove-extras` cover every backend. The embedding model is pinned to one revision and checked the same way.
+
+**Docs.** The allowlist review page starts from `pip install` and says which steps use hypergumbo. The README's security section is shorter, with its details in SECURITY.md. The allowlist's heading says agents wrote its entries.
+
+**Governance file.** ALLOWED_WEBSITES.md gains static.rust-lang.org (owner approval 2026-12-16).
+
+**Checked.** The pre-PR run with the final checks: 51,411 tests passed, all 25 self-claims unchanged on the default and the typed map, every package at 100% coverage alone. Commits after it change docs and comment text; their related tests pass. All four backends were installed from nothing on Linux and answered correctly. Not tested: macOS, and the compiler-install commands for Linux distributions other than this machine's.
