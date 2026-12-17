@@ -337,6 +337,7 @@ from hypergumbo_core.analyze.c_family import (
     c_family_file_scope_variables, c_family_has_c_linkage, c_family_in_unnamed_namespace,
     c_family_is_static, c_family_is_value_operand,
     c_family_parameter_list, c_family_parameters,
+    CFamilyAncestors, c_family_around,
     c_family_callable_label, c_family_function_qualifiers, c_family_parse_damage,
     c_family_scope_chain, c_family_with_guards,
 )
@@ -2767,6 +2768,7 @@ def _cpp_hashed_parameters(meta: Optional[dict[str, Any]]) -> Optional[dict[str,
 
 def _get_enclosing_class(
     node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
+    ancestors: Optional[CFamilyAncestors] = None,
 ) -> str | None:
     """Walk up the AST to find the enclosing class / struct / union name.
 
@@ -2776,13 +2778,11 @@ def _get_enclosing_class(
     same member already has -- and a union owns its members (INV-tohuj).
     ``hashed``: the name a stable id hashes (``_cpp_type_name``).
     """
-    parent = node.parent
-    while parent is not None:
+    for parent in c_family_around(node, ancestors):
         if parent.type in _CPP_CLASS_SPECIFIERS:
             name = _cpp_type_name(parent, source, hashed=hashed)
             if name is not None:
                 return name
-        parent = parent.parent
     return None
 
 
@@ -2792,7 +2792,9 @@ def _get_enclosing_class(
 _GTEST_FIXTURE_MACROS = frozenset({"TEST_F", "TEST_P", "TYPED_TEST", "TYPED_TEST_P"})
 
 
-def _cpp_gtest_fixture(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+def _cpp_gtest_fixture(
+    node: "tree_sitter.Node", source: bytes, ancestors: CFamilyAncestors,
+) -> Optional[str]:
     """The fixture class of the googletest test body ``node`` is in, or None.
 
     ``TEST_F(Fixture, Name) { Reopen(); }`` expands to a member function of a
@@ -2802,9 +2804,7 @@ def _cpp_gtest_fixture(node: "tree_sitter.Node", source: bytes) -> Optional[str]
     parameter's type is the fixture: that spelling is what is read here.
     Without it such a call has no class to ask.
     """
-    parent = node.parent
-    while parent is not None and parent.type != "function_definition":
-        parent = parent.parent
+    parent = next((a for a in ancestors(node) if a.type == "function_definition"), None)
     declarator = parent.child_by_field_name("declarator") if parent is not None else None
     if declarator is None or declarator.type != "function_declarator":
         return None
@@ -2966,12 +2966,12 @@ def _cpp_body_declarations(
 
 def _cpp_declared_type_node(
     node: "tree_sitter.Node", source: bytes, name: str, *, parameters: bool,
+    ancestors: Optional[CFamilyAncestors] = None,
 ) -> Optional["tree_sitter.Node"]:
     """The type node of *name*'s nearest declaration before *node* in the
     enclosing function, then (``parameters``) of the parameter so named."""
-    function = node.parent
-    while function is not None and function.type != "function_definition":
-        function = function.parent
+    around = c_family_around(node, ancestors)
+    function = next((a for a in around if a.type == "function_definition"), None)
     if function is None:
         return None
     use_line = node.start_point[0]
@@ -3063,10 +3063,11 @@ def _cpp_class_of_type(
 
 def _cpp_owner_class(
     node: "tree_sitter.Node", source: bytes, function: Optional[Symbol],
+    ancestors: Optional[CFamilyAncestors] = None,
 ) -> Optional[str]:
     """The class a member function belongs to: the class body it sits in, or,
     defined out of line (``int Tts::Run()``), the qualifier of its name."""
-    enclosing = _get_enclosing_class(node, source)
+    enclosing = _get_enclosing_class(node, source, ancestors=ancestors)
     if enclosing is not None:
         return enclosing
     if function is not None and function.kind == "method" and "::" in function.name:
@@ -3094,6 +3095,7 @@ def _cpp_receiver_class(
     source: bytes,
     owner_class: Optional[str],
     field_types: dict[str, dict[str, str]],
+    ancestors: Optional[CFamilyAncestors] = None,
 ) -> Optional[str]:
     """The type an explicit identifier receiver is declared as, or None
     (WI-lamij): a local or parameter of the enclosing function first (C++'s
@@ -3104,7 +3106,7 @@ def _cpp_receiver_class(
     operator = function.child_by_field_name("operator") if function is not None else None
     arrow = operator is not None and _node_text(operator, source) == "->"
     name = _node_text(receiver, source)
-    declared = _cpp_declared_type_node(call, source, name, parameters=True)
+    declared = _cpp_declared_type_node(call, source, name, parameters=True, ancestors=ancestors)
     if declared is not None:
         return _cpp_class_of_type(declared, source, arrow=arrow)
     key = _cpp_class_key(owner_class, field_types) if owner_class else None
@@ -3749,10 +3751,10 @@ def _extract_edges_from_tree(
             function.child_by_field_name("argument")
             if function is not None and function.type == "field_expression" else None
         )
-        owner = _get_enclosing_class(node, source) or (
+        owner = _get_enclosing_class(node, source, ancestors=ancestors) or (
             _cpp_segments(_cpp_owner_name(caller.qualified_name))[-1]
             if caller.kind == "method" and caller.qualified_name else None
-        ) or _cpp_gtest_fixture(node, source)
+        ) or _cpp_gtest_fixture(node, source, ancestors)
         if receiver is not None and "::" in written:
             # ``p->Base::f()`` runs the ``f`` of ``Base``, whatever ``p`` is.
             stub(
@@ -3766,12 +3768,12 @@ def _extract_edges_from_tree(
             if receiver.type == "field_expression" and field_type_registry:
                 hint = _resolve_cpp_field_chain(
                     receiver, source, field_type_registry,
-                    _cpp_owner_class(node, source, caller),
+                    _cpp_owner_class(node, source, caller, ancestors),
                 )
             elif receiver.type == "identifier":
                 hint = _cpp_receiver_class(
-                    node, receiver, source, _cpp_owner_class(node, source, caller),
-                    field_type_registry or {},
+                    node, receiver, source, _cpp_owner_class(node, source, caller, ancestors),
+                    field_type_registry or {}, ancestors,
                 )
             if report_template_call(node, caller, short, hint, True):
                 return
@@ -3785,7 +3787,7 @@ def _extract_edges_from_tree(
                 )
             return
         if receiver is None and "::" not in written and c_family_declares_local(
-            node, short, source, file_scope_vars,
+            node, short, source, file_scope_vars, ancestors,
         ):
             return
         if receiver is None and report_template_call(node, caller, short, None, False):
@@ -3863,7 +3865,7 @@ def _extract_edges_from_tree(
             named = resolver.lookup(arg_name, caller_path=_caller_path).symbol
             if (
                 named is None or named.kind != "function" or named.id == caller.id
-                or c_family_declares_local(arg, arg_name, source, file_scope_vars)
+                or c_family_declares_local(arg, arg_name, source, file_scope_vars, ancestors)
             ):
                 continue
             edges.append(make_unresolved_edge(
@@ -3879,6 +3881,7 @@ def _extract_edges_from_tree(
     # META-mino: the file's file-scope variables, computed on the first value
     # reference (a variable shadows a same-named function elsewhere).
     file_scope_vars: Optional[frozenset[str]] = None
+    ancestors = CFamilyAncestors(tree.root_node)
 
     while stack:
         node, current_function, stands_in = stack.pop()
@@ -4102,7 +4105,7 @@ def _extract_edges_from_tree(
                 if not (
                     node.type == "identifier"
                     and (
-                        c_family_declares_local(node, ref_name, source, file_scope_vars)
+                        c_family_declares_local(node, ref_name, source, file_scope_vars, ancestors)
                         or _cpp_bare_value_is_a_member(
                             node, target, current_function, str(file_path),
                         )

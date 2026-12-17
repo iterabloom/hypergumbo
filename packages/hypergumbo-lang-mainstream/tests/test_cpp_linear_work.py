@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core.analyze import c_family
 from hypergumbo_core.analyze.base import AnalysisResult
 from hypergumbo_core.member_names import mask_type_arguments
 from hypergumbo_lang_mainstream import cpp, cpp_receivers, cpp_templates
@@ -143,3 +144,27 @@ def test_members_nested_deeper_than_the_stack_are_read(tmp_path: Path) -> None:
         "struct S { " + "template <class T> " * 1500 + "void Deep(); void Near(); };\n")
     (made,) = [s for s in analyze_cpp(tmp_path).symbols if s.name == "S"]
     assert (made.meta or {})["declared_members"] == ["Deep", "Near"]
+
+
+def test_the_nodes_around_a_call_are_found_by_one_walk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No question about a call climbs from it: in a chain of 200 the last
+    call is 200 nodes deep, and each ``parent`` is a walk of that depth."""
+    links = 200
+    (tmp_path / "a.cpp").write_text(
+        "struct S { int f(); S& next(); };\nvoid g(S s) {\n  out"
+        + " << s.f() << h(s)" * links + ";\n  "
+        + "".join(f"if (s.f() == {i}) h({i}); else " for i in range(links)) + "s.f();\n}\n")
+    climbs: list[str] = []
+    around = c_family.c_family_around
+
+    def watched(node, ancestors=None):  # type: ignore[no-untyped-def]
+        if ancestors is None and node.type == "call_expression":
+            climbs.append(node.type)
+        return around(node, ancestors)
+
+    for module in (c_family, cpp, cpp_templates):
+        monkeypatch.setattr(module, "c_family_around", watched)
+    analyze_cpp(tmp_path)
+    assert climbs == []
