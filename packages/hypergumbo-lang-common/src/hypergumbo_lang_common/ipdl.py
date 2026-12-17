@@ -17,7 +17,8 @@ What it emits
   ``sync`` keyword, the ``returns`` types, ``cpp_types`` (the C++ type of each
   parameter and return value, read through the file's ``using`` lines) and,
   for a message named after a protocol (``async PFooOp(...)``: the
-  constructor of a managed actor), ``constructs``.
+  constructor of a managed actor), ``constructs``. A ``[Tainted]`` message has
+  that in ``meta["access_attributes"]``.
 - ``struct`` / ``union``, with their fields in the signature.
 - ``class``, in C++: the two generated base classes of each protocol, at the
   protocol's line, with ``meta["generated_from"]`` naming the protocol. They
@@ -113,6 +114,8 @@ class IpdlMessage:
     returns: list[tuple[str, str]]
     first: Token
     last: Token
+    #: ``Tainted`` or the older ``tainted``: the receiver must validate it.
+    access: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -187,13 +190,15 @@ def _message(
 ) -> Optional[IpdlMessage]:
     """The message at the cursor, read to its ``;``; ``None`` when the
     statement is not one (it is skipped)."""
-    _attributes(reader)
+    access = [name for name in _attributes(reader) if name == "Tainted"]
     first = reader.tokens[reader.at] if reader.more else reader.last
     sync = ""
     while reader.peek() in _SYNC or reader.peek() in _MODIFIERS:
         word = reader.next().text
         if word in _SYNC:
             sync = word
+        elif word == "tainted":
+            access.append(word)
         elif reader.peek() == "(":
             reader.group()
     name = reader.word()
@@ -207,7 +212,7 @@ def _message(
     reader.until(";", "}")
     reader.take(";")
     return IpdlMessage(
-        name.text, sync, received_by, params, returns, first, reader.last,
+        name.text, sync, received_by, params, returns, first, reader.last, access,
     )
 
 
@@ -426,6 +431,8 @@ class _FileEmitter:
             "parameters": [parameter_entry(name, type_) for type_, name in message.params],
             "idl": idl,
         }
+        if message.access:
+            meta["access_attributes"] = message.access
         signature = _written(message.params)
         if message.returns:
             signature += " returns " + _written(message.returns)

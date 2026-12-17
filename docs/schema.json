@@ -1097,6 +1097,9 @@
             "abstract": {
               "description": "True on abstract class / method Symbols. Distinguishes interface-like classes from concrete classes in languages with explicit ``abstract`` keywords."
             },
+            "access_attributes": {
+              "description": "The attributes of an interface definition that say who may call the declaration, as written (``ChromeOnly``, ``Pref=\"dom.foo.enabled\"``, ``Exposed=Window``). On a webidl interface, mixin or namespace, its own; on a member, its own and the ``SecureContext`` and ``Exposed`` it gets from its interface. On an ipdl message, ``Tainted``: the receiver must validate what it is sent. Absent when there is none. ``explain`` prints it."
+            },
             "adopted_modules": {
               "description": "elixir module Symbols: the modules the module's ``use`` directives run (through ``__using__`` quotes and the Phoenix web-module dispatcher) and the behaviours they or its ``@behaviour`` directives declare. framework_patterns' ``adopts:`` key reads it (WI-movur)."
             },

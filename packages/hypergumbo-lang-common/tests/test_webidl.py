@@ -197,6 +197,46 @@ def test_a_file_the_analyzer_raises_on_is_recorded_and_the_rest_stays(tmp_path: 
     assert (result.run.files_analyzed, result.run.files_skipped) == (1, 1)
 
 
+def _access(result: AnalysisResult) -> dict[str, list[str]]:
+    return {
+        f"{s.name}@{s.span.start_line}": s.meta["access_attributes"] for s in result.symbols
+        if "access_attributes" in (s.meta or {})
+    }
+
+
+def test_the_attributes_that_say_who_may_call(tmp_path: Path) -> None:
+    result = _tree(tmp_path, {"A.webidl": """\
+[SecureContext, Exposed=(Window,Worker), Pref="dom.a.enabled", ChromeOnly]
+interface A {
+  undefined plain();
+  [ChromeOnly, Throws, Pref="dom.a.own", Func="A::Allowed", Exposed=Window] undefined own();
+  [NeedsCallerType, GetterNeedsSubjectPrincipal, NeedsSubjectPrincipal=NonSystem] attribute long x;
+};
+partial interface A {
+  undefined more();
+};
+[Exposed=Worker]
+partial interface A {
+  undefined worker();
+};
+interface B { undefined open(); };
+""", "B.webidl": "[SecureContext] partial interface B { undefined late(); };"})
+    assert _access(result) == {
+        "A@2": ["SecureContext", "Exposed=(Window,Worker)", 'Pref="dom.a.enabled"', "ChromeOnly"],
+        # An interface hands its members [SecureContext] and [Exposed], not
+        # the conditions on the interface itself.
+        "A.plain@3": ["SecureContext", "Exposed=(Window,Worker)"],
+        "A.own@4": ["ChromeOnly", 'Pref="dom.a.own"', 'Func="A::Allowed"', "Exposed=Window",
+                    "SecureContext"],
+        "A.x@5": ["NeedsCallerType", "GetterNeedsSubjectPrincipal",
+                  "NeedsSubjectPrincipal=NonSystem", "SecureContext", "Exposed=(Window,Worker)"],
+        # A partial's members take what it does not say from the whole one.
+        "A.more@8": ["SecureContext", "Exposed=(Window,Worker)"],
+        "A@11": ["Exposed=Worker"], "A.worker@12": ["Exposed=Worker", "SecureContext"],
+        "B@1": ["SecureContext"], "B.late@1": ["SecureContext"],
+    }
+
+
 def test_special_operations_and_constructors(tmp_path: Path) -> None:
     symbols = _tree(tmp_path, {"A.webidl": """
         interface A {

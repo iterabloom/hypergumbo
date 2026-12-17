@@ -57,6 +57,13 @@ the linker tell whether a C++ method can be the one called.
 literal dictionaries assigned to or merged into ``DOMInterfaces`` are read, in
 whatever branch they stand.
 
+Who may call it
+---------------
+``meta["access_attributes"]`` holds ``[ChromeOnly]``, ``[Pref]``, ``[Func]``,
+``[SecureContext]``, ``[Exposed]``, ``[NeedsCallerType]`` and
+``[NeedsSubjectPrincipal]`` as written (:meth:`_Bindings.member_access`). What
+``Bindings.conf`` or the C++ adds is not there.
+
 How It Works
 ------------
 :func:`parse_webidl` is a recursive-descent parser over :mod:`._idl_text`
@@ -137,6 +144,13 @@ _HANDLES = frozenset({
     "Uint8ClampedArray", "Uint16Array", "Uint32Array", "Int8Array", "Int16Array", "Int32Array",
     "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
 })
+#: The attributes that say who may call a declaration.
+_ACCESS = (
+    "ChromeOnly", "Pref", "Func", "SecureContext", "Exposed", "NeedsCallerType",
+    "NeedsSubjectPrincipal", "GetterNeedsSubjectPrincipal", "SetterNeedsSubjectPrincipal",
+)
+#: Of those, what an interface hands down to its members.
+_HANDED_DOWN = ("SecureContext", "Exposed")
 #: What makes the generated getter report a failure, and so ``GetFoo``.
 _MAY_FAIL = frozenset({"Throws", "GetterThrows", "CanOOM", "GetterCanOOM"})
 
@@ -407,6 +421,16 @@ def find_webidl_files(repo_root: Path) -> Iterator[Path]:
     yield from find_files(repo_root, ["*.webidl"])
 
 
+def _access(attributes: dict[str, str]) -> dict[str, object]:
+    """The ``access_attributes`` fact of a declaration, if it has one."""
+    written = [
+        name if not value
+        else f'{name}="{value}"' if name in ("Pref", "Func") else f"{name}={value}"
+        for name, value in attributes.items() if name in _ACCESS
+    ]
+    return {"access_attributes": written} if written else {}
+
+
 class _Bindings:
     """What all files together say of the C++ side (module docstring)."""
 
@@ -415,6 +439,7 @@ class _Bindings:
         self.typedefs: dict[str, str] = {}
         self.kinds: dict[str, str] = {}
         self.including: dict[str, list[str]] = defaultdict(list)
+        self._whole: dict[str, list[IdlDeclaration]] = defaultdict(list)
         self._declared: dict[str, int] = defaultdict(int)
         self._no_class: set[str] = set()
         for path, parsed in files.items():
@@ -425,8 +450,25 @@ class _Bindings:
                 self.kinds.setdefault(declaration.name, declaration.kind)
                 if declaration.callback or "JSImplementation" in declaration.attributes:
                     self._no_class.add(declaration.name)
-                if not declaration.partial and not is_test_file(path):
-                    self._declared[declaration.name] += 1
+                if not declaration.partial:
+                    self._whole[declaration.name].append(declaration)
+                    self._declared[declaration.name] += not is_test_file(path)
+
+    def member_access(
+        self, declaration: IdlDeclaration, member: IdlMember,
+    ) -> dict[str, object]:
+        """The ``access_attributes`` of a member: its own, then what it has from
+        the declaration it stands in, then, in a ``partial`` one, from the whole
+        interface (``dom/bindings/parser/WebIDL.py``). A condition on the
+        interface itself (``[ChromeOnly]``, ``[Pref]``) is not a member's."""
+        whole = self._whole[declaration.name] if declaration.partial else []
+        sources = [declaration, *(whole if len(whole) == 1 else [])]
+        attributes = dict(member.attributes)
+        for source in sources:
+            for name in _HANDED_DOWN:
+                if name in source.attributes:
+                    attributes.setdefault(name, source.attributes[name])
+        return _access(attributes)
 
     def native_types(self, declaration: IdlDeclaration) -> list[str]:
         """The C++ classes the members of ``declaration`` run on."""
@@ -549,6 +591,7 @@ class _FileEmitter:
                 "native_types": self.bindings.native_types(declaration),
                 "partial": declaration.partial,
             }
+            meta.update(_access(declaration.attributes))
         container = self._symbol(
             kind, declaration.name, declaration.first, declaration.last,
             scoped_stable_id(
@@ -558,9 +601,11 @@ class _FileEmitter:
         )
         self.containers.append((container, declaration))
         for member in declaration.members:
-            self._member(container, member)
+            self._member(container, declaration, member)
 
-    def _member(self, container: Symbol, member: IdlMember) -> None:
+    def _member(
+        self, container: Symbol, declaration: IdlDeclaration, member: IdlMember,
+    ) -> None:
         name = member.name or member.special
         meta: dict[str, object] = {"idl": {
             "calls": self.bindings.calls(member),
@@ -573,6 +618,7 @@ class _FileEmitter:
             "results": self.bindings.results(member),
             "static": member.static,
         }}
+        meta.update(self.bindings.member_access(declaration, member))
         if member.kind == "attribute":
             signature = ("readonly " if member.readonly else "") + member.type
         else:

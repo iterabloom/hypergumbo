@@ -196,6 +196,15 @@ def test_a_parameters_attributes_are_not_its_type(tmp_path: Path) -> None:
     assert (go.meta["idl"]["returns"], go.meta["idl"]["cpp_types"]) == (["bool"], ["int32_t", "bool"])
 
 
+def test_a_message_keeps_that_its_sender_is_not_trusted(tmp_path: Path) -> None:
+    symbols = _by_name(_tree(tmp_path, {"PA.ipdl": (
+        "protocol PA { parent: [Tainted, Compress] async New(); tainted async Old(); async Plain(); };"
+    )}))
+    assert [symbols[f"PA::{n}"].meta.get("access_attributes") for n in ("New", "Old", "Plain")] == [
+        ["Tainted"], ["tainted"], None,
+    ]
+
+
 def test_a_file_the_parser_raises_on_is_recorded_and_the_rest_stays(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -3254,6 +3254,11 @@ def cmd_explain(args: argparse.Namespace) -> int:
             else:
                 print(f"  Origin: {node_origin}")
 
+        # What an interface definition says of who may call it
+        access = (node.get("meta") or {}).get("access_attributes")
+        if access:
+            print(f"  Access: [{', '.join(access)}]")
+
         # Show complexity and LOC if available
         complexity = node.get("cyclomatic_complexity")
         loc = node.get("line_span")

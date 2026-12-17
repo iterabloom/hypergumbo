@@ -1019,6 +1019,15 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "deriving from it has a base to end on. Written by the ipdl "
                 "and xpidl analyzers; read by the inheritance linker, which lets it "
                 "stand for a forward declaration of the same name."),
+    MetaKeySpec("access_attributes", AXIS_SYMBOL_META,
+                "The attributes of an interface definition that say who may "
+                "call the declaration, as written (``ChromeOnly``, "
+                "``Pref=\"dom.foo.enabled\"``, ``Exposed=Window``). On a webidl "
+                "interface, mixin or namespace, its own; on a member, its own "
+                "and the ``SecureContext`` and ``Exposed`` it gets from its "
+                "interface. On an ipdl message, ``Tainted``: the receiver must "
+                "validate what it is sent. Absent when there is none. "
+                "``explain`` prints it."),
     MetaKeySpec("idl", AXIS_SYMBOL_META,
                 "What an interface definition says of a declaration that no "
                 "language-neutral key holds, as a mapping. On an ipdl "
