@@ -15,6 +15,12 @@ provenance: community
 retrieved: 2026-07-01
 id: lit
 language: javascript
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "lit"
+  - "lit-element"
+  - "@lit"
 
 patterns:
   # ==================== COMPONENT DEFINITION ====================

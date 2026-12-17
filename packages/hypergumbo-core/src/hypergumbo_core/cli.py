@@ -14452,7 +14452,7 @@ def run_survey(
     framework_pattern_counts: dict[str, int] = {}
     enrich_symbols(
         all_symbols, detected_frameworks, all_usage_contexts,
-        report=framework_pattern_counts,
+        report=framework_pattern_counts, edges=all_edges,
     )
     _fp_clock.read().stamp(_fp_run)
     _fp_matched = [n for n in framework_pattern_counts.values() if n]

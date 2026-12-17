@@ -13,6 +13,12 @@ provenance: community
 retrieved: 2026-06-18
 id: django
 language: python
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "django"
+  - "rest_framework"
+  - "django_filters"
 
 patterns:
   # ==================== USAGE-BASED PATTERNS (v1.1.x) ====================
