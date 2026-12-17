@@ -86,6 +86,7 @@ from .arbitration import SUPERSEDED_STUB_RANK_FACTOR as SUPERSEDED_STUB_RANK_FAC
 from .ir import (
     CONFIDENCE_SOURCE_EVIDENCE_DERIVED,
     ExternalRef,
+    NodeId,
     _compute_run_signature,
     _parse_dangling_id,
     deterministic_execution_id,
@@ -167,6 +168,12 @@ def _relativize_ir_paths(
     are intentionally out of scope** because no current producer mints a repo-root-absolute
     path in those shapes (``edge.meta['referring_paths']`` is minted AFTER this pass from
     already-relative ``edge.src`` slots — see ``_relativize_meta``).
+
+    SHARED STRINGS: an edge endpoint equal to a symbol's id is made the same
+    string object as that id, and symbols with one path share one path string.
+    Analyzers build each endpoint and each path as a string of its own, so a
+    survey otherwise holds a copy per edge end (~110 B) and per symbol; the
+    values do not change.
     """
     prefix = str(repo_root) + "/"
 
@@ -206,17 +213,25 @@ def _relativize_ir_paths(
                     for v in value
                 ]
 
+    # One string object per value (see SHARED STRINGS above).
+    ids: dict[NodeId, NodeId] = {}
+    paths: dict[str, str] = {}
     for sym in symbols:
         if prefix in sym.id:
             sym.id = relativize_node_id(sym.id, prefix)
-        if sym.path and prefix in sym.path:
-            sym.path = sym.path.replace(prefix, "")
+        sym.id = ids.setdefault(sym.id, sym.id)
+        if sym.path:
+            if prefix in sym.path:
+                sym.path = sym.path.replace(prefix, "")
+            sym.path = paths.setdefault(sym.path, sym.path)
         _relativize_meta(sym.meta)
     for edge in edges:
         if prefix in edge.src:
             edge.src = relativize_node_id(edge.src, prefix)
+        edge.src = ids.get(edge.src, edge.src)
         if prefix in edge.dst:
             edge.dst = edge.dst.replace(prefix, "")
+        edge.dst = ids.get(NodeId(edge.dst), edge.dst)
         if edge.derived_from and any(prefix in ref for ref in edge.derived_from):
             # An analyzer's: a linker's are minted from the ids rewritten here.
             edge.derived_from = [ref.replace(prefix, "") for ref in edge.derived_from]

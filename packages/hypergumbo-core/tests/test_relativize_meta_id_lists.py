@@ -34,3 +34,44 @@ def test_a_list_of_ids_in_edge_meta_is_made_repo_relative() -> None:
         "cpp:a.cpp:3-3:K..f:method", "cpp:a.cpp:4-4:K..f:method",
     ]
     assert edge.meta["call_lines"] == [1, 2]
+
+
+def test_ids_and_paths_are_shared_strings_after_relativizing() -> None:
+    """An edge end that names a symbol is that symbol's id string, and one
+    path is one string, so a large map does not hold a copy per edge end."""
+    from hypergumbo_core.ir import Span, Symbol
+
+    repo = Path("/repo/root")
+
+    def sym(name: str, line: int) -> Symbol:
+        return Symbol(
+            id=f"cpp:/repo/root/a.cpp:{line}-{line}:{name}:function", name=name,
+            kind="function", language="cpp", path="/repo/root/a.cpp",
+            span=Span(line, line, 0, 1), origin="test", origin_run_id="test",
+        )
+
+    caller, callee = sym("f", 1), sym("g", 2)
+    edge = Edge(
+        id="e1", src="".join(["cpp:/repo/root/a.cpp:1-1:f:function"]),
+        dst="".join(["cpp:/repo/root/a.cpp:2-2:g:function"]), edge_type="calls",
+        line=1, origin="test", origin_run_id="test",
+    )
+    outside = Edge(
+        id="e2", src="cpp:a.cpp:1-1:f:function",
+        dst="cpp:external:0-0:h:unresolved", edge_type="calls", line=1,
+        origin="test", origin_run_id="test",
+    )
+    _relativize_ir_paths(repo, [caller, callee], [edge, outside], [])
+    assert (edge.src, edge.dst) == (caller.id, callee.id)
+    assert edge.src is caller.id and edge.dst is callee.id
+    assert outside.src is caller.id
+    assert outside.dst == "cpp:external:0-0:h:unresolved"
+    assert caller.path == "a.cpp" and caller.path is callee.path
+
+
+def test_edge_create_interns_the_stamped_language() -> None:
+    a = Edge.create(src="".join(["cpp:a.cpp:1-1:f:function"]), dst="cpp:b",
+                    edge_type="calls", line=1, origin="t", origin_run_id="t")
+    b = Edge.create(src="".join(["cpp:c.cpp:1-1:g:function"]), dst="cpp:b",
+                    edge_type="calls", line=1, origin="t", origin_run_id="t")
+    assert a.evidence_lang == "cpp" and a.evidence_lang is b.evidence_lang
