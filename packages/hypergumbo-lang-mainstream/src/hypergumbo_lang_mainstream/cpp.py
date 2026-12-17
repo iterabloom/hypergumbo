@@ -350,7 +350,7 @@ from hypergumbo_lang_mainstream.cpp_receivers import CppReceivers, Member, same_
 from hypergumbo_lang_mainstream.cpp_xpcom import (
     foreign_definitions, runtime_caller, xpcom_macro_calls, xpcom_members, xpcom_parse,
 )
-from hypergumbo_lang_mainstream.header_owner import headers_owned_by, objcxx_headers
+from hypergumbo_lang_mainstream.header_owner import cpp_headers
 from hypergumbo_lang_mainstream.objcxx import cpp_view
 from hypergumbo_lang_mainstream.cpp_for_condition import for_condition_respelling
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
@@ -504,8 +504,7 @@ def find_cpp_files(repo_root: Path) -> Iterator[Path]:
     Objective-C++ files (a ``.mm``, an ObjC header holding C++) are read too:
     ObjC owns them, and this analyzer parses their C++ view (``objcxx.py``).
     """
-    yield from headers_owned_by(repo_root, "cpp")
-    yield from objcxx_headers(repo_root)
+    yield from cpp_headers(repo_root)
     yield from find_files(repo_root, ["*.hpp", "*.hxx", "*.cpp", "*.cc", "*.cxx", "*.mm"])
 
 
@@ -5046,6 +5045,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: by the digest of the file's bytes, live only inside ``analyze()``: the
     #: offsets and bytes alone, no text and no tree.
     _respelled: Optional[dict[bytes, tuple[tuple[int, bytes], ...]]] = None
+    #: The run's files (``find_cpp_files``), found once: the XPCOM pre-scan
+    #: and pass 1 walk this list. Live only inside ``analyze()``.
+    _run_files: Optional[list[Path]] = None
 
     def _readable_files(
         self, repo_root: Path, max_files: Optional[int],
@@ -5076,6 +5078,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
         self._forward_classes = []
+        self._run_files = list(find_cpp_files(repo_root))
         self._xpcom_foreign = foreign_definitions(self._readable_files(repo_root, max_files))
         self._respelled = {}
         try:
@@ -5093,6 +5096,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._forward_classes = None
             self._xpcom_foreign = None
             self._respelled = None
+            self._run_files = None
 
     def post_process(
         self,
@@ -5108,8 +5112,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
         return symbols + list(self._table_symbols or ()) + kept, edges, usage_contexts
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
-        """Yield C++ files (headers before sources for declaration ordering)."""
-        yield from find_cpp_files(repo_root)
+        """Yield C++ files (headers before sources for declaration ordering):
+        inside ``analyze()``, the one list its pre-scan and pass 1 share."""
+        yield from self._run_files if self._run_files is not None else find_cpp_files(repo_root)
 
     def extract_symbols_from_file(
         self,

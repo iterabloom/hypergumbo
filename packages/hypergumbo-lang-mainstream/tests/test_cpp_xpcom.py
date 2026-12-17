@@ -315,6 +315,26 @@ def test_an_unreadable_file_is_skipped_by_the_pre_scan(tmp_path: Path, monkeypat
     assert len(list(analyzer._readable_files(tmp_path, 1))) == 1
 
 
+def test_one_analysis_finds_its_files_once(tmp_path: Path, monkeypatch) -> None:
+    """The XPCOM pre-scan and pass 1 walk one list: the headers' owners are
+    decided once per run, not once per walk."""
+    from hypergumbo_lang_mainstream import cpp
+
+    (tmp_path / "a.h").write_text("int f();\n")
+    (tmp_path / "a.cpp").write_text('#include "a.h"\nint f() { return 1; }\n')
+    walks: list[Path] = []
+    real = cpp.find_cpp_files
+
+    def counted(root: Path):
+        walks.append(root)
+        return real(root)
+
+    monkeypatch.setattr(cpp, "find_cpp_files", counted)
+    result = analyze_cpp(tmp_path)
+    assert {s.name for s in result.symbols if s.kind == "function"} == {"f"}
+    assert len(walks) == 1
+
+
 def test_a_macro_name_on_a_directive_line_is_not_a_call(tmp_path: Path) -> None:
     text = """\
 #undef NS_IMPL_ADDREF

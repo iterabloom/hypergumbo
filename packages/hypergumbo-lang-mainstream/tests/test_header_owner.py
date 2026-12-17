@@ -156,3 +156,58 @@ def test_an_unreadable_header_goes_to_c_or_cpp(tmp_path: Path) -> None:
     from hypergumbo_lang_mainstream.header_owner import HeaderOwnership
 
     assert HeaderOwnership(tmp_path).owner(tmp_path / "missing.h") == "c"
+
+
+_DISCOVERY_TREE = {
+    "plain.h": _PLAIN_HEADER, "V.h": _OBJC_HEADER, "V.m": _OBJC_SOURCE,
+    "Bridge.h": "#import <Foundation/Foundation.h>\nnamespace b { class K {}; }\n",
+    "B.mm": _OBJC_SOURCE, "a.cpp": "int x() { return 0; }\n", "u.c": "int u(void) { return 0; }\n",
+}
+
+
+def _count_header_reads(monkeypatch: pytest.MonkeyPatch) -> dict[str, int]:
+    from hypergumbo_lang_mainstream import header_owner
+
+    reads: dict[str, int] = {}
+    real = header_owner._read_head
+
+    def counted(path: Path) -> bytes:
+        reads[path.name] = reads.get(path.name, 0) + 1
+        return real(path)
+
+    monkeypatch.setattr(header_owner, "_read_head", counted)
+    return reads
+
+
+def test_a_run_reads_each_header_once_for_every_finder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Under the run's FileIndex (every survey installs one), the C, C++ and
+    ObjC finders and the ObjC analyzer's Objective-C++ test share one read of
+    each header: the owner and whether it holds C++ are decided once."""
+    from hypergumbo_core.discovery import FileIndex, set_file_index
+    from hypergumbo_lang_mainstream.objc import _is_objcxx
+
+    _write(tmp_path, _DISCOVERY_TREE)
+    reads = _count_header_reads(monkeypatch)
+    set_file_index(FileIndex.build(tmp_path))
+    try:
+        owners = _owners(tmp_path)
+        for path in find_objc_files(tmp_path):
+            _is_objcxx(path)
+    finally:
+        set_file_index(None)
+    assert owners == {"plain.h": ["cpp"], "V.h": ["objc"], "Bridge.h": ["cpp", "objc"]}
+    assert reads == {"plain.h": 1, "V.h": 1, "Bridge.h": 1}
+
+
+def test_the_cpp_finder_reads_each_header_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no index, one finder call still decides each header's owner and
+    whether an ObjC one holds C++ from one read."""
+    _write(tmp_path, _DISCOVERY_TREE)
+    reads = _count_header_reads(monkeypatch)
+    names = [p.name for p in find_cpp_files(tmp_path)]
+    assert names.index("plain.h") < names.index("Bridge.h") < names.index("a.cpp")
+    assert reads == {"plain.h": 1, "V.h": 1, "Bridge.h": 1}

@@ -47,7 +47,10 @@ ObjC headers go with it: 2 real C function declarations and 1 misparse (an
 ``NS_ENUM`` member read as a typedef).
 
 The repository fact is read once per finder call with a short-circuiting
-glob; the content read is the first 64 KB of the header. A header whose only
+glob; the content read is the first 64 KB of the header, once per analysis
+run (:func:`header_facts`: the run's FileIndex keeps what it says, so the C,
+C++ and ObjC finders share one read, and the C++ finder decides a header's
+owner and whether it is Objective-C++ from that one read). A header whose only
 ObjC is past that point stays C or C++: whisper.cpp's ``miniaudio.h`` (3.9 MB
 of C with an ObjC class near line 35,600) keeps its C to the C++ analyzer and
 loses the ObjC analyzer's 7 methods from that class.
@@ -71,9 +74,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
-from hypergumbo_core.discovery import find_files
+from hypergumbo_core.discovery import find_files, run_memo
 
 HeaderOwner = Literal["c", "cpp", "objc"]
 
@@ -106,22 +109,44 @@ _READ_LIMIT = 65536
 _CPP_FILES = ["*.cpp", "*.cc", "*.cxx", "*.hpp", "*.hxx"]
 
 
+class HeaderFacts(NamedTuple):
+    """What one header's first :data:`_READ_LIMIT` bytes say: whether it
+    carries an ObjC marker, and whether it holds C++ (:func:`holds_cpp`)."""
+
+    objc: bool
+    cpp: bool
+
+
+def _read_head(path: Path) -> bytes:
+    """The first :data:`_READ_LIMIT` bytes of ``path``; none when unreadable."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(_READ_LIMIT)
+    except OSError:
+        return b""
+
+
+def header_facts(path: Path) -> HeaderFacts:
+    """:class:`HeaderFacts` of ``path``, read once per analysis run: the run's
+    FileIndex keeps them (``discovery.run_memo``), so the C, C++ and ObjC
+    finders, which each ask of every header, share one read."""
+    return run_memo(path, ("header_facts", path), lambda: _facts_of(_read_head(path)))
+
+
+def _facts_of(head: bytes) -> HeaderFacts:
+    objc = bool(_OBJC_MARKER.search(head))
+    return HeaderFacts(objc, holds_cpp(head))
+
+
 def classify_dot_h_file(path: Path) -> Literal["objc", "c_family"]:
     """``objc`` when the header carries ObjC-only syntax, else ``c_family``."""
-    try:
-        head = path.read_bytes()[:_READ_LIMIT]
-    except OSError:
-        return "c_family"
-    return "objc" if _OBJC_MARKER.search(head) else "c_family"
+    return "objc" if header_facts(path).objc else "c_family"
 
 
 def is_objcxx_header(path: Path) -> bool:
     """An ObjC header that holds C++ too (module docstring)."""
-    try:
-        head = path.read_bytes()[:_READ_LIMIT]
-    except OSError:
-        return False
-    return bool(_OBJC_MARKER.search(head)) and holds_cpp(head)
+    facts = header_facts(path)
+    return facts.objc and facts.cpp
 
 
 def holds_cpp(head: bytes) -> bool:
@@ -141,13 +166,13 @@ class HeaderOwnership:
         self.has_objcxx = not self.has_cpp and any(find_files(repo_root, ["*.mm"]))
 
     def owner(self, header: Path) -> HeaderOwner:
-        try:
-            head = header.read_bytes()[:_READ_LIMIT]
-        except OSError:
-            head = b""
-        if _OBJC_MARKER.search(head):
+        return self.owner_of(header_facts(header))
+
+    def owner_of(self, facts: HeaderFacts) -> HeaderOwner:
+        """The owner of a header with these facts."""
+        if facts.objc:
             return "objc"
-        if self.has_cpp or (self.has_objcxx and holds_cpp(head)):
+        if self.has_cpp or (self.has_objcxx and facts.cpp):
             return "cpp"
         return "c"
 
@@ -158,12 +183,24 @@ def headers_owned_by(repo_root: Path, lang: HeaderOwner) -> list[Path]:
     return [h for h in find_files(repo_root, ["*.h"]) if ownership.owner(h) == lang]
 
 
-
 def objcxx_headers(repo_root: Path) -> list[Path]:
     """The Objective-C++ headers: those ObjC owns that hold C++ too. ObjC
     owns them; the C++ analyzer reads them as well (module docstring)."""
+    return cpp_headers(repo_root, owned=False)
+
+
+def cpp_headers(repo_root: Path, *, owned: bool = True) -> list[Path]:
+    """The ``.h`` files the C++ analyzer reads, from one decision per header:
+    those it owns (when ``owned``), then the Objective-C++ ones, which ObjC
+    owns and C++ reads as well."""
     ownership = HeaderOwnership(repo_root)
-    return [
-        h for h in find_files(repo_root, ["*.h"])
-        if ownership.owner(h) == "objc" and is_objcxx_header(h)
-    ]
+    mine: list[Path] = []
+    objcxx: list[Path] = []
+    for header in find_files(repo_root, ["*.h"]):
+        facts = header_facts(header)
+        owner = ownership.owner_of(facts)
+        if owner == "cpp":
+            mine.append(header)
+        elif owner == "objc" and facts.cpp:
+            objcxx.append(header)
+    return mine + objcxx if owned else objcxx

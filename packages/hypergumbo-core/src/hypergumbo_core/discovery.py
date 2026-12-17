@@ -211,7 +211,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator, TypeVar, cast
 
 from . import kept_work
 from .paths import is_test_file
@@ -2719,6 +2719,25 @@ def get_file_index() -> "FileIndex | None":
     return _global_file_index
 
 
+_Fact = TypeVar("_Fact")
+
+
+def run_memo(path: Path, key: Any, compute: Callable[[], _Fact]) -> _Fact:
+    """A fact about ``path`` computed once per analysis run.
+
+    The run's FileIndex (installed by every survey for the run, dropped after
+    it) keeps ``compute()`` under ``key`` when it covers ``path``, so the
+    analyzers of one run share it (which analyzer owns a ``.h``: the C, C++
+    and ObjC finders each ask of every header) and nothing outlives the run.
+    With no index covering ``path`` (a direct analyzer call) it is computed
+    for each call. ``key`` names the fact and the file or root it is about;
+    the value must not depend on which analyzer asks (no file budget)."""
+    index = _global_file_index
+    if index is None or not path.is_relative_to(index.repo_root):
+        return compute()
+    return cast(_Fact, index.memo(key, compute))
+
+
 class FileIndex:
     """Pre-computed index of all non-excluded files in a repository.
 
@@ -2738,7 +2757,7 @@ class FileIndex:
 
     __slots__ = (
         "_all_files", "_by_ext", "_by_name", "_children",
-        "_generated_output_roots", "_installed_dep_roots", "_repo_root",
+        "_generated_output_roots", "_installed_dep_roots", "_memo", "_repo_root",
         "_vcs_ignored_skipped", "_vcs_unanswered",
     )
 
@@ -2762,6 +2781,7 @@ class FileIndex:
         self._vcs_ignored_skipped = vcs_ignored_skipped or []
         self._vcs_unanswered = vcs_unanswered
         self._children: "dict[Path, dict[str, bool]] | None" = None
+        self._memo: dict[Any, Any] = {}
 
     def children(self, dir_path: Path) -> "dict[str, bool] | None":
         """Immediate children of ``dir_path`` as ``{name: is_dir}``, or
@@ -2988,6 +3008,18 @@ class FileIndex:
     def repo_root(self) -> Path:
         """The repository root this index was built from."""
         return self._repo_root
+
+    def memo(self, key: Any, compute: Callable[[], Any]) -> Any:
+        """``compute()`` for ``key``, kept for the rest of this index's run
+        (:func:`run_memo`). Analyzers run in threads: two that ask at once may
+        both compute, and the first value stored is the one every caller
+        gets after."""
+        kept_work.used(FileIndex.memo, key)
+        if key not in self._memo:
+            with kept_work.filling(FileIndex.memo, key):
+                value = compute()
+            self._memo.setdefault(key, value)
+        return self._memo[key]
 
     def by_extension(self, *extensions: str) -> Iterator[Path]:
         """Yield files matching any of the given extensions.
