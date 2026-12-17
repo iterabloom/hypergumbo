@@ -1954,7 +1954,11 @@ def apply_value_flow(
     """
     from .taint import UnfollowedEscape, _edge_call_sites, find_source_callers
 
-    cpp_edges = [e for e in edges if e.get("src", "").startswith("cpp:")]
+    # The edges the call-graph arm walked for C++: every one with a C++ end. A
+    # route that leaves C++ and comes back (cpp -> rust -> cpp) is in the
+    # findings, so arbitration must see it too, or it removes a true flow.
+    cpp_edges = [e for e in edges if e.get("src", "").startswith("cpp:")
+                 or e.get("dst", "").startswith("cpp:")]
     by_pair: dict[tuple[str, str], set[int]] = defaultdict(set)
     for e in cpp_edges:
         by_pair[(e["src"], e.get("dst", ""))].update(_edge_call_sites(e))

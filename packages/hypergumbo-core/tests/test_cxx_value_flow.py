@@ -829,3 +829,22 @@ bool Reader::ReadChecked(MessageReader* aReader, char* aOut) {
         "passed at buf.cpp:11",
         "used as length at buf.cpp:3 memcpy(aOut, aIn, aLen)",
     )
+
+
+# -- a removal needs proof ----------------------------------------------------
+
+
+def test_a_route_through_another_language_is_kept(tmp_path: Path) -> None:
+    """cpp -> rust -> cpp -> sink: the call-graph arm walks every edge with a
+    C++ end, so the walk's arbitration must see the same edges."""
+    nodes, _ = _analyze(tmp_path, _body(READ, "Store(len);"))
+    rust = "rust:lib.rs:1-5:store:function"
+    back = "cpp:out.cpp:1-9:WriteOut:function"
+    edges = [{"src": nodes[0]["id"], "dst": rust, "type": "calls", "line": 4, "is_resolved": True},
+             {"src": rust, "dst": back, "type": "calls", "line": 3, "is_resolved": True},
+             {"src": back, "dst": _MEMCPY, "type": "calls", "line": 5}]
+    flow = _structural(nodes[0], back, _MEMCPY, "network")
+    flow.path = [nodes[0]["id"], rust, back]
+    kept = apply_value_flow(tmp_path, nodes, edges, [ROWS], [flow], [], frozenset(), [],
+                            ValueFlowReport())
+    assert [f.path for f in kept] == [[nodes[0]["id"], rust, back]]

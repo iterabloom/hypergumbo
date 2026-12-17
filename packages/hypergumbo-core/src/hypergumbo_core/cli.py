@@ -8369,8 +8369,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 ))
             if value_flow_rows and "cpp" in per_lang_sinks:
                 from .cxx_value_flow import apply_value_flow
+                # Every edge the call-graph arm may have walked, the
+                # constructor calls included: arbitration follows the same routes.
                 taint_findings = apply_value_flow(
-                    repo_root, behavior_map.get("nodes", []), raw_edges,
+                    repo_root, behavior_map.get("nodes", []),
+                    raw_edges + construction_edges,
                     value_flow_rows, taint_findings,
                     per_lang_sources["cpp"],
                     taint_catalog.ambiguous_names_for_language("cpp"),
