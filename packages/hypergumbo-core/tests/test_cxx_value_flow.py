@@ -1130,3 +1130,26 @@ def test_one_kept_file_gives_the_same_answer(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr(cxx_value_flow, "MAX_FILES", 1)
     got = _zones(analyze_value_flow(tmp_path, [fill, read], [_call(read, fill, at)], ROWS))
     assert got == want == [COPY]
+
+
+class _NoWholeFileSplit(bytes):
+    """A file's bytes that refuse to be split whole."""
+
+    def split(self, *args, **kwargs):
+        raise AssertionError("split the whole file")
+
+
+def test_a_receiver_type_reads_only_its_own_function(tmp_path: Path) -> None:
+    """Its line is cut from the function's own bytes, never by splitting the file,
+    which cost the whole file per followed call."""
+    head = "// filler\n" * 5
+    text = head + ("bool Read(MessageReader* aReader, paramType* aResult) {\n"
+                   "  return aResult->Allocate(len);\n}\n")
+    tree = cxx_value_flow._Repo(tmp_path, [], [], ROWS)._parser.parse(text.encode())
+    node = next(n for n in tree.root_node.named_children if n.type == "function_definition")
+    fn = cxx_value_flow._Function(
+        "cpp:a.cpp:6-8:Read:function", "a.cpp", _NoWholeFileSplit(text.encode()), node,
+        cxx_value_flow._Scope({}, {}), {})
+    repo = cxx_value_flow._Repo(tmp_path, [], [], ROWS)
+    assert repo._receiver_type(fn, 7, "Allocate") == "paramType"
+    assert repo._receiver_type(fn, 6, "Allocate") == ""

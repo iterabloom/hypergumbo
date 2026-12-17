@@ -1903,8 +1903,13 @@ class _Repo:
         return found, len(ids) == 1
 
     def _receiver_type(self, fn: _Function, line: int, name: str) -> str:
-        """The declared type of ``x`` in ``x->name(...)``, for a parameter."""
-        text = fn.source.split(b"\n")[line - 1].decode("utf-8", errors="replace")
+        """The declared type of ``x`` in ``x->name(...)``, for a parameter.
+
+        The line is cut from the function's own bytes: splitting the file
+        would cost the whole file once per call followed this way."""
+        own = fn.source[fn.node.start_byte:fn.node.end_byte].split(b"\n")
+        at = line - fn.node.start_point[0] - 1
+        text = own[at].decode("utf-8", errors="replace") if 0 <= at < len(own) else ""
         hit = re.search(rf"(\w+)\s*(?:->|\.)\s*{re.escape(name)}\s*\(", text)
         declared = dict(_parameters(fn.node, fn.source)).get(hit.group(1)) if hit else None
         return declared.type_text if declared is not None else ""
