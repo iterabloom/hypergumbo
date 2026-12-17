@@ -4877,6 +4877,13 @@ def innermost_open_bracket(text: str, at: int, *, quotes: str = SIGNATURE_QUOTES
     return stack[-1] if stack else -1
 
 
+#: How many groups deep :func:`drop_function_type_parameter_names` rewrites;
+#: a group nested deeper is kept as written. Each level is two Python frames
+#: at most, so the bound keeps the rewrite well inside the default stack
+#: limit whatever stack the calling analyzer has already used.
+FUNCTION_TYPE_REWRITE_DEPTH = 64
+
+
 def drop_function_type_parameter_names(
     text: str,
     is_parameter_list: Callable[[str, int, int], bool],
@@ -4915,9 +4922,15 @@ def drop_function_type_parameter_names(
     ``results_follow`` (Go): a group right after a function type's parameter
     list is its result list (``func() (n int, err error)``), rewritten the
     same way.
+
+    The rewrite recurses once per group nested in a group, so a group nested
+    deeper than ``FUNCTION_TYPE_REWRITE_DEPTH`` is kept as written: a
+    signature nesting thousands of function types (generated code) would
+    otherwise exhaust Python's stack and lose its file. Every signature
+    nested less deeply comes back as before.
     """
-    def rewrite(t: str, first_is_declaration: bool) -> str:
-        if "(" not in t:
+    def rewrite(t: str, first_is_declaration: bool, depth: int = 0) -> str:
+        if "(" not in t or depth > FUNCTION_TYPE_REWRITE_DEPTH:
             return t
         out: list[str] = []
         i = 0
@@ -4940,18 +4953,18 @@ def drop_function_type_parameter_names(
             inner = t[i + 1:close]
             own = first_is_declaration and i == 0
             if not own and (i == result_list_at or is_parameter_list(t, i, close)):
-                inner = _rewrite_parameters(inner)
+                inner = _rewrite_parameters(inner, depth + 1)
                 after = close + 1
                 while after < len(t) and t[after].isspace():
                     after += 1
                 result_list_at = after if results_follow and i != result_list_at else -1
             else:
-                inner = rewrite(inner, False)
+                inner = rewrite(inner, False, depth + 1)
             out.append(f"({inner})")
             i = close + 1
         return "".join(out)
 
-    def _rewrite_parameters(inner: str) -> str:
+    def _rewrite_parameters(inner: str, depth: int) -> str:
         parts = split(inner)
         stripped = [p.strip() for p in parts]
         dropped = drop_names(stripped)
@@ -4959,7 +4972,7 @@ def drop_function_type_parameter_names(
         pos = 0
         for part, new in zip(stripped, dropped, strict=True):
             start = inner.find(part, pos)
-            out += [inner[pos:start], rewrite(new, False)]
+            out += [inner[pos:start], rewrite(new, False, depth)]
             pos = start + len(part)
         out.append(inner[pos:])
         return "".join(out)
