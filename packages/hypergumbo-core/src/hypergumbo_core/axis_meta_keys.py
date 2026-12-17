@@ -1028,7 +1028,8 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``cpp_types``, ``constructs``. On a webidl container: "
                 "``native_types`` (the C++ classes its members run on), "
                 "``partial``; on a webidl member: ``calls`` (the names of "
-                "each C++ call it makes), ``arg_types``, ``static``. On an "
+                "each C++ call it makes), ``arg_types``, ``results`` "
+                "(how each call's result comes back), ``static``. On an "
                 "xpidl member: ``calls`` and ``argument_counts`` (the "
                 "parameter count of each call). Read by the ipdl-actor, "
                 "webidl-binding and xpidl-interface linkers."),
@@ -1314,6 +1315,12 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "cpp class / struct Symbols: sorted names of member functions "
                 "declared ``static`` in this class; a static member never "
                 "dispatches (WI-digaj)."),
+    MetaKeySpec("declared_members", AXIS_SYMBOL_META,
+                "cpp class / struct Symbols: sorted names of member functions "
+                "declared in this class with no body, less those in "
+                "``virtual_members`` and ``static_members``. The definition may "
+                "be outside the run; the name still hides a base's member, so "
+                "the interface-definition linkers stop there."),
     MetaKeySpec("parent_base_classes", AXIS_SYMBOL_META,
                 "On a METHOD: the bases of its own class, as written (py, java, "
                 "objc, ruby analyzers). ``parent_base_class:`` rows read it."),

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 import hypergumbo_core.cli  # linkers register by import side effect
 from hypergumbo_core.ir import Symbol
 from hypergumbo_core.linkers.inheritance import link_inheritance
@@ -17,6 +19,7 @@ from hypergumbo_core.linkers.type_hierarchy import link_type_hierarchy
 from hypergumbo_core.linkers.webidl_binding import link_webidl_bindings
 from hypergumbo_core.paths import to_relative_path
 from hypergumbo_lang_common.webidl import analyze_webidl
+from hypergumbo_lang_common.xpidl import analyze_xpidl
 from hypergumbo_lang_mainstream.cpp import analyze_cpp
 
 CACHE_WEBIDL = """\
@@ -72,11 +75,12 @@ def _graph(
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    idl, cpp = analyze_webidl(root), analyze_cpp(root)
+    idl, xpidl, cpp = analyze_webidl(root), analyze_xpidl(root), analyze_cpp(root)
     for symbol in cpp.symbols:  # the orchestrator's normalization
         symbol.path = to_relative_path(Path(symbol.path), root)
     ctx = LinkerContext(
-        repo_root=root, symbols=[*idl.symbols, *cpp.symbols], edges=[*idl.edges, *cpp.edges],
+        repo_root=root, symbols=[*idl.symbols, *xpidl.symbols, *cpp.symbols],
+        edges=[*idl.edges, *xpidl.edges, *cpp.edges],
     )
     ctx.edges.extend(link_inheritance(ctx).edges)
     return {s.id: s for s in ctx.symbols}, link_webidl_bindings(ctx), ctx
@@ -116,10 +120,8 @@ def test_the_default_class_is_mozilla_dom(tmp_path: Path) -> None:
     by_id, result = _link(tmp_path, {
         "Cache.webidl": CACHE_WEBIDL, "dom/Cache.cpp": CACHE_CPP,
     })
-    assert _pairs(by_id, result) == {("Cache.has", 2, "Cache::Has")} | (
-        # One method of the name: its signature is not asked.
-        set()
-    )
+    # The instance one; the static has(long) does not fit it.
+    assert [(e.src.split(":")[2], by_id[e.dst].span.start_line) for e in result.edges] == [("5-5", 2)]
 
 
 def test_a_mixin_member_runs_on_each_including_class(tmp_path: Path) -> None:
@@ -169,7 +171,7 @@ namespace mozilla::dom {
 class A {
  public:
   void Go(Node& aNode) { W(); }
-  void Go(Node& aNode, bool aDeep) { W(); }
+  void Go(Element& aElement) { W(); }
   void Run(JS::Handle<JS::Value> aValue) { W(); }
   void Run(bool aFlag, JS::Handle<JS::Value> aValue) { W(); }
 };
@@ -179,6 +181,116 @@ class A {
     assert any(s.name == "A::Go" for s in by_id.values())
     assert _pairs(by_id, result) == set()
     assert result.run.silence_reason == "candidates_unresolved"
+
+
+OVERLOADS = """\
+namespace mozilla::dom {
+class Node {
+ public:
+  void Go() { W(); }
+  void Focus(ErrorResult& aRv) { W(); }
+  void Blur() { W(); }
+  void Plain() { W(); }
+};
+class Element : public Node {
+ public:
+  void Go();
+  MOZ_CAN_RUN_SCRIPT void Focus(ErrorResult& aRv);
+  bool Blur() MOZ_EXCLUDES(mMutex);
+  NS_DECL_NSITHING
+};
+}
+"""
+
+
+def test_a_method_the_class_only_declares_hides_the_ancestors(tmp_path: Path) -> None:
+    idl = ("interface Node { undefined go(); }; interface Element : Node {"
+           " undefined go(); undefined focus(); undefined blur(); undefined plain(); };")
+    by_id, result = _link(tmp_path, {"A.webidl": idl, "a.cpp": OVERLOADS})
+    # Element's own bodies are in a file the scan lacks. Plain is inherited.
+    assert _pairs(by_id, result) == {("Node.go", 4, "Node::Go"), ("Element.plain", 7, "Node::Plain")}
+
+
+def test_an_interface_macro_hides_its_methods_and_an_unread_one_everything(tmp_path: Path) -> None:
+    cpp = OVERLOADS.replace("public Node {", "public Node, public nsIThing {")
+    webidl = "interface Element { undefined go(); undefined plain(); undefined blur(); };"
+    xpidl = "[scriptable, uuid(1)] interface nsIThing { void plain(); };"
+    cpp = cpp.replace("  bool Blur() MOZ_EXCLUDES(mMutex);\n", "")
+    by_id, result = _link(tmp_path / "read", {
+        "A.webidl": webidl, "a.cpp": cpp, "nsIThing.idl": xpidl,
+    })
+    assert _pairs(by_id, result) == {("Element.blur", 6, "Node::Blur")}
+    by_id, result = _link(tmp_path / "unread", {"A.webidl": webidl, "a.cpp": cpp})
+    assert _pairs(by_id, result) == set()
+
+
+@pytest.mark.parametrize(("idl", "cpp", "linked"), [
+    ("undefined f(double x, double y)", "void F(const Options& aOptions)", False),
+    ("undefined f(double x, double y)", "void F(double aX, double aY)", True),
+    ("undefined f(double x)", "void F(double aX, double aY)", False),
+    ("undefined f(double x)", "void F(double aX, double aY = 0)", True),
+    ("undefined f(Options o)", "void F(double aX)", False),
+    ("undefined f(Options o)", "void F(const nsAString& aX)", False),
+    ("undefined f(optional Options o = {})", "void F(const Options& aO, ErrorResult& aRv)", True),
+    ("undefined f(Elsewhere o)", "void F(double aX)", True),
+    ("undefined f(any a)", "void F(JSContext* aCx, JS::HandleValue aA, ErrorResult& aRv)", True),
+    ("undefined f(long a)",
+     "void F(int32_t a, const Maybe<nsIPrincipal*>& s, CallerType c, ErrorResult& r)", True),
+    ("undefined f(Principal a)", "void F(nsIPrincipal* aPrincipal)", True),
+    ("undefined f(long a)", "void F(uint32_t aA, SystemCallerGuarantee, OOMReporter& aRv)", True),
+    ("DOMString f()", "void F(nsAString& aResult)", True),
+    ("DOMString f()", "void F()", False),
+    ("DOMString f()", "void F(const nsAString& aWhat)", False),
+    ("undefined f()", "void F(nsAString& aResult)", False),
+    ("Elsewhere f()", "void F(Elsewhere& aResult)", True),
+    ("Elsewhere f()", "already_AddRefed<Elsewhere> F()", True),
+    ("Options f()", "void F(Options& aResult)", True),
+    ("Options? f()", "already_AddRefed<Options> F()", False),
+    ("undefined f()", "static void F(const GlobalObject& aGlobal)", False),
+    ("static undefined f()", "static void F(const GlobalObject& aGlobal, ErrorResult& aRv)", True),
+    ("static undefined f()", "void F()", False),
+    ("getter DOMString (unsigned long i)",
+     "void IndexedGetter(uint32_t aIndex, bool& aFound, nsAString& aResult)", True),
+    ("getter DOMString (unsigned long i)", "void IndexedGetter(uint32_t aIndex)", False),
+    ("getter DOMString (unsigned long i)",
+     "void IndexedGetter(uint32_t aIndex, nsAString& aFound, nsAString& aResult)", False),
+    ("legacycaller any (long i)",
+     "void LegacyCall(JSContext* aCx, JS::Handle<JS::Value> aThis, int32_t aI,"
+     " JS::MutableHandle<JS::Value> aResult)", True),
+    ("stringifier", "void Stringify(nsAString& aResult)", True),
+    ("readonly attribute DOMString f", "void GetF(nsAString& aResult)", True),
+    ("readonly attribute DOMString f", "void GetF(int32_t aWhich, nsAString& aResult)", False),
+    ("readonly attribute object f",
+     "void GetF(JSContext* aCx, JS::Handle<JSObject*> aObj, JS::MutableHandle<JSObject*> aResult)", True),
+    ("readonly attribute sequence<Node> f", "void GetF(bool* aUseCached, nsTArray<Node>& aResult)", True),
+    ("undefined f(Choice a)", "void F(const Choice& aChoice)", True),
+    ("undefined f(Choice a)", "void F(const NodeOrString& aChoice)", True),
+    ("undefined f(Choice a)", "void F(const Options& aChoice)", False),
+    ("attribute Elsewhere f", "void SetF(double aValue, double aOther)", False),
+    ("attribute boolean f", "void SetF(const nsAString& aValue)", False),
+    ("attribute boolean f", "void SetF(bool aValue, ErrorResult& aRv)", True),
+])
+def test_a_lone_method_is_linked_only_when_the_call_fits_it(
+    tmp_path: Path, idl: str, cpp: str, linked: bool,
+) -> None:
+    _by_id, result = _link(tmp_path, {
+        "A.webidl": f"dictionary Options {{ long a; }}; typedef (Node or DOMString) Choice;"
+                    f"interface A {{ {idl}; }};",
+        "a.cpp": f"namespace mozilla::dom {{ class A {{ public: {cpp} {{ W(); }} }}; }}\n",
+    })
+    assert len(result.edges) == linked
+
+
+def test_a_method_whose_parameters_are_unknown_links_nothing(tmp_path: Path) -> None:
+    _by_id, result, ctx = _graph(tmp_path, {
+        "A.webidl": "interface A { undefined f(); };",
+        "a.cpp": "namespace mozilla::dom { class A { public: void F() { W(); } }; }\n",
+    })
+    assert len(result.edges) == 1
+    for symbol in ctx.symbols:
+        if symbol.language == "cpp" and symbol.kind == "method":
+            del symbol.meta["parameters"]
+    assert link_webidl_bindings(ctx).edges == []
 
 
 def test_registration() -> None:

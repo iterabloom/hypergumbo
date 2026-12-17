@@ -122,6 +122,22 @@ def test_declared_methods_is_the_macros_list(tmp_path: Path) -> None:
     }
 
 
+def test_a_base_that_is_not_the_interfaces_implements_nothing(tmp_path: Path) -> None:
+    by_id, _ctx, result = _link(tmp_path, {"nsIVault.idl": IDL, "nsVault.cpp": """\
+class Helper { public: nsresult GetLabel(nsAString& a) { W(); } nsresult Open(int32_t a) { W(); } };
+class nsVault : public Helper, public nsIVault {
+ public:
+  NS_IMETHOD GetLabel(nsAString& aLabel) override;
+};
+class nsBase : public nsIVault { public: nsresult Open(int32_t a) { W(); } };
+class nsLeaf : public nsBase { public: int x; };
+"""})
+    # nsVault's bodies are elsewhere; nsLeaf's Open is nsBase's, said once.
+    assert {(by_id[e.src].name, by_id[e.dst].name) for e in result.edges} == {
+        ("nsIVault.open", "nsBase::Open"),
+    }
+
+
 def test_an_interface_two_files_declare_links_nothing(tmp_path: Path) -> None:
     _by_id, _ctx, result = _link(
         tmp_path, {"a.idl": IDL, "b.idl": IDL, "nsVault.cpp": CPP},

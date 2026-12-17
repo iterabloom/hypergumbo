@@ -14,6 +14,13 @@ Every answer is the strict one, because an edge built on a guess is worse than
 none: a name two unrelated classes answer to names neither, an inheritance edge
 the inheritance linker itself marked a guess (``disambiguation_fallback``) is
 not walked, and a method is a class's own only when its qualified name agrees.
+A lookup stops at the first class that DECLARES the name, as C++'s does: when
+the definition is in a file the run lacks (one directory analyzed alone), the
+answer is nothing and not the method of an ancestor. What a class declares is
+its ``virtual_members`` / ``static_members`` / ``declared_members``, and the
+methods of each interface an ``NS_DECL_NSIFOO`` macro in its body stands for; a
+class with such a macro for an interface no ``.idl`` of the run declares may
+declare any name, so nothing is looked up past it.
 """
 from __future__ import annotations
 
@@ -22,7 +29,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Optional
 
-from ..member_names import member_short_name
+from ..member_names import member_short_name, split_member_name
 from ..overload_arity import arity_bounds
 from ._transitive_bases import (
     build_inheritance_edge_index,
@@ -98,6 +105,25 @@ class CppClasses:
                 if names_fit(self.by_id[class_id].qualified_name or "", owner):
                     self._methods.setdefault((class_id, short), []).append(method)
 
+        #: XPIDL interface -> the C++ methods its ``NS_DECL_`` macro declares.
+        self._interfaces: defaultdict[str, set[str]] = defaultdict(set)
+        for symbol in ctx.symbols:
+            if symbol.language == "xpidl":
+                interface, member = split_member_name(symbol.name)
+                calls = ((symbol.meta or {}).get("idl") or {}).get("calls") or ()
+                self._interfaces[interface or member].update(n for names in calls for n in names)
+
+    def _declares(self, class_id: str, name: str) -> bool:
+        """May the body of the class declare ``name`` (module docstring)?"""
+        meta = self.by_id[class_id].meta or {}
+        return any(
+            name in (meta.get(key) or ())
+            for key in ("virtual_members", "static_members", "declared_members")
+        ) or any(
+            interface not in self._interfaces or name in self._interfaces[interface]
+            for interface in meta.get("declares_interfaces") or ()
+        )
+
     def bases(self, cls: "Symbol") -> list[tuple[str, tuple[str, ...]]]:
         """Every base name ``cls`` reaches, with the records that led to it."""
         return collect_transitive_base_origins(cls, self.by_id, self._parents)
@@ -143,39 +169,50 @@ class CppClasses:
                 return here
         return fits
 
-    def members(self, cls: "Symbol", name: str) -> list["Symbol"]:
-        """The methods ``cls.name`` can mean: the class's own of that name,
-        else those of the nearest ancestor that has any."""
+    def lookup(self, cls: "Symbol", name: str) -> Optional[list["Symbol"]]:
+        """What ``cls.name`` finds: the class's own methods of that name, else
+        those of the nearest ancestor that has any. An empty list when the
+        lookup ends at a class that only declares the name, and ``None`` when
+        no class of the run has it."""
         level: list[str] = [cls.id]
         seen: set[str] = {cls.id}
         while level:
             found = [m for class_id in level for m in self._methods.get((class_id, name), ())]
+            if any(
+                self._declares(class_id, name) and (class_id, name) not in self._methods
+                for class_id in level
+            ):
+                return []
             if found:
                 return found
             parents = {
                 parent for class_id in level
                 for parent, _edge_id in self._parents.get(class_id, ())
             }
-            level = sorted(parents - seen)
+            level = sorted((parents - seen) & self.by_id.keys())
             seen |= parents
-        return []
+        return None
 
     def method(
-        self, cls: "Symbol", name: str, arguments: Optional[int] = None,
+        self, cls: "Symbol", name: str, arguments: int, *, virtual: bool = False,
     ) -> list["Symbol"]:
-        """What ``cls.name(...)`` runs, of :meth:`members`.
+        """What a call of ``cls.name`` with ``arguments`` arguments runs.
 
-        With ``arguments``, the count the generated call passes, only a method
-        that takes it: a lone ``GetName()`` is not the ``GetName(nsAString&)``
-        declared beside it and defined in a file the tree lacks. Definitions
-        that still tie are one function written once per platform (``#ifdef``)
-        when their signatures agree; overloads whose signatures differ are a
-        choice this cannot make, and answer nothing.
+        Only a method that takes that many: a lone ``GetName()`` is not the
+        ``GetName(nsAString&)`` declared beside it and defined in a file the
+        tree lacks. Definitions that still tie are one function written once
+        per platform (``#ifdef``) when their signatures agree; overloads whose
+        signatures differ are a choice this cannot make, and answer nothing.
+
+        ``virtual``: the call goes through a generated base's virtual method.
+        Only the class's OWN method implements that one. An ancestor's does
+        when the ancestor derives from the base too, and then it is asked
+        itself; a sibling base's method of the name overrides nothing.
         """
+        methods = self._methods.get((cls.id, name)) if virtual else self.lookup(cls, name)
         found = [
-            m for m in self.members(cls, name)
-            if arguments is None or (bounds := arity_bounds(m)) is None
-            or bounds.admits(arguments)
+            m for m in methods or ()
+            if (bounds := arity_bounds(m)) is None or bounds.admits(arguments)
         ]
         return found if one_function(found) else []
 

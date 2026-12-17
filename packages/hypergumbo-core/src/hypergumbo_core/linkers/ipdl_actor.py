@@ -205,9 +205,12 @@ def _receiving_edges(actors: _Actors, run: AnalysisRun) -> list[Edge]:
         for protocol in protocols:
             for message in actors.messages[protocol.id]:
                 for side in _received_by(message):
+                    virtual = _facts(protocol).get(f"{side}_impl") == "virtual"
                     for cls, via in actors.implementers(protocol, side):
                         for name, arguments in _receiving_methods(message, side):
-                            for method in actors.cpp.method(cls, name, arguments):
+                            for method in actors.cpp.method(
+                                cls, name, arguments, virtual=virtual,
+                            ):
                                 edges.setdefault((message.id, method.id), Edge.create(
                                     src=message.id,
                                     dst=method.id,
@@ -251,7 +254,7 @@ def _sent_message(
 ) -> Optional["Symbol"]:
     """The message ``receiver.Send<name>()`` sends, or ``None``."""
     classes, sides = actors.sent_by(receiver, caller)
-    if any(actors.cpp.method(cls, f"Send{name}") for cls in classes):
+    if any(actors.cpp.lookup(cls, f"Send{name}") is not None for cls in classes):
         return None
     found = {
         message.id: message

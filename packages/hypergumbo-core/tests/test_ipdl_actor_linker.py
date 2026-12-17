@@ -316,6 +316,41 @@ class VaultParent : public PVaultParent {
     }
 
 
+@pytest.mark.parametrize(("impl", "declares", "linked"), [
+    ("", "", True), ("", "IPCResult RecvTeardown() override;", False), ("[ParentImpl=virtual] ", "", False),
+])
+def test_an_ancestors_recv_answers_only_by_name_lookup(
+    tmp_path: Path, impl: str, declares: str, linked: bool,
+) -> None:
+    by_id, edges, _ctx = _link(tmp_path, {
+        "PVault.ipdl": impl + "protocol PVault { parent: async Teardown(); };",
+        "VaultParent.cpp": f"""\
+class Base {{ public: IPCResult RecvTeardown() {{ return IPC_OK(); }} }};
+class VaultParent : public Base, public PVaultParent {{ public: {declares} }};
+""",
+    })
+    # The generated code calls static_cast<VaultParent*>(this)->RecvTeardown(),
+    # or a virtual method Base's does not override.
+    assert _pairs(by_id, edges, "dispatches_to") == (
+        {("PVault::Teardown", "Base::RecvTeardown")} if linked else set()
+    )
+
+
+def test_a_send_method_the_class_only_declares_hides_the_generated_one(tmp_path: Path) -> None:
+    cpp = """\
+class VaultChild : public PVaultChild {
+ public:
+  bool SendTeardown(int aWhy);
+  void Stop() { SendTeardown(3); SendOther(); }
+};
+"""
+    by_id, edges, _ctx = _link(tmp_path, {
+        "PVault.ipdl": "protocol PVault { parent: async Teardown(); async Other(); };",
+        "VaultChild.cpp": cpp,
+    })
+    assert _pairs(by_id, edges, "calls") == {("VaultChild::Stop", "PVault::Other")}
+
+
 def test_a_class_with_its_own_send_method_hides_the_generated_one(tmp_path: Path) -> None:
     by_id, edges, _ctx = _link(tmp_path, {
         "PVault.ipdl": PVAULT % "",

@@ -1133,6 +1133,9 @@
             "constructed_from": {
               "description": "The callee whose result a variable is bound to \u2014 the ``FastAPI`` in ``app = FastAPI()``, the ``sqlalchemy.orm.declarative_base`` in ``Base = declarative_base()``. Recorded verbatim, keeping any attribute qualification, so a framework YAML can distinguish a namespaced callee from a same-named local one. WI-nopod: a whole class of frameworks is configured by CONSTRUCTING an object rather than decorating or subclassing one, and nothing recorded that binding \u2014 ``instantiates`` is anchored at the file (\"this file instantiated FastAPI somewhere\"), never at the variable. Sibling of ``base_classes``: both record what type a symbol relates to, as metadata a linker can later promote to edges. Static analysis cannot distinguish a constructor from a factory and the key does not try to \u2014 it names the callee, which is what the AST supports."
             },
+            "declared_members": {
+              "description": "cpp class / struct Symbols: sorted names of member functions declared in this class with no body, less those in ``virtual_members`` and ``static_members``. The definition may be outside the run; the name still hides a base's member, so the interface-definition linkers stop there."
+            },
             "declares_interfaces": {
               "description": "On a C++ class, the XPIDL interfaces whose methods an ``NS_DECL_NSIFOO`` macro in its body declares, each spelled as the written base it matches without case ('nsIObserver' for ``NS_DECL_NSIOBSERVER``). A macro no written base spells is not recorded. Written by the C++ analyzer (``cpp_xpcom``)."
             },
@@ -1191,7 +1194,7 @@
               "description": "HTTP method a route marker handles (e.g. 'GET', 'POST', 'ANY'). Older producers also smuggle transport sentinels ('WS', 'LIVE', 'RPC') into this key \u2014 a mechanism-vs-category leak ``routes.route_of`` lifts 'WS' out into ``route_protocol`` and INV-tibap folds LIVE/RPC out of."
             },
             "idl": {
-              "description": "What an interface definition says of a declaration that no language-neutral key holds, as a mapping. On an ipdl ``protocol``: ``managers``, ``manages``, ``parent_impl``, ``child_impl``. On an ipdl message: ``received_by`` (the sides whose Recv method runs), ``sync``, ``returns``, ``cpp_types``, ``constructs``. On a webidl container: ``native_types`` (the C++ classes its members run on), ``partial``; on a webidl member: ``calls`` (the names of each C++ call it makes), ``arg_types``, ``static``. On an xpidl member: ``calls`` and ``argument_counts`` (the parameter count of each call). Read by the ipdl-actor, webidl-binding and xpidl-interface linkers."
+              "description": "What an interface definition says of a declaration that no language-neutral key holds, as a mapping. On an ipdl ``protocol``: ``managers``, ``manages``, ``parent_impl``, ``child_impl``. On an ipdl message: ``received_by`` (the sides whose Recv method runs), ``sync``, ``returns``, ``cpp_types``, ``constructs``. On a webidl container: ``native_types`` (the C++ classes its members run on), ``partial``; on a webidl member: ``calls`` (the names of each C++ call it makes), ``arg_types``, ``results`` (how each call's result comes back), ``static``. On an xpidl member: ``calls`` and ``argument_counts`` (the parameter count of each call). Read by the ipdl-actor, webidl-binding and xpidl-interface linkers."
             },
             "inferred_return_type": {
               "description": "Inferred return type for Symbols whose declared type is missing. Set by the limited type-inference passes (Python ``typing.get_type_hints``, etc.)."

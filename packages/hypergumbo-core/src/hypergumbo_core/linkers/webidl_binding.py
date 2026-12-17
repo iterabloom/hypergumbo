@@ -19,11 +19,17 @@ class, then on its ancestors, as the generated ``self->Open(...)`` is.
   tree holds in another namespace is another class.
 - A getter whose IDL type no file declares is ``Foo`` or ``GetFoo``; it links
   only when the class has exactly one of the two.
-- Of several overloads, those that can take the IDL arguments stay: a
-  ``sequence<T>`` goes to a ``Sequence<T>`` parameter, a string to a string
-  class, a union to its ``XOrY`` class, in order; a static member's method
-  takes a ``GlobalObject`` first and an instance member's never does. When
-  more than one signature is left, nothing is linked.
+- The lookup ends at the first class that declares the name; when only the
+  declaration is in the run, nothing is linked.
+- A method found, a lone one too, must be able to take the generated call. That
+  passes a ``GlobalObject`` (a static member, and only that), a ``JSContext*``
+  when one is wanted, one argument per IDL argument, a ``bool&`` for an unnamed
+  getter or deleter, the result when it comes back through a parameter, and
+  any of the subject principal, the ``CallerType`` and the ``ErrorResult``.
+  Each argument must suit its parameter: a ``sequence<T>`` a ``Sequence<T>``, a
+  string a string class, a union its ``XOrY`` class, an interface or dictionary
+  no number and no string. Parameters left over must have defaults.
+- When more than one signature is left, nothing is linked.
 - A member declared in a test file links only to a class in a test file. One
   declared elsewhere (``dom/webidl/TestFunctions.webidl`` among them) takes a
   test file's class only when no other has the name.
@@ -35,7 +41,8 @@ from __future__ import annotations
 
 import re
 import time
-from typing import TYPE_CHECKING
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, NamedTuple, Optional
 
 from ..ir import PASS_VERSION, AnalysisRun, Edge, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
@@ -48,18 +55,32 @@ if TYPE_CHECKING:
 
 PASS_ID = make_pass_id("webidl-binding-linker")
 
-#: IDL type to what its C++ parameter's type must contain. A type that is not
-#: here (an interface, a dictionary, an enum) says nothing.
+#: A C++ parameter type that is a number, a boolean, a string or a script value.
+_PLAIN = re.compile(
+    r"\b(?:bool|u?int(?:\d+_t)?|unsigned|long|short|char|size_t|float|double)\b|String\b|Value\b"
+)
+_NUMBER = re.compile(r"\b(?:u?int(?:\d+_t)?|unsigned|long|short|char|size_t)\b")
+#: IDL type to what its C++ parameter's type must contain.
 _PARAMETER_TYPES: tuple[tuple[re.Pattern[str], re.Pattern[str]], ...] = (
     (re.compile(r"sequence<.*"), re.compile(r"Sequence<")),
-    (re.compile(r"(?:DOM|USV|UTF8|Byte)String"), re.compile(r"String")),
+    (re.compile(r"record<.*"), re.compile(r"Record<")),
+    (re.compile(r"(?:DOM|USV|UTF8|Byte)String"), re.compile(r"String|nsAtom")),
     (re.compile(r"\(.*\)"), re.compile(r"\w+Or\w+")),
     (re.compile(r"boolean"), re.compile(r"\bbool\b")),
-    (re.compile(r"(?:unsigned )?(?:byte|octet|short|long|long long)"), re.compile(r"\bu?int\d+_t\b")),
+    (re.compile(r"(?:unsigned )?(?:byte|octet|short|long|long long)"), _NUMBER),
     (re.compile(r"(?:unrestricted )?(?:float|double)"), re.compile(r"\b(?:float|double)\b")),
-    (re.compile(r"any"), re.compile(r"\bValue\b")),
-    (re.compile(r"object"), re.compile(r"\bJSObject\b")),
+    (re.compile(r"any"), re.compile(r"Value\b")),
+    (re.compile(r"object"), re.compile(r"Object\b")),
 )
+#: What the generated call passes after the result, last one last.
+_TRAILING = re.compile(
+    r"\b(?:ErrorResult|OOMReporter|CallerType|SystemCallerGuarantee|nsIPrincipal)\b"
+)
+#: What a getter may pass ahead of everything but the context: the reflector,
+#: for a buffer it caches, or where to say that the cached array still holds.
+_LEADING = re.compile(r"JS::Handle<JSObject\*>|bool\*")
+#: The calls that also pass ``bool& aFound``, after the IDL arguments.
+_FINDING = frozenset({"IndexedGetter", "NamedGetter", "IndexedDeleter", "NamedDeleter"})
 
 
 def _facts(symbol: "Symbol") -> dict[str, list[object]]:
@@ -67,25 +88,96 @@ def _facts(symbol: "Symbol") -> dict[str, list[object]]:
     return (symbol.meta or {}).get("idl") or {}
 
 
-def _takes(method: "Symbol", arg_types: list[object], static: bool) -> bool:
-    """Can the C++ ``method`` be the one called with these IDL arguments?"""
-    parameters = [
-        str(p.get("type")) for p in (method.meta or {}).get("parameters") or ()
+class _Call(NamedTuple):
+    """One call the generated binding makes for a member."""
+
+    #: Its possible names: two for a getter of a type no file declares.
+    names: list[str]
+    #: The IDL types of the arguments it passes, each as written and with its
+    #: typedefs read through.
+    types: list[tuple[str, str]]
+    #: ``value``, ``out`` or ``unknown``: how the result comes back.
+    result: str
+    static: bool
+    getter: bool
+
+
+def _calls(member: "Symbol") -> Iterator[_Call]:
+    """The calls of ``member``: one, or an attribute's getter and setter."""
+    facts = _facts(member)
+    resolved = [str(t) for t in facts.get("arg_types") or ()]
+    written = [str(p.get("type")) for p in (member.meta or {}).get("parameters") or ()]
+    types = list(zip(written or resolved, resolved, strict=True))
+    for at, names in enumerate(facts.get("calls") or ()):
+        getter = member.kind == "attribute" and at == 0
+        taken = [] if getter else types
+        if names == ["LegacyCall"]:  # the ``this`` value comes first
+            taken = [("any", "any"), *taken]
+        yield _Call(
+            list(names),  # type: ignore[call-overload]
+            taken, str(facts["results"][at]), bool(facts.get("static")), getter,
+        )
+
+
+def _parameters(method: "Symbol") -> Optional[list[tuple[str, bool]]]:
+    """The type, with its ``&`` and ``*``, of each C++ parameter and whether it
+    has a default; ``None`` when they were not read."""
+    entries = (method.meta or {}).get("parameters")
+    if entries is None:
+        return None
+    return [
+        (f"{e.get('type')}{e.get('declarator', '')}", bool(e.get("default"))) for e in entries
     ]
-    if static != bool(parameters and "GlobalObject" in parameters[0]):
+
+
+def _type_fits(
+    idl_type: tuple[str, str], parameter: str, declared: frozenset[str],
+) -> bool:
+    """Can a C++ ``parameter`` take an argument of ``idl_type``?"""
+    written, name = (spelled.rstrip("?") for spelled in idl_type)
+    if written != name and re.search(rf"\b{re.escape(written)}\b", parameter):
+        return True  # the C++ side has the typedef too
+    for idl, cpp in _PARAMETER_TYPES:
+        if idl.fullmatch(name):
+            return cpp.search(parameter) is not None
+    # An interface, a dictionary or an enum is a class; any other name may be
+    # a typedef no file of the run holds.
+    return name not in declared or _PLAIN.search(parameter) is None
+
+
+def _is_out(parameter: str) -> bool:
+    """Is it one a result can be written to?"""
+    return "MutableHandle" in parameter or (
+        parameter.endswith(("&", "*")) and not parameter.endswith("&&")
+        and not parameter.startswith("const ")
+    )
+
+
+def _takes(method: "Symbol", call: _Call, declared: frozenset[str]) -> bool:
+    """Can ``method`` be what ``call`` runs (module docstring)?"""
+    found = _parameters(method)
+    if found is None:
         return False
-    at = 0
-    for arg_type in arg_types:
-        written = str(arg_type).rstrip("?")
-        wanted = next((cpp for idl, cpp in _PARAMETER_TYPES if idl.fullmatch(written)), None)
-        if wanted is None:
-            continue
-        while at < len(parameters) and not wanted.search(parameters[at]):
-            at += 1
-        if at == len(parameters):
+    if call.static != bool(found and "GlobalObject" in found[0][0]):
+        return False
+    found = found[call.static:]
+    if found and "JSContext" in found[0][0]:
+        found = found[1:]
+    if call.getter and found and _LEADING.fullmatch(found[0][0]):
+        found = found[1:]
+    middle = call.types + ([("boolean", "boolean")] if call.names[0] in _FINDING else [])
+    while True:
+        rest = found[len(middle):]
+        if len(found) >= len(middle) and all(
+            _type_fits(idl, cpp, declared) for idl, (cpp, _) in zip(middle, found, strict=False)
+        ) and (
+            (call.result != "out" and all(default for _cpp, default in rest))
+            or (call.result != "value" and len(rest) == 1 and _is_out(rest[0][0]))
+        ):
+            return True
+        if not found or _TRAILING.search(found[-1][0]) is None:
             return False
-        at += 1
-    return True
+        found = found[:-1]
 
 
 def _native_classes(
@@ -100,17 +192,13 @@ def _native_classes(
 
 
 def _called(
-    classes: CppClasses, cls: "Symbol", names: list[str], member: "Symbol",
+    classes: CppClasses, cls: "Symbol", call: _Call, declared: frozenset[str],
 ) -> list["Symbol"]:
-    """The method a call by one of ``names`` runs on ``cls``."""
-    found = [methods for name in names if (methods := classes.members(cls, name))]
+    """The method ``call`` runs on ``cls``."""
+    found = [m for name in call.names if (m := classes.lookup(cls, name)) is not None]
     if len(found) != 1:
         return []
-    methods = found[0]
-    if not one_function(methods):
-        facts = _facts(member)
-        arg_types, static = facts.get("arg_types") or [], bool(facts.get("static"))
-        methods = [m for m in methods if _takes(m, arg_types, static)]
+    methods = [m for m in found[0] if _takes(m, call, declared)]
     return methods if one_function(methods) else []
 
 
@@ -132,13 +220,17 @@ def link_webidl_bindings(ctx: LinkerContext) -> LinkerResult:
         if e.edge_type == "contains" and e.dst.startswith("webidl:")
     }
     members = [s for s in ctx.symbols if s.language == "webidl" and s.id in containers]
+    declared = frozenset(
+        s.name for s in ctx.symbols
+        if s.language == "webidl" and s.kind in ("interface", "struct", "enum")
+    )
     edges: dict[tuple[str, str], Edge] = {}
     for member in members:
         container = classes.by_id[containers[member.id]]
         for native in _facts(container).get("native_types") or ():
             for cls in _native_classes(classes, str(native), member):
-                for names in _facts(member).get("calls") or ():
-                    for method in _called(classes, cls, [str(n) for n in names], member):  # type: ignore[attr-defined]
+                for call in _calls(member):
+                    for method in _called(classes, cls, call, declared):
                         edges.setdefault((member.id, method.id), Edge.create(
                             src=member.id,
                             dst=method.id,

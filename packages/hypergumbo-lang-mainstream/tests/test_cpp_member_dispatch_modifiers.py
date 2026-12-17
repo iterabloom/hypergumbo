@@ -74,3 +74,35 @@ def test_an_inline_definition_carries_its_keywords(tmp_path: Path) -> None:
     assert not {"virtual", "override", "static"} & set(syms["Shape::inl"].modifiers or [])
     # An out-of-line definition has no keywords of its own; the class records them.
     assert not {"virtual", "override", "static"} & set(syms["Shape::peri"].modifiers or [])
+
+
+def test_a_class_records_the_other_names_it_declares_with_no_body(tmp_path: Path) -> None:
+    (tmp_path / "a.cc").write_text("""\
+class A : public B {
+ public:
+  explicit A(int x);
+  ~A();
+  MOZ_CAN_RUN_SCRIPT void Scripted(int a);
+  bool Guarded() MOZ_EXCLUDES(mMutex);
+  template <class T> void Made(T t);
+  X* Pointer();
+  const X& Reference() const;
+  void Gone() = delete;
+#ifdef XP_WIN
+  void Windows();
+#endif
+  void Defined() { Scripted(1); }
+  void Over() override;
+  static void Shared();
+  int field;
+  void (*callback)(int);
+  struct Inner { void Nested(); };
+  using B::Other;
+};
+struct { void Unnamed(); } gOnly;
+""")
+    meta = next(s for s in analyze_cpp(tmp_path).symbols if s.name == "A").meta or {}
+    # ``MOZ_EXCLUDES`` is where the grammar reads the declarator.
+    assert meta["declared_members"] == [
+        "Gone", "Guarded", "MOZ_EXCLUDES", "Made", "Pointer", "Reference", "Scripted", "Windows",
+    ]

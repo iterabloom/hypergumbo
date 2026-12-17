@@ -29,7 +29,7 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   ``["override_members"]`` / ``["static_members"]`` (``_cpp_member_dispatch_meta``,
   WI-digaj): the member-function names declared ``virtual`` (or
   ``override`` / ``final``), ``override`` / ``final``, and ``static`` in the
-  class body. These keywords exist only on the in-class declaration, never
+  class body (``["declared_members"]``: the others it declares with no body). These keywords exist only on the in-class declaration, never
   on an out-of-line definition, so the class carries them for
   ``type_hierarchy``; a member DEFINED inline also carries its own as
   ``modifiers``
@@ -1659,6 +1659,23 @@ def _cpp_member_keywords(
     return name, keywords
 
 
+#: What may stand between a class body and the declarator of a bodiless member.
+_CPP_BODILESS = frozenset({
+    "field_declaration", "declaration", "template_declaration", "function_definition",
+    "pointer_declarator", "reference_declarator", "ERROR",
+})
+
+
+def _cpp_bodiless_names(member: "tree_sitter.Node", source: bytes) -> Iterator[str]:
+    """The function names a class member declares with no body: a template's
+    too, and one the grammar puts in an ``ERROR`` (``bool f() MOZ_EXCLUDES(m);``)."""
+    if member.type == "function_declarator" and member.named_children[0].type.endswith("identifier"):
+        yield _node_text(member.named_children[0], source)
+    elif member.type in _CPP_BODILESS and _find_child_by_type(member, "compound_statement") is None:
+        for child in member.children:
+            yield from _cpp_bodiless_names(child, source)
+
+
 def _cpp_member_dispatch_meta(
     type_node: "tree_sitter.Node", source: bytes,
 ) -> dict[str, list[str]]:
@@ -1667,7 +1684,10 @@ def _cpp_member_dispatch_meta(
     ``virtual_members``: names that are virtual IN this class (declared
     ``virtual``, ``override`` or ``final``). ``override_members``: names
     declared ``override`` / ``final``, which proves the base's member is
-    virtual too. ``static_members``: names declared ``static``. Recorded on the
+    virtual too. ``static_members``: names declared ``static``.
+    ``declared_members``: every other name a member function is declared under
+    with no body here (its definition may be in a file the run lacks; it hides
+    a base's member of that name). Recorded on the
     class because the header that holds the class is the one place the
     keywords are written. Empty lists are omitted.
     """
@@ -1675,7 +1695,9 @@ def _cpp_member_dispatch_meta(
     virtual: set[str] = set()
     overrides: set[str] = set()
     static: set[str] = set()
+    declared: set[str] = set()
     for member in _cpp_branch_members(body) if body is not None else ():
+        declared.update(_cpp_bodiless_names(member, source))
         if member.type not in ("field_declaration", "function_definition"):
             continue
         found = _cpp_member_keywords(member, source)
@@ -1688,10 +1710,14 @@ def _cpp_member_dispatch_meta(
             overrides.add(name)
         if "static" in keywords:
             static.add(name)
+    name_node = type_node.child_by_field_name("name")
+    if name_node is not None:  # a constructor's
+        declared.discard(_node_text(name_node, source))
     facts = {
         "virtual_members": sorted(virtual),
         "override_members": sorted(overrides),
         "static_members": sorted(static),
+        "declared_members": sorted(declared - virtual - static),
     }
     return {key: names for key, names in facts.items() if names}
 

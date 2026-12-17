@@ -13,8 +13,9 @@ How It Works
 The ``xpidl`` analyzer gives each member the names of its C++ methods and how
 many parameters each takes (``meta["idl"]``). The methods are virtual, so every
 class deriving from the interface, directly or through another class or
-interface, that has the method is an implementation and gets an edge; a
-method found on an ancestor of the class counts once.
+interface, that has the method itself is an implementation and gets an edge. A
+method the class has from a base that does not derive from the interface
+overrides nothing.
 
 - The parameter count must be the generated one. A class often has a
   convenience ``GetName()`` beside the ``GetName(nsAString&)`` that implements
@@ -133,7 +134,7 @@ def link_xpidl_interfaces(ctx: LinkerContext) -> LinkerResult:
         for name, implementers in classes.deriving(interface_named).items():
             for member, native, count in interfaces[name]:
                 for cls, via in implementers:
-                    for method in classes.method(cls, native, count):
+                    for method in classes.method(cls, native, count, virtual=True):
                         edges.setdefault((member.id, method.id), Edge.create(
                             src=member.id,
                             dst=method.id,
