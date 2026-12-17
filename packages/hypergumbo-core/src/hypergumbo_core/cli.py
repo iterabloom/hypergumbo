@@ -5164,7 +5164,7 @@ def _cache_clear_repo(
     if repo != Path(repo).name or repo in {"", ".", ".."}:
         print(
             f"hypergumbo: --repo takes a cache entry name, not a path: {repo!r}\n"
-            f"           run 'hypergumbo cache-status' to see the names.",
+            f"           run 'hypergumbo cache-status --per-repo' to see the names.",
             file=sys.stderr,
         )
         return 2
