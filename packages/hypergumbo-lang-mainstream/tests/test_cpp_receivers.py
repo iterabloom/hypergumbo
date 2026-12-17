@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from hypergumbo_core.cli import run_behavior_map
-from hypergumbo_lang_mainstream.cpp import analyze_cpp
+from hypergumbo_lang_mainstream.cpp import _cpp_body_declarations, analyze_cpp
 
 _HEADER = """\
 #include <memory>
@@ -602,3 +602,20 @@ def test_one_member_declared_in_the_branches_of_an_if_is_one(tmp_path: Path) -> 
         "const int* Addr::Both() const { return 0; }\n"
         "void f(Addr* a) { a->Kind(0); a->Both(); }\n")
     assert _calls(tmp_path, "f") == ["Addr::Kind", "?Both"]
+
+
+def test_a_function_body_is_read_once_for_its_receivers(tmp_path: Path) -> None:
+    """Every receiver asks for its declaration: the body is walked for the
+    first. The nearest declaration before the call is the one, and a function
+    does not see another's."""
+    (tmp_path / "a.cpp").write_text(
+        "struct Pen; struct Ink;\nvoid f(Pen* q) {\n" + "  Pen* p;\n  p->Go();\n  q->Go();\n" * 20
+        + "  Ink* p;\n  p->Go();\n}\nvoid g(Ink* p) {\n  p->Go();\n}\n")
+    _cpp_body_declarations.cache_clear()
+    result = analyze_cpp(tmp_path)
+    hints = {
+        (e.line, (e.meta or {}).get("receiver_type_hint"))
+        for e in result.edges if (e.meta or {}).get("callee_name") == "Go"}
+    assert _cpp_body_declarations.cache_info().misses == 2
+    assert {h for line, h in hints if line < 63} == {"Pen"}
+    assert {h for line, h in hints if line > 63} == {"Ink"}

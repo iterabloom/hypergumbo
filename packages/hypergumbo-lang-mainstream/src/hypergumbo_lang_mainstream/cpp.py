@@ -312,6 +312,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, NamedTuple, Optional, TypeAlias
 
@@ -2909,6 +2910,28 @@ def _cpp_declared_name(declarator: "tree_sitter.Node", source: bytes) -> Optiona
     return _node_text(node, source) if node is not None and node.type == "identifier" else None
 
 
+@lru_cache(maxsize=8)
+def _cpp_body_declarations(
+    body: "tree_sitter.Node", source: bytes,
+) -> dict[str, list[tuple[int, Optional["tree_sitter.Node"]]]]:
+    """Each name a function body declares: the line and the type node of its
+    declarations, of two on one line the first written last. Read once for a
+    body, which every receiver and stream argument in it asks about."""
+    found: dict[str, list[tuple[int, Optional["tree_sitter.Node"]]]] = {}
+    stack = [body]
+    while stack:
+        cur = stack.pop()
+        stack.extend(cur.children)
+        if cur.type != "declaration":
+            continue
+        for declarator in cur.children_by_field_name("declarator"):
+            declared = _cpp_declared_name(declarator, source)
+            if declared is not None:
+                found.setdefault(declared, []).append(
+                    (cur.start_point[0], cur.child_by_field_name("type")))
+    return found
+
+
 def _cpp_declared_type_node(
     node: "tree_sitter.Node", source: bytes, name: str, *, parameters: bool,
 ) -> Optional["tree_sitter.Node"]:
@@ -2923,21 +2946,9 @@ def _cpp_declared_type_node(
     best_line = -1
     best: Optional["tree_sitter.Node"] = None
     body = function.child_by_field_name("body")
-    stack = [body] if body is not None else []
-    while stack:
-        cur = stack.pop()
-        stack.extend(cur.children)
-        if cur.type != "declaration":
-            continue
-        if cur.start_point[0] > use_line or cur.start_point[0] < best_line:
-            continue
-        declared = [
-            _cpp_declared_name(child, source)
-            for index, child in enumerate(cur.children)
-            if cur.field_name_for_child(index) == "declarator"
-        ]
-        if name in declared:
-            best, best_line = cur.child_by_field_name("type"), cur.start_point[0]
+    for line, type_node in _cpp_body_declarations(body, source).get(name, ()) if body is not None else ():
+        if best_line <= line <= use_line:
+            best, best_line = type_node, line
     if best is not None or not parameters:
         return best
     declarator = function.child_by_field_name("declarator")
