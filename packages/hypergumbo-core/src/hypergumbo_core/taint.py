@@ -986,7 +986,9 @@ class TaintFlowFinding:
             "collapsed_flow_count": self.collapsed_flow_count,
             # The value reached ``source_symbol`` by return (INV-komoj).
             "source_returned_by": list(self.source_returned_by),
-            "value_route": list(self.value_route),
+            # Only a followed finding has a route; without one the key is
+            # absent, so a run without a value-flow overlay is unchanged.
+            **({"value_route": list(self.value_route)} if self.value_route else {}),
         }
 
 
