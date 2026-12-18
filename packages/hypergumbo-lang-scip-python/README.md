@@ -4,7 +4,7 @@
 SCIP-backed Python analyzer for hypergumbo, driven by
 [scip-python](https://github.com/sourcegraph/scip-python) (pyright).
 
-This optional package is the second opt-in fidelity backend (after
+This optional package is the second fidelity backend (after
 `hypergumbo-lang-rust-analyzer`) and the first that **executes nothing** from
 the analysed repository: pyright performs static inference only. It runs
 *beside* the ast-based `python` analyzer, never instead of it — the two
@@ -25,30 +25,30 @@ receivers typed.
 ## Enabling it
 
 ```
-npm install -g --prefix "$HOME/.local" @sourcegraph/scip-python@0.6.6   # the producer (Node 16+), into ~/.local/bin
-pipx install 'hypergumbo[scip-python]'                                   # this wrapper
-hypergumbo survey . --backend scip-python                                # one run
+hypergumbo install-backend scip-python   # this package, the indexer, and Node.js if you have none
 ```
 
-hypergumbo finds `scip-python` on `PATH` only. A run that cannot find it
-prints the install steps for that machine, including Node.js and the `PATH`
-lines when those are missing.
-
-Durably, as a preference in either ADR-0045 config tier (allowed because the
-backend executes nothing):
+It is used on every Python repository from then on. A `scip-python` of your
+own on `PATH` comes before the one installed here. To turn it off for one run,
+`--backend tree-sitter`; for every run, `HYPERGUMBO_SCIP_PYTHON=0` or
 
 ```toml
-# $XDG_CONFIG_HOME/hypergumbo/config.toml  or  <repo>/.hypergumbo.toml
+# $XDG_CONFIG_HOME/hypergumbo/config.toml
 [backends]
-scip_python = true
+scip_python = false
 ```
 
-`HYPERGUMBO_SCIP_PYTHON=1` is the environment spelling; `--backend tree-sitter`
-turns every opt-in backend off for one run. Precedence: flag > environment >
-project config > user config.
+A repository's own `.hypergumbo.toml` may not carry the key (ADR-0045 ruling
+5). Precedence: flag > environment > user config.
 
-When enabled but the binary or this package is missing, the CLI exits 2 with
-the install line rather than silently falling through.
+scip-python starts `pip` and `python` in the project to list its packages.
+Which python that is gets settled first, outside the project, so a version
+manager's shim does not let the project pick it. Activate the project's
+virtual environment before you run hypergumbo: the calls into its
+dependencies are typed only when they are installed there.
+
+`--backend scip-python` with a half missing exits 2 and names the install
+command rather than silently falling through.
 
 ## What the translation does with scip-python's output
 

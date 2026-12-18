@@ -62,6 +62,7 @@ extra_catalogs:
     - hypergumbo-self-catalog/install_embeddings_sources.yaml
     - hypergumbo-self-catalog/build_grammars_sources.yaml
     - hypergumbo-self-catalog/install_rust_analyzer_sources.yaml
+    - hypergumbo-self-catalog/install_backend_sources.yaml
     - hypergumbo-self-catalog/add_extras_sources.yaml
     - hypergumbo-self-catalog/repo_content_sources.yaml
     - hypergumbo-self-catalog/browser_bridge_sources.yaml
@@ -127,8 +128,9 @@ claims:
       embeddings extra with pip installs the library, not the weights.
 
       The one stated exception is the scip-java backend, and only when it
-      is enabled (--backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a
-      trust-backend grant for the repository). Its index runs the analysed
+      is enabled (--backend scip-java, HYPERGUMBO_SCIP_JAVA=1, a
+      trust-backend grant for the repository, or a yes typed when a run
+      asks). Its index runs the analysed
       project's own Maven or Gradle build, and that build tool downloads
       what the build declares: dependencies, plugins, and the distribution
       its wrapper names. The scip-java launcher, run for the first time,
@@ -148,9 +150,9 @@ claims:
       Runtime CLI subcommands shell out ONLY through two declared zones.
       By default, through repo_inspection, where every invocation is
       local, read-only, and executes no code originating in the analysed
-      repository, and, on a machine where scip-typescript is installed,
-      through analyser_backend for that one indexer, which is on by
-      default (below):
+      repository, and, on a machine where scip-typescript or scip-python
+      is installed, through analyser_backend for those two indexers, which
+      are on by default (below):
 
         - git, for cache-key fingerprinting and repo identity
           (rev-parse HEAD, rev-list --max-parents=0 HEAD,
@@ -173,11 +175,13 @@ claims:
           first time, fetches its own jars into Coursier's cache; its
           install steps run it once, so the probe finds them there). NOT indexing requests: rust-analyzer
           executes a project's build.rs and proc macros when it indexes,
-          and a default run never asks it to. Each binary is found on the
+          and a run never asks it to without a yes. Each binary is found on the
           PATH entries that are absolute and outside the analysed
           repository, and asked from the filesystem root, so a
           toolchain file of the repository (rust-toolchain.toml read by
           the rustup proxy) cannot pick the program.
+        - python3 -c, which prints which interpreter it is and whether it
+          has pip, asked the same way before scip-python starts.
 
       When an analyser backend is ENABLED, analysis subcommands also launch
       its indexer through the declared analyser_backend zone (INV-tusos).
@@ -186,19 +190,22 @@ claims:
       inside it, and run with that PATH:
 
         - rust-analyzer scip <workspace>. EXECUTES the analysed project's
-          build.rs and proc macros. Enabled by --backend rust-analyzer, by
-          HYPERGUMBO_RUST_ANALYZER=1, or by a trust-backend grant for the
-          repository; any one of the three suffices.
+          build.rs and proc macros, so it needs a yes: --backend
+          rust-analyzer, HYPERGUMBO_RUST_ANALYZER=1, a trust-backend grant
+          for the repository, or an answer typed at the terminal. With none
+          of them and no terminal to ask, the run stops before it analyses.
         - scip-python index. Static inference; runs none of the
-          project's code. It launches its own pip and python, found on
-          that PATH and run in the project directory, to list installed
-          packages, with pip's upgrade check turned off so it makes no
-          network request. Enabled by --backend scip-python, by
-          HYPERGUMBO_SCIP_PYTHON, or by [backends] scip_python in the
-          user's config.toml. The analysed repository's own
-          .hypergumbo.toml may not carry that key (the run refuses the
-          file), because pip and python run in the project directory,
-          where a version manager's shim lets the project pick them.
+          project's code. It launches pip and python in the project
+          directory to list installed packages, with pip's upgrade check
+          turned off so it makes no network request. Which python that is
+          gets settled before the launch, outside the project: scip-python
+          finds starters for that one interpreter first on its PATH, so a
+          version manager's shim does not read the project's version file.
+          ON BY DEFAULT when the binary is installed; turned off by
+          --backend tree-sitter, by HYPERGUMBO_SCIP_PYTHON=0, or by
+          [backends] scip_python = false in the user's config.toml. The
+          analysed repository's own .hypergumbo.toml may not carry that
+          key (the run refuses the file).
         - scip-typescript index. Static inference by the TypeScript
           compiler; runs none of the project's code and launches no
           program. Its --yarn-workspaces (and --yarn-berry-workspaces)
@@ -218,9 +225,10 @@ claims:
           Gradle build with a compiler plugin attached: its build
           scripts, the plugins its build declares and the build tool its
           wrapper names all run, and the build tool downloads what the
-          build declares. Enabled by --backend scip-java, by
-          HYPERGUMBO_SCIP_JAVA=1, or by a trust-backend grant for the
-          repository; never by a config file. A change to any build
+          build declares. So it needs a yes: --backend scip-java,
+          HYPERGUMBO_SCIP_JAVA=1, a trust-backend grant for the repository,
+          or an answer typed at the terminal; never a config file. With
+          none of them and no terminal, the run stops. A change to any build
           file anywhere in the repository (every pom.xml and Gradle
           script, buildSrc, included builds, version catalogs,
           gradle.properties, the wrappers, .mvn) revokes the grant.
@@ -289,8 +297,10 @@ claims:
   - id: install-embeddings-no-host-fs
     text: |
       install-embeddings does not write directly to arbitrary filesystem
-      paths. The pip subprocess writes to site-packages on its own;
-      hypergumbo's code does not write outside its wrappers.
+      paths. The pip subprocess writes to site-packages on its own, and
+      the Hugging Face library writes the model it downloads to its own
+      cache ($HF_HOME, default ~/.cache/huggingface); hypergumbo's code
+      does not write outside its wrappers.
     constraint:
       taint_flow:
         source_taint: install_embeddings_entry
@@ -376,6 +386,33 @@ claims:
     constraint:
       taint_flow:
         source_taint: install_rust_analyzer_entry
+        prohibited_sink_zone: dev_zone
+
+  # =========================================================================
+  # install-backend
+  # Allowed: network (pinned downloads), subprocess (npm, coursier,
+  #          rustup-init, pip), install_artifact (hypergumbo's own folder).
+  # Prohibited: host_fs, dev_zone.
+  # =========================================================================
+  - id: install-backend-no-host-fs
+    text: |
+      install-backend writes ONLY through the install_artifact wrappers,
+      which raise on any path outside hypergumbo's own folder
+      ($XDG_DATA_HOME/hypergumbo/backends). The installers it starts (npm,
+      coursier, rustup-init) are pointed at that folder; pip writes the
+      hypergumbo package to site-packages on its own, and a rustup the user
+      already has adds rust-analyzer where it keeps its components.
+    constraint:
+      taint_flow:
+        source_taint: install_backend_entry
+        prohibited_sink_zone: host_fs
+
+  - id: install-backend-no-dev-zone
+    text: |
+      install-backend does not transitively reach dev-zone code paths.
+    constraint:
+      taint_flow:
+        source_taint: install_backend_entry
         prohibited_sink_zone: dev_zone
 
   # =========================================================================

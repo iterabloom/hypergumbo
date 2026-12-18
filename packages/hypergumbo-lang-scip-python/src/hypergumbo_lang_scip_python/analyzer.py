@@ -10,14 +10,14 @@ TOKEN of the Definition occurrence, so the merge pass tests token-inside-item
 against the syntax arm's item span. No measured authority is declared —
 the first two-arm table (lab notebook 2026-09-19) showed the arms agree on
 ``kind`` 4,721 times out of 4,723 — and ``executes_analysed_code`` is
-False: pyright infers, it does not run the analysed code, which is why the
-opt-in may live in a config file (ADR-0045 ruling 5). It declares
+False: pyright infers, it does not run the analysed code, which is why its
+switch may live in a config file (ADR-0045 ruling 5). It declares
 ``starts_programs_in_project``: scip-python runs pip and python with the
 project as their working directory, so the project's own
 ``.hypergumbo.toml`` may not carry the key (ruling 3); the user's
 ``config.toml`` may.
 
-When the gate is False (the default) the analyzer returns a skipped result
+When the gate is False (turned off, or no usable binary) the analyzer returns a skipped result
 with ``backend_disabled``, so the orchestrator records an honest
 ``skipped_passes`` entry. When the binary is missing, exits non-zero or
 writes no index, the corresponding pass-silence code travels with the skip
@@ -44,7 +44,6 @@ from hypergumbo_core.analyze.registry import (
     as_emitted,
     register_analyzer,
 )
-from hypergumbo_core.install_steps import scip_python_install_steps
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, Symbol
 from hypergumbo_core.pass_silence import (
     BACKEND_DISABLED,
@@ -120,10 +119,10 @@ def analyze_python_with_scip_impl(
             scip_bytes, run_id=run.execution_id, log=run_recording_log(run, emit),
         )
     except (ScipPythonError, DecodeError) as exc:
-        # A backend switched on by config never meets the CLI's exit-2 gate,
-        # so this warning is where that user learns how to install it.
+        # The gate found the binary; when it is gone now, the warning says
+        # how to set it up again.
         steps = (
-            f"\n\n{scip_python_install_steps()}"
+            "\n\nTo set it up:  hypergumbo install-backend scip-python"
             if isinstance(exc, ScipPythonNotInstalled) and not isinstance(exc, ScipPythonRefused)
             else ""
         )
@@ -156,8 +155,8 @@ def analyze_python_with_scip_impl(
     emits_origin="scip",
     executes_analysed_code=False,
     # Its index run starts pip and python with the project as working
-    # directory, where a version manager's shim picks the program from the
-    # project's own version file: the project may not switch it on.
+    # directory (``invoke.settle_python`` fixes which python): the project
+    # may not switch it.
     starts_programs_in_project=True,
     # As with the Rust SCIP arm: nothing to declare, because no tracked
     # attribute's default is a concrete value any more (INV-kubup).

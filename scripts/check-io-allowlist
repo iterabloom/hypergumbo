@@ -849,11 +849,12 @@ def updated_document(sites: Iterable[Site], allow: Allowlist) -> dict[str, Any]:
 
 HEADER = """\
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Reviewed allowlist of every risky I/O primitive call site in packages/*/src.
+# Allowlist of the risky I/O primitive call sites found in packages/*/src.
 # Gate: scripts/check-io-allowlist (WI-vumum) -- read its docstring for what
 # it can and cannot see. Regenerate counts/keys with `--update`, then REVIEW:
 # every entry's zone / purpose / commands (and target, for process entries)
-# is a human statement, and a TODO keeps CI red.
+# is written, so far by AI agents, not computed, and a TODO keeps CI red.
+# How to check what they say: docs/reviewing-the-io-allowlist.md
 #
 # Key: (module, function, primitive) + count. A module block's
 # zone/purpose/commands/target are defaults its sites inherit.

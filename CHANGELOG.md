@@ -3,7 +3,7 @@
 
 All notable changes to hypergumbo are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-- Released **tool** is at: v11.1.0
+- Released **tool** is at: v11.2.0
 - Released **schema** is at: v0.29.2
 
 This changelog tracks the **tool version** (package releases). The **schema version** is tracked separately in `schema.py` as `SCHEMA_VERSION`. The schema version changes when `docs/schema.json` has significant updates: breaking changes to the behavior map output format (minor bump) or additions like new type definitions for YAML validation (patch bump).
@@ -23,11 +23,44 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **A DevTools extension for Chrome and Firefox reads that map** (`extensions/devtools`, one source, two builds, no npm dependencies). Its **Back end** sidebar pane takes the element selected in the Elements panel to the `handle_event` clause it reaches and says in plain words what that clause does, with the map's confidence, a badge for production hosts, and a **Copy for my AI** bundle that leaves values out unless asked. On hosts where you turn it on, it watches LiveView messages (event names and payload keys, never values) and names the clause and branch that ran, by the payload's keys and `_target` and by the events that came back. With the local bridge turned on, each clause also has **Open in editor** and **Send to tracker** (the report is shown whole and goes on a second click), the pane says when the checkout has moved past the map's commit, and the settings page rebuilds a checkout's map.
 - **`hypergumbo browser-bridge` connects the extension to your checkout** (a native-messaging host; `install --browser chrome|chromium|chrome-for-testing|firefox --repo PATH`, then `status`, `uninstall`). The browser starts it only for this extension: it refuses any other caller. It rebuilds the map on request, says whether the map's commit is the checkout's, opens a clause's file and line in the editor named at install, and files a report through `hypergumbo-tracker` with one item per handler clause, a second report on the same clause becoming a discussion entry on the first. It writes only the host manifest in the browser's folder and its launcher and settings under `$XDG_DATA_HOME/hypergumbo/browser-bridge`; the tracker runs with `--no-auto-sync`. Linux and macOS.
 
+## [11.2.0] - 2026-12-17
+
+### Summary
+
+Installed type-checker backends are now used, and `hypergumbo install-backend` installs them. rust-analyzer and scip-java run the repository's code, so hypergumbo asks first, and without a terminal stops with exit 2.
+
+### Changed
+
+- **A run with no terminal (CI, cron, most agents) now stops with exit 2 when rust-analyzer or scip-java would run the repository's code**; it used to carry on with the built-in analyzer. Pass `--backend tree-sitter` to do that, or `--backend rust-analyzer` or `--backend scip-java` to run them.
+  - At a terminal it asks: this time, always for this repository, no, or never.
+- **scip-python is used when installed**, as scip-typescript is. `--backend` can be given more than once.
+- **The SCIP indexers' Node memory limit follows the machine's memory**, unless you set one.
+
+### Added
+
+- **`hypergumbo install-backend NAME`** installs a backend, with a private Node.js, JDK or Rust if needed; the programs it downloads itself are checked by hash. `add-extras` installs all four.
+
+### Fixed
+
+- **A half-installed `--backend` suggests `hypergumbo install-backend NAME`**, not pipx.
+
+### Security
+
+- **scip-python no longer starts a `python` or `pip` chosen by the repository's asdf, mise or pyenv file.**
+- **The embedding model is one fixed revision, checked by hash.**
+- **scip-java says when it runs the repository's build.**
+
+### Documentation
+
+- **The README's security section is shorter**; SECURITY.md has the details.
+- **The I/O allowlist says AI agents wrote its entries**, and `docs/reviewing-the-io-allowlist.md` shows how to check them, from `pip install` on.
+
 ### Development tools and CI
 
-- **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
-- **The background test-graph rebuild clears its own checkout when a killed run left it locked.**
-- **`ci-debug logs` fetches each matrix leg's own log** and names the leg and its Python version.
+- **A weekly job installs all four backends from nothing** and checks each one's answer.
+- **`prepare-release` and `bump-version` find the previous release by version**, needing no `PREV_TAG`.
+- **`ci-debug logs` fetches each matrix leg's own log.**
+- **Also:** the self-check covers `install-backend`; map-measuring scripts turn the backends off; review scripts `build-reading-sheet` and `write-site-reports`; `site-slices` refuses an untyped map; the test-graph rebuild recovers from a locked checkout; three environment-dependent tests fixed.
 
 ## [11.1.0] - 2026-12-15
 
@@ -3294,6 +3327,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| 11.2.0 | 2026-12-17 | With no terminal (CI, cron), a run stops with exit 2 when rust-analyzer or scip-java would run the repository's code; `--backend tree-sitter` or `--backend <name>` answers in advance. Installed backends are used, scip-python included; `hypergumbo install-backend` installs one with the Node.js, JDK or Rust it needs |
 | 11.1.0 | 2026-12-15 | `repeat-finder` in 75 languages, with its own `schema_version` 0.2.0; I/O on library objects classified under the scip-python backend; catalogue grants cover a module's classes (`types_read:`); install commands safe in an untrusted directory; the Python pass faster again |
 | 11.0.0 | 2026-12-09 | **Breaking:** `stable_id_scheme` v21, schema 0.29.2 (one construction edge shape; per-site `<key>_values`; ambiguous calls left unresolved with `candidates`), crash exits 70 and broken pipe 141, `[backends] scip_python` refused in an analysed repository. Calls resolve by one set of rules in 28 languages; scip-typescript and scip-java backends; `hypergumbo jank` |
 | 10.0.0 | 2026-11-16 | **Breaking:** `stable_id_scheme` v15 with labelled identity values, `verify-claims` inconclusive exits 4 (bad input 2), schema 0.21.0 (`module_sets`), git-ignored untracked files not analysed. Imports and calls reach your own code; every command agrees on test code |
@@ -3333,7 +3367,8 @@ Initial public release with comprehensive static analysis capabilities.
 | 0.6.0   | 2025-12-29 | Lean, Wolfram, Agda analyzers; release automation            |
 | 0.5.0   | 2025-12-26 | Initial release: 32 analyzers, 12 linkers                    |
 
-[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.1.0...HEAD
+[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.2.0...HEAD
+[11.2.0]: https://github.com/iterabloom/hypergumbo/compare/v11.1.0...v11.2.0
 [11.1.0]: https://github.com/iterabloom/hypergumbo/compare/v11.0.0...v11.1.0
 [11.0.0]: https://github.com/iterabloom/hypergumbo/compare/v10.0.0...v11.0.0
 [10.0.0]: https://github.com/iterabloom/hypergumbo/compare/v9.2.0...v10.0.0

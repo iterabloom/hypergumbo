@@ -5,8 +5,8 @@ SCIP-backed Java and Kotlin analyzer for hypergumbo, driven by
 [scip-java](https://github.com/scip-code/scip-java) (javac and kotlinc with
 a compiler plugin attached).
 
-This optional package is the fourth opt-in fidelity backend and the second,
-after rust-analyzer, that **executes the analysed repository's code**:
+This optional package is the fourth fidelity backend and the second, after
+rust-analyzer, that **executes the analysed repository's code**:
 scip-java indexes a project by running its own Maven or Gradle build. The
 build's scripts, the plugins it declares and the build tool its wrapper
 names all run as you, and the build downloads what it declares. It runs
@@ -87,16 +87,24 @@ unclear (a method reference, `X::getMember`); okhttp 28 right, 2 unclear
 ## Enabling it
 
 ```
+hypergumbo install-backend scip-java                # a JDK too, if you have none
+```
+
+On a repository with a Maven or Gradle build hypergumbo then asks before it
+runs that build. `--backend scip-java` is a yes for one run, and without a
+terminal it is needed. By hand, where `install-backend` has no download for
+your system:
+
+```
 # a JDK 17+ on PATH or in JAVA_HOME, then the launcher (never --standalone:
 # a standalone launcher cannot index Kotlin):
 coursier bootstrap org.scip-code:scip-java:0.14.2 \
   --main org.scip_code.scip_java.ScipJava -o "$HOME/.local/bin/scip-java"
 scip-java --version                                 # the first run fetches its jars
-pipx install 'hypergumbo[scip-java]'                # this wrapper
+pip install hypergumbo-lang-scip-java               # this wrapper
 hypergumbo survey . --backend scip-java             # one run
 ```
 
-A run that cannot find `scip-java` prints these steps for that machine.
 Maven or Gradle must be on `PATH` unless the repository has its wrapper.
 
 There is no config-file switch: a `.hypergumbo.toml` in the analysed
@@ -121,7 +129,7 @@ outside the repository or named through a variable, `~/.gradle/init.d` and
 the other build-tool caches, and the dependencies the build downloads.
 `HYPERGUMBO_SCIP_JAVA=1`
 is the environment spelling (for every repository); `--backend tree-sitter`
-turns every opt-in backend off for one run. Precedence: flag > environment
+turns every backend off for one run. Precedence: flag > environment
 > grant.
 
 ## What it runs

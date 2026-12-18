@@ -93,8 +93,8 @@ class TestInvokeFailureModes:
             try_analyze_with_rust_analyzer(tmp_path / name, _fake_source_reader,
                                            invoke=_invoke, log=log_msgs.append)
         assert len(log_msgs) == 2
-        assert "rustup component add rust-analyzer" in log_msgs[0]
-        assert "rustup component add rust-analyzer" not in log_msgs[1]
+        assert "hypergumbo install-backend rust-analyzer" in log_msgs[0]
+        assert "hypergumbo install-backend rust-analyzer" not in log_msgs[1]
 
     def test_a_refused_binary_says_why_and_carries_no_install_steps(self, tmp_path: Path) -> None:
         """Installing does not help when the answer is the workspace's own."""
@@ -108,7 +108,7 @@ class TestInvokeFailureModes:
                                                 invoke=_invoke, log=log_msgs.append)
         assert result.failed
         assert len(log_msgs) == 1 and "inside the analysed repository" in log_msgs[0]
-        assert "rustup component add rust-analyzer" not in log_msgs[0]
+        assert "hypergumbo install-backend rust-analyzer" not in log_msgs[0]
 
     def test_invocation_failed_returns_none(self, tmp_path: Path) -> None:
         def _invoke(workspace, *, cwd):

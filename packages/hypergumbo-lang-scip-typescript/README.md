@@ -5,7 +5,7 @@ SCIP-backed TypeScript and JavaScript analyzer for hypergumbo, driven by
 [scip-typescript](https://github.com/sourcegraph/scip-typescript) (the
 TypeScript compiler).
 
-This optional package is the third opt-in fidelity backend and the second
+This optional package is the third fidelity backend and the second
 that **executes nothing** from the analysed repository: the compiler reads
 source and `tsconfig.json` files and infers. It runs *beside* the
 tree-sitter `javascript` analyzer, never instead of it. The two producers'
@@ -54,27 +54,24 @@ longer binds, for example, `Object.assign(...)` to the repository's one
 ## Enabling it
 
 ```
-npm install -g --prefix "$HOME/.local" @sourcegraph/scip-typescript@0.4.0   # the producer (Node 18+), into ~/.local/bin
-pipx install 'hypergumbo[scip-typescript]'                                  # this wrapper
-hypergumbo survey . --backend scip-typescript                               # one run
+hypergumbo install-backend scip-typescript   # this package, the indexer, and Node.js if you have none
 ```
 
-hypergumbo finds `scip-typescript` on `PATH` only. A run that cannot find it
-prints the install steps for that machine, including Node.js and the `PATH`
-lines when those are missing. 0.4.0 is the version the recorded fixture was
+It is used on every TypeScript or JavaScript repository from then on. A
+`scip-typescript` of your own on `PATH` comes before the one installed here. 0.4.0 is the version the recorded fixture was
 produced with, and the newest that runs on Node.js 20.
 
-Durably, as a preference in either ADR-0045 config tier (allowed because the
-backend executes nothing):
+To turn it off, in either ADR-0045 config tier (allowed because the backend
+executes nothing):
 
 ```toml
 # $XDG_CONFIG_HOME/hypergumbo/config.toml  or  <repo>/.hypergumbo.toml
 [backends]
-scip_typescript = true
+scip_typescript = false
 ```
 
-`HYPERGUMBO_SCIP_TYPESCRIPT=1` is the environment spelling; `--backend
-tree-sitter` turns every opt-in backend off for one run. Precedence: flag >
+`HYPERGUMBO_SCIP_TYPESCRIPT=0` is the environment spelling; `--backend
+tree-sitter` turns every backend off for one run. Precedence: flag >
 environment > project config > user config.
 
 ## What is indexed

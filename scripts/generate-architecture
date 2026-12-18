@@ -38,6 +38,9 @@ import tokenize
 from collections import defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from plain_map import plain_map  # noqa: E402
+
 # Try to import a TOML parser for reading pyproject.toml
 try:
     import tomllib  # Python 3.11+
@@ -1457,6 +1460,7 @@ def generate_architecture_md() -> str:
 
 
 def main() -> int:
+    plain_map()
     parser = argparse.ArgumentParser(description="Generate ARCHITECTURE.md")
     parser.add_argument("--check", action="store_true", help="Check if docs are up-to-date")
     args = parser.parse_args()

@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Write the reading sheet for a review of hypergumbo's I/O allowlist: one table row per entry.
+
+    scripts/build-reading-sheet sites.tsv > READING_SHEET.md
+
+A step of docs/reviewing-the-io-allowlist.md, which says what comes before and after it.
+
+WHAT IT JOINS. docs/hypergumbo.io-allowlist.yaml has one entry per module, function, family and
+primitive: the zone the code may touch, its target, the commands that reach it, and what it is for.
+Those four are claims someone wrote. sites.tsv is what `scripts/check-io-allowlist --list` found in
+the source: one call line per row (package, module:line, function, family, primitive). Each entry is
+printed beside the lines it covers, with an empty last column for the reader's verdict.
+
+WHICH ENTRIES. Every module's but the tracker's (hypergumbo_tracker), which the README's security
+section leaves out of the review.
+
+ORDER. The families in FAMILIES order; within one, the safety_zones wrappers first (the other entries
+call them), then by module and first line. Rows are numbered 1, 2, 3... in that order, so the same
+source gives the same numbers. A site is printed as module:line; a module of hypergumbo_core is
+written without that prefix (`gitleaks:257`), as scripts/show-site and scripts/write-site-reports take it.
+
+IT REFUSES (exit 1, the reason on stderr) when the allowlist and sites.tsv disagree: an entry whose
+count is not the number of lines found for it, a line that no entry covers, or a family not in FAMILIES.
+`scripts/check-io-allowlist` (no arguments) says what to fix.
+"""
+import argparse
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+ALLOWLIST = "docs/hypergumbo.io-allowlist.yaml"
+FAMILIES = ["network", "process", "fs_write", "dynamic_import", "env_write"]
+LEFT_OUT = "hypergumbo_tracker"
+CORE = "hypergumbo_core."
+COLUMNS = ["#", "site", "function", "primitive", "zone", "target / program", "reaching commands",
+           "recorded purpose", "verdict"]
+
+
+def found_lines(sites: Path) -> dict:
+    """(module, function, family, primitive) -> the call lines sites.tsv lists for it."""
+    lines = defaultdict(list)
+    for row in sites.read_text(encoding="utf-8").splitlines():
+        _package, module_line, function, family, primitive = row.split("\t")
+        module, _, line = module_line.rpartition(":")
+        if not module.startswith(LEFT_OUT):
+            lines[(module, function, family, primitive)].append(int(line))
+    return lines
+
+
+def entries(allowlist: dict, lines: dict) -> list:
+    """Each entry outside the tracker, its module's defaults filled in and its call lines attached."""
+    joined = []
+    for module, block in allowlist["modules"].items():
+        if module.startswith(LEFT_OUT):
+            continue
+        for site in block["sites"]:
+            key = (module, site["function"], site["family"], site["primitive"])
+            got = sorted(lines.pop(key, []))
+            if len(got) != site.get("count", 1) or site["family"] not in FAMILIES:
+                raise ValueError(f"{key}: the allowlist counts {site.get('count', 1)}, sites.tsv lists {got}")
+            claims = {name: site.get(name) or block.get(name) or "" for name in ("zone", "target", "commands", "purpose")}
+            joined.append({**claims, "module": module, "function": site["function"], "family": site["family"],
+                           "primitive": site["primitive"], "lines": got})
+    if lines:
+        raise ValueError(f"lines no entry covers: {sorted(lines)}")
+    return joined
+
+
+def reading_order(entry: dict) -> tuple:
+    wrapper = entry["module"] == CORE + "safety_zones"
+    return FAMILIES.index(entry["family"]), not wrapper, entry["module"], entry["lines"][0]
+
+
+def cell(value) -> str:
+    text = "; ".join(value) if isinstance(value, list) else str(value)
+    return text.replace("|", "\\|").replace("\n", " ").strip()
+
+
+def row(number: int, entry: dict) -> str:
+    site = entry["module"].removeprefix(CORE) + ":" + ",".join(map(str, entry["lines"]))
+    values = [str(number), f"`{site}`", f"`{entry['function']}`", f"`{entry['primitive']}`", cell(entry["zone"]),
+              cell(entry["target"]), cell(entry["commands"]), cell(entry["purpose"]), ""]
+    return "| " + " | ".join(values) + " |"
+
+
+def sheet(ordered: list, sites_name: str) -> str:
+    lines = sum(len(entry["lines"]) for entry in ordered)
+    out = ["# Reading sheet: hypergumbo's I/O allowlist", "",
+           f"Built from `{ALLOWLIST}` and `{sites_name}`: {len(ordered)} entries covering {lines} call lines.",
+           "The zone, target, reaching commands and purpose of each row are claims. The verdict is yours: agree, "
+           "or write the doubt. What to check, family by family: docs/reviewing-the-io-allowlist.md, step 7."]
+    for family in FAMILIES:
+        members = [(number, entry) for number, entry in enumerate(ordered, start=1) if entry["family"] == family]
+        out += ["", f"## {family} ({len(members)} entries)", "",
+                "| " + " | ".join(COLUMNS) + " |", "|" + "---|" * len(COLUMNS)]
+        out += [row(number, entry) for number, entry in members]
+    return "\n".join(out) + "\n"
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("sites", type=Path, help="what scripts/check-io-allowlist --list printed")
+    parser.add_argument("--root", type=Path, default=ROOT, help="repository root")
+    args = parser.parse_args(argv)
+    allowlist = yaml.safe_load((args.root / ALLOWLIST).read_text(encoding="utf-8"))
+    try:
+        joined = entries(allowlist, found_lines(args.sites))
+    except ValueError as exc:
+        print(f"build-reading-sheet: {exc}", file=sys.stderr)
+        return 1
+    sys.stdout.write(sheet(sorted(joined, key=reading_order), args.sites.name))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
