@@ -663,7 +663,7 @@ class _TypeHierarchyIndex:
     """Pre-built indexes for fast type hierarchy resolution.
 
     Built once in link_type_hierarchy and shared across all
-    find_implementing_methods calls. Avoids rebuilding symbol_by_id
+    override lookups. Avoids rebuilding symbol_by_id
     and scanning all_symbols on every invocation.
 
     Methods are indexed by their resolved class ID (not name), so that
@@ -733,46 +733,6 @@ def build_method_index(
     )
 
 
-def find_implementing_methods(
-    parent_method: Symbol,
-    parent_class: Symbol,
-    parent_to_children: dict[str, list[str]],
-    all_symbols: list[Symbol],
-    index: _TypeHierarchyIndex | None = None,
-) -> list[Symbol]:
-    """Find methods in child classes that override a parent method.
-
-    Args:
-        parent_method: Method to find overrides for
-        parent_class: Class containing the method
-        parent_to_children: Map of class_id -> [child_class_ids]
-        all_symbols: All symbols to search through
-        index: Pre-built index for fast resolution. When provided,
-            avoids O(N) linear scans and per-call dict rebuilds.
-
-    Returns:
-        List of method symbols that override the parent method
-    """
-    # Get short method name
-    method_short_name = _get_method_short_name(parent_method.name)
-
-    # Get child class IDs
-    child_class_ids = parent_to_children.get(parent_class.id, [])
-    if not child_class_ids:
-        return []
-
-    # Use pre-built index when available
-    if index is not None:
-        return _find_implementing_methods_indexed(
-            method_short_name, child_class_ids, index
-        )
-
-    # Legacy fallback for direct callers without index
-    return _find_implementing_methods_scan(  # pragma: no cover
-        method_short_name, child_class_ids, all_symbols
-    )
-
-
 def _find_implementing_methods_indexed(
     method_short_name: str,
     child_class_ids: list[str],
@@ -788,33 +748,6 @@ def _find_implementing_methods_indexed(
     candidates = index.methods_by_short_name.get(method_short_name, [])
     return [sym for class_id, sym in candidates
             if class_id in child_id_set]
-
-
-def _find_implementing_methods_scan(
-    method_short_name: str,
-    child_class_ids: list[str],
-    all_symbols: list[Symbol],
-) -> list[Symbol]:  # pragma: no cover
-    """Legacy linear-scan fallback for finding implementing methods."""
-    symbol_by_id: dict[str, Symbol] = {s.id: s for s in all_symbols}
-
-    child_class_names = set()
-    for child_id in child_class_ids:
-        child_sym = symbol_by_id.get(child_id)
-        if child_sym:
-            child_class_names.add(child_sym.name)
-
-    overrides = []
-    for sym in all_symbols:
-        if sym.kind != "method":
-            continue
-        sym_short_name = _get_method_short_name(sym.name)
-        if sym_short_name != method_short_name:
-            continue
-        sym_class_name = _get_class_name_from_method(sym)
-        if sym_class_name and sym_class_name in child_class_names:
-            overrides.append(sym)
-    return overrides
 
 
 def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
@@ -924,7 +857,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         if class_id is not None:
             methods_by_class[class_id].append(sym)
 
-    # Build shared index once for find_implementing_methods
+    # Build the shared index once for the override lookups
     hierarchy_index = _TypeHierarchyIndex.build(
         ctx.symbols, class_ids_by_name, class_symbols,
     )
@@ -1029,7 +962,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         descendant_set = set(child_ids)
 
         for parent_method in parent_methods:
-            # find_implementing_methods with the index, read per name.
+            # _find_implementing_methods_indexed, read per name.
             overrides = implementing(
                 _get_method_short_name(parent_method.name), child_ids, descendant_set,
             ) if child_ids else []
