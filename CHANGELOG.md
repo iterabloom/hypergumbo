@@ -14,7 +14,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Summary
 
-Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL, Rust and Objective-C++, and JavaScript trees are analyzed about six times faster.
+Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL, Rust and Objective-C++, and JavaScript trees are analyzed about six times faster. A whole-tree run needs about half the memory it did, one bad file no longer ends a pass, and the same tree gives the same map anywhere.
 
 ### Added
 
@@ -27,6 +27,7 @@ Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL
 - **XPCOM macros** (`NS_IMPL_ISUPPORTS`, cycle collection, ...) give the members they define.
 - **`verify-claims --taint-overlay gecko_ipc`** (off by default) follows a value read from an IPC message to an allocation size, a raw copy or an index, inside C++ functions.
 - **Progress counts files, bytes and speed for each pass**; `kill -USR1 <pid>` prints the files being read.
+- **The progress heartbeat shows free memory**, a container's limit included.
 
 ### Changed
 
@@ -34,6 +35,10 @@ Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL
 - **`explain` and `slice --entry` take a full qualified name** (`a::b::C::f`), and prefer a definition over a placeholder of the same name.
 - **A C++ call to an overloaded name that its argument count does not settle** is now unresolved instead of bound to one of them.
 - **An overloaded C++ virtual dispatches to the override with its own parameter types**, not to every override of the name.
+- **A run that runs out of memory stops with exit 75** and writes no map; every analyzer, linker and phase checks the `HYPERGUMBO_MIN_MEMORY_MB` threshold. It used to record a crashed pass and exit 0 with a partial map.
+- **A framework label needs that framework's language and an import reaching the file**; C++ classes are no longer labelled Celery, Pyramid or Flask.
+- **A route needs a web framework of its language**: Ruby, PHP and Play routes in a tree without one are dropped.
+- **Edge ids no longer hold the analysed folder's absolute path**, so every such id changes once.
 
 ### Fixed
 
@@ -43,6 +48,12 @@ Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL
 - **C++ members:** a call stops at the class that declares the member, `p->Base::f()` is a call, and a pure virtual returning a pointer or reference is a symbol.
 - **`#import` counts as an include.**
 - **`SIGUSR1` no longer ends a run that shows no progress.**
+- **One file that raises skips that file, not the pass**, in every analyzer (deep JavaScript nesting, Swift lambda labels, long C++ declarators).
+- **Deeply nested JavaScript no longer takes minutes**: a 1,000-deep promise chain went from 526 s to 8 s.
+- **Same tree, same map:** OpenAPI and TOML order, parallel linkers and folder-named ids no longer vary between runs.
+- **A SCIP relationship edge is on its definition's line**, never line 0.
+- **The validator knows every linker's pass on its first call.**
+- **The sketch's structure tree no longer lists `<external>`**, and `add-extras` names the languages a backend analyses.
 
 ### Development tools and CI
 
@@ -51,6 +62,8 @@ Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL
 ### Performance
 
 - **JavaScript and TypeScript:** one walk per file serves several passes, and fingerprinting hashes each line range once. A tree of 5,000 files went from 44 to 7 minutes.
+- **Memory:** symbols and edges use slots and shared strings, the map is kept as records, and syntax trees are dropped after the first pass. The last whole-Firefox run peaked at 97 GB; the estimate is now 40–70 GB (not measured).
+- **C++ and type hierarchy:** fewer walks per call and per class; a run on a Firefox slice uses about 12% less CPU.
 
 ## [11.2.0] - 2026-12-17
 
