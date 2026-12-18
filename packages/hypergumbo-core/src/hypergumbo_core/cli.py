@@ -14562,16 +14562,22 @@ def run_survey(
             analysis_runs.append(linker_result.run.to_dict())
         all_symbols.extend(linker_result.symbols)
         all_edges.extend(linker_result.edges)
+    # Linkers mint ids from absolute paths too (openapi: the spec's path):
+    # made relative here, before anything (a fingerprint, an edge key) is
+    # derived from them.
+    _relativize_ir_paths(repo_root, all_symbols, all_edges, all_usage_contexts)
 
     # Normalize linker-produced symbol/usage-context paths (same as analyzers
-    # in run_all_analyzers — linkers can also produce absolute paths).
+    # in run_all_analyzers). The call above has stripped the root as
+    # ``str(repo_root)``; what is left to strip here is the root spelled with
+    # forward slashes where ``str(repo_root)`` holds backslashes.
     from .paths import normalize_path as _norm_path
 
     _root_prefix = _norm_path(str(repo_root)).rstrip("/") + "/"
     for sym in all_symbols:
         normed = _norm_path(sym.path)
         if normed.startswith(_root_prefix):
-            sym.path = normed[len(_root_prefix):]
+            sym.path = normed[len(_root_prefix):]  # pragma: no cover
     for uc in all_usage_contexts:
         normed = _norm_path(uc.path)
         if normed.startswith(_root_prefix):

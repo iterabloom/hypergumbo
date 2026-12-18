@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-core/src/hypergumbo_core/finalize.py
-"""An edge id does not depend on the folder the analysed tree sits in.
+"""A map does not depend on the folder the analysed tree sits in.
 
-Analyzers mint an edge's id (``ir.mint_edge_id``) from endpoints that hold the
-file's absolute path; ``finalize._relativize_ir_paths`` makes the endpoints
-repo-relative and mints the id again from them, and every reference to the old
-id (``derived_from``, an id in ``meta``) follows.
+Analyzers and linkers mint ids and keys (``ir.mint_edge_id``, the edge key, a
+usage context's id) from paths that are absolute; ``finalize._relativize_ir_paths``
+makes the paths repo-relative and mints the edge ids and keys again from them,
+every reference to an old id (``derived_from``, an id in ``meta``) following,
+and the analyzers' path normalisation mints a usage context's id again. The
+survey runs the relativisation after the linkers too, before a fingerprint or
+an edge key is derived from a linker's absolute path.
 """
 from __future__ import annotations
 
@@ -15,7 +18,7 @@ from pathlib import Path
 
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.finalize import _relativize_ir_paths
-from hypergumbo_core.ir import Edge, mint_edge_id
+from hypergumbo_core.ir import Edge, _compute_edge_key, mint_edge_id
 
 
 def _edges_under(root: str) -> list[Edge]:
@@ -46,6 +49,9 @@ def test_ids_are_minted_again_from_the_relative_endpoints() -> None:
         "python:a.py:1-3:f:function", "python:b.py:1-2:g:function", "calls", 2,
     )
     assert moved.id != call.id
+    assert call.edge_key == moved.edge_key == _compute_edge_key(
+        "python:a.py:1-3:f:function", "python:b.py:1-2:g:function", "calls",
+    )
     assert citing.derived_from == [call.id]
     assert citing.meta == {"stub": call.id, "stubs": [moved.id], "by": {"k": call.id}}
 
@@ -72,15 +78,48 @@ def _survey(root: Path, out: Path) -> dict:
     return json.loads(out.read_text())
 
 
-def test_a_survey_of_one_tree_in_two_folders_gives_the_same_edges(tmp_path: Path) -> None:
+_APP = """from flask import Flask
+
+app = Flask(__name__)
+
+
+def helper(x):
+    return x + 1
+
+
+@app.route("/items", methods=["GET"])
+def list_items():
+    return helper(2)
+"""
+
+_SPEC = """openapi: 3.0.0
+info: {title: t, version: '1'}
+paths:
+  /items:
+    get:
+      operationId: listItems
+"""
+
+
+_URLS = """from django.urls import path
+
+from app import list_items
+
+urlpatterns = [path("items/", list_items)]
+"""
+
+
+def test_a_survey_of_one_tree_in_two_folders_gives_the_same_map(tmp_path: Path) -> None:
+    """Nodes, edges and usage contexts, every id and key included."""
     first = tmp_path / "a" / "proj"
     first.mkdir(parents=True)
-    (first / "util.py").write_text("def helper(x):\n    return x + 1\n")
-    (first / "main.py").write_text(
-        "from util import helper\n\ndef run():\n    return helper(2)\n"
-    )
+    (first / "app.py").write_text(_APP)
+    (first / "openapi.yaml").write_text(_SPEC)
+    (first / "urls.py").write_text(_URLS)
     second = tmp_path / "b" / "deeper" / "proj"
     shutil.copytree(first, second)
     maps = [_survey(first, tmp_path / "a.json"), _survey(second, tmp_path / "b.json")]
-    ids = [[e["id"] for e in m["edges"]] for m in maps]
-    assert ids[0] and ids[0] == ids[1]
+    for key in ("nodes", "edges", "usage_contexts"):
+        assert maps[0][key] and maps[0][key] == maps[1][key], key
+    origins = {o for e in maps[0]["edges"] for o in e["origin"]}
+    assert "openapi-linker" in origins
