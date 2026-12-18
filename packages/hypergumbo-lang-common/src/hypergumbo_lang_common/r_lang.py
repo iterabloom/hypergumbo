@@ -1164,6 +1164,8 @@ class RAnalyzer(TreeSitterAnalyzer):
                     _sourced_paths(tree.root_node, source),
                 ))
 
+            except MemoryError:
+                raise  # the machine's, not the file's: the run stops (cli: exit 75)
             except Exception as e:
                 files_skipped += 1
                 warnings_list.append(f"Failed to parse {r_path}: {e}")
