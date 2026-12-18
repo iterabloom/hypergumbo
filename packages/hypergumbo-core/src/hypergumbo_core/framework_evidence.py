@@ -63,6 +63,16 @@ module's dotted or slashed name (``pkg.compat`` for ``src/pkg/compat.py``; a
 package's ``__init__``, ``index``, ``mod`` or ``lib`` file stands for its
 directory). A name two files end with names neither, and ``django.urls`` does
 not name the project's ``app/urls.py``.
+In Python, whose import edges name what they import, the chain follows
+the name the label rests on (:meth:`ImportEvidence.carries`): ``Task`` of
+``class Heavy(Task)``, ``celery`` of ``@celery.task``, ``router`` of
+``router.add_api_route(...)``. The file imports that name from one of the
+repository's files that imports the framework, or from one that imports the
+same name on. A file that imports an unrelated helper from a module using
+celery takes nothing of celery's from it, and a row that matched no name of
+the file (the symbol's own name) asks the file itself for the import. The
+JavaScript family, Rust and Swift record which module a file imports and
+not which names, so there the chain follows the module.
 The chain is followed from the importer to the imported only: a module
 imported BY a framework user does not use the framework. It runs through
 files only. A Go or JVM file cannot re-export a name it imported (a Java
@@ -112,6 +122,10 @@ PACKAGE_SCOPED_LANGUAGES: frozenset[str] = frozenset({
 #: How many of the repository's own modules may stand between a file and
 #: the framework module it reaches.
 MAX_CHAIN_HOPS = 2
+
+#: Languages whose import edges name what they import (``from .app import
+#: celery``): the chain follows the matched name, not any import.
+NAMED_CHAIN_LANGUAGES: frozenset[str] = frozenset({"python"})
 
 #: What separates the parts of a module name (Python and JVM dots, npm and Go
 #: slashes, Rust ``::``, PHP backslashes).
@@ -198,6 +212,8 @@ class ImportEvidence:
         self._direct: dict[str, list[tuple[str, str]]] = {}
         #: unit -> the units that import it
         self._importers: dict[str, set[str]] = {}
+        #: unit -> imported name -> the repository's units it comes from
+        self._names: dict[str, dict[str, set[str]]] = {}
         for edge in edges:
             if edge.edge_type != "imports":
                 continue
@@ -221,6 +237,10 @@ class ImportEvidence:
             target_unit = unit_of(target, self._language_of[target])
             if target_unit is not None and target_unit != src_unit:
                 self._importers.setdefault(target_unit, set()).add(src_unit)
+                if len(dst_fields) > 3:
+                    self._names.setdefault(src_unit, {}).setdefault(
+                        dst_fields[3], set(),
+                    ).add(target_unit)
 
     def _repository_file(self, module: str, src_path: str) -> str | None:
         """The repository's file an import names, or ``None``."""
@@ -249,6 +269,25 @@ class ImportEvidence:
             if parts[-len(wanted):] == wanted
         ]
         return found[0] if len(found) == 1 else None
+
+    def carries(self, unit: str, name: str, reach: dict[str, int]) -> bool:
+        """Whether ``unit`` imports ``name`` from one of the repository's
+        files that imports the framework itself (hop 0 of ``reach``),
+        directly or through files that import the same name on, within
+        :data:`MAX_CHAIN_HOPS` imports."""
+        frontier = {unit}
+        seen = {unit}
+        for _ in range(MAX_CHAIN_HOPS):
+            following: set[str] = set()
+            for current in frontier:
+                for target in self._names.get(current, {}).get(name, ()):
+                    if reach.get(target) == 0:
+                        return True
+                    if target not in seen:
+                        seen.add(target)
+                        following.add(target)
+            frontier = following
+        return False
 
     def language_of(self, path: str) -> str | None:
         """The language of the repository's file ``path``, as its symbols say."""

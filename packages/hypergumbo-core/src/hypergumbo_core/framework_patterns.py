@@ -123,7 +123,12 @@ if TYPE_CHECKING:
 # Import UsageContext at runtime since it's used by matches_usage and extract_usage_value
 from . import kept_work
 from .axis_meta_keys import filter_meta_key, write_meta_key
-from .framework_evidence import ImportEvidence, language_family, unit_of
+from .framework_evidence import (
+    NAMED_CHAIN_LANGUAGES,
+    ImportEvidence,
+    language_family,
+    unit_of,
+)
 from .ir import UsageContext
 from .member_names import member_short_name
 from .taxonomy import get_language
@@ -1902,6 +1907,23 @@ def _qualified_by(match: dict[str, Any], modules: frozenset[str]) -> bool:
     return False
 
 
+def _matched_name(match: dict[str, Any], called: str | None) -> str | None:
+    """The name a label rests on, as the file binds it: the root of the
+    callee a usage row matched, else of the decorator, base class,
+    annotation or parameter type a definition row matched (``celery`` of
+    ``celery.task``, ``Task`` of ``Task``); ``None`` for a row that matched
+    no name of the file (a symbol's own name, its kind)."""
+    texts = [called] if called else [match.get(k) for k in _QUALIFIABLE_MATCH_KEYS]
+    for text in texts:
+        if isinstance(text, str) and text:
+            return _NAME_ROOT.split(text, maxsplit=1)[0] or None
+    return None
+
+
+#: What ends the root of a dotted, ``::``-qualified or called name.
+_NAME_ROOT = re.compile(r"::|[.(\[]")
+
+
 class _LabelGate:
     """Which framework labels the evidence of the symbol's file admits
     (:mod:`framework_evidence`): the file-level half of the rule that a
@@ -1914,7 +1936,11 @@ class _LabelGate:
     framework has no module the profile or the file names), when the
     symbol's language takes names by convention (``unit_of`` is ``None``),
     when the matched text is qualified by one of the framework's modules,
-    and otherwise only when an import of one of them reaches the file's unit.
+    and otherwise only when an import of one of them reaches the file's unit:
+    the unit's own import, or in a language of ``NAMED_CHAIN_LANGUAGES`` an
+    import of the matched name from a file that has one
+    (:func:`_matched_name`, ``ImportEvidence.carries``), or in the others an
+    import of such a file.
     Each framework's reach is computed on first use, then a label costs a
     lookup.
     """
@@ -1941,9 +1967,12 @@ class _LabelGate:
         language = self._evidence.language_of(path) if self._evidence else None
         return language or get_language(Path(path))
 
-    def admits(self, match: dict[str, Any], path: str, language: str | None) -> bool:
+    def admits(
+        self, match: dict[str, Any], path: str, language: str | None,
+        called: str | None = None,
+    ) -> bool:
         """Whether the label ``match`` may be written on a symbol of ``path``
-        (in ``language``)."""
+        (in ``language``); ``called`` is the callee a usage row matched."""
         if self._evidence is None:
             return True
         framework = match.get("framework", "")
@@ -1959,7 +1988,13 @@ class _LabelGate:
         reach = self._reach.get(framework)
         if reach is None:
             reach = self._reach[framework] = self._evidence.reach(modules, languages)
-        return unit in reach
+        hops = reach.get(unit)
+        if hops is None:
+            return False
+        if hops == 0 or language not in NAMED_CHAIN_LANGUAGES:
+            return True
+        name = _matched_name(match, called)
+        return name is not None and self._evidence.carries(unit, name, reach)
 
 
 class _FallbackNames:
@@ -2259,7 +2294,7 @@ def enrich_symbols(
                 m for m in match_usage_patterns(
                     ctx, pattern_defs, fallback_names.host_languages(ctx.path),
                 )
-                if gate.admits(m, ctx.path, ctx_language)
+                if gate.admits(m, ctx.path, ctx_language, ctx.context_name)
             ]
             if matches:
                 if resolved_symbol.meta is None:
