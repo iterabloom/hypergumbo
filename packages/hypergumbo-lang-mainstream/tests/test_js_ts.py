@@ -1082,7 +1082,9 @@ class TestMockedTreeSitter:
 
         Note: Must explicitly set parent=None to prevent MagicMock from
         creating infinite mock chains when code walks up via node.parent.
-        Parent pointers for children are set up automatically.
+        Parent pointers for children are set up automatically. For the same
+        reason ``child_with_descendant`` (the walk down from the root that
+        finds the nodes around a node) answers from ``children``.
         """
         node = MagicMock()
         node.type = node_type
@@ -1093,6 +1095,18 @@ class TestMockedTreeSitter:
         node.children = children or []
         node.has_error = has_error
         node.parent = None  # Explicit None prevents infinite mock chains
+
+        def child_with_descendant(descendant: MagicMock) -> MagicMock | None:
+            for child in node.children:
+                stack = [child]
+                while stack:
+                    current = stack.pop()
+                    if current is descendant:
+                        return child
+                    stack.extend(current.children)
+            return None
+
+        node.child_with_descendant = child_with_descendant
         # Set parent pointers for all children
         for child in node.children:
             child.parent = node

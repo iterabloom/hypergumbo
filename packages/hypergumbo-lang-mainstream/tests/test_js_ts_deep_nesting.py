@@ -13,8 +13,9 @@ reads nested arrays only to a bound, past which an array is its text, so a
 symbol's ``meta`` never nests as deep as the source.
 
 The depth is past the recursion limit, and the helpers are tested on their
-own: the whole pass over a long chain is slow for another reason (each walk
-to an enclosing node costs the depth of the node).
+own: the whole pass over such a nest still costs the square of its depth
+(each node asks for the nodes around it), which ``test_js_ts_linear_work``
+holds to one walk per question.
 """
 from __future__ import annotations
 

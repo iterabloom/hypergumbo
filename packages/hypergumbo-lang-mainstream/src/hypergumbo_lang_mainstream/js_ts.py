@@ -346,13 +346,21 @@ Why This Design
 - Tree-sitter provides accurate parsing even for complex syntax
 - Three-pass allows cross-file call resolution and usage-context capture
 - Svelte / Vue support reuses existing TS/JS parsing infrastructure
-- Uses iterative traversal (``iter_tree``) for the main walks to avoid
-  RecursionError on deeply nested code; a few narrow helpers
+- Uses iterative traversal (``iter_tree``) for the main walks, and the
+  helpers that follow a nest keep their own stack
   (``_collect_type_identifiers``, ``_extract_route_objects``,
-  ``_extract_component_from_jsx``, ``_get_receiver_name``,
-  ``_ts_value_to_python``, ``_pattern_binding_names``,
-  ``_registration_receiver``, and ``_registration_handlers``, which stops two
-  levels down) still recurse
+  ``_get_receiver_name``, ``_pattern_binding_names``,
+  ``_registration_receiver``), so no nesting ends the pass in a
+  RecursionError. Three recurse within a bound: ``_ts_value_to_python``
+  (32 levels of arrays), ``_registration_handlers`` (two levels) and
+  ``_extract_component_from_jsx`` (through a ``{...}`` holding another)
+- Reads the nodes around a node from one walk down from the root
+  (``_js_ancestors``, a ``TreeAncestors``), never by climbing: tree-sitter answers each
+  ``parent`` by a walk down, so a climb from each call of a nest
+  (callbacks in callbacks, a promise chain, a minified bundle) costs the
+  cube of its depth. Every helper that walks up (``_get_enclosing_function``,
+  the scope binder, the scope chains a stable id hashes, the enclosing
+  class) takes those nodes as ``around``
 
 IMPORTED TYPE NAMES (history: WI-palus). Every type a typed
 stable id hashes is written through the file's named, namespace and default imports
@@ -371,7 +379,7 @@ import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
-    TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Iterator, Optional, TypeAlias,
+    TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Iterator, Optional, Sequence, TypeAlias,
 )
 
 from hypergumbo_core.axis_meta_keys import write_meta_key
@@ -409,6 +417,7 @@ from hypergumbo_core.analyze.base import (
     populate_docstrings_from_tree,
     find_child_by_field,
     iter_tree,
+    TreeAncestors,
     make_file_id,
     record_partial_parse,
     skipping_failed_file,
@@ -4967,19 +4976,53 @@ def _find_name_in_children(node: "tree_sitter.Node", source: bytes) -> Optional[
     return None
 
 
-def _get_class_context(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+#: How many nodes' surroundings a file's ``TreeAncestors`` keeps: the passes
+#: ask about a call, its callee and its argument in a row.
+_JS_ANCESTORS_KEPT = 4
+
+
+def _js_ancestors(root: "tree_sitter.Node") -> TreeAncestors:
+    """The nodes around a node of the tree under ``root``, the nearest first,
+    found by one walk down (:class:`TreeAncestors`).
+
+    tree-sitter finds a node's ``parent`` by a walk down from the root, so a
+    climb by ``parent`` costs the square of the node's depth, and one from
+    each node of a nest (callbacks in callbacks, a promise chain, a minified
+    bundle) the cube of its depth. Every question a pass asks of the nodes
+    around a node takes them from here (``around``); a helper asked without
+    them climbs."""
+    return TreeAncestors(root, _JS_ANCESTORS_KEPT)
+
+
+def _around(
+    node: "tree_sitter.Node", around: "Sequence[tree_sitter.Node] | None",
+) -> "Sequence[tree_sitter.Node]":
+    """``around`` (``node``'s ancestors, the nearest first) when the caller
+    has it, else the same by a climb."""
+    if around is not None:
+        return around
+    climbed = []
+    while (parent := node.parent) is not None:
+        climbed.append(parent)
+        node = parent
+    return climbed
+
+
+def _get_class_context(
+    node: "tree_sitter.Node", source: bytes,
+    around: "Sequence[tree_sitter.Node] | None" = None,
+) -> Optional[str]:
     """Walk up the tree to find the enclosing class name.
 
     Returns the class name if inside a class, or None if not.
-    Used to build qualified method names without recursion.
+    Used to build qualified method names without recursion. ``around`` is
+    ``node``'s ancestors, the nearest first (:func:`_js_ancestors`).
     """
-    current = node.parent
-    while current is not None:
+    for current in _around(node, around):
         if current.type in ("class_declaration", "abstract_class_declaration"):
             name = _find_name_in_children(current, source)
             if name:
                 return name
-        current = current.parent
     return None
 
 
@@ -4999,12 +5042,12 @@ _JS_THIS_REBINDING = frozenset({
 _NO_VALUE = ""
 
 
-def _enclosing_class_node(node: "tree_sitter.Node") -> "tree_sitter.Node | None":
-    """The innermost class, declaration or expression, around ``node``."""
-    current = node.parent
-    while current is not None and current.type not in _JS_CLASS_NODES:
-        current = current.parent
-    return current
+def _enclosing_class_node(
+    node: "tree_sitter.Node", around: "Sequence[tree_sitter.Node] | None" = None,
+) -> "tree_sitter.Node | None":
+    """The innermost class, declaration or expression, around ``node``
+    (``around``: its ancestors, the nearest first)."""
+    return next((a for a in _around(node, around) if a.type in _JS_CLASS_NODES), None)
 
 
 def _annotation_type(annotation: "tree_sitter.Node | None", source: bytes) -> str | None:
@@ -5166,21 +5209,25 @@ def _jsts_member_decorators(node: "tree_sitter.Node") -> str:
     return "static" if _jsts_is_static(node) else ""
 
 
-def jsts_method_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+def jsts_method_name(
+    node: "tree_sitter.Node", source: bytes,
+    around: "Sequence[tree_sitter.Node] | None" = None,
+) -> Optional[str]:
     """The name slot of a ``method_definition``: ``Class.method``, prefixed by
     the NEAREST enclosing ``class_declaration`` only, or the bare name outside
     one. ``None`` when the node carries no name. Shared for the reason given on
     :func:`jsts_method_kind`. The member's own name is :func:`jsts_member_key`
-    (any key form)."""
+    (any key form). ``around``: ``node``'s ancestors, the nearest first."""
     name = jsts_member_key(node, source)
     if name is None:
         return None
-    class_name = _get_class_context(node, source)
+    class_name = _get_class_context(node, source, around)
     return f"{class_name}.{name}" if class_name else name
 
 
 def _jsts_qualified_ancestors(
-    node: "tree_sitter.Node", source: bytes
+    node: "tree_sitter.Node", source: bytes,
+    around: "Sequence[tree_sitter.Node] | None" = None,
 ) -> list[str]:
     """The enclosing classes and TypeScript ``namespace`` / ``module`` blocks
     of ``node``, outermost first: the chain its ``qualified_name`` carries.
@@ -5197,7 +5244,7 @@ def _jsts_qualified_ancestors(
             if name is not None and name.type != "string":
                 return _node_text(name, source)
         return None
-    return ancestor_labels(node, label)
+    return ancestor_labels(node, label, around)
 
 
 #: Type and namespace nodes whose name labels a scope a JS/TS stable_id
@@ -5261,7 +5308,10 @@ def _jsts_bound_value_label(
     return name
 
 
-def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
+def _jsts_scope(
+    node: "tree_sitter.Node", source: bytes,
+    around: "Sequence[tree_sitter.Node] | None" = None,
+) -> list[str]:
     """The labels of every scope enclosing ``node``, outermost first: classes,
     TypeScript ``namespace`` / ``module`` blocks, named functions and methods,
     every variable a declarator binds as a single identifier, whatever its
@@ -5341,13 +5391,16 @@ def _jsts_scope(node: "tree_sitter.Node", source: bytes) -> list[str]:
                     _node_text(name, source), n.child_by_field_name("value"), source)
             return _node_text(name, source)
         return None
-    return ancestor_labels(node, label)
+    return ancestor_labels(node, label, around)
 
 
-def _jsts_chain(node: "tree_sitter.Node", source: bytes, name: str, lang: str) -> str:
+def _jsts_chain(
+    node: "tree_sitter.Node", source: bytes, name: str, lang: str,
+    around: "Sequence[tree_sitter.Node] | None" = None,
+) -> str:
     """``name`` qualified by :func:`_jsts_scope`: the qualified name a JS/TS
     callable or member hashes."""
-    return _make_jsts_qualified_name(_jsts_scope(node, source), name, lang)
+    return _make_jsts_qualified_name(_jsts_scope(node, source, around), name, lang)
 
 
 def _make_jsts_qualified_name(
@@ -5755,6 +5808,7 @@ def _make_container_member_symbols(
     run_id: str,
     line_offset: int,
     file_stable_id: str,
+    ancestors: "TreeAncestors | None" = None,
 ) -> list["Symbol"]:
     """Symbols for an enum's / interface's named members (WI-duguk).
 
@@ -5767,7 +5821,8 @@ def _make_container_member_symbols(
     if body is None:  # pragma: no cover - a named container always has a body
         return []
     # INV-fabih: the member hashes the container's full scope chain.
-    owner_scope = [*_jsts_scope(container, source), container_name]
+    around = ancestors(container) if ancestors is not None else None
+    owner_scope = [*_jsts_scope(container, source, around), container_name]
     out: list["Symbol"] = []
     for member, member_name, kind, signature, hashed_signature in _container_member_specs(
         body, source
@@ -5782,7 +5837,7 @@ def _make_container_member_symbols(
         # linker splits on, matching the class-member branches.
         full_name = f"{container_name}.{member_name}"
         qualified_name = _make_jsts_qualified_name(
-            [*_jsts_qualified_ancestors(container, source), container_name],
+            [*_jsts_qualified_ancestors(container, source, around), container_name],
             member_name, lang,
         )
         out.append(Symbol(
@@ -6202,6 +6257,7 @@ def _bound_function_symbol(
     run: AnalysisRun,
     line_offset: int,
     file_stable_id: str,
+    ancestors: "TreeAncestors | None" = None,
 ) -> Symbol:
     """The ``function`` symbol of a function VALUE bound to ``name``: by a
     variable (``const f = () => 1``, ``binder`` the declaration), an
@@ -6211,7 +6267,9 @@ def _bound_function_symbol(
     Positioned at the value, so the call pass finds it where the function
     is (``_get_enclosing_function``, ``_registration_handlers``). Its stable
     id hashes the scope chain enclosing ``binder``, which never holds the
-    binding's own label; the doc comment is the one before ``binder``."""
+    binding's own label; the doc comment is the one before ``binder``.
+    ``ancestors`` gives the nodes around ``binder`` (:func:`_js_ancestors`)."""
+    around = ancestors(binder) if ancestors is not None else None
     span = Span(
         start_line=value_node.start_point[0] + 1 + line_offset,
         end_line=value_node.end_point[0] + 1 + line_offset,
@@ -6223,7 +6281,7 @@ def _bound_function_symbol(
     stable_id = make_typed_stable_id(
         "function", norm_sig,
         name=name,
-        qualified_name=_jsts_chain(binder, source, name, lang),
+        qualified_name=_jsts_chain(binder, source, name, lang, around),
         file_stable_id=file_stable_id,
         is_async=declares_async(value_node),
     ) if norm_sig else None
@@ -6242,7 +6300,7 @@ def _bound_function_symbol(
         shape_id=_jsts_analyzer.compute_shape_id(value_node),
         line_span=span.end_line - span.start_line + 1,
         qualified_name=_make_jsts_qualified_name(
-            _jsts_qualified_ancestors(binder, source), name, lang,
+            _jsts_qualified_ancestors(binder, source, around), name, lang,
         ),
         cyclomatic_complexity=compute_cyclomatic_complexity(value_node, lang),
     )
@@ -6300,6 +6358,7 @@ def _extract_tree_symbols(
             members keep ``lang``. Defaults to ``lang``.
     """
     symbols: list[Symbol] = []
+    ancestors = _js_ancestors(tree.root_node)
     if file_lang is None:
         file_lang = lang
 
@@ -6516,7 +6575,7 @@ def _extract_tree_symbols(
                 stable_id = make_typed_stable_id(
                     "function", norm_sig,
                     name=name,
-                    qualified_name=_jsts_chain(node, source, name, lang),
+                    qualified_name=_jsts_chain(node, source, name, lang, ancestors(node)),
                     file_stable_id=file_stable_id,
                     is_async=declares_async(node),
                 ) if norm_sig else None
@@ -6536,7 +6595,7 @@ def _extract_tree_symbols(
                     shape_id=_jsts_analyzer.compute_shape_id(node),
                     line_span=span.end_line - span.start_line + 1,
                     qualified_name=_make_jsts_qualified_name(
-                        _jsts_qualified_ancestors(node, source), name, lang,
+                        _jsts_qualified_ancestors(node, source, ancestors(node)), name, lang,
                     ),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, lang),
                 )
@@ -6577,7 +6636,7 @@ def _extract_tree_symbols(
                     if name_node and value_node:
                         symbols.append(_bound_function_symbol(
                             _node_text(name_node, source), value_node, node, source,
-                            file_path, lang, run, line_offset, file_stable_id,
+                            file_path, lang, run, line_offset, file_stable_id, ancestors,
                         ))
                         # This arrow/function-expression is already extracted
                         # (named after its variable), so mark it processed to
@@ -6676,14 +6735,14 @@ def _extract_tree_symbols(
                     # (the backstop's own value at top level).
                     stable_id=scoped_table_stable_id(
                         kind="class", lang=lang, path=file_name, name=name,
-                        scope=_jsts_scope(node, source),
+                        scope=_jsts_scope(node, source, ancestors(node)),
                     ),
                     meta=meta,
                     modifiers=class_modifiers,
                     shape_id=_jsts_analyzer.compute_shape_id(node),
                     line_span=span.end_line - span.start_line + 1,
                     qualified_name=_make_jsts_qualified_name(
-                        _jsts_qualified_ancestors(node, source), name, lang,
+                        _jsts_qualified_ancestors(node, source, ancestors(node)), name, lang,
                     ),
                 )
                 symbols.append(symbol)
@@ -6710,20 +6769,20 @@ def _extract_tree_symbols(
                     origin_run_id=run.execution_id,
                     stable_id=scoped_table_stable_id(
                         kind="interface", lang=lang, path=file_name, name=name,
-                        scope=_jsts_scope(node, source),
+                        scope=_jsts_scope(node, source, ancestors(node)),
                     ),
                     meta={"base_classes": iface_bases} if iface_bases else None,
                     shape_id=_jsts_analyzer.compute_shape_id(node),
                     line_span=span.end_line - span.start_line + 1,
                     qualified_name=_make_jsts_qualified_name(
-                        _jsts_qualified_ancestors(node, source), name, lang,
+                        _jsts_qualified_ancestors(node, source, ancestors(node)), name, lang,
                     ),
                 )
                 symbols.append(symbol)
                 # WI-duguk: the interface's own member signatures.
                 symbols.extend(_make_container_member_symbols(
                     node, "interface_body", source, name, file_path, lang,
-                    run.execution_id, line_offset, file_stable_id,
+                    run.execution_id, line_offset, file_stable_id, ancestors,
                 ))
 
         # TypeScript type alias declarations
@@ -6747,7 +6806,7 @@ def _extract_tree_symbols(
                     origin_run_id=run.execution_id,
                     stable_id=scoped_table_stable_id(
                         kind="type", lang=lang, path=file_name, name=name,
-                        scope=_jsts_scope(node, source),
+                        scope=_jsts_scope(node, source, ancestors(node)),
                     ),
                     shape_id=_jsts_analyzer.compute_shape_id(node),
                     line_span=span.end_line - span.start_line + 1,
@@ -6779,19 +6838,19 @@ def _extract_tree_symbols(
                     origin_run_id=run.execution_id,
                     stable_id=scoped_table_stable_id(
                         kind="enum", lang=lang, path=file_name, name=name,
-                        scope=_jsts_scope(node, source),
+                        scope=_jsts_scope(node, source, ancestors(node)),
                     ),
                     shape_id=_jsts_analyzer.compute_shape_id(node),
                     line_span=span.end_line - span.start_line + 1,
                     qualified_name=_make_jsts_qualified_name(
-                        _jsts_qualified_ancestors(node, source), name, lang,
+                        _jsts_qualified_ancestors(node, source, ancestors(node)), name, lang,
                     ),
                 )
                 symbols.append(symbol)
                 # WI-duguk: the enum's own named members.
                 symbols.extend(_make_container_member_symbols(
                     node, "enum_body", source, name, file_path, lang,
-                    run.execution_id, line_offset, file_stable_id,
+                    run.execution_id, line_offset, file_stable_id, ancestors,
                 ))
 
         # Method definitions inside classes (including getters/setters)
@@ -6806,7 +6865,7 @@ def _extract_tree_symbols(
                     start_col=node.start_point[1],
                     end_col=node.end_point[1],
                 )
-                full_name = jsts_method_name(node, source) or name
+                full_name = jsts_method_name(node, source, ancestors(node)) or name
 
                 http_method, _method_route_path = _detect_nestjs_decorator(node, source)
                 if http_method:
@@ -6834,7 +6893,7 @@ def _extract_tree_symbols(
                             kind, norm_sig,
                             decorators=_jsts_member_decorators(node),
                             name=name,
-                            qualified_name=_jsts_chain(node, source, name, lang),
+                            qualified_name=_jsts_chain(node, source, name, lang, ancestors(node)),
                             file_stable_id=file_stable_id,
                             is_async=declares_async(node),
                         )
@@ -6855,7 +6914,7 @@ def _extract_tree_symbols(
                     shape_id=_jsts_analyzer.compute_shape_id(node),
                     line_span=span.end_line - span.start_line + 1,
                     qualified_name=_make_jsts_qualified_name(
-                        _jsts_qualified_ancestors(node, source), name, lang,
+                        _jsts_qualified_ancestors(node, source, ancestors(node)), name, lang,
                     ),
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, lang),
                 )
@@ -6877,7 +6936,7 @@ def _extract_tree_symbols(
                     start_col=node.start_point[1],
                     end_col=node.end_point[1],
                 )
-                current_class_name = _get_class_context(node, source)
+                current_class_name = _get_class_context(node, source, ancestors(node))
                 full_name = f"{current_class_name}.{name}" if current_class_name else name
 
                 meta_f: dict[str, object] | None = None
@@ -6887,7 +6946,7 @@ def _extract_tree_symbols(
 
                 field_type = _extract_field_type(node, source)
                 qualified_name = _make_jsts_qualified_name(
-                    _jsts_qualified_ancestors(node, source), name, lang,
+                    _jsts_qualified_ancestors(node, source, ancestors(node)), name, lang,
                 )
                 # Class-scoped canonical identity: name + qualified_name +
                 # file fold make same-named fields in different classes/files
@@ -6897,7 +6956,7 @@ def _extract_tree_symbols(
                         _extract_field_type(node, source, hashed=True) or "")),
                     decorators=_jsts_member_decorators(node),
                     name=name,
-                    qualified_name=_jsts_chain(node, source, name, lang),
+                    qualified_name=_jsts_chain(node, source, name, lang, ancestors(node)),
                     file_stable_id=file_stable_id,
                 )
 
@@ -6935,7 +6994,7 @@ def _extract_tree_symbols(
             ):
                 symbols.append(_bound_function_symbol(
                     key_name, value_node, node, source,
-                    file_path, lang, run, line_offset, file_stable_id,
+                    file_path, lang, run, line_offset, file_stable_id, ancestors,
                 ))
                 if node.parent is not None and node.parent.id in commonjs_objects:
                     commonjs_exported.append(symbols[-1])
@@ -6951,7 +7010,7 @@ def _extract_tree_symbols(
                 # named ``default`` (WI-tobuf part 2).
                 symbols.append(_bound_function_symbol(
                     JS_DEFAULT_EXPORT_NAME, default_value, node, source,
-                    file_path, lang, run, line_offset, file_stable_id,
+                    file_path, lang, run, line_offset, file_stable_id, ancestors,
                 ))
             for child in node.children:
                 if child.type in ("function_declaration", "generator_function_declaration"):
@@ -6970,7 +7029,7 @@ def _extract_tree_symbols(
                         stable_id = make_typed_stable_id(
                             "function", norm_sig,
                             name=name,
-                            qualified_name=_jsts_chain(child, source, name, lang),
+                            qualified_name=_jsts_chain(child, source, name, lang, ancestors(child)),
                             file_stable_id=file_stable_id,
                             is_async=declares_async(child),
                         ) if norm_sig else None
@@ -6990,7 +7049,7 @@ def _extract_tree_symbols(
                             shape_id=_jsts_analyzer.compute_shape_id(child),
                             line_span=span.end_line - span.start_line + 1,
                             qualified_name=_make_jsts_qualified_name(
-                                _jsts_qualified_ancestors(child, source), name, lang,
+                                _jsts_qualified_ancestors(child, source, ancestors(child)), name, lang,
                             ),
                             cyclomatic_complexity=compute_cyclomatic_complexity(child, lang),
                         )
@@ -7020,12 +7079,12 @@ def _extract_tree_symbols(
                 signature = _extract_jsts_signature(node, source)
                 norm_sig = _jsts_callable_hashed(node, source)
                 qualified_name = _make_jsts_qualified_name(
-                    _jsts_qualified_ancestors(node, source), anon_name, lang,
+                    _jsts_qualified_ancestors(node, source, ancestors(node)), anon_name, lang,
                 )
                 stable_id = make_typed_stable_id(
                     "function", norm_sig,
                     name=anon_name,
-                    qualified_name=_jsts_chain(node, source, anon_name, lang),
+                    qualified_name=_jsts_chain(node, source, anon_name, lang, ancestors(node)),
                     file_stable_id=file_stable_id,
                     is_async=declares_async(node),
                 ) if norm_sig else None
@@ -7396,6 +7455,8 @@ class _ScopeBinder:
     WHAT IT DOES NOT MODEL: ``with`` blocks, ``eval``-introduced bindings, and
     sloppy-mode block-function hoisting. ``var`` IS hoisted to the function
     (or file) it appears in. Per-scope tables are built once per scope node.
+    The scopes around an identifier are read from ``ancestors``
+    (:func:`_js_ancestors`), when given, not climbed.
     """
 
     def __init__(
@@ -7403,10 +7464,12 @@ class _ScopeBinder:
         source: bytes,
         file_symbols_by_name: dict[str, list[Symbol]],
         line_offset: int,
+        ancestors: "TreeAncestors | None" = None,
     ) -> None:
         self._source = source
         self._file_symbols_by_name = file_symbols_by_name
         self._line_offset = line_offset
+        self._ancestors = ancestors
         self._tables: dict[int, dict[str, "tree_sitter.Node | str"]] = {}
 
     def bind(
@@ -7461,8 +7524,8 @@ class _ScopeBinder:
         """The declaring node *ref* sees for *name*, ``_BOUND_LOCAL`` /
         ``_BOUND_IMPORT`` for a binding with no declaring node to read, or None
         when no scope in the file binds it."""
-        current = ref.parent
-        while current is not None:
+        around = _around(ref, self._ancestors(ref) if self._ancestors is not None else None)
+        for at, current in enumerate(around):
             t = current.type
             if t in _JS_FUNCTION_SCOPES:
                 params = current.child_by_field_name("parameters")
@@ -7488,10 +7551,11 @@ class _ScopeBinder:
                 if name in self._loop_names(current):
                     return _BOUND_LOCAL
             if t in _JS_STATEMENT_SCOPES:
-                hit = self._table(current).get(name)
+                hit = self._table(
+                    current, around[at + 1] if at + 1 < len(around) else None,
+                ).get(name)
                 if hit is not None:
                     return hit
-            current = current.parent
         return None
 
     def _loop_names(self, loop: "tree_sitter.Node") -> list[str]:
@@ -7519,13 +7583,16 @@ class _ScopeBinder:
             return []
         return _pattern_binding_names(name_node, self._source)
 
-    def _table(self, scope: "tree_sitter.Node") -> dict[str, "tree_sitter.Node | str"]:
+    def _table(
+        self, scope: "tree_sitter.Node", parent: "tree_sitter.Node | None",
+    ) -> dict[str, "tree_sitter.Node | str"]:
+        """The bindings ``scope`` declares, ``parent`` being the node around it."""
         key = scope.id
         table = self._tables.get(key)
         if table is None:
             table = {}
             self._fill(scope, table, hoist_var=scope.type == "program" or (
-                scope.parent is not None and scope.parent.type in _JS_FUNCTION_SCOPES
+                parent is not None and parent.type in _JS_FUNCTION_SCOPES
             ))
             self._tables[key] = table
         return table
@@ -7732,6 +7799,7 @@ def _get_enclosing_function(
     global_symbols: dict[str, Symbol],
     symbol_by_position: dict[tuple[str, int, int], Symbol] | None = None,
     line_offset: int = 0,
+    around: "Sequence[tree_sitter.Node] | None" = None,
 ) -> Optional[Symbol]:
     """Walk up the tree to find the enclosing function/method.
 
@@ -7747,10 +7815,13 @@ def _get_enclosing_function(
     For arrow functions passed as callbacks (not assigned to variables), looks up
     the symbol by position using symbol_by_position. This enables call attribution
     for patterns like: app.get('/', (req, res) => { helper(); })
+
+    ``around`` is ``node``'s ancestors, the nearest first
+    (:func:`_js_ancestors`); every walk up here reads them by index.
     """
     file_path_str = str(file_path)
-    current = node.parent
-    while current is not None:
+    around = _around(node, around)
+    for at, current in enumerate(around):
         # ``generator_function_declaration`` (``function* g() {}``) is a named
         # top-level analysis unit like ``function_declaration`` — a call in its
         # body attributes to the generator symbol (WI-zavad call-graph parity).
@@ -7779,7 +7850,7 @@ def _get_enclosing_function(
             # Fallback to name-based lookup
             name = _find_name_in_children(current, source)
             if name:
-                class_ctx = _get_class_context(current, source)
+                class_ctx = _get_class_context(current, source, around[at + 1:])
                 if class_ctx:
                     full_name = f"{class_ctx}.{name}"
                     if full_name in global_symbols:
@@ -7797,8 +7868,8 @@ def _get_enclosing_function(
             # (an assigned fn, or a callback inside one), collecting the
             # function nodes on the way.
             path_fns = [current]
-            parent = current.parent
-            while parent is not None:
+            for up in range(at + 1, len(around)):
+                parent = around[up]
                 if parent.type == "pair" and symbol_by_position and parent.child_by_field_name(
                     "value",
                 ) in path_fns:
@@ -7846,7 +7917,6 @@ def _get_enclosing_function(
                     break
                 if parent.type in ("arrow_function", "function_expression", "generator_function"):
                     path_fns.append(parent)
-                parent = parent.parent
 
             # If not assigned to variable, try position-based lookup
             # This handles callback arrow functions like route handlers.
@@ -7865,8 +7935,6 @@ def _get_enclosing_function(
             # Not found by position - continue walking up to find containing
             # named function (e.g., callback inside a named function)
             # Don't return None here; let the loop continue
-
-        current = current.parent
     return None  # pragma: no cover
 
 
@@ -8166,7 +8234,8 @@ def _extract_edges(
     ):
         if _fs.path == _caller_path:
             _file_symbols_by_name.setdefault(_fs.name, []).append(_fs)
-    binder = _ScopeBinder(source, _file_symbols_by_name, line_offset)
+    ancestors = _js_ancestors(tree.root_node)
+    binder = _ScopeBinder(source, _file_symbols_by_name, line_offset, ancestors)
     # ADR-0064: what this file's imports bind, by file (``_import_scopes``).
     # A single-file caller hands none: no name is then bound to another file.
     scope = (
@@ -8407,7 +8476,7 @@ def _extract_edges(
             return
         current_function = _get_enclosing_function(
             site, source, file_path, global_symbols,
-            symbol_by_position, line_offset,
+            symbol_by_position, line_offset, around=ancestors(site),
         ) or module_symbol
         if current_function is not None and target.id != current_function.id:
             edges.append(Edge.create(
@@ -8435,7 +8504,7 @@ def _extract_edges(
         if target is None or (target.meta or {}).get("anonymous") is True:
             return
         holder = _get_enclosing_function(
-            pair, source, file_path, global_symbols, symbol_by_position, line_offset,
+            pair, source, file_path, global_symbols, symbol_by_position, line_offset, around=ancestors(pair),
         ) or module_symbol
         if holder is not None and holder.id != target.id:
             edges.append(Edge.create(
@@ -8463,7 +8532,7 @@ def _extract_edges(
     member_types: dict[tuple[int, int], dict[str, str]] = {}
 
     def _this_member_type(site: "tree_sitter.Node", member: str) -> str | None:
-        cls = _enclosing_class_node(site)
+        cls = _enclosing_class_node(site, ancestors(site))
         if cls is None:
             return None
         key = (cls.start_byte, cls.end_byte)
@@ -8565,7 +8634,7 @@ def _extract_edges(
                         if iife_sym is not None and (iife_sym.meta or {}).get("anonymous") is True:
                             enclosing = _get_enclosing_function(
                                 node, source, file_path, global_symbols,
-                                symbol_by_position, line_offset,
+                                symbol_by_position, line_offset, around=ancestors(node),
                             ) or module_symbol
                             if enclosing is not None:
                                 edges.append(Edge.create(
@@ -8657,7 +8726,7 @@ def _extract_edges(
                         # Number). A declaration in this file's scope is bound
                         # above it and resolves normally.
                         pass
-                    elif (current_function := (_get_enclosing_function(node, source, file_path, global_symbols, symbol_by_position, line_offset) or module_symbol)):
+                    elif (current_function := (_get_enclosing_function(node, source, file_path, global_symbols, symbol_by_position, line_offset, around=ancestors(node)) or module_symbol)):
                         callee = None
                         if _binding is not None and _binding[0] == _BOUND_SYMBOL:
                             # Proven by position: the declaration this call
@@ -8821,7 +8890,7 @@ def _extract_edges(
             if func_node and func_node.type in (
                 "member_expression", "subscript_expression",
             ):
-                current_function = _get_enclosing_function(node, source, file_path, global_symbols, symbol_by_position, line_offset) or module_symbol
+                current_function = _get_enclosing_function(node, source, file_path, global_symbols, symbol_by_position, line_offset, around=ancestors(node)) or module_symbol
                 if current_function:
                     method_name = None
                     obj_node = None
@@ -8863,10 +8932,10 @@ def _extract_edges(
                         # The innermost class owns ``this``; a class
                         # EXPRESSION has no class symbol, so its members are
                         # found by position (``_class_expression_member``).
-                        _class_node = _enclosing_class_node(node)
+                        _class_node = _enclosing_class_node(node, ancestors(node))
                         _in_expression = _class_node is not None and _class_node.type == "class"
                         current_class_name = (
-                            None if _in_expression else _get_class_context(node, source)
+                            None if _in_expression else _get_class_context(node, source, ancestors(node))
                         )
                         obj_name = _node_text(obj_node, source) if obj_node and obj_node.type == "identifier" else None
                         edge_added = False
@@ -9233,7 +9302,7 @@ def _extract_edges(
             if args_node is not None:
                 current_function = _get_enclosing_function(
                     node, source, file_path, global_symbols,
-                    symbol_by_position, line_offset,
+                    symbol_by_position, line_offset, around=ancestors(node),
                 ) or module_symbol
                 if current_function is not None:
                     for arg in args_node.children:
@@ -9349,7 +9418,7 @@ def _extract_edges(
 
         # new ClassName() or new namespace.ClassName()
         elif node.type == "new_expression":
-            current_function = _get_enclosing_function(node, source, file_path, global_symbols, symbol_by_position, line_offset) or module_symbol
+            current_function = _get_enclosing_function(node, source, file_path, global_symbols, symbol_by_position, line_offset, around=ancestors(node)) or module_symbol
             class_name = None
             target_sym = None
             _by = None
@@ -9574,7 +9643,7 @@ def _extract_edges(
                 ):
                     current_function = _get_enclosing_function(
                         node, source, file_path, global_symbols,
-                        symbol_by_position, line_offset,
+                        symbol_by_position, line_offset, around=ancestors(node),
                     ) or module_symbol
                     if current_function is not None:
                         edges.append(make_unresolved_edge(
@@ -9618,7 +9687,7 @@ def _extract_edges(
                 ):
                     _registrar = _get_enclosing_function(
                         node, source, file_path, global_symbols,
-                        symbol_by_position, line_offset,
+                        symbol_by_position, line_offset, around=ancestors(node),
                     ) or module_symbol
                     if _registrar is not None and _registrar.id != _handler.id:
                         edges.append(Edge.create(
