@@ -80,7 +80,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import re
-from collections import OrderedDict, defaultdict, deque
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, NamedTuple, Optional
@@ -1718,8 +1718,9 @@ class _Repo:
         #: read call and names no reader's method, so it needs no walk.
         words = sorted({w for row in rows.sources for n in row.names for w in n.split("::")})
         self.mentions = re.compile(rb"\b(?:" + "|".join(words).encode() + rb")\b")
-        #: The last :data:`MAX_FILES` parses, the oldest first.
-        self._files: OrderedDict[str, dict[str, _Function]] = OrderedDict()
+        #: The last :data:`MAX_FILES` parses, the oldest first (a dict keeps
+        #: insertion order: a file asked for again is taken out and put back).
+        self._files: dict[str, dict[str, _Function]] = {}
         self._asked: dict[tuple[str, int, bool, int], Answer] = {}
         #: path -> (start line, end line) -> [(symbol id, name)]
         self.symbols: dict[str, dict[tuple[int, int], list[tuple[str, str]]]] = (
@@ -1777,12 +1778,12 @@ class _Repo:
     def functions(self, rel: str) -> dict[str, _Function]:
         """``symbol id -> function`` for one file, matched by exact span."""
         if rel in self._files:
-            self._files.move_to_end(rel)
+            self._files[rel] = self._files.pop(rel)
         else:
             found: dict[str, _Function] = {}
             self._files[rel] = found
             if len(self._files) > MAX_FILES:
-                self._files.popitem(last=False)
+                del self._files[next(iter(self._files))]
             try:
                 source = (self.root / rel).read_bytes()
             except OSError:
