@@ -69,7 +69,10 @@ How It Works
    analyzer chokepoint makes).
    A linker that raises is contained (§17 fail-open):
    ``_record_linker_crash`` records it via
-   ``limits.record_crashed_pass`` and dispatch continues.
+   ``limits.record_crashed_pass`` and dispatch continues. Memory
+   exhaustion (``MemoryError``, the guard's ``MemoryPressureError`` among
+   them) is not contained: it is the machine's, every later linker would
+   meet it, and it propagates so the CLI stops the run.
 5. A post-pass (``_connect_synthetic_to_enclosing``) wires synthetic
    nodes minted by linkers into their enclosing real symbols.
 
@@ -1260,6 +1263,10 @@ def run_all_linkers(
             running_ctx.linker_pass_version = linker.pass_version
             try:
                 result = _run_linker_with_cache(linker.func, running_ctx)
+            except MemoryError:
+                # Not contained: the machine is out of memory, and every
+                # later pass would be too. The CLI stops the run.
+                raise
             except Exception as exc:
                 # §17 fail-open (WI-madal L3): contain a crashing linker and
                 # move on to the next priority group.
@@ -1303,6 +1310,11 @@ def run_all_linkers(
                 for future, linker in future_to_linker.items():
                     try:
                         done.append((linker, future.result()))
+                    except MemoryError:
+                        # Not contained (see the serial branch); the queued
+                        # linkers of the group are cancelled.
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        raise
                     except Exception as exc:
                         # §17 fail-open (WI-madal L3): contain a crashing
                         # linker; the rest of the priority group still lands.
@@ -1348,6 +1360,8 @@ def run_all_linkers(
             pass_id=enclosure_pass_id,
             run_id=enclosure_run.execution_id,
         )
+    except MemoryError:
+        raise  # not contained: the run stops (see the priority-group loop)
     except Exception as exc:
         # §17 fail-open (WI-madal L3): the enclosure post-pass is itself a pass
         # (it mints its own AnalysisRun and is appended to results), so a crash

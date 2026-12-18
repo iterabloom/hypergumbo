@@ -100,8 +100,11 @@ Shared Components
   and a qualified spelling of one type hash alike.
 - **Availability checking**: is_grammar_available
 - **Memory-pressure guard**: ``_check_memory_pressure`` raises
-  ``MemoryPressureError`` rather than letting a large repo take the process
-  down mid-analysis.
+  ``MemoryPressureError`` between files when the headroom
+  (``memory_headroom.available_memory_mb``, a container's cgroup room
+  included) is below ``HYPERGUMBO_MIN_MEMORY_MB``, rather than letting a large
+  repo take the process down mid-analysis. The error stops the whole run: no
+  guard or orchestrator contains it, and the CLI exits with its own code.
 
 Shared helpers
 --------------
@@ -226,6 +229,7 @@ from ..discovery import find_files
 from ..taxonomy import get_language
 from ..paths import normalize_path
 from ..run_status import count_parsed, count_step, stage_begin, stage_end
+from ..memory_headroom import available_memory_mb
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, ExternalRef, NodeId, ShapeId, Span, StableId,
     Symbol, UsageContext, compute_config_fingerprint, compute_pass_version, make_pass_id,
@@ -255,49 +259,71 @@ from ..symbol_resolution import HolderRegistry, NameResolver
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
 
 # ---------------------------------------------------------------------------
-# Memory safety: abort analysis before OOM crashes the machine
+# Memory safety: stop the run before the OOM killer does
 # ---------------------------------------------------------------------------
 
-# Minimum available system memory (MB) before aborting an in-progress analysis.
-# When available memory drops below this threshold between files, the analysis
-# raises MemoryPressureError instead of continuing and risking OOM/swap thrash.
-# The threshold is low (512 MB) because it's a last-resort safety net — the
-# bakeoff scripts and smart-test have their own higher thresholds.
+# Minimum headroom (MB, ``memory_headroom.available_memory_mb``: MemAvailable,
+# or a container's cgroup room when smaller) below which the analysis raises
+# MemoryPressureError between files instead of continuing into the OOM killer
+# or swap thrash. Low (512 MB) because it is a last-resort safety net; the
+# bakeoff scripts and smart-test keep higher thresholds of their own.
 _MIN_AVAILABLE_MB = int(os.environ.get("HYPERGUMBO_MIN_MEMORY_MB", "512"))
 
 
 class MemoryPressureError(MemoryError):
-    """Raised when available system memory is critically low during analysis.
+    """The headroom fell below ``HYPERGUMBO_MIN_MEMORY_MB`` between two files.
 
-    This is a graceful abort — the analysis stops between files (not mid-parse)
-    and returns partial results or raises to the caller.  Prevents the OS from
-    thrashing swap or killing the process via OOM killer.
+    The analysis stops between files (never mid-parse), and the run stops
+    with it: no orchestrator contains it as a crashed pass, and ``cli``
+    answers it with ``EXIT_OUT_OF_MEMORY`` and writes no map. It carries the
+    numbers and the place, so the message can say which pass, phase and
+    file, and how to change the threshold.
     """
 
+    def __init__(
+        self, message: str = "", *, available_mb: Optional[int] = None,
+        threshold_mb: Optional[int] = None, pass_id: str = "", phase: str = "",
+        path: str = "",
+    ) -> None:
+        self.available_mb = available_mb
+        self.threshold_mb = threshold_mb
+        self.pass_id = pass_id
+        self.phase = phase
+        self.path = path
+        if not message:
+            where = " ".join(filter(None, (
+                f"in pass {pass_id}" if pass_id else "",
+                f"({phase})" if phase else "",
+                f"before {path}" if path else "",
+            )))
+            message = (
+                f"Available memory ({available_mb} MB) is below the threshold "
+                f"HYPERGUMBO_MIN_MEMORY_MB ({threshold_mb} MB)"
+                + (f" {where}" if where else "")
+                + ". Set HYPERGUMBO_MIN_MEMORY_MB to a lower number of MB to "
+                "change the threshold, or to 0 to turn the check off."
+            )
+        super().__init__(message)
 
-def _check_memory_pressure() -> None:
-    """Raise MemoryPressureError if available memory is critically low.
 
-    Reads MemAvailable from /proc/meminfo (Linux).  No-op on non-Linux.
-    Called between files during analysis to catch memory exhaustion early.
+def _check_memory_pressure(  # nosec B107 - pass_id names a pass, not a password
+    pass_id: str = "", phase: str = "", path: str = "",
+) -> None:
+    """Raise MemoryPressureError when the headroom is below the threshold.
+
+    Called between files during analysis, with the pass, the phase and the
+    file about to be read, which the error names. Nothing is read when the
+    threshold is 0, and an unknown headroom (not Linux) passes.
     """
-    if _MIN_AVAILABLE_MB <= 0:
+    threshold = _MIN_AVAILABLE_MB
+    if threshold <= 0:
         return  # Disabled via env var
-    try:
-        with open("/proc/meminfo") as f:
-            for line in f:
-                if line.startswith("MemAvailable:"):
-                    available_mb = int(line.split()[1]) // 1024
-                    if available_mb < _MIN_AVAILABLE_MB:
-                        raise MemoryPressureError(
-                            f"Available memory ({available_mb} MB) below "
-                            f"threshold ({_MIN_AVAILABLE_MB} MB). Aborting "
-                            f"analysis to prevent OOM. Set "
-                            f"HYPERGUMBO_MIN_MEMORY_MB=0 to disable."
-                        )
-                    return
-    except (OSError, ValueError):
-        pass  # Non-Linux or /proc not available — skip check
+    available = available_memory_mb()
+    if available is not None and available < threshold:
+        raise MemoryPressureError(
+            available_mb=available, threshold_mb=threshold,
+            pass_id=pass_id, phase=phase, path=path,
+        )
 
 
 if TYPE_CHECKING:
@@ -6863,7 +6889,10 @@ class TreeSitterAnalyzer:
                 break
 
             # Memory safety: check between files to catch pressure early
-            _check_memory_pressure()
+            _check_memory_pressure(
+                effective_pass_id, "pass 1/2 symbols",
+                str(source_file.relative_to(repo_root)),
+            )
 
             try:
                 source = source_file.read_bytes()
@@ -6940,7 +6969,11 @@ class TreeSitterAnalyzer:
             bytes_total=sum(len(entry[2]) for entry in file_analyses.values()),
         )
         for source_file, (analysis, import_aliases, source) in file_analyses.items():
-            _check_memory_pressure()  # Between-file memory safety check
+            # Between-file memory safety check
+            _check_memory_pressure(
+                effective_pass_id, "pass 2/2 edges",
+                str(source_file.relative_to(repo_root)),
+            )
             count_step(source_file, len(source))
             all_symbols.extend(analysis.symbols)
 

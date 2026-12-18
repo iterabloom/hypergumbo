@@ -122,7 +122,9 @@ discovery and the Structure tree summarize the map's files instead of
 re-walking the working tree. The cold-cache survey runs in the wrapper, not
 in ``_generate_sketch_impl``, so a cold sketch gets the same map-scoped index
 as a warm one instead of re-walking the tree with no index. A
-``CatalogueError`` propagates; other discovery errors fall back to direct
+``CatalogueError`` propagates, and so does memory exhaustion (a
+``MemoryError``, the guard's ``MemoryPressureError`` among them), which the
+fallback would meet too; other discovery errors fall back to direct
 profile detection and analysis. Profile, symbols and edges come from the map,
 and its ``sketch_precomputed`` block, when present, supplies the README
 description, config info and additional-file centrality scores.
@@ -5928,6 +5930,8 @@ def _run_analysis(
             result = analyze_func(repo_root)
             all_symbols.extend(result.symbols)
             all_edges.extend(result.edges)
+        except MemoryError:
+            raise  # the machine's, not the analyzer's: the run stops (cli: exit 75)
         except Exception:  # pragma: no cover
             pass  # Analysis failed or tree-sitter not available
 
@@ -7007,8 +7011,11 @@ def _discover_or_survey(
     A ``CatalogueError`` from the survey propagates: the analysis met a
     catalogue file that does not parse (a user's frameworks.d, say), and
     swallowing it would build the sketch from no analysis at all and exit 0;
-    the CLI reports the file with exit 2 instead. Any other failure returns None,
-    and ``_generate_sketch_impl`` falls back to direct analysis.
+    the CLI reports the file with exit 2 instead. Memory exhaustion
+    (``MemoryError``, the guard's ``MemoryPressureError`` among them)
+    propagates too: direct analysis would meet the same shortage, and the CLI
+    stops the run with exit 75. Any other failure returns None, and
+    ``_generate_sketch_impl`` falls back to direct analysis.
     """
     cached = _peek_cached_results(repo_root, extra_excludes)
     if cached is not None:
@@ -7018,7 +7025,7 @@ def _discover_or_survey(
     from .cli import run_behavior_map
     try:
         run_behavior_map(repo_root, progress=progress, extra_excludes=extra_excludes)
-    except CatalogueError:
+    except (CatalogueError, MemoryError):
         raise
     except Exception:  # pragma: no cover - a failed auto-run falls back to direct analysis
         return None

@@ -22,7 +22,10 @@ skip (synthesizing a run, with a warning, for a producer that emitted output
 without one). An analyzer that raises is recorded as a crashed pass and the run continues
 (§17 fail-open) -- except a ``CatalogueError``, a catalogue file that does not
 parse, which would fail identically on every run and is re-raised for the CLI
-to report with exit 2. It provides the stable import points used by cli.py and
+to report with exit 2, and memory exhaustion (``MemoryError``, the guard's
+``MemoryPressureError`` among them), which every later pass would meet too:
+the queued analyzers are cancelled and it is re-raised for the CLI to stop
+the run with ``EXIT_OUT_OF_MEMORY``. It provides the stable import points used by cli.py and
 partial_install_warnings.py.
 
 Import points:
@@ -547,6 +550,16 @@ def run_all_analyzers(
                 # one crashed pass would emit a map with the whole language
                 # missing and exit 0. Re-raised so the CLI reports the file
                 # with exit 2, like a broken file read outside the pool.
+                raise
+            except MemoryError:
+                # NOT fail-open either: memory exhaustion (a
+                # MemoryPressureError from the guard between files, or a
+                # MemoryError) is the machine's, and every later pass meets
+                # it too. Contained, the run wrote a partial map at exit 0
+                # that read as a repository without calls. The queued
+                # analyzers are cancelled rather than started into the same
+                # shortage, and the CLI stops the run with its own code.
+                pool.shutdown(wait=False, cancel_futures=True)
                 raise
             except Exception as exc:
                 # §17 fail-open (WI-madal L3): a single analyzer raising must
