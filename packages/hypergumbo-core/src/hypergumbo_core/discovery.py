@@ -214,6 +214,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, TypeVar, cast
 
 from . import kept_work
+from .memory_headroom import check_memory_pressure
+from .run_status import current_pass
 from .paths import is_test_file
 
 # Global file size limit. Set via set_max_file_bytes() before running
@@ -2672,8 +2674,10 @@ def within_file_budget(path: Path) -> bool:
     For a finder that cannot go through :func:`find_files` -- a shebang scan
     of extensionless files, an unconditional root ``.gitignore``. Call it once
     the path is known to be the analyzer's, so a rejected candidate is not
-    charged.
+    charged. Such a finder's files pass the memory guard here, as
+    :func:`find_files`'s do.
     """
+    check_memory_pressure(current_pass(), "finding files", path)
     budget = _analyzer_budget.get()
     return budget is None or budget.admit(path)
 
@@ -3152,6 +3156,12 @@ def find_files(
     compared (WI-duhih).
     Falls back to rglob() when no index is installed for this root.
 
+    Before each file it yields, it calls the memory guard
+    (``memory_headroom.check_memory_pressure``, rate-limited), named by the
+    calling thread's pass: every analyzer and content-scanning linker finds
+    its files here, so a loop that takes files from it as it goes is guarded
+    per file, and one that lists them first is guarded while it lists.
+
     Exclude patterns are classified once per call into exact names
     (frozenset lookup) and glob patterns (fnmatch). This avoids
     per-file pattern classification overhead.
@@ -3210,6 +3220,7 @@ def find_files(
                         continue
                 if budget is not None and not budget.admit(path):
                     continue
+                check_memory_pressure(current_pass(), "finding files", path)
                 yield path
                 count += 1
         return
@@ -3259,6 +3270,7 @@ def find_files(
                     continue
             if budget is not None and not budget.admit(path):
                 continue
+            check_memory_pressure(current_pass(), "finding files", path)
             yield path
             count += 1
 

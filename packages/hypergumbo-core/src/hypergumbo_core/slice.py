@@ -147,6 +147,7 @@ from .edge_types import (
 )
 from .construction import initializer_hops
 from .ir import Symbol, Edge
+from .memory_headroom import check_memory_pressure
 from .member_names import MEMBER_NAME_SEPARATORS
 from .paths import normalize_path, path_ends_with, is_test_node, is_utility_file
 from .ranking import compute_centrality, apply_tier_weights, apply_test_weights
@@ -563,7 +564,11 @@ def slice_graph(
 
     Returns:
         SliceResult containing the subgraph.
+
+    It starts with the memory guard (``memory_headroom``): a slice is a
+    phase of its own, and a ``MemoryPressureError`` stops the command.
     """
+    check_memory_pressure(phase="slice")
     # Build lookup structures
     node_by_id: Dict[str, Symbol] = {n.id: n for n in nodes}
     ctor_hops = set(initializer_hops(nodes, edges))

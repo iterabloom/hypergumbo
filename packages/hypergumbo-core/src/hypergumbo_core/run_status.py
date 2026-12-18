@@ -119,7 +119,7 @@ import threading
 import time
 from typing import IO, Any, Callable, Iterator, Optional, Sequence, TypeVar
 
-from .memory_headroom import available_memory_mb, format_headroom
+from .memory_headroom import available_memory_mb, check_memory_pressure, format_headroom
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -681,8 +681,19 @@ def end(token: bool) -> None:
 
 
 def phase(label: str) -> None:
-    """Module-level ``RunStatus.phase`` on the process-wide status."""
+    """Module-level ``RunStatus.phase`` on the process-wide status.
+
+    A phase boundary is also where the run checks its memory headroom
+    (``memory_headroom.check_memory_pressure``), whether or not a status run
+    is showing: the survey's and the sketch's phases all pass here.
+    """
+    check_memory_pressure(phase=label)
     STATUS.phase(label)
+
+
+def current_pass() -> str:
+    """The pass the calling thread runs (``worker_pass``), or ``""``."""
+    return _WORKER_PASSES.get(threading.get_ident(), "")
 
 
 def item(label: str, current: int, total: int) -> None:
