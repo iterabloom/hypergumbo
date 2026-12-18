@@ -41,13 +41,14 @@ mistaken for success in a shell pipeline.
 **A gate written `verify-claims … || exit 1` fails on exit 3.** That is
 deliberate and fail-closed. If you want caveated verdicts to pass, accept `3`
 explicitly — do not widen the gate to "anything non-zero is fine", which would
-also swallow `1`, `2`, `4` and `70`.
+also swallow `1`, `2`, `4`, `70` and `75`.
 
-Two codes are not verdicts and are the same for every hypergumbo command:
+Three codes are not verdicts and are the same for every hypergumbo command:
 
 | code | condition |
 |---:|---|
 | `70` | a crash inside hypergumbo itself (`hypergumbo: internal error: …`, "This is a bug") |
+| `75` | the run stopped out of memory (`hypergumbo: error: stopped: out of memory …`): the headroom fell below `HYPERGUMBO_MIN_MEMORY_MB`, or an allocation failed; no claim was checked |
 | `141` | broken pipe: the reader of stdout or stderr went away (`… \| head`, `… 2>&1 \| head`) |
 
 So `1` means a violated claim and nothing else; a crash and a broken pipe both
