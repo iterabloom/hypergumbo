@@ -28,7 +28,10 @@ language registers the route, so the evidence it needs is one of those:
   ``conf/routes`` file, which is no source file at all;
   ``framework_evidence.unit_of`` gives no unit), the repository declares one
   of them: it is among the profile's frameworks (dev frameworks included:
-  a framework demoted for want of an import is declared still);
+  a framework demoted for want of an import is declared still). Where the
+  analyzer reads one framework's convention only (Laravel's ``Route::``
+  facade, Play's routes file), that framework is the one asked for
+  (:data:`CONVENTION_FRAMEWORKS`);
 - in a language whose files import their names (``unit_of`` gives a file or
   a package), an import of one of their modules reaches the marker's unit,
   by the rules of :class:`framework_evidence.ImportEvidence`: the unit's own
@@ -92,6 +95,18 @@ EXTRA_ROUTERS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "ruby": (("hanami",), ("hanami",)),
 }
 
+
+#: The analyzers of a convention language that read one framework's
+#: convention, and nothing else: language -> the framework ids one of which
+#: the repository declares. The PHP analyzer mints markers for Laravel's
+#: ``Route::`` facade only; a ``scala`` marker with no source unit comes from
+#: Play's ``conf/routes`` file. A Ruby or Elixir marker reads a DSL several
+#: frameworks share (Rails' routes and Sinatra's, Phoenix's router and
+#: Plug.Router), and takes any of its language's.
+CONVENTION_FRAMEWORKS: dict[str, frozenset[str]] = {
+    "php": frozenset({"laravel"}),
+    "scala": frozenset({"play"}),
+}
 
 #: A registration call that belongs to one framework: (language, the callee's
 #: last name) -> (the pattern files whose modules are the evidence, further
@@ -196,7 +211,8 @@ class RouteGate:
             if file_language in family else None
         )
         if held is None:
-            return bool(ids & self._detected)
+            asked = CONVENTION_FRAMEWORKS.get(marker.discovery_language or "", ids)
+            return bool(asked & self._detected)
         return held
 
 

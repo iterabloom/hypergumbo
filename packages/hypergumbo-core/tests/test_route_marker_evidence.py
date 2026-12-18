@@ -79,6 +79,16 @@ class TestConventionLanguages:
         m = _marker("php", "routes/web.php")
         assert _dropped([m], [], {"laravel"}) == set()
 
+    def test_a_route_facade_call_is_laravel_s(self) -> None:
+        """``Route::get(...)`` is Laravel's facade: another PHP framework
+        declared is not its evidence."""
+        m = _marker("php", "routes/web.php")
+        assert _dropped([m], [], {"slim", "cakephp"}) == {"GET /x@routes/web.php"}
+
+    def test_a_routes_file_is_play_s_not_spring_s(self) -> None:
+        m = _marker("scala", "conf/routes")
+        assert _dropped([m], [], {"spring-boot"}) == {"GET /x@conf/routes"}
+
     def test_a_play_routes_file_takes_play(self) -> None:
         """``conf/routes`` is no Scala file: Play's declaration is the
         evidence."""
