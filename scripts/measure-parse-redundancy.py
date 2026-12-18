@@ -50,6 +50,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from plain_map import plain_map  # noqa: E402
+
 _PY_CALLS: Counter = Counter()
 _PY_TIME: Dict[str, float] = defaultdict(float)
 _TS_CALLS: Counter = Counter()
@@ -172,6 +175,7 @@ def _report(name: str, calls: Counter, times: Dict[str, float],
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    plain_map()
     ap = argparse.ArgumentParser(
         description="Count repeated parses of the same source within one run.",
     )

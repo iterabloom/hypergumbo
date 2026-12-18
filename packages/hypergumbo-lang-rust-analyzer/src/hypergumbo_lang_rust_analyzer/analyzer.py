@@ -30,11 +30,12 @@ output when the user opts in. Priority 45 (vs. the registry default
 bearing, just consistent with the "higher quality backend runs first"
 convention.
 
-When the opt-in gate returns False (the default unless
-``--backend rust-analyzer``, a truthy ``HYPERGUMBO_RUST_ANALYZER``, or a
-per-repo trust record opts in — see :mod:`.gate`), this analyzer returns an
-:class:`AnalysisResult` marked ``skipped=True`` (``skip_reason="rust-analyzer
-backend not enabled"``) immediately. No file walk, no subprocess.
+When the gate returns False (no yes from ``--backend rust-analyzer``, a
+truthy ``HYPERGUMBO_RUST_ANALYZER``, a per-repo trust record or the answer
+to the CLI's question, or no working binary — see :mod:`.gate`), this
+analyzer returns an :class:`AnalysisResult` marked ``skipped=True``
+(``skip_reason="rust-analyzer backend not enabled"``) immediately. No file
+walk, no indexing.
 ``rust.py`` takes care of Rust analysis in that case.
 
 Provenance
@@ -226,7 +227,7 @@ def analyze_rust_with_scip(repo_root: Path) -> AnalysisResult:
     scip`` expect.
     """
     if not should_use_rust_analyzer_backend(repo_root=repo_root):
-        # Opt-in SCIP backend disabled (the default). Self-declare the skip so
+        # No yes for the SCIP backend, or no working binary. Self-declare the skip so
         # the orchestrator records an honest ``skipped_passes`` entry with this
         # reason rather than the generic "no files matched" (which would be
         # wrong — the repo may well contain .rs files; the backend simply did

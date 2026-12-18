@@ -768,33 +768,28 @@ class TestTheRustAnalyzerNoticeSaysWhatRan:
         assert self._notice(trap["repo"]).startswith("rust-analyzer backend ACTIVE for this run")
 
 
-@pytest.mark.parametrize("backend,check", [
-    ("rust-analyzer", "_ensure_rust_analyzer_binary_or_exit"),
-    ("scip-python", "_ensure_scip_python_binary_or_exit"),
-    ("scip-java", "_ensure_scip_java_binary_or_exit"),
-    ("scip-typescript", "_ensure_scip_typescript_binary_or_exit"),
-])
+@pytest.mark.parametrize("backend", ["rust-analyzer", "scip-python", "scip-java", "scip-typescript"])
 class TestTheBackendFlagSaysARefusal:
-    def test_refused(self, refused_trap: "dict[str, Path]", backend: str, check: str,
+    def test_refused(self, refused_trap: "dict[str, Path]", backend: str,
                      capsys: Any) -> None:
         from hypergumbo_core import cli
 
         with pytest.raises(SystemExit) as exit_:
-            getattr(cli, check)(refused_trap["repo"])
+            cli._ensure_backend_or_exit(backend, refused_trap["repo"])
         err = capsys.readouterr().err
         assert exit_.value.code == 2
         assert "resolves inside the analysed repository" in err
-        assert "not installed" not in err
+        assert "To set it up" not in err
         assert f"holds {backend} before it on PATH" in err
         assert not _fired(refused_trap["marker"])
 
-    def test_missing_keeps_the_install_steps(self, trap: "dict[str, Path]", backend: str,
-                                             check: str, capsys: Any,
-                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_missing_says_how_to_set_it_up(self, trap: "dict[str, Path]", backend: str,
+                                           capsys: Any,
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
         from hypergumbo_core import cli
 
         monkeypatch.setenv("PATH", str(trap["outside"]))
         with pytest.raises(SystemExit):
-            getattr(cli, check)(trap["repo"])
+            cli._ensure_backend_or_exit(backend, trap["repo"])
         err = capsys.readouterr().err
-        assert "is not installed" in err and "resolves inside" not in err
+        assert f"To set it up:  hypergumbo install-backend {backend}" in err and "resolves inside" not in err

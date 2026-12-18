@@ -4,7 +4,7 @@
 This module provides diagnostic warnings when hypergumbo detects that:
 1. Files exist for a language but no analyzer is installed for it
 2. A linker has partial requirements met (e.g., Java native methods but no C JNI functions)
-3. The repo contains Rust, so the opt-in rust-analyzer (SCIP) backend is
+3. The repo contains Rust, so the rust-analyzer (SCIP) backend is
    relevant — a disclosure that indexing runs the project's build scripts
    and proc macros (``check_rust_analyzer_disclosure``, category
    ``rust_analyzer_optin``)
@@ -42,9 +42,10 @@ so the lookup never hit and the third gate and the suggestions never ran;
 declaring them on the requirement leaves no second key to drift.
 
 The Rust disclosure is emitted whether or not the binary is installed. It
-is skipped when the backend is off and the user has already recorded a
-decision for this repository (``backend_trust.read_decision``); when the
-backend is on, it states that build scripts are running now.
+is skipped when this run said no to the backend, and, with the backend off,
+when the repository has no Cargo project or a decision is recorded for it
+(``backend_trust.read_decision``); when the backend is on, it states that
+build scripts are running now.
 
 Why This Design
 ---------------
@@ -193,7 +194,8 @@ class PartialInstallWarning:
     """A warning about partial installation.
 
     Attributes:
-        category: Type of warning ("unanalyzed_files" or "partial_linker")
+        category: Type of warning ("unanalyzed_files", "partial_linker" or
+            "rust_analyzer_optin")
         message: Human-readable warning message
         language: For unanalyzed_files, the language missing an analyzer
         linker: For partial_linker, the linker name
@@ -308,8 +310,9 @@ def rust_analyzer_backend_enabled(
 ) -> bool:
     """True when this run has the SCIP backend switched on.
 
-    ``--backend rust-analyzer`` is normalised into ``HYPERGUMBO_RUST_ANALYZER=1``
-    during argv pre-parse (``cli.py``), so the env var carries both flag routes.
+    ``--backend rust-analyzer`` is written into ``HYPERGUMBO_RUST_ANALYZER``
+    before the command runs (``cli._apply_backend_choice``), as is the answer
+    to ``backend_consent``'s question, so the variable carries both.
 
     IT IS NO LONGER THE ONLY SIGNAL, and reading it as such was briefly a real
     defect: once a per-repository TRUST GRANT could enable the backend
@@ -359,11 +362,11 @@ def check_rust_analyzer_disclosure(
     anyway. The first reading that it worked was Cargo caching the previous
     run's build-script output; on three fresh never-built crates it does not
     hold. There is no known way to index a Cargo project without running its
-    code, which is why the backend stays opt-in and why this text says so.
+    code, which is why the backend never runs without a yes
+    (``backend_consent``) and why this text says so.
 
-    The opt-in gate's own docstring justifies itself on indexing cost (~10x
-    slower than tree-sitter, WI-zakub §4). That reason is real but it is no
-    longer the only one, and it is the weaker one.
+    The gate's own docstring also cites indexing cost (WI-zakub §4); that
+    reason is real, and it is the weaker one.
 
     Emitted whether or not the binary is present: someone deciding whether to
     install it deserves the caveat BEFORE they do, not after.
@@ -387,9 +390,19 @@ def check_rust_analyzer_disclosure(
     # on file: that message is not a nudge, it is a statement that build
     # scripts ARE RUNNING right now, and a standing grant does not make the
     # present tense less true.
+    if not enabled:
+        from .backend_selection import resolve_rust_analyzer_optin
+
+        # A no for this run: typed at the question, the flag or the variable.
+        if resolve_rust_analyzer_optin() is False:
+            return []
     if not enabled and repo_root is not None:
         from .backend_trust import read_decision
+        from .rust_analyzer_install import finds_a_cargo_project
 
+        # Advice to turn on a backend that would find nothing to index here.
+        if not finds_a_cargo_project(repo_root):
+            return []
         if read_decision(repo_root, "rust_analyzer") is not None:
             return []
 
@@ -445,8 +458,8 @@ def check_rust_analyzer_disclosure(
         message = (
             "rust-analyzer is not installed. Installing it gives hypergumbo "
             "far more precise Rust type and call-target resolution.\n"
-            "  Install:  rustup component add rust-analyzer\n"
-            "  Then enable per run with --backend rust-analyzer.\n"
+            "  Install:  hypergumbo install-backend rust-analyzer\n"
+            "  hypergumbo then asks before it uses it on a repository.\n"
             f"{caveat}\n{decline}"
         )
 

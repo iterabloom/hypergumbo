@@ -22,9 +22,14 @@ def test_the_io_interfaces_are_exactly_its_abstract_bases() -> None:
 
 def test_every_public_class_of_collections_abc_is_abstract() -> None:
     assert "collections.abc" in INTERFACE_MODULES
-    concrete = [name for name, value in vars(collections.abc).items()
-                if isinstance(value, type) and not name.startswith("_")
-                and type(value) is not abc.ABCMeta]
+    # The module's PUBLIC classes are its __all__, not its namespace: on
+    # Python 3.13 vars(collections.abc) also holds _collections_abc's private
+    # helpers (dict_keys, bytes_iterator, ABCMeta, FunctionType, ...), none of
+    # them an ABC, and enumerating them turned the 3.13 nightly leg red.
+    public = [(name, getattr(collections.abc, name)) for name in collections.abc.__all__]
+    assert len(public) >= 25 and ("Mapping", collections.abc.Mapping) in public
+    concrete = [name for name, value in public
+                if isinstance(value, type) and type(value) is not abc.ABCMeta]
     # ByteString's metaclass is its own deprecation shim on some versions.
     assert set(concrete) <= {"ByteString"}, concrete
 

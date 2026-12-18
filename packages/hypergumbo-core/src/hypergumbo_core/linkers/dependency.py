@@ -137,7 +137,8 @@ def _build_dependency_lookup(
     """Build a lookup table from dependency names to their TOML symbols.
 
     Returns a dict mapping each normalized dependency name to a LIST of Symbols —
-    one per manifest that declares the name. A monorepo commonly declares the
+    one per declaration, so a manifest that declares the name in several
+    tables contributes several (``_one_per_manifest`` keeps one). A monorepo commonly declares the
     same dependency (``rich``, ``pyyaml``) in several package manifests; keying to
     a single Symbol (last-writer-wins) misattributed every importer's
     ``depends_on_manifest`` edge to whichever manifest was processed last

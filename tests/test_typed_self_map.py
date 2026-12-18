@@ -359,7 +359,8 @@ def test_the_script_builds_the_map_the_scheduled_step_builds() -> None:
     block = re.search(r"    environment:\n((?:      \S.*\n)+)", step)
     assert block, "the scheduled step no longer has an environment block"
     stated = dict(re.findall(r'      (\w+): "(\S+)"', block.group(1)))
-    assert set(stated) == {"HYPERGUMBO_SCIP_PYTHON", "NODE_OPTIONS"}, \
+    assert set(stated) == {"HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_JAVA", "HYPERGUMBO_RUST_ANALYZER",
+                           "NODE_OPTIONS"}, \
         f"the scheduled step's environment changed ({sorted(stated)}): give the script the same"
     for name, value in stated.items():
         assert f"{name}={value} " in script, name

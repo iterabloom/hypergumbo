@@ -77,9 +77,9 @@ from __future__ import annotations
 import subprocess  # nosec B404 — required for the scip-java invocation
 from html import escape
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
-from urllib.parse import urlsplit
+from typing import Any, Callable, List, Mapping, Optional
 
+from hypergumbo_core.jvm_proxy import build_environment, non_proxy_hosts, proxy_endpoints
 from hypergumbo_core.safety_zones import backend_index_scip_java, tmp_artifact_write
 from hypergumbo_core.scip_java_install import SCIP_JAVA_BINARY
 from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
@@ -148,63 +148,12 @@ def build_tool_of(repo_root: Path, *, log: Optional[Callable[[str], None]] = Non
     raise ScipJavaNoBuild(f"no pom.xml, build.gradle(.kts) or settings.gradle(.kts) at {repo_root}")
 
 
-def _first(environ: Mapping[str, str], *names: str) -> Optional[str]:
-    for name in names:
-        value = environ.get(name)
-        if value:
-            return value
-    return None
-
-
-def proxy_endpoints(environ: Mapping[str, str]) -> Dict[str, "tuple[str, int]"]:
-    """``{"https": (host, port), "http": (host, port)}`` from the proxy variables set."""
-    endpoints: Dict[str, "tuple[str, int]"] = {}
-    for scheme in ("https", "http"):
-        url = _first(environ, f"{scheme}_proxy", f"{scheme.upper()}_PROXY")
-        if not url:
-            continue
-        parts = urlsplit(url if "://" in url else f"http://{url}")
-        if parts.hostname:
-            endpoints[scheme] = (parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
-    return endpoints
-
-
-def _non_proxy_hosts(environ: Mapping[str, str]) -> List[str]:
-    """``no_proxy`` entries the JVM's pattern syntax can say (a CIDR range cannot)."""
-    raw = _first(environ, "no_proxy", "NO_PROXY") or ""
-    hosts = []
-    for entry in (e.strip() for e in raw.split(",")):
-        if not entry or "/" in entry:
-            continue
-        hosts.append(f"*{entry}" if entry.startswith(".") else entry)
-    return hosts
-
-
-def build_environment(environ: Mapping[str, str]) -> Dict[str, str]:
-    """The build's environment: ``environ``, with the proxy in ``JAVA_TOOL_OPTIONS``."""
-    env = dict(environ)
-    existing = env.get("JAVA_TOOL_OPTIONS", "")
-    endpoints = proxy_endpoints(environ)
-    if not endpoints or "proxyHost" in existing:
-        return env
-    options = [
-        f"-D{scheme}.{key}={value}"
-        for scheme, (host, port) in endpoints.items()
-        for key, value in (("proxyHost", host), ("proxyPort", port))
-    ]
-    hosts = _non_proxy_hosts(environ)
-    if hosts:
-        options.append(f"-Dhttp.nonProxyHosts={'|'.join(hosts)}")
-    env["JAVA_TOOL_OPTIONS"] = " ".join(filter(None, [existing, *options]))
-    return env
-
-
 def maven_proxy_settings(environ: Mapping[str, str]) -> Optional[str]:
     """A Maven settings document naming the proxy, or ``None`` when none is set."""
     endpoints = proxy_endpoints(environ)
     if not endpoints:
         return None
-    hosts = "|".join(_non_proxy_hosts(environ))
+    hosts = "|".join(non_proxy_hosts(environ))
     proxies = "".join(
         f"<proxy><id>hypergumbo-{scheme}</id><active>true</active><protocol>{scheme}</protocol>"
         f"<host>{escape(host, quote=False)}</host><port>{port}</port>"
