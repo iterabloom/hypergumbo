@@ -1006,6 +1006,8 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
                         commands[sym.name.lower()] = sym
                 parsed[rel_path] = _CMakeFile(rel_path, source, tree.root_node, declared.symbols)
 
+            except MemoryError:
+                raise  # the machine's, not the file's: the run stops (cli: exit 75)
             except Exception as e:  # pragma: no cover
                 files_skipped += 1  # pragma: no cover
                 warnings_list.append(f"Failed to parse {cmake_path}: {e}")  # pragma: no cover

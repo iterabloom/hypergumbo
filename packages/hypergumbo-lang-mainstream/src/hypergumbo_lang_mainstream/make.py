@@ -674,6 +674,8 @@ class MakeAnalyzer(TreeSitterAnalyzer):
                 symbols.extend(info.symbols)
                 parsed[rel_path] = info
 
+            except MemoryError:
+                raise  # the machine's, not the file's: the run stops (cli: exit 75)
             except Exception as e:  # pragma: no cover
                 files_skipped += 1  # pragma: no cover
                 warnings_list.append(f"Failed to parse {make_path}: {e}")  # pragma: no cover

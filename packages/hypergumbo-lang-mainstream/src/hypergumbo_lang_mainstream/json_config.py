@@ -1001,6 +1001,8 @@ def _analyze_json_impl(repo_root: Path) -> AnalysisResult:
                 _process_composer_json(tree.root_node, source, rel_path, symbols, edges, run.execution_id)
             # Generic JSON files are not extracted (too noisy)
 
+        except MemoryError:
+            raise  # the machine's, not the file's: the run stops (cli: exit 75)
         except Exception as e:  # pragma: no cover
             files_skipped += 1  # pragma: no cover
             warnings_list.append(f"Failed to parse {json_path}: {e}")  # pragma: no cover
