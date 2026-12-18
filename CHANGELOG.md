@@ -3,7 +3,7 @@
 
 All notable changes to hypergumbo are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-- Released **tool** is at: v11.1.0
+- Released **tool** is at: v11.2.0
 - Released **schema** is at: v0.29.2
 
 This changelog tracks the **tool version** (package releases). The **schema version** is tracked separately in `schema.py` as `SCHEMA_VERSION`. The schema version changes when `docs/schema.json` has significant updates: breaking changes to the behavior map output format (minor bump) or additions like new type definitions for YAML validation (patch bump).
@@ -39,8 +39,45 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`scripts/coverage-select graph-update` patches the stored selection graph instead of re-analysing the tree, and `graph-select --update-added` does so when a file added since the graph would otherwise stop it** (ADR-0068 Track A, opt-in). The selection index's graph rows now keep node ids and name the graph a patched one came from (row format 3; `graph-list` says "patched from graph N"), so a graph can be updated from its rows alone. A change the updater cannot bound is refused with its reason (exit 7, or exit 5 kept with "not patched: ..."), never answered empty.
 - **`scripts/incremental-oracle incremental` checks the Track A graph updater against full surveys** (ADR-0068). `hypergumbo_core.incremental` patches a graph for Python edits by re-analysing the edited files and their importers beside what they import, and refuses manifest, package and non-Python changes. On the smart-test bed's 23 edits and the field report's six-step sequence every update matched a full survey's nodes, edges and file answers (one edit, a JSON fixture, was refused); on 10 generated edits to `hypergumbo-tracker` (line shifts, renames, deleted and added modules, new calls) all ten matched, each update taking 7 to 18 s where a full survey took 35 to 40 s.
 - **`scripts/incremental-oracle` compares a candidate graph with a full run at three levels**: the bytes of two `--reproducible` surveys, the node and edge sets, and the files the reverse walk names for every file as a seed. Its `full` mode surveys one tree several times with different worker caps and compares every run with the first. ADR-0068 (proposed) sets out incremental analysis on that basis.
-- **`prepare-release` and `bump-version` find the previous release by version**, so the compare link needs no `PREV_TAG`.
-- **The background test-graph rebuild clears its own checkout when a killed run left it locked.**
+
+## [11.2.0] - 2026-12-17
+
+### Summary
+
+Installed type-checker backends are now used, and `hypergumbo install-backend` installs them. rust-analyzer and scip-java run the repository's code, so hypergumbo asks first, and without a terminal stops with exit 2.
+
+### Changed
+
+- **A run with no terminal (CI, cron, most agents) now stops with exit 2 when rust-analyzer or scip-java would run the repository's code**; it used to carry on with the built-in analyzer. Pass `--backend tree-sitter` to do that, or `--backend rust-analyzer` or `--backend scip-java` to run them.
+  - At a terminal it asks: this time, always for this repository, no, or never.
+- **scip-python is used when installed**, as scip-typescript is. `--backend` can be given more than once.
+- **The SCIP indexers' Node memory limit follows the machine's memory**, unless you set one.
+
+### Added
+
+- **`hypergumbo install-backend NAME`** installs a backend, with a private Node.js, JDK or Rust if needed; the programs it downloads itself are checked by hash. `add-extras` installs all four.
+
+### Fixed
+
+- **A half-installed `--backend` suggests `hypergumbo install-backend NAME`**, not pipx.
+
+### Security
+
+- **scip-python no longer starts a `python` or `pip` chosen by the repository's asdf, mise or pyenv file.**
+- **The embedding model is one fixed revision, checked by hash.**
+- **scip-java says when it runs the repository's build.**
+
+### Documentation
+
+- **The README's security section is shorter**; SECURITY.md has the details.
+- **The I/O allowlist says AI agents wrote its entries**, and `docs/reviewing-the-io-allowlist.md` shows how to check them, from `pip install` on.
+
+### Development tools and CI
+
+- **A weekly job installs all four backends from nothing** and checks each one's answer.
+- **`prepare-release` and `bump-version` find the previous release by version**, needing no `PREV_TAG`.
+- **`ci-debug logs` fetches each matrix leg's own log.**
+- **Also:** the self-check covers `install-backend`; map-measuring scripts turn the backends off; review scripts `build-reading-sheet` and `write-site-reports`; `site-slices` refuses an untyped map; the test-graph rebuild recovers from a locked checkout; three environment-dependent tests fixed.
 
 ## [11.1.0] - 2026-12-15
 
@@ -3307,6 +3344,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| 11.2.0 | 2026-12-17 | With no terminal (CI, cron), a run stops with exit 2 when rust-analyzer or scip-java would run the repository's code; `--backend tree-sitter` or `--backend <name>` answers in advance. Installed backends are used, scip-python included; `hypergumbo install-backend` installs one with the Node.js, JDK or Rust it needs |
 | 11.1.0 | 2026-12-15 | `repeat-finder` in 75 languages, with its own `schema_version` 0.2.0; I/O on library objects classified under the scip-python backend; catalogue grants cover a module's classes (`types_read:`); install commands safe in an untrusted directory; the Python pass faster again |
 | 11.0.0 | 2026-12-09 | **Breaking:** `stable_id_scheme` v21, schema 0.29.2 (one construction edge shape; per-site `<key>_values`; ambiguous calls left unresolved with `candidates`), crash exits 70 and broken pipe 141, `[backends] scip_python` refused in an analysed repository. Calls resolve by one set of rules in 28 languages; scip-typescript and scip-java backends; `hypergumbo jank` |
 | 10.0.0 | 2026-11-16 | **Breaking:** `stable_id_scheme` v15 with labelled identity values, `verify-claims` inconclusive exits 4 (bad input 2), schema 0.21.0 (`module_sets`), git-ignored untracked files not analysed. Imports and calls reach your own code; every command agrees on test code |
@@ -3346,7 +3384,8 @@ Initial public release with comprehensive static analysis capabilities.
 | 0.6.0   | 2025-12-29 | Lean, Wolfram, Agda analyzers; release automation            |
 | 0.5.0   | 2025-12-26 | Initial release: 32 analyzers, 12 linkers                    |
 
-[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.1.0...HEAD
+[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.2.0...HEAD
+[11.2.0]: https://github.com/iterabloom/hypergumbo/compare/v11.1.0...v11.2.0
 [11.1.0]: https://github.com/iterabloom/hypergumbo/compare/v11.0.0...v11.1.0
 [11.0.0]: https://github.com/iterabloom/hypergumbo/compare/v10.0.0...v11.0.0
 [10.0.0]: https://github.com/iterabloom/hypergumbo/compare/v9.2.0...v10.0.0

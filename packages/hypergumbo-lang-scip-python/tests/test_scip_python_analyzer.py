@@ -115,7 +115,7 @@ class TestSuccess:
             invoke=lambda p, *, cwd, project_name: (_ for _ in ()).throw(ScipPythonNotInstalled("gone")),
         )
         assert len(logged) == 1
-        assert "did not run" in logged[0] and "scip-python --version" in logged[0]
+        assert "did not run" in logged[0] and "hypergumbo install-backend scip-python" in logged[0]
 
     def test_a_refused_binary_says_why_and_carries_no_install_steps(self, tmp_path: Path) -> None:
         """Installing does not help when the answer is the repository's own."""
@@ -129,7 +129,7 @@ class TestSuccess:
         )
         assert result.skip_reason_code == DEPENDENCY_UNAVAILABLE
         assert len(logged) == 1 and "inside the analysed repository" in logged[0]
-        assert "--version" not in logged[0]
+        assert "install-backend" not in logged[0]
 
     def test_other_failures_carry_no_install_steps(self, tmp_path: Path) -> None:
         logged: list[str] = []

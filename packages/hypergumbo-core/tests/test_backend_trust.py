@@ -302,6 +302,7 @@ class TestTheNudgeStopsAskingSomeoneWhoAnswered:
 
         repo = tmp_path / "repo"
         repo.mkdir()
+        (repo / "Cargo.toml").write_text("[package]\n")
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "empty"))
         got = check_rust_analyzer_disclosure(
             self._profile(), available=True, enabled=False, repo_root=repo,
@@ -325,6 +326,7 @@ class TestTheNudgeStopsAskingSomeoneWhoAnswered:
 
         repo = tmp_path / "my repo"
         repo.mkdir()
+        (repo / "Cargo.toml").write_text("[package]\n")
         monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
         msg = check_rust_analyzer_disclosure(
             self._profile(), available=available, enabled=False, repo_root=repo,

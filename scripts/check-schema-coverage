@@ -58,6 +58,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from plain_map import plain_map  # noqa: E402
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CORPUS = REPO_ROOT / "tests" / "fixtures" / "schema-coverage-corpus"
 BASELINE_PATH = REPO_ROOT / ".ci" / "schema-coverage-baseline.json"
@@ -257,6 +260,7 @@ def _report_axis(
 
 
 def main(argv: "list[str] | None" = None) -> int:
+    plain_map()
     parser = argparse.ArgumentParser(
         description=(
             "Corpus-driven schema-coverage gate (WI-luzuh). "

@@ -203,10 +203,17 @@
 # 2026-11-09).
 # SCOPE LIMIT, stated rather than left implicit: these two hosts exactly.
 # Entries match whole host names, so sh.rustup.rs (the installer one-liner's
-# script) and static.rust-lang.org (where rustup downloads toolchains from)
-# are NOT covered and are not added here.
+# script) is NOT covered and is not added here.
 - nodejs.org
 - rustup.rs
+# The Rust project's download host. RATIONALE: `hypergumbo install-backend
+# rust-analyzer` keeps a private Rust toolchain for that backend, and both
+# rustup-init (at a pinned version, checked against a pinned SHA-256) and the
+# toolchain rustup then fetches come from here (owner approval 2026-12-16).
+# SCOPE LIMIT, stated rather than left implicit: read-only GET of rustup and
+# Rust toolchain releases. Crates a project depends on come from other hosts,
+# which are not added here.
+- static.rust-lang.org
 # JVM builds, for a Java / Kotlin / Scala type-checker backend through
 # scip-java (WI-sopab). RATIONALE: scip-java does not read source alone. It
 # runs the project's own Maven or Gradle build with a compiler plugin, so it

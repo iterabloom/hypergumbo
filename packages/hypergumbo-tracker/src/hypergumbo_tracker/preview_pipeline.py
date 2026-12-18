@@ -59,8 +59,8 @@ def is_chafa_available() -> bool:
 def collapsed_placeholder(svg_path: str) -> str:
     """Generate a collapsed inline preview placeholder.
 
-    Shows the filename with a hint to expand.  Used as the default display
-    before the user expands the preview.
+    Shows the filename with a hint to expand.  No production code calls it;
+    the TUI shows ``preview.format_preview_placeholder``.
 
     Args:
         svg_path: Path to the SVG file.

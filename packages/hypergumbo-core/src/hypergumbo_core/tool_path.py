@@ -20,7 +20,9 @@ So a launch resolves the tool with :func:`resolve_outside` and runs it with
 :func:`outside_environment` from a working directory outside the repository:
 
 * :func:`outside_path`: the ``PATH`` entries that are absolute and, with
-  symlinks resolved, not inside the repository, in their order;
+  symlinks resolved, not inside the repository, in their order, then
+  ``install-backend``'s own ``bin`` (:func:`backend_tools_root`), so a
+  program the user installed wins;
 * :func:`resolve_outside`: ``which`` over that ``PATH`` only, the answer
   resolved through its symlinks, and refused (``None`` with a reason) when it
   is still inside the repository, a link from outside pointing in;
@@ -102,8 +104,8 @@ scip-python, scip-java, scip-typescript), ``git`` and gitleaks resolve their
 program here. For an index run the working directory, and what the indexer
 does once started, stay the backend's: rust-analyzer and scip-java build
 the project under a trust grant, and scip-python runs pip and python with
-the project as working directory, where a shim reads the project's version
-file.
+the project as working directory, so which python it gets is settled first,
+from a neutral directory (its ``invoke.settle_python``).
 """
 from __future__ import annotations
 
@@ -192,12 +194,27 @@ def _inside(path: Path, roots: "list[Path]") -> bool:
     return any(path == root or root in path.parents for root in roots)
 
 
+def backend_tools_root(environ: Optional[Mapping[str, str]] = None) -> Path:
+    """Where ``hypergumbo install-backend`` keeps the programs it installs.
+
+    ``$XDG_DATA_HOME/hypergumbo/backends``, ``~/.local/share`` by default. One
+    directory below it per program, and ``bin`` for what starts them. The user's
+    own ``PATH`` and shell files never name it: :func:`outside_path` does.
+    """
+    data = (os.environ if environ is None else environ).get("XDG_DATA_HOME")
+    base = Path(data) if data and os.path.isabs(data) else Path.home() / ".local" / "share"
+    return base / "hypergumbo" / "backends"
+
+
 def outside_path(repo_root: Optional[Path], environ: Mapping[str, str]) -> str:
     """``PATH`` with every entry that is relative, or inside ``repo_root`` or the
-    run's declared root, removed."""
+    run's declared root, removed, and hypergumbo's own backend programs last:
+    one the user installed wins."""
     roots = _roots(repo_root)
     kept = []
-    for entry in environ.get("PATH", "").split(os.pathsep):
+    own = backend_tools_root(environ) / "bin"
+    entries = environ.get("PATH", "").split(os.pathsep)
+    for entry in [*entries, str(own)] if own.is_dir() else entries:
         if not entry or not os.path.isabs(entry):
             continue
         if _inside(Path(entry).resolve(), roots):
