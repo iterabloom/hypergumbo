@@ -14454,6 +14454,23 @@ def run_survey(
         all_symbols, detected_frameworks, all_usage_contexts,
         report=framework_pattern_counts, edges=all_edges,
     )
+    # An analyzer's route marker is a route only with a web framework of its
+    # language declared (convention languages) or imported into its file
+    # (route_evidence); the rest go, with their edges, before anything reads
+    # them as routes. Declared means in a manifest: a framework the profile
+    # moved to dev_frameworks for want of an import is declared still (a
+    # Phoenix router's `use AppWeb, :router` imports no Phoenix module).
+    from .route_evidence import drop_unevidenced_route_markers
+    _unevidenced = drop_unevidenced_route_markers(
+        all_symbols, all_edges, all_usage_contexts,
+        detected_frameworks | set(profile.dev_frameworks),
+    )
+    if _unevidenced:
+        all_symbols[:] = [s for s in all_symbols if s.id not in _unevidenced]
+        all_edges[:] = [
+            e for e in all_edges
+            if e.src not in _unevidenced and e.dst not in _unevidenced
+        ]
     _fp_clock.read().stamp(_fp_run)
     _fp_matched = [n for n in framework_pattern_counts.values() if n]
     _fp_run.silence_reason = "" if _fp_matched else silence_reason_for_candidates(_fp_matched)

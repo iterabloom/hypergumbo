@@ -168,8 +168,10 @@ def test_ruby_method_with_block_param(tmp_path: Path) -> None:
 def test_ruby_rails_route_with_to_option(tmp_path: Path) -> None:
     """Cover branch: Rails route with to: option.
 
-    Rails route: get '/users', to: 'users#index'.
+    Rails route: get '/users', to: 'users#index'. The Gemfile declares
+    Rails: a routes file's markers are routes only in a Rails repository.
     """
+    (tmp_path / "Gemfile").write_text("source 'https://rubygems.org'\ngem 'rails'\n")
     rb_file = tmp_path / "config" / "routes.rb"
     rb_file.parent.mkdir(parents=True, exist_ok=True)
     rb_file.write_text(

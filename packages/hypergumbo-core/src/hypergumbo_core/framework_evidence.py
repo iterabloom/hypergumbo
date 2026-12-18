@@ -80,6 +80,10 @@ class sees what it imports and its own package), so a package that imports
 another package of the repository, one that uses Guice, takes none of
 Guice's names from it: the package's own files must import the framework.
 
+:meth:`ImportEvidence.holds` answers the question for one file and a set of
+modules, whoever asks it: a framework label, an analyzer's route marker
+(``route_evidence``), a linker's framework-named site.
+
 COST. The import graph is read once per analysis; each framework's reach
 is one breadth-first pass over the files that import it, made the first
 time a label of that framework is asked about. A label then costs one
@@ -214,6 +218,10 @@ class ImportEvidence:
         self._importers: dict[str, set[str]] = {}
         #: unit -> imported name -> the repository's units it comes from
         self._names: dict[str, dict[str, set[str]]] = {}
+        #: (modules, languages) -> reach, for :meth:`holds`
+        self._reaches: dict[
+            tuple[frozenset[str], frozenset[str] | None], dict[str, int]
+        ] = {}
         for edge in edges:
             if edge.edge_type != "imports":
                 continue
@@ -288,6 +296,35 @@ class ImportEvidence:
                         following.add(target)
             frontier = following
         return False
+
+    def holds(
+        self, path: str, language: str | None, modules: frozenset[str],
+        names: Iterable[str] = (),
+    ) -> bool | None:
+        """Whether the file ``path`` of ``language`` reaches one of
+        ``modules``: its unit imports one, or (in a language whose files
+        name what they import) it imports one of ``names`` along the chain,
+        or (elsewhere) the chain of modules reaches one. ``None`` when the
+        language has no unit: its names come by convention, and what is
+        asked for there is the declared dependency, the caller's to read.
+
+        The import has to be written in the language's family: a JavaScript
+        file reaches nothing a Python file of the same directory imports.
+        """
+        unit = unit_of(path, language)
+        if unit is None:
+            return None
+        family = language_family(language)
+        key = (modules, family)
+        if key not in self._reaches:
+            self._reaches[key] = self.reach(modules, family)
+        reach = self._reaches[key]
+        hops = reach.get(unit)
+        if hops is None:
+            return False
+        if hops == 0 or language not in NAMED_CHAIN_LANGUAGES:
+            return True
+        return any(self.carries(unit, name, reach) for name in names)
 
     def language_of(self, path: str) -> str | None:
         """The language of the repository's file ``path``, as its symbols say."""
