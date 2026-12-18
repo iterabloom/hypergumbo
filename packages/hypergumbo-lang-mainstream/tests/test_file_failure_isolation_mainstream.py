@@ -140,7 +140,8 @@ CASES = [
     (analyze_python, PY_FILES, py, "_extract_import_edges", "edges", True),
     (analyze_html, HTML_FILES, html, "_resolve_script_src", "symbols", False),
     (analyze_css_files, CSS_FILES, css, "_process_css_tree", "symbols", False),
-    (analyze_objc, OBJC_FILES, objc, "_objcxx_cpp_callers", "objective-c++ scan", True),
+    # The C++ reading runs before the symbols: a file it fails is dropped.
+    (analyze_objc, OBJC_FILES, objc, "_objcxx_cpp_callers", "objective-c++ scan", False),
     (analyze_csharp, CS_FILES, csharp, "_extract_symbols_from_file", "symbols", False),
     (analyze_csharp, CS_FILES, csharp, "_extract_edges_from_file", "edges", True),
     (analyze_go, GO_FILES, go, "_extract_symbols_from_file", "symbols", False),
