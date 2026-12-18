@@ -350,18 +350,6 @@ modules:
       purpose: download the pinned gitleaks release archive; refused unless its SHA-256 matches
         the one that release published (GITLEAKS_ARCHIVE_SHA256), then extracted/installed via
         tmp_artifact_* and install_artifact_* wrappers
-  hypergumbo_core.malloc_arenas:
-    sites:
-    - function: limit_malloc_arenas
-      primitive: ctypes.CDLL
-      family: native
-      count: 1
-      zone: in_process
-      commands:
-      - <any>
-      purpose: on Linux, open the running process's own C library (CDLL(None), no file is loaded)
-        and call mallopt(M_ARENA_MAX, 2) once at start, so freed memory is reused across threads;
-        skipped when MALLOC_ARENA_MAX is set
   hypergumbo_core.pass_metadata:
     zone: in_process
     commands:
