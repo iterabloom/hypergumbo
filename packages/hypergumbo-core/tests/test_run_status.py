@@ -266,10 +266,6 @@ def test_heartbeat_shows_the_headroom_the_memory_guard_judges(
     """One read per beat, of the number ``_check_memory_pressure`` compares
     with ``HYPERGUMBO_MIN_MEMORY_MB``; below 1 GB in MB, and nothing when it
     cannot be read (not Linux)."""
-    from hypergumbo_core.analyze import base
-
-    assert run_status.available_memory_mb is not None
-    assert base.available_memory_mb.__module__ == "hypergumbo_core.memory_headroom"
     status = RunStatus(_Tty())
     status._start = time.monotonic()
     status._owner_ident = 1

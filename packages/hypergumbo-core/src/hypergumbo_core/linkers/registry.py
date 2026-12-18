@@ -931,7 +931,9 @@ def _run_linker_with_cache(
 
     Centralizes the contextvar plumbing so the masker in
     ``linkers/_text_filters`` can read/write ``ctx.parsed_trees`` without
-    every linker passing the cache explicitly.
+    every linker passing the cache explicitly. It first calls the memory
+    guard (``memory_headroom.check_memory_pressure``), so every linker, run
+    serially, in a pool or by name, starts only with headroom.
     """
     from ..analyze.edge_target import stamp_non_id_edge_endpoints
     from ..pass_silence import PREREQUISITE_ABSENT, derive_silence_reason
@@ -942,6 +944,10 @@ def _run_linker_with_cache(
         set_active_read_log,
     )
 
+    from ..memory_headroom import check_memory_pressure
+
+    # The memory guard per linker: a MemoryPressureError stops the run.
+    check_memory_pressure(getattr(ctx, "linker_pass_id", "") or "linker", "linker")
     read_log: set[str] = set()
     token = set_active_parse_cache(ctx.parsed_trees)
     read_token = set_active_read_log(read_log)

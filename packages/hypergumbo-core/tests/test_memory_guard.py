@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for the memory-pressure guard in the analysis pipeline.
+"""Tests for the memory-pressure guard (``memory_headroom.check_memory_pressure``).
 
 The guard reads the headroom ``memory_headroom.available_memory_mb`` gives
 (the smaller of ``MemAvailable`` and a container's cgroup room, tested with
-fake files in ``test_memory_headroom``), so these tests set that number."""
+fake files in ``test_memory_headroom``), so these tests set that number.
+That every analyzer's loop reaches it: ``test_memory_guard_every_analyzer``."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -12,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from hypergumbo_core import memory_headroom
 from hypergumbo_core.analyze import base
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
@@ -23,18 +25,23 @@ from hypergumbo_core.analyze.base import (
 
 
 def _headroom(mb: Optional[int]):
-    return patch.object(base, "available_memory_mb", lambda: mb)
+    return patch.object(memory_headroom, "available_memory_mb", lambda: mb)
+
+
+@pytest.fixture(autouse=True)
+def _no_standing_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(memory_headroom, "_standing", None)
 
 
 class TestCheckMemoryPressure:
     """Tests for _check_memory_pressure."""
 
     def test_no_error_when_memory_available(self) -> None:
-        with _headroom(20000), patch.object(base, "_MIN_AVAILABLE_MB", 512):
+        with _headroom(20000), patch.object(memory_headroom, "MIN_AVAILABLE_MB", 512):
             _check_memory_pressure()
 
     def test_raises_when_memory_low_and_says_where_and_how_to_change_it(self) -> None:
-        with _headroom(97), patch.object(base, "_MIN_AVAILABLE_MB", 512):
+        with _headroom(97), patch.object(memory_headroom, "MIN_AVAILABLE_MB", 512):
             with pytest.raises(MemoryPressureError) as caught:
                 _check_memory_pressure(pass_id="javascript", phase="pass 1/2 symbols",
                                        path="src/app.js")
@@ -56,25 +63,25 @@ class TestCheckMemoryPressure:
         v2.mkdir()
         (v2 / "memory.max").write_text(str(1024 * 1024 * 1024))
         (v2 / "memory.current").write_text(str(900 * 1024 * 1024))
-        from hypergumbo_core import memory_headroom
+        real = memory_headroom.available_memory_mb
 
         def _fake() -> Optional[int]:
-            return memory_headroom.available_memory_mb(meminfo, v2, tmp_path / "no-v1")
+            return real(meminfo, v2, tmp_path / "no-v1")
 
-        with patch.object(base, "available_memory_mb", _fake), \
-                patch.object(base, "_MIN_AVAILABLE_MB", 512):
+        with patch.object(memory_headroom, "available_memory_mb", _fake), \
+                patch.object(memory_headroom, "MIN_AVAILABLE_MB", 512):
             with pytest.raises(MemoryPressureError, match=r"\(124 MB\)"):
                 _check_memory_pressure()
 
     def test_no_error_when_headroom_cannot_be_read(self) -> None:
-        with _headroom(None), patch.object(base, "_MIN_AVAILABLE_MB", 512):
+        with _headroom(None), patch.object(memory_headroom, "MIN_AVAILABLE_MB", 512):
             _check_memory_pressure()
 
     def test_disabled_via_env(self) -> None:
         """No check when HYPERGUMBO_MIN_MEMORY_MB=0: nothing is even read."""
         reader = MagicMock(return_value=1)
-        with patch.object(base, "available_memory_mb", reader), \
-                patch.object(base, "_MIN_AVAILABLE_MB", 0):
+        with patch.object(memory_headroom, "available_memory_mb", reader), \
+                patch.object(memory_headroom, "MIN_AVAILABLE_MB", 0):
             _check_memory_pressure()
         reader.assert_not_called()
 
@@ -119,32 +126,150 @@ class _Stub(TreeSitterAnalyzer):
         return []
 
 
-@pytest.mark.parametrize("fail_on_call, phase", [(1, "pass 1/2 symbols"), (3, "pass 2/2 edges")])
+@pytest.mark.parametrize("phase", ["pass 1/2 symbols", "pass 2/2 edges"])
 def test_the_analyzer_loop_names_its_pass_phase_and_file(
-    tmp_path: Path, fail_on_call: int, phase: str,
+    tmp_path: Path, phase: str,
 ) -> None:
-    """The guard runs between an analyzer's files in both passes, and the
-    error it raises out of ``analyze`` names the pass, the phase and the
-    file it was about to take (two files: calls 1-2 are Pass 1, 3-4 Pass 2)."""
+    """The shared loop calls the guard between files in both passes, with the
+    pass, the phase and the file it is about to take, which the error names."""
     (tmp_path / "a.stub").write_text("x")
     (tmp_path / "b.stub").write_text("y")
-    calls = {"n": 0}
+    seen: list[tuple[str, str, str]] = []
 
-    def _reader() -> int:
-        calls["n"] += 1
-        return 10 if calls["n"] == fail_on_call else 10_000
+    def _guard(pass_id: str = "", step: str = "", path: object = "") -> None:
+        seen.append((pass_id, step, str(path)))
+        if step == phase:
+            raise MemoryPressureError(available_mb=1, threshold_mb=512,
+                                      pass_id=pass_id, phase=step, path=str(path))
 
-    with patch.object(base, "available_memory_mb", _reader), \
-            patch.object(base, "_MIN_AVAILABLE_MB", 512):
+    with patch.object(base, "_check_memory_pressure", _guard):
         with pytest.raises(MemoryPressureError) as caught:
             _Stub().analyze(tmp_path)
-    assert caught.value.pass_id == "stub"
-    assert caught.value.phase == phase
-    assert caught.value.path in ("a.stub", "b.stub")
+    assert (caught.value.pass_id, caught.value.phase) == ("stub", phase)
+    assert caught.value.path == "a.stub"
+    assert seen[-1] == ("stub", phase, "a.stub")
 
 
 def test_a_run_with_headroom_is_untouched(tmp_path: Path) -> None:
     (tmp_path / "a.stub").write_text("x")
-    with _headroom(10_000), patch.object(base, "_MIN_AVAILABLE_MB", 512):
+    with _headroom(10_000), patch.object(memory_headroom, "MIN_AVAILABLE_MB", 512):
         result = _Stub().analyze(tmp_path)
     assert isinstance(result, AnalysisResult) and not result.skipped
+
+
+class TestTheReadIsRateLimited:
+    """One ``time.monotonic()`` call while a reading of twice the threshold
+    stands (0.1 s); near the threshold every check reads."""
+
+    @staticmethod
+    def _counting(mb: int) -> "tuple[list[int], object]":
+        reads: list[int] = []
+
+        def _reader() -> int:
+            reads.append(1)
+            return mb
+
+        return reads, _reader
+
+    def test_a_comfortable_reading_stands_for_the_interval(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        reads, reader = self._counting(5000)
+        clock = [100.0]
+        monkeypatch.setattr(memory_headroom, "available_memory_mb", reader)
+        monkeypatch.setattr(memory_headroom, "MIN_AVAILABLE_MB", 512)
+        monkeypatch.setattr(memory_headroom.time, "monotonic", lambda: clock[0])
+        for _ in range(50):
+            memory_headroom.check_memory_pressure()
+        assert len(reads) == 1
+        clock[0] += 0.1
+        memory_headroom.check_memory_pressure()
+        assert len(reads) == 2
+
+    def test_a_reading_near_the_threshold_does_not_stand(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        reads, reader = self._counting(900)  # above 512, below 1024
+        monkeypatch.setattr(memory_headroom, "available_memory_mb", reader)
+        monkeypatch.setattr(memory_headroom, "MIN_AVAILABLE_MB", 512)
+        for _ in range(3):
+            memory_headroom.check_memory_pressure()
+        assert len(reads) == 3
+
+    def test_a_reading_stands_only_for_its_reader_and_threshold(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(memory_headroom, "available_memory_mb", lambda: 5000)
+        monkeypatch.setattr(memory_headroom, "MIN_AVAILABLE_MB", 512)
+        memory_headroom.check_memory_pressure()
+        monkeypatch.setattr(memory_headroom, "MIN_AVAILABLE_MB", 10**9)
+        with pytest.raises(MemoryPressureError):
+            memory_headroom.check_memory_pressure()
+        monkeypatch.setattr(memory_headroom, "MIN_AVAILABLE_MB", 512)
+        memory_headroom.check_memory_pressure()
+        monkeypatch.setattr(memory_headroom, "available_memory_mb", lambda: 10)
+        with pytest.raises(MemoryPressureError):
+            memory_headroom.check_memory_pressure()
+
+    def test_an_unknown_headroom_does_not_stand(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(memory_headroom, "available_memory_mb", lambda: None)
+        monkeypatch.setattr(memory_headroom, "MIN_AVAILABLE_MB", 512)
+        memory_headroom.check_memory_pressure()
+        assert memory_headroom._standing is None
+
+
+def test_base_re_exports_the_guard_and_its_error() -> None:
+    assert base.MemoryPressureError is memory_headroom.MemoryPressureError
+    assert base._check_memory_pressure is memory_headroom.check_memory_pressure
+
+
+class TestTheOtherPlacesTheGuardRuns:
+    """Besides the analyzers' file loops: each linker, each run-status phase,
+    and each slice."""
+
+    @pytest.fixture(autouse=True)
+    def _starved(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(memory_headroom, "available_memory_mb", lambda: 10)
+        monkeypatch.setattr(memory_headroom, "MIN_AVAILABLE_MB", 512)
+
+    def test_a_linker(self) -> None:
+        from hypergumbo_core.linkers.registry import (
+            LinkerContext, LinkerResult, _run_linker_with_cache,
+        )
+
+        ran: list[int] = []
+
+        def _linker(ctx: LinkerContext) -> LinkerResult:  # pragma: no cover - never reached
+            ran.append(1)
+            return LinkerResult()
+
+        ctx = LinkerContext(repo_root=Path("/test"))
+        ctx.linker_pass_id = "some-linker"
+        with pytest.raises(MemoryPressureError) as caught:
+            _run_linker_with_cache(_linker, ctx)
+        assert ran == [] and caught.value.pass_id == "some-linker"
+        assert caught.value.phase == "linker"
+
+    def test_a_phase(self) -> None:
+        from hypergumbo_core import run_status
+
+        with pytest.raises(MemoryPressureError) as caught:
+            run_status.phase("Running linkers")
+        assert caught.value.phase == "Running linkers"
+
+    def test_a_slice(self) -> None:
+        from hypergumbo_core.slice import SliceQuery, slice_graph
+
+        with pytest.raises(MemoryPressureError, match=r"\(slice\)"):
+            slice_graph([], [], SliceQuery(entrypoint="x"))
+
+    def test_find_files_and_a_finder_of_its_own(self, tmp_path: Path) -> None:
+        from hypergumbo_core.discovery import find_files, within_file_budget
+
+        (tmp_path / "a.py").write_text("x")
+        with pytest.raises(MemoryPressureError, match="finding files"):
+            list(find_files(tmp_path, ["*.py"]))
+        with pytest.raises(MemoryPressureError, match="finding files"):
+            within_file_budget(tmp_path / "a.py")

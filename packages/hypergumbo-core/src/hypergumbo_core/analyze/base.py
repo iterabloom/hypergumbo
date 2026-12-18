@@ -99,12 +99,15 @@ Shared Components
   (``FileTypeNames``, set per file by ``resolving_type_names``), so an imported
   and a qualified spelling of one type hash alike.
 - **Availability checking**: is_grammar_available
-- **Memory-pressure guard**: ``_check_memory_pressure`` raises
-  ``MemoryPressureError`` between files when the headroom
-  (``memory_headroom.available_memory_mb``, a container's cgroup room
-  included) is below ``HYPERGUMBO_MIN_MEMORY_MB``, rather than letting a large
-  repo take the process down mid-analysis. The error stops the whole run: no
-  guard or orchestrator contains it, and the CLI exits with its own code.
+- **Memory-pressure guard**: ``_check_memory_pressure``
+  (``memory_headroom.check_memory_pressure``) raises ``MemoryPressureError``
+  between files when the headroom (a container's cgroup room included) is
+  below ``HYPERGUMBO_MIN_MEMORY_MB``, rather than letting a large repo take
+  the process down mid-analysis. The shared loop calls it per file in both
+  passes, and ``skipping_failed_file`` calls it before each file's body, so
+  the loops of their own that skip by it are guarded too. The error stops
+  the whole run: no guard or orchestrator contains it, and the CLI exits
+  with its own code.
 
 Shared helpers
 --------------
@@ -229,7 +232,6 @@ from ..discovery import find_files
 from ..taxonomy import get_language
 from ..paths import normalize_path
 from ..run_status import count_parsed, count_step, stage_begin, stage_end
-from ..memory_headroom import available_memory_mb
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, ExternalRef, NodeId, ShapeId, Span, StableId,
     Symbol, UsageContext, compute_config_fingerprint, compute_pass_version, make_pass_id,
@@ -258,72 +260,12 @@ from ..resolved_by import OWN_TYPE as _OWN_TYPE
 from ..symbol_resolution import HolderRegistry, NameResolver
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
 
-# ---------------------------------------------------------------------------
-# Memory safety: stop the run before the OOM killer does
-# ---------------------------------------------------------------------------
-
-# Minimum headroom (MB, ``memory_headroom.available_memory_mb``: MemAvailable,
-# or a container's cgroup room when smaller) below which the analysis raises
-# MemoryPressureError between files instead of continuing into the OOM killer
-# or swap thrash. Low (512 MB) because it is a last-resort safety net; the
-# bakeoff scripts and smart-test keep higher thresholds of their own.
-_MIN_AVAILABLE_MB = int(os.environ.get("HYPERGUMBO_MIN_MEMORY_MB", "512"))
-
-
-class MemoryPressureError(MemoryError):
-    """The headroom fell below ``HYPERGUMBO_MIN_MEMORY_MB`` between two files.
-
-    The analysis stops between files (never mid-parse), and the run stops
-    with it: no orchestrator contains it as a crashed pass, and ``cli``
-    answers it with ``EXIT_OUT_OF_MEMORY`` and writes no map. It carries the
-    numbers and the place, so the message can say which pass, phase and
-    file, and how to change the threshold.
-    """
-
-    def __init__(
-        self, message: str = "", *, available_mb: Optional[int] = None,
-        threshold_mb: Optional[int] = None, pass_id: str = "", phase: str = "",
-        path: str = "",
-    ) -> None:
-        self.available_mb = available_mb
-        self.threshold_mb = threshold_mb
-        self.pass_id = pass_id
-        self.phase = phase
-        self.path = path
-        if not message:
-            where = " ".join(filter(None, (
-                f"in pass {pass_id}" if pass_id else "",
-                f"({phase})" if phase else "",
-                f"before {path}" if path else "",
-            )))
-            message = (
-                f"Available memory ({available_mb} MB) is below the threshold "
-                f"HYPERGUMBO_MIN_MEMORY_MB ({threshold_mb} MB)"
-                + (f" {where}" if where else "")
-                + ". Set HYPERGUMBO_MIN_MEMORY_MB to a lower number of MB to "
-                "change the threshold, or to 0 to turn the check off."
-            )
-        super().__init__(message)
-
-
-def _check_memory_pressure(  # nosec B107 - pass_id names a pass, not a password
-    pass_id: str = "", phase: str = "", path: str = "",
-) -> None:
-    """Raise MemoryPressureError when the headroom is below the threshold.
-
-    Called between files during analysis, with the pass, the phase and the
-    file about to be read, which the error names. Nothing is read when the
-    threshold is 0, and an unknown headroom (not Linux) passes.
-    """
-    threshold = _MIN_AVAILABLE_MB
-    if threshold <= 0:
-        return  # Disabled via env var
-    available = available_memory_mb()
-    if available is not None and available < threshold:
-        raise MemoryPressureError(
-            available_mb=available, threshold_mb=threshold,
-            pass_id=pass_id, phase=phase, path=path,
-        )
+# Memory safety: the guard and its error live in ``memory_headroom`` (every
+# analysis loop reaches it, through ``find_files`` and ``skipping_failed_file``
+# as well as the shared loop below); re-exported here, where analyzers and
+# their tests import from.
+from ..memory_headroom import MemoryPressureError as MemoryPressureError
+from ..memory_headroom import check_memory_pressure as _check_memory_pressure
 
 
 if TYPE_CHECKING:
@@ -1063,7 +1005,15 @@ def skipping_failed_file(run: AnalysisRun, path: str, step: str) -> Iterator[Fil
     The body must add the file's results to the pass's collections as its
     LAST statements, so that a file that raised adds nothing of the step:
     what it computed before raising is dropped with it.
+
+    Before the body it calls the memory guard
+    (``memory_headroom.check_memory_pressure``), whose
+    ``MemoryPressureError`` stops the run rather than skipping the file.
     """
+    # The memory guard between files, for every loop that skips by this
+    # helper (those with a loop of their own among them): raised before the
+    # body, so the file is neither analysed nor recorded as failed.
+    _check_memory_pressure(run.pass_id, step, path)
     outcome = FileFailure()
     try:
         yield outcome

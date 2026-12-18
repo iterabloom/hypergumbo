@@ -26,15 +26,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from hypergumbo_core import cli, sketch
-from hypergumbo_core.analyze import base
+from hypergumbo_core import cli, memory_headroom, sketch
 from hypergumbo_core.analyze.base import MemoryPressureError
 
 
 def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
-    # Bash: its analyzer runs the shared loop in which the guard sits.
+    # Bash, so a run that got past the phases would analyse something.
     (repo / "app.sh").write_text("main() {\n  helper\n}\nhelper() {\n  echo hi\n}\n")
     return repo
 
@@ -78,18 +77,20 @@ def _assert_stopped(code: int, err: str) -> None:
 def test_the_cli_stops_with_its_own_code_and_writes_no_map(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The production path, in process: the guard fires in the bash
-    analyzer, and ``survey`` stops with 75, names the pass and the file, and
-    leaves no survey behind."""
+    """The production path, in process: the guard fires at the survey's first
+    phase, and ``survey`` stops with 75, names the phase, and leaves no
+    survey behind. (That every analyzer's loop fires it too:
+    ``test_memory_guard_every_analyzer``.)"""
     repo = _repo(tmp_path)
     out = tmp_path / "survey.json"
-    monkeypatch.setattr(base, "_MIN_AVAILABLE_MB", 10**9)
-    monkeypatch.setattr(base, "available_memory_mb", lambda: 3000)
+    monkeypatch.setattr(memory_headroom, "MIN_AVAILABLE_MB", 10**9)
+    monkeypatch.setattr(memory_headroom, "available_memory_mb", lambda: 3000)
     code = cli.main(["survey", str(repo), "--out", str(out)])
     err = capsys.readouterr().err
     _assert_stopped(code, err)
     assert "(3000 MB)" in err and f"({10**9} MB)" in err
-    assert "app.sh" in err and "pass 1/2 symbols" in err
+    # The survey's first phase is the first place it checks.
+    assert "(Indexing files)" in err
     assert "its behavior map was not written" in err
     assert not out.exists()
 
@@ -120,5 +121,5 @@ def test_a_subprocess_run_with_a_huge_threshold_exits_75(tmp_path: Path) -> None
         capture_output=True, text=True, env=env, timeout=300, check=False,
     )
     _assert_stopped(proc.returncode, proc.stderr)
-    assert "app.sh" in proc.stderr
+    assert "(Indexing files)" in proc.stderr
     assert not out.exists()
