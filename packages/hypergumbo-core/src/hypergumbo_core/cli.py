@@ -391,6 +391,7 @@ from .ir import (
 )
 from .malloc_arenas import limit_malloc_arenas
 from .metrics import compute_metrics
+from .record_dicts import select_dicts
 from .noise_filter import is_noise_symbol
 from .profile import detect_profile
 from .schema import (
@@ -14017,12 +14018,12 @@ def _emit_handler_slices(
 
         node_ids_set = set(result.node_ids)
         edge_ids_set = set(result.edge_ids)
-        inline_nodes = [
-            n for n in behavior_map.get("nodes", []) if n.get("id") in node_ids_set
-        ]
-        inline_edges = [
-            e for e in behavior_map.get("edges", []) if e.get("id") in edge_ids_set
-        ]
+        inline_nodes = select_dicts(
+            behavior_map.get("nodes", []), ("id",), node_ids_set.__contains__,
+        )
+        inline_edges = select_dicts(
+            behavior_map.get("edges", []), ("id",), edge_ids_set.__contains__,
+        )
 
         # Append the spec-shape entry to behavior_map["features"] (index-only;
         # WI-bujim). Full denormalized slice content
@@ -15082,10 +15083,10 @@ def run_survey(
         get_default_catalog().passes, behavior_map.get("analysis_runs", []),
     )
 
-    # Free memory: Symbol/Edge objects no longer needed after tier/compact processing
-    # All data is now in behavior_map as dicts. The deletions release the
-    # lists by reference counting; the collection after them is for cycles,
-    # and is forced on a very large graph only (_collect_if_large).
+    # Drop this function's references: behavior_map["nodes"] / ["edges"] hold the
+    # Symbols and Edges themselves (record_dicts.RecordDicts), and the writer makes
+    # each one's dict as it writes it. The collection after the deletions is for
+    # cycles, and is forced on a very large graph only (_collect_if_large).
     _graph_size = len(all_symbols) + len(all_edges)
     del all_symbols
     del all_edges

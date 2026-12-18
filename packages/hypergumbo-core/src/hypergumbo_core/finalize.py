@@ -67,7 +67,9 @@ Work deliberately kept out of finalize
 See ADR-0043 §6.1 and its amendments.
 
 `FinalizedMap` is a shallow ``frozen=True`` handle (ADR-0043 §6): rebinding a field
-raises, but the inner dicts remain mutable so the downstream budget-tier/compact
+raises; ``nodes`` and ``edges`` are the committed :class:`~.record_dicts.RecordDicts`
+(the records, read as dicts made on each read, so the map is not held twice), and the
+other inner dicts remain mutable so the downstream budget-tier/compact
 projections in ``cli`` can run after finalize returns. The tiered projection re-derives
 its ``nodes_summary`` from the final post-shrink arrays via
 ``compact.recompute_view_summary`` (a summary-only re-derive; INV-pazur). Consumers must
@@ -78,7 +80,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence
 
 from .arbitration import BUILTIN_POLICY, ArbitrationPolicy
 from .axis_meta_keys import call_family_edge_types
@@ -94,6 +96,7 @@ from .ir import (
 )
 from .module_sets import module_sets_for
 from .pass_metadata import PassMetadataLookup
+from .record_dicts import RecordDicts
 from .owner_ancestry import stamp_external_owner_ancestors
 from .receiver_blind_magnets import demote_harmful_magnets
 from .resolved_by import RESOLVED_BY_VALUES_KEY
@@ -282,8 +285,8 @@ class FinalizedMap:
     """The single reconciled view §8's round-trip test asserts on (shallow ``frozen``)."""
 
     behavior_map: dict[str, Any]
-    nodes: tuple[dict[str, Any], ...]
-    edges: tuple[dict[str, Any], ...]
+    nodes: Sequence[dict[str, Any]]
+    edges: Sequence[dict[str, Any]]
     repo_fingerprint: RepoFingerprint | Literal[""]
     validation_report: dict[str, Any]
 
@@ -961,8 +964,10 @@ def _finalize_commit_dicts(ctx: FinalizeContext) -> None:
     # rely on).
     ctx.analysis_runs.sort(key=lambda r: (r.get("started_at") or "", r.get("pass") or ""))
     ctx.behavior_map["analysis_runs"] = ctx.analysis_runs
-    ctx.behavior_map["nodes"] = [s.to_dict() for s in ctx.symbols]
-    ctx.behavior_map["edges"] = [e.to_dict() for e in ctx.edges]
+    # Records shown as their dicts, made when read (record_dicts): the dict form
+    # of the whole map is never held beside the objects.
+    ctx.behavior_map["nodes"] = RecordDicts(ctx.symbols)
+    ctx.behavior_map["edges"] = RecordDicts(ctx.edges)
     # INV-jahuf: each disjunctive module slot the edges name by handle, stored
     # once, so a re-read survey expands it as this run did.
     ctx.behavior_map["module_sets"] = module_sets_for(
@@ -1004,8 +1009,8 @@ def _freeze(ctx: FinalizeContext) -> FinalizedMap:
     """Build the immutable reconciled handle from the committed behavior_map."""
     return FinalizedMap(
         behavior_map=ctx.behavior_map,
-        nodes=tuple(ctx.behavior_map.get("nodes", [])),
-        edges=tuple(ctx.behavior_map.get("edges", [])),
+        nodes=ctx.behavior_map.get("nodes", ()),
+        edges=ctx.behavior_map.get("edges", ()),
         repo_fingerprint=ctx.repo_fingerprint,
         validation_report=ctx.behavior_map.get("validation_report", {}),
     )

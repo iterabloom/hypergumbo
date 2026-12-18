@@ -158,6 +158,7 @@ from .selection.filters import (
 )
 from .paths import is_test_node as _is_test_node
 from .metrics import view_metrics
+from .record_dicts import select_dicts
 from .selection.language_proportional import (
     allocate_language_budget,
     find_underrepresented_language_seeds,
@@ -2028,12 +2029,10 @@ def format_tiered_behavior_map(
     included_ids = {s.id for s in included_symbols}
 
     # Induced edges: both endpoints in included set, no self-loops
-    all_bmap_edges = behavior_map.get("edges", [])
-    induced_edges = [
-        e for e in all_bmap_edges
-        if e.get("src") in included_ids and e.get("dst") in included_ids
-        and e.get("src") != e.get("dst")
-    ]
+    induced_edges: list[Any] = select_dicts(
+        behavior_map.get("edges", []), ("src", "dst"),
+        lambda src, dst: src in included_ids and dst in included_ids and src != dst,
+    )
 
     # Filtered entrypoints
     all_bmap_eps = behavior_map.get("entrypoints", [])
