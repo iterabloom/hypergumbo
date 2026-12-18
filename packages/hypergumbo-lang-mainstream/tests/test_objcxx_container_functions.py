@@ -297,4 +297,7 @@ def test_a_file_whose_cpp_reading_fails_is_failed_alone(tmp_path: Path, monkeypa
     result = analyze_objc(tmp_path)
     assert any(e.edge_type == "calls" and "a.mm:" in e.src for e in result.edges)
     assert not any("b.mm" in s.path for s in result.symbols)
-    assert result.run.failed_files == [{"path": "b.mm", "reason": "ValueError: bad bytes"}]
+    (failed,) = result.run.failed_files
+    assert failed["path"] == "b.mm"
+    assert failed["reason"].startswith("analysis_error: objective-c++ scan: ValueError: bad bytes")
+    assert (result.run.files_analyzed, result.run.files_skipped) == (1, 1)

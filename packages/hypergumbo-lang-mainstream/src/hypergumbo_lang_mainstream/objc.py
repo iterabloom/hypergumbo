@@ -2104,6 +2104,10 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
                 file_analyses[objc_file] = analysis
                 all_symbols.extend(analysis.symbols)
+        # A file the C++ reading or pass 1 dropped is skipped, not "analysed,
+        # nothing found".
+        run.files_analyzed = len(file_analyses)
+        run.files_skipped = len(all_files) - len(file_analyses)
 
         # Pass 1.5: Propagate parent_base_classes to methods
         # Class @interface (in .h) declares base_classes; methods in
