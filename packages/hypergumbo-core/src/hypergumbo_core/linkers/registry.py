@@ -1209,6 +1209,19 @@ def run_all_linkers(
 
     status_item("linkers done", 0, len(active_linkers))
 
+    def _merge(linker: RegisteredLinker, result: LinkerResult) -> None:
+        """Stamp a finished linker's result and add it to the accumulated state."""
+        _stamp_pass_version(result, linker)
+        _stamp_config_fingerprint(result, linker)
+        results.append((linker.name, result))
+        stamp_consumed(result, _pass_id_of(linker), accum_edges)
+        stamp_refused(result, accum_edges, stubs_with_stated_candidates)
+        all_linker_symbols.extend(result.symbols)
+        if result.edges:
+            accum_edges.extend(result.edges)
+        if result.symbols:
+            accum_symbols.extend(result.symbols)
+
     # Group by priority — linkers at the same priority are independent
     # and can run in parallel.  E.g., inheritance linker (priority 15)
     # creates implements edges that type_hierarchy (priority 60) needs,
@@ -1254,16 +1267,7 @@ def run_all_linkers(
                 continue
             finally:
                 _linker_done()
-            _stamp_pass_version(result, linker)
-            _stamp_config_fingerprint(result, linker)
-            results.append((linker.name, result))
-            stamp_consumed(result, _pass_id_of(linker), accum_edges)
-            stamp_refused(result, accum_edges, stubs_with_stated_candidates)
-            all_linker_symbols.extend(result.symbols)
-            if result.edges:
-                accum_edges.extend(result.edges)
-            if result.symbols:
-                accum_symbols.extend(result.symbols)
+            _merge(linker, result)
         else:
             # Multiple linkers at same priority — run in parallel.
             # Each gets its own LinkerContext to avoid index-building
@@ -1295,26 +1299,21 @@ def run_all_linkers(
                 # Collected in SUBMISSION order (the registry's), never in
                 # the order the threads finish: the accumulated lists are
                 # what later priority groups and the output read (WI-sadod).
+                done: list[tuple[RegisteredLinker, LinkerResult]] = []
                 for future, linker in future_to_linker.items():
                     try:
-                        result = future.result()
+                        done.append((linker, future.result()))
                     except Exception as exc:
                         # §17 fail-open (WI-madal L3): contain a crashing
                         # linker; the rest of the priority group still lands.
                         _record_linker_crash(limits, linker.name, exc)
-                        continue
                     finally:
                         _linker_done()
-                    _stamp_pass_version(result, linker)
-                    _stamp_config_fingerprint(result, linker)
-                    results.append((linker.name, result))
-                    stamp_consumed(result, _pass_id_of(linker), accum_edges)
-                    stamp_refused(result, accum_edges, stubs_with_stated_candidates)
-                    all_linker_symbols.extend(result.symbols)
-                    if result.edges:
-                        accum_edges.extend(result.edges)
-                    if result.symbols:
-                        accum_symbols.extend(result.symbols)
+            # Merged once every linker of the group has finished: they all
+            # read the shared accumulated lists, so a result merged while a
+            # sibling still ran reached that sibling or not by thread timing.
+            for linker, result in done:
+                _merge(linker, result)
 
     group_indexes.close()
 
