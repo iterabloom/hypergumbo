@@ -3565,8 +3565,13 @@ def _collect_important_files(
     # which Path().parts treats as a real single-part component, slipping past
     # the root-level-file guard and rendering as ├── <external> in the tree.
     # Filter before centrality aggregation so the placeholder never accrues
-    # a score that could displace a real root-level file.
-    symbols = [s for s in symbols if not is_external_boundary(s)]
+    # a score that could displace a real root-level file. A node that names
+    # no source file is left out by its path as well as by its flag: a
+    # linker's placeholder node can carry the sentinel path without the flag.
+    symbols = [
+        s for s in symbols
+        if not is_external_boundary(s) and not names_no_source_file(s.path)
+    ]
 
     important_files: list[str] = []
     seen_root_dirs: set[str] = set()  # Directories only
