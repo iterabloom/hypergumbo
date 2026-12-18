@@ -35,6 +35,7 @@ from pathlib import Path
 # package; inject it onto sys.path and import the module.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import pool_utils  # noqa: E402
+from plain_map import plain_map  # noqa: E402
 
 # Default polyglot subset — spans multiple languages to maximize
 # cross-language linker gap detection.  User may override with --repos.
@@ -657,6 +658,7 @@ def run_prospecting(
 
 
 def main(argv: list[str] | None = None) -> int:
+    plain_map()
     parser = argparse.ArgumentParser(
         description="Lightweight one-shot dead-code-maybe prospecting run",
     )

@@ -1,21 +1,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Opt-in gate for the SCIP-backed Rust analyzer.
+"""Gate for the SCIP-backed Rust analyzer.
 
-The rust-analyzer backend is opt-in because SCIP indexing is far slower
-than tree-sitter (WI-zakub §4) and executes the analysed crate's
-``build.rs`` and proc macros. Activating it requires an opt-in and an
-available binary.
+The rust-analyzer backend runs only with a yes, because indexing executes
+the analysed crate's ``build.rs`` and proc macros (it is also far slower
+than tree-sitter, WI-zakub §4). Running it requires a yes and an available
+binary.
 
-1. The user explicitly asked for it. The three opt-in sources are ranked
-   TIERS, not interchangeable alternatives (ADR-0045 ruling 4): the
-   ``--backend rust-analyzer`` CLI flag outranks the
-   ``HYPERGUMBO_RUST_ANALYZER`` environment variable in both directions,
-   and a per-repo trust record (ADR-0045 ruling 7,
-   :mod:`hypergumbo_core.backend_trust`) is consulted last. Truthy env
+1. A yes for this run. Its sources are ranked TIERS, not interchangeable
+   alternatives (ADR-0045 ruling 4): the ``--backend rust-analyzer`` CLI
+   flag outranks the ``HYPERGUMBO_RUST_ANALYZER`` environment variable in
+   both directions, and a per-repo trust record (ADR-0045 ruling 7,
+   :mod:`hypergumbo_core.backend_trust`) is consulted last. With none of
+   them, the CLI asks before analysing (:mod:`hypergumbo_core.backend_consent`)
+   and the answer reaches this gate in the variable. Truthy env
    values are :data:`hypergumbo_core.backend_selection.TRUTHY_VALUES`
    (``"1"`` / ``"true"`` / ``"yes"`` / ``"on"``, case-insensitive).
-2. The ``rust-analyzer`` binary is resolvable on ``PATH``
-   (:func:`hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available`).
+2. The ``rust-analyzer`` binary answers ``--version``, found outside the
+   analysed repository (``PATH``, then hypergumbo's own ``bin``;
+   :func:`hypergumbo_core.rust_analyzer_install.is_rust_analyzer_available`).
 
 :func:`should_use_rust_analyzer_backend` is this backend's decision point;
 the tier ORDERING and the truthy vocabulary themselves live in
@@ -123,8 +125,8 @@ def should_use_rust_analyzer_backend(
       Ordering lives in
       :func:`hypergumbo_core.backend_selection.resolve_rust_analyzer_optin`,
       not here.
-    - The ``rust-analyzer`` binary is resolvable on ``PATH`` (so
-      activating the backend cannot fail at spawn-time for a configuration
+    - The ``rust-analyzer`` binary is found outside the analysed
+      repository (so activating the backend cannot fail at spawn-time for a configuration
       error the user can fix with ``hypergumbo install-rust-analyzer``).
 
     When the user opted in but the binary is missing, this helper

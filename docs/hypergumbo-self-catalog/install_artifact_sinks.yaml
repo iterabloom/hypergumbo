@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # hypergumbo's in-repo self-audit catalogue — install_artifact zone sinks.
 #
-# Used by extras subcommands (install-gitleaks, install-rust-analyzer)
-# to land installed binaries under ~/.local/bin or similar. Distinct
+# Used by install-gitleaks to land its binary in ~/.local/bin, and by
+# install-backend and add-extras to keep a backend's programs under
+# $XDG_DATA_HOME/hypergumbo/backends (the backend_tools_* wrappers). Distinct
 # from user_cache (cache writes), user_out (user-supplied paths), and
 # tmp_artifact (ephemeral /tmp/ writes).
 zone: install_artifact
@@ -16,3 +17,7 @@ sinks:
         - install_artifact_chmod
         - install_artifact_unlink
         - install_artifact_mkdir
+        - backend_tools_mkdir
+        - backend_tools_write
+        - backend_tools_remove
+        - backend_tools_extract

@@ -91,6 +91,7 @@ from typing import Optional
 # package; inject it onto sys.path and import the module.
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 import pool_utils  # noqa: E402
+from plain_map import plain_map  # noqa: E402
 
 
 # =============================================================================
@@ -3544,6 +3545,7 @@ def cmd_recommend(args):
 # =============================================================================
 
 def main():
+    plain_map()
     parser = argparse.ArgumentParser(
         description="Feature-focused hypergumbo bakeoff runner",
         formatter_class=argparse.RawDescriptionHelpFormatter,

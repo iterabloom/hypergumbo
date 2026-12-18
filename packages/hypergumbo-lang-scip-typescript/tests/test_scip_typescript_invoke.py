@@ -149,10 +149,24 @@ class TestTheRun:
             (tmp_path / "index.scip").write_bytes(b"x")
             return _Completed()
 
-        environ = {"PATH": os.pathsep.join([".", str(repo), "/opt/node/bin"]), "NODE_PATH": "/n"}
+        environ = {"PATH": os.pathsep.join([".", str(repo), "/opt/node/bin"]), "NODE_PATH": "/n",
+                   "NODE_OPTIONS": "--max-old-space-size=5000"}
         run_scip_typescript_index(repo, [repo], cwd=tmp_path, which=_found, runner=runner,
                                   environ=environ)
-        assert seen["env"] == {"PATH": "/opt/node/bin", "NODE_PATH": "/n"}
+        assert seen["env"] == {"PATH": "/opt/node/bin", "NODE_PATH": "/n",
+                               "NODE_OPTIONS": "--max-old-space-size=5000"}
+
+    def test_the_heap_limit_is_set_from_the_machine(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setattr("hypergumbo_core.node_memory.machine_memory_mb", lambda: 12288)
+        seen: dict = {}
+
+        def runner(argv: List[str], **kwargs: Any) -> _Completed:
+            seen.update(kwargs)
+            (tmp_path / "index.scip").write_bytes(b"x")
+            return _Completed()
+
+        run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found, runner=runner, environ={})
+        assert seen["env"]["NODE_OPTIONS"] == "--max-old-space-size=8192"
 
     @pytest.mark.parametrize("tool", ["scip-typescript", "node"])
     def test_a_tool_inside_the_repository_is_refused_and_nothing_runs(

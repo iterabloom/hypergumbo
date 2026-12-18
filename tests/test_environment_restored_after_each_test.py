@@ -31,14 +31,15 @@ from hypergumbo_core.cli import main
 
 _SET_HERE = ("HG_LEAK_PROBE_SET", "HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON",
              "HYPERGUMBO_SCIP_TYPESCRIPT", "HYPERGUMBO_SCIP_JAVA")
-_BEFORE = {name: os.environ.get(name) for name in _SET_HERE}
 
 
 @pytest.fixture(scope="module")
 def _probe_after_module() -> Iterator[None]:
+    # Read here, not at import: the conftest's session fixture has set its two by now.
+    before = {name: os.environ.get(name) for name in _SET_HERE}
     yield
-    after = {name: os.environ.get(name) for name in _BEFORE}
-    assert after == _BEFORE, f"the environment leaked past its test: {after} != {_BEFORE}"
+    after = {name: os.environ.get(name) for name in _SET_HERE}
+    assert after == before, f"the environment leaked past its test: {after} != {before}"
 
 
 @pytest.mark.usefixtures("_probe_after_module")
