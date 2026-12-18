@@ -540,3 +540,22 @@ def test_skipped_when_grammar_unavailable(tmp_path):
 
     assert result.skipped is True
     assert "not available" in result.skip_reason
+
+
+def test_files_are_analysed_in_the_order_discovery_finds_them(tmp_path) -> None:
+    """The analyzer keeps discovery's file order.
+
+    It de-duplicated the files through a set, whose order follows the
+    process's string hashing: two runs emitted the same symbols in different
+    orders, and with ``max_files`` would have analysed different files.
+    """
+    from hypergumbo_lang_mainstream.toml_config import analyze_toml_files, find_toml_files
+
+    for name in ("delta", "alpha", "kilo", "echo", "bravo", "juliet", "golf", "hotel"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "pyproject.toml").write_text(
+            f'[project]\nname = "{name}"\ndependencies = ["black"]\n'
+        )
+    found = [str(p.relative_to(tmp_path)) for p in find_toml_files(tmp_path)]
+    emitted = list(dict.fromkeys(s.path for s in analyze_toml_files(tmp_path).symbols))
+    assert emitted == found
