@@ -574,6 +574,36 @@ class TestRunAllLinkers:
         assert sym_b in all_syms
 
 
+    def test_a_parallel_linker_sees_its_group_start_not_a_sibling_s_output(self):
+        """A linker of a parallel group reads the state the group started from.
+
+        The group's results were added to the shared lists as each finished,
+        while later linkers of the group were still running and reading them:
+        whether one saw a sibling's symbols depended on thread timing.
+        """
+        import time
+
+        span = Span(start_line=1, end_line=1, start_col=0, end_col=0)
+        sym_a = Symbol(id="test:a.py:1-1:alpha:function", name="alpha", kind="function",
+                       language="python", path="a.py", span=span)
+        seen: list[int] = []
+
+        @register_linker("race-a", priority=50)
+        def link_race_a(ctx: LinkerContext) -> LinkerResult:
+            return LinkerResult(symbols=[sym_a])
+
+        @register_linker("race-b", priority=50)
+        def link_race_b(ctx: LinkerContext) -> LinkerResult:
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and not ctx.symbols:
+                time.sleep(0.01)
+            seen.append(len(ctx.symbols))
+            return LinkerResult()
+
+        run_all_linkers(LinkerContext(repo_root=Path("/test")))
+        assert seen == [0]
+
+
 class TestClearRegistry:
     """Tests for clear_registry function."""
 
