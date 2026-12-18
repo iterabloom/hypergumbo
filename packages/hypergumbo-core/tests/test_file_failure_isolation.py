@@ -111,6 +111,9 @@ class _Analyzer(TreeSitterAnalyzer):
         tree.root_node.children = []
         tree.root_node.end_point = (0, 0)
         tree.root_node.has_error = False
+        # No node at a symbol's position: from a node it finds, the docstring
+        # walk climbs until None, which a MagicMock never answers.
+        tree.root_node.named_descendant_for_point_range.return_value = None
         parser.parse.return_value = tree
         return parser
 
