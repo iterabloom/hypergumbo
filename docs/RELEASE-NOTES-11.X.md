@@ -82,7 +82,7 @@ codes and a configuration key differ from 10.x.
 
 ---
 
-## Unreleased
+## 11.3.0 — 2026-12-18
 
 > No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
 > `--json` envelope version changes. New optional node metadata keys
