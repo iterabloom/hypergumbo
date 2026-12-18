@@ -177,7 +177,8 @@ class TestPerFileImport:
         assert _labels(other) == set()
 
     def test_a_local_module_that_imports_the_framework_carries_it(self) -> None:
-        """``from .app import celery`` then ``@celery.task``."""
+        """``from .app import celery, Task`` then ``@celery.task`` and
+        ``class Heavy(Task)``."""
         app = _file("python", "proj/app.py")
         tasks = _file("python", "proj/tasks.py")
         celery_var = Symbol(
@@ -191,7 +192,8 @@ class TestPerFileImport:
                                line=1, origin="python", origin_run_id="run:t")
         enrich_symbols(
             [app, tasks, celery_var, work, heavy], {"celery"},
-            edges=[_imports(app, "python", "celery", "Celery"), resolved],
+            edges=[_imports(app, "python", "celery", "Celery"), resolved,
+                   _imports(tasks, "python", "proj/app.py", "Task")],
         )
         assert ("celery", "task") in _labels(work)
         assert ("celery", "task") in _labels(heavy)
@@ -213,11 +215,102 @@ class TestPerFileImport:
         )
         assert ("celery", "task") in _labels(job)
 
+    def test_a_python_chain_follows_the_name_the_label_rests_on(self) -> None:
+        """``from .util import helper``, util importing celery, says nothing
+        of the file's own ``class Task`` and its subclass: the chain runs
+        through the import of the matched name only."""
+        util = _file("python", "p/util.py")
+        jobs = _file("python", "p/jobs.py")
+        job = _class("python", "p/jobs.py", "Job", base_classes=["Task"])
+        enrich_symbols(
+            [util, jobs, job], {"celery"},
+            edges=[_imports(util, "python", "celery", "Celery"),
+                   _imports(jobs, "python", "p/util.py", "helper")],
+        )
+        assert _labels(job) == set()
+
+    def test_a_python_row_that_matched_no_name_takes_no_chain(self) -> None:
+        """A label whose row matched no name of the file (a symbol's own
+        name, its kind) has no import to follow: the file must import the
+        framework itself."""
+        from hypergumbo_core.framework_patterns import _LabelGate
+
+        app = _file("python", "p/app.py")
+        jobs = _file("python", "p/jobs.py")
+        gate = _LabelGate(
+            [load_framework_patterns("celery")], [app, jobs],
+            [_imports(app, "python", "celery", "Celery"),
+             _imports(jobs, "python", "p/app.py", "celery")],
+        )
+        named = {"framework": "celery", "concept": "task", "matched_decorator": "celery.task"}
+        unnamed = {"framework": "celery", "concept": "task", "matched_symbol_name": "run"}
+        assert gate.admits(named, "p/jobs.py", "python")
+        assert not gate.admits(unnamed, "p/jobs.py", "python")
+
+    def test_a_python_method_follows_its_class_base(self) -> None:
+        """A graphene resolver whose class's ``ObjectType`` comes from the
+        repository's own ``schema_base`` module, which imports graphene."""
+        base = _file("python", "api/schema_base.py")
+        schema = _file("python", "api/schema.py")
+        resolver = Symbol(
+            id="python:api/schema.py:3-9:Query.resolve_hello:method",
+            name="Query.resolve_hello", kind="method", language="python",
+            path="api/schema.py", span=Span(3, 9, 0, 0),
+            meta={"parent_base_classes": ["ObjectType"]},
+        )
+        enrich_symbols(
+            [base, schema, resolver], {"graphql-python"},
+            edges=[_imports(base, "python", "graphene", "ObjectType"),
+                   _imports(schema, "python", "api/schema_base.py", "ObjectType")],
+        )
+        assert ("graphql-python", "graphql_resolver") in _labels(resolver)
+
+    def test_a_python_usage_row_follows_the_callee(self) -> None:
+        """``from .web import router`` then ``router.add_api_route('/x',
+        view_func=handler)`` in a file that imports no web framework: the
+        callee's root is the name followed."""
+        web = _file("python", "p/web.py")
+        routes = _file("python", "p/routes.py")
+        handler = _func("python", "p/routes.py", "items")
+        ctx = UsageContext.create(
+            kind="call", context_name="router.add_api_route", position="view_func",
+            path="p/routes.py", span=Span(3, 3, 0, 9), symbol_ref=handler.id,
+            metadata={"args": ["/x"]},
+        )
+        edges = [_imports(web, "python", "fastapi", "APIRouter"),
+                 _imports(routes, "python", "p/web.py", "router")]
+        enrich_symbols([web, routes, handler], {"fastapi"}, usage_contexts=[ctx],
+                       edges=edges)
+        followed = _labels(handler)
+        clear_pattern_cache()
+        handler.meta = {}
+        enrich_symbols([web, routes, handler], {"fastapi"}, usage_contexts=[ctx],
+                       edges=edges[:1] + [_imports(routes, "python", "p/web.py", "db")])
+        assert followed and _labels(handler) == set()
+
+    def test_a_javascript_chain_follows_the_module(self) -> None:
+        """JavaScript import edges name the module, not the names: a file
+        importing ``./app``, which imports express, reaches express."""
+        app = _file("javascript", "src/app.js")
+        routes = _file("javascript", "src/routes.js")
+        handler = _func("javascript", "src/routes.js", "list")
+        ctx = UsageContext.create(
+            kind="call", context_name="router.get", position="args[last]",
+            path="src/routes.js", span=Span(3, 3, 0, 9), symbol_ref=handler.id,
+            metadata={"args": ["/x"]},
+        )
+        enrich_symbols(
+            [app, routes, handler], {"express"}, usage_contexts=[ctx],
+            edges=[_imports(app, "javascript", "express", "module"),
+                   _imports(routes, "javascript", "./app", "module")],
+        )
+        assert any(fw == "express" for fw, _c in _labels(handler))
+
     def test_a_chain_longer_than_two_hops_is_not_evidence(self) -> None:
         files = [_file("python", f"p/m{i}.py") for i in range(4)]
         job = _class("python", "p/m3.py", "Job", base_classes=["Task"])
-        edges = [_imports(files[0], "python", "celery")] + [
-            _imports(files[i + 1], "python", f"p/m{i}.py") for i in range(3)
+        edges = [_imports(files[0], "python", "celery", "Task")] + [
+            _imports(files[i + 1], "python", f"p/m{i}.py", "Task") for i in range(3)
         ]
         enrich_symbols([*files, job], {"celery"}, edges=edges)
         assert _labels(job) == set()
