@@ -622,3 +622,50 @@ def test_a_vendored_copy_of_the_framework_keeps_the_import_evidence() -> None:
     enrich_symbols([urls, vendored, view], {"django"},
                    edges=[_imports(urls, "python", "django.urls")])
     assert any(fw == "django" for fw, _c in _labels(view))
+
+
+class TestPreloadBridge:
+    """A renderer file of an Electron app imports nothing of Electron's: it
+    calls ``window.electron.ipcRenderer.on(...)``, an object a preload file
+    hands to the page with ``contextBridge.exposeInMainWorld('electron',
+    ...)``. A call through ``window.<name>.`` reaches the framework that the
+    file exposing ``<name>`` reaches."""
+
+    @staticmethod
+    def _run(exposed: list[str], preload_imports: str, called: str) -> set:
+        preload = _file("typescript", "src/preload/index.ts")
+        renderer = _file("typescript", "src/renderer/Auth.tsx")
+        handler = _func("typescript", "src/renderer/Auth.tsx", "onAuthSuccess")
+        bridge = UsageContext.create(
+            kind="call", context_name="contextBridge.exposeInMainWorld",
+            position="caller", path="src/preload/index.ts", span=Span(9, 9, 0, 9),
+            symbol_ref=preload.id,
+            metadata={"bridge_function": "contextBridge.exposeInMainWorld",
+                      "bridge_names": exposed},
+        )
+        listen = UsageContext.create(
+            kind="call", context_name=called, position="args[1]",
+            path="src/renderer/Auth.tsx", span=Span(5, 5, 0, 9),
+            symbol_ref=handler.id, metadata={"args": ["auth-success"]},
+        )
+        enrich_symbols(
+            [preload, renderer, handler], {"electron"}, usage_contexts=[bridge, listen],
+            edges=[_imports(preload, "typescript", preload_imports, "contextBridge"),
+                   _imports(renderer, "typescript", "react", "useEffect")],
+        )
+        return {c for fw, c in _labels(handler) if fw == "electron"}
+
+    def test_a_listener_through_the_exposed_object(self) -> None:
+        assert self._run(["electron", "api"], "electron",
+                         "window.electron.ipcRenderer.on") == {"ipc_handler"}
+
+    def test_an_object_no_preload_exposes(self) -> None:
+        assert self._run(["api"], "electron", "window.electron.ipcRenderer.on") == set()
+
+    def test_an_exposing_file_that_imports_no_electron(self) -> None:
+        assert self._run(["electron"], "./bridge", "window.electron.ipcRenderer.on") == set()
+
+    def test_a_bare_name_is_not_the_page_global(self) -> None:
+        """``electron.ipcRenderer.on`` without ``window.`` is a name of the
+        file's own: an import, a parameter, a local."""
+        assert self._run(["electron"], "electron", "electron.ipcRenderer.on") == set()
