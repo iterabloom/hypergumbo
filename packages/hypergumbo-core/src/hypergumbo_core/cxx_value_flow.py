@@ -1794,10 +1794,10 @@ class _Repo:
             stack = [tree.root_node]
             while stack:
                 node = stack.pop()
-                span = (node.start_point[0] + 1, node.end_point[0] + 1)
-                if (node.type == "function_definition" and span in spans
-                        and node.child_by_field_name("body") is not None):
-                    defined[span].append(node)
+                if node.type == "function_definition":
+                    span = (node.start_point[0] + 1, node.end_point[0] + 1)
+                    if span in spans and node.child_by_field_name("body") is not None:
+                        defined[span].append(node)
                 stack.extend(node.named_children)
             for span, nodes in defined.items():
                 for symbol, node, shared in _pair_by_name(spans[span], nodes, source):
