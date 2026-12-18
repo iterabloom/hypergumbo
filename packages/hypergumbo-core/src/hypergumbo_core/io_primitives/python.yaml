@@ -2488,6 +2488,25 @@ module_completeness:
     retrieved: "2026-08-15"
     notes: >-
       The stream-writing hooks are rowed under logging; exit raises SystemExit (not I/O); the streams themselves are attribute rows plus the sys.stdout/stderr/stdin slot entries.
+  - module: sys.platform
+    completeness: complete
+    retrieved: "2026-12-18"
+    notes: >-
+      A str naming the platform; its methods (startswith, ...) are string
+      work, no I/O.
+  - module: array
+    completeness: complete
+    retrieved: "2026-12-18"
+    notes: >-
+      Typed numeric arrays in memory. tofile/fromfile take a file object the
+      caller opened, whose open is rowed where it happens; nothing here opens
+      a file, socket or process.
+  - module: itertools.chain
+    completeness: complete
+    retrieved: "2026-12-18"
+    notes: >-
+      chain and chain.from_iterable concatenate the caller's iterables;
+      exact matching means the itertools grant does not cover this slot.
   - module: sys.modules
     completeness: complete
     retrieved: "2026-08-15"
