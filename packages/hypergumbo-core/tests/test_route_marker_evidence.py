@@ -154,6 +154,26 @@ class TestImportLanguages:
         other = [edges[0], _imports(routes, "python", "app/extensions.py", "db")]
         assert _dropped([ext, routes, m], other, set(), [ctx]) == {"GET /x@app/routes.py"}
 
+    @pytest.mark.parametrize(("module", "kept"), [
+        ("flask_restful", True), ("flask_restx", True), ("flask", False),
+        ("aiohttp.web", False),
+    ])
+    def test_an_add_resource_route_needs_flask_restful(
+        self, module: str, kept: bool,
+    ) -> None:
+        """``api.add_resource(Users, '/users')`` is flask-restful's
+        registration (and its fork flask-restx's): another web framework in
+        the file is not its evidence."""
+        f = _file("python", "app.py")
+        m = _marker("python", "app.py", line=7)
+        ctx = UsageContext.create(
+            kind="call", context_name="api.add_resource", position="resource_class",
+            path="app.py", span=Span(7, 7, 0, 9), symbol_ref=None,
+            metadata={"route_path": "/x"},
+        )
+        got = _dropped([f, m], [_imports(f, "python", module, "Api")], {"flask"}, [ctx])
+        assert got == (set() if kept else {"GET /x@app.py"})
+
     def test_a_python_route_with_no_callee_needs_the_file_import(self) -> None:
         ext = _file("python", "app/extensions.py")
         routes = _file("python", "app/routes.py")

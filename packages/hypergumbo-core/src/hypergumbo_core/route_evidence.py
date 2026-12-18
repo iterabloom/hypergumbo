@@ -20,10 +20,15 @@ language registers the route, so the evidence it needs is one of those:
   plus the routers the analyzers recognise that no such file covers
   (:data:`EXTRA_ROUTERS`: Go's ``net/http``, Koa's routers, Hanami, React
   Router's ``<Route>`` element);
+- a registration that belongs to one framework asks for that one
+  (:data:`REGISTRATION_FRAMEWORKS`): ``api.add_resource(Users, '/users')`` is
+  flask-restful's, and a file that imports only Flask or aiohttp does not
+  make it a route;
 - in a language whose names arrive by convention (Ruby, PHP, Elixir, a Play
   ``conf/routes`` file, which is no source file at all;
   ``framework_evidence.unit_of`` gives no unit), the repository declares one
-  of them: it is in the profile's detected frameworks;
+  of them: it is among the profile's frameworks (dev frameworks included:
+  a framework demoted for want of an import is declared still);
 - in a language whose files import their names (``unit_of`` gives a file or
   a package), an import of one of their modules reaches the marker's unit,
   by the rules of :class:`framework_evidence.ImportEvidence`: the unit's own
@@ -88,6 +93,33 @@ EXTRA_ROUTERS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 
 
+#: A registration call that belongs to one framework: (language, the callee's
+#: last name) -> (the pattern files whose modules are the evidence, further
+#: modules). Its marker needs that framework, not any web framework of the
+#: language: ``Api.add_resource(Resource, path)`` is flask-restful's (and its
+#: fork flask-restx's, which keeps the call).
+REGISTRATION_FRAMEWORKS: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {
+    ("python", "add_resource"): (("flask-restful",), ("flask_restx",)),
+}
+
+
+def _registration_modules(language: str, callees: Iterable[str]) -> frozenset[str] | None:
+    """The modules a registration of one framework asks for (see
+    :data:`REGISTRATION_FRAMEWORKS`), or ``None`` for any web framework."""
+    for callee in callees:
+        entry = REGISTRATION_FRAMEWORKS.get((language, callee.rsplit(".", 1)[-1]))
+        if entry is None:
+            continue
+        pattern_files, extra = entry
+        modules: set[str] = set(extra)
+        for pattern_file in pattern_files:
+            pattern_def = load_framework_patterns(pattern_file)
+            if pattern_def is not None:  # pragma: no branch - the file ships
+                modules |= _evidence_modules(pattern_def)
+        return frozenset(modules)
+    return None
+
+
 def _first_root(name: str) -> str:
     """``api`` of ``api.add_resource``."""
     return name.split(".", 1)[0]
@@ -128,12 +160,12 @@ class RouteGate:
     ) -> None:
         self._evidence = ImportEvidence(symbols, edges)
         self._detected = set(detected) | {_FRAMEWORK_ALIASES.get(f, f) for f in detected}
-        #: (path, line) -> the roots of the callees registered there
+        #: (path, line) -> the callees registered there
         self._callees: dict[tuple[str, int], set[str]] = {}
         for ctx in usage_contexts:
             if ctx.context_name:
                 self._callees.setdefault((ctx.path, ctx.span.start_line), set()).add(
-                    _first_root(ctx.context_name),
+                    ctx.context_name,
                 )
         self._servers: dict[frozenset[str], tuple[frozenset[str], frozenset[str]]] = {}
 
@@ -153,10 +185,13 @@ class RouteGate:
         # is the Scala analyzer's but no Scala source, and imports nothing.
         file_language = get_language(Path(marker.path))
         line = marker.span.start_line if marker.span is not None else 0
+        callees = self._callees.get((marker.path, line), set())
+        if file_language is not None:
+            modules = _registration_modules(file_language, callees) or modules
         held = (
             self._evidence.holds(
                 marker.path, file_language, modules,
-                self._callees.get((marker.path, line), ()),
+                {_first_root(c) for c in callees},
             )
             if file_language in family else None
         )
