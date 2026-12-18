@@ -393,7 +393,6 @@ from .ir import (
     deduplicate_edges,
     is_external_boundary,
 )
-from .malloc_arenas import limit_malloc_arenas
 from .metrics import compute_metrics
 from .record_dicts import select_dicts
 from .noise_filter import is_noise_symbol
@@ -15270,8 +15269,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     /dev/null (``_silence_broken_std_streams``); a healthy one keeps the
     command's answer, and a ``SystemExit`` propagates unchanged.
     """
-    # Before any thread pool starts: freed memory stays reusable (malloc_arenas).
-    limit_malloc_arenas()
     # SIGUSR1 reports progress for the whole command instead of killing it
     # (run_status.install_sigusr1); the caller's handler is back on return.
     sigusr1 = run_status.install_sigusr1()
