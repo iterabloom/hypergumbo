@@ -43,6 +43,24 @@
     "credited_flows": "zero",
     "verdict": "confirmed_with_caveats"
   },
+  "install-backend-no-dev-zone": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "install-backend-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
   "install-embeddings-no-dev-zone": {
     "caveats": [
       "opaque_boundary",

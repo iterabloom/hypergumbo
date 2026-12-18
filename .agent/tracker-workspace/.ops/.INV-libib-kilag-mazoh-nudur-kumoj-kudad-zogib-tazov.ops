@@ -44,3 +44,18 @@
   clock: 4  # d9df
   nonce: d9df  # d9df
   message: "P2 REVIEW 2026-11-01 (dev 24d0b860ee; owner-requested re-check of the 51 open P2 violated/todo_hard/todo_soft items; fixtures and outputs under ~/hypergumbo_lab_notebook/p2_review_11012026/C1/). VERDICT: CURRENT (code read; ci-debug not run). scripts/lib/github-api.sh unchanged since 23c768b6b4: _wp_pipeline_coords :170-177 parses [/<workflow index>]; the log path :401-402 `read -r wp_repo wp_pipeline _` discards it; the candidate loop :365 likewise; the step resolver :415-417 flattens every workflow's children. _wp_render_steps :206-246 filters by WP_WF and ci-debug:383-407 groups legs, so status/cron-status address legs and logs does not. ROOT-CAUSE GROUP: CI tooling reads flattened evidence (with WI-pisal, WI-totak). Status unchanged."  # d9df
+- op: update  # c477
+  at: '2026-12-16T08:25:13Z'  # c477
+  by: agent  # c477
+  actor: jgstern_agent  # c477
+  clock: 5  # c477
+  nonce: c477  # c477
+  set:  # c477
+    status: satisfied  # c477
+- op: discuss  # be5f
+  at: '2026-12-16T08:25:13Z'  # be5f
+  by: agent  # be5f
+  actor: jgstern_agent  # be5f
+  clock: 6  # be5f
+  nonce: be5f  # be5f
+  message: "SATISFIED by PR #2703 (merged; dev 8fefeafb4), scripts/lib/github-api.sh.\n\nFix: the workflow index parsed off the status target_url is kept, and the step is chosen inside that workflow (was: every workflow's steps flattened, first match). The step-name search across gates asks only the leg its status points at. A name matching several gates ranks exact > trailing path > substring, prefers a red one among equals and names the others on stderr. A leg the pipeline lacks is reported (\"has no workflow #N\"), never swapped for another. A pipeline with several workflows names the leg and its environ on stderr.\n\nBEHAVIOURAL EVIDENCE, live, re-run on merged dev against the real red nightly 3670c8018 (pipeline 7790), `ci-debug logs nightly/N 3670c8018`:\n  nightly/1 -> \"leg #1 of 4 (PYTHON_VERSION=3.10), step publish-verdict\", 4 lines\n  nightly/2 -> leg #2 (3.11), publish-verdict, 4 lines\n  nightly/3 -> leg #3 (3.12), publish-verdict, 4 lines\n  nightly/4 -> leg #4 (3.13), step test-matrix, 4422 lines, \"Python 3.13\", \"1 failed, 47560 passed\"\nFour different bodies (md5 f6f1c629 / 186c6f1a / 26603b6a / 349525bb). Before the fix, on the same commit, `logs test-matrix` returned leg 1's green 3.10 transcript; with it, leg 4's (3.13). Outputs: ~/hypergumbo_lab_notebook/libib_12162026/.\nTESTS: tests/test_ci_debug_github.py::TestAMatrixLegIsFetchedByItsOwnName (7, on a fixture copied from pipeline 7790's real shape); 5 red before the fix. Mutations, each restored: step-in-leg filter off -> 3 red; leg filter in the cross-gate step search off -> 1 red; prefer-red off -> 1 red.\n\nNOT ASSERTED: a named STEP inside a GREEN leg (e.g. leg 2's test-matrix) is not addressable: `nightly/2` gives that leg's failed step or, with none, its last; a step name gives the red leg's. The --actions arm (WI-pubur). `ci-debug logs` still exits 0 when a fetch fails, saying so in words (cmd_logs, unchanged).\nRESIDUAL: none filed; a leg+step selector would be a new capability, not a part of this statement."  # be5f

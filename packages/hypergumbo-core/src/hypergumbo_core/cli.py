@@ -20,8 +20,9 @@ The CLI uses argparse with subcommands for different operations:
 - **Introspection**: ``catalog`` (analysis passes), ``catalog-inventory``,
   ``config``, ``cache-status`` / ``cache-clear``.
 - **Setup**: ``build-grammars`` (Lean/Wolfram/Circom), ``install-gitleaks`` /
-  ``uninstall-gitleaks``, ``install-rust-analyzer`` / ``uninstall-rust-analyzer``
-  (SCIP-backed Rust backend, WI-dotud), ``install-embeddings`` /
+  ``uninstall-gitleaks``, ``install-backend`` (a type-checker backend and what
+  it needs, pinned, in hypergumbo's own folder), ``install-rust-analyzer`` /
+  ``uninstall-rust-analyzer`` (SCIP-backed Rust backend, WI-dotud), ``install-embeddings`` /
   ``uninstall-embeddings``, ``add-extras`` / ``remove-extras``,
   ``init-catalogs`` (scaffold the user catalogue channels, ADR-0047),
   ``trust-backend`` (record a per-repo backend opt-in, ADR-0045),
@@ -124,7 +125,10 @@ therefore exits 2 before the backend is checked). A
 backend whose integration package or binary is missing exits with an error
 right there instead of silently falling back to tree-sitter; the resolved
 choice reaches the analyzer registry's backend gate through its environment
-variable.
+variable. The flag may be repeated, one backend each; ``tree-sitter`` beside
+another is exit 2. Before a command that analyses, ``_dispatch`` makes sure
+rust-analyzer and scip-java, which run the repository's code, have an answer
+(``backend_consent``): it asks at a terminal, and without one exits 2.
 
 ``main`` also normalises the rest of argv and is the exit-code chokepoint.
 ``--debug`` is stripped and honoured in any position. A first token that is
@@ -203,7 +207,7 @@ Why This Design
   (``_edge_from_dict`` is a thin wrapper), and ``_get_or_run_analysis`` runs a
   survey first on a cache miss. There are two exceptions to the rehydration.
   ``io-boundaries`` and ``verify-claims`` rebuild edges through a six-field
-  facade (``_rehydrate_io_boundary_edges``) that keeps ``is_resolved`` and
+  facade (``_rehydrate_io_boundary_edges``) that keeps ``meta`` and
   ``dst_ref`` for the boundary classifier. ``dead-code-maybe`` builds its
   entrypoint-detection Symbols by hand from nine
   fields (keeping ``discovery_language``, which entrypoint ranking reads
@@ -455,9 +459,7 @@ from .catalogue_home import (
 )
 from .user_config import LayeredConfig
 from .rust_analyzer_install import (
-    install_rust_analyzer,
     is_rust_analyzer_available,
-    is_rust_analyzer_integration_installed,
     uninstall_rust_analyzer,
 )
 from .framework_patterns import (
@@ -480,9 +482,8 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from .scip.sites import SiteTable
     from .taint import TaintSanitizer, TaintSink, TaintSource
 
-# One row of the explain edge table: (depth, src_id, dst_id, line,
-# edge_type, meta, group_key, edge_dict). Written out at three sites
-# otherwise.
+# One row of the explain edge table: (in_degree, name, path, line, id,
+# node, edge_type, edge_dict). Written out at three sites otherwise.
 _ExplainEdgeRow = tuple[
     int, str, str, int, str, Optional[Dict[str, Any]], str, Dict[str, Any],
 ]
@@ -791,8 +792,9 @@ def _discover_input_file(repo_root: Path) -> Optional[Path]:
 
     Search order:
     1. Cache directory: ~/.cache/hypergumbo/<fingerprint>/results/<state>[-<backends>]/<analyzer_identity>/
-       (the state segment carries the resolved opt-in backend set when one is on — WI-givib —
-       so a read command finds a two-arm artifact only under the same resolved set)
+       (the state segment carries the set of backends that will run, on and installed,
+       when it is non-empty — WI-givib — so a read command finds a two-arm artifact only
+       under the same resolved set)
     2. Repo root: <repo>/
 
     This enables the seamless workflow where 'hypergumbo survey .' (which caches
@@ -1644,7 +1646,7 @@ def _format_symbol_display_name(node: Dict[str, Any] | None, fallback_id: str = 
     """
     if node is None:
         # Node not found - check if fallback_id looks like a file-level symbol
-        # Format: {lang}:{path}:{start}-{end}:{kind}:{name}
+        # Format: {lang}:{path}:{start}-{end}:{name}:{kind}
         if fallback_id.endswith(":file:file"):
             return "<module level>"
         return fallback_id
@@ -1663,7 +1665,7 @@ def _format_symbol_display_name(node: Dict[str, Any] | None, fallback_id: str = 
 def _extract_path_from_symbol_id(symbol_id: str) -> str:
     """Extract the file path from a symbol ID.
 
-    Symbol ID format: {lang}:{path}:{start}-{end}:{kind}:{name}
+    Symbol ID format: {lang}:{path}:{start}-{end}:{name}:{kind}
     Example: python:/home/user/project/src/main.py:1-10:foo:function
 
     Args:
@@ -1834,9 +1836,10 @@ def _warn_default_overlays(languages: Iterable[str]) -> List[str]:
     not satisfy it, so this stderr notice is the thing the permission rests
     on, not a convenience.
 
-    Shaped after :func:`_warn_in_progress_catalogs` and wired at the same three
-    call sites, so the disclosure fires uniformly across ``io-boundaries``,
-    ``verify-claims`` and ``slice --io-boundary``.
+    Shaped after :func:`_warn_in_progress_catalogs` and called beside it in
+    :func:`_resolve_io_catalogs`, which the three commands share, so the
+    disclosure fires uniformly across ``io-boundaries``, ``verify-claims`` and
+    ``slice --io-boundary``.
 
     Names the FILE and its ``retrieved`` DATE because that is what makes the
     claim checkable rather than merely asserted: a reader can look at the rows
@@ -1874,17 +1877,14 @@ def _rehydrate_io_boundary_edges(raw_edges: list) -> list:
     """Rebuild lightweight edge objects for the consumer-time io-boundary
     classification, preserving ``is_resolved`` + ``dst_ref`` (WI-kumol).
 
-    ``compute_boundary_map`` reads ``edge.is_resolved`` (the ADR-0028 receiver
-    gate in classification; ``_compute_external_potential`` does not read it,
-    INV-toguh) and ``edge.dst_ref`` (the structured external-target lookup,
-    WI-tihup). Both CLI commands that load a *persisted* behavior_map —
-    ``io-boundaries`` and ``verify-claims`` — must reconstruct these from the
-    serialized edge dict. Without them ``getattr`` would fall back to
-    ``is_resolved=True`` / ``dst_ref=None``: the receiver gate would never fire
-    on the CLI path and every unresolved bare-name method match (duck-typed
-    ``x.read()`` on an unknown receiver) would be misclassified into
-    ``external_potential`` — the noise ``io-boundary:F3`` (INV-tapat/INV-maluk)
-    suppresses in-process. ``is_resolved`` defaults to True and ``dst_ref`` to
+    ``compute_boundary_map`` reads ``edge.dst_ref`` (the structured
+    external-target lookup, WI-tihup) and ``edge.meta`` (the ADR-0028 receiver
+    gate keys on its call construct); it does not read ``is_resolved``
+    (INV-toguh), which is kept so the object carries what ``Edge`` does. Both
+    CLI commands that load a *persisted* behavior_map — ``io-boundaries`` and
+    ``verify-claims`` — must reconstruct these from the serialized edge dict.
+    Without ``dst_ref`` the lookup falls back to the dst id's path slot.
+    ``is_resolved`` defaults to True and ``dst_ref`` to
     None so an older map lacking the keys classifies as the classifier always
     has for such edges. (The ``slice --io-boundary`` path does not use this
     facade — it operates on real ``Edge`` objects.)
@@ -1985,7 +1985,8 @@ def _read_view_wants_json(args: argparse.Namespace) -> bool:
     Unifies the two flag spellings a JSON-capable read view may carry
     (WI-kitud): the canonical ``--format json`` shared with the other read
     views (``cache-status`` / ``catalog`` / ``config`` / ``dead-code-maybe`` /
-    ``routes`` / ``test-coverage``) and the ``--json`` boolean, a back-compat
+    ``repeat-finder`` / ``routes`` / ``test-coverage`` and more) and the
+    ``--json`` boolean, a back-compat
     alias on ``io-boundaries`` / ``verify-claims``.
     Either selects JSON; ``--json`` wins when both are present. ``getattr`` defaults keep this safe for the many in-process
     tests that build a bare ``FakeArgs`` without a ``format`` attribute.
@@ -2599,13 +2600,12 @@ def _count_related_endpoint_kinds(
     matches. Returns an empty list when no related nodes are present so
     callers can leave the existing single-line message unchanged.
 
-    Framework-role values (``mq_publisher``, ``websocket_endpoint``,
-    ``event_publisher``, ``event_subscriber``, ``http_client``) ride
-    on ``kind="function"`` + ``meta["framework_role"]=<value>`` (ADR-0027;
-    audit-findings 0013). The
-    matching here checks ``meta.framework_role`` first, falling back to
-    ``kind`` so values that remain kinds (``graphql_resolver``,
-    ``db_query``, ``subprocess_call``) also match.
+    Every value but ``db_query`` and ``subprocess_call`` is a framework role,
+    carried in ``meta["framework_role"]=<value>`` (ADR-0027; audit-findings
+    0013). The matching here checks ``meta.framework_role`` first, falling
+    back to ``kind``. ``db_query`` and ``subprocess_call`` nodes are
+    ``kind="call_site"`` with ``meta["call_kind"]``, so neither check counts
+    them.
     """
     counts: dict[str, int] = dict.fromkeys(_RELATED_ENDPOINT_KINDS, 0)
     for node in nodes:
@@ -3538,13 +3538,13 @@ def _is_large_directory(path: Path, max_entries: int = 200) -> bool:
 
 
 def cmd_catalog(args: argparse.Namespace) -> int:
-    """Display available passes and packs.
+    """Display available passes and framework patterns.
 
     Shows:
     1. Suggested passes based on current repo (if any source files found)
     2. All available passes (core and extra)
-    3. Available packs (deprecated)
-    4. Available framework YAML patterns (v1.1.x)
+    3. Available framework YAML patterns (v1.1.x)
+    4. A note that packs are deprecated (use --frameworks)
     """
     catalog = get_default_catalog()
     cwd = Path.cwd()
@@ -3559,9 +3559,8 @@ def cmd_catalog(args: argparse.Namespace) -> int:
             print("      Run from a specific project directory for suggestions.")
             print()
     else:
-        # Detect repo profile using existing language detection
-        # Use max_file_size to skip large files - catalog is just for quick hints,
-        # not accurate analysis
+        # Detect repo profile using existing language detection, without a LOC
+        # count - catalog is just for quick hints, not accurate analysis
         profile = detect_profile(cwd)
         detected_languages = set(profile.languages.keys())
 
@@ -3699,8 +3698,8 @@ pre-scan's validation read this one tuple, so they cannot drift apart."""
 
 def _strip_backend_flag(
     argv: list[str], parser: argparse.ArgumentParser,
-) -> tuple[list[str], str | None]:
-    """Remove ``--backend X`` / ``--backend=X`` from argv, wherever it sits.
+) -> tuple[list[str], list[str]]:
+    """Remove every ``--backend X`` / ``--backend=X`` from argv, wherever it sits.
 
     ``--backend`` is registered on the root parser only, so argparse rejects
     it after the subcommand. ``main`` strips it here instead, which means
@@ -3712,31 +3711,42 @@ def _strip_backend_flag(
       another option) is "expected one argument";
     * a value outside ``BACKEND_CHOICES`` is "invalid choice".
 
+    The flag may be given more than once, one backend each: a repository with
+    Rust and Java needs an answer for both. ``tree-sitter`` means none of
+    them, so naming another beside it is an error.
+
     Every token is examined, the last one included: the ``=`` form carries
     its own value. The scan stops at ``--``, after which argparse reads
-    every token as a positional. Returns the remaining argv and the choice,
-    or the argv unchanged and ``None`` when the flag is absent.
+    every token as a positional. Returns the remaining argv and the choices
+    in the order given, each once.
     """
-    for idx, token in enumerate(argv):
-        if token == "--":
-            break
+    rest: list[str] = []
+    choices: list[str] = []
+    idx = 0
+    while idx < len(argv) and argv[idx] != "--":
+        token = argv[idx]
+        idx += 1
         if token == "--backend":
-            value = argv[idx + 1] if idx + 1 < len(argv) else None
+            value = argv[idx] if idx < len(argv) else None
             if value is None or value.startswith("-"):
                 parser.error("argument --backend: expected one argument")
-            rest = argv[:idx] + argv[idx + 2:]
+            idx += 1
         elif token.startswith("--backend="):
             value = token.split("=", 1)[1]
-            rest = argv[:idx] + argv[idx + 1:]
         else:
+            rest.append(token)
             continue
         if value not in BACKEND_CHOICES:
             parser.error(
                 f"argument --backend: invalid choice: {value!r} (choose from "
                 f"{', '.join(BACKEND_CHOICES)})"
             )
-        return rest, value
-    return argv, None
+        if value not in choices:
+            choices.append(value)
+    if "tree-sitter" in choices and len(choices) > 1:
+        parser.error("argument --backend: tree-sitter means no other backend, "
+                     "so it cannot be given with one")
+    return rest + argv[idx:], choices
 
 
 def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
@@ -3765,15 +3775,14 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
 
     ``repo_root`` is the run's declared root (``tool_path.analysis_root``):
     the repository holding the directory the command names. ``_main``
-    declares it before this runs and hands it here, so the binary check (a
+    declares it before this runs and ``_dispatch`` hands it here, so the binary check (a
     ``--version`` probe) leaves out a ``PATH`` entry inside that repository,
     as every later probe of the run does; ``None`` for a command that names
     none.
     """
     decision = resolve_rust_analyzer_optin(flag_choice=choice, environ={})
     if decision is True:
-        _ensure_rust_analyzer_integration_or_exit()
-        _ensure_rust_analyzer_binary_or_exit(repo_root)
+        _ensure_backend_or_exit("rust-analyzer", repo_root)
         os.environ[RUST_ANALYZER_ENV_VAR] = "1"
     elif decision is False:
         os.environ[RUST_ANALYZER_ENV_VAR] = "0"
@@ -3784,8 +3793,7 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
 
     py_decision = resolve_scip_python_optin(flag_choice=choice, environ={})
     if py_decision is True:
-        _ensure_scip_python_integration_or_exit()
-        _ensure_scip_python_binary_or_exit(repo_root)
+        _ensure_backend_or_exit("scip-python", repo_root)
         os.environ[SCIP_PYTHON_ENV_VAR] = "1"
     elif py_decision is False:
         os.environ[SCIP_PYTHON_ENV_VAR] = "0"
@@ -3794,8 +3802,7 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
 
     ts_decision = resolve_scip_typescript_optin(flag_choice=choice, environ={})
     if ts_decision is True:
-        _ensure_scip_typescript_integration_or_exit()
-        _ensure_scip_typescript_binary_or_exit(repo_root)
+        _ensure_backend_or_exit("scip-typescript", repo_root)
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "1"
     elif ts_decision is False:
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "0"
@@ -3805,192 +3812,48 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
 
     java_decision = resolve_scip_java_optin(flag_choice=choice, environ={})
     if java_decision is True:
-        _ensure_scip_java_integration_or_exit()
-        _ensure_scip_java_binary_or_exit(repo_root)
+        _ensure_backend_or_exit("scip-java", repo_root)
         os.environ[SCIP_JAVA_ENV_VAR] = "1"
     elif java_decision is False:
         os.environ[SCIP_JAVA_ENV_VAR] = "0"
 
 
-def _exit_integration_missing(backend: str) -> None:
-    """Exit 2 naming the Python wrapper package ``--backend <backend>`` needs.
+#: What the built-in analyzer reads in a backend's place.
+_BACKEND_LANGUAGES = {
+    "scip-python": "Python", "scip-typescript": "TypeScript and JavaScript",
+    "scip-java": "Java and Kotlin", "rust-analyzer": "Rust",
+}
 
-    Without this check a missing wrapper package would let the run finish
-    with the backend silently off (the BUG-06 shape).
+
+def _ensure_backend_or_exit(backend: str, repo_root: "Path | None" = None) -> None:
+    """Exit 2, saying how to set it up, when ``--backend <backend>`` cannot run.
+
+    Both halves are asked for: the hypergumbo package, and the program
+    answering ``--version``. Without this check a missing half would let the
+    run finish with the backend silently off, and the user believing it ran
+    (WI-jinoh / BUG-06).
+
+    When the only copy of the program found is the analysed repository's, the
+    message says where it is and why it is not run
+    (``tool_path.found_only_inside``): installing a program the user already
+    has is not the remedy.
     """
-    print(
-        f"hypergumbo: error: --backend {backend} requested but the "
-        f"hypergumbo-lang-{backend} Python integration package is not "
-        "installed.\n"
-        "\n"
-        "Install via:\n"
-        f"  pipx install 'hypergumbo[{backend}]' --force\n"
-        f"(or 'pipx inject hypergumbo hypergumbo-lang-{backend}' to add it "
-        "to an existing install).",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_scip_java_integration_or_exit() -> None:
-    """Exit 2 naming the missing Python wrapper package for scip-java."""
-    from .scip_java_install import is_scip_java_integration_installed
-
-    if not is_scip_java_integration_installed():
-        _exit_integration_missing("scip-java")
-
-
-def _binary_remedy(
-    binary: str, repo_root: "Path | None", install_steps: "Callable[[], str]",
-) -> str:
-    """What a ``--backend`` binary check tells the user to do.
-
-    The install steps, unless the only copy found is the analysed
-    repository's: then where it was and why it is not run
-    (``tool_path.found_only_inside``), since installing a program the user
-    already has is not the remedy.
-    """
+    from .backend_presence import is_backend_installed
     from .tool_path import found_only_inside
 
-    refused = found_only_inside(binary, repo_root, os.environ)
-    if refused is None:
-        return install_steps()
-    return (f"{refused[0].upper()}{refused[1:]}. Put a directory outside the "
-            f"repository that holds {binary} before it on PATH.")
-
-
-def _ensure_scip_java_binary_or_exit(repo_root: "Path | None" = None) -> None:
-    """Exit 2 when the ``scip-java`` launcher is missing or does not answer ``--version``."""
-    from .install_steps import scip_java_install_steps
-    from .scip_java_install import is_scip_java_available
-
-    if is_scip_java_available(repo_root=repo_root):
+    if is_backend_installed(backend, repo_root=repo_root):
         return
+    refused = found_only_inside(backend, repo_root, os.environ)
+    if refused is not None:
+        remedy = (f"{refused[0].upper()}{refused[1:]}. Put a directory outside the "
+                  f"repository that holds {backend} before it on PATH, or run: "
+                  f"hypergumbo install-backend {backend}")
+    else:
+        remedy = f"To set it up:  hypergumbo install-backend {backend}"
     print(
-        "hypergumbo: error: --backend scip-java needs the 'scip-java' "
-        "launcher.\n"
-        "\n"
-        f"{_binary_remedy('scip-java', repo_root, scip_java_install_steps)}\n"
-        "\n"
-        "(scip-java runs the repository's Maven or Gradle build: indexing "
-        "executes its build scripts and the plugins its build declares.)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_scip_typescript_integration_or_exit() -> None:
-    """Exit 2 naming the missing Python wrapper package for scip-typescript."""
-    from .scip_typescript_install import is_scip_typescript_integration_installed
-
-    if not is_scip_typescript_integration_installed():
-        _exit_integration_missing("scip-typescript")
-
-
-def _ensure_scip_typescript_binary_or_exit(repo_root: "Path | None" = None) -> None:
-    """Exit 2 when the ``scip-typescript`` binary is missing or does not answer ``--version``."""
-    from .install_steps import scip_typescript_install_steps
-    from .scip_typescript_install import is_scip_typescript_available
-
-    if is_scip_typescript_available(repo_root=repo_root):
-        return
-    print(
-        "hypergumbo: error: --backend scip-typescript needs the "
-        "'scip-typescript' binary.\n"
-        "\n"
-        f"{_binary_remedy('scip-typescript', repo_root, scip_typescript_install_steps)}\n"
-        "\n"
-        "(scip-typescript runs the TypeScript compiler and executes nothing "
-        "from the analysed repository.)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_scip_python_integration_or_exit() -> None:
-    """Exit 2 naming the missing Python wrapper package (the BUG-06 shape, for scip-python)."""
-    from .scip_python_install import is_scip_python_integration_installed
-
-    if not is_scip_python_integration_installed():
-        _exit_integration_missing("scip-python")
-
-
-def _ensure_scip_python_binary_or_exit(repo_root: "Path | None" = None) -> None:
-    """Exit 2 when the ``scip-python`` binary is missing or does not answer ``--version``."""
-    from .install_steps import scip_python_install_steps
-    from .scip_python_install import is_scip_python_available
-
-    if is_scip_python_available(repo_root=repo_root):
-        return
-    print(
-        "hypergumbo: error: --backend scip-python needs the 'scip-python' "
-        "binary.\n"
-        "\n"
-        f"{_binary_remedy('scip-python', repo_root, scip_python_install_steps)}\n"
-        "\n"
-        "(scip-python bundles pyright and executes nothing from the "
-        "analysed repository.)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_rust_analyzer_integration_or_exit() -> None:
-    """Exit with a clear error when the SCIP integration package is missing.
-
-    ``hypergumbo-lang-rust-analyzer`` is an optional extra, and without it
-    ``--backend rust-analyzer`` would silently no-op. This helper is the
-    single choke point that turns that silent fall-through into a non-zero
-    exit with a message naming the missing package. (WI-jinoh / BUG-06)
-    """
-    from .rust_analyzer_install import is_rust_analyzer_integration_installed
-
-    if is_rust_analyzer_integration_installed():
-        return
-    print(
-        "hypergumbo: error: --backend rust-analyzer requested but the "
-        "hypergumbo-lang-rust-analyzer Python integration package is "
-        "not installed.\n"
-        "\n"
-        "The rustup binary alone is not enough \u2014 the SCIP backend also "
-        "needs the Python wrapper, which ships behind the "
-        "[rust-analyzer] extra. Install via:\n"
-        "  pipx install 'hypergumbo[rust-analyzer]' --force\n"
-        "(or 'pipx inject hypergumbo hypergumbo-lang-rust-analyzer' to "
-        "add the wrapper to an existing install without reinstalling.)",
-        file=sys.stderr,
-    )
-    sys.exit(2)
-
-
-def _ensure_rust_analyzer_binary_or_exit(repo_root: "Path | None" = None) -> None:
-    """Exit with a clear error when the rust-analyzer binary is non-functional.
-
-    Companion gate to :func:`_ensure_rust_analyzer_integration_or_exit`.
-    Both fire from the ``--backend rust-analyzer`` parse path so the
-    user finds out about engagement-blockers at parse time rather than
-    after a full analysis silently produces tree-sitter output.
-
-    Failure mode this catches: ``shutil.which("rust-analyzer")`` resolves
-    a rustup proxy at ``~/.cargo/bin/rust-analyzer``, but the proxy
-    errors with ``error: Unknown binary 'rust-analyzer' in official
-    toolchain ...`` because the matching rustup component is not
-    installed. The integration-package check passes, the existence
-    check passes \u2014 only an actual ``--version`` smoke test surfaces
-    the brokenness. Without this gate, ``--backend rust-analyzer``
-    would silently degrade to tree-sitter and the user would think they
-    got SCIP analysis when they didn't.
-    """
-    from .install_steps import rust_analyzer_install_steps
-    from .rust_analyzer_install import is_rust_analyzer_available
-
-    if is_rust_analyzer_available(repo_root=repo_root):
-        return
-    print(
-        "hypergumbo: error: --backend rust-analyzer needs the "
-        "'rust-analyzer' binary.\n"
-        "\n"
-        f"{_binary_remedy('rust-analyzer', repo_root, rust_analyzer_install_steps)}",
+        f"hypergumbo: error: --backend {backend} isn't set up yet.\n\n{remedy}\n\n"
+        f"You can also leave out --backend {backend}: hypergumbo then reads "
+        f"{_BACKEND_LANGUAGES[backend]} with its built-in analyzer.",
         file=sys.stderr,
     )
     sys.exit(2)
@@ -4182,11 +4045,8 @@ def cmd_install_rust_analyzer(args: argparse.Namespace) -> int:
             print(
                 "\nThe SCIP backend also requires the "
                 "hypergumbo-lang-rust-analyzer Python integration package, "
-                "which ships behind the [rust-analyzer] extra. Install via:\n"
-                "  pipx install 'hypergumbo[rust-analyzer]' --force\n"
-                "(or 'pipx inject hypergumbo hypergumbo-lang-rust-analyzer' "
-                "to add the wrapper to an existing install without "
-                "reinstalling.)",
+                "which this installs too:\n"
+                "  hypergumbo install-backend rust-analyzer",
             )
         return 0 if (available and integration_installed) else 1
 
@@ -4195,19 +4055,108 @@ def cmd_install_rust_analyzer(args: argparse.Namespace) -> int:
             "hypergumbo: error: cannot enable the SCIP backend \u2014 the "
             "hypergumbo-lang-rust-analyzer Python integration package is "
             "not installed. Installing the rustup binary alone would "
-            "leave --backend rust-analyzer as a silent no-op. The "
-            "integration package ships behind the [rust-analyzer] extra. "
-            "Install via:\n"
-            "  pipx install 'hypergumbo[rust-analyzer]' --force\n"
-            "(or 'pipx inject hypergumbo hypergumbo-lang-rust-analyzer' "
-            "to add the wrapper to an existing install without "
-            "reinstalling.)",
+            "leave --backend rust-analyzer as a silent no-op. To install "
+            "both:\n"
+            "  hypergumbo install-backend rust-analyzer",
             file=sys.stderr,
         )
         return 2
 
     success = install_rust_analyzer(quiet=args.quiet)
     return 0 if success else 1
+
+
+def _rust_may_be_set_up(read: "Callable[[], str] | None" = None) -> Optional[bool]:
+    """Ask, before anything is downloaded, when Rust would lack a C compiler.
+
+    True: go on. False: skip Rust. None: there is no terminal to ask, and the
+    command should stop. Most Rust projects need a C compiler to build, and
+    installing one changes the whole system, so hypergumbo shows the command
+    (``c_compiler``) and never runs it.
+    """
+    from .backend_consent import _at_a_terminal
+    from .backend_presence import is_backend_installed
+    from .c_compiler import advice, has_c_compiler, install_command
+
+    if has_c_compiler() or is_backend_installed("rust-analyzer"):
+        return True
+    print(f"No C compiler found. Most Rust projects need one to build.\n{advice(install_command())}\n",
+          file=sys.stderr)
+    if not _at_a_terminal():
+        return None
+    while True:
+        print("Set up Rust?  [y] I've installed it, check again   [N] skip Rust\n> ",
+              end="", file=sys.stderr, flush=True)
+        line = (read or sys.stdin.readline)()
+        if not line:
+            return None
+        answer = line.strip().lower()
+        if answer in ("", "n", "no"):
+            return False
+        if answer in ("y", "yes"):
+            if has_c_compiler():
+                return True
+            print("Still no C compiler (looked for cc, gcc and clang).", file=sys.stderr)
+
+
+_RUST_NEEDS_AN_ANSWER = (
+    "hypergumbo: error: there is no terminal to ask whether to set up Rust without a C "
+    "compiler. Install one first, or leave Rust out{how}."
+)
+
+
+def cmd_install_backend(args: argparse.Namespace) -> int:
+    """Install one or more type-checker backends (``backend_install``)."""
+    from .backend_install import (
+        SIZES_MB, CannotInstall, InstallFailed, install_backend,
+    )
+    from .backend_presence import is_backend_installed
+    from .install_steps import steps_by_hand
+
+    names = list(dict.fromkeys(args.backends))
+    if args.check:
+        states = {name: is_backend_installed(name) for name in names}
+        for name, here in states.items():
+            print(f"{name}: " + ("\u2713 installed" if here else "\u2717 not installed"))
+        return 0 if all(states.values()) else 1
+    if "rust-analyzer" in names:
+        go_on = _rust_may_be_set_up()
+        if go_on is None:
+            print(_RUST_NEEDS_AN_ANSWER.format(how=""), file=sys.stderr)
+            return 2
+        if not go_on:
+            names.remove("rust-analyzer")
+            print("rust-analyzer: skipped")
+
+    def say(line: str) -> None:
+        if not args.quiet:
+            print(f"  {line}")
+
+    exit_code = 0
+    for name in names:
+        if is_backend_installed(name):
+            print(f"{name}: already installed")
+            continue
+        download, disk = SIZES_MB[name]
+        say(f"{name} can download up to about {download} MB and use {disk} MB of disk.")
+        try:
+            install_backend(name, say)
+        except InstallFailed as exc:
+            print(f"hypergumbo: error: {name}: {exc}", file=sys.stderr)
+            exit_code = 1
+        except CannotInstall as exc:
+            print(f"hypergumbo: error: {name}: {exc}\n\n{steps_by_hand(name)}", file=sys.stderr)
+            exit_code = 1
+        else:
+            print(f"{name}: installed. {_BACKEND_LANGUAGES[name]} {_backend_from_now_on(name)}")
+    return exit_code
+
+
+def _backend_from_now_on(name: str) -> str:
+    """What installing ``name`` changes about later runs."""
+    if name in ("rust-analyzer", "scip-java"):
+        return "repositories will be analysed with it once you say yes: it runs their code."
+    return "will be analysed with it from now on."
 
 
 def cmd_uninstall_rust_analyzer(args: argparse.Namespace) -> int:
@@ -4218,11 +4167,10 @@ def cmd_uninstall_rust_analyzer(args: argparse.Namespace) -> int:
     return 0 if success else 1
 
 
-# add-extras / remove-extras umbrella over the four per-component paths
-# (grammars, gitleaks, embeddings, rust-analyzer; WI-josif). Each row is
-# (component_name, is_available, install_fn, uninstall_fn). The table is the
-# single source of truth — adding a fifth component is a one-line change in
-# `_extras_components`.
+# add-extras / remove-extras umbrella over the per-component paths (grammars,
+# gitleaks, embeddings, and the type-checker backends; WI-josif). Each row is
+# (component_name, is_available, install_fn, uninstall_fn), and the table is
+# the single source of truth.
 def _extras_components() -> list[tuple[str, Callable[..., Any], Callable[..., Any], Callable[..., Any]]]:
     """Return the rows the add-extras / remove-extras umbrella iterates over.
 
@@ -4255,13 +4203,31 @@ def _extras_components() -> list[tuple[str, Callable[..., Any], Callable[..., An
             cli_mod._install_embeddings_impl,
             cli_mod._uninstall_embeddings_impl,
         ),
-        (
-            "rust-analyzer",
-            cli_mod._is_rust_analyzer_fully_available,
-            cli_mod._install_rust_analyzer_with_bug06_gate,
-            uninstall_rust_analyzer,
-        ),
+        *(_backend_row(name) for name in _BACKEND_LANGUAGES),
     ]
+
+
+def _backend_row(name: str) -> tuple[str, Callable[..., Any], Callable[..., Any], Callable[..., Any]]:
+    """The extras row of one type-checker backend."""
+    from . import backend_install, backend_presence
+
+    def install(quiet: bool = False) -> bool:
+        try:
+            backend_install.install_backend(name, (lambda _line: None) if quiet else print)
+        except backend_install.InstallFailed as exc:
+            print(f"Error: {name}: {exc}", file=sys.stderr)
+            return False
+        return True
+
+    def uninstall(quiet: bool = False) -> bool:
+        removed = backend_install.remove_backend(name)
+        if not removed and name == "rust-analyzer":
+            return uninstall_rust_analyzer(quiet=quiet)
+        if not removed and not quiet:
+            print(f"{name} was not installed by hypergumbo, so it stays.")
+        return True
+
+    return name, lambda: backend_presence.is_backend_installed(name), install, uninstall
 
 
 def _pretty_extras_name(name: str) -> str:
@@ -4282,10 +4248,17 @@ def _install_grammars(quiet: bool = False) -> bool:
     """Build all hypergumbo grammars; return True iff every grammar built.
 
     Per-grammar failure warnings go to stderr even in ``--quiet`` mode so
-    partial-build state is observable.
+    partial-build state is observable. Without a C compiler none can be built,
+    which is this machine's lack and no failure (``CannotInstall``). It is asked
+    after the attempt: on Windows the build finds a compiler PATH does not show.
     """
+    from .backend_install import CannotInstall
+    from .c_compiler import has_c_compiler
+
     results = build_all_grammars(quiet=quiet)
     failed = [name for name, ok in results.items() if not ok]
+    if failed and not has_c_compiler():
+        raise CannotInstall("no C compiler")
     if failed:
         print(
             f"Warning: Failed to build grammars: {', '.join(failed)}",
@@ -4321,53 +4294,6 @@ def _uninstall_grammars(quiet: bool = False) -> bool:
     if not quiet:
         print("  Done!")
     return True
-
-
-def _is_rust_analyzer_fully_available() -> bool:
-    """Holistic SCIP-backend readiness check: both the rustup binary AND the
-    ``hypergumbo-lang-rust-analyzer`` Python integration package present.
-
-    Used as the rust-analyzer row's ``is_available`` predicate so
-    ``add-extras --check`` reports ``rust-analyzer: ✗ not installed`` in
-    the edge case where the rustup binary is on PATH but the integration
-    package is missing — e.g., a user installed ``rust-analyzer`` via a
-    system package manager, or pipx-uninstalled the ``[rust-analyzer]``
-    extra after a prior install left the rustup binary behind. Without
-    this holistic check, ``--check`` would report ``✓ installed`` on the
-    binary alone while ``--backend rust-analyzer`` would still hit the
-    BUG-06 runtime gate at use time. The dedicated
-    ``install-rust-analyzer --check`` subcommand prints both lines
-    separately for richer diagnostics; this predicate collapses them
-    into a single boolean for the umbrella's status table.
-    """
-    return is_rust_analyzer_available() and is_rust_analyzer_integration_installed()
-
-
-def _install_rust_analyzer_with_bug06_gate(quiet: bool = False) -> bool:
-    """Install the rust-analyzer rustup component, gated on BUG-06 / WI-jinoh.
-
-    Mirrors ``cmd_install_rust_analyzer``'s gate: refuses to install the
-    rustup binary alone when the ``hypergumbo-lang-rust-analyzer`` Python
-    integration package is missing — installing the binary alone would
-    leave ``--backend rust-analyzer`` a silent no-op. Returns True on
-    soft-skip so ``cmd_add_extras`` doesn't report it as a failure (the
-    user got a clear pointer to
-    ``pipx install 'hypergumbo[rust-analyzer]' --force`` and there is
-    nothing useful for the umbrella to install in this state).
-    """
-    if not is_rust_analyzer_integration_installed():
-        if not quiet:
-            print(
-                "hypergumbo-lang-rust-analyzer Python integration package is "
-                "not installed; skipping rust-analyzer rustup binary install. "
-                "Install via:\n"
-                "  pipx install 'hypergumbo[rust-analyzer]' --force\n"
-                "(or 'pipx inject hypergumbo hypergumbo-lang-rust-analyzer' "
-                "to add the wrapper to an existing install without "
-                "reinstalling.)",
-            )
-        return True
-    return install_rust_analyzer(quiet=quiet)
 
 
 def _embedding_models_cached() -> bool:
@@ -4418,16 +4344,14 @@ def _fetch_embedding_models(quiet: bool) -> bool:
 
 
 def _install_embeddings_impl(quiet: bool = False) -> bool:
-    """Thin adapter calling the embeddings installer like the others.
+    """Install what install-embeddings installs, with the extras rows' surface.
 
-    The embeddings installer is inline in cmd_install_embeddings; this
-    wrapper exposes the same (quiet=...) -> bool surface so the
-    extras table can treat every component uniformly.
+    ``EMBEDDINGS_REQUIREMENT`` by pip, then the model weights; the same
+    (quiet=...) -> bool surface as every other component, so the extras
+    table can treat them uniformly.
     """
-    # The real install_embeddings function is defined in this file;
-    # this adapter is here so _extras_components can reference it via
-    # module lookup and keep the table declarative. It installs what
-    # install-embeddings installs: EMBEDDINGS_REQUIREMENT and nothing else.
+    # This adapter is here so _extras_components can reference it via
+    # module lookup and keep the table declarative.
     import subprocess  # nosec B404 — pip install
     import sys
 
@@ -4717,11 +4641,12 @@ def _archive_entry(entry_path: Path, repo: str, cache_dir: Path) -> bool:
     finish together over the cap collect the same candidates, and the loser
     meets a path the winner already archived and removed. So each run writes
     its own ``.partial`` (the pid is in the name; one run must never publish
-    another's half-written file), and a ``FileNotFoundError`` at the zip, at
-    the partial's publication or at the entry's rename means the other run
-    got there first: this one stops on that entry, with nothing to undo, and
-    its stale partial is swept by :func:`_prune_soft_deleted`. It returns False
-    so the caller does not report the other run's eviction as its own.
+    another's half-written file), and a ``FileNotFoundError`` at the zip or at
+    the entry's rename means the other run got there first: this one stops on
+    that entry, with nothing to undo, and its stale partial is swept by
+    :func:`_prune_soft_deleted`. It returns False so the caller does not report
+    the other run's eviction as its own. One at a partial's publication skips
+    that archive and still removes the entry.
     """
     stem = f"{repo}__{entry_path.name}"
     files = [f for f in sorted(entry_path.rglob("*")) if f.is_file()]
@@ -5022,9 +4947,10 @@ def cmd_cache_status(args: argparse.Namespace) -> int:
     subdirectory with size, state-entry count, and last-used time so
     the user can identify which repo is consuming the cache.
 
-    At the end of the report, emit the honk-threshold warning (INV-padum
-    lifecycle policy) if total cache size exceeds the configured
-    threshold. The warning goes to stderr so it stands out from the
+    In text mode it then previews on stderr, removing nothing, what the next
+    run's eviction would soft-delete, and at the end emits the honk-threshold
+    warning (INV-padum lifecycle policy) if total cache size exceeds the
+    configured threshold. The warning goes to stderr so it stands out from the
     routine stdout report and pipes / redirects cleanly.
     """
     import time
@@ -5238,7 +5164,7 @@ def _cache_clear_repo(
     if repo != Path(repo).name or repo in {"", ".", ".."}:
         print(
             f"hypergumbo: --repo takes a cache entry name, not a path: {repo!r}\n"
-            f"           run 'hypergumbo cache-clear --list' to see the names.",
+            f"           run 'hypergumbo cache-status --per-repo' to see the names.",
             file=sys.stderr,
         )
         return 2
@@ -5371,7 +5297,7 @@ def _embeddings_ready() -> bool:
 
 
 def cmd_install_embeddings(args: argparse.Namespace) -> int:
-    """Install embedding dependencies (sentence-transformers).
+    """Install embedding dependencies (sentence-transformers) and the model weights.
 
     This enables:
     - Semantic code ranking
@@ -5486,16 +5412,19 @@ def cmd_uninstall_embeddings(args: argparse.Namespace) -> int:
     return 0
 
 
+def _skipped_extras(args: argparse.Namespace) -> set[str]:
+    """The component names ``--skip`` lists."""
+    return {s.strip() for s in (getattr(args, "skip", None) or "").split(",") if s.strip()}
+
+
 def cmd_add_extras(args: argparse.Namespace) -> int:
     """Install (or check) every optional extras component in one call.
 
-    By default builds grammars and installs gitleaks, embeddings, and the
-    rust-analyzer rustup component. Components already installed are
-    skipped with a message. The rust-analyzer step gates on the SCIP
-    integration package (BUG-06 / WI-jinoh) via
-    ``_install_rust_analyzer_with_bug06_gate`` so the rustup binary is
-    not installed alone when the integration is missing — the user
-    gets a pointer to ``pipx install 'hypergumbo[rust-analyzer]'`` instead.
+    Components already installed are passed over. One this machine cannot have
+    (``backend_install.CannotInstall``) is skipped, the reason in the summary,
+    and is no failure; anything that went wrong is, and the exit code is 1.
+    Whether to set up Rust without a C compiler is asked before the first
+    download, so nobody finds a question waiting later.
 
     ``--check`` prints a status table and exits 0 iff every component is
     installed; exit 1 otherwise so scripts can gate on it.
@@ -5503,9 +5432,18 @@ def cmd_add_extras(args: argparse.Namespace) -> int:
     ``--skip COMPONENT[,COMPONENT...]`` omits the named components from
     both the status table and the install loop.
     """
-    skip = set()
-    if getattr(args, "skip", None):
-        skip = {s.strip() for s in args.skip.split(",") if s.strip()}
+    from .backend_install import CannotInstall
+
+    skip = _skipped_extras(args)
+    outcomes: list[tuple[str, str, str]] = []
+    if "rust-analyzer" not in skip and not getattr(args, "check", False):
+        go_on = _rust_may_be_set_up()
+        if go_on is None:
+            print(_RUST_NEEDS_AN_ANSWER.format(how=" with --skip rust-analyzer"), file=sys.stderr)
+            return 2
+        if not go_on:
+            skip.add("rust-analyzer")
+            outcomes.append(("skipped", "rust-analyzer", "no C compiler"))
 
     rows = [row for row in _extras_components() if row[0] not in skip]
 
@@ -5522,23 +5460,31 @@ def cmd_add_extras(args: argparse.Namespace) -> int:
                 all_present = False
         return 0 if all_present else 1
 
-    exit_code = 0
     for name, row_available, install, _uninstall in rows:
         if not args.quiet:
             print(f"=== {_pretty_extras_name(name)} ===")
+        detail = _backend_from_now_on(name) if name in _BACKEND_LANGUAGES else ""
         if row_available():
-            if not args.quiet:
-                print(f"{name} already installed. Skipping.")
-        elif not install(quiet=args.quiet):
-            exit_code = 1
+            outcomes.append(("already here", name, ""))
+        else:
+            try:
+                installed = install(quiet=args.quiet)
+            except CannotInstall as exc:
+                outcomes.append(("skipped", name, str(exc)))
+            else:
+                outcomes.append(("installed", name, detail) if installed else ("FAILED", name, "see above"))
         if not args.quiet:
             print()
 
     if not args.quiet:
         print("=== Summary ===")
-        print("All extras installed. Run 'hypergumbo remove-extras' to uninstall.")
+        for state, name, detail in outcomes:
+            print(f"  {state:<13} {name:<16} {detail}".rstrip())
+        if any(state == "skipped" for state, _name, _detail in outcomes):
+            print("\nTo add a backend later:  hypergumbo install-backend NAME")
+        print("\nRun 'hypergumbo remove-extras' to uninstall.")
 
-    return exit_code
+    return 1 if any(state == "FAILED" for state, _name, _detail in outcomes) else 0
 
 
 def cmd_remove_extras(args: argparse.Namespace) -> int:
@@ -5546,17 +5492,13 @@ def cmd_remove_extras(args: argparse.Namespace) -> int:
 
     The grammars row pip-uninstalls the three source-built tree-sitter
     grammars (lean, wolfram, circom). Re-adding requires git + a C
-    compiler again. The rust-analyzer step removes only the
-    rustup-managed binary; the SCIP integration package
-    (``hypergumbo-lang-rust-analyzer``) is pipx-extra-managed and removed
-    via ``pipx uninstall-injected hypergumbo hypergumbo-lang-rust-analyzer``.
+    compiler again. A backend's program is removed when hypergumbo installed
+    it. rust-analyzer's rustup component is removed whenever rustup is on
+    PATH, whoever added it; any other program the user installed stays.
 
     ``--skip COMPONENT[,COMPONENT...]`` omits the named components.
     """
-    skip = set()
-    if getattr(args, "skip", None):
-        skip = {s.strip() for s in args.skip.split(",") if s.strip()}
-
+    skip = _skipped_extras(args)
     rows = [row for row in _extras_components() if row[0] not in skip]
 
     exit_code = 0
@@ -5656,17 +5598,15 @@ def _symbols_population_line(
 def cmd_symbols(args: argparse.Namespace) -> int:
     """Display symbol catalog with connectivity information.
 
-    Shows a table of symbols sorted by bidirectional centrality with sink
-    dampening.  Connectors (symbols with both incoming and outgoing edges)
-    rank above pure sinks (high in-degree but low out-degree, like error
-    sentinels and no-op stubs).
+    Shows a table of symbols in ``ranking.rank_symbols()`` order, edges below
+    confidence 0.5 dropped.  Connectors (symbols with both incoming and
+    outgoing edges) rank above pure sinks (high in-degree but low out-degree,
+    like error sentinels and no-op stubs).
 
     Base formula: ``in_degree * (1 + ln(1 + out_degree))``, same as
-    ``ranking.compute_centrality()``.  Additionally, symbols with very low
-    out/in ratio get their effective in-degree reduced by a sink dampening
-    factor (0.3 for pure sinks, rising to 1.0 at out/in >= 0.33).  This
-    prevents trivial stubs with 100+ in-degree from dominating rankings
-    over genuine architectural hubs.
+    ``ranking.compute_centrality()``; pure sinks get 0.5x, then the ranking
+    module's damping and dampeners apply.  This prevents trivial stubs with
+    100+ in-degree from dominating rankings over genuine architectural hubs.
 
     Uses Rich for auto-adjusting column widths and proper text wrapping.
     """
@@ -5896,7 +5836,8 @@ def cmd_compact(args: argparse.Namespace) -> int:
     """Convert a behavior map to compact form with coverage-based truncation.
 
     Reads an existing behavior map JSON and outputs a compact version with:
-    - Top symbols by centrality coverage
+    - A connected core by default; ``--no-connectivity`` takes top symbols
+      by centrality coverage
     - Summary of omitted symbols (bag-of-words, path patterns, kinds)
     - Induced subgraph edges (only edges between included symbols)
 
@@ -5989,7 +5930,7 @@ def _higher_fidelity_backends_available(
     languages: set[str],
     repo_root: "Path | None" = None,
 ) -> dict[str, str]:
-    """Languages present here for which a higher-fidelity analyzer is INSTALLED.
+    """Rust, when present here and rust-analyzer is INSTALLED; no other backend is asked.
 
     Without this, a rust repository analysed with rust-analyzer installed but
     not enabled would produce a verdict indistinguishable from one on a machine
@@ -6521,7 +6462,7 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
             )
     if named:
         # ONE line for the set, not one per file: init-catalogs seeds a file
-        # per community overlay, and eight warnings on every run is how a
+        # per community overlay, and a warning per file on every run is how a
         # notice stops being read.
         print(
             f"⚠  {len(named)} I/O overlay(s) declare provenance: community: "
@@ -6544,7 +6485,10 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
     ``subprocess``, ``env_read``, ``host_info_read``, ``env_write``,
     ``ipc_send``, ``ipc_recv``, ``browser_storage_write``,
     ``browser_storage_read``, ``db_read``, ``db_write``, ``process_send``,
-    ``logging``, ``navigation_read``, ``command_line_read``. ``env_read`` is a
+    ``logging``, ``navigation_read``, ``command_line_read``, and the
+    disclosed-only ``net_listen``, ``ipc_listen``, ``db_compose``,
+    ``command_launch`` and ``external_potential``, counted apart from the
+    total. ``env_read`` is a
     CONFIGURATION read (environment variables, system properties, argv) and ``host_info_read`` is a host
     DESCRIPTION read (``runtime.GOOS``, ``os.uname``, ``navigator.platform``,
     ``pwd.getpwnam``); they are separate boundaries because each derives a
@@ -6564,7 +6508,7 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
     behavior_map = _load_command_substrate(input_path)
     raw_edges = behavior_map.get("edges", [])
 
-    # Build lightweight edge objects for the tagging pass. Carry is_resolved +
+    # Build lightweight edge objects for the tagging pass. Carry meta +
     # dst_ref so the ADR-0028 receiver gate / dst_ref lookup fire (WI-kumol).
     edges = _rehydrate_io_boundary_edges(raw_edges)
 
@@ -7112,8 +7056,8 @@ def _build_ddg_for_verify_claims(
     Thin adapter over :func:`hypergumbo_core.ddg_build.build_repo_ddg`; the
     walk/parse/solve pipeline itself lives there, because this module is
     scoped to argument parsing and command dispatch. Kept as a named
-    function so ``cmd_verify_claims`` reads as one call and so the
-    force-import of the def/use extractors has one home.
+    function so ``cmd_verify_claims`` reads as one call; the force-import of
+    the def/use extractors it calls lives in ``dataflow_scope``.
 
     Why the force-imports: ``register_def_use_extractor`` and
     ``register_ddg_language`` fire on first import of the language module,
@@ -7438,16 +7382,11 @@ def _taint_blind_reason(
     I/O also reports blind. That yields ``inconclusive`` on a clean repo,
     which is an honest "could not tell" rather than an unearned pass.
 
-    KNOWN RESIDUAL, NOT closed by this function. The second check asks "did
-    this language produce ANY call edges", and a single edge is enough to look
-    covered: a Kotlin file that emits one ``calls`` edge while missing every
-    external method call still returns ``confirmed``, with zero findings and
-    a clean verdict. Closing it needs a signal with resolution finer than "any", e.g. the
-    share of method-construct call edges that resolve to something the
-    catalogue can match, and that is a measurement exercise rather than a
-    predicate change. Pinned as an xfail by
-    ``test_language_with_a_token_call_edge_still_falsely_confirms`` so the
-    gap is visible in the suite instead of living in a comment.
+    A language that emits a few call edges while missing its external method
+    calls (Kotlin) would look covered to an "any call edge" check; inside
+    ``compute_boundary_coverage``, ``verify_claims.method_starved_modules``
+    catches it, and ``test_language_with_a_token_call_edge_still_falsely_confirms``
+    pins the verdict that is not ``confirmed``.
     """
     from .verify_claims import compute_boundary_coverage
 
@@ -7837,7 +7776,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return EXIT_BAD_INPUT
 
-    # Carry is_resolved + dst_ref so the ADR-0028 receiver gate / dst_ref
+    # Carry meta + dst_ref so the ADR-0028 receiver gate / dst_ref
     # lookup fire on the verify-claims boundary classification too (WI-kumol).
     edges = _rehydrate_io_boundary_edges(raw_edges)
 
@@ -7921,6 +7860,10 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # propagator call, from the same edges and sources it walks. (WI-ritog)
     represented_ingress: set[str] = set()
     parameter_represented: set[str] = set()
+    # Which of the USER'S OWN terminating function summaries actually closed
+    # a branch this run (WI-sofov). Declared at function scope, not
+    # inside the DDG branch, so the verdict call below always has a name
+    # to pass -- a repo with no DDG data simply contributes nothing.
     credited_user_summaries: set[str] = set()
     # Source values the walk saw leave through a construct taint does not
     # follow; a clean verdict on their label is withheld (INV-nohob). Function
@@ -8479,10 +8422,6 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         raw_edges, catalogs, per_lang_sinks,
     )
 
-    # Which of the USER'S OWN terminating function summaries actually closed
-    # a branch this run (WI-sofov). Declared at function scope, not
-    # inside the DDG branch, so the verdict call below always has a name
-    # to pass -- a repo with no DDG data simply contributes nothing.
     verdicts = _verify(
         claims, bmap, taint_findings=taint_findings, coverage=coverage,
         include_non_production=getattr(
@@ -9011,8 +8950,8 @@ def cmd_config(args: argparse.Namespace) -> int:
 # limited recall: some tested functions are reported as untested (see
 # _TEST_COVERAGE_RECALL_DISCLAIMER for the measured rate). The dispatch
 # patterns below are the documented per-language sources of that
-# recall gap. Surfacing them in --help, the human output footer, and
-# the JSON ``caveats`` field gives users a concrete reason to discount
+# recall gap. Surfacing them in the text output footer and the JSON
+# ``caveats`` field (--help points to both) gives users a concrete reason to discount
 # raw "untested" counts before acting on them.
 _TEST_COVERAGE_PER_LANGUAGE_CAVEATS: dict[str, str] = {
     "java": (
@@ -9189,7 +9128,8 @@ def cmd_test_coverage(args: argparse.Namespace) -> int:
     """Estimate test coverage by analyzing which functions are called by tests.
 
     Identifies:
-    - Hot spots: Functions called by many tests (potential redundancy)
+    - Most-called from tests: functions the most tests reach, ranked by
+      tests per line of code
     - Cold spots: Functions not called by any tests (need coverage)
     """
     repo_root = Path(args.path).resolve()
@@ -9332,11 +9272,11 @@ def cmd_test_coverage(args: argparse.Namespace) -> int:
         print(f"Untested: {untested_functions}")
         print(f"Total test functions: {total_tests}")
 
-        # Most-called-from-tests functions. The metric counts inbound
-        # call edges from test files, not test functions, so framing it
-        # as "redundant tests" inverts the actionable signal (WI-fugut):
-        # a high count means a function is widely used in test code,
-        # which is the opposite of redundant.
+        # Most-called-from-tests functions. The metric counts the tests
+        # that reach a function, directly or through other calls, so
+        # framing it as "redundant tests" inverts the actionable signal
+        # (WI-fugut): a high count means a function is widely used in test
+        # code, which is the opposite of redundant.
         display_hot = test_dense[:top_n] if top_n else test_dense[:20]
         if display_hot:
             print("\nMost-Called from Tests (functions reached most often by test code)")
@@ -9414,12 +9354,11 @@ def cmd_test_coverage(args: argparse.Namespace) -> int:
 # is definitionally FFI-bound, so a missing linker edge is a
 # high-confidence linker gap rather than a noise false positive.
 #
-# Exact-match decorator names (no pattern). Includes:
+# Lower-cased substring fragments of decorator names. Includes:
 # - Rust: #[no_mangle], #[pyo3::*], #[napi], #[wasm_bindgen]
 # - Python: @ctypes.CFUNCTYPE, @cffi.ffi, @cython.cclass
 # - C/C++: JNIEXPORT (declared as a macro, surfaces as modifier/decorator)
 # - C#: [DllImport]
-# - Go: //export (emitted as a meta field by the Go analyzer)
 #
 # Match is substring-insensitive on the decorator/modifier name string
 # so pkg.attr forms like ``pyo3::pyfunction`` or ``cython.cclass``
@@ -10302,7 +10241,7 @@ def cmd_repeat_finder(args: argparse.Namespace) -> int:
 
     Groups nodes by ``(language, shape_id)``: a cluster of >=2 nodes is a set of
     structural clones (same control-flow / nesting skeleton, differing only in
-    identifiers and literals; spec §337/§342). This activates ``shape_id``'s one
+    identifiers and literals; spec §6). This activates ``shape_id``'s one
     non-redundant capability over ``fingerprint`` (ADR-0035 §1) — clustering
     structural clones — surfacing candidate copy-paste / extract-helper
     refactoring leads. Within-language only (spec §6 shape_id; enforced by the language
@@ -10313,7 +10252,11 @@ def cmd_repeat_finder(args: argparse.Namespace) -> int:
     and only production clones (>=2 production members) are the headline —
     test-only clone clusters (parametrized tests are structurally identical by
     design) are a labeled disclosure bucket, shown with ``--include-tests``.
-    Clusters rank by duplication burden (member count * representative LOC).
+    Production function clusters with no complexity figure form a second
+    bucket, shown with ``--include-unknown-complexity``, and each run reports
+    how many nodes had no shape. Clusters rank by duplication burden
+    (production member count, or every member for a test-only cluster, *
+    representative LOC).
     """
     repo_root = Path(args.path).resolve()
     input_path, _was_cached, _generated = _get_or_run_analysis(
@@ -10857,7 +10800,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # Path/name shape boost: candidates in cross-language directories
     # (api/, rpc/, proto/, ffi/, native/, bindings/, bridge/) or with
     # cross-language naming conventions (handler, _request, _response,
-    # serialize, to_json) are more likely to be missing linker edges.
+    # serialize, to_json, from_json) are more likely to be missing linker edges.
     shape_boosts: dict[str, int] = {}
     ffi_flags: dict[str, bool] = {}
     for node in dead_candidates:
@@ -10869,9 +10812,9 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         if _compute_ffi_signature_flag(node):
             ffi_flags[node["id"]] = True
 
-    # FFI-flagged candidates get an additive rank boost so they
-    # surface at the top of the "missing linker edge" list even when
-    # their cross-language string-hits count is low.
+    # FFI-flagged candidates add to the cross-language signal; ties are
+    # ordered fewest signals first, so among otherwise-equal candidates
+    # they come last.
     _FFI_RANK_BOOST = 10
 
     # WI-foliz, after every demoter above so that none of their buckets
@@ -10976,7 +10919,9 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 # rather than over all production symbols (WI-jozah). The two differ
                 # and the difference is not an error — ``dead_candidates`` has
                 # the FP demoters applied (generated files, cross-language name
-                # hits, virtual-dispatch overrides, --exclude-* filters), so a
+                # hits, virtual-dispatch overrides, --exclude-* filters, no call
+                # evidence, reached only from withheld code or through an
+                # unresolved call), so a
                 # test-only symbol can be demoted out of the list while still
                 # counting toward ``test_only_reachable``.
                 #
@@ -11408,8 +11353,8 @@ def _add_path_argument(parser: argparse.ArgumentParser) -> None:
 
 
 #: The one statement of what ``--input`` does on every command that reads a
-#: survey: each resolves it through the same discover-or-analyse step, so
-#: each says the same thing.
+#: survey: all but ``jank`` (which only discovers) resolve it through the same
+#: discover-or-analyse step, so each says the same thing.
 INPUT_HELP = (
     "Read this survey file. Default: the repository's cached survey, or a "
     "fresh analysis when there is none."
@@ -11488,28 +11433,22 @@ For help on ALL commands:   hypergumbo --help --all"""
         choices=list(BACKEND_CHOICES),
         default=None,
         help=(
-            "Select an opt-in analysis backend for this run. 'rust-analyzer' "
-            "activates the SCIP-backed Rust analyzer (requires 'hypergumbo "
-            "install-rust-analyzer'; executes the crate's build.rs). "
-            "'scip-python' activates the SCIP-backed Python analyzer (pyright "
-            "via scip-python; runs none of the repository's code, but starts "
-            "pip and python from your PATH, in the repository's directory, to "
-            "list the installed packages; needs the scip-python npm package, "
-            "and prints its install steps when it is missing). "
-            "'scip-typescript' requires the SCIP-backed TypeScript and "
-            "JavaScript analyzer (the TypeScript compiler via scip-typescript; "
-            "executes nothing; needs the scip-typescript npm package, and "
-            "prints its install steps when it is missing); it is ON BY "
-            "DEFAULT whenever that package is installed. 'scip-java' "
-            "activates the SCIP-backed Java and Kotlin analyzer (the compilers "
-            "via scip-java; RUNS THE REPOSITORY'S MAVEN OR GRADLE BUILD, so it "
-            "executes the build's scripts and plugins; needs a JDK and the "
-            "scip-java launcher). 'tree-sitter' turns every one of these "
-            "backends off for this run. Default: the environment "
-            "(HYPERGUMBO_RUST_ANALYZER / HYPERGUMBO_SCIP_PYTHON / "
-            "HYPERGUMBO_SCIP_TYPESCRIPT / HYPERGUMBO_SCIP_JAVA; =0 turns one "
-            "off), then the per-repository trust grant or the config tiers, "
-            "then off (scip-typescript: on when installed)."
+            "Say which analysis backends this run uses; may be given more "
+            "than once. Every backend is used when it is installed "
+            "('hypergumbo install-backend NAME' installs one). 'scip-python' "
+            "(Python, through pyright) and 'scip-typescript' (TypeScript and "
+            "JavaScript, through the TypeScript compiler) run none of the "
+            "repository's code; scip-python starts pip and python from your "
+            "PATH, in the repository's directory, to list the installed "
+            "packages. 'rust-analyzer' (Rust) RUNS THE CRATE'S build.rs AND "
+            "PROC MACROS, and 'scip-java' (Java and Kotlin) RUNS THE "
+            "REPOSITORY'S MAVEN OR GRADLE BUILD: hypergumbo asks before "
+            "either, and naming one here is a yes in advance, for a run with "
+            "no terminal to ask. 'tree-sitter' turns all four off for this "
+            "run. Without the flag: the environment (HYPERGUMBO_RUST_ANALYZER "
+            "/ HYPERGUMBO_SCIP_PYTHON / HYPERGUMBO_SCIP_TYPESCRIPT / "
+            "HYPERGUMBO_SCIP_JAVA; =0 turns one off), then the per-repository "
+            "trust decision or the config tiers."
         ),
     )
 
@@ -11768,7 +11707,7 @@ Cache location:
         dest="max_files",
         help="Maximum files each language analyzer reads: the first N it "
              "finds, in discovery order (for large repos). Linkers are not "
-             "bounded; neither are the opt-in SCIP backends, which index the "
+             "bounded; neither are the SCIP backends, which index the "
              "whole repository.",
     )
     p_run.add_argument(
@@ -12347,6 +12286,25 @@ The output begins with passes suggested for your current directory."""
     )
     p_uninstall_gitleaks.set_defaults(func=cmd_uninstall_gitleaks)
 
+    # hypergumbo install-backend
+    p_install_backend = sub.add_parser(
+        "install-backend",
+        help=(
+            "Install type-checker backends (scip-python, scip-typescript, "
+            "scip-java, rust-analyzer) and what they need, in hypergumbo's own folder"
+        ),
+    )
+    p_install_backend.add_argument(
+        "backends", nargs="+", choices=list(_BACKEND_LANGUAGES), metavar="NAME",
+        help=f"One or more of {', '.join(_BACKEND_LANGUAGES)}",
+    )
+    p_install_backend.add_argument(
+        "--check", action="store_true",
+        help="Say whether each is installed, without installing; exit 1 iff one is not",
+    )
+    p_install_backend.add_argument("--quiet", action="store_true", help="Print the outcome only")
+    p_install_backend.set_defaults(func=cmd_install_backend)
+
     # hypergumbo install-rust-analyzer
     p_install_ra = sub.add_parser(
         "install-rust-analyzer",
@@ -12566,7 +12524,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
     # WI-josif).
     p_add_extras = sub.add_parser(
         "add-extras",
-        help="Install all optional extras (grammars, gitleaks, embeddings, rust-analyzer)",
+        help="Install all optional extras (grammars, gitleaks, embeddings, and every type-checker backend)",
     )
     p_add_extras.add_argument(
         "--check",
@@ -12579,7 +12537,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         metavar="COMPONENTS",
         help=(
             "Comma-separated list of components to skip "
-            "(grammars,gitleaks,embeddings,rust-analyzer)"
+            "(grammars,gitleaks,embeddings," + ",".join(_BACKEND_LANGUAGES) + ")"
         ),
     )
     p_add_extras.add_argument(
@@ -12592,7 +12550,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
     # hypergumbo remove-extras
     p_remove_extras = sub.add_parser(
         "remove-extras",
-        help="Uninstall optional extras (gitleaks, embeddings, rust-analyzer)",
+        help="Uninstall optional extras (grammars, gitleaks, embeddings, and the backends hypergumbo installed)",
     )
     p_remove_extras.add_argument(
         "--skip",
@@ -12600,7 +12558,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         metavar="COMPONENTS",
         help=(
             "Comma-separated list of components to skip "
-            "(grammars,gitleaks,embeddings,rust-analyzer)"
+            "(grammars,gitleaks,embeddings," + ",".join(_BACKEND_LANGUAGES) + ")"
         ),
     )
     p_remove_extras.add_argument(
@@ -13388,7 +13346,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
     extras_cmds = ["add-extras", "remove-extras", "build-grammars",
                    "install-gitleaks", "uninstall-gitleaks",
                    "install-embeddings", "uninstall-embeddings",
-                   "install-rust-analyzer", "uninstall-rust-analyzer"]
+                   "install-backend", "install-rust-analyzer", "uninstall-rust-analyzer"]
     for i, cmd in enumerate(extras_cmds):
         _set_subparser_group(sub, cmd, "extras", 1, suborder=i)
 
@@ -13619,9 +13577,10 @@ def _find_derived_skipped(repo_root: Path) -> list[str]:
     """Enumerate files under derived-artifact directories present on disk but
     excluded from analysis.
 
-    ``discovery``'s gitignore-style ``DEFAULT_EXCLUDES`` prune
-    (node_modules, dist, build, __pycache__, ...) fires *before* the tier-4
-    derived classifier (``supply_chain.classify_file``), so derived dirs are
+    ``discovery`` prunes caches such as ``__pycache__`` by name
+    (``DEFAULT_EXCLUDES``) and installed dependencies and tool-written build
+    output (node_modules, dist, build) by content (``match_content_rule``)
+    *before* the tier-4 derived classifier (``supply_chain.classify_file``), so derived dirs are
     skipped silently and, without this scan, ``derived_skipped`` would read
     ``{files: 0, paths: []}`` even when the repo plainly contains them
     (WI-jafoz). This scan gives an honest "what did we ignore" accounting: it walks the tree directly, matching the
@@ -13868,7 +13827,7 @@ def _emit_handler_slices(
     discover what is available and what to re-derive on demand. Returns the
     list of written paths (handler slices + index file).
 
-    Detection matches cmd_routes (concept=route OR kind=route) and excludes
+    Detection matches cmd_routes (concept=route OR meta.framework_role=route) and excludes
     test-file handlers. Handlers are deduplicated by symbol id; when the
     same id is registered under multiple routes, all registrations appear
     in the emitted file's meta.routes list. Slice parameters mirror the
@@ -13883,8 +13842,8 @@ def _emit_handler_slices(
     from .slice import AmbiguousEntryError, SliceQuery, slice_graph
 
     # Step 1: collect route symbols, excluding test-file handlers. Order is
-    # preserved from all_symbols, which run_survey passes in already
-    # ranked by centrality — so first-seen is most prominent.
+    # preserved from all_symbols, which run_survey passes in emission order
+    # (not ranked), so the cap keeps the first handlers emitted.
     handlers: list[Symbol] = []
     for sym in all_symbols:
         if not _is_route_symbol(sym):
@@ -13895,7 +13854,7 @@ def _emit_handler_slices(
 
     # Step 2: group by symbol id so a single handler registered under
     # multiple routes emits once with a merged routes list. Preserves the
-    # ranked insertion order.
+    # insertion order.
     id_to_routes: dict[str, list[dict]] = {}
     id_order: list[str] = []
     id_to_symbol: dict[str, Symbol] = {}
@@ -14180,14 +14139,15 @@ def run_survey(
     Args:
         repo_root: Root directory of the repository
         out_path: Path to write the behavior map JSON. If None, defaults to
-            ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>/survey.json
+            ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>/<analyzer_identity>/survey.json
         max_tier: Optional maximum supply chain tier (1-4). Symbols with
-            tier > max_tier are filtered out. None means no filtering.
+            tier > max_tier are filtered out. None applies the default, 3
+            (derived tier-4 symbols are dropped).
         max_files: Optional maximum files per language analyzer. Every
             file an analyzer finds through ``discovery.find_files`` (or a
             finder that calls ``within_file_budget``) counts, manifests
             included; the first N are admitted and re-admitted on a second
-            pass (WI-fomid). Linkers and the opt-in SCIP backends are not
+            pass (WI-fomid). Linkers and the SCIP backends are not
             bounded.
         compact: If True, output compact mode with coverage-based truncation
             and bag-of-words summary of omitted items.
@@ -14203,7 +14163,8 @@ def run_survey(
             "4k,16k,64k". Use "default" for DEFAULT_TIERS, "none" to disable.
             If None, defaults to generating DEFAULT_TIERS alongside full output.
         extra_excludes: Additional exclude patterns beyond DEFAULT_EXCLUDES.
-            Affects profile detection (language stats). Use for excluding
+            Applied to profile detection and to the run's file index, and,
+            with no ``out_path``, part of the cache key. Use for excluding
             project-specific files like "*.json" or "vendor".
         frameworks: Framework specification (ADR-3aaa):
             - None: Auto-detect (default)
@@ -14211,15 +14172,16 @@ def run_survey(
             - "all": Check all frameworks for detected languages
             - "fastapi,celery": Only check specified frameworks
         include_docs: If True, include non-code node kinds in output. Default
-            False excludes documentation (section, heading, paragraph, etc.),
-            config (setting, config, table), CSS structural nodes
-            (class_selector, id_selector, rule_set, media, keyframes,
-            font_face), and bodyless property declarations (.properties, QML,
-            objective-c) to reduce degree-0 noise.
+            False drops what ``noise_filter.is_noise_symbol`` names: document
+            sections, config tables and settings, CSS structural nodes and
+            variables, bodyless property declarations (.properties, QML,
+            objective-c), .gitignore patterns, requirements entries and npm
+            run-scripts, to reduce degree-0 noise.
         include_sketch_precomputed: If True (default), pre-extract config_info
             and readme_description for fast sketch generation.
             Set False to skip this (avoids loading embedding model).
-        progress: If True, show progress indicator with ETA to stderr.
+        progress: If True, show the run-status phase line (elapsed times) on
+            stderr when it is a terminal (``run_status.reports_run``).
         reproducible: ``--reproducible``: content-derived run ids and fixed
             wall-clock fields, so two runs on one tree write the same bytes
             (``hypergumbo_core.reproducible``; finalize sub-step 7e).
@@ -14584,8 +14546,8 @@ def run_survey(
     _log_memory("after linkers")
 
     # Stamp structural fingerprints (WI-fanun) on analyzer-produced source
-    # Symbols that don't already carry one (toml-v1, json-v1, wgsl-v1 keep
-    # their manifest-derived fingerprints unchanged). Centralised in
+    # Symbols; a non-canonical producer value on a node with a language is
+    # replaced. Centralised in
     # hypergumbo_core.fingerprint so no analyzer change is required.
     run_status.phase("Stamping fingerprints")
     from .fingerprint import stamp_symbol_fingerprints
@@ -14596,7 +14558,8 @@ def run_survey(
     _classify_symbols(all_symbols, repo_root, package_roots, limits=limits)
 
     # Check for partial installation issues (ADR-0010 Item 8). Emit warnings
-    # for: unanalyzed files, partial linker requirements. It runs after
+    # for: unanalyzed files, partial linker requirements, the rust-analyzer
+    # backend disclosure. It runs after
     # classification because the linker-requirement counts include only
     # first-party code (tiers 1-2, ADR-0004 point 3a): linker_ctx.symbols is
     # all_symbols, so the tiers stamped above are visible to it.
@@ -14700,8 +14663,8 @@ def run_survey(
 
     # Boundary nodes (synthetic Symbols for unresolved external edge endpoints
     # created by ir.create_boundary_nodes per WI-sikur / INV-miniz) are kept
-    # in the output. Display surfaces (sketch / compact / search /
-    # dead-code / explain) filter them via ir.is_external_boundary so the
+    # in the output. Display surfaces (sketch / compact / search) filter
+    # them via ir.is_external_boundary so the
     # presentation stays focused on first-party code, but the JSON exposes
     # them so disk-load consumers (slice / verify-claims / test-coverage)
     # can resolve every edge endpoint to a node and reason over the
@@ -14712,7 +14675,9 @@ def run_survey(
     # here (Phase D filtering + Phase E boundary synthesis + ranking are done — finalize's R1
     # entry precondition). finalize() runs the finalizers in one ordered pass:
     # re-relativize backstop, pass_version backfill (WI-mipul), run_signature
-    # recompute (META-hufaz), repo_fingerprint stamp (INV-tofur), skipped→limits, commit-dicts,
+    # recompute (META-hufaz), repo_fingerprint stamp (INV-tofur), skipped→limits, sub-steps
+    # 6c-7e (magnet demotion, edge resolution, stub demotion, visibility, repro grammars,
+    # owner ancestors, reproducible runs), commit-dicts,
     # and the validate_ir call (structurally last). Budget/compact projections still run
     # after it returns; the tiered projection re-derives its nodes_summary from the FINAL
     # post-shrink arrays via compact.recompute_view_summary (projection:F1 / INV-pazur).
@@ -14978,7 +14943,7 @@ def run_survey(
     # summary is emitted here (I/O). In compact mode behavior_map was rebound above;
     # format_compact_behavior_map preserves finalize's validation_report (and analysis_runs)
     # through the projection — it strips only the heavy usage_contexts / sketch_precomputed
-    # blocks (WI-judun), so the quality signal survives compact. The shrink-only ratchet gate
+    # / request_ingress blocks (WI-judun), so the quality signal survives compact. The shrink-only ratchet gate
     # is tests/test_validation_report_empty.py.
     from .spec_validator import emit_stderr_summary
     emit_stderr_summary(_fin_ctx.violations)
@@ -15240,7 +15205,7 @@ def _main(argv: Optional[List[str]]) -> int:
     # missing exits with a clear error there, not at first engagement, so
     # the user's mental model ("--backend rust-analyzer ran, so the SCIP
     # backend ran") is corrected before any analysis (WI-jinoh / BUG-06).
-    argv, backend_choice = _strip_backend_flag(argv, parser)
+    argv, backend_choices = _strip_backend_flag(argv, parser)
 
     # If the first positional doesn't name a known subcommand AND clearly
     # isn't a path (no path separators, no leading dot/tilde, doesn't exist
@@ -15328,7 +15293,7 @@ def _main(argv: Optional[List[str]]) -> int:
               file=sys.stderr)
         return 2
     try:
-        return _dispatch(args, backend_choice, debug_flag)
+        return _dispatch(args, backend_choices, debug_flag)
     finally:
         restore_analysis_root(previous_root)
 
@@ -15352,7 +15317,21 @@ def _unresolvable_path(named: str) -> Optional[str]:
     return None
 
 
-def _dispatch(args: argparse.Namespace, backend_choice: Optional[str], debug_flag: bool) -> int:
+def _commands_that_analyse() -> "frozenset[Callable[[argparse.Namespace], int]]":
+    """The command functions that may analyse the repository they are given.
+
+    Each can start the type-checker backends, so each asks first
+    (``backend_consent``). ``test_backend_consent_cli`` derives this set from
+    the source: a command that calls an analysis entry point is in it.
+    """
+    return frozenset({
+        cmd_sketch, cmd_run, cmd_slice, cmd_search, cmd_routes, cmd_explain,
+        cmd_test_coverage, cmd_dead_code_maybe, cmd_repeat_finder, cmd_symbols,
+        cmd_io_boundaries, cmd_verify_claims,
+    })
+
+
+def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: bool) -> int:
     """Run the parsed command under the root ``_main`` declared (see ``_main``)."""
     import logging
 
@@ -15361,8 +15340,20 @@ def _dispatch(args: argparse.Namespace, backend_choice: Optional[str], debug_fla
     # The --backend choice's binary check is a --version probe, handed the
     # declared root like every probe of the run (it then skips a PATH entry
     # inside the repository holding the named directory).
-    if backend_choice is not None:
+    for backend_choice in backend_choices:
         _apply_backend_choice(backend_choice, analysis_root())
+
+    # A backend that runs the repository's code needs an answer before the
+    # command looks for a cached survey: which backends run is part of that
+    # cache's key. With --input nothing is analysed, so nothing is asked.
+    if args.func in _commands_that_analyse() and not getattr(args, "input", None):
+        from .backend_consent import BackendConsentNeeded, settle_code_running_backends
+
+        try:
+            settle_code_running_backends(Path(args.path).resolve())
+        except BackendConsentNeeded as exc:
+            print(f"hypergumbo: error: {exc}", file=sys.stderr)
+            return 2
 
     # Configure logging if --debug is set (in any position)
     if debug_flag or getattr(args, "debug", False):

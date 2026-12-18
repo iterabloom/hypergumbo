@@ -214,8 +214,8 @@ def _render_scope_section() -> list[str]:
     )
     lines.append("| CI | whatever the workflow declares | no |")
     lines.append(
-        "| hypergumbo **analysing** a repo | the rust-analyzer backend "
-        "executes the target's `build.rs` | no |"
+        "| hypergumbo **analysing** a repo | with your yes, the rust-analyzer and scip-java backends "
+        "execute the target's `build.rs` or build | no |"
     )
     lines.append("")
     lines.append(
