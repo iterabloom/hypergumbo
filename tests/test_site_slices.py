@@ -59,7 +59,8 @@ def repo(tmp_path: Path) -> tuple[Path, Path]:
     deep = _symbol("deep", "function", "fetch.py", 20, 21)
     edges = [_edge(get, near, 11), _edge(near, far, 2), _edge(far, beyond, 5), _edge(inner, deep, 14)]
     behaviour_map = {"schema_version": "9.9.9", "nodes": [s.to_dict() for s in (get, inner, near, far, beyond, deep)],
-                     "edges": [e.to_dict() for e in edges]}
+                     "edges": [e.to_dict() for e in edges],
+                     "analysis_runs": [{"pass": "scip_python", "nodes_emitted": 6}]}
     map_path = tmp_path / "map.json"
     map_path.write_text(json.dumps(behaviour_map))
     return root, map_path
@@ -96,6 +97,31 @@ def test_a_site_in_no_function_of_the_map_is_a_map_of_another_tree(repo, tmp_pat
     assert slices.main(["--map", str(map_path), "--out", str(tmp_path / "out"), "--root", str(root)]) == 2
     assert "no function of the map contains demo.fetch:29" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
+
+
+def test_a_map_the_scip_python_pass_did_not_type_is_refused(repo, tmp_path: Path, capsys) -> None:
+    root, map_path = repo
+    plain = json.loads(map_path.read_text())
+    plain["analysis_runs"] = [{"pass": "python", "nodes_emitted": 6}]
+    map_path.write_text(json.dumps(plain))
+    out = tmp_path / "out"
+    assert slices.main(["--map", str(map_path), "--out", str(out), "--root", str(root)]) == 1
+    assert "the map is not typed (scip_python has no analysis_runs record" in capsys.readouterr().err
+    assert not out.exists()
+    assert slices.main(["--map", str(map_path), "--out", str(out), "--root", str(root), "--allow-untyped"]) == 0
+    assert (out / "demo.fetch__get.slice.json").is_file()
+
+
+def test_a_sites_file_is_read_in_place_of_running_the_scan(repo, tmp_path: Path) -> None:
+    root, map_path = repo
+    (root / "scripts" / "check-io-allowlist").write_text("raise SystemExit('the scan ran')\n")
+    sites = tmp_path / "sites.tsv"
+    sites.write_text("hypergumbo-demo\tdemo.fetch:14\tget.inner\tfs_write\t*.write_text\n")
+    out = tmp_path / "out"
+    assert slices.main(["--map", str(map_path), "--out", str(out), "--root", str(root), "--sites", str(sites)]) == 0
+    assert (out / "index.tsv").read_text() == "demo.fetch\t10\t16\tdemo.fetch__get.slice.json\n"
+    sites.write_text("hypergumbo-demo\tdemo.fetch:29\tget\tnetwork\turllib.request.urlopen\n")
+    assert slices.main(["--map", str(map_path), "--out", str(out), "--root", str(root), "--sites", str(sites)]) == 2
 
 
 def test_a_package_module_is_found_as_its_init_file(tmp_path: Path) -> None:

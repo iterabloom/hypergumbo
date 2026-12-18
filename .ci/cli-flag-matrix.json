@@ -120,6 +120,12 @@
     "--home",
     "-h"
   ],
+  "install-backend": [
+    "--check",
+    "--help",
+    "--quiet",
+    "-h"
+  ],
   "install-embeddings": [
     "--check",
     "--help",

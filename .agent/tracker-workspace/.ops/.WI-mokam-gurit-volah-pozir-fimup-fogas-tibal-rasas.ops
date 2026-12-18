@@ -1,0 +1,19 @@
+- op: create  # 8520
+  at: '2026-12-17T06:47:34Z'  # 8520
+  by: agent  # 8520
+  actor: jgstern_agent  # 8520
+  clock: 1  # 8520
+  nonce: '8520'  # 8520
+  data:  # 8520
+    kind: work_item  # 8520
+    title: "Eight CLI behaviours or messages disagree with what they claim, seen in the docstring audit before 11.2.0"  # 8520
+    status: todo_soft  # 8520
+    priority: 3  # 8520
+    parent:  # 8520
+    tags: []  # 8520
+    isbefore: []  # 8520
+    duplicate_of: []  # 8520
+    not_duplicate_of: []  # 8520
+    pr_ref:  # 8520
+    description: "Found by reading the code in the docstring audit before 11.2.0; none is reproduced by a run.\n- cli.py, routes empty-result hint: never counts db_query or subprocess_call nodes, which are kind call_site with meta.call_kind.\n- cli.py, max_handler_slices: keeps the first handlers in emission order (all_symbols), not the most central ones (ranked_symbols).\n- cli.py, _higher_fidelity_backends_available: checks only rust-analyzer, not scip-python, scip-typescript or scip-java.\n- cli.py, cache-clear: when a concurrent run sweeps our .partial, the archive is skipped but the cache entry is still removed, so that soft-deleted archive may be lost.\n- partial_install_warnings.py: 'Enable per run: --backend rust-analyzer' is shown with only the program installed, where --backend exits with 'is not set up yet'.\n- Wrong strings: test-coverage says 'test-call edges' and 'inbound calls from test files' for a count of tests; INPUT_HELP on jank, which never runs a fresh analysis; install-embeddings help leaves out the model download; catalog-inventory epilog says 156 YAML files, there are 197.\n- remove-extras removes rustup's rust-analyzer component even when the user added it (as in 11.1.0).\nCLOSE WHEN: each line is fixed with a test, or refused with a reason."  # 8520
+    fields: {}  # 8520

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Write one forward slice per function that holds an I/O allowlist site.
 
-    scripts/site-slices --map self-map.json --out slices/ [--hops 2]
+    scripts/site-slices --map self-map.json --out slices/ [--hops 2] [--sites sites.tsv] [--allow-untyped]
 
 WHAT IT IS FOR. `scripts/show-site` prints the function around an allowlisted
 site and NAMES what it reads and calls. A claim often rests on a body behind
@@ -27,6 +27,16 @@ THE ENTRY is the outermost def around the site (as show-site prints it) AND
 every def nested in it: a nested def is a node of its own, and what it calls
 is reached from the function a reader is shown.
 
+WHICH SITES. Those `check-io-allowlist --list` prints, or, with `--sites`, the
+rows of a file it wrote (docs/reviewing-the-io-allowlist.md keeps the
+tracker's out that way).
+
+A TYPED MAP, OR A REFUSAL. Without the scip-python pass the map does not know
+which class a method call goes to, so a slice misses what such calls reach.
+Both of that backend's switches (the opt-in, the binary on PATH) fall back to
+the plain map without a word, so the map is checked: exit 1, with the
+reason, when the pass contributed nothing, unless `--allow-untyped`.
+
 Output: `<out>/<module>__<function>.slice.json`, the `hypergumbo slice
 --inline` envelope (feature.nodes, feature.edges, feature.entry_nodes,
 feature.node_depths, feature.limits_hit), and `<out>/index.tsv`
@@ -47,11 +57,14 @@ ROOT = Path(__file__).resolve().parents[1]
 CALLABLE = ("function", "method")
 
 
-def listed_sites(root: Path) -> dict[tuple[str, str], set[int]]:
-    """(package, dotted module) -> the lines `check-io-allowlist --list` names."""
-    listing = [sys.executable, str(root / "scripts" / "check-io-allowlist"), "--list"]
-    out = subprocess.run(listing, cwd=root, capture_output=True, text=True,  # noqa: S603  # nosec B603 - fixed argv
-                         check=True).stdout
+def listed_sites(root: Path, sites_file: Path | None = None) -> dict[tuple[str, str], set[int]]:
+    """(package, dotted module) -> the lines `check-io-allowlist --list` names, or the file it wrote names."""
+    if sites_file:
+        out = sites_file.read_text(encoding="utf-8")
+    else:
+        listing = [sys.executable, str(root / "scripts" / "check-io-allowlist"), "--list"]
+        out = subprocess.run(listing, cwd=root, capture_output=True, text=True,  # noqa: S603  # nosec B603 - fixed argv
+                             check=True).stdout
     sites: dict[tuple[str, str], set[int]] = defaultdict(set)
     for row in out.splitlines():
         package, module_line = row.split("\t")[:2]
@@ -72,13 +85,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", required=True, type=Path, help="directory to write the slices into")
     parser.add_argument("--hops", type=int, default=2, help="traversal depth (default 2)")
     parser.add_argument("--root", type=Path, default=ROOT, help="repository root")
+    parser.add_argument("--sites", type=Path, help="a file check-io-allowlist --list wrote (default: run it)")
+    parser.add_argument("--allow-untyped", action="store_true", help="accept a map the scip-python pass did not type")
     args = parser.parse_args(argv)
 
     from hypergumbo_core.cli import add_schema_envelope
     from hypergumbo_core.ir import Edge, Symbol
     from hypergumbo_core.slice import SliceQuery, slice_graph
 
+    from hypergumbo_core.test_only_reachability import pass_contribution_problem
+
     behaviour_map = json.loads(args.map.read_text(encoding="utf-8"))
+    untyped = pass_contribution_problem(behaviour_map, "scip_python")
+    if untyped and not args.allow_untyped:
+        print(f"site-slices: the map is not typed ({untyped}); build it with HYPERGUMBO_SCIP_PYTHON=1 "
+              "and scip-python on PATH, or pass --allow-untyped", file=sys.stderr)
+        return 1
     schema_version = behaviour_map.get("schema_version", "0.1.0")
     raw_nodes = {n["id"]: n for n in behaviour_map.get("nodes", [])}
     raw_edges = {e["id"]: e for e in behaviour_map.get("edges", [])}
@@ -91,7 +113,7 @@ def main(argv: list[str] | None = None) -> int:
 
     entries: dict[tuple[str, str], list] = {}  # (module, outermost def) -> [outermost, nested...]
     lost = []
-    for (package, module), lines in sorted(listed_sites(args.root).items()):
+    for (package, module), lines in sorted(listed_sites(args.root, args.sites).items()):
         if not package.startswith("hypergumbo"):
             continue  # a scripts/ site: not under packages/*/src, not in the map's shipped tree
         path = source_path(args.root, package, module)
