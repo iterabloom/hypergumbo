@@ -5486,7 +5486,10 @@ def cmd_add_extras(args: argparse.Namespace) -> int:
     for name, row_available, install, _uninstall in rows:
         if not args.quiet:
             print(f"=== {_pretty_extras_name(name)} ===")
-        detail = _backend_from_now_on(name) if name in _BACKEND_LANGUAGES else ""
+        detail = (
+            f"{_BACKEND_LANGUAGES[name]} {_backend_from_now_on(name)}"
+            if name in _BACKEND_LANGUAGES else ""
+        )
         if row_available():
             outcomes.append(("already here", name, ""))
         else:
