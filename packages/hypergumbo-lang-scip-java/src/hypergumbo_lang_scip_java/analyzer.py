@@ -39,6 +39,7 @@ Kotlin standard library or a dependency is not an edge.
 """
 from __future__ import annotations
 
+import sys
 import warnings
 from pathlib import Path
 from typing import Callable, Optional
@@ -51,7 +52,6 @@ from hypergumbo_core.analyze.registry import (
     MergeAnchor,
     register_analyzer,
 )
-from hypergumbo_core.install_steps import scip_java_install_steps
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, Symbol
 from hypergumbo_core.pass_silence import (
     BACKEND_DISABLED,
@@ -113,6 +113,12 @@ def analyze_jvm_with_scip_impl(
     do_translate = translate if translate is not None else translate_scip_java_to_hg
     emit = log if log is not None else _emit_user_warning
     recorded = run_recording_log(run, emit)
+    # Said here, not after the analysis: this is the moment the code runs.
+    sys.stderr.write(
+        f"scip-java is running the build of {repo_root} as you: its scripts, its plugins, "
+        "and whatever they download.\n"
+        "  Disable per run: --backend tree-sitter\n",
+    )
     try:
         # The scratch directory is the ``tmp_artifact`` zone's, not a raw
         # ``tempfile.TemporaryDirectory`` outside every zone.
@@ -126,7 +132,7 @@ def analyze_jvm_with_scip_impl(
         # went away after the gate found it.
         missing = isinstance(exc, (ScipJavaNotInstalled, ScipJavaNoBuild))
         steps = (
-            f"\n\n{scip_java_install_steps()}"
+            "\n\nTo set it up:  hypergumbo install-backend scip-java"
             if isinstance(exc, ScipJavaNotInstalled) and not isinstance(exc, ScipJavaRefused)
             else ""
         )

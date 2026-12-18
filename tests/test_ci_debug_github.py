@@ -513,6 +513,144 @@ class TestAStepOnASiblingGateIsFetchedByName:
 
 
 
+# (INV-libib). A Woodpecker MATRIX is ONE pipeline holding one workflow per
+# leg; each leg publishes its own context (``.../nightly/<n>``) whose
+# target_url ends in that workflow's index (its ``pid``). The shape below is a
+# real one (pipeline 7790, 2026-12-16): four ``nightly`` workflows, each with
+# its own ``environ``, the same step names in each, and only leg 4 red. The
+# fetcher used to read the index off the URL and throw it away, then pick
+# from every leg's steps flattened into one list -- so every leg name, and the
+# step name, returned LEG 1's log, a green 3.10 transcript for a red 3.13 leg.
+_STATUS_MATRIX = json.dumps({
+    "state": "failure",
+    "statuses": [
+        {"state": "failure" if leg == 4 else "success",
+         "context": f"ci/woodpecker/cron/nightly/{leg}",
+         "target_url": f"https://wp.example/repos/1/pipeline/300/{leg}"}
+        for leg in (1, 2, 3, 4)
+    ],
+})
+_PIPELINE_300 = json.dumps({"workflows": [
+    {"pid": leg, "name": "nightly",
+     "state": "failure" if leg == 4 else "success",
+     "environ": {"PYTHON_VERSION": f"3.1{leg - 1}"},
+     "children": [
+         {"id": 400 + leg, "name": "git", "state": "success", "exit_code": 0},
+         {"id": 500 + leg, "name": "test-matrix",
+          "state": "failure" if leg == 4 else "success",
+          "exit_code": 1 if leg == 4 else 0},
+     ]}
+    for leg in (1, 2, 3, 4)
+]})
+
+
+class TestAMatrixLegIsFetchedByItsOwnName:
+    """Each leg of a matrix resolves to ITS OWN log, and the output says
+    which leg it is."""
+
+    _WP = TestAStepOnASiblingGateIsFetchedByName._WP
+
+    def _run(self, tmp_path, args, *, pipeline=_PIPELINE_300):
+        repo = fake_repo(tmp_path, "https://github.com/o/r.git")
+        bindir = bindir_with_fakes(tmp_path)
+        logs = [
+            {"match": f"GET https://wp.example/api/repos/1/logs/300/{step}",
+             "code": 200, "body": _log_body(f"transcript of step {step}\n")}
+            for leg in (1, 2, 3, 4) for step in (400 + leg, 500 + leg, 600 + leg)
+        ]
+        return run_script(
+            "ci-debug", repo, args,
+            fixtures=[
+                {"match": "/commits/", "code": 200, "body": _STATUS_MATRIX},
+                {"match": "GET https://wp.example/api/repos/1/pipelines/300",
+                 "code": 200, "body": pipeline},
+                *logs,
+            ],
+            env={**_GH, **self._WP}, bindir=bindir,
+        )
+
+    @staticmethod
+    def _fetched(logs):
+        return [u.rsplit("/logs/300/", 1)[1] for u in _urls(logs)
+                if "/logs/300/" in u]
+
+    def test_every_leg_name_returns_a_different_log(self, tmp_path):
+        """The item's own evidence was four byte-identical logs."""
+        seen = {}
+        for leg in (1, 2, 3, 4):
+            (tmp_path / str(leg)).mkdir()
+            r, logs = self._run(tmp_path / str(leg), ("logs", f"nightly/{leg}"))
+            assert r.returncode == 0, r.stdout + r.stderr
+            seen[leg] = r.stdout
+            want = 500 + leg if leg == 4 else None
+            fetched = self._fetched(logs)
+            assert len(fetched) == 1, fetched
+            # Each leg's own steps are 40<leg> and 50<leg>.
+            assert fetched[0] in (f"40{leg}", f"50{leg}"), (leg, fetched)
+            if want:
+                assert fetched == [str(want)], "the red leg's FAILED step"
+        assert len(set(seen.values())) == 4, seen
+
+    def test_a_step_name_lands_on_the_red_legs_step(self, tmp_path):
+        r, logs = self._run(tmp_path, ("logs", "test-matrix"))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert self._fetched(logs) == ["504"], (
+            "test-matrix failed on leg 4 only; leg 1's green transcript is "
+            f"not its log: {self._fetched(logs)}"
+        )
+        assert "PYTHON_VERSION=3.13" in r.stderr, r.stderr
+
+    def test_no_name_lands_on_the_red_leg(self, tmp_path):
+        r, logs = self._run(tmp_path, ("logs",))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert self._fetched(logs) == ["504"], self._fetched(logs)
+
+    def test_a_name_every_leg_carries_prefers_the_red_leg_and_says_so(
+        self, tmp_path,
+    ):
+        r, logs = self._run(tmp_path, ("logs", "nightly"))
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert self._fetched(logs) == ["504"], self._fetched(logs)
+        assert "nightly/4" in r.stderr and "nightly/1" in r.stderr, (
+            f"which leg was shown, and which others the name covers:\n{r.stderr}"
+        )
+
+    def test_a_green_leg_named_by_step_and_leg_shows_that_leg(self, tmp_path):
+        """`nightly/2` names leg 2; its default step is its LAST, since none
+        of its steps failed -- never leg 4's red step."""
+        r, logs = self._run(tmp_path, ("logs", "nightly/2"))
+        assert self._fetched(logs) == ["502"], self._fetched(logs)
+        assert "PYTHON_VERSION=3.11" in r.stderr, r.stderr
+
+    def test_a_step_only_one_leg_carries_is_fetched_from_that_leg(
+        self, tmp_path,
+    ):
+        """The step search across gates asks the leg a status points at, not
+        the whole pipeline: the red leg 4 is searched first, and its pipeline
+        DOES carry `coverage-report` -- on leg 2 only."""
+        workflows = json.loads(_PIPELINE_300)["workflows"]
+        workflows[1]["children"].append(
+            {"id": 602, "name": "coverage-report", "state": "success",
+             "exit_code": 0})
+        r, logs = self._run(tmp_path, ("logs", "coverage-report"),
+                            pipeline=json.dumps({"workflows": workflows}))
+        assert self._fetched(logs) == ["602"], (
+            f"{self._fetched(logs)}\n{r.stdout}{r.stderr}")
+        assert "PYTHON_VERSION=3.11" in r.stderr, r.stderr
+
+    def test_a_leg_the_pipeline_does_not_hold_is_said_not_swapped(
+        self, tmp_path,
+    ):
+        """The status points at workflow 4; a pipeline listing only legs 1-3
+        must not hand back leg 1 in its place."""
+        three = json.dumps({"workflows": json.loads(_PIPELINE_300)["workflows"][:3]})
+        r, logs = self._run(tmp_path, ("logs", "nightly/4"), pipeline=three)
+        # `ci-debug logs` reports a failed fetch in words at rc 0 (cmd_logs).
+        assert "Could not retrieve log" in r.stdout, r.stdout
+        assert self._fetched(logs) == [], self._fetched(logs)
+        assert "no workflow #4" in r.stderr, r.stderr
+
+
 class TestPrBody:
     """``pr-body`` — a PR's description text, through an approved script.
 

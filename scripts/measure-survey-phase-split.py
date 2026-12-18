@@ -67,6 +67,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+from plain_map import plain_map  # noqa: E402
+
 # Modules holding phase callables. Pre-imported so that names which
 # ``run_survey`` imports INSIDE its own body (sketch, taxonomy,
 # framework_patterns, fingerprint) are already resolvable at patch time — an
@@ -271,6 +274,7 @@ def _pass_totals(runs: List[Any]) -> Dict[str, float]:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    plain_map()
     ap = argparse.ArgumentParser(
         description="Attribute a cold run_survey wall-clock to pipeline phases.",
     )

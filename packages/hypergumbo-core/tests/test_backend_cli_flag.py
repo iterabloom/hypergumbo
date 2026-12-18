@@ -241,8 +241,8 @@ class TestBackendIntegrationGate:
         # still try to engage SCIP and fail less clearly.
         assert ENV_VAR not in os.environ
         err = capsys.readouterr().err
-        assert "hypergumbo-lang-rust-analyzer" in err
-        assert "not installed" in err
+        assert "--backend rust-analyzer isn't set up yet" in err
+        assert "hypergumbo install-backend rust-analyzer" in err
 
     def test_backend_equals_rust_analyzer_errors_when_integration_missing(
         self, capsys: pytest.CaptureFixture[str],
@@ -299,9 +299,8 @@ class TestBackendBinaryGate:
         # still try to engage SCIP and fail less clearly.
         assert ENV_VAR not in os.environ
         err = capsys.readouterr().err
-        assert "--backend rust-analyzer needs the 'rust-analyzer' binary" in err
-        assert "rustup component add rust-analyzer" in err
-        assert "rust-analyzer --version" in err and "Reference: https://" in err
+        assert "--backend rust-analyzer isn't set up yet" in err
+        assert "hypergumbo install-backend rust-analyzer" in err
 
     def test_backend_equals_form_also_gates_on_binary(
         self, capsys: pytest.CaptureFixture[str],
@@ -320,7 +319,7 @@ class TestBackendBinaryGate:
         assert exc_info.value.code != 0
         assert ENV_VAR not in os.environ
         err = capsys.readouterr().err
-        assert "--backend rust-analyzer needs the 'rust-analyzer' binary" in err
+        assert "--backend rust-analyzer isn't set up yet" in err
         assert ENV_VAR not in os.environ
 
     def test_backend_rust_analyzer_passes_when_integration_present(
@@ -432,16 +431,16 @@ class TestTheScipPythonArmOfTheFlag:
     def test_scip_python_is_an_accepted_choice(self) -> None:
         assert build_parser().parse_args(["--backend", "scip-python", "cache-status"]).backend == "scip-python"
 
-    def test_missing_integration_exits_two_naming_the_package(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_a_missing_package_exits_two_saying_how_to_set_it_up(self, capsys: pytest.CaptureFixture[str]) -> None:
         with patch("hypergumbo_core.scip_python_install.is_scip_python_integration_installed", return_value=False):
             with pytest.raises(SystemExit) as exc_info:
                 main(["--backend", "scip-python", "cache-status", "--quiet"])
         assert exc_info.value.code == 2
         assert PY_ENV_VAR not in os.environ
         err = capsys.readouterr().err
-        assert "hypergumbo-lang-scip-python" in err and "not installed" in err
+        assert "hypergumbo install-backend scip-python" in err and "pipx" not in err
 
-    def test_missing_binary_exits_two_with_the_install_steps(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_a_missing_binary_exits_two_the_same_way(self, capsys: pytest.CaptureFixture[str]) -> None:
         with patch("hypergumbo_core.scip_python_install.is_scip_python_integration_installed", return_value=True), \
              patch("hypergumbo_core.scip_python_install.is_scip_python_available", return_value=False):
             with pytest.raises(SystemExit) as exc_info:
@@ -449,8 +448,8 @@ class TestTheScipPythonArmOfTheFlag:
         assert exc_info.value.code == 2
         assert PY_ENV_VAR not in os.environ
         err = capsys.readouterr().err
-        assert 'npm install -g --prefix "$HOME/.local" @sourcegraph/scip-python@0.6.6' in err
-        assert "scip-python --version" in err and "Reference: https://" in err
+        assert "hypergumbo install-backend scip-python" in err
+        assert "leave out --backend scip-python: hypergumbo then reads Python" in err
 
     def test_present_and_available_sets_the_transport(self) -> None:
         with patch("hypergumbo_core.scip_python_install.is_scip_python_integration_installed", return_value=True), \

@@ -133,7 +133,7 @@ def test_the_umbrella_row_answers_what_install_embeddings_check_answers(
 
 def test_add_extras_upgrades_an_outdated_install_to_the_one_requirement() -> None:
     ok = MagicMock(returncode=0, stderr=b"")
-    args = argparse.Namespace(check=False, skip="grammars,gitleaks,rust-analyzer", quiet=True)
+    args = argparse.Namespace(check=False, skip="grammars,gitleaks,scip-python,scip-typescript,scip-java,rust-analyzer", quiet=True)
     with patch.object(cli, "_is_embeddings_available", return_value=True), \
             patch.object(cli, "_get_embeddings_version", return_value="5.2.2"), \
             patch.object(cli, "_embedding_models_cached", return_value=True), \

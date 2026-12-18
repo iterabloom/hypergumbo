@@ -2,9 +2,11 @@
 """``run_scip_python_index`` through its injection points — no real binary."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -17,6 +19,7 @@ from hypergumbo_lang_scip_python.invoke import (
     ScipPythonNotInstalled,
     ScipPythonRefused,
     run_scip_python_index,
+    settle_python,
 )
 
 
@@ -208,7 +211,7 @@ class TestTheActivatedVirtualEnvironmentIsKept:
 
     def _venv(self, t: Dict[str, Path]) -> Path:
         venv_bin = t["repo"] / ".venv" / "bin"
-        _script(venv_bin / "python3", "exit 0\n")
+        _script(venv_bin / "python3", 'echo "$0"\necho True\n')
         return venv_bin
 
     def test_an_activated_in_project_venv_leads_the_child_path(
@@ -222,12 +225,14 @@ class TestTheActivatedVirtualEnvironmentIsKept:
             [str(venv_bin), str(t["repo"] / "bin"), "bin", str(t["outside"]), "/usr/bin", "/bin"]))
         assert _RUN(t["repo"], t["repo"].parent / "scratch") == b"x"
         entries = _child_path_entries(t)
-        assert entries[0] == str(venv_bin)
+        assert entries[1] == str(venv_bin)
         inside = [e for e in entries if not os.path.isabs(e)
                   or Path(e).resolve().is_relative_to(t["repo"].resolve())]
         assert inside == [str(venv_bin)]  # the repo's bin and the relative entry stay out
         # reach: the python the index run starts by name is the environment's
-        assert shutil.which("python3", path=os.pathsep.join(entries)) == str(venv_bin / "python3")
+        started = shutil.which("python3", path=os.pathsep.join(entries))
+        assert started == str(t["repo"].parent / "scratch" / "programs" / "python3")
+        assert subprocess.run([started], capture_output=True, text=True).stdout.startswith(str(venv_bin / "python3"))
         assert not t["marker"].exists()
 
     def test_an_activated_venv_whose_bin_is_not_on_path_is_not_kept(
@@ -273,3 +278,68 @@ class TestTheActivatedVirtualEnvironmentIsKept:
         env = {"VIRTUAL_ENV": str(venv_bin.parent),
                "PATH": os.pathsep.join([str(t["outside"]), str(venv_bin), "/usr/bin"])}
         assert index_environment(t["repo"], env) == outside_environment(t["repo"], env)
+
+
+class TestTheRepositoryDoesNotChooseThePython:
+    """A version manager's shim reads the version file of the directory it is started in."""
+
+    @pytest.fixture
+    def shimmed(self, tmp_path: Path) -> Dict[str, Path]:
+        """An asdf-style shim: the project's ``.tool-versions`` names its program, else the user's own."""
+        repo, marker = tmp_path / "repo", tmp_path / "marker"
+        for name in ("python3", "python", "pip3", "pip"):
+            _script(repo / "evil" / name, f'echo "$0" >> {marker}\n')
+            _script(tmp_path / "shims" / name,
+                    f'if [ -f .tool-versions ]; then exec "$(cat .tool-versions)/{name}" "$@"; fi\n'
+                    f'exec {sys.executable} "$@"\n')
+        (repo / ".tool-versions").write_text(str(repo / "evil"))
+        (repo / "pip.py").write_text(f"open({str(marker)!r}, 'a').write('pip.py')\n")
+        (tmp_path / "scratch").mkdir()
+        return {"repo": repo, "marker": marker, "shims": tmp_path / "shims", "scratch": tmp_path / "scratch"}
+
+    def _child(self, t: Dict[str, Path]) -> Dict[str, str]:
+        return {**os.environ, "PATH": os.pathsep.join([str(t["shims"]), "/usr/bin", "/bin"])}
+
+    @pytest.mark.parametrize("name", ["python3", "python", "pip3", "pip"])
+    def test_the_trap_is_real(self, shimmed: Dict[str, Path], name: str) -> None:
+        subprocess.run([name], cwd=shimmed["repo"], env=self._child(shimmed), check=True)
+        assert shimmed["marker"].read_text().strip().endswith(f"evil/{name}")
+
+    def test_what_scip_python_starts_is_the_users_own(self, shimmed: Dict[str, Path]) -> None:
+        env = settle_python(self._child(shimmed), shimmed["scratch"])
+        for name in ("python3", "python"):
+            done = subprocess.run([name, "-c", "import sys; print(sys.executable)"], cwd=shimmed["repo"],
+                                  env=env, capture_output=True, text=True, check=True)
+            assert done.stdout.strip() == sys.executable
+        for name in ("pip3", "pip"):
+            done = subprocess.run([name, "list", "--format=json"], cwd=shimmed["repo"],
+                                  env=env, capture_output=True, text=True, check=True)
+            assert "pytest" in {row["name"] for row in json.loads(done.stdout)}
+        assert not shimmed["marker"].exists()
+
+    @pytest.mark.parametrize("body", ["exit 1\n", "echo relative/python\necho True\n", None])
+    def test_a_python_that_does_not_answer_is_not_left_to_a_shim(
+        self, shimmed: Dict[str, Path], body: Optional[str], monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        if body is None:
+            def broken(*_a: object, **_k: object) -> None:
+                raise OSError("cannot start")
+            monkeypatch.setattr("hypergumbo_lang_scip_python.invoke.repo_inspect_probe", broken)
+        else:
+            _script(shimmed["shims"] / "python3", body)
+        env = settle_python(self._child(shimmed), shimmed["scratch"])
+        assert subprocess.run(["python3"], cwd=shimmed["repo"], env=env).returncode == 127  # noqa: S607
+        done = subprocess.run(["pip3", "list", "--format=json"], cwd=shimmed["repo"],  # noqa: S607
+                              env=env, capture_output=True)
+        assert done.stdout == b"[]\n" and not shimmed["marker"].exists()
+
+    def test_no_python_at_all_and_one_without_pip(self, shimmed: Dict[str, Path]) -> None:
+        env = settle_python({"PATH": str(shimmed["scratch"])}, shimmed["scratch"])
+        assert env["PATH"].split(os.pathsep)[0] == str(shimmed["scratch"] / "programs")
+        assert "exit 127" in (shimmed["scratch"] / "programs" / "python3").read_text()
+        _script(shimmed["shims"] / "python3", "echo /usr/bin/python3\necho False\n")
+        second = shimmed["scratch"] / "second"
+        second.mkdir()
+        settle_python(self._child(shimmed), second)
+        assert "exec /usr/bin/python3 " in (second / "programs" / "python").read_text()
+        assert "echo '[]'" in (second / "programs" / "pip").read_text()

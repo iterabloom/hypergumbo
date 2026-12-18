@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hypergumbo-lang-scip-java"
-version = "11.1.0"
+version = "11.2.0"
 description = "SCIP-backed Java and Kotlin analyzer for hypergumbo (scip-java integration)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,8 +18,8 @@ classifiers = [
   "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = [
-  "hypergumbo-core==11.1.0",
-  "hypergumbo-lang-mainstream==11.1.0",
+  "hypergumbo-core==11.2.0",
+  "hypergumbo-lang-mainstream==11.2.0",
 ]
 
 [project.entry-points."hypergumbo.analyzers"]

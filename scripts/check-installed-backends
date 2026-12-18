@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Do the four type-checker backends still install, and still answer?
+
+Two things can go wrong without a line of hypergumbo changing: a pinned download
+disappears or changes, and a real program stops giving the answer the recorded
+tests hold. So this runs the real thing: ``hypergumbo install-backend`` into an
+empty folder, then one small sample per language through ``hypergumbo survey
+--backend <name>``, and looks for the call each sample was written around. Each
+is a call the built-in analyzer cannot place by name alone (two classes share the
+method name), and it must come from the backend (``origin`` holds ``scip``).
+
+The Rust sample's answer is also behind a build script, and the Java one behind a
+Maven build: this RUNS them, which is safe because they are the few lines below.
+
+Usage: check-installed-backends [--keep-installed] [NAME ...]   (default: all four)
+
+``--keep-installed`` uses what is installed already instead of a fresh copy.
+Exit codes: 0 every answer found, 1 one is missing or an install failed.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Sample:
+    """Files to write, and the call to find: the caller's name, the called method's line."""
+
+    files: "dict[str, str]"
+    caller: str
+    callee_file: str
+    callee_line: int
+
+
+SAMPLES = {
+    "scip-python": Sample({
+        "shapes.py": "class Circle:\n    def area(self):\n        return 3\n\n\n"
+                     "class Square:\n    def area(self):\n        return 4\n\n\ndef make():\n    return Square()\n",
+        "use.py": "from shapes import make\n\n\ndef total():\n    return make().area()\n",
+    }, "total", "shapes.py", 7),
+    "scip-typescript": Sample({
+        "tsconfig.json": '{"compilerOptions": {"target": "es2020", "module": "commonjs"}, "include": ["*.ts"]}\n',
+        "shapes.ts": "export class Circle {\n  area() { return 3; }\n}\nexport class Square {\n  area() { return 4; }\n}\n"
+                     "export function make() { return new Square(); }\n",
+        "use.ts": 'import { make } from "./shapes";\nexport function total() {\n  return make().area();\n}\n',
+    }, "total", "shapes.ts", 5),
+    "rust-analyzer": Sample({
+        "Cargo.toml": '[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n',
+        "build.rs": 'fn main() {\n    let out = std::env::var("OUT_DIR").unwrap();\n'
+                    '    std::fs::write(format!("{out}/made.rs"), "pub fn make() -> Square { Square }").unwrap();\n}\n',
+        "src/lib.rs": "pub struct Circle;\npub struct Square;\nimpl Circle {\n    pub fn area(&self) -> u32 { 3 }\n}\n"
+                      "impl Square {\n    pub fn area(&self) -> u32 { 4 }\n}\n"
+                      'include!(concat!(env!("OUT_DIR"), "/made.rs"));\n'
+                      "pub fn total() -> u32 {\n    make().area()\n}\n",
+    }, "total", "src/lib.rs", 7),
+    "scip-java": Sample({
+        "pom.xml": '<project xmlns="http://maven.apache.org/POM/4.0.0">\n  <modelVersion>4.0.0</modelVersion>\n'
+                   "  <groupId>sample</groupId>\n  <artifactId>sample</artifactId>\n  <version>1</version>\n"
+                   "  <properties>\n    <maven.compiler.source>17</maven.compiler.source>\n"
+                   "    <maven.compiler.target>17</maven.compiler.target>\n"
+                   "    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n  </properties>\n</project>\n",
+        "src/main/java/sample/Circle.java": "package sample;\n\npublic class Circle {\n    int area() { return 3; }\n}\n",
+        "src/main/java/sample/Square.java": "package sample;\n\npublic class Square {\n    int area() { return 4; }\n}\n",
+        "src/main/java/sample/Use.java": "package sample;\n\npublic class Use {\n    static Square make() { return new Square(); }\n"
+                                         "    static int total() { return make().area(); }\n}\n",
+    }, "total", "src/main/java/sample/Square.java", 4),
+}
+
+
+def found(survey: "dict[str, object]", sample: Sample) -> bool:
+    """Whether the map holds the sample's call, from the backend."""
+    nodes = {node["id"]: node for node in survey["nodes"]}  # type: ignore[index,attr-defined]
+    for edge in survey["edges"]:  # type: ignore[attr-defined]
+        src, dst = nodes.get(edge["src"]), nodes.get(edge["dst"])
+        if (edge["type"] == "calls" and src and dst and "scip" in (edge.get("origin") or [])
+                and src["name"].split(".")[-1].split("::")[-1].startswith(sample.caller)
+                and dst["path"].endswith(sample.callee_file)
+                and dst["span"]["start_line"] == sample.callee_line):
+            return True
+    return False
+
+
+def answers(name: str, sample: Sample, scratch: Path, env: "dict[str, str]") -> bool:
+    """Analyse one sample with its backend; True when the call is there."""
+    repo, out = scratch / name, scratch / f"{name}.json"
+    for path, text in sample.files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text, encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)  # noqa: S603, S607
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "hypergumbo_core", "survey", str(repo), "--backend", name, "--out", str(out)],
+        env=env, capture_output=True, text=True)
+    ok = done.returncode == 0 and out.exists() and found(json.loads(out.read_text(encoding="utf-8")), sample)
+    print(f"{name}: {'the call is there' if ok else 'THE CALL IS MISSING'}", flush=True)
+    if not ok:
+        print(f"  survey exited {done.returncode}\n" + "\n".join(f"  {line}" for line in done.stderr.splitlines()[-25:]))
+    return ok
+
+
+def main(argv: "list[str] | None" = None) -> int:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("names", nargs="*", metavar="NAME", help=f"any of {', '.join(SAMPLES)} (default: all)")
+    parser.add_argument("--keep-installed", action="store_true", help="use what is installed, install nothing")
+    args = parser.parse_args(argv)
+    names = args.names or list(SAMPLES)
+    if unknown := set(names) - set(SAMPLES):
+        parser.error(f"unknown backend: {', '.join(sorted(unknown))}")
+    with tempfile.TemporaryDirectory(prefix="hg-installed-backends-") as scratch:
+        # Nothing the others do: each sample is about one backend.
+        env = {**os.environ, "XDG_CACHE_HOME": f"{scratch}/cache", "HYPERGUMBO_RUST_ANALYZER": "0",
+               "HYPERGUMBO_SCIP_PYTHON": "0", "HYPERGUMBO_SCIP_JAVA": "0", "HYPERGUMBO_SCIP_TYPESCRIPT": "0"}
+        if not args.keep_installed:
+            env["XDG_DATA_HOME"] = f"{scratch}/data"
+            install = [sys.executable, "-m", "hypergumbo_core", "install-backend", *names]
+            if subprocess.run(install, env=env).returncode:  # noqa: S603
+                return 1
+        results = [answers(name, SAMPLES[name], Path(scratch), env) for name in names]
+    return 0 if all(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -197,7 +197,7 @@ class TestFailuresKeepTheirCode:
             index=_raising(ScipTypescriptNotInstalled("gone")))
         assert result.skipped is True and result.skip_reason_code == DEPENDENCY_UNAVAILABLE
         assert len(logged) == 1
-        assert "did not run" in logged[0] and "scip-typescript --version" in logged[0]
+        assert "did not run" in logged[0] and "hypergumbo install-backend scip-typescript" in logged[0]
 
     def test_a_refused_binary_is_a_skip_with_the_reason_and_no_install_steps(
         self, tmp_path: Path,
@@ -209,7 +209,7 @@ class TestFailuresKeepTheirCode:
             index=_raising(ScipTypescriptRefused("'node' resolves inside the analysed repository")))
         assert result.skipped is True and result.skip_reason_code == DEPENDENCY_UNAVAILABLE
         assert "inside the analysed repository" in (result.skip_reason or "")
-        assert len(logged) == 1 and "--version" not in logged[0]
+        assert len(logged) == 1 and "install-backend" not in logged[0]
 
     def test_bytes_that_are_no_index_are_a_crash_without_install_steps(self, tmp_path: Path) -> None:
         logged: List[str] = []

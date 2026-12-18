@@ -18,8 +18,10 @@ The ZONE-ENFORCED ones are not: :func:`cache_rmtree`, :func:`cache_unlink`,
 :func:`tmp_artifact_write_bytes`, :func:`tmp_artifact_rmtree`,
 :func:`tmp_artifact_extract` (``dest`` and
 every archive member; non-regular tar members refused) and
-:func:`install_artifact_copy`, :func:`install_artifact_chmod` and
-:func:`install_artifact_unlink` first resolve the path and raise
+:func:`install_artifact_copy`, :func:`install_artifact_chmod`,
+:func:`install_artifact_unlink` and the four ``backend_tools_*`` wrappers
+(``dest`` and every archive member for :func:`backend_tools_extract`) first
+resolve the path and raise
 :class:`SafetyZoneViolation` if it escapes its zone root (symlinks
 included). That check is a real runtime guard, not a label.
 
@@ -61,10 +63,13 @@ How to use — the full wrapper inventory, by zone:
   :func:`tmp_artifact_mkdir`, :func:`tmp_artifact_dir` (a context-managed
   scratch directory), and the zone-enforced :func:`tmp_artifact_write_bytes`,
   :func:`tmp_artifact_rmtree` and :func:`tmp_artifact_extract`.
-- **install_artifact** (the installed gitleaks binary under ``~/.local/bin``):
-  :func:`install_artifact_mkdir`, and the zone-enforced
-  :func:`install_artifact_copy`, :func:`install_artifact_chmod` and
-  :func:`install_artifact_unlink`.
+- **install_artifact** (the installed gitleaks binary under ``~/.local/bin``,
+  and the programs ``install-backend`` keeps under
+  ``tool_path.backend_tools_root()``): :func:`install_artifact_mkdir`, and the
+  zone-enforced :func:`install_artifact_copy`, :func:`install_artifact_chmod`,
+  :func:`install_artifact_unlink`, :func:`backend_tools_mkdir`,
+  :func:`backend_tools_write`, :func:`backend_tools_remove` and
+  :func:`backend_tools_extract`.
 
 - **repo_inspection** — not writes at all. This family wraps SUBPROCESS
   launches against the analysed repository so the taint pass can bin them
@@ -84,9 +89,9 @@ How to use — the full wrapper inventory, by zone:
   ``--home``).
 - **developer_checkout** — :func:`developer_checkout_write`, the example tree
   the repo-tier offer places in ``~/hypergumbo`` on a "y" (ADR-0047 ruling 9).
-- **analyser_backend** — the SCIP indexers (opt-in, except scip-typescript, which
-  is on by default whenever its binary is installed:
-  ``backend_selection.SCIP_TYPESCRIPT_DEFAULT``), which READ the analysed
+- **analyser_backend** — the SCIP indexers (scip-python and scip-typescript run
+  whenever they are installed, rust-analyzer and scip-java only after a yes:
+  ADR-0045 ruling 9), which READ the analysed
   repository and act on it, so they sit outside ``repo_inspection`` (whose
   split trigger is exactly that): :func:`backend_index_scip_python` (static
   inference: runs none of the project's code, though it launches pip and
@@ -130,7 +135,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Mapping
 
-from .tool_path import neutral_directory, outside_path, resolve_outside
+from .tool_path import backend_tools_root, neutral_directory, outside_path, resolve_outside
 
 
 class SafetyZoneViolation(RuntimeError):
@@ -524,16 +529,20 @@ def cache_mkdir(path: Path, *, parents: bool = False, exist_ok: bool = False) ->
     path.mkdir(parents=parents, exist_ok=exist_ok)
 
 
-def tmp_artifact_write(path: Path, content: str) -> None:
+def tmp_artifact_write(path: Path, content: str, *, executable: bool = False) -> None:
     """Write content to an ephemeral path under ``/tmp/`` or a tempdir.
 
     SAFETY ZONE: ``tmp_artifact``. Used by ``build_grammar`` for the
     tree-sitter package scaffolding (``__init__.py``, ``binding.c``,
     ``setup.py``). These writes are intentionally ephemeral — the OS clears
     them on reboot — and not audit-load-bearing the way cache writes are.
+    ``executable`` is for the scripts scip-python starts pip and python
+    through (``hypergumbo_lang_scip_python.invoke``).
     """
     _safety_zone_barrier()
     path.write_text(content)
+    if executable:
+        path.chmod(0o700)
 
 
 def tmp_artifact_write_bytes(path: Path, data: bytes) -> None:
@@ -661,8 +670,8 @@ def tmp_artifact_dir(*, prefix: str | None = None) -> Iterator[str]:
     extraction), ``gitleaks._scan`` (the scan's working directory),
     ``build_grammars.build_all_grammars`` (the default grammar build directory,
     which must be private: pip runs the ``setup.py`` written into it), the
-    rust-analyzer run in ``graceful_degrade``, scip-python's index scratch and
-    scip-typescript's (its index, and the scratch project that names the
+    rust-analyzer run in ``graceful_degrade``, scip-python's and scip-java's
+    index scratch, and scip-typescript's (its index, and the scratch project that names the
     files no ``tsconfig.json`` of the repository includes; its availability
     probe runs from the filesystem root, not from here).
 
@@ -763,6 +772,79 @@ def install_artifact_unlink(path: Path) -> None:
     _safety_zone_barrier()
     _require_within_zone(path, _install_zone_root(), "install_artifact")
     path.unlink()
+
+
+def backend_tools_mkdir(path: Path) -> None:
+    """Create a directory for a backend's programs, parents included.
+
+    SAFETY ZONE: ``install_artifact``, below
+    :func:`~hypergumbo_core.tool_path.backend_tools_root`: where
+    ``install-backend`` keeps the programs it installs, apart from everything
+    the user installed. ENFORCED, as every ``backend_tools_*`` wrapper is.
+    """
+    _safety_zone_barrier()
+    _require_within_zone(path, backend_tools_root(), "install_artifact")
+    path.mkdir(parents=True, exist_ok=True)
+
+
+def backend_tools_write(path: Path, data: bytes, *, executable: bool = False) -> None:
+    """Write one file of a backend's programs. SAFETY ZONE: ``install_artifact``, ENFORCED."""
+    _safety_zone_barrier()
+    _require_within_zone(path, backend_tools_root(), "install_artifact")
+    path.write_bytes(data)
+    if executable:
+        path.chmod(0o755)
+
+
+def backend_tools_remove(path: Path) -> None:
+    """Delete one backend's directory, or one file. SAFETY ZONE: ``install_artifact``, ENFORCED."""
+    _safety_zone_barrier()
+    _require_within_zone(path, backend_tools_root(), "install_artifact")
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def backend_tools_extract(archive: bytes, dest: Path) -> None:
+    """Unpack a ``.tar.gz`` of a program into ``dest``, without its top directory.
+
+    SAFETY ZONE: ``install_artifact``, ENFORCED for ``dest`` and again for every
+    member, as :func:`tmp_artifact_extract` says: an archive names its own
+    destinations. Node.js and the JDK hold symbolic links, which that wrapper
+    refuses outright. Here one is made when it is relative and what it names
+    lies inside ``dest``. Members are written one by one, each parent resolved
+    first, so a link made earlier cannot lead a later member out. A hard link
+    or a device is refused.
+    """
+    import io
+    import tarfile
+
+    _safety_zone_barrier()
+    _require_within_zone(dest, backend_tools_root(), "install_artifact")
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tf:
+        for member in tf:
+            parts = Path(member.name).parts[1:]
+            if not parts:
+                continue
+            target = dest.joinpath(*parts)
+            _require_within_zone(target.parent, dest, "install_artifact")
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if member.issym():
+                if os.path.isabs(member.linkname):
+                    raise SafetyZoneViolation(f"refusing {member.name!r}: a link to {member.linkname!r}")
+                _require_within_zone(target.parent / member.linkname, dest, "install_artifact")
+                os.symlink(member.linkname, target)
+                continue
+            body = tf.extractfile(member) if member.isreg() else None
+            if body is None:
+                raise SafetyZoneViolation(f"refusing {member.name!r}: not a file, directory or symbolic link")
+            with open(target, "xb") as out:
+                shutil.copyfileobj(body, out)
+            target.chmod(member.mode & 0o755)
 
 
 # ---------------------------------------------------------------------------
@@ -1115,8 +1197,9 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     THE DISTINCTION THIS PRESERVES IS THE MOST IMPORTANT ONE IN THE ZONE.
     rust-analyzer executes the analysed project's ``build.rs`` and proc macros
     when it INDEXES; that is the single most dangerous capability reachable
-    from this tree. A default run probes ``--version`` and never asks it to
-    index, so no code from the analysed repository is executed.
+    from this tree. A run with no yes for it (flag, variable, grant or the
+    answer at ``backend_consent``'s question) probes ``--version`` and never
+    asks it to index, so no code from the analysed repository is executed.
     ``test_repo_inspection_zone.py::TestTheProbeDoesNotIndex`` pins that, and
     if it goes red the disclosure in SECURITY.md is wrong.
     """
@@ -1127,14 +1210,13 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
 def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
     """Run ``scip-python index`` over the analysed repository.
 
-    SAFETY ZONE: ``analyser_backend``. Reached only when the user enables the
-    scip-python backend -- ``--backend scip-python``, ``HYPERGUMBO_SCIP_PYTHON``,
-    or ``[backends] scip_python`` in the user's config.toml. The analysed
-    repository's own ``.hypergumbo.toml`` may not carry the key (ADR-0045
-    ruling 3; the registration declares ``starts_programs_in_project``), so
-    a repository cannot turn this launch on for itself. Static inference: it
-    reads every Python file and runs none of the project's code, which is why
-    a preference opt-in is ADR-0045-consistent.
+    SAFETY ZONE: ``analyser_backend``. Reached whenever scip-python is
+    installed: it is on by default, and off with ``--backend tree-sitter``,
+    ``HYPERGUMBO_SCIP_PYTHON=0``, or ``[backends] scip_python = false`` in the
+    user's config.toml. The analysed repository's own ``.hypergumbo.toml`` may
+    not carry the key (ADR-0045 ruling 3; the registration declares
+    ``starts_programs_in_project``). Static inference: it reads every Python
+    file and runs none of the project's code, so a run does not ask first.
     It does launch programs of its own. Run without ``--environment``, which
     hypergumbo does not pass, scip-python 0.6.6 changes into the project
     directory and runs ``pip3`` (else ``pip``) ``list --format=json``, then
@@ -1148,9 +1230,12 @@ def backend_index_scip_python(argv: list[str], **kwargs: Any) -> "subprocess.Com
     which is kept in front even inside the repository: without the project's
     installed packages the index types about half the calls, and activating
     that environment is already the user's decision to run its programs
-    (``hypergumbo_lang_scip_python.invoke.index_environment``). NOT CLOSED: they run with the project as working
-    directory, so a version manager's shim for python or pip (asdf, mise
-    and the like) picks its program from the project's own version file.
+    (``hypergumbo_lang_scip_python.invoke.index_environment``). They run with the project as working
+    directory, where a version manager's shim (asdf, mise and the like) picks
+    its program from the project's own version file. So which python that is
+    gets settled first, from a neutral directory, and scip-python finds
+    starters for that one ahead of everything else on its ``PATH``
+    (``hypergumbo_lang_scip_python.invoke.settle_python``).
     It writes its index into a ``tmp_artifact`` scratch directory.
 
     The launch always carries ``PIP_DISABLE_PIP_VERSION_CHECK=1``, over any
@@ -1208,8 +1293,8 @@ def backend_index_scip_java(argv: list[str], **kwargs: Any) -> "subprocess.Compl
     build declares: that network access is the build's, made by the build
     tool's own process, not by hypergumbo. It is reached only when the
     scip-java backend is selected -- ``--backend scip-java``,
-    ``HYPERGUMBO_SCIP_JAVA=1``, or a ``trust-backend scip-java`` grant for the
-    repository (ADR-0045); never by a config file.
+    ``HYPERGUMBO_SCIP_JAVA=1``, a ``trust-backend scip-java`` grant, or a yes
+    at ``backend_consent``'s question (ADR-0045); never by a config file.
 
     The build writes where a build writes: ``target/`` or ``build/`` in the
     repository (cleaned first: the default goals begin with ``clean``), and
@@ -1235,10 +1320,11 @@ def backend_index_rust_analyzer(argv: list[str], **kwargs: Any) -> "subprocess.C
     SAFETY ZONE: ``analyser_backend``. THE MOST DANGEROUS LAUNCH IN THIS TREE:
     indexing EXECUTES the analysed project's ``build.rs`` and proc macros. It
     is reached only when the rust-analyzer backend is selected -- by
-    ``--backend rust-analyzer``, by ``HYPERGUMBO_RUST_ANALYZER=1``, or by a
-    ``trust-backend`` grant for the repository (ADR-0045); those are
-    ALTERNATIVES, so the flag or the variable alone launches it. A default run
-    only probes ``--version`` through :func:`repo_inspect_probe`. The program
+    ``--backend rust-analyzer``, by ``HYPERGUMBO_RUST_ANALYZER=1``, by a
+    ``trust-backend`` grant, or by a yes at ``backend_consent``'s question
+    (ADR-0045); those are ALTERNATIVES, so the flag or the variable alone
+    launches it. A run with none of these only probes ``--version`` through
+    :func:`repo_inspect_probe`. The program
     launched is the caller's resolution outside the workspace (``tool_path``),
     and the child's ``PATH`` holds no entry inside it; what cargo runs from
     there is the grant's.
