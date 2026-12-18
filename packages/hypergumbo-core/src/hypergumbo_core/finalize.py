@@ -89,6 +89,7 @@ from .ir import (
     CONFIDENCE_SOURCE_EVIDENCE_DERIVED,
     ExternalRef,
     NodeId,
+    _compute_edge_key,
     _compute_run_signature,
     _parse_dangling_id,
     deterministic_execution_id,
@@ -173,11 +174,12 @@ def _relativize_ir_paths(
     path in those shapes (``edge.meta['referring_paths']`` is minted AFTER this pass from
     already-relative ``edge.src`` slots — see ``_relativize_meta``).
 
-    EDGE IDS: an edge id hashes its endpoints as the producer gave them, absolute
-    path included; the edges whose endpoints change here get the id the same
-    rule mints from the relative ones, and every citation follows
-    (``_remint_moved_edge_ids``), so the id does not depend on the folder the
-    tree sits in.
+    EDGE IDS: an edge id and an edge key hash the endpoints as the producer gave
+    them, absolute path included; the edges whose endpoints change here get the
+    id and key the same rules mint from the relative ones, and every citation of
+    an id follows (``_remint_moved_edge_ids``), so neither depends on the folder
+    the tree sits in. A usage context whose path changes gets its id minted
+    again the same way.
 
     SHARED STRINGS: an edge endpoint equal to a symbol's id is made the same
     string object as that id, and symbols with one path share one path string.
@@ -266,7 +268,7 @@ def _relativize_ir_paths(
 def _remint_moved_edge_ids(
     edges: "list[Edge]", moved: "list[Edge]", symbols: "list[Symbol]",
 ) -> None:
-    """Mint again the ids of the edges whose endpoints were made relative.
+    """Mint again the ids and keys of the edges whose endpoints were made relative.
 
     The id hashes the endpoints as the producer gave them, with the absolute
     path, so it would name the folder the tree was analysed in. The new id is
@@ -275,7 +277,8 @@ def _remint_moved_edge_ids(
     minting) stay apart: the later one hashes ``<edge_type>#<n>``. An edge that
     repeats another's old id gets the same new one. Every reference to an old
     id follows: ``derived_from`` and the string, flat-list and one-level dict
-    values of Edge and Symbol ``meta``.
+    values of Edge and Symbol ``meta``. The ``edge_key`` is computed again
+    from the relative endpoints as well.
     """
     rewritten = {id(edge) for edge in moved}
     taken = {edge.id for edge in edges if id(edge) not in rewritten}
@@ -290,6 +293,7 @@ def _remint_moved_edge_ids(
         taken.add(new)
         reminted.setdefault(old, new)
         edge.id = new
+        edge.edge_key = _compute_edge_key(edge.src, edge.dst, edge.edge_type)
 
     def follow(meta: "dict[str, Any] | None") -> None:
         if not meta:

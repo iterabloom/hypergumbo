@@ -45,7 +45,7 @@ from ..discovery import (
 )
 from ..ir import (
     AnalysisRun, Edge, PASS_VERSION, Symbol, UsageContext,
-    _default_config_fingerprint, compute_config_fingerprint,
+    _compute_usage_context_id, _default_config_fingerprint, compute_config_fingerprint,
 )
 from ..limits import Limits
 from ..pass_silence import (
@@ -685,6 +685,11 @@ def run_all_analyzers(
         normed = normalize_path(uc.path)
         if normed.startswith(root_prefix):
             uc.path = normed[len(root_prefix):]
+            # The id hashes the path: minted again from the relative one, or
+            # it would name the folder the tree was analysed in.
+            uc.id = _compute_usage_context_id(
+                uc.path, uc.span.start_line, uc.context_name, uc.position,
+            )
     # INV-buhur: producers that record failures from deep helper functions
     # may not have repo_root in scope, so they may emit absolute paths.
     # Normalize here for consistency with sym.path / uc.path treatment.
