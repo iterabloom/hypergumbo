@@ -1526,14 +1526,16 @@ def mint_edge_id(src: str, dst: str, edge_type: str, line: int) -> str:
     ``dst`` from the stated ``ExternalRef``, re-mints by the same rule the
     producer used.
 
-    Not every later rewrite of the four re-mints. The boundary remap
-    (:func:`apply_external_id_remap`) and finalize's path relativize rewrite
-    ``src`` / ``dst`` and keep the id on purpose: a linker cites a stub edge
-    by its id in ``derived_from`` (cgo, lua_ffi), and finalize looks those
-    stubs up by ``edge.id`` after the remap, so a re-mint there would orphan
-    the citation. A published edge's id is therefore not always recomputable
-    from its published fields; it stays unique, because ids that were
-    distinct before a rewrite stay distinct.
+    Finalize's path relativize mints the id again from the relative
+    endpoints and rewrites every citation of the old id with it
+    (``finalize._remint_moved_edge_ids``): the producer's endpoints hold the
+    absolute path, and an id hashed from them would name the folder the tree
+    was analysed in. The boundary remap (:func:`apply_external_id_remap`)
+    rewrites ``src`` / ``dst`` and keeps the id on purpose: a linker cites a
+    stub edge by its id in ``derived_from`` (cgo, lua_ffi), and finalize looks
+    those stubs up by ``edge.id`` after the remap. A published edge's id is
+    therefore not always recomputable from its published fields; it stays
+    unique, because ids that were distinct before a rewrite stay distinct.
     """
     digest = hashlib.sha256(f"{src}:{dst}:{edge_type}:{line}".encode()).hexdigest()[:16]
     return f"edge:sha256:{digest}"

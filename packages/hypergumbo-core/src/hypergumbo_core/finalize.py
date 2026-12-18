@@ -92,6 +92,7 @@ from .ir import (
     _compute_run_signature,
     _parse_dangling_id,
     deterministic_execution_id,
+    mint_edge_id,
     relativize_node_id,
 )
 from .module_sets import module_sets_for
@@ -172,6 +173,12 @@ def _relativize_ir_paths(
     path in those shapes (``edge.meta['referring_paths']`` is minted AFTER this pass from
     already-relative ``edge.src`` slots — see ``_relativize_meta``).
 
+    EDGE IDS: an edge id hashes its endpoints as the producer gave them, absolute
+    path included; the edges whose endpoints change here get the id the same
+    rule mints from the relative ones, and every citation follows
+    (``_remint_moved_edge_ids``), so the id does not depend on the folder the
+    tree sits in.
+
     SHARED STRINGS: an edge endpoint equal to a symbol's id is made the same
     string object as that id, and symbols with one path share one path string.
     Analyzers build each endpoint and each path as a string of its own, so a
@@ -228,7 +235,10 @@ def _relativize_ir_paths(
                 sym.path = sym.path.replace(prefix, "")
             sym.path = paths.setdefault(sym.path, sym.path)
         _relativize_meta(sym.meta)
+    moved: list[Edge] = []
     for edge in edges:
+        if prefix in edge.src or prefix in edge.dst:
+            moved.append(edge)
         if prefix in edge.src:
             edge.src = relativize_node_id(edge.src, prefix)
         edge.src = ids.get(edge.src, edge.src)
@@ -239,6 +249,8 @@ def _relativize_ir_paths(
             # An analyzer's: a linker's are minted from the ids rewritten here.
             edge.derived_from = [ref.replace(prefix, "") for ref in edge.derived_from]
         _relativize_meta(edge.meta)
+    if moved:
+        _remint_moved_edge_ids(edges, moved, symbols)
     for uc in usage_contexts:
         path_was_absolute = prefix in uc.path
         if path_was_absolute:
@@ -249,6 +261,55 @@ def _relativize_ir_paths(
             )
         if uc.symbol_ref and prefix in uc.symbol_ref:
             uc.symbol_ref = relativize_node_id(uc.symbol_ref, prefix)
+
+
+def _remint_moved_edge_ids(
+    edges: "list[Edge]", moved: "list[Edge]", symbols: "list[Symbol]",
+) -> None:
+    """Mint again the ids of the edges whose endpoints were made relative.
+
+    The id hashes the endpoints as the producer gave them, with the absolute
+    path, so it would name the folder the tree was analysed in. The new id is
+    ``mint_edge_id`` of the relative endpoints. Two edges that end with the
+    same four facts but had different ids (a producer retargeted one after
+    minting) stay apart: the later one hashes ``<edge_type>#<n>``. An edge that
+    repeats another's old id gets the same new one. Every reference to an old
+    id follows: ``derived_from`` and the string, flat-list and one-level dict
+    values of Edge and Symbol ``meta``.
+    """
+    rewritten = {id(edge) for edge in moved}
+    taken = {edge.id for edge in edges if id(edge) not in rewritten}
+    reminted: dict[str, str] = {}
+    for edge in moved:
+        old = edge.id
+        new = mint_edge_id(edge.src, edge.dst, edge.edge_type, edge.line)
+        n = 0
+        while new in taken and reminted.get(old) != new:
+            n += 1
+            new = mint_edge_id(edge.src, edge.dst, f"{edge.edge_type}#{n}", edge.line)
+        taken.add(new)
+        reminted.setdefault(old, new)
+        edge.id = new
+
+    def follow(meta: "dict[str, Any] | None") -> None:
+        if not meta:
+            return
+        for key, value in meta.items():
+            if isinstance(value, str):
+                meta[key] = reminted.get(value, value)
+            elif isinstance(value, list):
+                meta[key] = [reminted.get(v, v) if isinstance(v, str) else v for v in value]
+            elif isinstance(value, dict):
+                for k2, v2 in value.items():
+                    if isinstance(v2, str):
+                        value[k2] = reminted.get(v2, v2)
+
+    for edge in edges:
+        if edge.derived_from:
+            edge.derived_from = [reminted.get(ref, ref) for ref in edge.derived_from]
+        follow(edge.meta)
+    for sym in symbols:
+        follow(sym.meta)
 
 
 @dataclass
