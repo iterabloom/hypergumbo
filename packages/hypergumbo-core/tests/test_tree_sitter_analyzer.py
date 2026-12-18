@@ -88,6 +88,10 @@ class StubAnalyzer(TreeSitterAnalyzer):
         mock_root.children = []
         mock_root.end_point = (0, 0)  # a real (row, col) so file-node spans compute (WI-sijug)
         mock_root.has_error = False  # a clean parse; a MagicMock attribute is truthy (WI-bulaz)
+        # No node at a symbol's position: the docstring walk climbs from the
+        # node it finds (``parent``, ``child_with_descendant`` until None),
+        # and a MagicMock answers each with a new mock, without end.
+        mock_root.named_descendant_for_point_range.return_value = None
         mock_tree.root_node = mock_root
         parser.parse.return_value = mock_tree
         return parser
@@ -545,6 +549,7 @@ class TestTreeSitterAnalyzerFileSymbols:
                 tree = MagicMock()
                 # 0-indexed end_point row 4 → a 5-line file
                 tree.root_node = MagicMock(children=[], end_point=(4, 0))
+                tree.root_node.named_descendant_for_point_range.return_value = None
                 parser.parse.return_value = tree
                 return parser
 
