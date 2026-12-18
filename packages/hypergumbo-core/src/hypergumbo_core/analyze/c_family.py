@@ -144,7 +144,7 @@ from typing import TYPE_CHECKING, Any, Iterable, NamedTuple, Optional
 
 from .. import kept_work
 from ..overload_arity import declared_arity_of_entries, parameter_entry
-from .base import iter_tree, layout_free, without_comments
+from .base import TreeAncestors, iter_tree, layout_free, without_comments
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -185,30 +185,12 @@ _VALUE_PARENTS: dict[str, Optional[str]] = {
 }
 
 
-class CFamilyAncestors:
-    """The nodes around a node of one syntax tree, the nearest first.
-
-    tree-sitter finds a node's ``parent`` by a walk down from the root, so a
-    climb by ``parent`` costs the square of the node's depth, and one from
-    each call of a chain of them (``a << b() << ..``, ``else if``) the cube of
-    the chain's length. This is the one walk down, kept for the last node
-    asked about: an analyzer asks several things of one call."""
-
-    def __init__(self, root: "tree_sitter.Node") -> None:
-        self._root = root
-        self._asked: Optional["tree_sitter.Node"] = None
-        self._found: list["tree_sitter.Node"] = []
-
-    def __call__(self, node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
-        if node != self._asked:
-            found: list["tree_sitter.Node"] = []
-            around: Optional["tree_sitter.Node"] = self._root
-            while around is not None and around.id != node.id:
-                found.append(around)
-                around = around.child_with_descendant(node)
-            found.reverse()
-            self._asked, self._found = node, found
-        return self._found
+#: The nodes around a node of one syntax tree, the nearest first, kept for the
+#: last node asked (:class:`~hypergumbo_core.analyze.base.TreeAncestors`):
+#: tree-sitter finds a node's ``parent`` by a walk down from the root, so a
+#: climb from each call of a chain (``a << b() << ..``, ``else if``) costs the
+#: cube of the chain's length, and an analyzer asks several things of one call.
+CFamilyAncestors = TreeAncestors
 
 
 def c_family_root(node: "tree_sitter.Node") -> "tree_sitter.Node":

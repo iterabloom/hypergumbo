@@ -439,8 +439,9 @@ def annotate_dataflow(
 ) -> List["Edge"]:
     """Batch-annotate edges with access_mode from AST context (Tier 1).
 
-    For each edge, finds the AST node at the edge's line number, walks up
-    the AST to find a node type that matches the language's dataflow config,
+    For each edge, finds the AST node at the edge's line number and the
+    nearest node at or above it whose type matches the language's dataflow
+    config (both read in the one walk that builds ``_build_line_index``),
     then classifies the access mode.  For assignment nodes with positional
     rules (e.g., ``write: left, read: right``), the mode depends on which
     child subtree of the assignment the edge's node falls in.

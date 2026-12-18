@@ -165,6 +165,10 @@ Shared helpers
   floor key for every other kind (one definition, also read by
   ``spec_validator.compute_stable_id_stats``), and ``ancestor_labels``
   collects the enclosing scopes a producer hashes into its scope chain.
+  ``tree_ancestors`` finds the nodes around a node by one walk down from the
+  root (tree-sitter answers each ``parent`` by such a walk, so a climb costs
+  the square of the depth), and ``TreeAncestors`` keeps its answers for the
+  last few nodes an analyzer asks about.
 - **Shape ids.** ``compute_shape_id`` is the one tree-sitter shape walker
   (spec §6 shape_id): it hashes, through ``mint_shape_id``, the
   ``cst_structure`` skeleton of one node or of a run of sibling nodes
@@ -3611,9 +3615,16 @@ def extract_doc_comment(
     A comment with no documenting line gives ``None``: no summary is better
     than a row of dashes printed as what a function does.
     """
+    return _doc_comment_from(getattr(node, "prev_named_sibling", None), source, max_len, name)
+
+
+def _doc_comment_from(
+    prev: "tree_sitter.Node | None", source: bytes, max_len: int, name: str | None,
+) -> str | None:
+    """:func:`extract_doc_comment` of the declaration whose previous named
+    sibling is ``prev``."""
     # Collect comment nodes walking backwards from the declaration
     comment_nodes: list["tree_sitter.Node"] = []
-    prev = getattr(node, "prev_named_sibling", None)
     while prev is not None and prev.type in _DOC_COMMENT_TYPES:
         # Stop on blank-line gap (more than 1 line between consecutive nodes)
         if comment_nodes:
@@ -3676,6 +3687,8 @@ def populate_docstrings_from_tree(
     none: its span is the call's, and the comment before the call, or the
     declaration the lookup drills to, belongs to something else.
     """
+    root: Optional["tree_sitter.Node"] = None  # the tree's root, found when first needed
+    positions: dict[int, dict[int, int]] = {}
     for sym in symbols:
         if sym.docstring is not None or sym.span is None:
             continue
@@ -3700,16 +3713,42 @@ def populate_docstrings_from_tree(
         # Walk up: when drill-down lands on a leaf (e.g. primitive_type
         # in C/C++), walk up through ancestors on the same line to find
         # the declaration node whose prev_named_sibling is a comment.
+        # The ancestors come from one walk down and each previous sibling
+        # from its parent's children: both are a walk from the root when
+        # asked of the node, and a one-line nest climbs its whole depth.
+        if root is None:
+            root = root_node
+            while (above := root.parent) is not None:
+                root = above
         candidate = node
-        while candidate is not None:
-            doc = extract_doc_comment(candidate, source, name=sym.name)
+        for parent in [*tree_ancestors(root, node), None]:
+            doc = _doc_comment_from(
+                _previous_named(candidate, parent, positions), source, 80, sym.name)
             if doc is not None:
                 sym.docstring = doc
                 break
-            parent = candidate.parent
             if parent is None or parent.start_point[0] != start[0]:
                 break
             candidate = parent
+
+
+def _previous_named(
+    node: "tree_sitter.Node",
+    parent: "tree_sitter.Node | None",
+    positions: dict[int, dict[int, int]],
+) -> "tree_sitter.Node | None":
+    """``node.prev_named_sibling``, read from ``parent``'s named children
+    (``positions`` keeps where each child of an asked parent stands)."""
+    if parent is None:
+        return None
+    where = positions.get(parent.id)
+    named = parent.named_children
+    if where is None:
+        where = positions[parent.id] = {child.id: i for i, child in enumerate(named)}
+    index = where.get(node.id)
+    if index is None:  # pragma: no cover - a node is among its parent's children
+        return node.prev_named_sibling
+    return named[index - 1] if index > 0 else None
 
 
 # ---------------------------------------------------------------------------
@@ -5064,9 +5103,52 @@ def iter_tree(root: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
         stack.extend(reversed(node.children))
 
 
+def tree_ancestors(root: "tree_sitter.Node", node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The nodes around ``node`` in the tree whose root is ``root``, the
+    nearest first: what a climb by ``parent`` finds, by one walk down.
+
+    tree-sitter keeps no parent pointers: ``node.parent`` (and
+    ``prev_named_sibling``, which asks for the parent) is itself a walk down
+    from the root, so a climb by ``parent`` costs the square of the node's
+    depth, and one from every node of a nested run (callbacks in callbacks,
+    a minified bundle on one line) the cube of its depth. This walk takes the
+    same steps the library takes for one ``parent`` (``child_with_descendant``
+    from the root) and keeps every node on the way. ``root`` must be the root
+    of ``node``'s tree, not a subtree's."""
+    found: list["tree_sitter.Node"] = []
+    around: Optional["tree_sitter.Node"] = root
+    while around is not None and around != node:
+        found.append(around)
+        around = around.child_with_descendant(node)
+    found.reverse()
+    return found
+
+
+class TreeAncestors:
+    """:func:`tree_ancestors` of one tree, kept for the last ``kept`` nodes
+    asked: an analyzer asks several things of one node (the function around
+    a call, the class around it, the scope that binds its callee), and each
+    walk costs the node's depth. Each language makes one per tree, with as
+    many answers kept as it asks about distinct nodes in a row."""
+
+    def __init__(self, root: "tree_sitter.Node", kept: int = 1) -> None:
+        self._root = root
+        self._kept_most = kept
+        self._kept: dict["tree_sitter.Node", list["tree_sitter.Node"]] = {}
+
+    def __call__(self, node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+        found = self._kept.get(node)
+        if found is None:
+            if len(self._kept) >= self._kept_most:
+                del self._kept[next(iter(self._kept))]
+            found = self._kept[node] = tree_ancestors(self._root, node)
+        return found
+
+
 def ancestor_labels(
     node: "tree_sitter.Node",
     label_of: Callable[["tree_sitter.Node"], Optional[str]],
+    around: Optional[Iterable["tree_sitter.Node"]] = None,
 ) -> list[str]:
     """The labels of ``node``'s enclosing scopes, outermost first.
 
@@ -5075,17 +5157,22 @@ def ancestor_labels(
     a scope chain (ADR-0035 §1) passes a ``label_of`` naming the ancestors
     that open a scope in its grammar (a CSS ``@media`` query, a LaTeX
     section's title, a CMake ``function``) and joins the result with the
-    symbol's own name.
+    symbol's own name. ``around`` is ``node``'s ancestors, the nearest first
+    (:func:`tree_ancestors`), when the caller has them: a climb by ``parent``
+    costs the square of the depth.
     """
-    labels: list[str] = []
-    current = node.parent
-    while current is not None:
-        label = label_of(current)
-        if label is not None:
-            labels.append(label)
-        current = current.parent
+    if around is None:
+        around = _climb(node)
+    labels = [label for label in map(label_of, around) if label is not None]
     labels.reverse()
     return labels
+
+
+def _climb(node: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
+    """``node``'s ancestors by ``parent``, the nearest first."""
+    while (parent := node.parent) is not None:
+        yield parent
+        node = parent
 
 
 def html_element_tag(node: "tree_sitter.Node") -> Optional[str]:
