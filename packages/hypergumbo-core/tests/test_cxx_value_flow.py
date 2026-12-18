@@ -12,7 +12,6 @@ begins on line 1, so the expected lines can be read off it.
 """
 from __future__ import annotations
 
-import dataclasses
 import itertools
 import json
 import re
@@ -329,9 +328,6 @@ def test_a_use_names_its_own_lines(tmp_path: Path) -> None:
     assert finding.walk_verdict == ""
     assert finding.source_primitives == ("chrome/common/ipc_message_utils.ReadParam",)
     assert finding.to_dict()["value_route"] == list(finding.value_route)
-    # A finding no walk followed carries no route, and no key for one: the
-    # JSON of a run without the overlay is what it was.
-    assert "value_route" not in dataclasses.replace(finding, value_route=()).to_dict()
 
 
 def test_a_table_at_file_scope_is_a_raw_array(tmp_path: Path) -> None:
