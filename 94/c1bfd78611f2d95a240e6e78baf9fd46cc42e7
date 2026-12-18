@@ -1,0 +1,19 @@
+Original commit body from 7cec0899b1371a84fdb144d233d7a8c8972461eb:
+
+**Demo branch: please do not merge yet.** It is for the Gecko demo on 2026-12-17, and goes in after release 11.2.0 is tagged.
+
+Large C++ code bases, Gecko first. Measured on a copy of part of Firefox (41,000 symbols):
+
+- IPDL, WebIDL and XPIDL are read and linked to C++: `Recv*` handlers with a caller go from 5 to 110 of 111.
+- C++ calls through smart pointers and to template specializations resolve; `delete` reaches destructors (0 to 71 edges).
+- C++ calls to Rust functions (0 to 64); Objective-C++ files get C++ analysis; XPCOM macros give their members.
+- An opt-in overlay, `verify-claims --taint-overlay gecko_ipc`, follows a value out of an IPC message.
+- JavaScript: one tree of 5,000 files goes from 44 to 7 minutes. Progress shows files, bytes and speed per pass.
+
+Resolved calls on that tree go from 7,175 to 9,967. In libzmq and grpc, 80 of 80 new edges read were right.
+
+For the reviewer:
+
+- One new I/O allowlist entry: the `SIGUSR1` report writes to the program's own standard error.
+- `scripts/smart-test` no longer stops when more than about 2,100 test files are selected.
+- Known: in files damaged by `QM_TRY_INSPECT`, 33 calls are drawn from the wrong function, as before this branch.
