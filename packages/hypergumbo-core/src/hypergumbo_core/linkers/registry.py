@@ -47,7 +47,9 @@ How It Works
 3. ``run_all_linkers()`` groups linkers by priority and dispatches
    each priority cohort to a ``ThreadPoolExecutor`` so independent
    linkers run in parallel. A shared ``parsed_trees`` cross-linker
-   parse cache (per-language) avoids re-parsing the same files.
+   parse cache (per-language) avoids re-parsing the same files, and a
+   ``GroupIndexes`` per cohort lets its linkers build an index over the whole
+   map once and share it; it is dropped when the cohort is done.
    Because cohort members share a pool, a linker's wall-clock
    ``duration_ms`` overlaps its siblings' and inflates while they hold
    the GIL; ``_run_linker_with_cache`` therefore also stamps ``cpu_ms``,
@@ -145,22 +147,61 @@ In cli.py:
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, TypeVar, cast
 
 from ..candidates import listed
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
-from ..run_status import worker_pass
+from ..run_status import item as status_item, worker_pass
 
 if TYPE_CHECKING:
     from ..import_scope import ImportScope
     from ..scip.sites import SiteTable
     from ..ir import AnalysisRun, Edge, Symbol
     from ..limits import Limits
+
+
+_Index = TypeVar("_Index")
+
+
+class GroupIndexes:
+    """Indexes the linkers of one priority group build once and share.
+
+    The linkers of a group run together in a thread pool, over the same
+    symbol and edge lists. An index several of them need over the whole map
+    (``_cpp_classes.CppClasses``: every C++ symbol and inheritance edge) costs
+    the same each time, and while they run every copy is alive at once. The
+    first linker that asks for a key builds it; one that asks meanwhile waits
+    on the lock for that build instead of making its own. :func:`run_all_linkers`
+    makes one per group and drops it when the group is done, so nothing is
+    kept past the group, and a later group, which sees the group's edges,
+    builds its own.
+
+    An index built here must not read what a linker of the group writes
+    while it runs (a symbol's ``meta``): which linker asked first decides
+    whether that write is in it.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._built: dict[str, object] = {}
+
+    def get(self, key: str, build: Callable[[], _Index]) -> _Index:
+        """The index ``key``, built by ``build`` when no linker has asked yet."""
+        with self._lock:
+            if key not in self._built:
+                self._built[key] = build()
+            return cast(_Index, self._built[key])
+
+    def close(self) -> None:
+        """Drop every index: the group is done."""
+        with self._lock:
+            self._built.clear()
 
 
 @dataclass
@@ -232,6 +273,11 @@ class LinkerContext:
     # entry point for the analyze pass to pre-populate trees.
     # Key: (absolute_path_str, language). Value: tree_sitter.Tree.
     parsed_trees: dict[tuple[str, str], Any] = field(default_factory=dict)
+
+    # The indexes the linkers of this priority group share (GroupIndexes);
+    # ``None`` in a context made outside run_all_linkers, which then builds
+    # its own.
+    group_indexes: GroupIndexes | None = None
 
     # Cached indexes, built lazily
     _symbol_by_id: dict[str, "Symbol"] | None = field(
@@ -1150,14 +1196,30 @@ def run_all_linkers(
             if pass_id:
                 skipped_pass_codes[pass_id] = skip_record_code(entry)
 
+    # The run status's count for this phase: linkers finished (or crashed)
+    # out of the active ones, so a long linker phase is not blind.
+    linkers_done = 0
+
+    def _linker_done() -> None:
+        nonlocal linkers_done
+        linkers_done += 1
+        status_item("linkers done", linkers_done, len(active_linkers))
+
+    status_item("linkers done", 0, len(active_linkers))
+
     # Group by priority — linkers at the same priority are independent
     # and can run in parallel.  E.g., inheritance linker (priority 15)
     # creates implements edges that type_hierarchy (priority 60) needs,
     # but linkers *within* the same priority never depend on each other: a
     # linker named in another's depends_on sits in a strictly lower group
     # (enforced by test_catalog.TestLinkerDependenciesRunEarlier).
+    group_indexes = GroupIndexes()
     for _priority, group_iter in groupby(active_linkers, key=lambda lnk: lnk.priority):
         group = list(group_iter)
+        # Each group shares its own indexes (GroupIndexes); the last group's
+        # go here, the final group's after the loop.
+        group_indexes.close()
+        group_indexes = GroupIndexes()
 
         # Snapshot accumulated state for this priority group. The
         # parsed_trees dict is shared by reference across all per-linker
@@ -1173,6 +1235,7 @@ def run_all_linkers(
             detected_languages=ctx.detected_languages,
             parsed_trees=ctx.parsed_trees,
             skipped_pass_codes=skipped_pass_codes,
+            group_indexes=group_indexes,
         )
 
         if len(group) == 1:
@@ -1187,6 +1250,8 @@ def run_all_linkers(
                 # move on to the next priority group.
                 _record_linker_crash(limits, linker.name, exc)
                 continue
+            finally:
+                _linker_done()
             _stamp_pass_version(result, linker)
             _stamp_config_fingerprint(result, linker)
             results.append((linker.name, result))
@@ -1220,6 +1285,7 @@ def run_all_linkers(
                         linker_pass_id=linker.name,
                         linker_pass_version=linker.pass_version,
                         skipped_pass_codes=skipped_pass_codes,
+                        group_indexes=group_indexes,
                     )
                     future_to_linker[
                         pool.submit(_run_linker_with_cache, linker.func, lctx)
@@ -1235,6 +1301,8 @@ def run_all_linkers(
                         # linker; the rest of the priority group still lands.
                         _record_linker_crash(limits, linker.name, exc)
                         continue
+                    finally:
+                        _linker_done()
                     _stamp_pass_version(result, linker)
                     _stamp_config_fingerprint(result, linker)
                     results.append((linker.name, result))
@@ -1245,6 +1313,8 @@ def run_all_linkers(
                         accum_edges.extend(result.edges)
                     if result.symbols:
                         accum_symbols.extend(result.symbols)
+
+    group_indexes.close()
 
     # Post-process: connect synthetic nodes to enclosing functions
     enclosure_ctx = LinkerContext(

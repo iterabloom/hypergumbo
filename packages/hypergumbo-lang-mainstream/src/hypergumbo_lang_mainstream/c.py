@@ -182,6 +182,7 @@ from hypergumbo_core.analyze.c_family import (
     c_family_declarator,
     c_family_declares_local,
     c_family_file_scope_variables,
+    c_family_has_c_linkage,
     c_family_is_macro_argument_list,
     c_family_is_static,
     c_family_is_value_operand,
@@ -693,6 +694,13 @@ def _extract_symbols(
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
                     signature=signature,
+                    # A non-static C function is the one a foreign
+                    # ``extern "C"`` declaration (Rust, cgo) links to by name.
+                    meta=(
+                        {"c_linkage": True}
+                        if c_family_has_c_linkage(node, source, default_c=True)
+                        else None
+                    ),
                     # INV-loguk: analytical fields, uniform with the other
                     # mainstream callable analyzers.
                     line_span=span.end_line - span.start_line + 1,

@@ -40,6 +40,32 @@ One process-global ``RunStatus`` that both pipelines report into:
   hypergumbo frame. The lines are permanent so the scrollback is a timeline
   of where the run spent its time, which a ``\\r`` line that keeps
   overwriting itself cannot give.
+* **Counts.** A pass that knows how much it has to do opens a counted stage
+  (``stage_begin``) and counts each item it finishes (``count_step``).
+  The heartbeat then gives that thread's line the stage, ``done/total``
+  items, bytes done of bytes total, and the items per second since the
+  previous beat: ``cpp  pass 2/2 edges  812/2210 files  31.2 MB/88.0 MB
+  27.1 files/s``. A pass that goes over its files several times opens one
+  stage per pass, so a count never reaches 100% and then keeps going. A
+  thread running a named pass with no stage open says ``not counted``, and
+  once a stage ends it says ``after <stage>: not counted``: no number is
+  shown that nobody counted. An analyzer that never opens a stage but parses
+  through ``record_partial_parse`` (js_ts, c, objc, go and the other
+  analyzers with their own loop) is counted there, as an implicit ``parsed``
+  count whose total and later passes are unknown and are said to be. The serial stages after
+  the analyzers count on the main line: finished linkers out of all active
+  ones (``item``), symbols fingerprinted out of all symbols.
+  Counting costs one dict lookup per item when no run is active, and two
+  integer additions when one is.
+* **Current files on request.** ``SIGUSR1`` (``kill -USR1 <pid>``) prints
+  the file each counted thread is on while a run counts, and otherwise says
+  why nothing is counted and where each thread is. ``cli.main`` takes the
+  signal for the whole command (``install_sigusr1``), on the main thread of
+  a process that has it, and puts the previous handler back on return: the
+  default action of ``SIGUSR1`` is to terminate, and a command spends time
+  outside any status run. Library use never installs it. The
+  handler writes to file descriptor 2 with ``os.write`` and takes no lock,
+  so it cannot raise into a write it interrupts or wait on the heartbeat.
 * **Summary.** When the outermost run ends: ``Complete in 28m22s``, and for
   a run of 30 s or more the slowest phases, so "what was slow" is answered
   without re-running under a profiler.
@@ -82,10 +108,11 @@ import contextlib
 import functools
 import inspect
 import os
+import signal
 import sys
 import threading
 import time
-from typing import IO, Any, Callable, Iterator, Optional, TypeVar
+from typing import IO, Any, Callable, Iterator, Optional, Sequence, TypeVar
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -191,6 +218,8 @@ def worker_pass(name: str) -> Iterator[None]:
     finally:
         if previous is None:
             _WORKER_PASSES.pop(ident, None)
+            # A pool thread runs the next pass with nothing of this one's.
+            STATUS._counts.pop(ident, None)
         else:
             _WORKER_PASSES[ident] = previous
 
@@ -217,6 +246,91 @@ def _heartbeat_interval() -> tuple[float, bool]:
         return max(0.0, float(raw)), True
     except ValueError:
         return DEFAULT_HEARTBEAT_SECONDS, False
+
+
+def _write_fd(fd: int, text: str) -> None:
+    """Write all of ``text`` to ``fd`` with ``os.write``: unbuffered, no lock."""
+    data = text.encode("utf-8", "replace")
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def format_bytes(n: int) -> str:
+    """``812 KB`` / ``31.2 MB`` / ``1.25 GB``: short enough for a heartbeat line."""
+    if n < 1 << 20:
+        return f"{n // 1024} KB"
+    if n < 1 << 30:
+        return f"{n / (1 << 20):.1f} MB"
+    return f"{n / (1 << 30):.2f} GB"
+
+
+class _Count:
+    """One thread's place in a counted stage.
+
+    Written only by the thread that runs the stage (``count_step``), read by
+    the heartbeat and the ``SIGUSR1`` report. An unlocked read can see
+    ``done`` one item ahead of ``bytes_done``; a display tolerates that, and
+    a lock per file would not be negligible. ``seen_done``/``seen_at`` are
+    the previous beat's reading, written only by ``heartbeat_line``, so the
+    rate is over the last interval rather than since the stage began.
+    """
+
+    __slots__ = (
+        "bytes_done",
+        "bytes_total",
+        "done",
+        "ended",
+        "expected",
+        "explicit",
+        "path",
+        "seen_at",
+        "seen_done",
+        "stage",
+        "unit",
+    )
+
+    def __init__(
+        self, stage: str, unit: str, total: Optional[int],
+        bytes_total: Optional[int], explicit: bool,
+    ) -> None:
+        self.stage = stage
+        self.unit = unit
+        self.expected = total
+        self.bytes_total = bytes_total
+        self.explicit = explicit
+        self.ended = False
+        self.done = 0
+        self.bytes_done = 0
+        self.path: Any = None
+        self.seen_done = 0
+        self.seen_at = time.monotonic()
+
+    def progress_text(self, now: float, advance: bool) -> str:
+        """``pass 2/2 edges  812/2210 files  31.2 MB/88.0 MB  27.1 files/s``.
+
+        ``advance`` moves the rate's reference point to now: the heartbeat
+        does, a ``SIGUSR1`` report does not, so a report between two beats
+        does not shorten the next beat's interval.
+        """
+        if self.ended:
+            return f"after {self.stage}: not counted"
+        done, bytes_done = self.done, self.bytes_done
+        elapsed = now - self.seen_at
+        rate = (done - self.seen_done) / elapsed if elapsed > 0 else 0.0
+        if advance:
+            self.seen_done, self.seen_at = done, now
+        if not self.explicit:
+            parts = [f"{self.stage} {done} {self.unit} (total and later passes not counted)"]
+        elif self.expected is None:
+            parts = [self.stage, f"{done} {self.unit} (total not counted)"]
+        else:
+            parts = [self.stage, f"{done}/{self.expected} {self.unit}"]
+        if self.bytes_total is not None:
+            parts.append(f"{format_bytes(bytes_done)}/{format_bytes(self.bytes_total)}")
+        elif bytes_done:
+            parts.append(format_bytes(bytes_done))
+        parts.append(f"{rate:.1f} {self.unit}/s")
+        return "  ".join(parts)
 
 
 class _LineClearingStream:
@@ -259,6 +373,7 @@ class RunStatus:
         self._drawn = 0
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._counts: dict[int, _Count] = {}
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -289,6 +404,7 @@ class RunStatus:
             self._phases = []
             self._detail = ""
             self._drawn = 0
+            self._counts = {}
             if live and stream is sys.stderr:
                 sys.stderr = _LineClearingStream(self, stream)
             if interval > 0:
@@ -313,6 +429,7 @@ class RunStatus:
         if thread is not None:
             thread.join(timeout=5)
         with self._lock:
+            self._counts = {}
             if isinstance(sys.stderr, _LineClearingStream):
                 sys.stderr = sys.stderr._inner
             elapsed = time.monotonic() - self._start
@@ -330,6 +447,7 @@ class RunStatus:
                 return
             if not self._phases or self._phases[-1][0] != label:
                 self._phases.append((label, time.monotonic()))
+                self._counts.pop(self._owner_ident, None)
             self._detail = ""
             self._redraw()
 
@@ -340,6 +458,103 @@ class RunStatus:
                 return
             self._detail = f"{label} {current}/{total}"
             self._redraw()
+
+    # -- counts --------------------------------------------------------------
+
+    def counting(self) -> bool:
+        """Whether a run is active, so counts have a reader.
+
+        An unlocked read of an int: a stale answer at a run's edge only
+        records or skips one stage's count.
+        """
+        return self._depth > 0
+
+    def open_stage(
+        self, stage: str, unit: str, total: Optional[int],
+        bytes_total: Optional[int], explicit: bool = True,
+    ) -> _Count:
+        """Make ``stage`` the calling thread's count, replacing any earlier one."""
+        count = _Count(stage, unit, total, bytes_total, explicit)
+        self._counts[threading.get_ident()] = count
+        return count
+
+    def count_lines(self, now: float, advance: bool) -> dict[int, str]:
+        """Each counted thread's count, as the heartbeat shows it."""
+        return {
+            ident: count.progress_text(now, advance)
+            for ident, count in list(self._counts.items())
+        }
+
+    def current_files_report(self) -> str:
+        """What ``SIGUSR1`` prints: each counted thread's stage and current item."""
+        lines = [f"Current files (SIGUSR1) {self._status_text(time.monotonic())}"]
+        # A snapshot taken in C (no Python runs while list() copies the view),
+        # so a worker opening a stage cannot change the dict under the sort.
+        items = list(self._counts.items())
+        for ident, count in sorted(items, key=lambda kv: _WORKER_PASSES.get(kv[0], "")):
+            name = _WORKER_PASSES.get(ident) or (
+                "main" if ident == self._owner_ident else f"thread {ident}"
+            )
+            where = (
+                "(between counted stages)" if count.ended
+                else str(count.path) if count.path is not None
+                else "(no item started yet)"
+            )
+            lines.append(f"{_WORKER_INDENT}{name}  {count.stage}  {where}")
+        if len(lines) == 1:
+            lines.append(f"{_WORKER_INDENT}no thread is in a counted stage")
+        return "\n".join(lines)
+
+    def _on_signal(self, signum: int, frame: Any) -> None:
+        """The ``SIGUSR1`` handler: runs on the main thread, between bytecodes.
+
+        It can interrupt the main thread anywhere, including inside a write to
+        ``sys.stderr`` (CPython's buffered writer then raises "reentrant call"
+        on a second write from the same thread) and while the main thread or
+        the heartbeat thread holds ``_lock``. So it touches neither: the
+        report goes to file descriptor 2 with ``os.write``, which has no
+        buffer and no lock, and it reads the counts unlocked, as the
+        heartbeat does. Serving a flag from the heartbeat thread instead was
+        rejected: that thread exists only when ``HG_HEARTBEAT`` is above 0,
+        and it answers only at its next beat. Nothing the handler does may
+        raise into the interrupted code, so a failure (a closed descriptor)
+        is dropped: a status report is not worth a crashed run.
+        """
+        try:
+            report = (
+                self.current_files_report() if self._depth > 0
+                else self.idle_report()
+            )
+            lead = "\n" if self._drawn else ""
+            _write_fd(2, f"{lead}{report}\n")
+        except Exception:
+            pass
+
+    def idle_report(self) -> str:
+        """What ``SIGUSR1`` prints when no run is counting: why, and where
+        each thread is.
+
+        No counts are kept outside a run: keeping them would cost a ``stat``
+        per file at each stage's start on every run, for a report nobody
+        asked for. The stacks cost nothing until the signal arrives.
+        """
+        lines = [
+            "hypergumbo (SIGUSR1): no file counts are kept now. They are kept "
+            "while an analysis runs with progress on: stderr a terminal, or "
+            "HG_HEARTBEAT=<seconds> set."
+        ]
+        main = threading.main_thread().ident
+        workers: list[str] = []
+        for ident, frame in sys._current_frames().items():
+            if ident == main:
+                stack = abridged_stack(frame, _MAIN_FRAMES)
+                if stack:
+                    lines.append(f"{_WORKER_INDENT}main  {stack}")
+            else:
+                stack = abridged_stack(frame, 1, elide=False)
+                if stack:
+                    workers.append(f"{_WORKER_INDENT}{_thread_name(ident, frame)}  {stack}")
+        return "\n".join(lines + sorted(workers))
 
     # -- rendering ---------------------------------------------------------
 
@@ -355,7 +570,7 @@ class RunStatus:
     def slowest_phases(self, now: float) -> str:
         """The longest phases, by total time spent under each label."""
         totals: dict[str, float] = {}
-        bounds = [since for _, since in self._phases[1:]] + [now]
+        bounds = [since for _, since in self._phases[1:]] + ([now] if self._phases else [])
         for (label, since), until in zip(self._phases, bounds, strict=True):
             totals[label] = totals.get(label, 0.0) + until - since
         longest = sorted(totals.items(), key=lambda kv: -kv[1])[:_SUMMARY_PHASES]
@@ -364,13 +579,18 @@ class RunStatus:
     def heartbeat_line(self, now: float) -> str:
         """The status line, then one indented line per busy pool worker.
 
+        A counted thread's line carries its count before its stack, and a
+        named pass with no count says ``not counted`` (``_Count.describe``).
         The status line carries the run thread's abridged stack after
         ``main``, named by its pass when it is running one itself (a serial
         linker). Workers are sorted by pass name and capped at
         ``_MAX_WORKER_LINES``, the rest folded into ``+N more``.
         """
         frames = sys._current_frames()
+        counts = self.count_lines(now, advance=True)
         line = self._status_text(now)
+        if self._owner_ident in counts:
+            line += f" · {counts[self._owner_ident]}"
         owner = frames.get(self._owner_ident)
         if owner is not None:
             stack = abridged_stack(owner, _MAIN_FRAMES)
@@ -384,6 +604,10 @@ class RunStatus:
                 continue
             stack = abridged_stack(frame, 1, elide=False)
             if stack:
+                if ident in counts:
+                    stack = f"{counts[ident]}  | {stack}"
+                elif ident in _WORKER_PASSES:
+                    stack = f"not counted  | {stack}"
                 workers.append((_thread_name(ident, frame), stack))
         workers.sort()
         shown = workers[:_MAX_WORKER_LINES]
@@ -451,6 +675,125 @@ def phase(label: str) -> None:
 def item(label: str, current: int, total: int) -> None:
     """Module-level ``RunStatus.item`` on the process-wide status."""
     STATUS.item(label, current, total)
+
+
+def stage_begin(
+    stage: str,
+    paths: Optional[Sequence[Any]] = None,
+    *,
+    total: Optional[int] = None,
+    bytes_total: Optional[int] = None,
+    unit: str = "files",
+) -> None:
+    """Start counting the calling thread's ``stage`` for the heartbeat.
+
+    ``paths`` gives the total and, by one ``stat`` each, the bytes total;
+    otherwise ``total``/``bytes_total`` are given directly (``None`` is shown
+    as not counted). Each finished item is counted with ``count_step``. The
+    stage lasts until ``stage_end``, the next ``stage_begin`` on the thread,
+    the end of the thread's pass (``worker_pass``) or, on the run's own
+    thread, the next phase; a begin/end pair rather than a ``with`` block, so
+    a pass loop is not re-indented to be counted. Does nothing, the ``stat``
+    calls included, when no run is active.
+    """
+    if not STATUS.counting():
+        return
+    if paths is not None:
+        total = len(paths)
+        bytes_total = 0
+        for path in paths:
+            try:
+                bytes_total += os.stat(path).st_size
+            except OSError:
+                pass  # the pass records the unreadable file itself
+    STATUS.open_stage(stage, unit, total, bytes_total)
+
+
+def stage_end() -> None:
+    """The calling thread is past its stage: its line says so, not a full count."""
+    count = STATUS._counts.get(threading.get_ident())
+    if count is not None:
+        count.ended = True
+
+
+def count_step(path: Any, nbytes: int = 0) -> None:
+    """One item of the calling thread's open stage is started; ``path`` is current.
+
+    ``nbytes`` is the item's size; ``-1`` asks for one ``stat`` of ``path``,
+    taken only while a stage is open, for a loop that never holds the bytes
+    (the python analyzer reads each file inside its own helper).
+    """
+    count = STATUS._counts.get(threading.get_ident())
+    if count is not None and not count.ended:
+        if nbytes < 0:
+            try:
+                nbytes = os.stat(path).st_size
+            except OSError:
+                nbytes = 0
+        count.done += 1
+        count.bytes_done += nbytes
+        count.path = path
+
+
+def count_parsed(path: Any, nbytes: int) -> None:
+    """A file was parsed: counted when no explicit stage counts this thread.
+
+    Called from ``record_partial_parse``, which every analyzer with its own
+    file loop calls once per file it parses. A thread in an explicit stage
+    counts by its own ``count_step``, so this is then a no-op; otherwise the
+    file goes into an implicit ``parsed`` stage: nobody knows its total, nor
+    when the analyzer moves on to a later pass over the parsed files, and the
+    line says both.
+    """
+    if not STATUS.counting():
+        return
+    ident = threading.get_ident()
+    count = STATUS._counts.get(ident)
+    if count is not None and count.explicit:
+        if not count.ended:
+            return
+        count = None
+    if count is None:
+        count = STATUS.open_stage("parsed", "files", None, None, explicit=False)
+    count.done += 1
+    count.bytes_done += nbytes
+    count.path = path
+
+
+def _on_sigusr1(signum: int, frame: Any) -> None:
+    """The process's ``SIGUSR1`` handler: the process-wide status answers."""
+    STATUS._on_signal(signum, frame)
+
+
+def install_sigusr1() -> tuple[bool, Any]:
+    """Take ``SIGUSR1`` for the life of a CLI command; returns the token for
+    ``restore_sigusr1``.
+
+    Called by ``cli.main`` only, so a library caller's signals are never
+    touched, and only on the main thread of a process that has the signal
+    (``signal.signal`` raises elsewhere; Windows has no ``SIGUSR1``). Taken
+    for the whole command rather than for a status run: the default action
+    of ``SIGUSR1`` terminates the process, and a command spends time outside
+    any run (progress off, or after the run, writing artifacts), where a
+    signal the README tells people to send must not kill it.
+    """
+    sig = getattr(signal, "SIGUSR1", None)
+    if sig is None or threading.current_thread() is not threading.main_thread():
+        return False, None
+    try:
+        previous = signal.signal(sig, _on_sigusr1)
+    except (ValueError, OSError):  # pragma: no cover - embedded interpreter
+        return False, None
+    return True, previous
+
+
+def restore_sigusr1(token: tuple[bool, Any]) -> None:
+    """Put back the handler ``install_sigusr1`` replaced (the default when
+    the previous one was installed from C and reads as None)."""
+    installed, previous = token
+    if not installed:
+        return
+    signal.signal(signal.SIGUSR1, previous if previous is not None else signal.SIG_DFL)
 
 
 def reports_run(fn: _F) -> _F:

@@ -462,6 +462,24 @@ _PASS_METADATA: Dict[str, Dict[str, Any]] = {
         "languages": ["gnuplot"],
         "backend": "pattern",
     },
+    "ipdl": {
+        "description": "IPDL protocols, messages, structs (Gecko IPC)",
+        "availability": "core",
+        "languages": ["ipdl"],
+        "backend": "pattern",
+    },
+    "webidl": {
+        "description": "WebIDL interfaces, members, dictionaries",
+        "availability": "core",
+        "languages": ["webidl"],
+        "backend": "pattern",
+    },
+    "xpidl": {
+        "description": "XPIDL interfaces (Gecko XPCOM)",
+        "availability": "core",
+        "languages": ["xpidl"],
+        "backend": "pattern",
+    },
     "handlebars": {
         "description": "Handlebars partials and block helpers",
         "availability": "core",

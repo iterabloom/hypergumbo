@@ -56,6 +56,7 @@ line is how you vouch for it, and it is then yours.
 | `taint_sources` | 2 | 2 | `taint_sources.d/` | Declares which values arrive untrusted. Without them a flow has no beginning and nothing is reported, however far the value travels. |
 | `taint_sanitizers` | 1 | 1 | `taint_sanitizers.d/` | Declares what makes a tainted value safe. Without them real flows stay reported after they have been made harmless — noise, not risk. |
 | `taint_sinks` | 2 | 0 | `taint_sinks.d/` | Declares the sinks no I/O boundary can derive — evaluating data as code, writing it into a page as HTML. Without them a claim cannot forbid code or DOM injection at all (ADR-0060). |
+| `taint_value_flow` | 0 | 1 | none | Names the argument a C++ read fills and the argument positions that make its value dangerous, for an opt-in overlay. Without them that overlay knows only that one function calls both a read and a copy. |
 | `function_summaries` | 4 | 3 | `function_summaries.d/`, rides the user-supplied caveat | Describes callees whose source is not analysed. A wrong 'terminates' verdict closes a branch that is really open and DELETES a real finding, which is why a user-supplied one rides a caveat. |
 | `url_folding` | 2 | 0 | none | Folds a built URL back to a route pattern. Without them an interpolated URL never matches the route it calls. |
 | `library_signatures` | 6 | 3 | `library_signatures.d/` | Says what a LIBRARY function returns, which is the only way a receiver bound to a library call can be typed at all — nothing in your repository declares it. Without them such a receiver stays on the `external` sentinel and every method-kind row keyed by its type is unreachable however correct that row is. |
@@ -164,6 +165,42 @@ only when you opt in:
 A file you name on the command line (`--claims`, `--io-primitives`,
 `--taint-*`) is opted in by naming it. Until you decide, a run that skips
 in-repo catalogue data says which files it did not load.
+
+## Opt-in taint overlays
+
+Some taint rows describe one code base's conventions and mean nothing
+elsewhere. They ship under `taint_sources/overlays/`,
+`taint_sinks/overlays/` and `taint_value_flow/`, are never loaded by default, and a
+run names them: `verify-claims --taint-overlay NAME` (repeatable). They are community rows
+and are disclosed as named community files.
+
+- `gecko_ipc` (mozilla-central): a value read from an IPC message
+  (`ReadParam`, `ReadIPDLParam`, `ParamTraits<T>::Read`) is an `ipc_message`
+  source. Inside each function that reads one, the value is followed from the
+  argument the read fills to the position it is used in, through resolved
+  callees' parameters, and reported when nothing bounds it on the way: as the
+  length or a pointer of a raw copy (`raw_memory_copy`), the size of an
+  allocation (`allocation_size`), the index of a raw array or pointer
+  (`raw_index`), or an operand of pointer arithmetic (`pointer_arithmetic`).
+  Such a flow is `followed` and names the lines of the read and of the use; it
+  claims that no check was found between them, not that none exists. Where that
+  walk cannot decide (a parse error, a `goto`, a call it could not follow) the
+  function is listed as not walked or as reaching a sink by call path only, and
+  the zone's verdict is withheld, not violated. A value not declared as an
+  integer (a struct's field, an enum class) is not reported. Handler parameters (`Recv*`) and values read back from a
+  member by another function are not seen.
+
+```yaml
+claims:
+  - id: GECKO-IPC-1
+    text: No unchecked value read from an IPC message is the length of a raw copy
+    constraint:
+      taint_flow: {source_taint: ipc_message, prohibited_sink_zone: raw_memory_copy}
+  - id: GECKO-IPC-2
+    text: No unchecked value read from an IPC message sizes an allocation
+    constraint:
+      taint_flow: {source_taint: ipc_message, prohibited_sink_zone: allocation_size}
+```
 
 ## Turning community rows off
 

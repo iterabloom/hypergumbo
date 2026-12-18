@@ -1866,6 +1866,23 @@ class TestAbstractBaseDispatchEndToEnd:
         assert ("Plain::g", "Mid::g") not in pairs
         assert ("Mid::g", "Leaf::g") not in pairs
 
+    def test_cpp_a_virtual_destructor_dispatches_to_the_derived_ones(self, tmp_path: Any) -> None:
+        """``delete base`` runs ``~Derived`` through a virtual ``~Base``: the
+        names differ, so the pair is made by what they are. Virtual by the
+        base's own keyword or by an ancestor's; a plain base's destructor
+        dispatches to nothing, also from a class that overrides another's."""
+        pairs = self._dispatch_names(
+            tmp_path, "d.cpp",
+            "struct Base { virtual ~Base(); virtual void f() {} };\nBase::~Base() {}\n"
+            "struct Mid : Base { ~Mid() {} };\nstruct Leaf : Mid { ~Leaf() {} void f() {} };\n"
+            "struct Plain { ~Plain() {} };\nstruct Kid : Plain, Base { ~Kid() override {} };\n",
+        )
+        assert pairs == {
+            ("Base::~Base", "Mid::~Mid"), ("Base::~Base", "Leaf::~Leaf"),
+            ("Mid::~Mid", "Leaf::~Leaf"), ("Base::~Base", "Kid::~Kid"),
+            ("Base::f", "Leaf::f"),
+        }
+
     def test_csharp_abstract_base(self, tmp_path: Any) -> None:
         pairs = self._dispatch_names(
             tmp_path, "S.cs",

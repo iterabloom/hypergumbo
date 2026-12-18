@@ -320,6 +320,7 @@ import hypergumbo_core.linkers.go_memberlist as _go_memberlist_linker  # noqa: F
 import hypergumbo_core.linkers.grpc as _grpc_linker  # noqa: F401
 import hypergumbo_core.linkers.http as _http_linker  # noqa: F401
 import hypergumbo_core.linkers.ipc as _ipc_linker  # noqa: F401
+import hypergumbo_core.linkers.ipdl_actor as _ipdl_actor_linker  # noqa: F401
 import hypergumbo_core.linkers.jni as _jni_linker  # noqa: F401
 import hypergumbo_core.linkers.lua_ffi as _lua_ffi_linker  # noqa: F401
 import hypergumbo_core.linkers.message_queue as _message_queue_linker  # noqa: F401
@@ -329,6 +330,7 @@ import hypergumbo_core.linkers.otp as _otp_linker  # noqa: F401
 import hypergumbo_core.linkers.beam_behaviour as _beam_behaviour_linker  # noqa: F401
 import hypergumbo_core.linkers.phoenix_ipc as _phoenix_ipc_linker  # noqa: F401
 import hypergumbo_core.linkers.route_handler as _route_handler_linker  # noqa: F401
+import hypergumbo_core.linkers.rust_c_ffi as _rust_c_ffi_linker  # noqa: F401
 import hypergumbo_core.linkers.subprocess_cli as _subprocess_linker  # noqa: F401
 import hypergumbo_core.linkers.swift_objc as _swift_objc_linker  # noqa: F401
 import hypergumbo_core.linkers.websocket as _websocket_linker  # noqa: F401
@@ -356,6 +358,8 @@ import hypergumbo_core.linkers.react_component as _react_component_linker  # noq
 import hypergumbo_core.linkers.tauri_ipc as _tauri_ipc_linker  # noqa: F401
 import hypergumbo_core.linkers.solidity_abi as _solidity_abi_linker  # noqa: F401
 import hypergumbo_core.linkers.wasm_bindgen as _wasm_bindgen_linker  # noqa: F401
+import hypergumbo_core.linkers.webidl_binding as _webidl_binding_linker  # noqa: F401
+import hypergumbo_core.linkers.xpidl_interface as _xpidl_interface_linker  # noqa: F401
 import hypergumbo_core.linkers.yjs_crdt as _yjs_crdt_linker  # noqa: F401
 import hypergumbo_core.linkers.annotation_convention as _annotation_convention_linker  # noqa: F401
 import hypergumbo_core.linkers.crypto_flow as _crypto_flow_linker  # noqa: F401
@@ -397,8 +401,8 @@ from .schema import (
 )
 from .sketch import generate_sketch, ConfigExtractionMode, SketchStats, display_representativeness_table
 from .slice import (
-    SliceQuery, slice_graph, AmbiguousEntryError, raise_if_ambiguous,
-    rank_slice_nodes,
+    SliceQuery, slice_graph, AmbiguousEntryError, prefer_definitions, raise_if_ambiguous,
+    qualified_name_ends_with, rank_slice_nodes,
 )
 from .selection.filters import is_excluded_kind
 from .limits import Limits
@@ -3017,8 +3021,8 @@ def _print_edge_provenance(
         # --provenance must have a VISIBLE effect even on edges with no
         # derivation chain; otherwise `explain --provenance` would match the
         # no-flag form for the analyzer-produced edges that dominate most
-        # symbols (INV-rarol). derived_from is recorded only on
-        # linker-inferred edges; say so. Extending it to every edge is
+        # symbols (INV-rarol). derived_from is recorded on linker-inferred
+        # edges (and a C++ call made through a function template); say so. Extending it to every edge is
         # deferred (declared-fields:F5).
         print("      (no derivation chain — analyzer-produced edge)")
         return
@@ -3134,7 +3138,8 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
     # Find matching symbols using priority-based matching (same rules as
     # slice --entry for consistency — WI-gipop).
-    # Priority: exact ID → exact path → path suffix → exact name → partial name
+    # Priority: exact ID → exact path → path suffix → exact name → qualified
+    # name → partial name
     spec = args.symbol
     matches = [n for n in match_pool if n.get("id") == spec]
     if not matches:
@@ -3147,6 +3152,10 @@ def cmd_explain(args: argparse.Namespace) -> int:
         ]
     if not matches:
         matches = [n for n in match_pool if n.get("name") == spec]
+    if not matches:
+        matches = [
+            n for n in match_pool if qualified_name_ends_with(n.get("qualified_name"), spec)
+        ]
     if not matches:
         # Case-insensitive name match (NOT present in slice's find_entry_nodes;
         # kept here deliberately, WI-dazob).
@@ -3172,6 +3181,9 @@ def cmd_explain(args: argparse.Namespace) -> int:
     # flag and `slice` does not, so naming it in a message the two SHARE would
     # be inapplicable advice one command over. The full node ID is the remedy
     # both can act on, and it is always printed.
+    # A boundary placeholder (``external_symbol``) yields to a real
+    # definition of the name, as in ``slice --entry`` (prefer_definitions).
+    matches = prefer_definitions(matches, kind=lambda n: str(n.get("kind", "")))
     if first_only:
         matches = matches[:1]
     else:
@@ -3245,6 +3257,11 @@ def cmd_explain(args: argparse.Namespace) -> int:
                 print(f"  Origin: {', '.join(node_origin)}")
             else:
                 print(f"  Origin: {node_origin}")
+
+        # What an interface definition says of who may call it
+        access = (node.get("meta") or {}).get("access_attributes")
+        if access:
+            print(f"  Access: [{', '.join(access)}]")
 
         # Show complexity and LOC if available
         complexity = node.get("cyclomatic_complexity")
@@ -7925,8 +7942,26 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # as DISTINCT layers (INV-hukug) — CLI flags (higher) override claims-file
     # extras (lower) on (module, name, kind), which override the built-in
     # catalog.
-    cli_sources = [Path(p) for p in (getattr(args, "taint_sources", None) or [])]
-    cli_sinks = [Path(p) for p in (getattr(args, "taint_sinks", None) or [])]
+    # A shipped opt-in overlay (``--taint-overlay gecko_ipc``) is a pair of
+    # files the run names by NAME instead of by path; it joins the CLI layer
+    # ahead of the user's own files, so their rows outrank it.
+    from .cxx_value_flow import CXX_VALUE_FLOW, ValueFlowReport, load_value_flow_rows
+    from .taint import shipped_taint_overlay_paths
+    try:
+        overlay_sources, overlay_sinks = shipped_taint_overlay_paths(
+            getattr(args, "taint_overlay", None) or [])
+    except CatalogueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_BAD_INPUT
+    # The overlay's C++ value-flow rows are community rows like its other two
+    # files, so the same flag omits them.
+    value_flow_rows = [] if getattr(args, "no_default_overlays", False) else (
+        load_value_flow_rows(getattr(args, "taint_overlay", None) or []))
+    value_flow_report = ValueFlowReport()
+    cli_sources = overlay_sources + [
+        Path(p) for p in (getattr(args, "taint_sources", None) or [])]
+    cli_sinks = overlay_sinks + [
+        Path(p) for p in (getattr(args, "taint_sinks", None) or [])]
     cli_sanitizers = [
         Path(p) for p in (getattr(args, "taint_sanitizers", None) or [])
     ]
@@ -8052,10 +8087,31 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             validate_taint_flow_vocabulary(
                 claims,
                 taint_catalog.all_source_labels(),
-                taint_catalog.all_sink_zones(),
+                taint_catalog.all_sink_zones() | {
+                    zone for rows in value_flow_rows for zone in rows.zones()},
             )
         except ClaimsFileError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
+            # The vocabulary the error lists is the loaded one; a label or
+            # zone only a shipped overlay declares is named here with the
+            # flag that loads it.
+            from .taint import overlays_declaring
+            named = {
+                value for claim in claims
+                if claim.constraint_taint_flow is not None
+                for value in (claim.constraint_taint_flow.source_taint,
+                              claim.constraint_taint_flow.prohibited_sink_zone)
+            } - set(taint_catalog.all_source_labels()) - set(
+                taint_catalog.all_sink_zones())
+            asked = set(getattr(args, "taint_overlay", None) or [])
+            hint = "".join(
+                f" The shipped overlay {name} declares it, and its rows are "
+                f"community rows, which --no-default-overlays omits."
+                if name in asked else
+                f" The shipped overlay {name} declares it: pass "
+                f"--taint-overlay {name}."
+                for name in overlays_declaring(named)
+            )
+            print(f"Error: {exc}{hint}", file=sys.stderr)
             return EXIT_BAD_INPUT
         # Build per-language source/sink/sanitizer tables. Running
         # propagation per-language avoids cross-language short-name
@@ -8310,6 +8366,18 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     exposure=ddg_exposure,
                     io_names=lang_io_names,
                 ))
+            if value_flow_rows and "cpp" in per_lang_sinks:
+                from .cxx_value_flow import apply_value_flow
+                # Every edge the call-graph arm may have walked, the
+                # constructor calls included: arbitration follows the same routes.
+                taint_findings = apply_value_flow(
+                    repo_root, behavior_map.get("nodes", []),
+                    raw_edges + construction_edges,
+                    value_flow_rows, taint_findings,
+                    per_lang_sources["cpp"],
+                    taint_catalog.ambiguous_names_for_language("cpp"),
+                    unfollowed_escapes, value_flow_report,
+                )
             from .function_summaries import load_function_summaries
             from .taint import withheld_community_summaries
             withheld_summaries = withheld_community_summaries(
@@ -8347,7 +8415,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # can remove a flow, so ``flows_removed_by_walk`` is uninterpretable
         # without this. Same denominator, deliberately -- both count findings
         # the propagators produced, post-collapse.
-        walk_verdict_counts = count_walk_verdicts(taint_findings or [])
+        # The ADR-0017 walk made no attempt at a flow the C++ value walk followed.
+        walk_verdict_counts = count_walk_verdicts(
+            f for f in (taint_findings or []) if f.analysis_method != CXX_VALUE_FLOW)
         # ``withheld`` counts the flows the walk WITHHELD (WI-buzup). They are
         # not findings, so the per-finding count above is always 0 there --
         # the key carries the diverted flows instead, beside
@@ -8435,6 +8505,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         blind_by_source_taint=blind_by_source_taint,
         sink_zone_gaps=sink_zone_gaps,
         unfollowed_escapes=unfollowed_escapes,
+        followed_wording=value_flow_report.wording,
         withheld_flows=withheld_flows,
         # The request handlers no taint source represents -- read off the
         # graph's own request handlers, so it holds whatever the catalogue
@@ -8565,6 +8636,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     walk_verdicts=walk_verdict_counts,
                     functions_walkable=ddg_walkable_count,
                     functions_forfeited=ddg_forfeited_count,
+                    cxx_value_flow=value_flow_report.runs,
                 ),
                 # Which catalogues this verdict rested on (INV-zosun). Always
                 # present, like dataflow_coverage above, so `user_supplied:
@@ -8632,7 +8704,10 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             walk_verdicts=walk_verdict_counts,
             functions_walkable=ddg_walkable_count,
             functions_forfeited=ddg_forfeited_count,
+            cxx_value_flow=value_flow_report.runs,
         ):
+            print(line)
+        for line in value_flow_report.lines():
             print(line)
 
         # Catalogue provenance (INV-zosun) on the TEXT surface, for the same
@@ -10325,10 +10400,17 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     walk's figures (``reachable_functions``, the disclosure buckets, each
     candidate's ``reachability``) do not move.
 
+    A callable a runtime calls with no call the tree spells carries the
+    symbol fact ``called_by_runtime`` (who calls it: an XPCOM refcount or
+    QueryInterface member a macro made, a cycle-collection participant's
+    method). Unreached, it is withheld from ``dead_candidates`` and listed in
+    ``called_by_runtime_withheld`` (always present) with the fact as
+    ``called_by``, counted in ``summary.withheld_called_by_runtime``.
+
     What only withheld code reaches (a cross-language demotion, an override
-    of a reached method, a group with no call evidence) is withheld with it,
-    listed in ``withheld_reached_from_withheld`` with the rules it hangs from
-    (WI-jatob).
+    of a reached method, a group with no call evidence, a callable a runtime
+    calls) is withheld with it, listed in ``withheld_reached_from_withheld``
+    with the rules it hangs from (WI-jatob).
     """
     repo_root = Path(args.path).resolve()
 
@@ -10522,6 +10604,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         nodes, edges, production_keys | test_symbols,
     )
     withheld_no_evidence: list[dict[str, Any]] = []
+    withheld_called_by_runtime: list[dict[str, Any]] = []
     dead_candidates = []
     exclude_annotated = getattr(args, "exclude_annotated", False)
     exclude_exports = getattr(args, "exclude_exports", False)
@@ -10597,6 +10680,15 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 sc = node.get("supply_chain") or {}
                 if sc.get("is_exported"):
                     continue
+            # A callable a runtime calls with no call the tree spells (the
+            # symbol fact ``called_by_runtime``: an XPCOM refcount or
+            # QueryInterface member a macro made, called by smart pointers
+            # and XPCOM; a cycle-collection participant's method, called by
+            # the collector) is withheld with the fact as its reason: its
+            # caller is outside the tree, never a sign it is dead.
+            if (node.get("meta") or {}).get("called_by_runtime"):
+                withheld_called_by_runtime.append(node)
+                continue
             if group_of[sym_id] not in evidenced_groups:
                 withheld_no_evidence.append(node)
                 continue
@@ -10746,6 +10838,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         "cross_language": cross_lang_demoted_ids,
         "dispatch_inherited": dispatch_inherited_ids,
         "no_call_evidence": {n["id"] for n in withheld_no_evidence},
+        "called_by_runtime": {n["id"] for n in withheld_called_by_runtime},
     }
     through: dict[str, list[str]] = {}
     for reason, withheld_ids in sorted(withheld_by_reason.items()):
@@ -10909,6 +11002,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 # edge lands on any callable of their language and kind in
                 # this run. Not in dead_candidates or dead_percent.
                 "withheld_no_call_evidence": len(withheld_no_evidence),
+                "withheld_called_by_runtime": len(withheld_called_by_runtime),
                 # WI-foliz: unreached callables NOT reported because a walk
                 # that reads each unresolved call as a call of what its
                 # facts admit does reach them. Not in dead_candidates or
@@ -10982,6 +11076,21 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for n in withheld_no_evidence
             ],
+            # ALWAYS PRESENT, empty when no unreached callable carries the
+            # ``called_by_runtime`` fact; ``called_by`` is its reason.
+            "called_by_runtime_withheld": [
+                {
+                    "name": n.get("name", ""),
+                    "path": n.get("path", ""),
+                    "language": n.get("language", ""),
+                    "kind": n.get("kind", ""),
+                    "line_span": n.get("line_span"),
+                    "span": n.get("span"),
+                    "id": n["id"],
+                    "called_by": n["meta"]["called_by_runtime"],
+                }
+                for n in withheld_called_by_runtime
+            ],
             # WI-foliz. ALWAYS PRESENT, empty when no unreached callable is
             # reached through an unresolved call: "nothing was withheld" and
             # "this build has no such rule" must read apart.
@@ -11043,6 +11152,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         # WI-konil, unconditionally for the same reason: a reader must be
         # able to tell "nothing was withheld" from "this view does not say".
         print(f"  withheld, no call evidence:      {len(withheld_no_evidence)}")
+        print(f"  withheld, called by a runtime:   {len(withheld_called_by_runtime)}")
+        for called_by, count in sorted(Counter(
+            n["meta"]["called_by_runtime"] for n in withheld_called_by_runtime
+        ).items()):
+            print(f"    {called_by}: {count}")
         for group in no_evidence_groups:
             print(
                 f"    {group['language']} {group['kind']}: {group['withheld']} of "
@@ -13216,6 +13330,21 @@ what I could not check" -- and decide per repository whether that is acceptable.
         ),
     )
     p_vc.add_argument(
+        "--taint-overlay",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Load a shipped opt-in taint overlay for this run. Repeatable. "
+            "An overlay describes one code base's conventions and is never "
+            "loaded unless named: gecko_ipc treats a value read from a Gecko "
+            "IPC message (ReadParam, ReadIPDLParam, ParamTraits<T>::Read) as "
+            "an ipc_message source and a raw copy (memcpy, memmove, PodCopy) "
+            "as a raw_memory_copy sink. Its rows are community rows "
+            "(docs/CATALOGUES.md)."
+        ),
+    )
+    p_vc.add_argument(
         "--taint-sources",
         action="append",
         default=None,
@@ -15073,18 +15202,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     /dev/null (``_silence_broken_std_streams``); a healthy one keeps the
     command's answer, and a ``SystemExit`` propagates unchanged.
     """
+    # SIGUSR1 reports progress for the whole command instead of killing it
+    # (run_status.install_sigusr1); the caller's handler is back on return.
+    sigusr1 = run_status.install_sigusr1()
     try:
-        result = _main(argv)
-    except BrokenPipeError:
-        _silence_broken_std_streams()
-        return EXIT_BROKEN_PIPE
-    except SystemExit:
+        try:
+            result = _main(argv)
+        except BrokenPipeError:
+            _silence_broken_std_streams()
+            return EXIT_BROKEN_PIPE
+        except SystemExit:
+            if _silence_broken_std_streams():
+                return EXIT_BROKEN_PIPE
+            raise
         if _silence_broken_std_streams():
             return EXIT_BROKEN_PIPE
-        raise
-    if _silence_broken_std_streams():
-        return EXIT_BROKEN_PIPE
-    return result
+        return result
+    finally:
+        run_status.restore_sigusr1(sigusr1)
 
 
 def _main(argv: Optional[List[str]]) -> int:

@@ -207,6 +207,7 @@ from ..dataflow import annotate_dataflow, get_dataflow_config
 from ..discovery import find_files
 from ..taxonomy import get_language
 from ..paths import normalize_path
+from ..run_status import count_parsed, count_step, stage_begin, stage_end
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, ExternalRef, NodeId, ShapeId, Span, StableId,
     Symbol, UsageContext, compute_config_fingerprint, compute_pass_version, make_pass_id,
@@ -913,6 +914,9 @@ def record_partial_parse(run: AnalysisRun, path: str, tree: Any) -> int:
     "0 ... node(s)" for a file just recorded as broken.
     """
     root = tree.root_node
+    # The one per-file call every analyzer with its own loop makes: counts the
+    # file for the heartbeat when no explicit stage does (run_status).
+    count_parsed(path, root.end_byte)
     if not root.has_error:
         return 0
     count = 0
@@ -3546,10 +3550,16 @@ def populate_docstrings_from_tree(
     the target position until the actual declaration node is found.  This
     handles languages like Scala, Groovy, Ruby, and Elixir where the tree
     structure nests declarations inside body nodes.
+
+    A symbol a macro call expands to (meta ``expanded_from_macro``) gets
+    none: its span is the call's, and the comment before the call, or the
+    declaration the lookup drills to, belongs to something else.
     """
     for sym in symbols:
         if sym.docstring is not None or sym.span is None:
             continue
+        if (sym.meta or {}).get("expanded_from_macro"):
+            continue  # its span is the macro call's: a comment there is not its own
         start = (sym.span.start_line - 1, sym.span.start_col)
         node = root_node.named_descendant_for_point_range(start, start)
         if node is None:
@@ -6602,7 +6612,17 @@ class TreeSitterAnalyzer:
         files_analyzed = 0
         files_skipped = 0
 
-        for source_file in self._find_source_files(repo_root):
+        # Listed first, so the heartbeat has a total; under ``max_files`` the
+        # loop may stop early, so the generator is kept and the total is not
+        # counted rather than overstated.
+        source_files: Any = self._find_source_files(repo_root)
+        if max_files is None:
+            source_files = list(source_files)
+        stage_begin(
+            "pass 1/2 symbols",
+            source_files if isinstance(source_files, list) else None,
+        )
+        for source_file in source_files:
             if max_files is not None and files_analyzed >= max_files:
                 break
 
@@ -6618,6 +6638,7 @@ class TreeSitterAnalyzer:
                     f"OSError: {e}",
                 )
                 continue
+            count_step(source_file, len(source))
 
             source, tree = self.parse_source(parser, source)
             rel_path = str(source_file.relative_to(repo_root))
@@ -6667,6 +6688,7 @@ class TreeSitterAnalyzer:
 
             file_analyses[source_file] = (analysis, import_aliases, source)
             files_analyzed += 1
+        stage_end()
 
         # 4. Build global symbol registry. A HolderRegistry answers as a plain
         # dict (the last symbol written under a name) and also keeps every
@@ -6717,8 +6739,13 @@ class TreeSitterAnalyzer:
         all_contexts: list[UsageContext] = []
         resolver = self.resolver_class(global_symbols)
 
+        stage_begin(
+            "pass 2/2 edges", total=len(file_analyses),
+            bytes_total=sum(len(entry[2]) for entry in file_analyses.values()),
+        )
         for source_file, (analysis, import_aliases, source) in file_analyses.items():
             _check_memory_pressure()  # Between-file memory safety check
+            count_step(source_file, len(source))
             all_symbols.extend(analysis.symbols)
 
             _, tree = self.parse_source(parser, source)
@@ -6745,6 +6772,7 @@ class TreeSitterAnalyzer:
                 tree, source, source_file, analysis.symbol_by_name,
             )
             all_contexts.extend(contexts)
+        stage_end()
 
         # Clear field + method-return-type registries to avoid stale
         # data across runs (mirrors the WI-kuroj cleanup pattern).

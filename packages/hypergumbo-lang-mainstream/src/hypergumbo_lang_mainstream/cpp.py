@@ -16,13 +16,20 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   recovery (``class EXPORT X : B {``, ``class X FINAL : B {``, a member
   macro call with no ``;``) are blanked for the parse of a damaged file
   (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus)
+- Gecko's XPCOM and cycle-collection macros (``cpp_xpcom``, one table):
+  their calls are blanked for the parse of every file that makes one, the
+  members they DEFINE are ``method`` symbols at the macro
+  (``Foo::QueryInterface`` at ``NS_IMPL_ISUPPORTS``, with
+  ``meta.expanded_from_macro``), and those they only declare join the
+  class's ``virtual_members`` / ``override_members``
+  (``_emit_xpcom_members``)
 - Base classes: a class or struct with a base list records it in
   ``meta["base_classes"]`` (``_extract_base_classes_cpp``) for the
   inheritance linker, and ``meta["virtual_members"]`` /
   ``["override_members"]`` / ``["static_members"]`` (``_cpp_member_dispatch_meta``,
   WI-digaj): the member-function names declared ``virtual`` (or
   ``override`` / ``final``), ``override`` / ``final``, and ``static`` in the
-  class body. These keywords exist only on the in-class declaration, never
+  class body (``["declared_members"]``: the others it declares with no body). These keywords exist only on the in-class declaration, never
   on an out-of-line definition, so the class carries them for
   ``type_hierarchy``; a member DEFINED inline also carries its own as
   ``modifiers``
@@ -74,14 +81,17 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   on the file's own unit (``_cpp_unit``)
 - Each declaration's full declared name in ``qualified_name``
   (``_cpp_full_name``): the enclosing namespaces and classes, then the
-  name, template arguments dropped (``N::C::f``). A source file's unnamed
-  namespace and namespace-scope ``static`` declarations sit under a scope
+  name (``N::C::f``). A member of a class-template specialization is under
+  the specialization, its arguments in one spelling (``N::Tp<a::B>::f``);
+  one of the primary template is under the template (``N::Tp::f``). A source
+  file's unnamed namespace and namespace-scope ``static`` declarations sit under a scope
   named after the file (``(anonymous namespace of a.cpp)``), so two files'
   internal ``helper`` stay apart; a header's get no such scope
 - Function call relationships: a call is bound here only to a member of
   the caller's own class (``own_member``) or an internal-linkage function
-  (``own_internal``) that this file defines; every other call goes out as
-  an unresolved stub with its facts, and the linkers bind it (ADR-0064;
+  (``own_internal``) that this file defines, or to a member of a
+  class-template specialization (``report_template_call``); every other
+  call goes out as an unresolved stub with its facts, and the linkers bind it (ADR-0064;
   details below)
 - Include directives
 - Object instantiation (new expressions, ``std::make_unique<T>`` /
@@ -177,6 +187,15 @@ Call-edge details:
   an ``enclosing_class`` stamp: those are implicit-``this`` evidence, and the
   pimpl idiom (``X::Generate`` forwarding to ``impl_->Generate``) turns them
   into a false SELF-call.
+- **Class-template specializations** (``cpp_templates``): ``Tp<X>::f()``, and
+  ``x.f()`` on an ``x`` declared ``Tp<X>``, where the run specializes ``Tp``,
+  is bound here to the member of the specialization ``X`` selects (or of the
+  class it inherits ``f`` from), and is otherwise unresolved with the
+  definitions it can mean as its ``candidates``; no linker binds it to the
+  primary template's ``f``. A call of a free function template whose body
+  calls ``Tp<P>::m(..)`` gets, beside its own edge, one to the ``m`` that the
+  declared types of its arguments select, with the function template in
+  ``derived_from`` (``report_template_call``).
 - **Included-header primitives**: a free, unqualified call of a name the I/O
   catalogue says a header the file sees declares
   (``declared_by_an_included_header``) is emitted unresolved with the
@@ -269,8 +288,9 @@ How It Works
 3. Two-pass analysis:
    - Pass 1: Parse all files, extract all symbols into global registry
    - Pass 2: Report calls and instantiations with their facts; bind only a
-     call of the caller's own class's member or of an internal-linkage
-     function this file defines (the linkers decide the rest, ADR-0064)
+     call of the caller's own class's member, of an internal-linkage
+     function this file defines, or of a member of a class-template
+     specialization (the linkers decide the rest, ADR-0064)
 4. Detect include directives and new expressions
 5. Header dedup: a ``.h`` file is included only when ``header_owner``
    gives it to C++: the repo holds a C++ file (``.cpp``/``.cc``/``.cxx``
@@ -290,20 +310,24 @@ Why This Design
 """
 from __future__ import annotations
 
+import bisect
+import hashlib
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterator, NamedTuple, Optional, TypeAlias
 
-from hypergumbo_core.discovery import find_files
+from hypergumbo_core.discovery import file_budget_active, find_files
 from hypergumbo_core.module_sets import module_slot
 from hypergumbo_core.ir import (
     AnalysisRun, Edge, NodeId, Span, Symbol, UsageContext, make_pass_id,
 )
 from hypergumbo_core.overload_arity import (
     PARAMETERS_KEY, choose_overload, declared_arity,
-    declared_arity_stable_id, nested_member_qualified_name,
+    declared_arity_stable_id, narrow_by_arity, nested_member_qualified_name,
     nested_qualified_name, node_declared_arity_stable_id,
 )
+from hypergumbo_core.member_names import mask_type_arguments, split_outside_arguments
 from hypergumbo_core.symbol_kinds import is_initializer
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.import_scope import ImportScope
@@ -313,18 +337,31 @@ from hypergumbo_core.analyze.c_family import (
     c_family_file_scope_variables, c_family_has_c_linkage, c_family_in_unnamed_namespace,
     c_family_is_static, c_family_is_value_operand,
     c_family_parameter_list, c_family_parameters,
-    c_family_callable_label, c_family_function_qualifiers, c_family_reparse,
+    c_family_callable_label, c_family_function_qualifiers, c_family_parse_damage,
     c_family_scope_chain, c_family_with_guards,
 )
 from hypergumbo_core.analyze.edge_source import mark_stand_in
 from hypergumbo_lang_mainstream.c import c_family_is_not_a_call
-from hypergumbo_lang_mainstream.header_owner import headers_owned_by
+from hypergumbo_lang_mainstream.cpp_templates import (
+    OPAQUE, READ_NODES, CppType, Place, Reached, call_arguments,
+    explicit_arguments, parse_type, qualified_callee,
+)
+from hypergumbo_lang_mainstream.cpp_receivers import CppReceivers, Member, same_but_namespaces
+from hypergumbo_lang_mainstream.cpp_xpcom import (
+    foreign_definitions, run_foreign_definitions, runtime_caller, xpcom_macro_calls,
+    xpcom_members, xpcom_parse,
+)
+from hypergumbo_lang_mainstream.header_owner import cpp_headers
+from hypergumbo_lang_mainstream.objcxx import cpp_view, share_cxx_functions
+from hypergumbo_lang_mainstream.cpp_for_condition import for_condition_respelling
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    ArityFlags,
     FileAnalysis,
     FileTypeNames,
     TreeSitterAnalyzer,
+    assemble_stable_id,
     canonical_type_names,
     emit_module_attribute_refs,
     file_type_names,
@@ -464,9 +501,12 @@ def find_cpp_files(repo_root: Path) -> Iterator[Path]:
 
     Headers are yielded before source files so that definitions can replace
     declarations when building the symbol registry.
+
+    Objective-C++ files (a ``.mm``, an ObjC header holding C++) are read too:
+    ObjC owns them, and this analyzer parses their C++ view (``objcxx.py``).
     """
-    yield from headers_owned_by(repo_root, "cpp")
-    yield from find_files(repo_root, ["*.hpp", "*.hxx", "*.cpp", "*.cc", "*.cxx"])
+    yield from cpp_headers(repo_root)
+    yield from find_files(repo_root, ["*.hpp", "*.hxx", "*.cpp", "*.cc", "*.cxx", "*.mm"])
 
 
 def _make_symbol_id(path: str, start_line: int, end_line: int, name: str, kind: str) -> NodeId:
@@ -485,8 +525,9 @@ def _cpp_pure_virtual_name(
     """The method name if *field_decl* is a PURE virtual, else None.
 
     A pure virtual is ``virtual T f() = 0;`` — the grammar gives it a
-    ``virtual`` child, a ``function_declarator``, and an ``=`` followed by a
-    ``number_literal`` of ``0``. Scoped to pure virtuals on purpose: a
+    ``virtual`` child, a ``function_declarator`` (inside the declarator of a
+    pointer or a reference, for a function that returns one), and an ``=``
+    followed by a ``number_literal`` of ``0``. Scoped to pure virtuals on purpose: a
     non-pure declaration has its definition in another translation unit and
     hypergumbo has no decl/def merging for cpp, so emitting those would yield
     two symbols for one method. A pure virtual has no definition anywhere by
@@ -503,7 +544,7 @@ def _cpp_pure_virtual_name(
                 return None  # pragma: no cover - `virtual T f() = 1;` is not
                 # valid C++; tree-sitter parses permissively, so the guard is
                 # kept for malformed or macro-expanded input.
-            declarator = _find_child_by_type(field_decl, "function_declarator")
+            declarator = _cpp_member_function_declarator(field_decl)
             if declarator is None:
                 return None  # pragma: no cover - a `virtual` data member with
                 # an initializer (`virtual int x = 0;`) is not valid C++, so no
@@ -554,7 +595,7 @@ def _cpp_scope_slot(node: "tree_sitter.Node", source: bytes, name: str) -> str:
     otherwise tie, its fields and methods with it. A declaration outside
     every function has no callable in its slot.
     """
-    chain = _cpp_scope_chain(node, source, guards=True, functions=True)
+    chain = _cpp_scope_chain(node, source, guards=True, functions=True, hashed=True)
     scopes = [i for i, label in enumerate(chain) if not label.startswith("#")]
     names = [chain[i] for i in scopes]
     if names == chain:
@@ -584,7 +625,51 @@ def _cpp_strip_template_args(text: str) -> str:
     return "".join(text.split()).lstrip(":")
 
 
-def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
+_AROUND_PUNCTUATION = re.compile(r"\s*(::|[<>*&(){}\[\]])\s*")
+
+
+def _cpp_spelled_arguments(name: str) -> str:
+    """``name`` with the whitespace of its template arguments in one form, so
+    a specialization has one name wherever it is written: ``Tp<\n  a::B >``
+    is ``Tp<a::B>``, ``M<K,V *>`` is ``M<K, V*>``. The text outside the
+    argument lists (``operator bool``) is left as written."""
+    if "<" not in name:
+        return name
+    outside = mask_type_arguments(name)
+    parts: list[str] = []
+    at = 0
+    while (start := outside.find("<", at)) >= 0:
+        end = outside.find(">", start)
+        if end < 0 or outside[start + 1:end].strip():
+            break  # an operator's ``<``, or one nothing closes
+        arguments = " ".join(name[start + 1:end].split())
+        arguments = _AROUND_PUNCTUATION.sub(r"\1", arguments)
+        arguments = re.sub(r"\s*,\s*", ", ", arguments)
+        # ``const T* const``, ``T* volatile``: a word after ``*`` stays apart.
+        arguments = re.sub(r"(?<=[\w>])([*&]+|>)(?=\w)", r"\1 ", arguments)
+        parts.append(f"{name[at:start].rstrip()}<{arguments}>")
+        at = end + 1
+        scope = re.match(r"\s*::\s*", name[at:])
+        if scope is not None:
+            parts.append("::")
+            at += scope.end()
+    return "".join(parts) + name[at:]
+
+
+def _cpp_segments(name: str) -> list[str]:
+    """``name`` split on ``::``, not on one inside template arguments:
+    ``IPC::Tp<a::B>::f`` is ``IPC``, ``Tp<a::B>``, ``f``."""
+    return split_outside_arguments(name, "::")
+
+
+def _cpp_owner_name(qualified_name: str) -> str:
+    """The qualified name without its last segment, ``""`` for one segment."""
+    return "::".join(_cpp_segments(qualified_name)[:-1])
+
+
+def _cpp_type_name(
+    node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
+) -> Optional[str]:
     """The name a class / struct / union / enum specifier declares, or None.
 
     A plain ``type_identifier`` is the name as written. A DEFINITION may name
@@ -592,13 +677,22 @@ def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
     definition of a nested type, ``class OnlineStream::Impl { .. }`` (the
     pimpl idiom), ``enum class E::Color { .. }`` -- and is then named as
     declared, template arguments dropped (``template <class T> struct
-    A<T>::B`` is ``A::B``) (INV-tohuj). A qualified name with no body
-    (``friend class A::B;``) declares nothing and gives None.
+    A<T>::B`` is ``A::B``) (INV-tohuj), unless its last part has them: a
+    specialisation defined from outside its namespace (``template <> struct
+    IPC::Tp<int> {..}``) keeps them, as one inside it does. A qualified name
+    with no body (``friend class A::B;``) declares nothing and gives None.
+
+    ``hashed`` gives the name a stable id hashes (scheme v21): a template_type
+    as the file spells it, whitespace included, and every qualified name
+    without its arguments. The name shown moved away from it (one spelling of
+    the arguments, ``IPC::Tp<int>`` kept apart from ``IPC::Tp<char>``) where
+    moving the hash would relabel every stable id.
 
     An explicit or partial specialisation's DEFINITION names its class with a
     ``template_type`` (``template <> struct Tp<int> { .. }``, ``template
     <class T> struct Tp<T*> { .. }``) and is named as written, arguments
-    kept: ``Tp<int>``, whose members are ``Tp<int>::z``, the name the
+    kept (``_cpp_spelled_arguments``): ``Tp<int>``, whose members are
+    ``Tp<int>::z``, the name the
     out-of-class definition ``int Tp<int>::z()`` has. Read as no class, the
     members of ``Tp<int>`` and ``Tp<double>`` would both be bare ``z`` and
     tie (history: WI-rosog).
@@ -610,16 +704,25 @@ def _cpp_type_name(node: "tree_sitter.Node", source: bytes) -> Optional[str]:
         return None
     specialised = _find_child_by_type(node, "template_type")
     if specialised is not None:
-        return _node_text(specialised, source)
+        written = _node_text(specialised, source)
+        return written if hashed else _cpp_spelled_arguments(written)
     qualified = _find_child_by_type(node, "qualified_identifier")
     if qualified is None:
         return None
+    last = qualified
+    while last.type == "qualified_identifier":
+        inner = last.child_by_field_name("name")
+        if inner is None:  # pragma: no cover - a qualified name always names one
+            break
+        last = inner
+    if last.type == "template_type" and not hashed:
+        return _cpp_spelled_arguments(_node_text(qualified, source))
     return _cpp_strip_template_args(_node_text(qualified, source))
 
 
 def _cpp_scope_chain(
     node: "tree_sitter.Node", source: bytes, *, guards: bool = False, functions: bool = False,
-    anonymous: Optional[str] = None,
+    anonymous: Optional[str] = None, hashed: bool = False,
 ) -> list[str]:
     """``c_family_scope_chain`` for C++, with each enclosing class declared
     under a qualified name contributing every part of it (``A::B`` is ``A``,
@@ -629,14 +732,17 @@ def _cpp_scope_chain(
     adds the enclosing functions and bound lambdas, each labelled by
     ``c_family_callable_label`` (``h(int)``, ``a = []``; WI-finam).
     ``anonymous``, when given, is what an unnamed namespace contributes
-    (``_cpp_unit``); without it, nothing (the stable-id slot's reading)."""
+    (``_cpp_unit``); without it, nothing (the stable-id slot's reading).
+    ``hashed``: the labels a stable id hashes, a class's name split at every
+    ``::`` (``_cpp_type_name``)."""
     chain: list[tuple[int, str]] = []
     child, current = node, node.parent
     while current is not None:
         if current.type in _CPP_CLASS_SPECIFIERS:
-            name = _cpp_type_name(current, source)
+            name = _cpp_type_name(current, source, hashed=hashed)
             if name is not None:
-                chain.extend((current.start_byte, part) for part in reversed(name.split("::")))
+                parts = name.split("::") if hashed else _cpp_segments(name)
+                chain.extend((current.start_byte, part) for part in reversed(parts))
         elif current.type == "namespace_definition":
             ns = next(
                 (c for c in current.children if c.type in (
@@ -662,6 +768,10 @@ def _cpp_scope_chain(
 _CPP_HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".h++", ".inl", ".ipp", ".tpp")
 
 
+#: How the name of a file's own scope starts (``_cpp_unit``).
+_CPP_UNIT_PREFIX = "(anonymous namespace of "
+
+
 def _cpp_unit(rel_path: str) -> Optional[str]:
     """The name ``_cpp_full_name`` gives the unnamed namespace of the file
     ``rel_path``: C++ gives each translation unit's unnamed namespace a name
@@ -676,7 +786,7 @@ def _cpp_unit(rel_path: str) -> Optional[str]:
     namespace and statics are named as if they were not."""
     if rel_path.lower().endswith(_CPP_HEADER_SUFFIXES):
         return None
-    return f"(anonymous namespace of {rel_path})"
+    return f"{_CPP_UNIT_PREFIX}{rel_path})"
 
 
 def _cpp_internal(node: "tree_sitter.Node", source: bytes) -> bool:
@@ -698,9 +808,12 @@ def _cpp_full_name(
 ) -> str:
     """The full declared name of the declaration ``name`` at ``node``, for
     ``Symbol.qualified_name`` (ADR-0064): the enclosing namespaces and
-    classes, then ``name`` as the analyzer spells it, template arguments and
-    whitespace dropped. ``Symbol.name`` keeps the spelling (it is an id and
-    stable-id input); this field is neither.
+    classes, then ``name`` as the analyzer spells it. Template arguments are
+    kept where they tell declarations apart: those of a class-template
+    specialization that owns the name (``IPC::Tp<a::B>::f``), not a primary
+    template's own parameters (``Tp<T>::operator bool``). The last part's
+    are dropped, and its whitespace (``operatorbool``). ``Symbol.name`` keeps the spelling (it is
+    an id and stable-id input); this field is neither.
 
     A member defined in its class body is spelled ``C::f`` and its chain
     already ends in ``C``; a member defined out of class is spelled with the
@@ -712,22 +825,31 @@ def _cpp_full_name(
     or variable at namespace scope, are the file's own (``unit``,
     ``_cpp_unit``). An enclosing function contributes nothing: a local class
     is named as it is spelled."""
-    spelled = _cpp_strip_template_args(name)
+    *owners, last = _cpp_segments(name)
+    parameters = {"".join(", ".join(p).split()) for p in _cpp_template_parameter_names(node, source)}
+    leading = [
+        _cpp_strip_template_args(o)
+        if "<" not in o or "".join(o.partition("<")[2].split())[:-1] in parameters else o.strip()
+        for o in owners
+    ]
+    if leading and not leading[0]:
+        leading = leading[1:]  # ``::ns::f``: rooted at the global namespace
     chain = _cpp_scope_chain(node, source, anonymous=unit)
     if unit is not None and unit not in chain and _cpp_internal(node, source):
         chain.append(unit)
-    leading = spelled.split("::")[:-1]
+    kept = [*leading, _cpp_strip_template_args(last)]
     for overlap in range(min(len(leading), len(chain)), 0, -1):
         if chain[-overlap:] == leading[:overlap]:
             chain = chain[:-overlap]
             break
-    return "::".join([*chain, spelled])
+    return "::".join([*chain, *kept])
 
 
 def _emit_cpp_pure_virtual(
     field_decl: "tree_sitter.Node",
     method_name: str,
     owner_name: str,
+    hashed_owner: str,
     visibility: str,
     file_path: "Path",
     file_stable_id: str,
@@ -754,7 +876,8 @@ def _emit_cpp_pure_virtual(
     start_line = field_decl.start_point[0] + 1
     end_line = field_decl.end_point[0] + 1
     full_name = f"{owner_name}::{method_name}"
-    declarator = _find_child_by_type(field_decl, "function_declarator")
+    hashed = f"{hashed_owner}::{method_name}"
+    declarator = _cpp_member_function_declarator(field_decl)
     param_list = (
         _find_child_by_type(declarator, "parameter_list")
         if declarator is not None else None
@@ -782,8 +905,8 @@ def _emit_cpp_pure_virtual(
         line_span=end_line - start_line + 1,
         meta=meta,
         stable_id=declared_arity_stable_id(
-            kind="method", lang="cpp", path=str(file_path), name=full_name,
-            qualified_name=_cpp_scope_slot(field_decl, source, full_name),
+            kind="method", lang="cpp", path=str(file_path), name=hashed,
+            qualified_name=_cpp_scope_slot(field_decl, source, hashed),
             arity=declared_arity(_cpp_hashed_parameters(meta)),
             decorators=",".join(sorted([
                 "abstract", "virtual", *c_family_function_qualifiers(field_decl, source),
@@ -1299,6 +1422,73 @@ def _cpp_template_member_name(
     return text.decode("utf-8", errors="replace")
 
 
+#: A run of whitespace that holds a line break.
+_CPP_NAME_LINE_BREAK = re.compile(r"\s*\n\s*")
+
+
+def _cpp_one_line_name(name: str) -> str:
+    """A qualified name as if written on one line. Gecko breaks a long one
+    after its ``::`` (``LongClass::\\n    LongClass()``), and the raw text
+    kept the break and the indent in the name and the id. A run of
+    whitespace holding a line break goes; it leaves one space only between
+    two word characters (``operator\\n bool`` is ``operator bool``, and
+    ``A::\\n B``, ``D::~\\n D`` and ``operator\\n ()`` close up). A name with
+    no line break comes back unchanged, so the ids of names written on one
+    line stay."""
+    if "\n" not in name:
+        return name
+    return _CPP_NAME_LINE_BREAK.sub(
+        lambda m: " " if _cpp_word_on_both_sides(name, m.start(), m.end()) else "", name,
+    )
+
+
+def _cpp_word_on_both_sides(text: str, start: int, end: int) -> bool:
+    """Whether ``text[start:end]`` sits between two word characters."""
+    return 0 < start and end < len(text) and (text[start - 1].isalnum() or text[start - 1] == "_") and (
+        text[end].isalnum() or text[end] == "_"
+    )
+
+
+#: C++'s keywords. No function or method is named by one: tree-sitter-cpp reads
+#: a statement macro written without its semicolon, then ``if (ready) {..}``,
+#: as a definition whose return type is the macro and whose name is ``if``.
+_CPP_KEYWORDS = frozenset("""
+    alignas alignof and and_eq asm auto bitand bitor bool break case catch char
+    char8_t char16_t char32_t class compl concept const consteval constexpr
+    constinit const_cast continue co_await co_return co_yield decltype default
+    delete do double dynamic_cast else enum explicit export extern false float
+    for friend goto if inline int long mutable namespace new noexcept not not_eq
+    nullptr operator or or_eq private protected public register
+    reinterpret_cast requires return short signed sizeof static static_assert
+    static_cast struct switch template this thread_local throw true try typedef
+    typeid typename union unsigned using virtual void volatile wchar_t while xor
+    xor_eq
+""".split())
+
+
+def _cpp_unkeyworded(name: str, declarator: "tree_sitter.Node") -> Optional[str]:
+    """``name`` when its last segment is no C++ keyword. A keyword is the
+    name of no function: when an ``ERROR`` holding ``operator`` stands just
+    before the declarator, the definition is a conversion operator whose
+    ``operator`` a macro before it pushed out of the parse
+    (``EXPORT_IMPLICIT operator bool() const``), named ``operator bool``;
+    otherwise None, and the definition gives no symbol (its calls are drawn
+    from the enclosing context, as for any definition with no honest name)."""
+    head, sep, last = name.rpartition("::")
+    if last not in _CPP_KEYWORDS:
+        return name
+    before = declarator.prev_sibling
+    if before is not None and before.type == "ERROR" and before.text == b"operator":
+        return f"{head}{sep}operator {last}"
+    return None
+
+
+#: The preprocessor branches a definition can sit in, inside a body.
+_CPP_PREPROC_BRANCHES = frozenset({
+    "preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "preproc_elifdef",
+})
+
+
 def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[tuple[str, str]]:
     """Extract function name and kind from a ``function_definition``.
 
@@ -1326,7 +1516,43 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
 
     "In a class body" is ``_cpp_in_class_body``: a ``friend`` defined there is
     not, and stays a function.
+
+    A name that is a C++ keyword is ``_cpp_unkeyworded``'s: ``operator bool``
+    when the parse lost the ``operator``, else no name at all.
+
+    A definition directly in a function's body (its parent a
+    ``compound_statement``, through any ``#if`` / ``#ifdef`` / ``#else``
+    around it) whose name is spelled as a macro in capitals has
+    no name either: C++ has no nested functions, so it is a statement the
+    parse misread, ``if NS_FAILED (rv) {`` read as a definition of
+    ``NS_FAILED``, ``QM_TRY_INSPECT(const auto& x, F());`` of
+    ``QM_TRY_INSPECT``. Its calls are drawn from the enclosing function, as
+    for a keyword. Any other definition there is kept: damage before it
+    (an unclosed body) puts real functions and members in a
+    ``compound_statement`` too (Gecko's ``IToplevelProtocol::Open``), and
+    those are named as written. A lambda's body and a local class's methods
+    are not this shape (a ``lambda_expression``, a ``field_declaration_list``).
     """
+    named = _extract_spelled_function_name(node, source)
+    if named is None:
+        return None
+    holder = node.parent
+    while holder is not None and holder.type in _CPP_PREPROC_BRANCHES:
+        holder = holder.parent
+    if (
+        holder is not None and holder.type == "compound_statement"
+        and re.fullmatch(_CPP_ATTRIBUTE_NAME, named[0].rpartition("::")[2].encode())
+    ):
+        return None
+    declarator = c_family_declarator(node).function_declarator
+    name = _cpp_unkeyworded(named[0], declarator) if declarator is not None else named[0]
+    return None if name is None else (name, named[1])
+
+
+def _extract_spelled_function_name(
+    node: "tree_sitter.Node", source: bytes,
+) -> Optional[tuple[str, str]]:
+    """``_extract_function_name``'s reading of the name as the parse spells it."""
     shape = c_family_declarator(node)
     leaf = shape.name
     if leaf is None:
@@ -1346,8 +1572,8 @@ def _extract_function_name(node: "tree_sitter.Node", source: bytes) -> Optional[
         cast = next((n for n in iter_tree(leaf) if n.type == "operator_cast"), None)
         if cast is not None:
             prefix = source[leaf.start_byte:cast.start_byte].decode("utf-8", errors="replace")
-            return (prefix + _cpp_operator_cast_name(cast, source), "method")
-        return (_cpp_template_member_name(node, leaf, source), "method")
+            return (_cpp_one_line_name(prefix + _cpp_operator_cast_name(cast, source)), "method")
+        return (_cpp_one_line_name(_cpp_template_member_name(node, leaf, source)), "method")
     if leaf.type == "field_identifier":
         return (_node_text(leaf, source), "method")
     if leaf.type == "identifier":
@@ -1431,11 +1657,16 @@ def _cpp_data_declarators(
     ``char* p`` yields ``p``); ``is_function`` is True if any declarator is a
     function declarator (member fn / prototype); ``has_nested_type`` is True if a
     nested struct/class/enum/union specifier is present (a nested type decl).
+    A default member initializer (``int mY = other;``, the ``default_value``
+    field) declares nothing: its identifier is a value, not a member.
     """
     names: list[str] = []
     is_function = False
     has_nested_type = False
+    values = {node.id for node in decl_node.children_by_field_name("default_value")}
     for child in decl_node.children:
+        if child.id in values:
+            continue
         if child.type in _CPP_NESTED_TYPE_NODES:
             has_nested_type = True
         elif child.type in _CPP_DECLARATOR_TYPES:
@@ -1513,6 +1744,25 @@ def _cpp_member_keywords(
     return name, keywords
 
 
+#: What may stand between a class body and the declarator of a bodiless member.
+_CPP_BODILESS = frozenset({
+    "field_declaration", "declaration", "template_declaration", "function_definition",
+    "pointer_declarator", "reference_declarator", "ERROR",
+})
+
+
+def _cpp_bodiless_names(member: "tree_sitter.Node", source: bytes) -> Iterator[str]:
+    """The function names a class member declares with no body: a template's
+    too, and one the grammar puts in an ``ERROR`` (``bool f() MOZ_EXCLUDES(m);``)."""
+    pending = [member]
+    while pending:
+        node = pending.pop()
+        if node.type == "function_declarator" and node.named_children[0].type.endswith("identifier"):
+            yield _node_text(node.named_children[0], source)
+        elif node.type in _CPP_BODILESS and _find_child_by_type(node, "compound_statement") is None:
+            pending.extend(node.children)
+
+
 def _cpp_member_dispatch_meta(
     type_node: "tree_sitter.Node", source: bytes,
 ) -> dict[str, list[str]]:
@@ -1521,7 +1771,10 @@ def _cpp_member_dispatch_meta(
     ``virtual_members``: names that are virtual IN this class (declared
     ``virtual``, ``override`` or ``final``). ``override_members``: names
     declared ``override`` / ``final``, which proves the base's member is
-    virtual too. ``static_members``: names declared ``static``. Recorded on the
+    virtual too. ``static_members``: names declared ``static``.
+    ``declared_members``: every other name a member function is declared under
+    with no body here (its definition may be in a file the run lacks; it hides
+    a base's member of that name). Recorded on the
     class because the header that holds the class is the one place the
     keywords are written. Empty lists are omitted.
     """
@@ -1529,8 +1782,12 @@ def _cpp_member_dispatch_meta(
     virtual: set[str] = set()
     overrides: set[str] = set()
     static: set[str] = set()
+    declared: set[str] = set()
     for member in _cpp_branch_members(body) if body is not None else ():
-        if member.type not in ("field_declaration", "function_definition"):
+        declared.update(_cpp_bodiless_names(member, source))
+        # ``virtual ~T();`` is a ``declaration``, as every member with no
+        # type before its name is.
+        if member.type not in ("field_declaration", "function_definition", "declaration"):
             continue
         found = _cpp_member_keywords(member, source)
         if found is None:
@@ -1542,10 +1799,14 @@ def _cpp_member_dispatch_meta(
             overrides.add(name)
         if "static" in keywords:
             static.add(name)
+    name_node = type_node.child_by_field_name("name")
+    if name_node is not None:  # a constructor's
+        declared.discard(_node_text(name_node, source))
     facts = {
         "virtual_members": sorted(virtual),
         "override_members": sorted(overrides),
         "static_members": sorted(static),
+        "declared_members": sorted(declared - virtual - static),
     }
     return {key: names for key, names in facts.items() if names}
 
@@ -1564,11 +1825,15 @@ def _cpp_type_meta(
 def _cpp_inline_member_modifiers(
     definition: "tree_sitter.Node", source: bytes,
 ) -> list[str]:
-    """Keywords on a member function DEFINED inside its class body (WI-digaj)."""
+    """Keywords on a member function DEFINED inside its class body (WI-digaj),
+    and ``deleted`` on one that is ``= delete``: no call ever runs it."""
     if definition.parent is None or definition.parent.type != "field_declaration_list":
         return []
     found = _cpp_member_keywords(definition, source)
-    return sorted(found[1]) if found is not None else []
+    keywords = found[1] if found is not None else set()
+    if _find_child_by_type(definition, "delete_method_clause") is not None:
+        keywords.add("deleted")
+    return sorted(keywords)
 
 
 def _emit_cpp_field_symbols(
@@ -1598,6 +1863,7 @@ def _emit_cpp_field_symbols(
     if body is None:
         return
     current_visibility = default_visibility
+    hashed_owner = _cpp_type_name(type_node, source, hashed=True) or owner_name
     for child in _cpp_branch_members(body):
         if child.type == "access_specifier":
             current_visibility = _node_text(child, source).strip()
@@ -1607,7 +1873,7 @@ def _emit_cpp_field_symbols(
         pure_virtual = _cpp_pure_virtual_name(child, source)
         if pure_virtual is not None:
             _emit_cpp_pure_virtual(
-                child, pure_virtual, owner_name, current_visibility,
+                child, pure_virtual, owner_name, hashed_owner, current_visibility,
                 file_path, file_stable_id, source, analysis, run, unit,
             )
             continue
@@ -1644,8 +1910,9 @@ def _emit_cpp_field_symbols(
                 is_exported=(current_visibility == "public"),
                 line_span=end_line - start_line + 1,
                 stable_id=_analyzer.compute_stable_id(
-                    child, kind="field", name=full_name,
-                    qualified_name=_cpp_scope_slot(child, source, full_name),
+                    child, kind="field", name=f"{hashed_owner}::{field_name}",
+                    qualified_name=_cpp_scope_slot(
+                        child, source, f"{hashed_owner}::{field_name}"),
                     file_stable_id=file_stable_id,
                 ),
             )
@@ -1762,6 +2029,7 @@ def _emit_cpp_type_definition(
     name = _cpp_type_name(node, source)
     if name is None:
         return
+    hashed = _cpp_type_name(node, source, hashed=True) or name
     kind, default_visibility = _CPP_TYPE_DEFINITIONS[node.type]
     start_line = node.start_point[0] + 1
     end_line = node.end_point[0] + 1
@@ -1797,8 +2065,8 @@ def _emit_cpp_type_definition(
         origin_run_id=run.execution_id,
         meta=meta,
         stable_id=_analyzer.compute_stable_id(
-            node, kind=kind, name=name,
-            qualified_name=_cpp_scope_slot(node, source, name),
+            node, kind=kind, name=hashed,
+            qualified_name=_cpp_scope_slot(node, source, hashed),
             file_stable_id=file_stable_id,
         ),
     )
@@ -1829,12 +2097,13 @@ def _extract_symbols_from_tree(
     run: AnalysisRun,
     prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
     forward_classes: Optional[list[Symbol]] = None,
+    templates: Optional["_CppTemplateMembers"] = None,
 ) -> FileAnalysis:
     """:func:`_extract_file_symbols` with the file's hashed parameter types
     written through its using-declarations (``_cpp_type_names``)."""
     with resolving_type_names(_cpp_type_names(tree.root_node, source)):
         return _extract_file_symbols(
-            tree, source, file_path, rel_path, run, prototypes, forward_classes,
+            tree, source, file_path, rel_path, run, prototypes, forward_classes, templates,
         )
 
 
@@ -1846,13 +2115,15 @@ def _extract_file_symbols(
     run: AnalysisRun,
     prototypes: Optional[dict[str, list[list[dict[str, Any]]]]] = None,
     forward_classes: Optional[list[Symbol]] = None,
+    templates: Optional["_CppTemplateMembers"] = None,
 ) -> FileAnalysis:
     """Extract symbols from a single C++ file.
 
     ``prototypes``, when given, collects every function prototype's parameters
     by qualified name (``_record_cpp_prototype``, WI-hilum); ``forward_classes``
     the class each forward declaration or elaborated specifier would mint
-    (``_emit_cpp_type_definition``).
+    (``_emit_cpp_type_definition``); ``templates`` what the file declares of
+    class templates, aliases and member types (``_CppTemplateMembers``).
     """
     analysis = FileAnalysis()
 
@@ -1877,6 +2148,8 @@ def _extract_file_symbols(
             and _cpp_prototype_scope(node)
         ):
             _record_cpp_prototype(node, source, prototypes)
+        if templates is not None and node.type in READ_NODES:
+            templates.declared.read_declarations(node, source, str(file_path))
 
         # Class / struct / union DEFINITION. A specifier with no body -- a
         # forward declaration (``class Fwd;``, nested ``class Impl;``), a
@@ -1991,7 +2264,8 @@ def _extract_file_symbols(
         elif node.type == "function_definition":
             result = _extract_function_name(node, source)
             if result:
-                name, kind = result
+                hashed, kind = result
+                name = _cpp_spelled_arguments(hashed)
                 # Qualify inline method names with the enclosing class.
                 # Without this, Parser::Initialize and Packager::Initialize
                 # both register as just "Initialize", colliding in the registry.
@@ -1999,6 +2273,7 @@ def _extract_file_symbols(
                     enclosing_cls = _get_enclosing_class(node, source)
                     if enclosing_cls:
                         name = f"{enclosing_cls}::{name}"
+                        hashed = f"{_get_enclosing_class(node, source, hashed=True)}::{hashed}"
                 start_line = node.start_point[0] + 1
                 end_line = node.end_point[0] + 1
                 signature = _extract_cpp_signature(node, source)
@@ -2021,6 +2296,12 @@ def _extract_file_symbols(
                         fn_meta["runs_with_type"] = "conversion"
                     else:
                         fn_meta["runs_with_type"] = "operator"
+                # A definition with C language linkage is the one a foreign
+                # ``extern "C"`` declaration (Rust, cgo) links to by name.
+                c_linkage = c_family_has_c_linkage(node, source)
+                if c_linkage:
+                    fn_meta = fn_meta if fn_meta is not None else {}
+                    fn_meta["c_linkage"] = True
 
                 symbol = Symbol(
                     id=_make_symbol_id(str(file_path), start_line, end_line, name, kind),
@@ -2042,7 +2323,7 @@ def _extract_file_symbols(
                     # A function defined ``extern "C"`` is callable from
                     # outside the program: public API. Any other definition
                     # says nothing about who may call it (unobserved).
-                    is_exported=True if c_family_has_c_linkage(node, source) else None,
+                    is_exported=True if c_linkage else None,
                     # WI-digaj: an inline in-class definition carries its own
                     # virtual / override / final / static keywords.
                     modifiers=_cpp_inline_member_modifiers(node, source),
@@ -2055,10 +2336,10 @@ def _extract_file_symbols(
                     # list compute_stable_id never finds), so run() / run(int)
                     # do not tie on param_count 0.
                     stable_id=node_declared_arity_stable_id(
-                        _analyzer, node, kind=kind, name=name,
+                        _analyzer, node, kind=kind, name=hashed,
                         meta=_cpp_hashed_parameters(fn_meta),
                         file_stable_id=file_stable_id,
-                        qualified_name=_cpp_scope_slot(node, source, name),
+                        qualified_name=_cpp_scope_slot(node, source, hashed),
                         # WI-pohom-turot: ``d()`` / ``d() const`` and
                         # ``r() &`` / ``r() &&`` are different members.
                         qualifiers=c_family_function_qualifiers(node, source),
@@ -2067,7 +2348,7 @@ def _extract_file_symbols(
                 analysis.add_symbol(symbol, node)
                 # Store by both full name and short name
                 analysis.symbol_by_name[name] = symbol
-                short_name = name.split("::")[-1] if "::" in name else name
+                short_name = _cpp_segments(name)[-1]
                 if short_name != name:
                     analysis.symbol_by_name[short_name] = symbol
 
@@ -2130,6 +2411,170 @@ def _extract_file_symbols(
                         analysis.add_symbol(symbol, node)
 
     return analysis
+
+
+class _CppTemplateMembers:
+    """The run's class templates (``cpp_templates.CppTemplates``) and the
+    symbols their members and forwarding functions are."""
+
+    def __init__(self) -> None:
+        self.declared = CppReceivers(_cpp_scope_chain, _cpp_type_name, self._defined)
+        self._methods: dict[tuple[str, str], list[tuple[str, Symbol]]] = {}
+        self._functions: dict[tuple[str, int, int], Symbol] = {}
+        self._possible: dict[tuple[int, str], list[str]] = {}
+
+    def index(self, symbols: list[Symbol]) -> None:
+        """Take in one file's functions and methods."""
+        for symbol in symbols:
+            if symbol.kind in ("function", "method") and symbol.span is not None:
+                position = (symbol.path, symbol.span.start_line, symbol.span.start_col)
+                self._functions[position] = symbol
+            if symbol.kind == "method" and symbol.qualified_name:
+                owner = [
+                    s for s in _cpp_segments(_cpp_owner_name(symbol.qualified_name))
+                    if not s.startswith(_CPP_UNIT_PREFIX)
+                ]
+                self._methods.setdefault(
+                    (owner[-1] if owner else "", _cpp_segments(symbol.qualified_name)[-1]), [],
+                ).append(("::".join(owner), symbol))
+
+    def target(self, reached: Optional[Reached], caller: Symbol) -> Optional[Symbol]:
+        """The one definition ``reached`` is: the member of that class, of
+        those that take the argument count and, for a forwarded value, of
+        ``f(const T&)`` and ``f(T&&)`` the one its value category chooses.
+        None when the tree holds no definition, or several remain. The owner
+        a definition is named under may have lost or gained an enclosing
+        namespace to parse recovery (``_cpp_undefined_forward_classes``): the
+        member of a longer or shorter name answers when the tree declares no
+        class of that name (it is then no other namespace's ``Tp<int>``)."""
+        if reached is None:
+            return None
+        held = self._methods.get((_cpp_segments(reached.qualified)[-1], reached.method), ())
+        found = [s for owner, s in held if owner == reached.qualified] or [
+            s for owner, s in held
+            if not self.declared.defines(owner) and (
+                f"::{owner}".endswith(f"::{reached.qualified}")
+                or f"::{reached.qualified}".endswith(f"::{owner}"))
+        ]
+        if reached.at:
+            found = [self._functions[p] for p in reached.at if p in self._functions]
+        found = [s for s in found if any(narrow_by_arity([s], n) for n in reached.arguments)]
+        if len(found) > 1 and reached.rvalue is not None:
+            def takes_rvalue(symbol: Symbol) -> bool:
+                entries = (symbol.meta or {}).get(PARAMETERS_KEY) or [{}]
+                return str(entries[-1].get("declarator", "")).endswith("&&")
+            found = [s for s in found if takes_rvalue(s) == reached.rvalue] or found
+        if len(found) > 1 and not _alternatives_of_one_function(tuple(found)):
+            return None
+        return found[0] if found and found[0].id != caller.id else None
+
+    def _defined(self, qualified: str, method: str) -> bool:
+        held = self._methods.get((_cpp_segments(qualified)[-1], method), ())
+        return any(owner == qualified for owner, _symbol in held)
+
+    def _definitions(self, member: Member) -> list[Symbol]:
+        """The definitions of ``member``. An owner that the tree declares no
+        type of, and whose name is ``member``'s with a namespace missing or
+        added, is that class after parse recovery."""
+        held = self._methods.get((_cpp_segments(member.qualified)[-1], member.method), ())
+        exact = [s for owner, s in held if owner == member.qualified]
+        if exact:
+            return exact
+        return [
+            s for owner, s in held if not self.declared.declares_type(owner)
+            and same_but_namespaces(_cpp_segments(member.qualified), _cpp_segments(owner))
+        ]
+
+    def on_receiver(
+        self, call: "tree_sitter.Node", method: str, arguments: Optional[int],
+        place: Place, source: bytes,
+    ) -> tuple[str, Optional[list[Symbol]]]:
+        """What the member call ``call`` runs, by the declared type of its
+        receiver (``cpp_receivers``): the class that declares the member and
+        its definitions, one when the call is settled, none when the tree
+        holds no definition, several for overloads the count leaves. Where no
+        class is known to declare it, ``None`` for the definitions, with the
+        receiver's class if that is one the tree does not declare."""
+        owner = self.declared.receiver(call, place, source)
+        member = self.declared.member_on(owner, method, arguments)
+        if member is None:
+            outside = owner.args is None and owner != OPAQUE and (
+                not self.declared.declares_type(owner.name))
+            return owner.name if outside else "", None
+        found = self._definitions(member)
+        taking = narrow_by_arity(found, arguments)
+        if len(taking) < 2:
+            return member.qualified, taking if member.overloads < 2 else []
+        written = [
+            [f"{e.get('type')} {e.get('declarator', '')}" for e in (s.meta or {}).get(PARAMETERS_KEY) or ()]
+            for s in taking
+        ]
+        if all(w == written[0] for w in written):
+            # ``f()`` and ``f() const``, by the object; or the definitions of
+            # one function in the branches of an ``#if``.
+            taking = [s for s in taking if self._is_const(s) == owner.const] or taking
+            return member.qualified, taking[:1] if _alternatives_of_one_function(tuple(taking)) else taking
+        exact = [s for s, w in zip(taking, written, strict=True) if self.declared.exactly_takes(
+            member, w, call_arguments(call), place, source)]
+        return member.qualified, exact if len(exact) == 1 else taking
+
+    def declared_only(self, name: str, arguments: Optional[int], place: Place) -> str:
+        """The class whose member a bare ``name(..)`` in ``place`` runs, when
+        the tree declares that member and defines none of the name in that
+        class; else ``""``."""
+        member = self.declared.own_member(place, name, arguments)
+        known = member is not None and member.overloads and not self._definitions(member)
+        return member.qualified if member is not None and known else ""
+
+    def brought_in(self, name: str, arguments: Optional[int], place: Place) -> Optional[Symbol]:
+        """The definition a bare ``name(..)`` in ``place`` runs by a
+        ``using Base::name;`` of its class, when one function alone takes the
+        arguments. The linkers see the class's own declarations of the name
+        and not the using-declaration."""
+        member = self.declared.brought_in(place, name, arguments)
+        ran = narrow_by_arity(self._definitions(member), arguments) if member is not None else []
+        return ran[0] if member is not None and member.overloads == 1 == len(ran) else None
+
+    def _is_const(self, symbol: Symbol) -> bool:
+        return symbol.span is not None and self.declared.is_const(
+            (symbol.path, symbol.span.start_line, symbol.span.start_col))
+
+    def destroyed(
+        self, node: "tree_sitter.Node", place: Place, source: bytes,
+    ) -> list[Symbol]:
+        """The destructors that ``delete p`` or ``p->~T()`` runs and the tree
+        defines."""
+        return self._one_each(self.declared.destructors_run(node, place, source))
+
+    def destroyed_with(self, destructor: Symbol) -> list[Symbol]:
+        """The base classes' destructors that ``destructor`` runs last."""
+        return self._one_each(self.declared.base_destructors("::".join(
+            s for s in _cpp_segments(_cpp_owner_name(destructor.qualified_name or ""))
+            if not s.startswith(_CPP_UNIT_PREFIX)), _cpp_segments(destructor.name)[-1]))
+
+    def _one_each(self, members: list[Member]) -> list[Symbol]:
+        """The definition of each of ``members`` that has exactly one, once:
+        two bases can be instances of one template."""
+        return list({
+            found[0].id: found[0] for member in members
+            if len(found := self._definitions(member)) == 1
+        }.values())
+
+    def possible(self, owner: CppType, method: str, place: Place) -> list[str]:
+        """The ids of the definitions ``owner::method`` can mean."""
+        names = self.declared.possible(owner, method, place)
+        if (id(names), method) not in self._possible:
+            self._possible[id(names), method] = [
+                symbol.id for named in dict.fromkeys(names)
+                for held, symbol in self._methods.get((_cpp_segments(named)[-1], method), ())
+                if held == named
+            ]
+        return self._possible[id(names), method]
+
+    def forwarder(self, reached: Reached) -> list[str]:
+        """The id of the function template that forwards."""
+        symbol = self._functions.get(reached.through) if reached.through is not None else None
+        return [symbol.id] if symbol is not None else []
 
 
 def _mark_exported_functions(analysis: FileAnalysis, source: bytes, exported: set[str]) -> None:
@@ -2320,18 +2765,21 @@ def _cpp_hashed_parameters(meta: Optional[dict[str, Any]]) -> Optional[dict[str,
     return {**meta, PARAMETERS_KEY: entries}
 
 
-def _get_enclosing_class(node: "tree_sitter.Node", source: bytes) -> str | None:
+def _get_enclosing_class(
+    node: "tree_sitter.Node", source: bytes, *, hashed: bool = False,
+) -> str | None:
     """Walk up the AST to find the enclosing class / struct / union name.
 
     A class declared under a qualified name (``class OnlineStream::Impl``) is
     named as declared (``_cpp_type_name``), so its members are
     ``OnlineStream::Impl::m`` -- the name an out-of-line definition of the
     same member already has -- and a union owns its members (INV-tohuj).
+    ``hashed``: the name a stable id hashes (``_cpp_type_name``).
     """
     parent = node.parent
     while parent is not None:
         if parent.type in _CPP_CLASS_SPECIFIERS:
-            name = _cpp_type_name(parent, source)
+            name = _cpp_type_name(parent, source, hashed=hashed)
             if name is not None:
                 return name
         parent = parent.parent
@@ -2494,6 +2942,28 @@ def _cpp_declared_name(declarator: "tree_sitter.Node", source: bytes) -> Optiona
     return _node_text(node, source) if node is not None and node.type == "identifier" else None
 
 
+@lru_cache(maxsize=8)
+def _cpp_body_declarations(
+    body: "tree_sitter.Node", source: bytes,
+) -> dict[str, list[tuple[int, Optional["tree_sitter.Node"]]]]:
+    """Each name a function body declares: the line and the type node of its
+    declarations, of two on one line the first written last. Read once for a
+    body, which every receiver and stream argument in it asks about."""
+    found: dict[str, list[tuple[int, Optional["tree_sitter.Node"]]]] = {}
+    stack = [body]
+    while stack:
+        cur = stack.pop()
+        stack.extend(cur.children)
+        if cur.type != "declaration":
+            continue
+        for declarator in cur.children_by_field_name("declarator"):
+            declared = _cpp_declared_name(declarator, source)
+            if declared is not None:
+                found.setdefault(declared, []).append(
+                    (cur.start_point[0], cur.child_by_field_name("type")))
+    return found
+
+
 def _cpp_declared_type_node(
     node: "tree_sitter.Node", source: bytes, name: str, *, parameters: bool,
 ) -> Optional["tree_sitter.Node"]:
@@ -2508,21 +2978,9 @@ def _cpp_declared_type_node(
     best_line = -1
     best: Optional["tree_sitter.Node"] = None
     body = function.child_by_field_name("body")
-    stack = [body] if body is not None else []
-    while stack:
-        cur = stack.pop()
-        stack.extend(cur.children)
-        if cur.type != "declaration":
-            continue
-        if cur.start_point[0] > use_line or cur.start_point[0] < best_line:
-            continue
-        declared = [
-            _cpp_declared_name(child, source)
-            for index, child in enumerate(cur.children)
-            if cur.field_name_for_child(index) == "declarator"
-        ]
-        if name in declared:
-            best, best_line = cur.child_by_field_name("type"), cur.start_point[0]
+    for line, type_node in _cpp_body_declarations(body, source).get(name, ()) if body is not None else ():
+        if best_line <= line <= use_line:
+            best, best_line = type_node, line
     if best is not None or not parameters:
         return best
     declarator = function.child_by_field_name("declarator")
@@ -2615,14 +3073,14 @@ def _cpp_owner_class(
         # The whole qualifier: ``OnlineStream::Impl`` for
         # ``OnlineStream::Impl::Out``; ``_cpp_class_key`` reads it against the
         # classes the run knows, longest suffix first (``ns::Tts`` -> ``Tts``).
-        return function.name.rsplit("::", 1)[0]
+        return _cpp_owner_name(function.name)
     return None
 
 
 def _cpp_class_key(owner: str, known: Any) -> Optional[str]:
     """The longest ``::``-suffix of ``owner`` that ``known`` holds, or None:
     ``ns::Tts`` is the class ``Tts`` when no class is named ``ns::Tts``."""
-    parts = owner.split("::")
+    parts = _cpp_segments(owner)
     for start in range(len(parts)):
         key = "::".join(parts[start:])
         if key in known:
@@ -2793,6 +3251,7 @@ def _extract_edges_from_tree(
     run_namespaces: "frozenset[str] | set[str]" = frozenset(),
     table_symbols: list[Symbol] | None = None,
     constructed_parts: Optional[dict[str, Optional[_CppConstructedParts]]] = None,
+    templates: Optional[_CppTemplateMembers] = None,
 ) -> list[Edge]:
     """Extract include, call, and instantiation edges from a parsed tree.
 
@@ -2819,6 +3278,9 @@ def _extract_edges_from_tree(
             a constructor, or a class that declares none, reports the
             construction of its bases and object members
             (``construct_parts``).
+        templates: The run's class templates (``CppAnalyzer._templates``),
+            asked which specialization a call reaches
+            (``report_template_call``).
     """
     if namespace_aliases is None:
         namespace_aliases = {}  # pragma: no cover - always passed by caller
@@ -2910,7 +3372,7 @@ def _extract_edges_from_tree(
         defines, or an inherited one, is the linkers' (``enclosing_class``)."""
         if caller.kind != "method" or not caller.qualified_name:
             return None
-        owner = caller.qualified_name.rpartition("::")[0]
+        owner = _cpp_owner_name(caller.qualified_name)
         group = own_definitions.get(f"{owner}::{short}", []) if owner else []
         return choose(group, call, caller) if group else None
 
@@ -2927,7 +3389,7 @@ def _extract_edges_from_tree(
         linkers'). A nearer declaration in ANOTHER file is not seen here."""
         if unit is None or not caller.qualified_name:
             return None
-        parts = caller.qualified_name.split("::")[:-1]
+        parts = _cpp_segments(caller.qualified_name)[:-1]
         for end in range(len(parts), -1, -1):
             prefix = "::".join(parts[:end])
             plain = f"{prefix}::{short}" if prefix else short
@@ -3057,6 +3519,8 @@ def _extract_edges_from_tree(
         and template instantiation variants of each:
           - process<int>(42)       -> template_function -> identifier
           - obj.get<int>()         -> field_expression -> template_method -> field_identifier
+          - obj.template get<T>()  -> the same, inside a dependent_name
+          - obj.Base::get()        -> field_expression -> qualified_identifier: Base::get
           - NS::make<T>()          -> qualified_identifier (contains template_function)
         """
         # Check for field_expression (obj.method() or obj.method<T>())
@@ -3067,11 +3531,15 @@ def _extract_edges_from_tree(
             if field_ident:
                 return _node_text(field_ident, source)
             # Template method: field_expression -> template_method -> field_identifier
-            tmpl_method = _find_child_by_type(field_expr, "template_method")
+            tmpl_method = _find_child_by_type(
+                _find_child_by_type(field_expr, "dependent_name") or field_expr, "template_method")
             if tmpl_method:
                 field_ident = _find_child_by_type(tmpl_method, "field_identifier")
                 if field_ident:
                     return _node_text(field_ident, source)
+            named_in = _find_child_by_type(field_expr, "qualified_identifier")
+            if named_in is not None and "~" not in _node_text(named_in, source):
+                return _node_text(named_in, source)
 
         # Check for qualified_identifier (Class::method() or NS::func<T>())
         qualified = _find_child_by_type(node, "qualified_identifier")
@@ -3102,13 +3570,146 @@ def _extract_edges_from_tree(
 
         return None  # pragma: no cover - defensive
 
+    def bound(
+        caller: Symbol, call: "tree_sitter.Node", callee: Symbol, scoped: str,
+        call_construct: str, consumed: Optional[list[str]] = None,
+    ) -> None:
+        """Report a call this pass decides: ``scoped`` is what scoped the
+        choice (``resolved_by``), ``consumed`` the symbols it was made
+        through."""
+        edges.append(Edge.create(
+            src=caller.id,
+            dst=callee.id,
+            edge_type="calls",
+            line=call.start_point[0] + 1,
+            evidence_type="ast_call",
+            resolution_score=1.0,
+            origin=PASS_ID,
+            origin_run_id=run.execution_id,
+            meta={"call_construct": call_construct},
+            resolved_by=scoped,
+            derived_from=consumed,
+        ))
+
+    def place_of(
+        declared: CppReceivers, node: "tree_sitter.Node", caller: Symbol,
+    ) -> Place:
+        """The place (``cpp_templates``) of an expression in ``caller``."""
+        around = (
+            _cpp_segments(caller.qualified_name)[:-1] if caller.qualified_name
+            else _cpp_scope_chain(node, source)
+        )
+        scope = tuple(s for s in around if not s.startswith(_CPP_UNIT_PREFIX))
+        return declared.place_of_call(
+            node, source, declared.scope_meant(scope, _caller_path), _caller_path)
+
+    def report_receiver_call(
+        node: "tree_sitter.Node", caller: Symbol, short: str,
+    ) -> tuple[bool, str]:
+        """A call on a receiver whose declared type says which class's member
+        it runs (``_CppTemplateMembers.on_receiver``): bound to the one
+        definition; left among overloads the count does not separate, as
+        ``candidates``; or, for a member the tree declares and does not
+        define, unresolved and naming that class as its module, so no linker
+        takes a base's hidden member for it. ``(False, type)`` for one left
+        to ``report_call``, with the type to hint if one is known."""
+        if templates is None:  # pragma: no cover - a run always has them
+            return False, ""
+        owner, ran = templates.on_receiver(
+            node, short, _cpp_call_arity(node), place_of(templates.declared, node, caller), source)
+        if ran is None:
+            return False, owner
+        if len(ran) == 1:
+            bound(caller, node, ran[0], resolved_by.RECEIVER_TYPE, "method")
+            return True, owner
+        edges.append(make_unresolved_edge(
+            "cpp", caller.id, short, node.start_point[0] + 1, PASS_ID, run.execution_id,
+            module_hint="external" if ran else owner, call_construct="method",
+            argument_count=_cpp_call_arity(node),
+            receiver_type_hint=owner if ran else None, candidates=[s.id for s in ran],
+        ))
+        return True, owner
+
+    def report_destruction(node: "tree_sitter.Node", caller: Optional[Symbol]) -> None:
+        """``delete p`` / ``p->~T()``: a call of the destructor of the class
+        ``p`` is declared to point to (``CppReceivers.destructors_run``). A
+        class the source does not say, or one whose destructor the tree does
+        not define, is not reported."""
+        if caller is not None and templates is not None:
+            for ran in templates.destroyed(node, place_of(templates.declared, node, caller), source):
+                bound(caller, node, ran, resolved_by.RECEIVER_TYPE, call_construct="destructor")
+
+    def report_template_call(
+        node: "tree_sitter.Node", caller: Symbol, short: str, hint: Optional[str],
+        receiver: bool,
+    ) -> bool:
+        """A call that a class-template specialization answers
+        (``cpp_templates``); True when the call is thereby reported.
+
+        - ``Tp<X>::f(..)``, and ``x.f()`` on an ``x`` declared ``Tp<X>``
+          (``hint``), where the run specializes ``Tp``: the member of the
+          specialization ``X`` selects, or of the class it inherits ``f``
+          from. Where the source does not say which, the call is unresolved,
+          keeps ``Tp<X>`` as written (the linkers do not bind it to the
+          primary template's ``f``) and lists the definitions it can mean in
+          ``meta["candidates"]``.
+        - ``f(reader, &x)`` where ``f`` is a function template whose body
+          calls ``Tp<P>::m(..)``: a second call edge, beside the one to ``f``,
+          to the ``m`` that the declared type of ``x`` selects. It names ``f``
+          in ``derived_from``."""
+        if templates is None:
+            return False
+        written, method = (hint, short) if receiver else qualified_callee(node, source)
+        forwards = not receiver and written is None and templates.declared.forwards(short)
+        if not forwards and (written is None or "<" not in written):
+            return False
+        place = place_of(templates.declared, node, caller)
+        arguments = call_arguments(node)
+        if written is None:
+            name = _cpp_strip_template_args(get_callee_name(node) or "")
+            reached = templates.declared.forwarded(
+                name, explicit_arguments(node, source), arguments, place, source,
+            )
+            target = templates.target(reached, caller)
+            if reached is not None and target is not None:
+                bound(
+                    caller, node, target, resolved_by.QUALIFIED, "function",
+                    templates.forwarder(reached),
+                )
+            return False
+        owner = parse_type(written)
+        if not templates.declared.specialized(owner, place):
+            return False
+        target = templates.target(
+            templates.declared.member_called(written, method, len(arguments), place), caller,
+        )
+        if target is not None:
+            bound(
+                caller, node, target,
+                resolved_by.RECEIVER_TYPE if receiver else resolved_by.QUALIFIED,
+                "method" if receiver else "function",
+            )
+        elif receiver:
+            stub(
+                caller, node, short, short, method=True, receiver_type_hint=written,
+                candidates=templates.possible(owner, method, place),
+            )
+        else:
+            stub(
+                caller, node, f"{written}::{method}", method,
+                qualifier=_cpp_spelled_arguments(written),
+                candidates=templates.possible(owner, method, place),
+            )
+        return True
+
     def report_call(
         node: "tree_sitter.Node", callee_name: str, caller: Symbol,
         file_scope_vars: frozenset[str],
     ) -> None:
         """One call: bound here only to the caller's own class's member this
-        file defines (``own_member``), or to a function of internal linkage
-        this file defines around the caller (``own_internal``); every other
+        file defines (``own_member``), to a function of internal linkage this
+        file defines around the caller (``own_internal``), or to a member of
+        a class-template specialization (``report_template_call``); every other
         call is reported with its facts and decided by the linkers through
         the file's table (ADR-0064):
 
@@ -3116,6 +3717,7 @@ def _extract_edges_from_tree(
           (a local or parameter of the enclosing function, a field of the
           caller's class, a ``this->a->b`` chain of fields): the type as
           written (``receiver_type_hint``);
+        - ``x.Base::m()`` / ``p->Base::m()``: ``qualifier=Base``;
         - on any other receiver: the bare name, ``call_construct="method"``,
           and ``stdlib_member_name`` when the standard library defines a
           member of that name (``_CPP_STL_METHODS``);
@@ -3127,7 +3729,11 @@ def _extract_edges_from_tree(
           member, ``Base::f()``). The run's names choose which of the two
           FORMS the call is reported in; neither binds it (the linkers'
           table and scope walk do). ``std::`` is the library's: qualified;
-        - a bare ``f()`` / ``this->f()`` in a member function: its class
+        - a bare ``f()`` / ``this->f()`` in a member function, of a member the
+          class or the nearest base that has it declares and the run does not
+          define: unresolved, with that class as its module
+          (``declared_only``), so that no hidden member of a base and no
+          function outside is taken for it; of any other name: its class
           (``enclosing_class``; in a googletest fixture test body the
           fixture, ``_cpp_gtest_fixture``); outside one: the bare name. A bare name the
           caller declares as a local value (a parameter, a local, a lambda, a
@@ -3144,10 +3750,18 @@ def _extract_edges_from_tree(
             if function is not None and function.type == "field_expression" else None
         )
         owner = _get_enclosing_class(node, source) or (
-            caller.qualified_name.rpartition("::")[0].rpartition("::")[2]
+            _cpp_segments(_cpp_owner_name(caller.qualified_name))[-1]
             if caller.kind == "method" and caller.qualified_name else None
         ) or _cpp_gtest_fixture(node, source)
+        if receiver is not None and "::" in written:
+            # ``p->Base::f()`` runs the ``f`` of ``Base``, whatever ``p`` is.
+            stub(
+                caller, node, written, short, method=True, qualifier=written.rpartition("::")[0])
+            return
         if receiver is not None and receiver.type != "this":
+            reported, outside = report_receiver_call(node, caller, short)
+            if reported:
+                return
             hint = None
             if receiver.type == "field_expression" and field_type_registry:
                 hint = _resolve_cpp_field_chain(
@@ -3159,6 +3773,9 @@ def _extract_edges_from_tree(
                     node, receiver, source, _cpp_owner_class(node, source, caller),
                     field_type_registry or {},
                 )
+            if report_template_call(node, caller, short, hint, True):
+                return
+            hint = outside or hint
             if hint:
                 stub(caller, node, short, short, method=True, receiver_type_hint=hint)
             else:
@@ -3170,6 +3787,8 @@ def _extract_edges_from_tree(
         if receiver is None and "::" not in written and c_family_declares_local(
             node, short, source, file_scope_vars,
         ):
+            return
+        if receiver is None and report_template_call(node, caller, short, None, False):
             return
         constructed = global_symbols.get(short) if receiver is None else None
         if constructed is not None and constructed.kind in ("class", "struct"):
@@ -3189,6 +3808,21 @@ def _extract_edges_from_tree(
                 stub(caller, node, written, short, qualifier=qualifier)
             return
         mine = own_member(caller, node, short)
+        if mine is None and templates is not None and caller.kind == "method":
+            at = place_of(templates.declared, node, caller)
+            used = templates.brought_in(short, _cpp_call_arity(node), at)
+            if used is not None:
+                bound(caller, node, used, resolved_by.OWN_TYPE,
+                      "method" if receiver is not None else "function")
+                return
+            hiding = templates.declared_only(short, _cpp_call_arity(node), at)
+            if hiding:
+                edges.append(make_unresolved_edge(
+                    "cpp", caller.id, short, node.start_point[0] + 1, PASS_ID, run.execution_id,
+                    module_hint=hiding, call_construct="method" if receiver is not None else None,
+                    argument_count=_cpp_call_arity(node), enclosing_class=owner,
+                ))
+                return
         found = mine if mine is not None or receiver is not None else own_internal(
             caller, node, short,
         )
@@ -3202,19 +3836,12 @@ def _extract_edges_from_tree(
                     enclosing_class=owner, candidates=[c.id for c in tied],
                 )
             else:
-                edges.append(Edge.create(
-                    src=caller.id,
-                    dst=callee.id,
-                    edge_type="calls",
-                    line=node.start_point[0] + 1,
-                    evidence_type="ast_call",
-                    resolution_score=1.0,
-                    origin=PASS_ID,
-                    origin_run_id=run.execution_id,
-                    # ``this->f()`` is written on a receiver; ``f()`` is not.
-                    meta={"call_construct": "method" if receiver is not None else "function"},
-                    resolved_by=resolved_by.OWN_TYPE if mine is not None else resolved_by.LEXICAL_SCOPE,
-                ))
+                # ``this->f()`` is written on a receiver; ``f()`` is not.
+                bound(
+                    caller, node, callee,
+                    resolved_by.OWN_TYPE if mine is not None else resolved_by.LEXICAL_SCOPE,
+                    "method" if receiver is not None else "function",
+                )
         elif receiver is not None:
             stub(caller, node, short, short, method=True, enclosing_class=owner)
         else:
@@ -3267,12 +3894,15 @@ def _extract_edges_from_tree(
             if own is not None:
                 new_function, new_stands_in = own, False
                 _parts = parts_by_class.get(
-                    (own.qualified_name or "").rpartition("::")[0],
+                    _cpp_owner_name(own.qualified_name or ""),
                 ) if is_initializer(own.kind, own.name, "cpp") else None
                 if _parts is not None and _find_child_by_type(
                     node, "delete_method_clause",
                 ) is None:
                     construct_parts(own, _parts, node)
+                if templates is not None and "::~" in own.name:
+                    for _ran in templates.destroyed_with(own):
+                        bound(own, node, _ran, resolved_by.OWN_TYPE, call_construct="destructor")
             else:
                 # WI-tikop: a definition named by a macro tree-sitter cannot
                 # expand (``PFX(f)(args)``, the export-macro class misparse)
@@ -3341,11 +3971,14 @@ def _extract_edges_from_tree(
             ):
                 callee_name = get_callee_name(node)
                 if callee_name is not None:
-                    # ``(*fp)(1)``, ``f()(x)``, ``[]{..}()`` have no name to report.
+                    # ``(*fp)(1)``, ``f()(x)``, ``[]{..}()`` have no name to
+                    # report; ``p->~T()`` is below.
                     if file_scope_vars is None:
                         file_scope_vars = c_family_file_scope_variables(tree.root_node, source)
                     report_call(node, callee_name, current_function, file_scope_vars)
                     report_callback_arguments(node, current_function, file_scope_vars)
+                else:
+                    report_destruction(node, current_function)
             stamp_io_mode_from_call(
                 edges, _edges_before_call, node, source, "cpp",
             )
@@ -3360,6 +3993,9 @@ def _extract_edges_from_tree(
             if current_function is not None and _type is not None:
                 _written = _cpp_strip_template_args(_node_text(_type, source))
                 stub(current_function, node, _written, _written, instantiates=True)
+
+        elif node.type == "delete_expression":
+            report_destruction(node, current_function)
 
         elif node.type in ("declaration", "compound_literal_expression"):
             # A declaration in function scope only, unlike the call arm
@@ -3763,9 +4399,15 @@ def _merge_prototype_defaults(
 
 #: A class head with two names before its base list or body: an export
 #: macro before the name (sherpa-onnx ``class SHERPA_ONNX_API X : ..``) or a
-#: macro after it (libzmq ``class pipe_t ZMQ_FINAL : ..``) (WI-divus).
+#: macro after it (libzmq ``class pipe_t ZMQ_FINAL : ..``) (WI-divus). The
+#: first may take arguments (Gecko ``class MOZ_CAPABILITY("mutex") Mutex``)
+#: and be followed by more macros in capitals, with arguments or not (``class
+#: MOZ_RAII MOZ_IS_SMARTPTR_TO_REFCOUNTED RootedCallback``), all in group 2;
+#: the last name may be followed by ``final``.
 _CPP_TWO_NAME_CLASS_HEAD = re.compile(
-    rb"\b(?:class|struct|union)[ \t]+([A-Za-z_]\w*)[ \t\r\n]+([A-Za-z_]\w*)(?=[ \t\r\n]*[:{])"
+    rb"\b(?:class|struct|union)[ \t]+([A-Za-z_]\w*)((?:[ \t]*\((?:[^()\n]|\([^()\n]*\))*\))?"
+    rb"(?:[ \t\r\n]+[A-Z][A-Z0-9_]{2,}(?:[ \t]*\((?:[^()\n]|\([^()\n]*\))*\))?(?=[ \t\r\n]+\w))*)"
+    rb"[ \t\r\n]+([A-Za-z_]\w*)(?=(?:[ \t\r\n]+final\b)?[ \t\r\n]*[:{])"
 )
 #: A macro's spelling: capitals, digits and underscores, three or more.
 _CPP_MACRO_NAME = re.compile(rb"[A-Z][A-Z0-9_]{2,}")
@@ -3789,12 +4431,57 @@ def _cpp_bytes_in_class_body(tree: "tree_sitter.Tree", start: int, end: int) -> 
     return False  # pragma: no cover - every node is under the translation_unit
 
 
+def _cpp_head_misread(tree: "tree_sitter.Tree", head: "re.Match[bytes]") -> bool:
+    """Whether the parse misread the class head ``head`` (a match of
+    ``_CPP_TWO_NAME_CLASS_HEAD``): its keyword opens a class with no body
+    under a function definition, an ERROR or a damaged declaration
+    (``class MOZ_RAII R final : public T, ..`` reads as a declaration of a
+    variable ``R`` with an ERROR for its base list). ``struct MOZ_STACK_CLASS
+    Closure { .. };`` parses, with no ERROR, as a function ``Closure``
+    returning ``struct MOZ_STACK_CLASS``. A class with its body is read
+    right, and so is an undamaged declaration (``struct timeval tv{0, 0};``)."""
+    keyword = tree.root_node.descendant_for_byte_range(head.start(), head.start() + 1)
+    specifier = keyword.parent if keyword is not None else None
+    return (
+        specifier is not None
+        and specifier.type in ("class_specifier", "struct_specifier", "union_specifier")
+        and specifier.child_by_field_name("body") is None
+        and specifier.parent is not None
+        and (specifier.parent.type in ("function_definition", "ERROR") or specifier.parent.has_error)
+    )
+
+
+def _cpp_class_head_macro(tree: "tree_sitter.Tree", head: "re.Match[bytes]") -> tuple[int, int]:
+    """The bytes of the misread class head ``head`` to blank (none when the
+    parse read it right): the name spelled as a macro, the first when both
+    are, with the first's arguments; when neither is spelled as one, the
+    first name, which the misread put where the class name goes (a macro
+    named in lower case)."""
+    if not _cpp_head_misread(tree, head):
+        return head.start(1), head.start(1)
+    for group in (1, 3):
+        if _CPP_MACRO_NAME.fullmatch(head.group(group)):
+            return head.start(group), head.end(2 if group == 1 else 3)
+    if not head.group(2):
+        return head.start(1), head.end(1)
+    return head.start(1), head.start(1)
+
+
+def cpp_misread_class_heads(tree: "tree_sitter.Tree", source: bytes) -> int:
+    """How many class heads of ``source`` (two names, as in
+    ``_CPP_TWO_NAME_CLASS_HEAD``) the parse ``tree`` read as a bodiless class
+    named by the first name: the shape a class macro leaves, damage or not."""
+    return sum(1 for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source) if _cpp_head_misread(tree, head))
+
+
 def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
     """``source`` with the class macros tree-sitter-cpp cannot read blanked,
     byte for byte (WI-divus):
 
     - of a class head with two names before its base list or body, the one
-      spelled as a macro (the first when both are). Unblanked, ``class
+      spelled as a macro (the first when both are), with its arguments, or
+      when neither is the first, and only where the parse misread the head
+      (:func:`_cpp_class_head_macro`). Unblanked, ``class
       SHERPA_ONNX_API X : public MoveOnly<..> {`` parses as a function
       definition whose class and methods have no symbol, beside a one-line
       class ``SHERPA_ONNX_API``; ``class pipe_t ZMQ_FINAL : public object_t
@@ -3805,17 +4492,393 @@ def _cpp_macro_respelling(tree: "tree_sitter.Tree", source: bytes) -> bytes:
       field ``trie_t::trie_t``. Outside a class body such a line is a definition's
       head (``TEST(A, B)`` then ``{``) and is left alone.
     """
-    out = bytearray(source)
+    out = bytearray(_cpp_blank_body_macro_lines(tree, source))
     for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
-        group = next(
-            (g for g in (1, 2) if _CPP_MACRO_NAME.fullmatch(head.group(g))), None,
-        )
-        if group is not None:
-            out[head.start(group):head.end(group)] = b" " * (head.end(group) - head.start(group))
-    for line in _CPP_MACRO_LINE.finditer(source):
+        start, end = _cpp_class_head_macro(tree, head)
+        out[start:end] = b" " * (end - start)
+    return bytes(out)
+
+
+def _cpp_blank_body_macro_lines(
+    tree: "tree_sitter.Tree", source: bytes, start: int = 0, end: Optional[int] = None,
+) -> bytes:
+    """``source`` with each line between ``start`` and ``end`` (the whole file
+    by default) that holds one macro call and no ``;`` blanked where ``tree``
+    puts it in a class body (:func:`_cpp_macro_respelling`)."""
+    out = bytearray(source)
+    for line in _CPP_MACRO_LINE.finditer(source, start, len(source) if end is None else end):
         if _cpp_bytes_in_class_body(tree, line.start(), line.end()):
             out[line.start():line.end()] = b" " * (line.end() - line.start())
     return bytes(out)
+
+
+#: An attribute macro's spelling: capitals and digits with an underscore
+#: (``MOZ_OWNING_REF``, ``NS_FASTCALL``, ``MOZ_GUARDED_BY``).
+_CPP_ATTRIBUTE_NAME = rb"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b"
+#: Its arguments, if it takes any: two levels of parentheses, any lines.
+_CPP_ATTRIBUTE_ARGS = rb"(?:[ \t]*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))?"
+#: After a parameter list and its qualifiers, one macro or several:
+#: ``void Lock() MOZ_CAPABILITY_ACQUIRE() {``, ``bool Connect(L* l)
+#: MOZ_EXCLUDES(M()) = 0;``, ``void F() MOZ_REQUIRES(*this) MOZ_ASSERT_CAPABILITY(a) {``.
+#: Group 1 is the ``)``. At most nine macros: the repeat crosses lines, and
+#: unbounded, from each ``)`` of ``E(A, 1)`` lines (an error table, damaged
+#: elsewhere) it took in every line after it, time quadratic in the lines.
+#: A run of ``&`` is read in one way only (``&&?(?!&)``): read as ``&&`` or
+#: ``&`` at each step, ``)`` and a ruler of them took time exponential in it.
+_CPP_ATTRIBUTE_AFTER_PARAMETERS = re.compile(
+    rb"(\))(?:[ \t]*(?:const\b|volatile\b|override\b|final\b|noexcept\b|&&?(?!&)))*\s*("
+    + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS
+    + rb"(?:\s+" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS + rb"){0,8}"
+    + rb")(?=\s*(?:\{|;|=|:|->|override\b|final\b|const\b|noexcept\b))"
+)
+#: Between a type and the declarator: ``T* MOZ_OWNING_REF mRawPtr;``,
+#: ``nsresult NS_FASTCALL operator()(..)``, ``void MOZ_ALWAYS_INLINE F() {``,
+#: ``T* const MOZ_NON_OWNING_REF mObject;``, the name on the next line or not.
+#: Group 1 is the word or symbol before it.
+_CPP_ATTRIBUTE_BEFORE_DECLARATOR = re.compile(
+    rb"(\b[A-Za-z_]\w*|[*&>]|[*&][ \t]*const)[ \t]+(" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS
+    + rb")(?=\s+(?:operator\b|~?[A-Za-z_]\w*(?:::~?[A-Za-z_]\w*)*[ \t]*[(;=\[{,]))"
+)
+#: After a field or variable name: ``Mutex mMutex MOZ_UNANNOTATED;``,
+#: ``nsresult mStatus MOZ_GUARDED_BY(*mMutex) = NS_OK;``. Group 1 is the type's
+#: last word, group 2 the name.
+_CPP_ATTRIBUTE_AFTER_NAME = re.compile(
+    rb"\b([A-Za-z_]\w*)(?:[ \t]*[*&]+[ \t]*|[ \t]+)([A-Za-z_]\w*)[ \t]+("
+    + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS + rb")(?=[ \t]*(?:=|;|\{|,))"
+)
+#: At the head of a declaration, before its type or a constructor
+#: (``MOZ_CAN_RUN_SCRIPT void F();``, ``MOZ_IMPLICIT nsCOMPtr(std::nullptr_t)
+#: : mRawPtr(nullptr) {}``, ``MOZ_IMPLICIT operator bool() const;``): group 1,
+#: and group 2 the word after it when that word alone could be the declared
+#: name (a constructor's, checked against the file's classes).
+_CPP_ATTRIBUTE_LEADING = re.compile(
+    rb"^[ \t]*(?:\[\[[^\]\n]*\]\][ \t]*)?(" + _CPP_ATTRIBUTE_NAME + _CPP_ATTRIBUTE_ARGS
+    + rb")[ \t]+(?:operator\b|(?:static|virtual|inline|constexpr|explicit|friend|const|unsigned"
+    + rb"|signed)\b|[A-Za-z_][\w:]*(?=[ \t]*[<*&]|[ \t]+[A-Za-z_~])|(~?[A-Za-z_]\w*)(?=[ \t]*\())",
+    re.MULTILINE,
+)
+#: A class or struct the file defines, through the macros in its head.
+_CPP_CLASS_NAME = re.compile(
+    rb"\b(?:class|struct)[ \t\r\n]+(?:[A-Z][A-Z0-9_]*(?:[ \t]*\([^()\n]*\))?[ \t\r\n]+)*([A-Za-z_]\w*)"
+)
+#: Words after which no declarator follows: a statement's, or a type's head.
+_CPP_STATEMENT_WORDS = frozenset({
+    b"return", b"case", b"throw", b"goto", b"else", b"do", b"new", b"delete",
+    b"co_return", b"co_yield", b"co_await", b"sizeof", b"typedef", b"using",
+    b"namespace", b"class", b"struct", b"union", b"enum", b"typename",
+    b"template", b"public", b"private", b"protected", b"if", b"while", b"for",
+    b"switch", b"catch", b"decltype", b"alignof", b"noexcept", b"static_assert",
+    b"operator",
+})
+#: Those and the qualifiers, after which a word in capitals is the type
+#: (``const ULONG_PTR handle``), not an attribute.
+_CPP_NOT_BEFORE_DECLARATOR = _CPP_STATEMENT_WORDS | frozenset({
+    b"const", b"volatile", b"static", b"extern", b"inline", b"virtual",
+    b"explicit", b"friend", b"constexpr", b"mutable", b"unsigned", b"signed",
+})
+#: The built-in type words a declared name cannot be.
+_CPP_BUILTIN_TYPE_WORDS = frozenset({
+    b"int", b"char", b"short", b"long", b"float", b"double", b"bool", b"void",
+    b"auto", b"unsigned", b"signed", b"wchar_t", b"char8_t", b"char16_t", b"char32_t",
+})
+
+
+#: How far back :func:`_cpp_parameters_owner` looks for a ``)``'s ``(``.
+_CPP_PARAMETERS_REACH = 4096
+_CPP_PAREN = re.compile(rb"[()]")
+
+
+def _cpp_parameters_owner(source: bytes, close: int) -> bool:
+    """Whether the ``)`` at ``close`` ends a function's parameter list: the
+    word before its ``(`` names a function (not a macro in capitals, not
+    ``if`` / ``while`` and the other words after which ``(`` is no parameter
+    list), or ``operator`` precedes it. The ``(`` is looked for within
+    ``_CPP_PARAMETERS_REACH`` bytes: an unmatched ``)`` would otherwise send
+    each search back to the file's start."""
+    depth, stop = 0, max(0, close - _CPP_PARAMETERS_REACH)
+    i = stop - 1
+    for paren in reversed([found.start() for found in _CPP_PAREN.finditer(source, stop, close + 1)]):
+        depth += 1 if source[paren] == 0x29 else -1
+        if depth == 0:
+            i = paren
+            break
+    head = re.search(rb"(\b[A-Za-z_~]\w*|operator\s*\S{1,3})\s*$", source[max(0, i - 200):max(i, 0)])
+    if i < stop or head is None:
+        return False
+    word = head.group(1)
+    return word.startswith(b"operator") or (
+        word not in _CPP_NOT_BEFORE_DECLARATOR
+        and re.fullmatch(_CPP_ATTRIBUTE_NAME, word) is None
+    )
+
+
+def cpp_attribute_macro_spans(source: bytes) -> list[tuple[int, int]]:
+    """Where ``source`` writes an attribute macro in capitals beside a
+    declarator, where the grammar expects nothing: at the head of a
+    declaration before its type or a constructor of a class the file
+    defines, after a function's parameter list, between a type and the
+    declared name, or after a field's or variable's name, each with its
+    arguments (module-level patterns).
+    tree-sitter-cpp reads such a macro as the declared name
+    (``TraceLogMutex::MOZ_CAPABILITY_ACQUIRE``, ``StaticRefPtr::MOZ_OWNING_REF``).
+    A shape only: :func:`_cpp_blank_attribute_macros` keeps a blanking only
+    where the parse has less damage."""
+    spans: set[tuple[int, int]] = set()
+    classes: Optional[set[bytes]] = None
+    for match in _CPP_ATTRIBUTE_LEADING.finditer(source):
+        if match.group(2) is not None:
+            if classes is None:
+                classes = {found.group(1) for found in _CPP_CLASS_NAME.finditer(source)}
+            if match.group(2).lstrip(b"~") not in classes:
+                continue  # ``NS_IMETHOD Run()``: a macro that is the type
+        spans.add(match.span(1))
+    for match in _CPP_ATTRIBUTE_AFTER_PARAMETERS.finditer(source):
+        if _cpp_parameters_owner(source, match.start(1)):
+            spans.add(match.span(2))
+    for match in _CPP_ATTRIBUTE_BEFORE_DECLARATOR.finditer(source):
+        if match.group(1).endswith(b"const") and match.group(1)[:1] in b"*&":
+            spans.add(match.span(2))  # ``T* const ATTR name``: a const pointer
+        elif match.group(1) not in _CPP_NOT_BEFORE_DECLARATOR:
+            spans.add(match.span(2))
+    for match in _CPP_ATTRIBUTE_AFTER_NAME.finditer(source):
+        type_word, name = match.group(1), match.group(2)
+        if not (
+            (type_word in _CPP_NOT_BEFORE_DECLARATOR and type_word not in _CPP_BUILTIN_TYPE_WORDS)
+            or name in _CPP_NOT_BEFORE_DECLARATOR
+            or name in _CPP_BUILTIN_TYPE_WORDS or re.fullmatch(_CPP_ATTRIBUTE_NAME, name)
+        ):
+            spans.add(match.span(3))
+    return sorted(spans)
+
+
+#: How many bytes a file's one-at-a-time retries may parse again in all, for
+#: each of the two steps that try blankings singly. Every try parses the whole
+#: file, so without a limit a file with many spans costs spans x size; past
+#: the limit the best parse so far stands.
+_CPP_RETRY_BYTES = 1_000_000
+
+
+def _cpp_blank_attribute_macros(
+    parser: "tree_sitter.Parser", tree: "tree_sitter.Tree", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree]":
+    """``source`` with its attribute macros (:func:`cpp_attribute_macro_spans`)
+    blanked byte for byte, and its parse: all at once when that has less
+    damage (ERROR and MISSING nodes), else each on its own, kept when it has
+    less, within ``_CPP_RETRY_BYTES``; ``source`` and ``tree`` when none has,
+    or when the parse has no damage to remove. A macro the parse took for a
+    declared name always leaves damage beside it (the real name in an ERROR,
+    or a ``;`` MISSING before it), so a blanking that removes none is of a
+    word that was no such macro."""
+    spans = cpp_attribute_macro_spans(source) if tree.root_node.has_error else []
+    if not spans:
+        return source, tree
+
+    whole = bytearray(source)
+    for start, end in spans:
+        whole[start:end] = re.sub(rb"[^\r\n]", b" ", source[start:end])
+    retry = parser.parse(bytes(whole))
+    least = c_family_parse_damage(tree)
+    if c_family_parse_damage(retry) < least:
+        return bytes(whole), retry
+    text, best = source, tree
+    for start, end in spans[:max(1, _CPP_RETRY_BYTES // len(source))]:
+        trial = text[:start] + re.sub(rb"[^\r\n]", b" ", text[start:end]) + text[end:]
+        retry = parser.parse(trial)
+        if (damage := c_family_parse_damage(retry)) < least:
+            text, best, least = trial, retry, damage
+    return text, best
+
+
+def _cpp_better_parse(retry: "tree_sitter.Tree", tree: "tree_sitter.Tree", source: bytes) -> bool:
+    """Whether ``retry`` reads ``source`` better than ``tree``: less damage
+    (ERROR and MISSING nodes), or as much and fewer misread class heads."""
+    damage, before = c_family_parse_damage(retry), c_family_parse_damage(tree)
+    return damage < before or (
+        damage == before
+        and cpp_misread_class_heads(retry, source) < cpp_misread_class_heads(tree, source)
+    )
+
+
+def _cpp_reparse(
+    parser: "tree_sitter.Parser", tree: "tree_sitter.Tree", source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree]":
+    """The best parse of ``source`` (byte for byte: its spans are the file's)
+    that its class macros blanked give, ``tree`` when none is better
+    (:func:`_cpp_better_parse`; WI-divus), and the text it is the parse of.
+
+    First the whole respelling (:func:`_cpp_macro_respelling`). Then each
+    class head the best parse so far still misreads, one at a time on top of
+    it, each kept only when better: blanking one head can repair its class
+    and let damage further down show, so all heads at once can read worse
+    than the original while some of them alone read better."""
+    best, text = tree, source
+    respelled = _cpp_macro_respelling(tree, source)
+    if respelled != source:
+        retry = parser.parse(respelled)
+        if _cpp_better_parse(retry, best, source):
+            best, text = retry, respelled
+    return _cpp_respell_heads(parser, best, text, source)
+
+
+def _cpp_respell_heads(
+    parser: "tree_sitter.Parser", best: "tree_sitter.Tree", text: bytes, source: bytes,
+) -> "tuple[bytes, tree_sitter.Tree]":
+    """``best`` (the parse of ``text``, ``source`` partly blanked) improved by
+    blanking, one at a time, each class head it still misreads, with the
+    macro lines its repaired class body then holds, each kept only when the
+    parse is better (:func:`_cpp_reparse`), within ``_CPP_RETRY_BYTES``."""
+    left = max(len(text), _CPP_RETRY_BYTES)
+    for head in _CPP_TWO_NAME_CLASS_HEAD.finditer(source):
+        start, end = _cpp_class_head_macro(best, head)
+        if start == end:
+            continue  # read right: no copy of the file for each such head
+        trial = text[:start] + b" " * (end - start) + text[end:]
+        if trial == text:
+            continue
+        if left < len(text):
+            break
+        left -= len(text)
+        retry = parser.parse(trial)
+        # The head read as a class puts its body's macro lines in a class
+        # body (``FORWARD_WRITE(Bool, bool)`` in ``class MOZ_STACK_CLASS
+        # MessageWriter final {``): blank those of this class too before
+        # judging, and no other class's.
+        keyword = retry.root_node.descendant_for_byte_range(head.start(), head.start() + 1)
+        body = keyword.parent.child_by_field_name("body") if keyword and keyword.parent else None
+        lines = (
+            _cpp_blank_body_macro_lines(retry, trial, body.start_byte, body.end_byte)
+            if body is not None else trial
+        )
+        if lines != trial:
+            trial, retry = lines, parser.parse(lines)
+        if _cpp_better_parse(retry, best, source):
+            best, text = retry, trial
+    return text, best
+
+
+def _cpp_digest(source: bytes) -> bytes:
+    """What names a file's bytes without holding them."""
+    return hashlib.blake2b(source, digest_size=16).digest()
+
+
+def _cpp_replaced(source: bytes, text: bytes) -> tuple[tuple[int, bytes], ...]:
+    """Where ``text``, of the length of ``source``, has other bytes, and
+    which: each run of them with its offset."""
+    if text == source:
+        return ()
+    apart = (int.from_bytes(source, "big") ^ int.from_bytes(text, "big")).to_bytes(len(source), "big")
+    return tuple((run.start(), text[run.start():run.end()]) for run in re.finditer(rb"[^\0]+", apart))
+
+
+def _xpcom_qualified_name(
+    scope: "tree_sitter.Node", source: bytes, name: str, unit: Optional[str],
+) -> str:
+    """The full name of the member ``name`` an XPCOM macro at namespace scope
+    defines (``Foo::AddRef``, spelled with the macro's class argument): under
+    the enclosing namespaces, with the trailing ones the class argument
+    repeats dropped segment by segment (``NS_IMPL_ISUPPORTS(cache::ReadStream,
+    ..)`` in ``namespace mozilla::dom::cache`` is
+    ``mozilla::dom::cache::ReadStream``), and at the global namespace for a
+    ``::``-rooted argument."""
+    chain = [
+        part for label in _cpp_scope_chain(scope, source, anonymous=unit)
+        for part in label.split("::")
+    ]
+    written = name.split("::")
+    if not written[0]:
+        chain, written = [], written[1:]
+    for overlap in range(min(len(written), len(chain)), 0, -1):
+        if chain[-overlap:] == written[:overlap]:
+            chain = chain[:-overlap]
+            break
+    return "::".join([*chain, *written])
+
+
+def _emit_xpcom_members(
+    analysis: FileAnalysis,
+    tree: "tree_sitter.Tree",
+    source: bytes,
+    file_path: Path,
+    rel_path: str,
+    run: AnalysisRun,
+    foreign: frozenset[str],
+) -> None:
+    """The members Gecko's XPCOM macros declare or define in this file
+    (``cpp_xpcom``): a defined one is a ``method`` at the macro's span unless
+    the file defines that qualified name by hand; a declared one joins its
+    class's ``virtual_members`` / ``override_members``; ``NS_DECL_NSIFOO``
+    adds ``nsIFoo`` to the class's ``declares_interfaces``."""
+    calls = xpcom_macro_calls(tree, source, foreign)
+    if not calls:
+        return
+    classes = {
+        node.id: symbol for symbol in analysis.symbols
+        if symbol.kind in _CPP_TYPE_KINDS
+        and (node := analysis.node_for_symbol.get(symbol.id)) is not None
+    }
+    bases = {key: list((sym.meta or {}).get("base_classes") or ()) for key, sym in classes.items()}
+    taken = {s.qualified_name for s in analysis.symbols if s.kind == "method"}
+    unit = _cpp_unit(rel_path)
+    file_stable_id = _analyzer._file_anchor(rel_path)
+    newlines = [i for i, byte in enumerate(source) if byte == 0x0A]
+    no_parameters = ArityFlags(
+        param_count=0, has_defaults=False, has_varargs=False, has_kwargs=False,
+    ).as_flags_str()
+    for found in xpcom_members(tree, calls, bases):
+        cls = classes.get(found.owner.id) if found.owner is not None else None
+        if found.owner is not None and cls is None:
+            continue  # a class the analyzer did not mint (unnamed)
+        if not found.defined:
+            assert cls is not None  # a declaration sits in a class body
+            meta = cls.meta = cls.meta or {}
+            if found.interface is not None:
+                keys: tuple[str, ...] = ("declares_interfaces",)
+                value = found.interface
+            else:
+                keys, value = ("virtual_members", "override_members"), found.member
+            for key in keys:
+                meta[key] = sorted({*meta.get(key, ()), value})
+            continue
+        name = f"{cls.name if cls is not None else found.written}::{found.member}"
+        qualified = (
+            f"{cls.qualified_name or cls.name}::{found.member}" if cls is not None
+            else _xpcom_qualified_name(found.scope, source, name, unit)
+        )
+        name = name.removeprefix("::")
+        if qualified in taken:
+            continue
+        taken.add(qualified)
+        call = found.call
+        start_line = bisect.bisect_left(newlines, call.start) + 1
+        end_line = bisect.bisect_left(newlines, call.end) + 1
+        symbol = Symbol(
+            id=_make_symbol_id(str(file_path), start_line, end_line, name, "method"),
+            name=name,
+            qualified_name=qualified,
+            kind="method",
+            language="cpp",
+            path=str(file_path),
+            span=Span(
+                start_line=start_line, end_line=end_line,
+                start_col=call.start - (source.rfind(b"\n", 0, call.start) + 1),
+                end_col=call.end - (source.rfind(b"\n", 0, call.end) + 1),
+            ),
+            origin=PASS_ID,
+            origin_run_id=run.execution_id,
+            meta={
+                "expanded_from_macro": call.name, "runs_with_type": "trait_impl",
+                "called_by_runtime": runtime_caller(found.member),
+            },
+            # No node of its own: no parameters, decorators or async marker
+            # to read, so the shared formula takes them as absent, at a cost
+            # that does not grow with the scope (a file of macros).
+            stable_id=assemble_stable_id(
+                "method", 0, no_parameters, "", file_stable_id, name,
+                _cpp_scope_slot(found.scope, source, name),
+            ),
+        )
+        analysis.add_symbol(symbol)
+        analysis.symbol_by_name.setdefault(name, symbol)
 
 
 #: The kinds that define a type a forward declaration names.
@@ -3887,18 +4950,77 @@ class CppAnalyzer(TreeSitterAnalyzer):
 
     def parse_source(
         self, parser: "tree_sitter.Parser", source: bytes,
+        foreign: Optional[frozenset[str]] = None,
     ) -> "tuple[bytes, tree_sitter.Tree]":
-        """The file's own bytes and, for a damaged file, the parse with its
-        class macros blanked when that has less damage
-        (``_cpp_macro_respelling``, ``c_family_reparse``; WI-divus). The
+        """The file's own bytes and its parse, first with the attribute
+        macros beside a declarator blanked where that has less damage
+        (``void Lock() MOZ_CAPABILITY_ACQUIRE() {``;
+        :func:`_cpp_blank_attribute_macros`); then, for a damaged file or one whose parse
+        misreads a class head (``struct MOZ_STACK_CLASS Closure {`` parses,
+        with no ERROR, as a function ``Closure``), the best parse with its
+        class macros blanked (``_cpp_reparse``; WI-divus); for a
+        file that calls Gecko's XPCOM macros, those calls blanked first and
+        the class macros then whenever that adds no damage (``xpcom_parse``),
+        kept when its damage is no greater than the parse it started from's
+        (a damaged call, ``NS_DECL_NSIFOO{`` with a stray brace, can blank
+        badly); else the file goes on as one with no calls. The members the
+        calls declare are found either way (``_emit_xpcom_members`` reads the
+        calls from the source). The
         analyzer reads text from the bytes, which the respelling does not
-        change; both passes reparse through here, so they read one tree."""
-        tree = parser.parse(source)
-        if not tree.root_node.has_error:
+        change; both passes reparse through here, so they read one tree.
+        An Objective-C++ file is first replaced by its C++ view
+        (``objcxx.cpp_view``: same length; the same bytes for C++ with no
+        ObjC, and for the view itself). A damaged parse is first retried with
+        each declaration in a ``for`` condition respelled
+        (``for_condition_respelling``), kept when it has less damage, and the
+        later steps parse those bytes. ``foreign``: the XPCOM table names the
+        tree defines itself, for a caller outside ``analyze()`` (the ObjC
+        analyzer's reading of Objective-C++ files); else the run's.
+
+        Inside ``analyze()`` the choice is made once for a file: Pass 2 asks
+        again with the bytes returned here and parses the text chosen in
+        Pass 1 (``_respelled``). A caller that names ``foreign`` is another
+        analyzer, possibly on another thread while this one's run is going,
+        and its set may differ from the run's, so its answer is neither kept
+        nor taken from what is kept."""
+        if self._respelled is None or foreign is not None:
+            source, _text, tree = self._respell(parser, source, foreign)
             return source, tree
-        return source, c_family_reparse(
-            parser, tree, source, _cpp_macro_respelling(tree, source),
-        )
+        replaced = self._respelled.get(_cpp_digest(source))
+        if replaced is not None:
+            chosen = bytearray(source)
+            for at, other in replaced:
+                chosen[at:at + len(other)] = other
+            return source, parser.parse(bytes(chosen))
+        source, text, tree = self._respell(parser, source, None)
+        self._respelled[_cpp_digest(source)] = _cpp_replaced(source, text)
+        return source, tree
+
+    def _respell(
+        self, parser: "tree_sitter.Parser", source: bytes,
+        foreign: Optional[frozenset[str]],
+    ) -> "tuple[bytes, bytes, tree_sitter.Tree]":
+        """``parse_source``'s bytes, the text of the same length its tree is
+        the parse of, and that tree."""
+        source = cpp_view(source)
+        tree = parser.parse(source)
+        parsed = source
+        respelled = for_condition_respelling(source) if tree.root_node.has_error else source
+        if respelled != source:
+            retry = parser.parse(respelled)
+            if c_family_parse_damage(retry) < c_family_parse_damage(tree):
+                tree, parsed = retry, respelled
+        if foreign is None:
+            foreign = self._xpcom_foreign or frozenset()
+        calls = xpcom_macro_calls(tree, parsed, foreign)
+        text, tree = _cpp_blank_attribute_macros(parser, tree, parsed)
+        if calls:
+            blanked, retry = xpcom_parse(parser, text, calls, _cpp_macro_respelling)
+            if c_family_parse_damage(retry) <= c_family_parse_damage(tree):
+                return (source, *_cpp_respell_heads(parser, retry, blanked, parsed))
+        if not tree.root_node.has_error and not cpp_misread_class_heads(tree, text):
+            return source, text, tree
+        return (source, *_cpp_reparse(parser, tree, text))
 
     #: WI-hilum, live only inside ``analyze()``. Every prototype's parameters
     #: by qualified name (Pass 1), merged into the matching definitions'
@@ -3912,6 +5034,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: by the class's qualified name; None where two definitions of one name
     #: disagree. Live only inside ``analyze()``.
     _constructed_parts: Optional[dict[str, Optional[_CppConstructedParts]]] = None
+    #: What the run's files declare of class templates, and their members'
+    #: symbols (``report_template_call``). Live only inside ``analyze()``.
+    _templates: Optional[_CppTemplateMembers] = None
     #: Every namespace name the run's files define (each segment), live only
     #: inside ``analyze()``: which form a qualified call is reported in
     #: (``report_call``).
@@ -3923,6 +5048,36 @@ class CppAnalyzer(TreeSitterAnalyzer):
     #: The class every forward declaration or elaborated specifier would
     #: mint; ``post_process`` keeps one per class the run never defines.
     _forward_classes: Optional[list[Symbol]] = None
+    #: The XPCOM table macros the run's tree ``#define``s with its own meaning
+    #: (``cpp_xpcom.foreign_definitions``), live only inside ``analyze()``.
+    _xpcom_foreign: Optional[frozenset[str]] = None
+    #: What Pass 1 respelled of each file for its parse (``_cpp_replaced``),
+    #: by the digest of the file's bytes, live only inside ``analyze()``: the
+    #: offsets and bytes alone, no text and no tree.
+    _respelled: Optional[dict[bytes, tuple[tuple[int, bytes], ...]]] = None
+    #: The run's files (``find_cpp_files``), found once: the XPCOM pre-scan
+    #: and pass 1 walk this list. Live only inside ``analyze()``.
+    _run_files: Optional[list[Path]] = None
+    #: Whether this run reads every file (no cap): its XPCOM set and its
+    #: Objective-C++ files' functions are then the run's, shared with ObjC.
+    _shares_run_facts: bool = False
+
+    def _readable_files(
+        self, repo_root: Path, max_files: Optional[int],
+    ) -> Iterator[tuple[str, bytes]]:
+        """The files Pass 1 reads, as ``(path, bytes)``, for the XPCOM
+        pre-scan: in its order, an unreadable one skipped as Pass 1 skips it
+        (an ``OSError``), and no more than ``max_files`` read ones."""
+        read = 0
+        for path in self._find_source_files(repo_root):
+            if max_files is not None and read >= max_files:
+                return
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            read += 1
+            yield str(path), data
 
     def analyze(
         self, repo_root: Path, max_files: Optional[int] = None,
@@ -3931,10 +5086,19 @@ class CppAnalyzer(TreeSitterAnalyzer):
         self._prototypes = {}
         self._import_scopes = {}
         self._constructed_parts = {}
+        self._templates = _CppTemplateMembers()
         self._namespaces = set()
         self._include_closure = IncludeClosure(repo_root)
         self._table_symbols = []
         self._forward_classes = []
+        self._run_files = list(find_cpp_files(repo_root))
+        self._shares_run_facts = max_files is None and not file_budget_active()
+        self._xpcom_foreign = (
+            run_foreign_definitions(repo_root, lambda: self._run_files or ())
+            if self._shares_run_facts
+            else foreign_definitions(self._readable_files(repo_root, max_files))
+        )
+        self._respelled = {}
         try:
             result = super().analyze(repo_root, max_files)
             result.import_scopes = dict(self._import_scopes)
@@ -3943,10 +5107,15 @@ class CppAnalyzer(TreeSitterAnalyzer):
             self._prototypes = None
             self._import_scopes = None
             self._constructed_parts = None
+            self._templates = None
             self._namespaces = None
             self._include_closure = None
             self._table_symbols = None
             self._forward_classes = None
+            self._xpcom_foreign = None
+            self._respelled = None
+            self._run_files = None
+            self._shares_run_facts = False
 
     def post_process(
         self,
@@ -3962,8 +5131,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
         return symbols + list(self._table_symbols or ()) + kept, edges, usage_contexts
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
-        """Yield C++ files (headers before sources for declaration ordering)."""
-        yield from find_cpp_files(repo_root)
+        """Yield C++ files (headers before sources for declaration ordering):
+        inside ``analyze()``, the one list its pre-scan and pass 1 share."""
+        yield from self._run_files if self._run_files is not None else find_cpp_files(repo_root)
 
     def extract_symbols_from_file(
         self,
@@ -3975,8 +5145,15 @@ class CppAnalyzer(TreeSitterAnalyzer):
     ) -> FileAnalysis:
         analysis = _extract_symbols_from_tree(
             tree, source, file_path, rel_path, run, prototypes=self._prototypes,
-            forward_classes=self._forward_classes,
+            forward_classes=self._forward_classes, templates=self._templates,
         )
+        if self._shares_run_facts:
+            share_cxx_functions(file_path, analysis.symbols)
+        _emit_xpcom_members(
+            analysis, tree, source, file_path, rel_path, run, self._xpcom_foreign or frozenset(),
+        )
+        if self._templates is not None:
+            self._templates.index(analysis.symbols)
         if self._namespaces is not None:
             self._namespaces.update(_cpp_namespace_names(tree.root_node, source))
         if self._constructed_parts is not None:
@@ -4015,10 +5192,10 @@ class CppAnalyzer(TreeSitterAnalyzer):
             global_symbols[symbol.name] = symbol
         else:
             sym_is_source = any(
-                symbol.path.endswith(ext) for ext in ('.cpp', '.cc', '.cxx')
+                symbol.path.endswith(ext) for ext in ('.cpp', '.cc', '.cxx', '.mm')
             )
             existing_is_source = any(
-                existing.path.endswith(ext) for ext in ('.cpp', '.cc', '.cxx')
+                existing.path.endswith(ext) for ext in ('.cpp', '.cc', '.cxx', '.mm')
             )
             if sym_is_source and not existing_is_source:
                 global_symbols[symbol.name] = symbol  # pragma: no cover
@@ -4043,6 +5220,7 @@ class CppAnalyzer(TreeSitterAnalyzer):
             file_symbols=self.file_symbols(local_symbols),
             import_scopes=self._import_scopes,
             constructed_parts=self._constructed_parts or {},
+            templates=self._templates,
             run_namespaces=self._namespaces or frozenset(),
             include_closure=self._include_closure,
             table_symbols=self._table_symbols,

@@ -414,6 +414,7 @@
     "--minimal",
     "--no-default-overlays",
     "--path",
+    "--taint-overlay",
     "--taint-sanitizers",
     "--taint-sinks",
     "--taint-sources",

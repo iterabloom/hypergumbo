@@ -40,6 +40,8 @@ Submodules
 - ``taint`` + ``taint_refine`` + ``taint_sources`` +
   ``taint_sanitizers`` + ``taint_sinks`` — taint-zone analysis
   (ADR-0017; ``taint_sinks/`` holds ADR-0060's non-boundary sinks)
+- ``cxx_value_flow`` + ``taint_value_flow`` — a read's value followed to
+  its use inside C++ functions, for the opt-in taint overlays
 - ``function_summaries`` (YAML function summaries for interprocedural
   taint) + ``library_signatures`` (what a library producer returns)
 - ``ddg_build`` — repo-level DDG construction over ``cfg``;

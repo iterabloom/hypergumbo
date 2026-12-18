@@ -1011,6 +1011,37 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(e.g. 'event_publisher', 'route', 'graphql_resolver'). "
                 "Fold residue per audit-findings 0013 / WI-habut "
                 "Wave 5."),
+    MetaKeySpec("generated_from", AXIS_SYMBOL_META,
+                "The qualified name of the interface definition whose code "
+                "generator writes this class. The class is C++ no file of "
+                "the tree holds (``PFooParent``, from ``protocol PFoo``); "
+                "the symbol sits at the definition's line, so that a class "
+                "deriving from it has a base to end on. Written by the ipdl "
+                "and xpidl analyzers; read by the inheritance linker, which lets it "
+                "stand for a forward declaration of the same name."),
+    MetaKeySpec("access_attributes", AXIS_SYMBOL_META,
+                "The attributes of an interface definition that say who may "
+                "call the declaration, as written (``ChromeOnly``, "
+                "``Pref=\"dom.foo.enabled\"``, ``Exposed=Window``). On a webidl "
+                "interface, mixin or namespace, its own; on a member, its own "
+                "and the ``SecureContext`` and ``Exposed`` it gets from its "
+                "interface. On an ipdl message, ``Tainted``: the receiver must "
+                "validate what it is sent. Absent when there is none. "
+                "``explain`` prints it."),
+    MetaKeySpec("idl", AXIS_SYMBOL_META,
+                "What an interface definition says of a declaration that no "
+                "language-neutral key holds, as a mapping. On an ipdl "
+                "``protocol``: ``managers``, ``manages``, ``parent_impl``, "
+                "``child_impl``. On an ipdl message: ``received_by`` (the "
+                "sides whose Recv method runs), ``sync``, ``returns``, "
+                "``cpp_types``, ``constructs``. On a webidl container: "
+                "``native_types`` (the C++ classes its members run on), "
+                "``partial``; on a webidl member: ``calls`` (the names of "
+                "each C++ call it makes), ``arg_types``, ``results`` "
+                "(how each call's result comes back), ``static``. On an "
+                "xpidl member: ``calls`` and ``argument_counts`` (the "
+                "parameter count of each call). Read by the ipdl-actor, "
+                "webidl-binding and xpidl-interface linkers."),
     MetaKeySpec("concepts", AXIS_SYMBOL_META,
                 "Framework/language concepts attached to a symbol, as a list "
                 "of ``{concept, framework, ...}`` dicts. (A literal example "
@@ -1280,15 +1311,25 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "virtual IN this class (declared ``virtual``, ``override`` or "
                 "``final``), read from the in-class declarations because an "
                 "out-of-line definition repeats no keyword. type_hierarchy "
-                "reads it per method (WI-digaj)."),
+                "reads it per method (WI-digaj). The xpidl-interface linker "
+                "adds the methods an ``NS_DECL_NSIFOO`` in the class declares "
+                "when ``nsIFoo.idl`` is in the run."),
     MetaKeySpec("override_members", AXIS_SYMBOL_META,
                 "cpp class / struct Symbols: sorted names of member functions "
                 "declared ``override`` / ``final`` in this class, which proves "
-                "the base member is virtual (WI-digaj)."),
+                "the base member is virtual (WI-digaj); with the methods an "
+                "``NS_DECL_NSIFOO`` declares, added by the xpidl-interface "
+                "linker when ``nsIFoo.idl`` is in the run."),
     MetaKeySpec("static_members", AXIS_SYMBOL_META,
                 "cpp class / struct Symbols: sorted names of member functions "
                 "declared ``static`` in this class; a static member never "
                 "dispatches (WI-digaj)."),
+    MetaKeySpec("declared_members", AXIS_SYMBOL_META,
+                "cpp class / struct Symbols: sorted names of member functions "
+                "declared in this class with no body, less those in "
+                "``virtual_members`` and ``static_members``. The definition may "
+                "be outside the run; the name still hides a base's member, so "
+                "the interface-definition linkers stop there."),
     MetaKeySpec("parent_base_classes", AXIS_SYMBOL_META,
                 "On a METHOD: the bases of its own class, as written (py, java, "
                 "objc, ruby analyzers). ``parent_base_class:`` rows read it."),
@@ -1336,6 +1377,14 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "True on virtual / abstract method Symbols. "
                 "Distinct from ``override`` (a virtual method may "
                 "or may not also override)."),
+    MetaKeySpec("c_linkage", AXIS_SYMBOL_META,
+                "True on a C / C++ function definition with C language "
+                "linkage, visible outside its translation unit: a non-static "
+                "C function, or a C++ function under ``extern \"C\"`` "
+                "(``c_family_has_c_linkage``). Absent otherwise. Written by "
+                "the C and C++ analyzers; read by the rust-c-ffi linker, "
+                "which joins a Rust ``extern \"C\"`` declaration's callers "
+                "only to such a definition."),
     MetaKeySpec("runs_with_type", AXIS_SYMBOL_META,
                 "On a method Symbol the language runs by itself on values of "
                 "its owner type, with no call expression naming it: how it "
@@ -1357,11 +1406,47 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "dead-code walk steps from a constructed type onto each "
                 "member it ``contains`` that carries one of the four values "
                 "(``construction.runs_with_type_hops``); an absent key or "
-                "another value confers nothing.",
+                "another value confers nothing. The C++ analyzer also writes "
+                "'trait_impl' on the nsISupports and cycle-collection members "
+                "an XPCOM macro defines (``cpp_xpcom``), which smart pointers "
+                "and the collector call.",
                 write_discipline=DISCIPLINE_SINGLE_WRITER,
                 discipline_note="Writers partition by language: each "
                 "analyzer stamps only the method Symbols it emits for its own "
                 "language, once per Symbol, so one writer reaches a record."),
+    MetaKeySpec("expanded_from_macro", AXIS_SYMBOL_META,
+                "On a Symbol no declaration of the file spells, the macro "
+                "whose expansion defines it, by name ('NS_IMPL_ISUPPORTS' on "
+                "``Foo::QueryInterface``). The symbol sits at the macro "
+                "call's span. Written by the C++ analyzer from its XPCOM "
+                "macro table (``cpp_xpcom.XPCOM_MACROS``).",
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note="Sole writer: the C++ analyzer "
+                "(``cpp._emit_xpcom_members``)."),
+    MetaKeySpec("called_by_runtime", AXIS_SYMBOL_META,
+                "On a callable Symbol a runtime or framework calls with no "
+                "call the tree spells, who calls it: 'refcounting' (XPCOM "
+                "``AddRef`` / ``Release``, called by smart pointers and "
+                "XPCOM), 'query_interface' (``QueryInterface``, called by "
+                "``do_QueryInterface`` and XPConnect), 'cycle_collector' (a "
+                "cycle-collection participant's method). ``dead-code-maybe`` "
+                "withholds an unreached one in ``called_by_runtime_withheld`` "
+                "with this value as the reason, never lists it as dead. "
+                "Written by the C++ analyzer on the members its XPCOM macro "
+                "table makes (``cpp_xpcom.runtime_caller``).",
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note="Sole writer: the C++ analyzer "
+                "(``cpp._emit_xpcom_members``)."),
+    MetaKeySpec("declares_interfaces", AXIS_SYMBOL_META,
+                "On a C++ class, the XPIDL interfaces whose methods an "
+                "``NS_DECL_NSIFOO`` macro in its body declares, each spelled "
+                "as the written base it matches without case ('nsIObserver' "
+                "for ``NS_DECL_NSIOBSERVER``). A macro no written base "
+                "spells is not recorded. Written by the C++ analyzer "
+                "(``cpp_xpcom``).",
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note="Sole writer: the C++ analyzer "
+                "(``cpp._emit_xpcom_members``)."),
     MetaKeySpec("abstract", AXIS_SYMBOL_META,
                 "True on abstract class / method Symbols. "
                 "Distinguishes interface-like classes from "

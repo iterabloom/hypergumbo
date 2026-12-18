@@ -147,8 +147,12 @@ static type, or the type a bare call is written in) and the tie, found on a
 protocol, is one requirement of it and that requirement's default
 implementations (``protocol_defaults.requirement_standing_for``), the
 requirement stands for the tie and the Site's edge is drawn to it. A walk
-from a concrete type keeps the tie: there Swift runs a default. Elsewhere
-the walkers keep the one the index lists last and the declared-name step
+from a concrete type keeps the tie: there Swift runs a default. C++
+overloads are chosen by their parameters' types too, which this linker
+does not judge: there, overloads the count leaves several of are a tie when
+they declare different parameter types (``_a_tie``; one qualified name with
+one parameter list is one callable, declared and defined, or written once
+per ``#if`` branch). Elsewhere the walkers keep the one the index lists last and the declared-name step
 the first by position, with one exception: a ``calls`` stub whose analyzer
 already left the call tied among the overloads of ONE callable
 (``candidates`` of one qualified name at any of its call sites,
@@ -162,6 +166,11 @@ The stub's own list stands; nothing is reported. Of several declarations of one 
 asked before one in a header, and, where the call shows whether it names a
 value of the type or the type itself, a class before or after its
 companion singleton (``_definitions_first``).
+
+In C++ a walk, from the enclosing type or from a receiver's, ends at a class
+that DECLARES the name (``_cpp_classes.declared_member_names``) and has no method of it
+in the run: the name hides every base's, and the call stays unresolved, with no
+function of the name outside the class taken for it either (:class:`_Hidden`).
 
 Language scoping (INV-milud)
 ----------------------------
@@ -379,7 +388,7 @@ import json
 import re
 import time
 from collections import defaultdict, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Callable, Iterable, Mapping, Sequence, TypeVar
 
@@ -403,10 +412,10 @@ from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, Span, Symbol, make_pass_id, receiver_varies_by_site,
 )
-from ..member_names import member_owner
+from ..member_names import member_owner, specialized_template
 from ..overload_arity import (
     PARAMETERS_KEY, Judge, best_by_arguments, best_by_arity, best_by_arity_shown,
-    by_type_arguments, screened, written_type_arguments,
+    by_type_arguments, parameter_types, screened, written_type_arguments,
 )
 from ..paths import is_header_file
 from ..protocol_defaults import (
@@ -416,9 +425,10 @@ from ..receiver_origin import CALL, stated as stated_origin
 from ..symbol_kinds import is_initializer, runs_on_a_value, type_like_kind_names
 from ..type_visibility import (
     call_language, callable_in_a_named_file, declaring_files, dotted, module_keys,
-    visible_declarations,
+    stub_call_language, visible_declarations,
     visible_types, without_type_arguments, written_arity,
 )
+from ._cpp_classes import declared_member_names
 from .method_call_recovery import short_name, stub_callee_name
 from .registry import (
     LinkerActivation,
@@ -1543,8 +1553,14 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # type whose name ends so.
     types_by_last_name: dict[str, list[str]] = {}
     class_symbols: dict[str, Symbol] = {}
+    # The templates some declaration specializes (C++ ``template <> struct
+    # Tp<int>``), by dotted qualified name: ``_type_meant`` asks.
+    specialized: set[str] = set()
     for s in ctx.symbols:
         if s.kind in type_kinds:
+            template = specialized_template(s.qualified_name or "")
+            if template is not None:
+                specialized.add(dotted(template))
             class_ids_by_name.setdefault(s.name, []).append(s.id)
             types_by_last_name.setdefault(short_name(s.name), []).append(s.id)
             class_symbols[s.id] = s
@@ -1553,6 +1569,13 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
     # inheritance-linker). Restore each Python class's source base order from
     # meta['base_classes'] before the C3 walker consumes the index (WI-hiziz).
     _reorder_python_bases_by_source(inheritance_index, class_symbols)
+    # What each class's body declares (``_declared_before_defined``), made
+    # once here rather than read from the member lists at every call.
+    declared_names: dict[str, frozenset[str]] = {}
+    for class_id, class_symbol in class_symbols.items():
+        names = declared_member_names(class_symbol)
+        if names:
+            declared_names[class_id] = names
     method_index = build_method_index(
         ctx.symbols, class_ids_by_name, class_symbols,
     )
@@ -2085,6 +2108,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             member_index=member_index,
             narrow=narrowing(edge, caller) if caller is not None else None,
             standing=requirement_standing if supplies_defaults_in_extensions(src_lang) else None,
+            declared_names=declared_names,
         )
         if isinstance(emitted, _Tie):
             ledger.refused.append((edge.id, emitted.ids))
@@ -2092,7 +2116,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         if isinstance(emitted, _NameUnsettled):
             ledger.refuse_by_name(edge, emitted)
             return []
-        if emitted is None:
+        if not isinstance(emitted, Edge):
             return []
         ledger.calls.add((emitted.src, emitted.dst))
         return [emitted]
@@ -2173,6 +2197,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             return None if owner else (written, None)
         meant = _type_meant(
             written, target, table, types_by_last_name, class_symbols, ctx.import_scopes,
+            specialized,
         )
         if meant is _NOT_BOUND or (
             owner and (meant is None or _a_trait_among(meant, class_symbols))
@@ -2260,6 +2285,12 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
         qualifier = meta.get("qualifier")
 
         src_sym = symbol_by_id.get(edge.src)
+        if src_sym is not None and src_sym.language:
+            # An ObjC send in a C++ function of an Objective-C++ file is an
+            # ObjC call (``stub_call_language``): its caller is read in ObjC.
+            stub_lang = stub_call_language(src_sym.language, edge.dst.split(":", 1)[0])
+            if stub_lang != src_sym.language:
+                src_sym = replace(src_sym, language=stub_lang)
         src_lang = src_sym.language if src_sym else None
         if src_sym is None or src_lang is None:
             return []
@@ -2353,7 +2384,7 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             if named_type and receiver_type_id is None:
                 meant = _type_meant(
                     named_type, src_sym, scope, types_by_last_name, class_symbols,
-                    ctx.import_scopes,
+                    ctx.import_scopes, specialized,
                 )
                 if meant is _NOT_BOUND:
                     return []
@@ -2393,11 +2424,14 @@ def link_inherited_calls(ctx: LinkerContext) -> LinkerResult:
             member_index=member_index,
             narrow=narrowing(edge, src_sym),
             standing=requirement_standing if supplies_defaults_in_extensions(src_lang) else None,
+            declared_names=declared_names,
         )
         if isinstance(emitted, _Tie):
             # The enclosing or receiving type's own overloads tie: the call
             # is left among them, not handed to a function of the name.
             ledger.refused.append((edge.id, emitted.ids))
+            return []
+        if isinstance(emitted, _Hidden):
             return []
         unsettled: _NameUnsettled | None = None
         if isinstance(emitted, _NameUnsettled):
@@ -2732,11 +2766,11 @@ def _declaration_named(
     callables = len(meant) > 1 and not any(s.id in class_symbols for s in meant)
     if narrow is not None and callables:
         meant = narrow(meant)
-    if callables and len(meant) > 1 and isinstance(argument_count, int) and judges(language):
+    if callables and isinstance(argument_count, int) and _a_tie(language, meant):
         # Overloads the count and the stated types leave several of: a tie
         # (ADR-0064 ruling 4), in a language whose overloads are chosen by
-        # their parameters' types. Elsewhere, or with no count to choose
-        # by, the first by position.
+        # their parameters' types (C++ included, ``_a_tie``). Elsewhere, or
+        # with no count to choose by, the first by position.
         if on_tie is not None:
             on_tie(meant)
         return None
@@ -2943,6 +2977,7 @@ def _type_meant(
     types_by_last_name: dict[str, list[str]],
     class_symbols: dict[str, Symbol],
     scopes: dict[str, ImportScope],
+    specialized: set[str],
 ) -> list[str] | None:
     """The class ids ``written`` means for ``caller``, whose file's imports
     are ``scope`` (``type_visibility.visible_types``); ``scopes`` is every
@@ -2953,10 +2988,20 @@ def _type_meant(
     however many namesakes the repository holds) or when two types are (a
     tie). ``None`` when visibility cannot judge (a candidate with no
     qualified name): the caller falls back to the name lookup.
+
+    ``specialized``: the templates the run specializes. One written with its
+    arguments (``Tp<T>::f()``) is ``_NOT_BOUND``: which specialization the
+    arguments choose is a question of types, and the template's own members
+    are not those of a specialization. The C++ analyzer answers it where the
+    source does (``cpp_templates``) and then names no arguments here.
     """
     seen = _types_seen(written, caller, scope, types_by_last_name, class_symbols, scopes)
     if seen is None:
         return None
+    if written_arity(written) and any(
+        dotted(s.qualified_name or "") in specialized for s in seen
+    ):
+        return _NOT_BOUND
     return (_one_type(seen) if seen else None) or _NOT_BOUND
 
 
@@ -3258,7 +3303,8 @@ def _try_resolve(
     member_index: _TypeHierarchyIndex | None = None,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
     standing: _Standing | None = None,
-) -> Edge | _Tie | _NameUnsettled | None:
+    declared_names: Mapping[str, frozenset[str]],
+) -> Edge | _Hidden | _Tie | _NameUnsettled | None:
     """Dispatch an unresolved edge to the right Site resolver.
 
     ``narrow``: the step after the argument count, for a call that states
@@ -3296,7 +3342,7 @@ def _try_resolve(
     if isinstance(argument_count, int):
         method_index = _admitting(
             method_index, {callee_short, method_short}, argument_count, edge.src, narrow,
-            ties if judges(call_language(src_lang)) else None,
+            ties if _ties_in(call_language(src_lang)) else None, call_language(src_lang),
         )
     answered = existing_call_pairs
     if ties:
@@ -3310,13 +3356,13 @@ def _try_resolve(
         method_index=method_index, inheritance_index=inheritance_index,
         existing_call_pairs=existing_call_pairs, run=run, scoped_by=scoped_by,
         settled_type_ids=settled_type_ids, super_receiver=super_receiver,
-        member_index=member_index,
+        member_index=member_index, declared_names=declared_names,
     )
     if isinstance(emitted, _NameUnsettled):
         return _NameUnsettled(sorted({
             tied for found in emitted.ids for tied in ties.get(found, [found])
         }))
-    if emitted is not None and emitted.dst in ties:
+    if isinstance(emitted, Edge) and emitted.dst in ties:
         stands = (
             standing(
                 ties[emitted.dst],
@@ -3396,7 +3442,8 @@ def _dispatched_to_a_site(
     settled_type_ids: list[str] | None,
     super_receiver: bool,
     member_index: _TypeHierarchyIndex | None,
-) -> Edge | _NameUnsettled | None:
+    declared_names: Mapping[str, frozenset[str]],
+) -> Edge | _Hidden | _NameUnsettled | None:
     """The Site the stub's hints choose, over the index :func:`_try_resolve`
     narrowed for the call."""
 
@@ -3414,6 +3461,7 @@ def _dispatched_to_a_site(
             inheritance_index=inheritance_index,
             existing_call_pairs=existing_call_pairs,
             run=run,
+            declared_names=declared_names,
         )
         if emitted is not None:
             return emitted
@@ -3437,6 +3485,7 @@ def _dispatched_to_a_site(
             scoped_by=scoped_by,
             settled_type_ids=settled_type_ids,
             member_index=member_index,
+            declared_names=declared_names,
         )
 
     # Site 1: bare/this call.
@@ -3454,6 +3503,7 @@ def _dispatched_to_a_site(
             run=run,
             settled_type_ids=settled_type_ids,
             super_receiver=super_receiver,
+            declared_names=declared_names,
         )
     return None  # pragma: no cover  # unreachable: caller gated on any-hint
 
@@ -3485,6 +3535,13 @@ class _Tie:
     and ``ids`` are the candidates the stub keeps (ADR-0064 ruling 4)."""
 
     ids: list[str]
+
+
+@dataclass(frozen=True)
+class _Hidden:
+    """A C++ call whose name a class on the walk declares and the run does not
+    define (:func:`_declared_before_defined`): it runs that class's member, so
+    no edge is drawn, to a base's member or to a function outside."""
 
 
 class _TiesAnswerNothing(_AnsweredPairs):
@@ -3548,10 +3605,41 @@ class _Narrowing:
         return self.after(candidates)
 
 
+#: Languages with overloads whose argument types this linker does not judge
+#: (no ``argument_fit`` table): of their methods left by the count, several
+#: are a tie only when they declare different parameters. Two symbols of one
+#: qualified name with the same parameters are one callable: a declaration
+#: and its definition, or one per platform or ``#if`` branch.
+_PARAMETER_TIE_LANGUAGES = frozenset({"cpp"})
+
+
+def _ties_in(language: str) -> bool:
+    """Whether several overloads the count leaves are a tie in ``language``
+    rather than a pick: a language that judges argument types
+    (``argument_fit.judges``) or one in ``_PARAMETER_TIE_LANGUAGES``."""
+    return judges(language) or language in _PARAMETER_TIE_LANGUAGES
+
+
+def _a_tie(language: str, members: list[Symbol]) -> bool:
+    """Whether ``members``, the overloads a call is left among, are a tie.
+    In a language that judges, any two are. In C++, two are only when they
+    declare different parameter types: ``static T To(const A&)`` beside
+    ``static T To(const B&)`` is a tie no count settles, while a method's
+    declaration beside its definition, or its ``#if`` variants, is one."""
+    if len(members) < 2:
+        return False
+    if judges(language):
+        return True
+    if language not in _PARAMETER_TIE_LANGUAGES:
+        return False
+    return len({parameter_types(m) for m in members}) > 1
+
+
 def _admitting(
     index: _TypeHierarchyIndex, names: set[str], argument_count: int, caller_id: str,
     narrow: Callable[[list[Symbol]], list[Symbol]] | None = None,
     ties: dict[str, list[str]] | None = None,
+    language: str = "",
 ) -> _TypeHierarchyIndex:
     """The method index for ONE call: the methods of ``names`` that can take
     ``argument_count`` arguments (``overload_arity``: the parameters a method
@@ -3568,9 +3656,10 @@ def _admitting(
     call states its arguments, the step after the count
     (``overload_arity.best_by_arguments``) over the ones still several.
 
-    ``ties``: given in a language that judges (``argument_fit.judges``),
-    each method of a type left with several is recorded there with the ids
-    of all of them, a tie the dispatcher refuses (:class:`_Tie`). Otherwise
+    ``ties``: given in a language whose overloads are chosen by their
+    parameters (``_ties_in``), each method of a type left with several
+    overloads (``_a_tie`` in ``language``) is recorded there with the ids of
+    all of them, a tie the dispatcher refuses (:class:`_Tie`). Otherwise
     the walkers keep the one the index lists last.
     """
     narrowed: dict[str, list[tuple[str, Symbol]]] = {}
@@ -3587,7 +3676,7 @@ def _admitting(
                 fitting = best_by_arity(methods, argument_count, caller_id=caller_id)
             if narrow is not None and len(fitting) > 1:
                 fitting = narrow(fitting)
-            if ties is not None and len(fitting) > 1:
+            if ties is not None and _a_tie(language, fitting):
                 ties.update((method.id, [m.id for m in fitting]) for method in fitting)
             kept.extend((class_id, method) for method in fitting)
         narrowed[name] = kept
@@ -3609,7 +3698,8 @@ def _resolve_site1(
     run: AnalysisRun,
     settled_type_ids: list[str] | None = None,
     super_receiver: bool = False,
-) -> Edge | _NameUnsettled | None:
+    declared_names: Mapping[str, frozenset[str]],
+) -> Edge | _Hidden | _NameUnsettled | None:
     """Site 1: bare / ``this`` call → walk enclosing class's MRO.
 
     ``super_receiver``: the call is written on the parent (``super.m()``,
@@ -3679,6 +3769,10 @@ def _resolve_site1(
     resolved_target: Symbol | None = None
     resolved_start_id: str = ""
     for start_id in _definitions_first(start_class_ids, class_symbols):
+        if _declared_before_defined(
+            start_id, callee_short, src_lang, inheritance_index, method_index, declared_names,
+        ):
+            return _Hidden()
         candidate = walker(
             start_id, callee_short, inheritance_index,
             method_index, _DEFAULT_DEPTH_CAP,
@@ -3728,6 +3822,7 @@ def _resolve_site2(
     scoped_by: str = resolved_by.RECEIVER_TYPE,
     settled_type_ids: list[str] | None = None,
     member_index: _TypeHierarchyIndex | None = None,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Edge | _NameUnsettled | None:
     """Site 2: ``var.method()`` typed receiver, or ``Type.method()`` where the
     call site names the type (``scoped_by`` is then ``qualified``).
@@ -3796,7 +3891,7 @@ def _resolve_site2(
         return _NameUnsettled.among(
             _method_on_type(
                 type_class_id, method_short, src_lang, methods_by_class, walker,
-                inheritance_index, class_symbols, method_index,
+                inheritance_index, class_symbols, method_index, declared_names,
             )
             for type_class_id in type_class_ids
         )
@@ -3828,6 +3923,11 @@ def _resolve_site2(
     # Step 2: MRO walk (requires a registered walker).
     if walker is not None:
         for type_class_id in type_class_ids:
+            if _declared_before_defined(
+                type_class_id, method_short, src_lang, inheritance_index, method_index,
+                declared_names,
+            ):
+                return None
             via_mro = walker(
                 type_class_id, method_short, inheritance_index,
                 method_index, _DEFAULT_DEPTH_CAP,
@@ -3900,6 +4000,7 @@ def _resolve_site3(
     inheritance_index: dict[str, list[tuple[str, str]]],
     existing_call_pairs: _AnsweredPairs,
     run: AnalysisRun,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Edge | _NameUnsettled | None:
     """Site 3: ``field.method()`` where ``field`` is declared on an
     ancestor of ``enclosing_class``.
@@ -3937,7 +4038,7 @@ def _resolve_site3(
     def on_type(type_class_id: str) -> Symbol | None:
         return _method_on_type(
             type_class_id, method_short, src_lang, methods_by_class, walker,
-            inheritance_index, class_symbols, method_index,
+            inheritance_index, class_symbols, method_index, declared_names,
         )
 
     def field_of(encl_id: str) -> tuple[str, str | None] | None:
@@ -4034,6 +4135,7 @@ def _method_on_type(
     inheritance_index: dict[str, list[tuple[str, str]]],
     class_symbols: dict[str, Symbol],
     method_index: _TypeHierarchyIndex,
+    declared_names: Mapping[str, frozenset[str]],
 ) -> Symbol | None:
     """The method a call on a value of ``type_class_id`` runs, as Site 2 and
     Site 3 find it: the type's own (``methods_by_class``, the narrowed index
@@ -4043,7 +4145,9 @@ def _method_on_type(
     direct = methods_by_class.get(type_class_id)
     if direct is not None:
         return direct
-    if walker is None:
+    if walker is None or _declared_before_defined(
+        type_class_id, method_short, src_lang, inheritance_index, method_index, declared_names,
+    ):
         return None
     via = walker(
         type_class_id, method_short, inheritance_index, method_index, _DEFAULT_DEPTH_CAP,
@@ -4053,6 +4157,38 @@ def _method_on_type(
     ):
         return None
     return via
+
+
+def _declared_before_defined(
+    start_id: str,
+    short_name: str,
+    src_lang: str,
+    inheritance_index: dict[str, list[tuple[str, str]]],
+    method_index: _TypeHierarchyIndex,
+    declared_names: Mapping[str, frozenset[str]],
+) -> bool:
+    """Whether the walk from ``start_id`` (``_walk_insertion_order``) comes to
+    a C++ class whose body declares ``short_name`` and that has no method of
+    the name, before one that has: C++ looks no further than that class, so
+    what a base has is hidden and is not what the call runs. Other languages
+    write a member where they declare it. ``declared_names``: each class's
+    ``declared_member_names``, made once per run."""
+    if src_lang != "cpp":
+        return False
+    holders = {class_id for class_id, _m in method_index.methods_by_short_name.get(short_name, ())}
+    visited = {start_id}
+    queue: deque[tuple[str, int]] = deque([(start_id, 0)])
+    while queue:
+        class_id, depth = queue.popleft()
+        if class_id in holders:
+            return False
+        if short_name in declared_names.get(class_id, ()):
+            return True
+        for parent_id, _edge_type in inheritance_index.get(class_id, ()):
+            if parent_id not in visited and depth < _DEFAULT_DEPTH_CAP:
+                visited.add(parent_id)
+                queue.append((parent_id, depth + 1))
+    return False
 
 
 def _site1_walk(

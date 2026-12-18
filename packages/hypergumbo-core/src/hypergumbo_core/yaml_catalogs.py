@@ -232,6 +232,19 @@ YAML_CATALOGS: tuple[CatalogSpec, ...] = (
         channel_stage=CHANNEL_STAGE_COMMAND,
     ),
     CatalogSpec(
+        directory="taint_value_flow",
+        purpose="C++ value-flow rows of the opt-in taint overlays: the "
+        "argument a read fills, the argument positions and non-call uses that "
+        "are sinks, and the names that check a value.",
+        loader="hypergumbo_core.cxx_value_flow",
+        adr=None,
+        user_channel=None,
+        no_channel_reason="A file here is one half of a shipped overlay a run "
+        "names with --taint-overlay, and says which calls CHECK a value: a "
+        "user file could clear a flow by naming a call, which ADR-0061 gives "
+        "to taint_sanitizers.d alone.",
+    ),
+    CatalogSpec(
         directory="function_summaries",
         purpose="Per-language function summaries (return-type and "
         "side-effect annotations consumed by language-config).",

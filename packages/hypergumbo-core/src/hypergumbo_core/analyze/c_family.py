@@ -479,13 +479,17 @@ def _linkage_is_unreadable(definition: "tree_sitter.Node", source: bytes) -> boo
     return len(type_names) > (0 if any(word in _BUILTIN_TYPE_WORDS for word in words) else 1)
 
 
-def c_family_has_c_linkage(definition: "tree_sitter.Node", source: bytes) -> bool:
+def c_family_has_c_linkage(
+    definition: "tree_sitter.Node", source: bytes, *, default_c: bool = False,
+) -> bool:
     """Whether the function ``definition`` defines has C language linkage and
     is visible outside its translation unit.
 
     True when the NEAREST linkage specification above it is ``extern "C"``,
     the block form (at any depth: inside a named namespace, or under the
-    ``#ifdef __cplusplus`` guard) or the one-declaration prefix. False for:
+    ``#ifdef __cplusplus`` guard) or the one-declaration prefix, or, with
+    ``default_c`` (a C translation unit, where every function has C linkage),
+    when no linkage specification is above it. False for:
 
     - a ``static`` function and one in an unnamed namespace (internal
       linkage, whatever the block says), and an ``inline`` one (no symbol is
@@ -515,7 +519,7 @@ def c_family_has_c_linkage(definition: "tree_sitter.Node", source: bytes) -> boo
             value = current.child_by_field_name("value")
             c_linkage = value is not None and source[value.start_byte:value.end_byte] == b'"C"'
         current = current.parent
-    return bool(c_linkage)
+    return default_c if c_linkage is None else c_linkage
 
 
 def c_family_parameter_list(node: "tree_sitter.Node") -> Optional["tree_sitter.Node"]:
@@ -710,11 +714,26 @@ def c_family_reparse(
     if respelled == source:
         return tree
     retry = parser.parse(respelled)
-    return retry if _parse_damage(retry) < _parse_damage(tree) else tree
+    return retry if c_family_parse_damage(retry) < c_family_parse_damage(tree) else tree
 
 
-def _parse_damage(tree: "tree_sitter.Tree") -> int:
-    return sum(1 for n in iter_tree(tree.root_node) if n.type == "ERROR" or n.is_missing)
+def c_family_parse_damage(tree: "tree_sitter.Tree") -> int:
+    """How many ERROR and MISSING nodes ``tree`` holds: the measure
+    :func:`c_family_reparse` compares two parses of one file by.
+
+    Only the nodes above damage are entered (``has_error``), so a large file
+    with one error costs little. A child is counted before that is asked of
+    it: an ERROR inside an ERROR can have no error of its own."""
+    root = tree.root_node
+    if not root.has_error:
+        return 0
+    count, pending = int(root.type == "ERROR"), [root]
+    while pending:
+        for child in pending.pop().children:
+            count += child.type == "ERROR" or child.is_missing
+            if child.has_error:
+                pending.append(child)
+    return count
 
 
 #: The C-family nodes that scope a definition, and the child naming each. A

@@ -91,8 +91,11 @@ import ast
 import bisect
 import hashlib
 import textwrap
+from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Iterable
+
+from .run_status import count_step, stage_begin, stage_end
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -414,22 +417,44 @@ def _parse_tree_sitter(grammar_name: str, source: bytes) -> Any | None:
         return None
 
 
+class _LineTable:
+    """Where each line of one file starts, from one ``splitlines`` of it.
+
+    ``_content_byte_range`` maps a span's lines to bytes. Splitting the whole
+    file again for every symbol made that cost ``symbols(file) x size(file)``,
+    which on a bundled or minified file (one long line, thousands of symbols)
+    is the whole post-pass. The table is built once per file and the span's
+    bytes are one slice of the source, the same bytes the joined lines were.
+    """
+
+    __slots__ = ("count", "starts")
+
+    def __init__(self, source: bytes) -> None:
+        lines = source.splitlines(keepends=True)
+        self.count = len(lines)
+        # starts[i] is the offset of line i (0-based); starts[count] == len(source).
+        self.starts = list(accumulate(map(len, lines), initial=0))
+
+
 def _content_byte_range(
     source: bytes, start_line: int, end_line: int,
+    table: _LineTable | None = None,
 ) -> tuple[int, int] | None:
     """Map 1-indexed inclusive span lines to a trimmed byte range.
 
     Returns ``(start_byte, end_byte_exclusive)`` of the span's content
     with surrounding ASCII whitespace stripped, or None when the span
-    holds no content (blank lines, lines past EOF).
+    holds no content (blank lines, lines past EOF). ``table`` is the
+    file's line table when the caller keeps one; without it one is built.
     """
-    lines = source.splitlines(keepends=True)
-    if start_line <= 0 or end_line < start_line or start_line > len(lines):
+    if table is None:
+        table = _LineTable(source)
+    if start_line <= 0 or end_line < start_line or start_line > table.count:
         return None
     start_idx = start_line - 1
-    end_idx = min(end_line, len(lines))
-    prefix = sum(len(line) for line in lines[:start_idx])
-    chunk = b"".join(lines[start_idx:end_idx])
+    end_idx = min(end_line, table.count)
+    prefix = table.starts[start_idx]
+    chunk = source[prefix:table.starts[end_idx]]
     stripped_lead = len(chunk) - len(chunk.lstrip(_WS_BYTES))
     stripped_chunk = chunk.strip(_WS_BYTES)
     if not stripped_chunk:
@@ -626,10 +651,30 @@ def _compute_fingerprint(
         tree_cache[key] = tree
     if tree is _PARSE_FAILED:
         return None
-    byte_range = _content_byte_range(source, span.start_line, span.end_line)
-    if byte_range is None:
-        return None
-    return _tree_sitter_context_fingerprint(tree, source, *byte_range)
+    # The value depends on the span's LINES alone (columns are not read), so
+    # symbols sharing a line range share it. On a minified or bundled file
+    # every symbol sits on the same line or few lines, and each would
+    # otherwise hash the same large subtree again.
+    memo: dict[tuple[int, int], str | None] | None = tree_cache.get(
+        ("tsfp", grammar, cache_key),
+    )
+    if memo is None:
+        memo = tree_cache[("tsfp", grammar, cache_key)] = {}
+    line_range = (span.start_line, span.end_line)
+    if line_range in memo:
+        return memo[line_range]
+    table = tree_cache.get(("lines", cache_key))
+    if table is None:
+        table = tree_cache[("lines", cache_key)] = _LineTable(source)
+    byte_range = _content_byte_range(
+        source, span.start_line, span.end_line, table,
+    )
+    fp = (
+        None if byte_range is None
+        else _tree_sitter_context_fingerprint(tree, source, *byte_range)
+    )
+    memo[line_range] = fp
+    return fp
 
 
 def stamp_symbol_fingerprints(
@@ -659,8 +704,13 @@ def stamp_symbol_fingerprints(
       ``0-0`` and there's no source file to read).
     - Languages the helper can't fingerprint (returns None).
     """
-    source_cache: dict[Path, bytes | None] = {}
-    tree_cache: dict[Any, Any] = {}
+    # Symbols are grouped by file first and each file's source, parse tree
+    # and tables are dropped once its symbols are stamped: holding every
+    # file's tree until the pass ends is what the per-run cache did. The
+    # result per symbol depends only on its own file, so the order files are
+    # visited in changes nothing.
+    by_file: dict[Path, list[tuple[Symbol, Span]]] = {}
+    resolved: dict[str, Path] = {}
     for sym in symbols:
         if sym.fingerprint is not None:
             # Preserve an existing fingerprint ONLY if it is already canonical
@@ -689,24 +739,31 @@ def stamp_symbol_fingerprints(
         if span.start_line <= 0 or span.end_line < span.start_line:
             continue
         # Resolve path: producers emit repo-relative paths after the
-        # orchestrator's normalize_path pass.
-        abs_path = Path(sym.path)
-        if not abs_path.is_absolute():
-            abs_path = (repo_root / sym.path).resolve()
-        source = source_cache.get(abs_path)
-        if source is None:
-            if abs_path in source_cache:
-                # Cached negative result.
-                continue
-            try:
-                source = abs_path.read_bytes()
-            except (OSError, ValueError):
-                source_cache[abs_path] = None
-                continue
-            source_cache[abs_path] = source
-        fp = _compute_fingerprint(sym.language, span, source, tree_cache, abs_path)
-        if fp is not None:
-            sym.fingerprint = fp
+        # orchestrator's normalize_path pass. ``resolve`` touches the
+        # filesystem, so it runs once per distinct path.
+        abs_path = resolved.get(sym.path)
+        if abs_path is None:
+            abs_path = Path(sym.path)
+            if not abs_path.is_absolute():
+                abs_path = (repo_root / sym.path).resolve()
+            resolved[sym.path] = abs_path
+        by_file.setdefault(abs_path, []).append((sym, span))
+    # Counted here and not in the grouping loop above, which is over in a moment.
+    stage_begin("fingerprints", list(by_file))
+    for abs_path, file_symbols in by_file.items():
+        count_step(abs_path, -1)
+        try:
+            source = abs_path.read_bytes()
+        except (OSError, ValueError):
+            continue
+        tree_cache: dict[Any, Any] = {}
+        for sym, span in file_symbols:
+            fp = _compute_fingerprint(
+                sym.language, span, source, tree_cache, abs_path,
+            )
+            if fp is not None:
+                sym.fingerprint = fp
+    stage_end()
 
 
 def compute_symbol_fingerprint(
