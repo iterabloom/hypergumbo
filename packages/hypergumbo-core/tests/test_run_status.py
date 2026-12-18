@@ -59,6 +59,8 @@ def _wait_for(predicate: Any, timeout: float = 5.0) -> bool:
 @pytest.fixture(autouse=True)
 def _no_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("HG_HEARTBEAT", raising=False)
+    # The heartbeat's memory headroom, fixed so a line can be pinned whole.
+    monkeypatch.setattr(run_status, "available_memory_mb", lambda: 3277)
 
 
 @pytest.mark.parametrize("secs, text", [
@@ -234,7 +236,7 @@ def test_heartbeat_line_reports_owner_stack_and_one_line_per_worker(
     monkeypatch.setattr(run_status, "_WORKER_PASSES", {2: "javascript", 3: "cgo-linker"})
     lines = status.heartbeat_line(time.monotonic()).split("\n")
     assert lines == [
-        "[    0s] Running analyzers (0s) | main: all_analyzers.run_all_analyzers:442",
+        "[    0s] Running analyzers (0s) · mem free 3.2 GB | main: all_analyzers.run_all_analyzers:442",
         "           cgo-linker  not counted  | cgo.link:7",
         "           javascript  not counted  | base.TreeSitterAnalyzer._analyze_body:4570",
         "           ranking     ranking.score:9",
@@ -253,9 +255,36 @@ def test_heartbeat_names_the_main_pass_and_caps_workers(
     monkeypatch.setattr(sys, "_current_frames", lambda: frames)
     monkeypatch.setattr(run_status, "_WORKER_PASSES", {1: "websocket-linker"})
     lines = status.heartbeat_line(time.monotonic()).split("\n")
-    assert lines[0] == "[    0s] | main (websocket-linker): websocket.link:3"
+    assert lines[0] == "[    0s] · mem free 3.2 GB | main (websocket-linker): websocket.link:3"
     assert len(lines) == 1 + 8 + 1
     assert lines[-1] == "           +2 more"
+
+
+def test_heartbeat_shows_the_headroom_the_memory_guard_judges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One read per beat, of the number ``_check_memory_pressure`` compares
+    with ``HYPERGUMBO_MIN_MEMORY_MB``; below 1 GB in MB, and nothing when it
+    cannot be read (not Linux)."""
+    from hypergumbo_core.analyze import base
+
+    assert run_status.available_memory_mb is not None
+    assert base.available_memory_mb.__module__ == "hypergumbo_core.memory_headroom"
+    status = RunStatus(_Tty())
+    status._start = time.monotonic()
+    status._owner_ident = 1
+    monkeypatch.setattr(sys, "_current_frames", lambda: {})
+    reads: list[int] = []
+
+    def _reader() -> Optional[int]:
+        reads.append(1)
+        return 400
+
+    monkeypatch.setattr(run_status, "available_memory_mb", _reader)
+    assert status.heartbeat_line(time.monotonic()) == "[    0s] · mem free 400 MB"
+    assert len(reads) == 1
+    monkeypatch.setattr(run_status, "available_memory_mb", lambda: None)
+    assert status.heartbeat_line(time.monotonic()) == "[    0s]"
 
 
 def test_worker_pass_names_the_thread_and_restores_on_exit() -> None:
@@ -275,9 +304,9 @@ def test_heartbeat_line_when_owner_has_no_hypergumbo_frame(
     status._start = time.monotonic()
     status._owner_ident = 1
     monkeypatch.setattr(sys, "_current_frames", lambda: {1: _stack(("threading", "x", 1))})
-    assert status.heartbeat_line(time.monotonic()) == "[    0s]"
+    assert status.heartbeat_line(time.monotonic()) == "[    0s] · mem free 3.2 GB"
     monkeypatch.setattr(sys, "_current_frames", lambda: {})
-    assert status.heartbeat_line(time.monotonic()) == "[    0s]"
+    assert status.heartbeat_line(time.monotonic()) == "[    0s] · mem free 3.2 GB"
 
 
 def test_live_heartbeat_redraws_the_phase_line(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -519,7 +548,7 @@ def test_heartbeat_line_carries_counts_and_says_not_counted(
     status._counts = {2: cpp, 1: main}
     lines = status.heartbeat_line(cpp.seen_at).split("\n")
     assert lines[0].startswith("[    0s] Running analyzers (0s) · fingerprints  0/9 symbols")
-    assert lines[0].endswith("| main: cli.run_survey:5")
+    assert lines[0].endswith(" · mem free 3.2 GB | main: cli.run_survey:5")
     assert lines[1] == (
         "           cpp           pass 1/2 symbols  5/526 files  150 KB/4.0 MB"
         "  0.0 files/s  | base.iter_tree:4924"
