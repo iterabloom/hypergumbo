@@ -40,6 +40,11 @@ One process-global ``RunStatus`` that both pipelines report into:
   hypergumbo frame. The lines are permanent so the scrollback is a timeline
   of where the run spent its time, which a ``\\r`` line that keeps
   overwriting itself cannot give.
+* **Memory headroom.** The first line also says how much more memory the
+  process may take (``mem free 3.2 GB``, ``memory_headroom``): the same
+  number the guard between an analyzer's files compares with
+  ``HYPERGUMBO_MIN_MEMORY_MB`` before it stops the run, read once per beat,
+  so the margin is in the timeline before a run stops on it.
 * **Counts.** A pass that knows how much it has to do opens a counted stage
   (``stage_begin``) and counts each item it finishes (``count_step``).
   The heartbeat then gives that thread's line the stage, ``done/total``
@@ -113,6 +118,8 @@ import sys
 import threading
 import time
 from typing import IO, Any, Callable, Iterator, Optional, Sequence, TypeVar
+
+from .memory_headroom import available_memory_mb, format_headroom
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 
@@ -583,7 +590,10 @@ class RunStatus:
         named pass with no count says ``not counted`` (``_Count.describe``).
         The status line carries the run thread's abridged stack after
         ``main``, named by its pass when it is running one itself (a serial
-        linker). Workers are sorted by pass name and capped at
+        linker), and before the stack the memory headroom (``mem free 3.2
+        GB``): the number the memory guard compares with
+        ``HYPERGUMBO_MIN_MEMORY_MB``, read once per beat and left out when
+        it cannot be read. Workers are sorted by pass name and capped at
         ``_MAX_WORKER_LINES``, the rest folded into ``+N more``.
         """
         frames = sys._current_frames()
@@ -591,6 +601,9 @@ class RunStatus:
         line = self._status_text(now)
         if self._owner_ident in counts:
             line += f" · {counts[self._owner_ident]}"
+        headroom = available_memory_mb()
+        if headroom is not None:
+            line += f" · mem free {format_headroom(headroom)}"
         owner = frames.get(self._owner_ident)
         if owner is not None:
             stack = abridged_stack(owner, _MAIN_FRAMES)
