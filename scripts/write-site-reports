@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Write one report per row of the reading sheet: the code around the site, then the code its function reaches.
+
+    scripts/write-site-reports READING_SHEET.md slices/ shared.tsv reports/
+
+A step of docs/reviewing-the-io-allowlist.md, which says what comes before and after it. Its inputs:
+the sheet (scripts/build-reading-sheet), one forward slice per function that holds a site, with
+slices/index.tsv giving each function's first and last line (scripts/site-slices), and shared.tsv,
+the helpers printed once in 000_SHARED_HELPERS.txt (scripts/show-site-reach --shared-from).
+
+WHAT IT DOES. For each row it finds the slice whose function holds the site's first line and runs
+
+    scripts/show-site-reach SITE --slice SLICE --shared shared.tsv --whole
+
+and writes what that prints, stderr included, to reports/NNN_<site>.txt. It reads nothing in the report
+and decides nothing about it: everything a report says is show-site-reach's (and show-site's, which
+--whole prints first). Its own output is one line per row (show-site-reach's exit code, the report's
+lines, and its cross-check misses: names the function uses that the slice lacks) and a total.
+
+Exit 1 when a row has no slice or show-site-reach failed on it; every other row is still written.
+"""
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+ROW = re.compile(r"\| (\d+) \| `([^`]+)` \|")
+CORE = "hypergumbo_core."
+MISS = "NOT IN THE SLICE"
+
+
+def sheet_rows(sheet: Path) -> list:
+    """(number, site) for each row of the sheet, `gitleaks:257` or `safety_zones:535,551`."""
+    return [(int(m[1]), m[2]) for line in sheet.read_text(encoding="utf-8").splitlines() if (m := ROW.match(line))]
+
+
+def slice_for(index: list, site: str):
+    """The slice file whose function's lines hold the site's first line, or None."""
+    module, _, lines = site.rpartition(":")
+    module = module if module.startswith("hypergumbo_") else CORE + module
+    first = int(lines.split(",")[0])
+    for indexed, start, end, name in index:
+        if indexed == module and int(start) <= first <= int(end):
+            return name
+    return None
+
+
+def report(root: Path, slices: Path, shared: Path, index: list, site: str) -> tuple:
+    """(exit code, text) of show-site-reach on one site."""
+    name = slice_for(index, site)
+    if name is None:
+        return 1, f"[no slice in {slices} holds {site}]\n"
+    command = [sys.executable, str(root / "scripts" / "show-site-reach"), site,
+               "--slice", str(slices / name), "--shared", str(shared), "--whole"]
+    done = subprocess.run(command, cwd=root, capture_output=True, text=True)  # noqa: S603  # nosec B603 - fixed argv
+    return done.returncode, done.stdout + (f"\n[stderr]\n{done.stderr}" if done.stderr else "")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("sheet", type=Path, help="the reading sheet scripts/build-reading-sheet wrote")
+    parser.add_argument("slices", type=Path, help="the directory scripts/site-slices wrote")
+    parser.add_argument("shared", type=Path, help="the helpers scripts/show-site-reach --shared-from listed")
+    parser.add_argument("out", type=Path, help="the directory to write the reports into")
+    parser.add_argument("--root", type=Path, default=ROOT, help="repository root")
+    args = parser.parse_args(argv)
+    index = [line.split("\t") for line in (args.slices / "index.tsv").read_text(encoding="utf-8").splitlines()]
+    args.out.mkdir(parents=True, exist_ok=True)
+    rows = sheet_rows(args.sheet)
+    failed = 0
+    for number, site in rows:
+        code, text = report(args.root, args.slices, args.shared, index, site)
+        name = f"{number:03d}_{site.replace(':', '_').replace(',', '-')}.txt"
+        (args.out / name).write_text(text, encoding="utf-8")
+        print(f"{number:>3} {site:<34} exit {code}  {text.count(chr(10))} lines  {text.count(MISS)} cross-check misses")
+        failed += code != 0
+    print(f"write-site-reports: {len(rows)} reports in {args.out}, {failed} failed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

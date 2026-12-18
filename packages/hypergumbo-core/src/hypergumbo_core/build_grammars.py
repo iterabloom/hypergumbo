@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from .c_compiler import advice, has_c_compiler, install_command
 from .safety_zones import (
     tmp_artifact_dir,
     tmp_artifact_mkdir,
@@ -292,10 +293,8 @@ def build_grammar(
     except subprocess.CalledProcessError as e:
         if not quiet:  # pragma: no cover
             print(f"Error installing package: {e}")
-            print("Make sure you have a C/C++ compiler installed:")
-            print("  - Linux: apt install build-essential")
-            print("  - macOS: xcode-select --install")
-            print("  - Windows: Install Visual Studio Build Tools")
+            if not has_c_compiler():
+                print(f"Building one needs a C compiler, and none was found.\n{advice(install_command())}")
         return False
 
     if not quiet:  # pragma: no cover

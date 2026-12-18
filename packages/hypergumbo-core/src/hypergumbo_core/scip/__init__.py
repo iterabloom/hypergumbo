@@ -21,8 +21,9 @@ in core lets a single upgrade reach every SCIP-backed analyzer.
 WI-mafut Phase 1 (``descriptor.py``: ``parse_scip_symbol``) and Phase 2
 Slices B-D (``index.py`` -> Symbols, ``edges.py`` -> relationship Edges,
 ``calls.py`` -> Occurrence call/reference Edges) are implemented and
-consumed by hypergumbo-lang-rust-analyzer, hypergumbo-lang-scip-python and
-hypergumbo-lang-scip-typescript; ``sites.py`` builds the table of what an
+consumed by hypergumbo-lang-rust-analyzer, hypergumbo-lang-scip-python,
+hypergumbo-lang-scip-typescript and hypergumbo-lang-scip-java; ``resolve.py``
+picks the record a SCIP symbol names for the edge builders; ``sites.py`` builds the table of what an
 index references at each token, which the scip-typescript backend hands to
 the site-resolution linker.
 The package root re-exports only the descriptor API; import the

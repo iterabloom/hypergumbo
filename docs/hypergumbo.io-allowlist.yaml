@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Reviewed allowlist of every risky I/O primitive call site in packages/*/src.
+# Allowlist of the risky I/O primitive call sites found in packages/*/src.
 # Gate: scripts/check-io-allowlist (WI-vumum) -- read its docstring for what
 # it can and cannot see. Regenerate counts/keys with `--update`, then REVIEW:
 # every entry's zone / purpose / commands (and target, for process entries)
-# is a human statement, and a TODO keeps CI red.
+# is written, so far by AI agents, not computed, and a TODO keeps CI red.
+# How to check what they say: docs/reviewing-the-io-allowlist.md
 #
 # Key: (module, function, primitive) + count. A module block's
 # zone/purpose/commands/target are defaults its sites inherit.
@@ -107,6 +108,36 @@ modules:
       count: 1
       purpose: import each installed distribution whose name starts with `hypergumbo` to hash
         its source into the results-cache key; same environment trust boundary as entry points
+  hypergumbo_core.backend_install:
+    sites:
+    - function: _fetch
+      primitive: urllib.request.urlopen
+      family: network
+      count: 1
+      zone: install
+      target: 'nodejs.org (Node.js), cdn.azul.com (a JDK), raw.githubusercontent.com (the
+        coursier launcher, by commit), static.rust-lang.org (rustup-init and the manifest
+        of one Rust release)'
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'download one pinned file of a backend; _download compares it with the SHA-256 in
+        this module and refuses another before anything uses it'
+    - function: _run
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: install
+      target: 'npm ci --ignore-scripts (the shipped lockfile of scip-python or scip-typescript);
+        coursier bootstrap org.scip-code:scip-java; rustup-init into a private folder;
+        python -m pip install hypergumbo-lang-<backend>==<this version>; node, java and
+        javac asked for their version'
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'start the installers of a backend, after the user asked for it by name; each gets
+        a PATH without relative entries and runs outside the directory the command is
+        typed in'
   hypergumbo_core.build_grammars:
     commands:
     - build-grammars
@@ -152,7 +183,7 @@ modules:
       family: process
       count: 1
       target: python -c 'from hypergumbo_core.sketch_embeddings import fetch_embedding_models;
-        fetch_embedding_models()' (downloads the two embedding models from huggingface.co);
+        fetch_embedding_models()' (downloads the embedding model from huggingface.co);
         started in the filesystem root, never the directory the command is typed in
       commands:
       - install-embeddings
@@ -345,6 +376,7 @@ modules:
         on the default toolchain, never one a rust-toolchain.toml of the typed-in directory names
       commands:
       - install-rust-analyzer
+      - install-backend (when the user has rustup)
       - add-extras
       purpose: install rust-analyzer through rustup (called via an injectable `run` local)
     - function: uninstall_rust_analyzer
@@ -380,8 +412,7 @@ modules:
       - compact
       - survey --gzip
       purpose: 'publishing helper for the user_out JSON wrappers: rename the finished hidden
-        sibling over the output, so a dump that dies part-way never leaves a truncated
-        survey.json'
+        sibling over the output, so a dump that dies part-way never leaves a truncated survey.json'
     - function: _publish_when_complete
       primitive: os.unlink
       family: fs_write
@@ -401,54 +432,155 @@ modules:
       target: rust-analyzer scip <workspace> (EXECUTES the analysed repo's build.rs and proc
         macros)
       commands:
-      - <analysis> with --backend rust-analyzer, HYPERGUMBO_RUST_ANALYZER=1, or a trust-backend
-        grant (any one suffices)
-      purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in rust-analyzer backend
-        (INV-tusos)'
-    - function: backend_index_scip_python
-      primitive: subprocess.run
-      family: process
-      count: 1
-      zone: analyser_backend
-      target: scip-python index --cwd <project> ... --output <tmp>/index.scip (static inference;
-        runs none of the project's code; from the project directory it launches pip3/pip list and
-        show, python3/python -c to read the interpreter's search path (that code takes the
-        working directory off the import path before it imports json), and python3/python on a
-        package-metadata script it writes into a directory of its own, made mode 700 under the
-        system temp dir; each program is found on the PATH entries outside the project)
-      commands:
-      - <analysis> with --backend scip-python, HYPERGUMBO_SCIP_PYTHON, or [backends] scip_python
-        in the user's config.toml (the analysed repo's .hypergumbo.toml may not carry it)
-      purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in scip-python backend
-        (INV-tusos)'
-    - function: backend_index_scip_typescript
-      primitive: subprocess.run
-      family: process
-      count: 1
-      zone: analyser_backend
-      target: scip-typescript index --cwd <project> --output <tmp>/index.scip <projects> (static
-        inference by the TypeScript compiler; runs none of the project's code and launches no
-        program; --yarn-workspaces, --pnpm-workspaces and --infer-tsconfig are never passed)
-      commands:
-      - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
-        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml or
-        the analysed repo's .hypergumbo.toml)
-      purpose: 'analyser_backend wrapper: SCIP indexing for the scip-typescript backend, which
-        is on by default when its binary is installed'
+      - <analysis> with --backend rust-analyzer, HYPERGUMBO_RUST_ANALYZER=1, a trust-backend
+        grant, or a yes to the question a run asks at a terminal (any one suffices)
+      purpose: 'analyser_backend wrapper: SCIP indexing for the rust-analyzer backend, never
+        without a yes (INV-tusos)'
     - function: backend_index_scip_java
       primitive: subprocess.run
       family: process
       count: 1
       zone: analyser_backend
       target: scip-java index --output <tmp>/index.scip --targetroot <tmp>/targetroot -- <build
-        goals> (RUNS the project's Maven or Gradle build, which executes its build scripts and
-        declared plugins and downloads what the build declares); after a build that fails and
-        leaves per-file shards but no index, scip-java aggregate --output <tmp>/index.scip
+        goals> (RUNS the project's Maven or Gradle build, which executes its build scripts
+        and declared plugins and downloads what the build declares); after a build that fails
+        and leaves per-file shards but no index, scip-java aggregate --output <tmp>/index.scip
         --targetroot <tmp>/targetroot (runs no build)
       commands:
-      - <analysis> with --backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a trust-backend scip-java
-        grant for the repository
-      purpose: 'analyser_backend wrapper: SCIP indexing for the opt-in scip-java backend'
+      - <analysis> with --backend scip-java, HYPERGUMBO_SCIP_JAVA=1, a trust-backend scip-java
+        grant for the repository, or a yes to the question a run asks at a terminal
+      purpose: 'analyser_backend wrapper: SCIP indexing for the scip-java backend, never without
+        a yes'
+    - function: backend_index_scip_python
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: analyser_backend
+      target: scip-python index --cwd <project> ... --output <tmp>/index.scip (static inference;
+        runs none of the project's code; from the project directory it launches pip3/pip list
+        and show, python3/python -c to read the interpreter's search path (that code takes
+        the working directory off the import path before it imports json), and python3/python
+        on a package-metadata script it writes into a directory of its own, made mode 700
+        under the system temp dir; pip and python are starters for one interpreter, settled
+        outside the project before the launch, so no version file of the project names them)
+      commands:
+      - <analysis> with scip-python installed (on by default; off with --backend tree-sitter,
+        HYPERGUMBO_SCIP_PYTHON=0, or [backends] scip_python = false in the user's config.toml;
+        the analysed repo's .hypergumbo.toml may not carry the key)
+      purpose: 'analyser_backend wrapper: SCIP indexing for the scip-python backend, which is
+        on by default when its binary is installed (INV-tusos)'
+    - function: backend_index_scip_typescript
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: analyser_backend
+      target: scip-typescript index --cwd <project> --output <tmp>/index.scip <projects> (static
+        inference by the TypeScript compiler; runs none of the project's code and launches
+        no program; --yarn-workspaces, --pnpm-workspaces and --infer-tsconfig are never passed)
+      commands:
+      - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
+        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml
+        or the analysed repo's .hypergumbo.toml)
+      purpose: 'analyser_backend wrapper: SCIP indexing for the scip-typescript backend, which
+        is on by default when its binary is installed'
+    - function: backend_tools_extract
+      primitive: '*.chmod'
+      family: fs_write
+      count: 1
+      zone: install_artifact
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'install_artifact wrapper: give an unpacked program its executable bit, never a
+        set-user-id one, below $XDG_DATA_HOME/hypergumbo/backends, which hypergumbo alone
+        uses (zone-enforced, for every member)'
+    - function: backend_tools_extract
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 2
+      zone: install_artifact
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'install_artifact wrapper: make the directories of an unpacked program, below
+        $XDG_DATA_HOME/hypergumbo/backends, which hypergumbo alone uses (zone-enforced,
+        for every member)'
+    - function: backend_tools_extract
+      primitive: builtins.open[w]
+      family: fs_write
+      count: 1
+      zone: install_artifact
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'install_artifact wrapper: write the files of an unpacked program, each only where
+        none is yet, below $XDG_DATA_HOME/hypergumbo/backends, which hypergumbo alone uses
+        (zone-enforced, for every member)'
+    - function: backend_tools_extract
+      primitive: os.symlink
+      family: fs_write
+      count: 1
+      zone: install_artifact
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'install_artifact wrapper: make the links Node.js and the JDK ship, relative ones
+        that stay inside the program only, below $XDG_DATA_HOME/hypergumbo/backends, which
+        hypergumbo alone uses (zone-enforced, for every member)'
+    - function: backend_tools_mkdir
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: install_artifact
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'install_artifact wrapper: create a folder for one backend, below
+        $XDG_DATA_HOME/hypergumbo/backends, which hypergumbo alone uses (zone-enforced)'
+    - function: backend_tools_remove
+      primitive: '*.unlink'
+      family: fs_write
+      count: 1
+      zone: install_artifact
+      commands:
+      - install-backend (clears an earlier attempt)
+      - add-extras (the same)
+      - remove-extras
+      purpose: 'install_artifact wrapper: delete the script that starts a backend, below
+        $XDG_DATA_HOME/hypergumbo/backends, which hypergumbo alone uses (zone-enforced)'
+    - function: backend_tools_remove
+      primitive: shutil.rmtree
+      family: fs_write
+      count: 1
+      zone: install_artifact
+      commands:
+      - install-backend (clears an earlier attempt)
+      - add-extras (the same)
+      - remove-extras
+      purpose: 'install_artifact wrapper: delete one backend or the toolchain it used, below
+        $XDG_DATA_HOME/hypergumbo/backends, which hypergumbo alone uses (zone-enforced)'
+    - function: backend_tools_write
+      primitive: '*.chmod'
+      family: fs_write
+      count: 1
+      zone: install_artifact
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'install_artifact wrapper: make a starter script or a downloaded installer
+        executable, below $XDG_DATA_HOME/hypergumbo/backends, which hypergumbo alone uses
+        (zone-enforced)'
+    - function: backend_tools_write
+      primitive: '*.write_bytes'
+      family: fs_write
+      count: 1
+      zone: install_artifact
+      commands:
+      - install-backend
+      - add-extras
+      purpose: 'install_artifact wrapper: write a starter script, a lockfile or a downloaded
+        installer, below $XDG_DATA_HOME/hypergumbo/backends, which hypergumbo alone uses
+        (zone-enforced)'
     - function: cache_mkdir
       primitive: '*.mkdir'
       family: fs_write
@@ -491,8 +623,8 @@ modules:
       zone: user_cache
       commands:
       - sketch
-      purpose: 'user_cache wrapper: write a text file under $XDG_CACHE_HOME/hypergumbo (the sketch,
-        its 4x/16x comparison stats, the gitleaks scan cache)'
+      purpose: 'user_cache wrapper: write a text file under $XDG_CACHE_HOME/hypergumbo (the
+        sketch, its 4x/16x comparison stats, the gitleaks scan cache)'
     - function: cache_write_bytes
       primitive: '*.write_bytes'
       family: fs_write
@@ -523,16 +655,20 @@ modules:
       count: 1
       zone: developer_checkout
       commands:
-      - 'init-catalogs (the repo-tier offer after its text output, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
-      purpose: 'developer_checkout wrapper: the example overlay tree under ~/hypergumbo/.hypergumbo-examples (ADR-0047 ruling 9; INV-kuroj)'
+      - init-catalogs (the repo-tier offer after its text output, on a y answer, TTY only,
+        never while the analysed path overlaps the checkout)
+      purpose: 'developer_checkout wrapper: the example overlay tree under ~/hypergumbo/.hypergumbo-examples
+        (ADR-0047 ruling 9; INV-kuroj)'
     - function: developer_checkout_write
       primitive: '*.write_text'
       family: fs_write
       count: 1
       zone: developer_checkout
       commands:
-      - 'init-catalogs (the repo-tier offer after its text output, on a y answer, TTY only, never while the analysed path overlaps the checkout)'
-      purpose: 'developer_checkout wrapper: the example overlay tree under ~/hypergumbo/.hypergumbo-examples (ADR-0047 ruling 9; INV-kuroj)'
+      - init-catalogs (the repo-tier offer after its text output, on a y answer, TTY only,
+        never while the analysed path overlaps the checkout)
+      purpose: 'developer_checkout wrapper: the example overlay tree under ~/hypergumbo/.hypergumbo-examples
+        (ADR-0047 ruling 9; INV-kuroj)'
     - function: install_artifact_chmod
       primitive: '*.chmod'
       family: fs_write
@@ -595,35 +731,37 @@ modules:
       count: 1
       zone: repo_inspection
       target: git (rev-parse HEAD, rev-list --max-parents=0 HEAD, config --get remote.origin.url;
-        ls-tree HEAD for discovery's submodule and HEAD-tree checks; check-ignore --no-index --stdin
-        for discovery's ignored-and-untracked rule; ls-files -s --error-unmatch and ls-tree HEAD
-        for an in-repo catalogue's committed / modified state; log --first-parent
-        --numstat, for-each-ref refs/tags and show HEAD:.git-blame-ignore-revs for jank's history;
-        every launch with repo_inspect_git's -c overrides, transports refused, and no other
-        subcommand accepted)
+        ls-tree HEAD for discovery's submodule and HEAD-tree checks; check-ignore --no-index
+        --stdin for discovery's ignored-and-untracked rule; ls-files -s --error-unmatch and
+        ls-tree HEAD for an in-repo catalogue's committed / modified state; log --first-parent
+        --numstat, for-each-ref refs/tags and show HEAD:.git-blame-ignore-revs for jank's
+        history; every launch with repo_inspect_git's -c overrides, transports refused, and
+        no other subcommand accepted)
       commands:
       - <analysis>
       - catalog (it profiles the current directory; ls-tree when that holds a submodule)
       - jank
-      purpose: 'repo_inspection wrapper: local read-only git plumbing for cache keys, repo identity,
-        file discovery, in-repo catalogue state and the jank history read'
+      purpose: 'repo_inspection wrapper: local read-only git plumbing for cache keys, repo
+        identity, file discovery, in-repo catalogue state and the jank history read'
     - function: repo_inspect_probe
       primitive: subprocess.run
       family: process
       count: 1
       zone: repo_inspection
-      target: rust-analyzer --version / scip-python --version / scip-typescript --version /
-        scip-java --version
+      target: rust-analyzer --version / scip-python --version / scip-typescript --version
+        / scip-java --version; python3 -c (prints which interpreter it is and whether it has
+        pip, asked from the filesystem root before scip-python starts)
       commands:
       - <analysis>
       - install-rust-analyzer
+      - install-backend
       - add-extras
       - remove-extras
       - <any> with --backend rust-analyzer, scip-python, scip-typescript or scip-java (main,
         once the arguments are parsed)
       purpose: 'repo_inspection wrapper: installed-and-version probe that reads nothing (add-extras
-        and remove-extras ask it whether rust-analyzer is installed; main''s --backend check asks
-        whether the chosen backend''s binary runs)'
+        and remove-extras ask it whether rust-analyzer is installed; main''s --backend check
+        asks whether the chosen backend''s binary runs)'
     - function: repo_inspect_scan
       primitive: subprocess.run
       family: process
@@ -643,9 +781,9 @@ modules:
       - build-grammars
       - add-extras
       - <analysis>
-      purpose: tmp_artifact wrapper around TemporaryDirectory (gitleaks install; gitleaks scan
-        working directory; the grammar build directory; rust-analyzer graceful-degrade probe;
-        scip-python index scratch; scip-typescript index scratch; scip-java index scratch)
+      purpose: tmp_artifact wrapper around TemporaryDirectory (gitleaks install; gitleaks
+        scan working directory; the grammar build directory; rust-analyzer graceful-degrade
+        probe; scip-python index scratch; scip-typescript index scratch; scip-java index scratch)
     - function: tmp_artifact_extract
       primitive: '*.extractall'
       family: fs_write
@@ -665,8 +803,8 @@ modules:
       - build-grammars
       - add-extras
       - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
-        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml or
-        the analysed repo's .hypergumbo.toml)
+        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml
+        or the analysed repo's .hypergumbo.toml)
       purpose: 'tmp_artifact wrapper: create a build dir under the temp dir (the grammar build;
         the directory of the scratch project scip-typescript indexes uncovered files through)'
     - function: tmp_artifact_rmtree
@@ -681,6 +819,17 @@ modules:
       purpose: zone-enforced recursive delete under the temp dir (build dirs, legacy sketch-compare
         dir)
     - function: tmp_artifact_write
+      primitive: '*.chmod'
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      commands:
+      - <analysis> with scip-python installed
+      - build-grammars (the same wrapper; it asks for no mode there)
+      - add-extras (the same)
+      purpose: 'tmp_artifact wrapper: make the scripts that start the settled python and pip for
+        scip-python executable (mode 700), in the run''s scratch directory'
+    - function: tmp_artifact_write
       primitive: '*.write_text'
       family: fs_write
       count: 1
@@ -689,10 +838,10 @@ modules:
       - build-grammars
       - add-extras
       - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
-        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml or
-        the analysed repo's .hypergumbo.toml)
-      purpose: 'tmp_artifact wrapper: write under the temp dir (grammar build scaffolding; the
-        tsconfig.json of the scratch project that names, by absolute path, the files no
+        HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml
+        or the analysed repo's .hypergumbo.toml)
+      purpose: 'tmp_artifact wrapper: write under the temp dir (grammar build scaffolding;
+        the tsconfig.json of the scratch project that names, by absolute path, the files no
         project of the analysed repository includes)'
     - function: tmp_artifact_write_bytes
       primitive: '*.write_bytes'
@@ -702,8 +851,8 @@ modules:
       commands:
       - install-gitleaks
       - add-extras
-      purpose: zone-enforced write of the downloaded gitleaks archive into the extraction temp
-        dir
+      purpose: zone-enforced write of the downloaded gitleaks archive into the extraction
+        temp dir
     - function: user_config_mkdir
       primitive: '*.mkdir'
       family: fs_write
@@ -711,7 +860,8 @@ modules:
       zone: user_config
       commands:
       - init-catalogs
-      purpose: 'user_config wrapper: catalogue-home directories ($XDG_CONFIG_HOME/hypergumbo or --home; INV-kuroj)'
+      purpose: 'user_config wrapper: catalogue-home directories ($XDG_CONFIG_HOME/hypergumbo
+        or --home; INV-kuroj)'
     - function: user_config_write
       primitive: '*.write_text'
       family: fs_write
@@ -719,7 +869,8 @@ modules:
       zone: user_config
       commands:
       - init-catalogs
-      purpose: 'user_config wrapper: catalogue-home README and seeded community overlays; existing files left untouched (INV-kuroj)'
+      purpose: 'user_config wrapper: catalogue-home README and seeded community overlays;
+        existing files left untouched (INV-kuroj)'
     - function: user_out_mkdir
       primitive: '*.mkdir'
       family: fs_write
@@ -746,17 +897,9 @@ modules:
       zone: user_out
       commands:
       - survey --gzip --reproducible
-      purpose: 'user_out wrapper: the raw file under a GzipFile with no mtime and no name, for byte-identical output; json.dump into a new hidden sibling of a
-        user-named path, published by _publish_when_complete'
-    - function: user_out_open_json_dump_gzip
-      primitive: gzip.open[w]
-      family: fs_write
-      count: 1
-      zone: user_out
-      commands:
-      - survey --gzip
-      purpose: 'user_out wrapper: gzip.open + json.dump into a new hidden sibling of a
-        user-named path, published by _publish_when_complete'
+      purpose: 'user_out wrapper: the raw file under a GzipFile with no mtime and no name,
+        for byte-identical output; json.dump into a new hidden sibling of a user-named path,
+        published by _publish_when_complete'
     - function: user_out_open_json_dump_gzip
       primitive: gzip.GzipFile[w]
       family: fs_write
@@ -764,8 +907,17 @@ modules:
       zone: user_out
       commands:
       - survey --gzip --reproducible
-      purpose: 'user_out wrapper: GzipFile(mtime=0, filename='') + json.dump into a new hidden sibling of a
-        user-named path, published by _publish_when_complete'
+      purpose: 'user_out wrapper: GzipFile(mtime=0, filename='') + json.dump into a new hidden
+        sibling of a user-named path, published by _publish_when_complete'
+    - function: user_out_open_json_dump_gzip
+      primitive: gzip.open[w]
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - survey --gzip
+      purpose: 'user_out wrapper: gzip.open + json.dump into a new hidden sibling of a user-named
+        path, published by _publish_when_complete'
     - function: user_out_write
       primitive: '*.write_text'
       family: fs_write
@@ -784,8 +936,11 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - 'init-catalogs (the repo-tier offer answer)'
-      purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
+      - init-catalogs (the repo-tier offer answer)
+      - <analysis> (an answer of always or never about a backend)
+      purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before
+        the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo
+        (INV-kuroj)'
     - function: user_state_write
       primitive: '*.mkdir'
       family: fs_write
@@ -794,8 +949,11 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - 'init-catalogs (the repo-tier offer answer)'
-      purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
+      - init-catalogs (the repo-tier offer answer)
+      - <analysis> (an answer of always or never about a backend)
+      purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before
+        the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo
+        (INV-kuroj)'
     - function: user_state_write
       primitive: '*.touch'
       family: fs_write
@@ -804,8 +962,11 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - 'init-catalogs (the repo-tier offer answer)'
-      purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
+      - init-catalogs (the repo-tier offer answer)
+      - <analysis> (an answer of always or never about a backend)
+      purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before
+        the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo
+        (INV-kuroj)'
     - function: user_state_write
       primitive: '*.write_text'
       family: fs_write
@@ -814,8 +975,11 @@ modules:
       commands:
       - trust-backend
       - trust-catalogues
-      - 'init-catalogs (the repo-tier offer answer)'
-      purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo (INV-kuroj)'
+      - init-catalogs (the repo-tier offer answer)
+      - <analysis> (an answer of always or never about a backend)
+      purpose: 'user_state wrapper: trust grants and in-repo catalogue grants (0600 before
+        the content is written) and the repo-tier offer answer under $XDG_STATE_HOME/hypergumbo
+        (INV-kuroj)'
   hypergumbo_core.selection_index:
     zone: dev_zone
     commands:
@@ -917,9 +1081,9 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
-      purpose: set HF_HUB_OFFLINE=1 before any runtime model load, so the loader can never download
-        during analysis (INV-gujus); a value the user set is kept only if huggingface_hub reads it
-        as offline (1/ON/YES/TRUE), and 0, false or no is replaced
+      purpose: set HF_HUB_OFFLINE=1 before any runtime model load, so the loader can never
+        download during analysis (INV-gujus); a value the user set is kept only if huggingface_hub
+        reads it as offline (1/ON/YES/TRUE), and 0, false or no is replaced
     - function: _load_embedding_model
       primitive: sentence_transformers.SentenceTransformer
       family: network
@@ -930,9 +1094,9 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
-      purpose: 'the SentenceTransformer CLASS is handed to _load_st_model_offline_first, which
+      purpose: the SentenceTransformer CLASS is handed to _load_st_model_offline_first, which
         loads from the local HF cache only (local_files_only=True, HF_HUB_OFFLINE=1) and degrades
-        when the model is absent; it never downloads (INV-gujus)'
+        when the model is absent; it never downloads (INV-gujus)
     - function: _load_st_model_offline_first
       primitive: os.environ.__setitem__
       family: env_write
@@ -943,9 +1107,9 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
-      purpose: 'set HF_HUB_OFFLINE=1 for the cache-only load; on a miss, put the caller''s prior value
-        back before raising (the second write); on success leave it set for the rest of the process,
-        replacing any value the caller had (INV-dasig)'
+      purpose: set HF_HUB_OFFLINE=1 for the cache-only load; on a miss, put the caller's prior
+        value back before raising (the second write); on success leave it set for the rest
+        of the process, replacing any value the caller had (INV-dasig)
     - function: _load_st_model_offline_first
       primitive: os.environ.pop
       family: env_write
@@ -956,8 +1120,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
-      purpose: 'on a miss with no prior value, remove HF_HUB_OFFLINE again: the other half of the
-        restore'
+      purpose: 'on a miss with no prior value, remove HF_HUB_OFFLINE again: the other half
+        of the restore'
     - function: _restore_no_proxy
       primitive: os.environ.__delitem__
       family: env_write
@@ -968,8 +1132,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
-      purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved, deleting
-        them where they were unset
+      purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved,
+        deleting them where they were unset
     - function: _restore_no_proxy
       primitive: os.environ.__setitem__
       family: env_write
@@ -980,8 +1144,8 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
-      purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved, deleting
-        them where they were unset
+      purpose: restore NO_PROXY and no_proxy to the values _sanitize_no_proxy_for_httpx saved,
+        deleting them where they were unset
     - function: _sanitize_no_proxy_for_httpx
       primitive: os.environ.__setitem__
       family: env_write
@@ -992,8 +1156,20 @@ modules:
       - survey
       - 'on a results-cache miss without --minimal: slice, search, routes, explain, symbols,
         test-coverage, dead-code-maybe, repeat-finder, io-boundaries, verify-claims, view'
-      purpose: drop IPv6 CIDR entries from NO_PROXY / no_proxy for the duration of a model load (httpx
-        cannot parse them); the originals go to _restore_no_proxy
+      purpose: drop IPv6 CIDR entries from NO_PROXY / no_proxy for the duration of a model
+        load (httpx cannot parse them); the originals go to _restore_no_proxy
+    - function: fetch_embedding_models
+      primitive: huggingface_hub.snapshot_download
+      family: network
+      count: 1
+      zone: install
+      target: 'huggingface.co (microsoft/unixcoder-base, one revision, six named files)'
+      commands:
+      - install-embeddings
+      - add-extras
+      purpose: 'the one place a model is fetched, reached only from the install path in a fresh
+        interpreter (INV-gujus); the files are then compared with the hashes in this
+        release before anything loads them'
     - function: fetch_embedding_models
       primitive: os.environ.__setitem__
       family: env_write
@@ -1002,7 +1178,7 @@ modules:
       commands:
       - install-embeddings
       - add-extras
-      purpose: 'put HF_HUB_OFFLINE back to the caller''s value after the install-path download'
+      purpose: put HF_HUB_OFFLINE back to the caller's value after the install-path download
     - function: fetch_embedding_models
       primitive: os.environ.pop
       family: env_write
@@ -1011,19 +1187,8 @@ modules:
       commands:
       - install-embeddings
       - add-extras
-      purpose: 'lift HF_HUB_OFFLINE before importing the library so the install-path download may
-        proceed (INV-gujus: the one place)'
-    - function: fetch_embedding_models
-      primitive: sentence_transformers.SentenceTransformer
-      family: network
-      count: 1
-      zone: install
-      target: huggingface.co (microsoft/unixcoder-base)
-      commands:
-      - install-embeddings
-      - add-extras
-      purpose: the one place a model is fetched, reached only from the install path in a fresh
-        interpreter (INV-gujus)
+      purpose: 'lift HF_HUB_OFFLINE before importing the library so the install-path download
+        may proceed (INV-gujus: the one place)'
   hypergumbo_core.spec_validator:
     zone: in_process
     commands:
