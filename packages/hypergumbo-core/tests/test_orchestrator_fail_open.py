@@ -30,7 +30,7 @@ import pytest
 
 from hypergumbo_core.analyze import all_analyzers as _all_analyzers
 from hypergumbo_core.analyze import registry as _analyzer_registry_mod
-from hypergumbo_core.analyze.base import AnalysisResult
+from hypergumbo_core.analyze.base import AnalysisResult, MemoryPressureError
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.ir import AnalysisRun
 from hypergumbo_core.limits import Limits
@@ -236,3 +236,85 @@ class TestLinkerOrchestratorFailOpen:
         assert len(crashed) == 1
         assert crashed[0]["reason"].startswith("crashed: RuntimeError")
         assert "enclosure boom" in crashed[0]["reason"]
+
+
+class TestMemoryExhaustionIsNotContained:
+    """The other exception to fail-open: memory. A ``MemoryPressureError``
+    (the guard between files found less headroom than
+    ``HYPERGUMBO_MIN_MEMORY_MB``) or a ``MemoryError`` is a condition of the
+    machine, which every later pass meets too. Contained as one crashed pass,
+    the run went on and wrote a partial map at exit 0, which a reader took for
+    a repository with no calls. It reaches the CLI, which stops the run."""
+
+    @staticmethod
+    def _ctx() -> LinkerContext:
+        return LinkerContext(repo_root=Path("/test"))
+
+    @pytest.mark.parametrize("exc", [
+        MemoryPressureError("Available memory (10 MB) below 512 MB"),
+        MemoryError(),
+    ])
+    def test_an_analyzer_out_of_memory_stops_the_run(
+        self, tmp_path: Path, exc: BaseException,
+    ) -> None:
+        @register_analyzer("oom-an", priority=10, language_state="no_language")
+        def _oom(root, **kwargs):
+            raise exc
+
+        @register_analyzer("after-an", priority=20, language_state="no_language")
+        def _after(root, **kwargs):
+            return _healthy_analysis_result("after-an")
+
+        _analyzer_registry_mod._discovered = True
+        with pytest.raises(type(exc)):
+            _all_analyzers.run_all_analyzers(tmp_path)
+
+    def test_a_queued_analyzer_does_not_start_after_the_stop(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """With one worker the second analyzer is still queued when the first
+        runs out of memory: it is cancelled, not run into the same shortage."""
+        started: list[str] = []
+
+        @register_analyzer("oom-first", priority=10, language_state="no_language")
+        def _oom(root, **kwargs):
+            started.append("oom-first")
+            raise MemoryPressureError("low")
+
+        @register_analyzer("queued", priority=20, language_state="no_language")
+        def _queued(root, **kwargs):
+            started.append("queued")
+            return _healthy_analysis_result("queued")
+
+        _analyzer_registry_mod._discovered = True
+        monkeypatch.setattr(_all_analyzers.os, "cpu_count", lambda: 1)
+        with pytest.raises(MemoryPressureError):
+            _all_analyzers.run_all_analyzers(tmp_path)
+        assert started == ["oom-first"]
+
+    @pytest.mark.parametrize("priorities", [(10, 20), (30, 30)], ids=["serial", "parallel"])
+    def test_a_linker_out_of_memory_stops_the_run(self, priorities) -> None:
+        @register_linker("oom-ln", priority=priorities[0])
+        def _oom(ctx: LinkerContext) -> LinkerResult:
+            raise MemoryPressureError("low")
+
+        @register_linker("other-ln", priority=priorities[1])
+        def _other(ctx: LinkerContext) -> LinkerResult:
+            return LinkerResult()
+
+        limits = Limits()
+        with pytest.raises(MemoryPressureError):
+            run_all_linkers(self._ctx(), limits=limits)
+        assert not [s for s in limits.skipped_passes if s["pass"] == "oom-ln"]
+
+    def test_the_enclosure_pass_out_of_memory_stops_the_run(self, monkeypatch) -> None:
+        def _oom(*args, **kwargs):
+            raise MemoryError()
+
+        monkeypatch.setattr(
+            _linker_registry_mod, "_connect_synthetic_to_enclosing", _oom
+        )
+        limits = Limits()
+        with pytest.raises(MemoryError):
+            run_all_linkers(self._ctx(), limits=limits)
+        assert limits.skipped_passes == []

@@ -146,9 +146,13 @@ alone (``_maybe_offer_repo_tier_examples``). ``CatalogueError`` and
 or stderr exits 141 quietly (``EXIT_BROKEN_PIPE``) wherever it happens, argparse's ``--help`` and usage
 errors included: both streams are flushed before ``main`` returns and a dead
 one is pointed at /dev/null, so the interpreter's shutdown flush cannot turn
-it into 120. Any other exception prints "internal error" and
-exits 70 (``EXIT_INTERNAL_ERROR``; re-raised under ``--debug``). Neither code
-is one a command answers with, so 1 never means a crash (WI-nidun). Every
+it into 120. A run that runs out of memory (``MemoryPressureError`` from the
+guard between an analyzer's files, or a ``MemoryError``) stops with one
+message naming the pass, the file and the numbers, and exits 75
+(``EXIT_OUT_OF_MEMORY``), writing no map. Any other exception prints
+"internal error" and exits 70 (``EXIT_INTERNAL_ERROR``; re-raised under
+``--debug``). None of these codes is one a command answers with, so 1 never
+means a crash (WI-nidun). Every
 ``--input`` command reads its map through ``survey_io.load_substrate``,
 which raises ``SubstrateError`` for a path that is missing, a directory or
 unreadable.
@@ -167,7 +171,7 @@ the reason the verdict layer uses to report a would-be ``confirmed`` as
 claim is confirmed, 1 when any is violated, 2 for bad input refused before
 any verdict (an empty claims file included), 3 when any is
 ``confirmed_with_caveats`` and none violated or inconclusive, and 4 when any
-is inconclusive and none violated; 70 and 141 come from ``main``.
+is inconclusive and none violated; 70, 75 and 141 come from ``main``.
 
 ``dead-code-maybe`` is implemented here too (``cmd_dead_code_maybe`` and its
 helpers ``production_callables``, ``_bfs_reachable`` and
@@ -13263,8 +13267,10 @@ no claims, a catalogue that does not load, a bad argument), reported before
 any verdict; 3 = at least one `confirmed_with_caveats` (and none violated or
 inconclusive); 4 = at least one inconclusive (and none violated). When
 verdicts differ, violated wins, then inconclusive, then caveats. Every
-command shares two more: 70 = internal error (a bug in hypergumbo); 141 =
-broken pipe (the reader of stdout went away).
+command shares three more: 70 = internal error (a bug in hypergumbo); 75 =
+out of memory (the run stopped below HYPERGUMBO_MIN_MEMORY_MB of headroom,
+or an allocation failed; nothing was checked); 141 = broken pipe (the reader
+of stdout went away).
 
 Exit 4 is not a pass: the claim was not checked.
 
@@ -15208,7 +15214,7 @@ def _point_stream_at_devnull(stream: Any) -> None:
         pass
 
 
-#: ``main``'s two exit codes of its own, set once for every command
+#: ``main``'s exit codes of its own, set once for every command
 #: (history: WI-nidun). A command answers with 0..4 --
 #: verify-claims' 1 is ``violated``, and ``add-extras --check`` uses 1 as
 #: an answer too -- so a crash or a reader leaving the pipe must not share a
@@ -15218,6 +15224,31 @@ def _point_stream_at_devnull(stream: Any) -> None:
 #: whether Python caught the ``BrokenPipeError`` or the signal did.
 EXIT_INTERNAL_ERROR = 70
 EXIT_BROKEN_PIPE = 141
+#: The run stopped because memory ran out: the guard between an analyzer's
+#: files found less headroom than ``HYPERGUMBO_MIN_MEMORY_MB``
+#: (``MemoryPressureError``), or an allocation failed (``MemoryError``). 75 is
+#: ``EX_TEMPFAIL`` from ``sysexits.h`` ("temporary failure, retry later"): the
+#: same command can succeed with more memory, and it is neither bad input (2)
+#: nor a bug (70). A run that ends here writes no map.
+EXIT_OUT_OF_MEMORY = 75
+
+
+def _out_of_memory_message(exc: MemoryError) -> str:
+    """The stderr lines for a run stopped by ``EXIT_OUT_OF_MEMORY``."""
+    from .analyze.base import MemoryPressureError
+
+    if isinstance(exc, MemoryPressureError):
+        return (
+            f"hypergumbo: error: stopped: out of memory. {exc}\n"
+            "The run did not finish, and its behavior map was not written."
+        )
+    detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    return (
+        f"hypergumbo: error: stopped: out of memory ({detail}).\n"
+        "The run did not finish. HYPERGUMBO_MIN_MEMORY_MB (default 512) is the "
+        "headroom in MB below which a run stops between files before memory "
+        "runs out; a higher value stops it earlier."
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -15498,6 +15529,14 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
         # WI-himas.)
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    except MemoryError as exc:
+        # The machine ran out of memory (the guard's MemoryPressureError, or
+        # an allocation that failed). Not a bug, so not the safety net's 70,
+        # and not contained anywhere on the run's path: a partial map written
+        # at exit 0 read as a repository with no calls. One message naming
+        # where and how much, and a code of its own.
+        print(_out_of_memory_message(exc), file=sys.stderr)
+        return EXIT_OUT_OF_MEMORY
     except BrokenPipeError:
         # The downstream reader closed a pipe (e.g. ``... | head``). Not an
         # internal error: ``main`` answers it with 141 (a reader leaving
