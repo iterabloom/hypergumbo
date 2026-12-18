@@ -10,7 +10,7 @@ Tests the shared infrastructure used by all tree-sitter analyzers:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 from hypergumbo_core.analyze.base import (
@@ -1893,29 +1893,26 @@ class TestPopulateDocstringsFromTree:
             docstring=docstring,
         )
 
+    @staticmethod
+    def _tree(source: bytes) -> Any:
+        import tree_sitter_language_pack as tlp
+
+        return tlp.get_parser("javascript").parse(source).root_node
+
     def test_basic_extraction(self) -> None:
         """Populates docstring when a comment precedes the declaration node."""
-        source = b"// Computes the hash.\ndef func() {}"
-        # Comment on line 0, function on line 1 col 0
-        comment_node = _make_comment_node(
-            "// Computes the hash.",
-            node_type="comment",
-            start_byte=0,
-        )
-        comment_node.end_byte = 21
-        comment_node.prev_named_sibling = None
-
-        func_node = MagicMock()
-        func_node.prev_named_sibling = comment_node
-        func_node.start_point = (1, 0)
-        func_node.end_point = (1, 13)
-
-        root = MagicMock()
-        root.named_descendant_for_point_range.return_value = func_node
-
+        source = b"// Computes the hash.\nfunction func() {}"
         sym = self._make_sym(start_line=2, start_col=0)
-        populate_docstrings_from_tree(root, source, [sym])
+        populate_docstrings_from_tree(self._tree(source), source, [sym])
         assert sym.docstring == "Computes the hash."
+
+    def test_a_leaf_finds_the_comment_before_its_declaration(self) -> None:
+        """A span landing on a leaf walks up the line to the declaration the
+        comment precedes, and no further than the line."""
+        source = b"// Doc.\nconst f = () => 1;\n// Other.\nx;\n"
+        on_leaf = self._make_sym(start_line=2, start_col=10)
+        populate_docstrings_from_tree(self._tree(source), source, [on_leaf])
+        assert on_leaf.docstring == "Doc."
 
     def test_skips_a_symbol_expanded_from_a_macro(self) -> None:
         """A macro's member spans the call: the comment before it is not its."""
@@ -1944,46 +1941,18 @@ class TestPopulateDocstringsFromTree:
 
     def test_no_comment_returns_none(self) -> None:
         """Symbol without preceding comment gets no docstring."""
-        func_node = MagicMock()
-        func_node.prev_named_sibling = None
-
-        root = MagicMock()
-        root.named_descendant_for_point_range.return_value = func_node
-
+        source = b"function func() {}"
         sym = self._make_sym(start_line=1, start_col=0)
-        populate_docstrings_from_tree(root, b"def func(): pass", [sym])
+        populate_docstrings_from_tree(self._tree(source), source, [sym])
         assert sym.docstring is None
 
     def test_multiple_symbols(self) -> None:
         """Multiple symbols: only those with doc comments get docstrings."""
-        source = b"// Documented.\ndef a() {}\ndef b() {}"
-        comment_node = _make_comment_node(
-            "// Documented.",
-            node_type="comment",
-            start_byte=0,
-        )
-        comment_node.end_byte = 14
-        comment_node.prev_named_sibling = None
-
-        node_a = MagicMock()
-        node_a.prev_named_sibling = comment_node
-        node_a.start_point = (1, 0)
-        node_a.end_point = (1, 10)
-
-        node_b = MagicMock()
-        node_b.prev_named_sibling = None
-        node_b.start_point = (2, 0)
-        node_b.end_point = (2, 10)
-
-        root = MagicMock()
-        root.named_descendant_for_point_range.side_effect = (
-            lambda s, e: node_a if s == (0, 0) else node_b
-        )
-
-        sym_a = self._make_sym(start_line=1, start_col=0)
-        sym_b = self._make_sym(start_line=2, start_col=0)
-        sym_b.id = "test:file:2-2:b:function"
-        populate_docstrings_from_tree(root, source, [sym_a, sym_b])
+        source = b"// Documented.\nfunction a() {}\nfunction b() {}"
+        sym_a = self._make_sym(start_line=2, start_col=0)
+        sym_b = self._make_sym(start_line=3, start_col=0)
+        sym_b.id = "test:file:3-3:b:function"
+        populate_docstrings_from_tree(self._tree(source), source, [sym_a, sym_b])
         assert sym_a.docstring == "Documented."
         assert sym_b.docstring is None
 
