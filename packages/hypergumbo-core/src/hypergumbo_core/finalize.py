@@ -226,7 +226,7 @@ def _relativize_ir_paths(
                 ]
 
     # One string object per value (see SHARED STRINGS above).
-    ids: dict[NodeId, NodeId] = {}
+    ids: dict[str, NodeId] = {}
     paths: dict[str, str] = {}
     for sym in symbols:
         if prefix in sym.id:
@@ -246,7 +246,7 @@ def _relativize_ir_paths(
         edge.src = ids.get(edge.src, edge.src)
         if prefix in edge.dst:
             edge.dst = edge.dst.replace(prefix, "")
-        edge.dst = ids.get(NodeId(edge.dst), edge.dst)
+        edge.dst = ids.get(edge.dst, edge.dst)
         if edge.derived_from and any(prefix in ref for ref in edge.derived_from):
             # An analyzer's: a linker's are minted from the ids rewritten here.
             edge.derived_from = [ref.replace(prefix, "") for ref in edge.derived_from]
