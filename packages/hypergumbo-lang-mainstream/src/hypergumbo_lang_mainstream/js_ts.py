@@ -376,7 +376,7 @@ import posixpath
 import re
 import time
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import (
     TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Iterator, Optional, Sequence, TypeAlias,
@@ -637,10 +637,18 @@ class _ParsedFile:
     A receiver none of these type (``obj.write(x)``) still emits the
     ``external`` placeholder with ``call_construct: method`` (WI-nasuf) —
     disclosure and walk coverage, not recall.
+
+    NO TREE AFTER PASS 1. A tree takes about twenty times its file's bytes,
+    and the analyzer's passes run over every file before the whole-repository
+    steps, so a tree kept here for them held every file's tree at once.
+    ``tree`` is None once Pass 1 is done with the file; what the steps after
+    it read is kept as records (``export_forms``, ``implements_by_class``,
+    ``type_references``, ``component_module_objects``), and Passes 2 and 3
+    each parse the file again (``parse``), one file's tree at a time.
     """
 
     path: Path
-    tree: "tree_sitter.Tree"
+    tree: "tree_sitter.Tree | None"
     source: bytes
     lang: str
     line_offset: int = 0  # For Svelte script blocks
@@ -664,9 +672,40 @@ class _ParsedFile:
     # (``import * as m``, ``const m = require(...)``); see
     # ``_extract_namespace_imports``.
     module_objects: frozenset[str] = frozenset()
-    # ``_require_bindings`` of the tree, read in pass 1 so ``_import_scopes``
-    # does not walk the tree again for it; None: not read yet.
+    # ``_require_bindings`` of the tree, read in pass 1 for ``_import_scopes``.
     require_bindings: dict[str, str] | None = None
+    # Pass 1's records for the steps after Pass 3 (see NO TREE AFTER PASS 1):
+    # what the file passes on to its importers (``_import_scopes``); its
+    # classes' ``implements`` names, last segment, no type arguments
+    # (``_extract_inheritance_edges``); each top-level type alias or interface
+    # with the type names its body references (``_extract_type_reference_edges``).
+    export_forms: "_ExportForms" = field(default_factory=lambda: _ExportForms([], [], []))
+    implements_by_class: dict[str, set[str]] = field(default_factory=dict)
+    type_references: list[tuple[str, list[str]]] = field(default_factory=list)
+    # A component block's module objects, read for the component's import
+    # scope only: Pass 2 reads the block without them (``module_objects``).
+    component_module_objects: frozenset[str] = frozenset()
+    # A component block's grammar, ``(is_typescript, tsx)``; None: the one
+    # the file's suffix names.
+    grammar: tuple[bool, bool] | None = None
+
+    def parse(self) -> "tree_sitter.Tree":
+        """The file's (or block's) tree, parsed again with Pass 1's grammar."""
+        parser = (
+            _get_parser_for_lang(*self.grammar) if self.grammar is not None
+            else _get_parser_for_file(self.path)
+        )
+        assert parser is not None  # Pass 1 parsed it with this grammar
+        return parser.parse(self.source)
+
+
+def _tree_records(tree: "tree_sitter.Tree", source: bytes) -> dict[str, Any]:
+    """What a ``_ParsedFile`` keeps of its tree for the whole-repository steps."""
+    return {
+        "export_forms": _export_forms(tree, source),
+        "implements_by_class": _implements_by_class(tree, source),
+        "type_references": _type_references(tree, source),
+    }
 
 
 # Node-type groups the filtered passes read (``_nodes_of``).
@@ -1312,7 +1351,9 @@ def _in_tree_module_member(
     return matches[0] if len(matches) == 1 else None
 
 
-def _module_object_reads(pf: "_ParsedFile") -> frozenset[tuple[int, str, str]]:
+def _module_object_reads(
+    pf: "_ParsedFile", tree: "tree_sitter.Tree",
+) -> frozenset[tuple[int, str, str]]:
     """``(line, module, attribute)`` of each member read made THROUGH a module object.
 
     The attribute emitter keys its edges by module, not by the alias the read
@@ -1327,7 +1368,7 @@ def _module_object_reads(pf: "_ParsedFile") -> frozenset[tuple[int, str, str]]:
     named = pf.named_imports or {}
     through_object: set[tuple[int, str, str]] = set()
     through_other: set[tuple[int, str, str]] = set()
-    for node in iter_tree(pf.tree.root_node):
+    for node in iter_tree(tree.root_node):
         if node.type != "member_expression":
             continue
         obj = node.child_by_field_name("object")
@@ -1589,7 +1630,7 @@ def _import_scopes(
         ))
         absolute[rel] = str(pf.path)
         by_resolved[pf.path.resolve()] = rel
-        forms.append((pf, rel, _export_forms(pf.tree, pf.source)))
+        forms.append((pf, rel, pf.export_forms))
     specifiers = SpecifierResolver(repo_root)
     files: dict[tuple[Path, str], str | None] = {}
 
@@ -1611,13 +1652,8 @@ def _import_scopes(
         module_objects = pf.module_objects
         if pf.path.suffix in (".svelte", ".vue"):
             # A component's blocks are read without their module objects.
-            found: set[str] = set()
-            _extract_namespace_imports(pf.tree, pf.source, found)
-            module_objects = frozenset(found)
-        required = (
-            pf.require_bindings if pf.require_bindings is not None
-            else _require_bindings(pf.tree, pf.source)
-        )
+            module_objects = pf.component_module_objects
+        required = pf.require_bindings or {}
         for alias, specifier in (pf.namespace_imports or {}).items():
             module = file_of(pf.path, specifier)
             if module is None:
@@ -4493,6 +4529,57 @@ def _resolved_inheritance_edge(
     )
 
 
+def _implements_by_class(tree: "tree_sitter.Tree", source: bytes) -> dict[str, set[str]]:
+    """Each class of the file with an ``implements`` clause -> the names it
+    lists, in the form the inheritance resolution uses (last segment, no type
+    arguments): Pass 1's record for :func:`_extract_inheritance_edges`."""
+    found: dict[str, set[str]] = {}
+    for node in iter_tree(tree.root_node):
+        if node.type in ("class_declaration", "abstract_class_declaration"):
+            cname = _find_name_in_children(node, source)
+            if not cname:  # pragma: no cover - class_declaration always names
+                continue
+            impls = _extract_implements_names(node, source)
+            if impls:
+                found.setdefault(cname, set()).update(
+                    n.split("<")[0].split(".")[-1] for n in impls
+                )
+    return found
+
+
+def _type_references(tree: "tree_sitter.Tree", source: bytes) -> list[tuple[str, list[str]]]:
+    """Each top-level type alias and interface (exported or not), in file
+    order, with the type names its body references: Pass 1's record for
+    :func:`_extract_type_reference_edges`."""
+    found: list[tuple[str, list[str]]] = []
+    for node in tree.root_node.children:
+        if node.type == "export_statement":
+            # Unwrap: export type Foo = ...
+            for child in node.children:
+                if child.type in ("type_alias_declaration", "interface_declaration"):
+                    node = child
+                    break
+        decl_name = None
+        body_node = None
+        if node.type == "type_alias_declaration":
+            for child in node.children:
+                if child.type == "type_identifier" and decl_name is None:
+                    decl_name = _node_text(child, source)
+                elif child.type not in ("type", "=", ";", "type_identifier",
+                                         "type_parameters"):
+                    # This is the type body (after the =)
+                    body_node = child
+        elif node.type == "interface_declaration":
+            for child in node.children:
+                if child.type == "type_identifier" and decl_name is None:
+                    decl_name = _node_text(child, source)
+                elif child.type == "interface_body":
+                    body_node = child
+        if decl_name and body_node:
+            found.append((decl_name, _collect_type_identifiers(body_node, source)))
+    return found
+
+
 def _extract_inheritance_edges(
     symbols: list[Symbol],
     classes_by_name: dict[str, list[Symbol]],
@@ -4547,17 +4634,8 @@ def _extract_inheritance_edges(
         named_imports_by_path[pf_path] = pf.named_imports or {}
         namespace_imports_by_path[pf_path] = pf.namespace_imports or {}
         named_import_originals_by_path[pf_path] = pf.named_import_originals or {}
-        for node in iter_tree(pf.tree.root_node):
-            if node.type in ("class_declaration", "abstract_class_declaration"):
-                cname = _find_name_in_children(node, pf.source)
-                if not cname:  # pragma: no cover - class_declaration always names
-                    continue
-                impls = _extract_implements_names(node, pf.source)
-                if impls:
-                    # normalise to the same form the resolution loop uses
-                    implements_by_class.setdefault((pf_path, cname), set()).update(
-                        n.split("<")[0].split(".")[-1] for n in impls
-                    )
+        for cname, names in pf.implements_by_class.items():
+            implements_by_class.setdefault((pf_path, cname), set()).update(names)
 
     def external_edge(sym: Symbol, base_name: str, canonical: str, raw_module: str | None) -> Edge:
         sym_path = sym.path or ""
@@ -4747,96 +4825,34 @@ def _extract_type_reference_edges(
 
     for pf in parsed_files:
         file_path_str = str(pf.path)
+        for decl_name, ref_names in pf.type_references:
+            # Find the source symbol
+            src_sym = symbols_by_path_name.get((file_path_str, decl_name))
+            if src_sym is None:  # pragma: no cover - defensive
+                continue
+            seen: set[str] = set()
+            for ref_name in ref_names:
+                if ref_name == decl_name or ref_name in seen:
+                    continue
+                seen.add(ref_name)
 
-        for node in pf.tree.root_node.children:
-            if node.type == "export_statement":
-                # Unwrap: export type Foo = ...
-                for child in node.children:
-                    if child.type in ("type_alias_declaration", "interface_declaration"):
-                        node = child
-                        break
-
-            if node.type == "type_alias_declaration":
-                # Find the declaration name and the type body
-                decl_name = None
-                body_node = None
-                for child in node.children:
-                    if child.type == "type_identifier" and decl_name is None:
-                        decl_name = _node_text(child, pf.source)
-                    elif child.type not in ("type", "=", ";", "type_identifier",
-                                             "type_parameters"):
-                        # This is the type body (after the =)
-                        body_node = child
-
-                if decl_name and body_node:
-                    # Find the source symbol
-                    src_sym = symbols_by_path_name.get((file_path_str, decl_name))
-                    if src_sym is None:  # pragma: no cover - defensive
-                        continue
-
-                    ref_names = _collect_type_identifiers(body_node, pf.source)
-                    seen: set[str] = set()
-                    for ref_name in ref_names:
-                        if ref_name == decl_name or ref_name in seen:
-                            continue
-                        seen.add(ref_name)
-
-                        # Resolve to target symbol — prefer same file
-                        candidates = types_by_name.get(ref_name, [])
-                        if not candidates:
-                            continue
-                        dst_sym = (
-                            symbols_by_path_name.get((file_path_str, ref_name))
-                            or candidates[0]
-                        )
-                        edges.append(Edge.create(
-                            src=src_sym.id,
-                            dst=dst_sym.id,
-                            edge_type="references",
-                            line=src_sym.span.start_line if src_sym.span else 0,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            evidence_type="ast_type_ref",
-                        ))
-
-            elif node.type == "interface_declaration":
-                # Find the interface name and body
-                decl_name = None
-                body_node = None
-                for child in node.children:
-                    if child.type == "type_identifier" and decl_name is None:
-                        decl_name = _node_text(child, pf.source)
-                    elif child.type == "interface_body":
-                        body_node = child
-
-                if decl_name and body_node:
-                    src_sym = symbols_by_path_name.get((file_path_str, decl_name))
-                    if src_sym is None:  # pragma: no cover - defensive
-                        continue
-
-                    ref_names = _collect_type_identifiers(body_node, pf.source)
-                    seen = set()
-                    for ref_name in ref_names:
-                        if ref_name == decl_name or ref_name in seen:
-                            continue
-                        seen.add(ref_name)
-
-                        candidates = types_by_name.get(ref_name, [])
-                        if not candidates:
-                            continue
-                        dst_sym = (
-                            symbols_by_path_name.get((file_path_str, ref_name))
-                            or candidates[0]
-                        )
-                        edges.append(Edge.create(
-                            src=src_sym.id,
-                            dst=dst_sym.id,
-                            edge_type="references",
-                            line=src_sym.span.start_line if src_sym.span else 0,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            evidence_type="ast_type_ref",
-                        ))
+                # Resolve to target symbol — prefer same file
+                candidates = types_by_name.get(ref_name, [])
+                if not candidates:
+                    continue
+                dst_sym = (
+                    symbols_by_path_name.get((file_path_str, ref_name))
+                    or candidates[0]
+                )
+                edges.append(Edge.create(
+                    src=src_sym.id,
+                    dst=dst_sym.id,
+                    edge_type="references",
+                    line=src_sym.span.start_line if src_sym.span else 0,
+                    origin=PASS_ID,
+                    origin_run_id=run.execution_id,
+                    evidence_type="ast_type_ref",
+                ))
 
     return edges
 
@@ -9886,12 +9902,13 @@ def _parse_js_ts_file(
     ns_imports = _extract_namespace_imports(tree, source, module_objects, nodes)
     nm_imports, nm_originals = _extract_named_imports(tree, source, nodes)
     parsed = _ParsedFile(
-        path=file_path, tree=tree, source=source, lang=lang,
+        path=file_path, tree=None, source=source, lang=lang,
         namespace_imports=ns_imports, named_imports=nm_imports,
         named_import_originals=nm_originals,
         default_export=_default_export_name(tree, source),
         module_objects=frozenset(module_objects),
         require_bindings=_require_bindings(tree, source, nodes),
+        **_tree_records(tree, source),
     )
     symbols = _extract_symbols(
         tree, source, file_path, lang, run, repo_root=repo_root, nodes=nodes,
@@ -9941,13 +9958,18 @@ def _parse_sfc_blocks(
         tree = parser.parse(source_bytes)
         lang = "typescript" if block.is_typescript else "javascript"
         line_offset = block.start_line - 1
-        ns_imports = _extract_namespace_imports(tree, source_bytes)
+        component_objects: set[str] = set()
+        ns_imports = _extract_namespace_imports(tree, source_bytes, component_objects)
         nm_imports, nm_originals = _extract_named_imports(tree, source_bytes)
         parsed.append(_ParsedFile(
-            path=file_path, tree=tree, source=source_bytes,
+            path=file_path, tree=None, source=source_bytes,
             lang=lang, line_offset=line_offset, namespace_imports=ns_imports,
             named_imports=nm_imports,
             named_import_originals=nm_originals,
+            require_bindings=_require_bindings(tree, source_bytes),
+            component_module_objects=frozenset(component_objects),
+            grammar=(block.is_typescript, block.is_tsx),
+            **_tree_records(tree, source_bytes),
         ))
         block_symbols = _extract_symbols(
             tree, source_bytes, file_path, lang, run, line_offset,
@@ -10008,7 +10030,7 @@ def _analyze_sfc_file(
     edges: list[Edge] = []
     for pf in parsed:
         edges.extend(_extract_edges(
-            pf.tree, pf.source, pf.path, pf.lang, run,
+            pf.parse(), pf.source, pf.path, pf.lang, run,
             local_symbols, local_classes, pf.line_offset,
             module_symbol=file_symbol,
         ))
@@ -10222,6 +10244,7 @@ def _analyze_javascript_impl(
         # A file whose edges raise loses them and its registration contexts
         # (gathered per file, added with its edges); its symbols stay.
         with skipping_failed_file(run, _rel_or_abs(pf.path, repo_root), "edges"):
+            tree = pf.parse()  # the file's tree for this pass only (_ParsedFile)
             file_registrations: list[UsageContext] = []
             # Look up the file pseudo-node by its canonical name (the
             # repo-relative path the Pass 1 emitter stamped; INV-kokaj). Fall
@@ -10232,7 +10255,7 @@ def _analyze_javascript_impl(
                 pf_name = str(pf.path)
             file_mod_sym = global_symbols.get(pf_name)
             edges = _extract_edges(
-                pf.tree, pf.source, pf.path, pf.lang, run,
+                tree, pf.source, pf.path, pf.lang, run,
                 global_symbols, global_classes, pf.line_offset,
                 pf.namespace_imports or {},
                 resolver, class_resolver,
@@ -10278,7 +10301,7 @@ def _analyze_javascript_impl(
             # defensive ``is not None`` check is omitted intentionally.
             attr_start = len(edges)
             emit_module_attribute_refs(
-                pf.tree.root_node,
+                tree.root_node,
                 pf.source,
                 combined_imports,
                 file_mod_sym,
@@ -10304,11 +10327,11 @@ def _analyze_javascript_impl(
             )
             _retarget_in_tree_module_attrs(
                 edges, attr_start, pf.path, symbols_by_name, run.execution_id,
-                _module_object_reads(pf),
+                _module_object_reads(pf, tree),
             )
             # ADR-0015 Tier 1: automatic dataflow annotation from AST context
             if _df_config is not None:
-                annotate_dataflow(edges, pf.tree, pf.source, _df_config)
+                annotate_dataflow(edges, tree, pf.source, _df_config)
             all_edges.extend(edges)
             registration_contexts.extend(file_registrations)
 
@@ -10320,30 +10343,31 @@ def _analyze_javascript_impl(
         # A file whose extractors raise adds none of its contexts.
         with skipping_failed_file(run, _rel_or_abs(pf.path, repo_root), "usage contexts"):
             file_contexts: list[UsageContext] = []
+            tree = pf.parse()  # the file's tree for this pass only (_ParsedFile)
             # One walk serves every extractor of this file (``_NodeIndex``).
-            nodes = _NodeIndex(pf.tree.root_node, _USAGE_CONTEXT_GROUPS)
+            nodes = _NodeIndex(tree.root_node, _USAGE_CONTEXT_GROUPS)
             # Express-style route calls (app.get, router.post, etc.)
             usage_contexts = _extract_express_usage_contexts(
-                pf.tree, pf.source, pf.path, global_symbols, pf.line_offset,
+                tree, pf.source, pf.path, global_symbols, pf.line_offset,
                 symbol_by_position, nodes,
             )
             file_contexts.extend(usage_contexts)
 
             # Hapi config-object route calls (server.route({ method, path, handler }))
             hapi_contexts = _extract_hapi_usage_contexts(
-                pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
+                tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
             )
             file_contexts.extend(hapi_contexts)
 
             # Next.js file-based route exports (pages/ and app/ directories)
             nextjs_contexts = _extract_nextjs_usage_contexts(
-                pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
+                tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
             )
             file_contexts.extend(nextjs_contexts)
 
             # Library exports from index files (index.ts, index.js, etc.)
             library_contexts = _extract_library_export_contexts(
-                pf.tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
+                tree, pf.source, pf.path, global_symbols, pf.line_offset, nodes,
             )
             file_contexts.extend(library_contexts)
 
@@ -10355,7 +10379,7 @@ def _analyze_javascript_impl(
             file_mod_sym = global_symbols.get(pf_name)
             if file_mod_sym is not None:
                 bootstrap_contexts = _extract_app_bootstrap_contexts(
-                    pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
+                    tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
                 )
                 file_contexts.extend(bootstrap_contexts)
 
@@ -10364,7 +10388,7 @@ def _analyze_javascript_impl(
                 # family, bare createServer). These UCs feed the usage:kind:call
                 # patterns in graphql.yaml / node-http.yaml (WI-tisam, INV-rolul).
                 http_handler_contexts = _extract_http_handler_contexts(
-                    pf.tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
+                    tree, pf.source, pf.path, file_mod_sym, pf.line_offset, nodes,
                 )
                 file_contexts.extend(http_handler_contexts)
 
@@ -10372,7 +10396,7 @@ def _analyze_javascript_impl(
                 # file, or the file a webPreferences.preload literal names
                 # (electron.yaml api_bridge / preload_script; WI-jilik).
                 file_contexts.extend(_extract_electron_preload_contexts(
-                    pf.tree, pf.source, pf.path, pf_name, file_mod_sym,
+                    tree, pf.source, pf.path, pf_name, file_mod_sym,
                     global_symbols, pf.line_offset, nodes,
                 ))
             all_usage_contexts.extend(file_contexts)
