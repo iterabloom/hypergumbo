@@ -506,7 +506,10 @@ class TomlAnalyzer(TreeSitterAnalyzer):
         files_skipped = 0
         warnings_list: list[str] = []
 
-        toml_files = list(set(find_toml_files(repo_root)))
+        # De-duplicated in discovery's order: a set's order follows the
+        # process's string hashing, so the symbols' order (and, under
+        # max_files, which files are read) would change from run to run.
+        toml_files = list(dict.fromkeys(find_toml_files(repo_root)))
 
         for toml_file in toml_files:
             if max_files is not None and files_analyzed >= max_files:
