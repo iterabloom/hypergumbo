@@ -62,7 +62,7 @@ Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL
 ### Performance
 
 - **JavaScript and TypeScript:** one walk per file serves several passes, and fingerprinting hashes each line range once. A tree of 5,000 files went from 44 to 7 minutes.
-- **Memory:** symbols and edges use slots and shared strings, the map is kept as records, and syntax trees are dropped after the first pass. The last whole-Firefox run peaked at 97 GB; the estimate is now 40–70 GB (not measured).
+- **Memory:** symbols and edges use slots and shared strings, the map is kept as records, and syntax trees are dropped after the first pass. The last whole-Firefox run peaked at 97 GB; the estimate is now 40–70 GB (not measured). Set `MALLOC_ARENA_MAX=2` for large trees to cut peak memory further.
 - **C++ and type hierarchy:** fewer walks per call and per class; a run on a Firefox slice uses about 12% less CPU.
 
 ## [11.2.0] - 2026-12-17
