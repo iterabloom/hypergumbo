@@ -1828,6 +1828,9 @@ def _swift_split_call_head(
         return None
     first = call.children[0]
     while first.type in ("try_expression", "await_expression"):
+        if not first.named_children:
+            # ``await = } { }``: error recovery leaves the operand out.
+            return None
         first = first.named_children[-1]
     generic = _swift_generic_comparison_call(first, source)
     if generic is not None:
@@ -2128,7 +2131,7 @@ def _swift_call_arguments(
             value = arg.named_children[-1] if arg.named_children else None
             closure = value is not None and value.type == "lambda_literal"
             entries.append(argument_entry(
-                label=_swift_name(label, source) if label is not None else None,
+                label=_swift_label(label, source),
                 shape=LAMBDA if closure else KEY_PATH if _swift_is_key_path(value) else None,
                 arity=_swift_closure_arity(value) if closure and value is not None else None,
                 trailing=False if closure else None,
@@ -2138,7 +2141,7 @@ def _swift_call_arguments(
     closures = find_child_by_type(call, suffix_type)
     for child in closures.children if closures is not None else []:
         if child.type == "simple_identifier":
-            pending = _swift_name(child, source)
+            pending = _swift_label(child, source)
         elif child.type == "lambda_literal":
             first = pending is None and trailing is None
             if first:
@@ -2149,6 +2152,17 @@ def _swift_call_arguments(
             ))
             pending = None
     return entries, trailing
+
+
+def _swift_label(node: "tree_sitter.Node | None", source: bytes) -> str | None:
+    """The argument label ``node`` spells (:func:`_swift_name`), or ``None``
+    when there is none to read: no node, or one of zero width. Error
+    recovery invents an identifier of no text before a ``:`` that has no
+    name in front of it (``f { } : T { }``, ``x[ : y``); it labels nothing,
+    and the contract refuses an empty label (``arguments.argument_entry``)."""
+    if node is None or node.start_byte == node.end_byte:
+        return None
+    return _swift_name(node, source)
 
 
 def _swift_written_type_of_value(call: "tree_sitter.Node", source: bytes) -> str | None:
@@ -3794,10 +3808,19 @@ class _SwiftTyping(NamedTuple):
     returns: Callable[["str | None", str], "str | None"]
 
 
+#: How many calls and member steps :func:`_swift_receiver_expr_type` and
+#: :func:`_swift_call_type` follow into one expression. A chain longer than
+#: this names no type: the two recurse into each other once per step, and a
+#: generated chain thousands of steps long exhausted Python's stack and lost
+#: its file's edges.
+_SWIFT_TYPE_WALK_DEPTH = 64
+
+
 def _swift_receiver_expr_type(
     node: "tree_sitter.Node | None",
     source: bytes,
     env: _SwiftTyping,
+    depth: int = 0,
 ) -> str | None:
     """The TYPE an expression evaluates to, or ``None`` when nothing names it.
 
@@ -3841,6 +3864,8 @@ def _swift_receiver_expr_type(
       a Substring beside a Substring), and an upcast to a protocol is invisible
       from the operand that is not upcast.
     """
+    if depth > _SWIFT_TYPE_WALK_DEPTH:
+        return None
     while node is not None:
         if node.type in ("try_expression", "await_expression", "tuple_expression"):
             # ``try_operator`` is a NAMED child of ``try_expression``; the
@@ -3884,7 +3909,7 @@ def _swift_receiver_expr_type(
             operands = node.named_children
             if node.type == "ternary_expression":
                 operands = operands[1:]  # the condition is not a value of the result
-            types = [_swift_receiver_expr_type(o, source, env) for o in operands]
+            types = [_swift_receiver_expr_type(o, source, env, depth + 1) for o in operands]
             if types and types[0] is not None and all(t == types[0] for t in types):
                 return types[0]
             return None
@@ -3895,10 +3920,10 @@ def _swift_receiver_expr_type(
         if node.type == "call_expression":
             if _is_subscript(node, source):
                 return None  # an element's type is not tracked
-            return _swift_call_type(node, source, env)
+            return _swift_call_type(node, source, env, depth + 1)
         generic = _swift_generic_comparison_call(node, source)
         if generic is not None:
-            return _swift_call_type(generic[0], source, env)  # ``T<X>.f()``
+            return _swift_call_type(generic[0], source, env, depth + 1)  # ``T<X>.f()``
         if node.type == "navigation_expression":
             head = node.children[0] if node.children else None
             suffix = find_child_by_type(node, "navigation_suffix")
@@ -3911,7 +3936,7 @@ def _swift_receiver_expr_type(
             member = _swift_name(ident, source)
             if head.type == "self_expression":
                 return env.field(member)
-            owner = _swift_receiver_expr_type(head, source, env)
+            owner = _swift_receiver_expr_type(head, source, env, depth + 1)
             return env.member(owner, member) if owner is not None else None
         return None
     return None
@@ -3921,6 +3946,7 @@ def _swift_call_type(
     call: "tree_sitter.Node",
     source: bytes,
     env: _SwiftTyping,
+    depth: int = 0,
 ) -> str | None:
     """The TYPE a ``call_expression`` evaluates to, or ``None``.
 
@@ -3931,7 +3957,8 @@ def _swift_call_type(
     and from :func:`_swift_receiver_expr_type` when the receiver is an
     expression. A bare lowercase callee is looked up on the enclosing type
     and then as a free function. Recursion terminates on the AST: each step
-    descends into a strictly smaller subtree.
+    descends into a strictly smaller subtree, and stops after
+    ``_SWIFT_TYPE_WALK_DEPTH`` steps (``depth`` counts them).
 
     WI-hojib. ``env.returns`` walks the owner's BASES: Alamofire's test
     subclasses call ``stored(Session())``, declared on ``BaseTestCase``, and
@@ -3960,7 +3987,7 @@ def _swift_call_type(
             if receiver is not None and receiver.type == "self_expression":
                 owner = _get_enclosing_type(call, source)
             else:
-                owner = _swift_receiver_expr_type(receiver, source, env)
+                owner = _swift_receiver_expr_type(receiver, source, env, depth + 1)
         if owner == "Self":
             # ``Self.init(...)`` / ``Self.make()``: the enclosing type, as a
             # ``-> Self`` return type names it -- never a type called ``Self``.

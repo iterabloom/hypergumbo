@@ -178,6 +178,7 @@ member of a top-level type keeps its value because there the two agree.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional, Sequence
 
@@ -419,6 +420,69 @@ def best_by_arity_shown(
         if own is None or own not in readings:
             chosen.add(c.id)
     return [c for c in candidates if c.id in chosen]
+
+
+#: A C++ type's word, a qualified name whole (``mozilla::dom::Foo``), or one
+#: other character.
+_TYPE_TOKEN = re.compile(r"(?:::\s*)?[A-Za-z_]\w*(?:\s*::\s*~?[A-Za-z_]\w*)*|\S")
+#: Words that say what kind of type follows, not which: ``struct Foo`` is ``Foo``.
+_ELABORATING = frozenset({"struct", "class", "enum", "union", "typename"})
+_CV = frozenset({"const", "volatile"})
+
+
+def parameter_types(symbol: "Symbol", *, normalized: bool = False) -> Optional[tuple[str, ...]]:
+    """The parameter types ``symbol`` declares (``meta["parameters"]``), each
+    its written type and declarator; ``None`` when it records none.
+
+    As written, spacing dropped: two symbols with these equal declare one
+    parameter list (a declaration and its definition). ``normalized``
+    also drops what certainly does not change the type a parameter has in the
+    function's signature, so an override written in another file compares
+    equal to the method it overrides: a qualifier before a name
+    (``mozilla::dom::Foo*`` is ``Foo*``), ``struct`` / ``class`` / ``enum`` /
+    ``typename``, and a top-level ``const`` / ``volatile`` (``const int`` is
+    ``int``, ``Foo* const`` is ``Foo*``; the ``const`` of ``const Foo&`` stays).
+    Parameter names and default arguments are never part of it. A typedef is
+    not seen through.
+    """
+    parameters = (symbol.meta or {}).get(PARAMETERS_KEY)
+    if not isinstance(parameters, list):
+        return None
+    written = [
+        f"{p.get('type') or ''} {p.get('declarator') or ''}"
+        for p in parameters if isinstance(p, dict)
+    ]
+    if not normalized:
+        return tuple("".join(w.split()) for w in written)
+    return tuple(_normalized_type(w) for w in written)
+
+
+def _normalized_type(written: str) -> str:
+    """``written`` as :func:`parameter_types` normalizes it."""
+    tokens = [t for t in _TYPE_TOKEN.findall(written) if t not in _ELABORATING]
+    depth, top = 0, []
+    for i, token in enumerate(tokens):
+        if token in "<([":
+            depth += 1
+        elif token in ">)]":
+            depth -= 1
+        elif depth == 0:
+            top.append(i)
+    marks = [i for i in top if tokens[i] in ("*", "&", "&&")]
+    if not marks:
+        dropped = {i for i in top if tokens[i] in _CV}
+    else:
+        dropped = {i for i in top if i > marks[-1] and tokens[i] in _CV}
+    words = [
+        re.sub(r"\s", "", t).rsplit("::", 1)[-1] if t[0].isalpha() or t[0] in "_:" else t
+        for i, t in enumerate(tokens) if i not in dropped
+    ]
+    out = ""
+    for word in words:
+        if out and (out[-1].isalnum() or out[-1] == "_") and (word[0].isalnum() or word[0] == "_"):
+            out += " "
+        out += word
+    return out
 
 
 def written_type_arguments(meta: Optional[Mapping[str, Any]]) -> Optional[int]:

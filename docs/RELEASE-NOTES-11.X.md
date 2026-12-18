@@ -82,6 +82,54 @@ codes and a configuration key differ from 10.x.
 
 ---
 
+## 11.3.0 — 2026-12-18
+
+> No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
+> `--json` envelope version changes. New optional node metadata keys
+> (`c_linkage`, `called_by_runtime`, `idl`, `access_attributes`, ...) carry
+> the C++ and IDL facts below.
+
+### At a glance
+
+- **Large C++ trees, Gecko (Firefox) first:** IPDL, WebIDL and XPIDL are
+  read and linked to the C++ behind them; C and C++ calls reach Rust
+  functions with C linkage; Objective-C++ gets C++ analysis; templates,
+  smart pointers, destructors and XPCOM macros resolve.
+- **`verify-claims --taint-overlay gecko_ipc`** (off by default) follows a
+  value read from an IPC message to an allocation size, a copy or an index.
+- **A run that runs out of memory stops with exit 75** and writes no map.
+  The heartbeat shows the memory left.
+- **One bad file skips that file, not the pass**, in every analyzer.
+- **The same tree gives the same map** across runs, machines and folders.
+- **Framework labels and routes need evidence**: the framework's language
+  and an import reaching the file.
+
+### If you script hypergumbo
+
+- **Exit 75** is new: the run ran short of memory (`HYPERGUMBO_MIN_MEMORY_MB`,
+  default 512, of headroom; a container's limit counts). Nothing was
+  written. Lower the threshold, or set it to 0 to turn the check off.
+  Until now such a run exited 0 with passes missing.
+- **Edge, usage-context and linker ids change once**: they no longer
+  contain the absolute path of the analysed folder. After this release
+  they are the same wherever the tree sits.
+- **Some framework labels and routes are gone** where the framework's own
+  import was missing: C++ classes labelled Celery, Pyramid or Flask, routes
+  in a Ruby or PHP tree with no web framework. Guice on a bare JSR-330
+  `@Inject` and FastAPI on a pydantic model alone are withheld by design.
+
+### Large trees
+
+Set `MALLOC_ARENA_MAX=2` in the environment of a run on a large tree: it
+cuts peak memory further. hypergumbo does not set it itself.
+
+### Security
+
+No change to what hypergumbo reads, writes, runs or downloads. The I/O
+catalogue records three more standard-library calls as doing no I/O.
+
+---
+
 ## 11.2.0 — 2026-12-17
 
 > No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other

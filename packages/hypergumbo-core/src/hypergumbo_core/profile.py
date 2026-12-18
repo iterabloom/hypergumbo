@@ -1070,11 +1070,16 @@ def _in_non_project_dir(repo_root: Path, dir_parts: tuple[str, ...]) -> bool:
     """Is a manifest under ``dir_parts`` someone else's, not the project's?
 
     Dot-directories, the dependency names ``node_modules`` / ``vendor`` /
-    ``venv`` / ``.venv`` / ``__pycache__``, and -- by content -- any directory
+    ``venv`` / ``.venv`` / ``__pycache__``, a directory the supply chain
+    files as dependency code or build output by its path
+    (``supply_chain.tier_by_path``: ``third_party/``, ``external/``,
+    ``deps/``, a nested ``vendor/``, ...), and -- by content -- any directory
     a discovery content rule claims (Mix ``deps/``, a virtualenv named
     ``env``, build output; ADR-0004 §"Installed dependency source"). Without
     the content arm an installed ``deps/cowboy/mix.exs`` would declare the
-    cowboy framework for a Phoenix project that never names it.
+    cowboy framework for a Phoenix project that never names it; without the
+    path arm a vendored library's ``third_party/lib/requirements.txt``
+    declared graphene for a repository whose own code never names it.
     """
     if any(
         p.startswith(".")
@@ -1082,6 +1087,11 @@ def _in_non_project_dir(repo_root: Path, dir_parts: tuple[str, ...]) -> bool:
         for p in dir_parts
     ):
         return True
+    if dir_parts:
+        from .supply_chain import tier_by_path
+
+        if tier_by_path("/".join(dir_parts) + "/manifest") is not None:
+            return True
     return under_content_rule_dir(repo_root, dir_parts)
 
 
@@ -3335,11 +3345,10 @@ def _has_prod_import_match(
     ``require_prefix_arm=True`` for the bare-pattern arm (except the
     ``_BARE_EXACT_PROMOTE_ROUTE_FRAMEWORKS`` allowlist), both with
     ``allowed_langs`` set to the framework's languages. The
-    demote phase always uses ``require_prefix_arm=False`` and
-    ``allowed_langs=None`` (a framework with any prod import stays
-    confirmed, exact or prefix, regardless of language — the coarser
-    ``fw_langs & import_edge_langs`` check upstream of the call already
-    short-circuits the demote path for language-mismatched frameworks).
+    demote phase uses ``require_prefix_arm=False`` (a framework with a prod
+    import stays confirmed, exact or prefix) and the framework's languages
+    too: an import written in another language (a JavaScript
+    ``require('celery')``) confirms nothing about Python's celery.
 
     Args:
         patterns: Lowercased import-module patterns to match against.
@@ -3672,8 +3681,11 @@ def refine_frameworks(
             confirmed.append(fw)
             continue
 
+        # An import confirms a framework only in one of its languages: a
+        # JavaScript ``require('celery')`` is not Python's celery.
         if _has_prod_import_match(
-            _import_modules_for_framework(fw), module_importers, is_test_file
+            _import_modules_for_framework(fw), module_importers, is_test_file,
+            module_languages=module_languages, allowed_langs=fw_langs,
         ):
             confirmed.append(fw)
         else:

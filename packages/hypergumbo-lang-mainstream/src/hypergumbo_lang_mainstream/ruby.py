@@ -188,6 +188,7 @@ from hypergumbo_core import resolved_by
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     claim_declaration_silence,
     record_partial_parse,
     AnalysisResult,
@@ -4187,17 +4188,21 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                     f"{type(e).__name__}: {e}",
                 )
                 continue
-            tree = parser.parse(source)
             rel_path = str(rb_file.relative_to(repo_root))
-            record_partial_parse(run, rel_path, tree)  # WI-bulaz
-            analysis = _extract_symbols_from_file(
-                tree, source, rel_path, run.execution_id,
-            )
-            populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-            # Every parsed file reaches the edge pass, a file that declares
-            # nothing too: an RSpec spec or a script holds only top-level
-            # calls and requires, anchored on the file (INV-zopiz).
-            file_analyses[rb_file] = analysis
+            # A file whose reading raises adds nothing and is skipped.
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(source)
+                record_partial_parse(run, rel_path, tree)  # WI-bulaz
+                analysis = _extract_symbols_from_file(
+                    tree, source, rel_path, run.execution_id,
+                )
+                populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
+                # Every parsed file reaches the edge pass, a file that declares
+                # nothing too: an RSpec spec or a script holds only top-level
+                # calls and requires, anchored on the file (INV-zopiz).
+                file_analyses[rb_file] = analysis
+            if failure.failed:
+                files_skipped += 1
 
         # Build the global symbol registry, and the method keys two files
         # declare (``_declared_once``).
@@ -4244,26 +4249,28 @@ class RubyAnalyzer(TreeSitterAnalyzer):
         for rb_file, analysis in file_analyses.items():
             all_symbols.extend(analysis.symbols)
 
-            source = rb_file.read_bytes()
-            tree = parser.parse(source)
-            rel_path = str(rb_file.relative_to(repo_root))
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "edges"):
+                source = rb_file.read_bytes()
+                tree = parser.parse(source)
+                rel_path = str(rb_file.relative_to(repo_root))
 
-            edges = _extract_edges_from_file(
-                tree, source, rel_path,
-                analysis.symbol_by_name, global_symbols,
-                run.execution_id, resolver,
-                file_symbols=analysis.symbols,
-                superclass_by_qualified=superclass_by_qualified,
-                constant_ancestors=constant_ancestors,
-                abs_path=rb_file,
-                shared_keys=shared_keys,
-                recorded_ancestry=recorded_ancestry,
-            )
-            # ADR-0015 Tier 1: annotate edges with dataflow access modes
-            _ruby_df = _get_dataflow_config("ruby")
-            if _ruby_df is not None:
-                edges = _annotate_dataflow(edges, tree, source, _ruby_df)
-            all_edges.extend(edges)
+                edges = _extract_edges_from_file(
+                    tree, source, rel_path,
+                    analysis.symbol_by_name, global_symbols,
+                    run.execution_id, resolver,
+                    file_symbols=analysis.symbols,
+                    superclass_by_qualified=superclass_by_qualified,
+                    constant_ancestors=constant_ancestors,
+                    abs_path=rb_file,
+                    shared_keys=shared_keys,
+                    recorded_ancestry=recorded_ancestry,
+                )
+                # ADR-0015 Tier 1: annotate edges with dataflow access modes
+                _ruby_df = _get_dataflow_config("ruby")
+                if _ruby_df is not None:
+                    edges = _annotate_dataflow(edges, tree, source, _ruby_df)
+                all_edges.extend(edges)
 
         # Pass 2b: Extract Rails callback edges (before_action, after_action, etc.)
         # These create dispatches_to edges from controller class -> callback method.
@@ -4273,16 +4280,18 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(source)
             except (OSError, IOError):  # pragma: no cover
                 continue
-            callback_edges = _extract_rails_callbacks(
-                tree, source, rb_file, analysis.symbol_by_name, global_symbols,
-                resolver, run.execution_id,
-            )
-            all_edges.extend(callback_edges)
-            # Calls that hand a framework a local method or class (WI-movur).
-            all_usage_contexts.extend(_extract_registration_contexts(
-                tree, source, str(rb_file.relative_to(repo_root)),
-                global_symbols, constant_ancestors,
-            ))
+            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "rails callbacks"):
+                callback_edges = _extract_rails_callbacks(
+                    tree, source, rb_file, analysis.symbol_by_name, global_symbols,
+                    resolver, run.execution_id,
+                )
+                # Calls that hand a framework a local method or class (WI-movur).
+                registrations = _extract_registration_contexts(
+                    tree, source, str(rb_file.relative_to(repo_root)),
+                    global_symbols, constant_ancestors,
+                )
+                all_edges.extend(callback_edges)
+                all_usage_contexts.extend(registrations)
 
         # Pass 2c: Extract ActiveRecord association edges (has_many, belongs_to, etc.)
         # These create association edges from model class -> target model class.
@@ -4292,11 +4301,12 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(source)
             except (OSError, IOError):  # pragma: no cover
                 continue
-            assoc_edges = _extract_activerecord_associations(
-                tree, source, rb_file, analysis.symbol_by_name, global_symbols,
-                run.execution_id,
-            )
-            all_edges.extend(assoc_edges)
+            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "associations"):
+                assoc_edges = _extract_activerecord_associations(
+                    tree, source, rb_file, analysis.symbol_by_name, global_symbols,
+                    run.execution_id,
+                )
+                all_edges.extend(assoc_edges)
 
         # Pass 2d: Extract Ruby delegate edges (delegate :method, to: :association)
         # These create references edges (meta framework_dispatch
@@ -4307,11 +4317,12 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                 tree = parser.parse(source)
             except (OSError, IOError):  # pragma: no cover
                 continue
-            delegate_edges = _extract_ruby_delegates(
-                tree, source, rb_file, analysis.symbol_by_name, global_symbols,
-                run.execution_id,
-            )
-            all_edges.extend(delegate_edges)
+            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "delegates"):
+                delegate_edges = _extract_ruby_delegates(
+                    tree, source, rb_file, analysis.symbol_by_name, global_symbols,
+                    run.execution_id,
+                )
+                all_edges.extend(delegate_edges)
 
         # Pass 3: Extract usage contexts and route symbols with file-path filtering.
         # Test files (spec/, test/, etc.) use get/post/delete as HTTP test helpers,
@@ -4322,26 +4333,29 @@ class RubyAnalyzer(TreeSitterAnalyzer):
             is_test = _is_test_directory(rb_file, repo_root)
             if is_test:
                 continue  # Skip test files entirely -- HTTP methods are test helpers
+            if rb_file not in file_analyses:
+                continue  # Pass 1 dropped it (unreadable, or its reading raised)
             try:
                 source = rb_file.read_bytes()
-                tree = parser.parse(source)
-                symbol_by_name = file_analyses.get(rb_file, FileAnalysis()).symbol_by_name
-                usage_contexts, route_symbols = _extract_rails_routes(
-                    tree.root_node, source, rb_file, symbol_by_name, run.execution_id
-                )
-                if _is_route_definition_file(rb_file, repo_root):
-                    # Route definition files: include all detected routes
-                    all_usage_contexts.extend(usage_contexts)
-                    all_symbols.extend(route_symbols)
-                else:
-                    # Non-route app files: only Sinatra-style routes (with do blocks)
-                    # Bare get/post calls without blocks are likely HTTP client calls
-                    for ctx in usage_contexts:
-                        if ctx.metadata.get("has_block"):
-                            all_usage_contexts.append(ctx)
-                    for sym in route_symbols:
-                        if sym.meta.get("has_block"):
-                            all_symbols.append(sym)
+                with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "routes"):
+                    tree = parser.parse(source)
+                    symbol_by_name = file_analyses.get(rb_file, FileAnalysis()).symbol_by_name
+                    usage_contexts, route_symbols = _extract_rails_routes(
+                        tree.root_node, source, rb_file, symbol_by_name, run.execution_id
+                    )
+                    if _is_route_definition_file(rb_file, repo_root):
+                        # Route definition files: include all detected routes
+                        all_usage_contexts.extend(usage_contexts)
+                        all_symbols.extend(route_symbols)
+                    else:
+                        # Non-route app files: only Sinatra-style routes (with do blocks)
+                        # Bare get/post calls without blocks are likely HTTP client calls
+                        for ctx in usage_contexts:
+                            if ctx.metadata.get("has_block"):
+                                all_usage_contexts.append(ctx)
+                        for sym in route_symbols:
+                            if sym.meta.get("has_block"):
+                                all_symbols.append(sym)
             except (OSError, IOError):  # pragma: no cover
                 pass
 

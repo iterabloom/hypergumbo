@@ -122,7 +122,9 @@ discovery and the Structure tree summarize the map's files instead of
 re-walking the working tree. The cold-cache survey runs in the wrapper, not
 in ``_generate_sketch_impl``, so a cold sketch gets the same map-scoped index
 as a warm one instead of re-walking the tree with no index. A
-``CatalogueError`` propagates; other discovery errors fall back to direct
+``CatalogueError`` propagates, and so does memory exhaustion (a
+``MemoryError``, the guard's ``MemoryPressureError`` among them), which the
+fallback would meet too; other discovery errors fall back to direct
 profile detection and analysis. Profile, symbols and edges come from the map,
 and its ``sketch_precomputed`` block, when present, supplies the README
 description, config info and additional-file centrality scores.
@@ -3563,8 +3565,13 @@ def _collect_important_files(
     # which Path().parts treats as a real single-part component, slipping past
     # the root-level-file guard and rendering as ├── <external> in the tree.
     # Filter before centrality aggregation so the placeholder never accrues
-    # a score that could displace a real root-level file.
-    symbols = [s for s in symbols if not is_external_boundary(s)]
+    # a score that could displace a real root-level file. A node that names
+    # no source file is left out by its path as well as by its flag: a
+    # linker's placeholder node can carry the sentinel path without the flag.
+    symbols = [
+        s for s in symbols
+        if not is_external_boundary(s) and not names_no_source_file(s.path)
+    ]
 
     important_files: list[str] = []
     seen_root_dirs: set[str] = set()  # Directories only
@@ -5852,6 +5859,8 @@ LANGUAGE_ANALYZERS: list[tuple[frozenset[str], str, str, str]] = [
     (frozenset({"proto"}), "proto", "analyze_proto", "Proto"),
     (frozenset({"thrift"}), "thrift", "analyze_thrift", "Thrift"),
     (frozenset({"capnp"}), "capnp", "analyze_capnp", "Cap'n Proto"),
+    (frozenset({"ipdl"}), "ipdl", "analyze_ipdl", "IPDL"),
+    (frozenset({"webidl"}), "webidl", "analyze_webidl", "WebIDL"),
     (frozenset({"powershell"}), "powershell", "analyze_powershell", "PowerShell"),
     (frozenset({"gdscript"}), "gdscript", "analyze_gdscript", "GDScript"),
     (frozenset({"starlark"}), "starlark", "analyze_starlark", "Starlark"),
@@ -5926,6 +5935,8 @@ def _run_analysis(
             result = analyze_func(repo_root)
             all_symbols.extend(result.symbols)
             all_edges.extend(result.edges)
+        except MemoryError:
+            raise  # the machine's, not the analyzer's: the run stops (cli: exit 75)
         except Exception:  # pragma: no cover
             pass  # Analysis failed or tree-sitter not available
 
@@ -7005,8 +7016,11 @@ def _discover_or_survey(
     A ``CatalogueError`` from the survey propagates: the analysis met a
     catalogue file that does not parse (a user's frameworks.d, say), and
     swallowing it would build the sketch from no analysis at all and exit 0;
-    the CLI reports the file with exit 2 instead. Any other failure returns None,
-    and ``_generate_sketch_impl`` falls back to direct analysis.
+    the CLI reports the file with exit 2 instead. Memory exhaustion
+    (``MemoryError``, the guard's ``MemoryPressureError`` among them)
+    propagates too: direct analysis would meet the same shortage, and the CLI
+    stops the run with exit 75. Any other failure returns None, and
+    ``_generate_sketch_impl`` falls back to direct analysis.
     """
     cached = _peek_cached_results(repo_root, extra_excludes)
     if cached is not None:
@@ -7016,7 +7030,7 @@ def _discover_or_survey(
     from .cli import run_behavior_map
     try:
         run_behavior_map(repo_root, progress=progress, extra_excludes=extra_excludes)
-    except CatalogueError:
+    except (CatalogueError, MemoryError):
         raise
     except Exception:  # pragma: no cover - a failed auto-run falls back to direct analysis
         return None

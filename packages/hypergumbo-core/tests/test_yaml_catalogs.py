@@ -187,7 +187,7 @@ def test_every_family_answers_the_extensibility_question():
 
 
 def test_ruling_10_table_is_the_shipped_registry():
-    """The twelve families carry exactly the ADR-0047 ruling-10 verdicts.
+    """Every family carries exactly the ADR-0047 ruling-10 verdicts.
 
     Pinned as a table rather than a count so a future edit that flips one
     family's channel has to change this test and say so, instead of drifting.
@@ -218,6 +218,9 @@ def test_ruling_10_table_is_the_shipped_registry():
         "function_summaries": (
             "function_summaries.d", None, "CAVEAT_USER_SUPPLIED_SANITIZER",
         ),
+        # The value-flow half of an opt-in overlay. Its rows say which names
+        # CHECK a value, so a user file could clear a flow.
+        "taint_value_flow": (None, None, None),
         "url_folding": (None, None, None),
         # WI-lalot. Ruling 10's test is "does the family describe the USER'S
         # world or the LANGUAGE'S". These rows describe LIBRARIES and their

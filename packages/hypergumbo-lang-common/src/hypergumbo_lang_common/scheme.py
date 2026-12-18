@@ -55,6 +55,7 @@ from typing import Any, ClassVar, Iterator, Optional, Sequence, TYPE_CHECKING
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -484,14 +485,12 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
                 shape_keywords=SCHEME_SHAPE_KEYWORDS,
                 shape_keyword_heads=SCHEME_SHAPE_KEYWORD_HEADS,
             )
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 _extract_scheme_symbols(tree.root_node, path, repo_root, analysis, self)
                 stamp_shape_ids(analysis)
                 populate_docstrings_from_tree(tree.root_node, content, analysis.symbols)
-            except Exception:  # pragma: no cover
-                pass
             symbols.extend(analysis.symbols)
 
         # Build symbol registry
@@ -501,7 +500,7 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
 
         # Pass 2: Extract edges
         for path in scheme_files:
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 _extract_scheme_edges(
@@ -510,8 +509,6 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
                     # Callers by declaration POSITION (:func:`symbols_at`).
                     symbols_at(symbols, str(path.relative_to(repo_root))),
                 )
-            except Exception:  # pragma: no cover
-                pass
 
         run.duration_ms = int((_time.time() - start_time) * 1000)
 

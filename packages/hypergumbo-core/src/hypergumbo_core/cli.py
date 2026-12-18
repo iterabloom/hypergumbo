@@ -146,9 +146,13 @@ alone (``_maybe_offer_repo_tier_examples``). ``CatalogueError`` and
 or stderr exits 141 quietly (``EXIT_BROKEN_PIPE``) wherever it happens, argparse's ``--help`` and usage
 errors included: both streams are flushed before ``main`` returns and a dead
 one is pointed at /dev/null, so the interpreter's shutdown flush cannot turn
-it into 120. Any other exception prints "internal error" and
-exits 70 (``EXIT_INTERNAL_ERROR``; re-raised under ``--debug``). Neither code
-is one a command answers with, so 1 never means a crash (WI-nidun). Every
+it into 120. A run that runs out of memory (``MemoryPressureError`` from the
+guard between an analyzer's files, or a ``MemoryError``) stops with one
+message naming the pass, the file and the numbers, and exits 75
+(``EXIT_OUT_OF_MEMORY``), writing no map. Any other exception prints
+"internal error" and exits 70 (``EXIT_INTERNAL_ERROR``; re-raised under
+``--debug``). None of these codes is one a command answers with, so 1 never
+means a crash (WI-nidun). Every
 ``--input`` command reads its map through ``survey_io.load_substrate``,
 which raises ``SubstrateError`` for a path that is missing, a directory or
 unreadable.
@@ -167,7 +171,7 @@ the reason the verdict layer uses to report a would-be ``confirmed`` as
 claim is confirmed, 1 when any is violated, 2 for bad input refused before
 any verdict (an empty claims file included), 3 when any is
 ``confirmed_with_caveats`` and none violated or inconclusive, and 4 when any
-is inconclusive and none violated; 70 and 141 come from ``main``.
+is inconclusive and none violated; 70, 75 and 141 come from ``main``.
 
 ``dead-code-maybe`` is implemented here too (``cmd_dead_code_maybe`` and its
 helpers ``production_callables``, ``_bfs_reachable`` and
@@ -320,6 +324,7 @@ import hypergumbo_core.linkers.go_memberlist as _go_memberlist_linker  # noqa: F
 import hypergumbo_core.linkers.grpc as _grpc_linker  # noqa: F401
 import hypergumbo_core.linkers.http as _http_linker  # noqa: F401
 import hypergumbo_core.linkers.ipc as _ipc_linker  # noqa: F401
+import hypergumbo_core.linkers.ipdl_actor as _ipdl_actor_linker  # noqa: F401
 import hypergumbo_core.linkers.jni as _jni_linker  # noqa: F401
 import hypergumbo_core.linkers.lua_ffi as _lua_ffi_linker  # noqa: F401
 import hypergumbo_core.linkers.message_queue as _message_queue_linker  # noqa: F401
@@ -329,6 +334,7 @@ import hypergumbo_core.linkers.otp as _otp_linker  # noqa: F401
 import hypergumbo_core.linkers.beam_behaviour as _beam_behaviour_linker  # noqa: F401
 import hypergumbo_core.linkers.phoenix_ipc as _phoenix_ipc_linker  # noqa: F401
 import hypergumbo_core.linkers.route_handler as _route_handler_linker  # noqa: F401
+import hypergumbo_core.linkers.rust_c_ffi as _rust_c_ffi_linker  # noqa: F401
 import hypergumbo_core.linkers.subprocess_cli as _subprocess_linker  # noqa: F401
 import hypergumbo_core.linkers.swift_objc as _swift_objc_linker  # noqa: F401
 import hypergumbo_core.linkers.websocket as _websocket_linker  # noqa: F401
@@ -356,6 +362,8 @@ import hypergumbo_core.linkers.react_component as _react_component_linker  # noq
 import hypergumbo_core.linkers.tauri_ipc as _tauri_ipc_linker  # noqa: F401
 import hypergumbo_core.linkers.solidity_abi as _solidity_abi_linker  # noqa: F401
 import hypergumbo_core.linkers.wasm_bindgen as _wasm_bindgen_linker  # noqa: F401
+import hypergumbo_core.linkers.webidl_binding as _webidl_binding_linker  # noqa: F401
+import hypergumbo_core.linkers.xpidl_interface as _xpidl_interface_linker  # noqa: F401
 import hypergumbo_core.linkers.yjs_crdt as _yjs_crdt_linker  # noqa: F401
 import hypergumbo_core.linkers.annotation_convention as _annotation_convention_linker  # noqa: F401
 import hypergumbo_core.linkers.crypto_flow as _crypto_flow_linker  # noqa: F401
@@ -386,6 +394,7 @@ from .ir import (
     is_external_boundary,
 )
 from .metrics import compute_metrics
+from .record_dicts import select_dicts
 from .noise_filter import is_noise_symbol
 from .profile import detect_profile
 from .schema import (
@@ -397,8 +406,8 @@ from .schema import (
 )
 from .sketch import generate_sketch, ConfigExtractionMode, SketchStats, display_representativeness_table
 from .slice import (
-    SliceQuery, slice_graph, AmbiguousEntryError, raise_if_ambiguous,
-    rank_slice_nodes,
+    SliceQuery, slice_graph, AmbiguousEntryError, prefer_definitions, raise_if_ambiguous,
+    qualified_name_ends_with, rank_slice_nodes,
 )
 from .selection.filters import is_excluded_kind
 from .limits import Limits
@@ -3017,8 +3026,8 @@ def _print_edge_provenance(
         # --provenance must have a VISIBLE effect even on edges with no
         # derivation chain; otherwise `explain --provenance` would match the
         # no-flag form for the analyzer-produced edges that dominate most
-        # symbols (INV-rarol). derived_from is recorded only on
-        # linker-inferred edges; say so. Extending it to every edge is
+        # symbols (INV-rarol). derived_from is recorded on linker-inferred
+        # edges (and a C++ call made through a function template); say so. Extending it to every edge is
         # deferred (declared-fields:F5).
         print("      (no derivation chain — analyzer-produced edge)")
         return
@@ -3134,7 +3143,8 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
     # Find matching symbols using priority-based matching (same rules as
     # slice --entry for consistency — WI-gipop).
-    # Priority: exact ID → exact path → path suffix → exact name → partial name
+    # Priority: exact ID → exact path → path suffix → exact name → qualified
+    # name → partial name
     spec = args.symbol
     matches = [n for n in match_pool if n.get("id") == spec]
     if not matches:
@@ -3147,6 +3157,10 @@ def cmd_explain(args: argparse.Namespace) -> int:
         ]
     if not matches:
         matches = [n for n in match_pool if n.get("name") == spec]
+    if not matches:
+        matches = [
+            n for n in match_pool if qualified_name_ends_with(n.get("qualified_name"), spec)
+        ]
     if not matches:
         # Case-insensitive name match (NOT present in slice's find_entry_nodes;
         # kept here deliberately, WI-dazob).
@@ -3172,6 +3186,9 @@ def cmd_explain(args: argparse.Namespace) -> int:
     # flag and `slice` does not, so naming it in a message the two SHARE would
     # be inapplicable advice one command over. The full node ID is the remedy
     # both can act on, and it is always printed.
+    # A boundary placeholder (``external_symbol``) yields to a real
+    # definition of the name, as in ``slice --entry`` (prefer_definitions).
+    matches = prefer_definitions(matches, kind=lambda n: str(n.get("kind", "")))
     if first_only:
         matches = matches[:1]
     else:
@@ -3245,6 +3262,11 @@ def cmd_explain(args: argparse.Namespace) -> int:
                 print(f"  Origin: {', '.join(node_origin)}")
             else:
                 print(f"  Origin: {node_origin}")
+
+        # What an interface definition says of who may call it
+        access = (node.get("meta") or {}).get("access_attributes")
+        if access:
+            print(f"  Access: [{', '.join(access)}]")
 
         # Show complexity and LOC if available
         complexity = node.get("cyclomatic_complexity")
@@ -5463,7 +5485,10 @@ def cmd_add_extras(args: argparse.Namespace) -> int:
     for name, row_available, install, _uninstall in rows:
         if not args.quiet:
             print(f"=== {_pretty_extras_name(name)} ===")
-        detail = _backend_from_now_on(name) if name in _BACKEND_LANGUAGES else ""
+        detail = (
+            f"{_BACKEND_LANGUAGES[name]} {_backend_from_now_on(name)}"
+            if name in _BACKEND_LANGUAGES else ""
+        )
         if row_available():
             outcomes.append(("already here", name, ""))
         else:
@@ -7925,8 +7950,26 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # as DISTINCT layers (INV-hukug) — CLI flags (higher) override claims-file
     # extras (lower) on (module, name, kind), which override the built-in
     # catalog.
-    cli_sources = [Path(p) for p in (getattr(args, "taint_sources", None) or [])]
-    cli_sinks = [Path(p) for p in (getattr(args, "taint_sinks", None) or [])]
+    # A shipped opt-in overlay (``--taint-overlay gecko_ipc``) is a pair of
+    # files the run names by NAME instead of by path; it joins the CLI layer
+    # ahead of the user's own files, so their rows outrank it.
+    from .cxx_value_flow import CXX_VALUE_FLOW, ValueFlowReport, load_value_flow_rows
+    from .taint import shipped_taint_overlay_paths
+    try:
+        overlay_sources, overlay_sinks = shipped_taint_overlay_paths(
+            getattr(args, "taint_overlay", None) or [])
+    except CatalogueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_BAD_INPUT
+    # The overlay's C++ value-flow rows are community rows like its other two
+    # files, so the same flag omits them.
+    value_flow_rows = [] if getattr(args, "no_default_overlays", False) else (
+        load_value_flow_rows(getattr(args, "taint_overlay", None) or []))
+    value_flow_report = ValueFlowReport()
+    cli_sources = overlay_sources + [
+        Path(p) for p in (getattr(args, "taint_sources", None) or [])]
+    cli_sinks = overlay_sinks + [
+        Path(p) for p in (getattr(args, "taint_sinks", None) or [])]
     cli_sanitizers = [
         Path(p) for p in (getattr(args, "taint_sanitizers", None) or [])
     ]
@@ -8052,10 +8095,31 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             validate_taint_flow_vocabulary(
                 claims,
                 taint_catalog.all_source_labels(),
-                taint_catalog.all_sink_zones(),
+                taint_catalog.all_sink_zones() | {
+                    zone for rows in value_flow_rows for zone in rows.zones()},
             )
         except ClaimsFileError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
+            # The vocabulary the error lists is the loaded one; a label or
+            # zone only a shipped overlay declares is named here with the
+            # flag that loads it.
+            from .taint import overlays_declaring
+            named = {
+                value for claim in claims
+                if claim.constraint_taint_flow is not None
+                for value in (claim.constraint_taint_flow.source_taint,
+                              claim.constraint_taint_flow.prohibited_sink_zone)
+            } - set(taint_catalog.all_source_labels()) - set(
+                taint_catalog.all_sink_zones())
+            asked = set(getattr(args, "taint_overlay", None) or [])
+            hint = "".join(
+                f" The shipped overlay {name} declares it, and its rows are "
+                f"community rows, which --no-default-overlays omits."
+                if name in asked else
+                f" The shipped overlay {name} declares it: pass "
+                f"--taint-overlay {name}."
+                for name in overlays_declaring(named)
+            )
+            print(f"Error: {exc}{hint}", file=sys.stderr)
             return EXIT_BAD_INPUT
         # Build per-language source/sink/sanitizer tables. Running
         # propagation per-language avoids cross-language short-name
@@ -8310,6 +8374,18 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     exposure=ddg_exposure,
                     io_names=lang_io_names,
                 ))
+            if value_flow_rows and "cpp" in per_lang_sinks:
+                from .cxx_value_flow import apply_value_flow
+                # Every edge the call-graph arm may have walked, the
+                # constructor calls included: arbitration follows the same routes.
+                taint_findings = apply_value_flow(
+                    repo_root, behavior_map.get("nodes", []),
+                    raw_edges + construction_edges,
+                    value_flow_rows, taint_findings,
+                    per_lang_sources["cpp"],
+                    taint_catalog.ambiguous_names_for_language("cpp"),
+                    unfollowed_escapes, value_flow_report,
+                )
             from .function_summaries import load_function_summaries
             from .taint import withheld_community_summaries
             withheld_summaries = withheld_community_summaries(
@@ -8347,7 +8423,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # can remove a flow, so ``flows_removed_by_walk`` is uninterpretable
         # without this. Same denominator, deliberately -- both count findings
         # the propagators produced, post-collapse.
-        walk_verdict_counts = count_walk_verdicts(taint_findings or [])
+        # The ADR-0017 walk made no attempt at a flow the C++ value walk followed.
+        walk_verdict_counts = count_walk_verdicts(
+            f for f in (taint_findings or []) if f.analysis_method != CXX_VALUE_FLOW)
         # ``withheld`` counts the flows the walk WITHHELD (WI-buzup). They are
         # not findings, so the per-finding count above is always 0 there --
         # the key carries the diverted flows instead, beside
@@ -8435,6 +8513,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         blind_by_source_taint=blind_by_source_taint,
         sink_zone_gaps=sink_zone_gaps,
         unfollowed_escapes=unfollowed_escapes,
+        followed_wording=value_flow_report.wording,
         withheld_flows=withheld_flows,
         # The request handlers no taint source represents -- read off the
         # graph's own request handlers, so it holds whatever the catalogue
@@ -8565,6 +8644,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     walk_verdicts=walk_verdict_counts,
                     functions_walkable=ddg_walkable_count,
                     functions_forfeited=ddg_forfeited_count,
+                    cxx_value_flow=value_flow_report.runs,
                 ),
                 # Which catalogues this verdict rested on (INV-zosun). Always
                 # present, like dataflow_coverage above, so `user_supplied:
@@ -8632,7 +8712,10 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             walk_verdicts=walk_verdict_counts,
             functions_walkable=ddg_walkable_count,
             functions_forfeited=ddg_forfeited_count,
+            cxx_value_flow=value_flow_report.runs,
         ):
+            print(line)
+        for line in value_flow_report.lines():
             print(line)
 
         # Catalogue provenance (INV-zosun) on the TEXT surface, for the same
@@ -10325,10 +10408,17 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     walk's figures (``reachable_functions``, the disclosure buckets, each
     candidate's ``reachability``) do not move.
 
+    A callable a runtime calls with no call the tree spells carries the
+    symbol fact ``called_by_runtime`` (who calls it: an XPCOM refcount or
+    QueryInterface member a macro made, a cycle-collection participant's
+    method). Unreached, it is withheld from ``dead_candidates`` and listed in
+    ``called_by_runtime_withheld`` (always present) with the fact as
+    ``called_by``, counted in ``summary.withheld_called_by_runtime``.
+
     What only withheld code reaches (a cross-language demotion, an override
-    of a reached method, a group with no call evidence) is withheld with it,
-    listed in ``withheld_reached_from_withheld`` with the rules it hangs from
-    (WI-jatob).
+    of a reached method, a group with no call evidence, a callable a runtime
+    calls) is withheld with it, listed in ``withheld_reached_from_withheld``
+    with the rules it hangs from (WI-jatob).
     """
     repo_root = Path(args.path).resolve()
 
@@ -10522,6 +10612,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         nodes, edges, production_keys | test_symbols,
     )
     withheld_no_evidence: list[dict[str, Any]] = []
+    withheld_called_by_runtime: list[dict[str, Any]] = []
     dead_candidates = []
     exclude_annotated = getattr(args, "exclude_annotated", False)
     exclude_exports = getattr(args, "exclude_exports", False)
@@ -10597,6 +10688,15 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 sc = node.get("supply_chain") or {}
                 if sc.get("is_exported"):
                     continue
+            # A callable a runtime calls with no call the tree spells (the
+            # symbol fact ``called_by_runtime``: an XPCOM refcount or
+            # QueryInterface member a macro made, called by smart pointers
+            # and XPCOM; a cycle-collection participant's method, called by
+            # the collector) is withheld with the fact as its reason: its
+            # caller is outside the tree, never a sign it is dead.
+            if (node.get("meta") or {}).get("called_by_runtime"):
+                withheld_called_by_runtime.append(node)
+                continue
             if group_of[sym_id] not in evidenced_groups:
                 withheld_no_evidence.append(node)
                 continue
@@ -10746,6 +10846,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         "cross_language": cross_lang_demoted_ids,
         "dispatch_inherited": dispatch_inherited_ids,
         "no_call_evidence": {n["id"] for n in withheld_no_evidence},
+        "called_by_runtime": {n["id"] for n in withheld_called_by_runtime},
     }
     through: dict[str, list[str]] = {}
     for reason, withheld_ids in sorted(withheld_by_reason.items()):
@@ -10909,6 +11010,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 # edge lands on any callable of their language and kind in
                 # this run. Not in dead_candidates or dead_percent.
                 "withheld_no_call_evidence": len(withheld_no_evidence),
+                "withheld_called_by_runtime": len(withheld_called_by_runtime),
                 # WI-foliz: unreached callables NOT reported because a walk
                 # that reads each unresolved call as a call of what its
                 # facts admit does reach them. Not in dead_candidates or
@@ -10982,6 +11084,21 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for n in withheld_no_evidence
             ],
+            # ALWAYS PRESENT, empty when no unreached callable carries the
+            # ``called_by_runtime`` fact; ``called_by`` is its reason.
+            "called_by_runtime_withheld": [
+                {
+                    "name": n.get("name", ""),
+                    "path": n.get("path", ""),
+                    "language": n.get("language", ""),
+                    "kind": n.get("kind", ""),
+                    "line_span": n.get("line_span"),
+                    "span": n.get("span"),
+                    "id": n["id"],
+                    "called_by": n["meta"]["called_by_runtime"],
+                }
+                for n in withheld_called_by_runtime
+            ],
             # WI-foliz. ALWAYS PRESENT, empty when no unreached callable is
             # reached through an unresolved call: "nothing was withheld" and
             # "this build has no such rule" must read apart.
@@ -11043,6 +11160,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         # WI-konil, unconditionally for the same reason: a reader must be
         # able to tell "nothing was withheld" from "this view does not say".
         print(f"  withheld, no call evidence:      {len(withheld_no_evidence)}")
+        print(f"  withheld, called by a runtime:   {len(withheld_called_by_runtime)}")
+        for called_by, count in sorted(Counter(
+            n["meta"]["called_by_runtime"] for n in withheld_called_by_runtime
+        ).items()):
+            print(f"    {called_by}: {count}")
         for group in no_evidence_groups:
             print(
                 f"    {group['language']} {group['kind']}: {group['withheld']} of "
@@ -13147,8 +13269,10 @@ no claims, a catalogue that does not load, a bad argument), reported before
 any verdict; 3 = at least one `confirmed_with_caveats` (and none violated or
 inconclusive); 4 = at least one inconclusive (and none violated). When
 verdicts differ, violated wins, then inconclusive, then caveats. Every
-command shares two more: 70 = internal error (a bug in hypergumbo); 141 =
-broken pipe (the reader of stdout went away).
+command shares three more: 70 = internal error (a bug in hypergumbo); 75 =
+out of memory (the run stopped below HYPERGUMBO_MIN_MEMORY_MB of headroom,
+or an allocation failed; nothing was checked); 141 = broken pipe (the reader
+of stdout went away).
 
 Exit 4 is not a pass: the claim was not checked.
 
@@ -13213,6 +13337,21 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "function-summary files (ADR-0061). They are third-party rows "
             "hypergumbo distributes and discloses but does not vouch for; a "
             "verdict reached with them is disclosed as such."
+        ),
+    )
+    p_vc.add_argument(
+        "--taint-overlay",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Load a shipped opt-in taint overlay for this run. Repeatable. "
+            "An overlay describes one code base's conventions and is never "
+            "loaded unless named: gecko_ipc treats a value read from a Gecko "
+            "IPC message (ReadParam, ReadIPDLParam, ParamTraits<T>::Read) as "
+            "an ipc_message source and a raw copy (memcpy, memmove, PodCopy) "
+            "as a raw_memory_copy sink. Its rows are community rows "
+            "(docs/CATALOGUES.md)."
         ),
     )
     p_vc.add_argument(
@@ -13887,12 +14026,12 @@ def _emit_handler_slices(
 
         node_ids_set = set(result.node_ids)
         edge_ids_set = set(result.edge_ids)
-        inline_nodes = [
-            n for n in behavior_map.get("nodes", []) if n.get("id") in node_ids_set
-        ]
-        inline_edges = [
-            e for e in behavior_map.get("edges", []) if e.get("id") in edge_ids_set
-        ]
+        inline_nodes = select_dicts(
+            behavior_map.get("nodes", []), ("id",), node_ids_set.__contains__,
+        )
+        inline_edges = select_dicts(
+            behavior_map.get("edges", []), ("id",), edge_ids_set.__contains__,
+        )
 
         # Append the spec-shape entry to behavior_map["features"] (index-only;
         # WI-bujim). Full denormalized slice content
@@ -14323,8 +14462,25 @@ def run_survey(
     framework_pattern_counts: dict[str, int] = {}
     enrich_symbols(
         all_symbols, detected_frameworks, all_usage_contexts,
-        report=framework_pattern_counts,
+        report=framework_pattern_counts, edges=all_edges,
     )
+    # An analyzer's route marker is a route only with a web framework of its
+    # language declared (convention languages) or imported into its file
+    # (route_evidence); the rest go, with their edges, before anything reads
+    # them as routes. Declared means in a manifest: a framework the profile
+    # moved to dev_frameworks for want of an import is declared still (a
+    # Phoenix router's `use AppWeb, :router` imports no Phoenix module).
+    from .route_evidence import drop_unevidenced_route_markers
+    _unevidenced = drop_unevidenced_route_markers(
+        all_symbols, all_edges, all_usage_contexts,
+        detected_frameworks | set(profile.dev_frameworks),
+    )
+    if _unevidenced:
+        all_symbols[:] = [s for s in all_symbols if s.id not in _unevidenced]
+        all_edges[:] = [
+            e for e in all_edges
+            if e.src not in _unevidenced and e.dst not in _unevidenced
+        ]
     _fp_clock.read().stamp(_fp_run)
     _fp_matched = [n for n in framework_pattern_counts.values() if n]
     _fp_run.silence_reason = "" if _fp_matched else silence_reason_for_candidates(_fp_matched)
@@ -14414,16 +14570,22 @@ def run_survey(
             analysis_runs.append(linker_result.run.to_dict())
         all_symbols.extend(linker_result.symbols)
         all_edges.extend(linker_result.edges)
+    # Linkers mint ids from absolute paths too (openapi: the spec's path):
+    # made relative here, before anything (a fingerprint, an edge key) is
+    # derived from them.
+    _relativize_ir_paths(repo_root, all_symbols, all_edges, all_usage_contexts)
 
     # Normalize linker-produced symbol/usage-context paths (same as analyzers
-    # in run_all_analyzers — linkers can also produce absolute paths).
+    # in run_all_analyzers). The call above has stripped the root as
+    # ``str(repo_root)``; what is left to strip here is the root spelled with
+    # forward slashes where ``str(repo_root)`` holds backslashes.
     from .paths import normalize_path as _norm_path
 
     _root_prefix = _norm_path(str(repo_root)).rstrip("/") + "/"
     for sym in all_symbols:
         normed = _norm_path(sym.path)
         if normed.startswith(_root_prefix):
-            sym.path = normed[len(_root_prefix):]
+            sym.path = normed[len(_root_prefix):]  # pragma: no cover
     for uc in all_usage_contexts:
         normed = _norm_path(uc.path)
         if normed.startswith(_root_prefix):
@@ -14899,6 +15061,15 @@ def run_survey(
         ran=len(behavior_map.get("analysis_runs", [])),
     )
 
+    # The files no pass could finish (an exception while reading one file
+    # skips that file, not the pass): the same honesty, one level down.
+    from .analyze.base import failed_file_summary
+    _failed_line = failed_file_summary(
+        (behavior_map.get("limits") or {}).get("failed_files", []),
+    )
+    if _failed_line is not None:
+        sys.stderr.write(_failed_line + "\n")
+
     # The THIRD outcome (WI-mamiv, WI-didag). The two lines above report two
     # populations; the WI-didil contract says every registered analyzer lands
     # in one of them. It can land in neither — a producer that emits output
@@ -14926,10 +15097,10 @@ def run_survey(
         get_default_catalog().passes, behavior_map.get("analysis_runs", []),
     )
 
-    # Free memory: Symbol/Edge objects no longer needed after tier/compact processing
-    # All data is now in behavior_map as dicts. The deletions release the
-    # lists by reference counting; the collection after them is for cycles,
-    # and is forced on a very large graph only (_collect_if_large).
+    # Drop this function's references: behavior_map["nodes"] / ["edges"] hold the
+    # Symbols and Edges themselves (record_dicts.RecordDicts), and the writer makes
+    # each one's dict as it writes it. The collection after the deletions is for
+    # cycles, and is forced on a very large graph only (_collect_if_large).
     _graph_size = len(all_symbols) + len(all_edges)
     del all_symbols
     del all_edges
@@ -15045,7 +15216,7 @@ def _point_stream_at_devnull(stream: Any) -> None:
         pass
 
 
-#: ``main``'s two exit codes of its own, set once for every command
+#: ``main``'s exit codes of its own, set once for every command
 #: (history: WI-nidun). A command answers with 0..4 --
 #: verify-claims' 1 is ``violated``, and ``add-extras --check`` uses 1 as
 #: an answer too -- so a crash or a reader leaving the pipe must not share a
@@ -15055,6 +15226,31 @@ def _point_stream_at_devnull(stream: Any) -> None:
 #: whether Python caught the ``BrokenPipeError`` or the signal did.
 EXIT_INTERNAL_ERROR = 70
 EXIT_BROKEN_PIPE = 141
+#: The run stopped because memory ran out: the guard between an analyzer's
+#: files found less headroom than ``HYPERGUMBO_MIN_MEMORY_MB``
+#: (``MemoryPressureError``), or an allocation failed (``MemoryError``). 75 is
+#: ``EX_TEMPFAIL`` from ``sysexits.h`` ("temporary failure, retry later"): the
+#: same command can succeed with more memory, and it is neither bad input (2)
+#: nor a bug (70). A run that ends here writes no map.
+EXIT_OUT_OF_MEMORY = 75
+
+
+def _out_of_memory_message(exc: MemoryError) -> str:
+    """The stderr lines for a run stopped by ``EXIT_OUT_OF_MEMORY``."""
+    from .analyze.base import MemoryPressureError
+
+    if isinstance(exc, MemoryPressureError):
+        return (
+            f"hypergumbo: error: stopped: out of memory. {exc}\n"
+            "The run did not finish, and its behavior map was not written."
+        )
+    detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    return (
+        f"hypergumbo: error: stopped: out of memory ({detail}).\n"
+        "The run did not finish. HYPERGUMBO_MIN_MEMORY_MB (default 512) is the "
+        "headroom in MB below which a run stops between files before memory "
+        "runs out; a higher value stops it earlier."
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -15073,18 +15269,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     /dev/null (``_silence_broken_std_streams``); a healthy one keeps the
     command's answer, and a ``SystemExit`` propagates unchanged.
     """
+    # SIGUSR1 reports progress for the whole command instead of killing it
+    # (run_status.install_sigusr1); the caller's handler is back on return.
+    sigusr1 = run_status.install_sigusr1()
     try:
-        result = _main(argv)
-    except BrokenPipeError:
-        _silence_broken_std_streams()
-        return EXIT_BROKEN_PIPE
-    except SystemExit:
+        try:
+            result = _main(argv)
+        except BrokenPipeError:
+            _silence_broken_std_streams()
+            return EXIT_BROKEN_PIPE
+        except SystemExit:
+            if _silence_broken_std_streams():
+                return EXIT_BROKEN_PIPE
+            raise
         if _silence_broken_std_streams():
             return EXIT_BROKEN_PIPE
-        raise
-    if _silence_broken_std_streams():
-        return EXIT_BROKEN_PIPE
-    return result
+        return result
+    finally:
+        run_status.restore_sigusr1(sigusr1)
 
 
 def _main(argv: Optional[List[str]]) -> int:
@@ -15327,6 +15529,14 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
         # WI-himas.)
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    except MemoryError as exc:
+        # The machine ran out of memory (the guard's MemoryPressureError, or
+        # an allocation that failed). Not a bug, so not the safety net's 70,
+        # and not contained anywhere on the run's path: a partial map written
+        # at exit 0 read as a repository with no calls. One message naming
+        # where and how much, and a code of its own.
+        print(_out_of_memory_message(exc), file=sys.stderr)
+        return EXIT_OUT_OF_MEMORY
     except BrokenPipeError:
         # The downstream reader closed a pipe (e.g. ``... | head``). Not an
         # internal error: ``main`` answers it with 141 (a reader leaving

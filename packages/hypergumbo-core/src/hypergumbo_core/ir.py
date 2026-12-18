@@ -129,6 +129,7 @@ import hashlib
 import inspect
 import json
 import platform
+import sys
 import types
 import uuid
 from dataclasses import dataclass, field
@@ -388,7 +389,7 @@ def compute_pass_version(target: types.ModuleType | Callable[..., Any]) -> str:
     return "sha256:" + hashlib.sha256(source.encode("utf-8")).hexdigest()
 
 
-@dataclass
+@dataclass(slots=True)
 class Span:
     """Source code location with line and column info."""
 
@@ -726,7 +727,7 @@ def _normalize_origin(raw: object) -> List[str]:
     return []  # pragma: no cover
 
 
-@dataclass
+@dataclass(slots=True)
 class Symbol:
     """A code symbol (function, class, etc.) detected by analysis.
 
@@ -1147,7 +1148,7 @@ def _known_languages_for_evidence() -> "frozenset[str]":
 
 
 # RCT-pinned surface — see tests/test_rct_public_api_pinned.py before changing field names, types, or defaults.
-@dataclass
+@dataclass(slots=True)
 class Edge:
     """A relationship between two symbols (e.g., function calls).
 
@@ -1180,7 +1181,7 @@ class Edge:
         evidence_lang: Language for confidence scoring
         is_resolved: Whether `dst` is a real, in-repo (first-party) symbol node present in the graph (ADR-0037 ruling 1 — resolution names in-repo-ness, NOT target-identification). External/stdlib targets are materialized as `external_symbol` placeholder nodes and are always `is_resolved=False` even though the dst node exists (present-but-synthetic, not absent). The producer-time value (Edge.create default True) is ADVISORY; the finalize edge-resolution sub-step's verdict is what serializes.
         dst_ref: Structured identity for the dst endpoint. Populated on every `is_resolved=False` edge after the finalize edge-resolution sub-step (`None` only for an unidentified dangling reference whose id cannot be parsed); `None` for in-repo (`is_resolved=True`) dsts. Canonical source of truth for external-target identity — the legacy `dst` string is built from the same `ExternalRef`. The fourth cell (`is_resolved=True` + populated `dst_ref`) is never produced (ADR-0037 ruling 1 table).
-        derived_from: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for analyzer-originated edges. A linker that resolves a stub to a target already reached by a resolved edge mints no edge to carry this, and states the consumption on the stub instead (``meta["consumed_by"]``, ADR-0057 §14.1). Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
+        derived_from: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for an analyzer's edge, whose derivation is the syntax tree, unless another symbol decided it (a C++ call that reaches a template specialization through a function template names that function). A linker that resolves a stub to a target already reached by a resolved edge mints no edge to carry this, and states the consumption on the stub instead (``meta["consumed_by"]``, ADR-0057 §14.1). Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
         confidence: Detection-reliability score (0.0-1.0) — the producer's evidence-derived estimate that the relationship EXISTS (ADR-0039 ruling 1). NOT a ranking value; post-detection ranking boosts/penalties live in ``rank_score``.
         confidence_source: Provenance of the ``confidence`` value (ADR-0039 ruling 2), one of ``VALID_CONFIDENCE_SOURCES`` — ``evidence_derived`` / ``emitter_constant`` / ``corroborated``. See ``VALID_CONFIDENCE_SOURCES`` for the enumeration and re-evaluation trigger.
         attribution: ADR-0057 §6 provenance slot, set only by the merge pass when two producers' edges for one ``(src, dst, edge_type)`` are folded: ``{field: [pass_id, ...]}`` for ``confidence`` / ``evidence_type`` — who holds the value the scalar carries. ``None`` (and omitted from the dict form) on every other edge.
@@ -1390,7 +1391,8 @@ class Edge:
         if evidence_lang is None:
             cand = src.split(":", 1)[0] if ":" in src else None
             if cand in _known_languages_for_evidence():
-                evidence_lang = cand
+                # Interned: one string per language, not one per edge.
+                evidence_lang = sys.intern(cand)
         # Generate deterministic edge ID from src, dst, type, AND line
         # Line is included to ensure uniqueness for multiple call sites
         # edge_key excludes line for deduplication across passes
@@ -1524,14 +1526,16 @@ def mint_edge_id(src: str, dst: str, edge_type: str, line: int) -> str:
     ``dst`` from the stated ``ExternalRef``, re-mints by the same rule the
     producer used.
 
-    Not every later rewrite of the four re-mints. The boundary remap
-    (:func:`apply_external_id_remap`) and finalize's path relativize rewrite
-    ``src`` / ``dst`` and keep the id on purpose: a linker cites a stub edge
-    by its id in ``derived_from`` (cgo, lua_ffi), and finalize looks those
-    stubs up by ``edge.id`` after the remap, so a re-mint there would orphan
-    the citation. A published edge's id is therefore not always recomputable
-    from its published fields; it stays unique, because ids that were
-    distinct before a rewrite stay distinct.
+    Finalize's path relativize mints the id again from the relative
+    endpoints and rewrites every citation of the old id with it
+    (``finalize._remint_moved_edge_ids``): the producer's endpoints hold the
+    absolute path, and an id hashed from them would name the folder the tree
+    was analysed in. The boundary remap (:func:`apply_external_id_remap`)
+    rewrites ``src`` / ``dst`` and keeps the id on purpose: a linker cites a
+    stub edge by its id in ``derived_from`` (cgo, lua_ffi), and finalize looks
+    those stubs up by ``edge.id`` after the remap. A published edge's id is
+    therefore not always recomputable from its published fields; it stays
+    unique, because ids that were distinct before a rewrite stay distinct.
     """
     digest = hashlib.sha256(f"{src}:{dst}:{edge_type}:{line}".encode()).hexdigest()[:16]
     return f"edge:sha256:{digest}"

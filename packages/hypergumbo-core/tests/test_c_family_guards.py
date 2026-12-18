@@ -19,6 +19,7 @@ import tree_sitter_language_pack as tlp
 from hypergumbo_core.analyze.base import iter_tree
 from hypergumbo_core.analyze.c_family import (
     c_family_open_guards,
+    c_family_parse_damage,
     c_family_reparse,
     c_family_scope_chain,
 )
@@ -297,3 +298,44 @@ class _NoParse:
 def test_an_unchanged_respelling_is_not_parsed_again() -> None:
     tree = tlp.get_parser("cpp").parse(_CLASS_MACRO)
     assert c_family_reparse(_NoParse(), tree, _CLASS_MACRO, _CLASS_MACRO) is tree  # type: ignore[arg-type]
+
+
+def test_damage_is_counted_under_damage_alone() -> None:
+    """The count is the one a walk of every node gives: an ERROR inside an
+    ERROR (``#`` below, which has no error of its own), a MISSING node, a
+    file that is one ERROR, and none."""
+    parser = tlp.get_parser("cpp")
+    for source in (
+        _CLASS_MACRO, _CLASS_BLANKED, b"int a", b"}", b"", b"void g() { ) }\nint f();\n",
+        b"void g() { f(@#, (#); }\nint h(;\n", b"x = # # (", b"int f() { return 1 }\n",
+    ):
+        tree = parser.parse(source)
+        assert c_family_parse_damage(tree) == len(_damage(tree)), source
+    nested = parser.parse(b"void g() { f(@#, (#); }\nint h(;\n")
+    assert any(not n.has_error for n in iter_tree(nested.root_node) if n.type == "ERROR")
+
+
+class _Node:
+    """A syntax node that says when its children are asked for."""
+
+    type, is_missing = "unit", False
+
+    def __init__(self, has_error: bool, children: list[object], entered: list[object]) -> None:
+        self.has_error, self._children, self._entered = has_error, children, entered
+
+    @property
+    def children(self) -> list[object]:
+        self._entered.append(self)
+        return self._children
+
+
+def test_an_undamaged_subtree_is_not_entered() -> None:
+    entered: list[object] = []
+    clean = _Node(False, [], entered)
+    root = _Node(True, [clean, _Node(True, [], entered)], entered)
+
+    class _Tree:
+        root_node = root
+
+    assert c_family_parse_damage(_Tree()) == 0  # type: ignore[arg-type]
+    assert clean not in entered and len(entered) == 2

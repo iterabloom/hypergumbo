@@ -678,7 +678,8 @@ class TaintFlowFinding:
             confirmed a data dependence; ``approximate`` everywhere else. NOT
             "DDG-backed" — running the DDG is not the same as having used it,
             and stamping ``precise`` on the strength of a walk whose result was
-            not used would overclaim (INV-sadah).
+            not used would overclaim (INV-sadah). ``followed`` for a finding
+            of ``cxx_value_flow``, which that walk had no part in.
         analysis_method: ``structural`` (the DDG held no reaching-def data
             for THIS FLOW'S SOURCE FUNCTION — the language has no def/use
             extractor, or that particular function was not analyzed — so no
@@ -688,7 +689,8 @@ class TaintFlowFinding:
             the walk failed, ``not_attempted``, or the walk ran and lost the
             value, ``escaped``; a flow the walk refuted is removed, so it never
             carries this label. Inclusion rests on call-graph reachability).
-            ``walk_verdict`` says which. ``confidence``
+            ``walk_verdict`` says which. ``cxx_value_flow``: the finding came
+            from following the value through C++ code, not from a call path. ``confidence``
             collapses the last two into ``approximate``; this is the finer
             axis, because "the analysis looked and found nothing" and "the
             analysis could not look" are different facts. The discriminant is
@@ -714,8 +716,8 @@ class TaintFlowFinding:
     sink_primitive: str
     sink_zone: str
     sanitized: bool
-    confidence: str  # "approximate" or "precise"
-    # "structural" / "ddg" / "ddg_mixed"
+    confidence: str  # "approximate" / "precise" / "followed"
+    # "structural" / "ddg" / "ddg_mixed" / "cxx_value_flow"
     analysis_method: str
     path: list[str] = field(default_factory=list)
     # WHICH sanitizer made this flow safe, and whether the analysed
@@ -876,6 +878,12 @@ class TaintFlowFinding:
     #: A set, not a route: a collapsed row unions its members' sets, and one
     #: chain's order would claim a single route the group does not have.
     source_returned_by: tuple[str, ...] = ()
+    #: The value's own route, for a flow that was followed value by value
+    #: (``cxx_value_flow``): where it was read, each call it was passed at, and
+    #: the position it is used in, each with ``path:line`` and the expression.
+    #: ``path`` names functions only, and a sink that is not a call (an index,
+    #: pointer arithmetic) has no symbol of its own. Empty for every other flow.
+    value_route: tuple[str, ...] = ()
     #: How many (source call site, sink call site) pairs this finding stands
     #: for. 1 for an uncollapsed or adjudicated finding. Kept so the pair count
     #: stays available to a consumer that wants it rather than being traded
@@ -978,6 +986,7 @@ class TaintFlowFinding:
             "collapsed_flow_count": self.collapsed_flow_count,
             # The value reached ``source_symbol`` by return (INV-komoj).
             "source_returned_by": list(self.source_returned_by),
+            "value_route": list(self.value_route),
         }
 
 
@@ -1257,6 +1266,57 @@ def _retry_name_unqualified(
     return callee_name
 
 
+def _cxx_callee_spelling(callee_name: str) -> Optional[str]:
+    """The catalogue spelling of a qualified C++ callee, or ``None``.
+
+    A cpp symbol id escapes ``::`` as ``..`` (``IPC..ReadParam``) and keeps the
+    template arguments the source or the analyzer wrote
+    (``ParamTraits<nsresult>..Read``). A catalogue row is written
+    ``IPC::ReadParam`` / ``ParamTraits::Read``: one row for every
+    specialisation, since no catalogue can list every ``T``. So the id is read
+    with ``::`` restored and every balanced ``<...>`` removed, and
+    ``ParamTraits<nsresult>::Read`` and ``ParamTraits::Read`` name one row.
+
+    Only a QUALIFIED result is returned (it still contains ``::``). A bare name
+    is what every other row is keyed on, and stripping ``foo<int>`` down to
+    ``foo`` would hand an unrelated template to a row written for a plain
+    function. Unbalanced brackets (``operator<``) return ``None``.
+    """
+    name = callee_name.replace("..", "::")
+    kept: list[str] = []
+    depth = 0
+    for char in name:
+        if char == "<":
+            depth += 1
+        elif char == ">" and depth:
+            depth -= 1
+        elif not depth:
+            kept.append(char)
+    spelled = "".join(kept)
+    if depth or "::" not in spelled or spelled == callee_name:
+        return None
+    return spelled
+
+
+class _CalleeIndex(defaultdict[str, list[TaintEntry]]):
+    """``name -> [entry]``, and whether any key is a qualified C++ name.
+
+    :func:`_cxx_callee_spelling` only ever yields a name with ``::``, so where
+    no key holds one (every shipped catalogue but an overlay's) the retry can
+    never hit, and :func:`_match_propagation_entry` skips it rather than pay
+    for it on every edge that misses.
+    """
+
+    def __init__(self, entries: Sequence[TaintEntry]) -> None:
+        super().__init__(list)
+        for entry in entries:
+            self[entry.name].append(entry)
+            self[entry.qualified_name].append(entry)
+            if "." in entry.name:
+                self[entry.name.rsplit(".", 1)[-1]].append(entry)
+        self.cxx_qualified = any("::" in key for key in self)
+
+
 def _build_callee_index(
     entries: Sequence[TaintEntry],
 ) -> dict[str, list[TaintEntry]]:
@@ -1268,13 +1328,7 @@ def _build_callee_index(
     :func:`_lookup_named_entry` can disambiguate by module / ambiguity when
     several catalog entries share a short name (WI-razol).
     """
-    idx: dict[str, list[TaintEntry]] = defaultdict(list)
-    for entry in entries:
-        idx[entry.name].append(entry)
-        idx[entry.qualified_name].append(entry)
-        if "." in entry.name:
-            idx[entry.name.rsplit(".", 1)[-1]].append(entry)
-    return idx
+    return _CalleeIndex(entries)
 
 
 def _target_kind_admits(entry: object, needed: Optional[str]) -> bool:
@@ -1398,6 +1452,12 @@ def _match_propagation_entry(
         bare = strip_redundant_module_qualifier(
             _extract_callee_module(edge_dst, dst_ref), callee_name,
         )
+        if bare is None and language == "cpp" and getattr(index, "cxx_qualified", True):
+            # A qualified C++ callee as its row spells it (``IPC..ReadParam``
+            # -> ``IPC::ReadParam``, ``ParamTraits<T>..Read`` ->
+            # ``ParamTraits::Read``). On a miss only, so no edge that matches
+            # today is re-pointed.
+            bare = _cxx_callee_spelling(callee_name)
         if bare is None:
             return None
         hits = index.get(bare)
@@ -2530,6 +2590,74 @@ _IO_PRIMITIVES_DIR = Path(__file__).parent / "io_primitives"
 # io_primitives could derive. Project-local sinks still flow in via
 # the ``--taint-sinks`` CLI flag.
 _TAINT_SINKS_DIR = Path(__file__).parent / "taint_sinks"
+
+#: Opt-in overlays ship one level down, ``taint_sources/overlays/<name>.yaml``
+#: and ``taint_sinks/overlays/<name>.yaml``, where the default loader's
+#: top-level glob never reads them (their C++ value-flow rows are
+#: ``taint_value_flow/<name>.yaml``, read by ``cxx_value_flow`` alone). A run names one with ``--taint-overlay``.
+_TAINT_OVERLAY_SUBDIR = "overlays"
+
+
+def shipped_taint_overlays() -> dict[str, tuple[list[Path], list[Path]]]:
+    """Every opt-in taint overlay that ships, by name: ``(sources, sinks)``.
+
+    An overlay describes one code base's conventions (Gecko's IPC reads and
+    raw copies), so loading it for every repository would add rows that mean
+    nothing there; it lives below the directories the default load globs and
+    is read only when a run names it. A name is a file stem under either
+    family's ``overlays/``, and an overlay may have one half only.
+    """
+    found: dict[str, tuple[list[Path], list[Path]]] = {}
+    for slot, family_dir in enumerate((_TAINT_SOURCES_DIR, _TAINT_SINKS_DIR)):
+        for path in sorted((family_dir / _TAINT_OVERLAY_SUBDIR).glob("*.yaml")):
+            found.setdefault(path.stem, ([], []))[slot].append(path)
+    return found
+
+
+def overlays_declaring(values: "AbstractSet[str]") -> list[str]:
+    """The shipped overlays whose source label or sink zone is in ``values``.
+
+    A claim naming ``ipc_message`` without ``--taint-overlay gecko_ipc`` is
+    refused as an unknown label (exit 2); this is what lets that refusal say
+    which overlay declares it, since the vocabulary it lists cannot.
+    """
+    from .cxx_value_flow import load_value_flow_rows
+
+    names: list[str] = []
+    for name, (sources, sinks) in sorted(shipped_taint_overlays().items()):
+        declared = {
+            str(read_catalogue_yaml(path).get(key, ""))
+            for key, paths in (("taint_label", sources), ("zone", sinks))
+            for path in paths
+        }
+        for rows in load_value_flow_rows([name]):
+            declared |= rows.zones()
+        if declared & set(values):
+            names.append(name)
+    return names
+
+
+def shipped_taint_overlay_paths(
+    names: Sequence[str],
+) -> tuple[list[Path], list[Path]]:
+    """The source and sink files of the overlays ``names`` asks for.
+
+    Raises :class:`TaintCatalogError` (exit 2 at the CLI) naming the overlays
+    that exist when one is unknown: a misspelt overlay would otherwise load
+    nothing, and the claim it was meant for would read clean.
+    """
+    available = shipped_taint_overlays()
+    sources: list[Path] = []
+    sinks: list[Path] = []
+    for name in names:
+        if name not in available:
+            raise TaintCatalogError(
+                f"unknown taint overlay {name!r}; shipped overlays: "
+                f"{', '.join(sorted(available)) or 'none'}"
+            )
+        sources.extend(available[name][0])
+        sinks.extend(available[name][1])
+    return sources, sinks
 
 
 def builtin_sink_zones() -> frozenset[str]:

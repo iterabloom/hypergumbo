@@ -40,6 +40,8 @@ Submodules
 - ``taint`` + ``taint_refine`` + ``taint_sources`` +
   ``taint_sanitizers`` + ``taint_sinks`` — taint-zone analysis
   (ADR-0017; ``taint_sinks/`` holds ADR-0060's non-boundary sinks)
+- ``cxx_value_flow`` + ``taint_value_flow`` — a read's value followed to
+  its use inside C++ functions, for the opt-in taint overlays
 - ``function_summaries`` (YAML function summaries for interprocedural
   taint) + ``library_signatures`` (what a library producer returns)
 - ``ddg_build`` — repo-level DDG construction over ``cfg``;
@@ -77,6 +79,6 @@ the output format changes; the tool version changes with any release.
 See ADR-0010 for the modular package architecture.
 """
 __all__ = ["PASS_VERSION", "__version__", "make_pass_id"]
-__version__ = "11.2.0"
+__version__ = "11.3.0"
 
 from .ir import PASS_VERSION, make_pass_id

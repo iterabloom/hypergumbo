@@ -103,6 +103,7 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    skipping_failed_file,
     TreeSitterAnalyzer,
     is_table_kind,
     iter_tree,
@@ -505,7 +506,10 @@ class TomlAnalyzer(TreeSitterAnalyzer):
         files_skipped = 0
         warnings_list: list[str] = []
 
-        toml_files = list(set(find_toml_files(repo_root)))
+        # De-duplicated in discovery's order: a set's order follows the
+        # process's string hashing, so the symbols' order (and, under
+        # max_files, which files are read) would change from run to run.
+        toml_files = list(dict.fromkeys(find_toml_files(repo_root)))
 
         for toml_file in toml_files:
             if max_files is not None and files_analyzed >= max_files:
@@ -513,24 +517,32 @@ class TomlAnalyzer(TreeSitterAnalyzer):
 
             try:
                 content = toml_file.read_text(encoding="utf-8", errors="replace")
-                tree = parser.parse(bytes(content, "utf-8"))
-                files_analyzed += 1
-
-                rel_path = str(toml_file.relative_to(repo_root))
-                is_cargo = toml_file.name == "Cargo.toml"
-                is_pyproject = toml_file.name == "pyproject.toml"
-
-                _process_toml_tree(
-                    tree.root_node, symbols, edges, rel_path, content,
-                    is_cargo, is_pyproject,
-
-                    run_id=run.execution_id,
-                )
-
             except (OSError, IOError) as e:  # pragma: no cover
                 files_skipped += 1  # pragma: no cover
                 run.record_failed_file(str(toml_file.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
                 continue  # pragma: no cover
+
+            rel_path = str(toml_file.relative_to(repo_root))
+            # A file whose reading raises adds nothing: its symbols and edges
+            # are gathered on their own and added last.
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(bytes(content, "utf-8"))
+                is_cargo = toml_file.name == "Cargo.toml"
+                is_pyproject = toml_file.name == "pyproject.toml"
+                file_symbols: list[Symbol] = []
+                file_edges: list[Edge] = []
+                _process_toml_tree(
+                    tree.root_node, file_symbols, file_edges, rel_path, content,
+                    is_cargo, is_pyproject,
+
+                    run_id=run.execution_id,
+                )
+                symbols.extend(file_symbols)
+                edges.extend(file_edges)
+            if failure.failed:
+                files_skipped += 1
+                continue
+            files_analyzed += 1
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped

@@ -66,6 +66,7 @@ from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.paths import to_relative_path
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    skipping_failed_file,
     TreeSitterAnalyzer,
     find_child_by_type,
     iter_tree,
@@ -724,9 +725,12 @@ class AnsibleAnalyzer(TreeSitterAnalyzer):
             if max_files is not None and len(all_symbols) >= max_files:
                 break  # pragma: no cover
 
-            symbols, edges = _extract_symbols_from_file(ansible_file, parser, run, repo_root)
-            all_symbols.extend(symbols)
-            all_edges.extend(edges)
+            # A file whose reading raises loses its tasks and edges; its file
+            # node (above) stays, and the record says why it holds nothing.
+            with skipping_failed_file(run, str(ansible_file), "symbols"):
+                symbols, edges = _extract_symbols_from_file(ansible_file, parser, run, repo_root)
+                all_symbols.extend(symbols)
+                all_edges.extend(edges)
 
         # Resolve edge destinations: convert raw filenames to file node IDs.
         # include_tasks/import_tasks use relative filenames; try to match

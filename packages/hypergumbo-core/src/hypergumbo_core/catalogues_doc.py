@@ -193,6 +193,42 @@ A file you name on the command line (`--claims`, `--io-primitives`,
 `--taint-*`) is opted in by naming it. Until you decide, a run that skips
 in-repo catalogue data says which files it did not load.
 
+## Opt-in taint overlays
+
+Some taint rows describe one code base's conventions and mean nothing
+elsewhere. They ship under `taint_sources/overlays/`,
+`taint_sinks/overlays/` and `taint_value_flow/`, are never loaded by default, and a
+run names them: `verify-claims --taint-overlay NAME` (repeatable). They are community rows
+and are disclosed as named community files.
+
+- `gecko_ipc` (mozilla-central): a value read from an IPC message
+  (`ReadParam`, `ReadIPDLParam`, `ParamTraits<T>::Read`) is an `ipc_message`
+  source. Inside each function that reads one, the value is followed from the
+  argument the read fills to the position it is used in, through resolved
+  callees' parameters, and reported when nothing bounds it on the way: as the
+  length or a pointer of a raw copy (`raw_memory_copy`), the size of an
+  allocation (`allocation_size`), the index of a raw array or pointer
+  (`raw_index`), or an operand of pointer arithmetic (`pointer_arithmetic`).
+  Such a flow is `followed` and names the lines of the read and of the use; it
+  claims that no check was found between them, not that none exists. Where that
+  walk cannot decide (a parse error, a `goto`, a call it could not follow) the
+  function is listed as not walked or as reaching a sink by call path only, and
+  the zone's verdict is withheld, not violated. A value not declared as an
+  integer (a struct's field, an enum class) is not reported. Handler parameters (`Recv*`) and values read back from a
+  member by another function are not seen.
+
+```yaml
+claims:
+  - id: GECKO-IPC-1
+    text: No unchecked value read from an IPC message is the length of a raw copy
+    constraint:
+      taint_flow: {source_taint: ipc_message, prohibited_sink_zone: raw_memory_copy}
+  - id: GECKO-IPC-2
+    text: No unchecked value read from an IPC message sizes an allocation
+    constraint:
+      taint_flow: {source_taint: ipc_message, prohibited_sink_zone: allocation_size}
+```
+
 ## Turning community rows off
 
 `--no-default-overlays` omits community rows from the verify step: the

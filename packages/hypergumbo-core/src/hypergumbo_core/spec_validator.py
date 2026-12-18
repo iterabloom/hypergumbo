@@ -156,6 +156,7 @@ import sys
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Iterable, Optional
 
+from .member_names import mask_type_arguments
 from .receiver_blind_magnets import find_harmful_magnets
 from .ir import (
     CONFIDENCE_SOURCE_CORROBORATED,
@@ -942,8 +943,10 @@ def _check_qualified_name_separator(
     # in the value is a sufficient condition for conformance, but a
     # value with no separator at all is also legal (unqualified name).
     wrong = {".", "::", "\\"} - {separator}
+    # A template argument is not a segment (C++ ``Tp<Args...>``).
+    segments = mask_type_arguments(qualified_name)
     for w in wrong:
-        if w in qualified_name and separator not in qualified_name:
+        if w in segments and separator not in segments:
             return [ValidationViolation(
                 severity="warning",
                 validator_class="axis_conformance",

@@ -62,6 +62,14 @@ def test_a_class_records_its_member_dispatch_keywords(tmp_path: Path) -> None:
     assert square["base_classes"] == ["Shape"], "existing meta is kept"
 
 
+def test_a_destructor_declared_without_a_body_is_recorded(tmp_path: Path) -> None:
+    (tmp_path / "a.cc").write_text(
+        "struct A { virtual ~A(); A(); };\nstruct B : A { ~B() override; };\n")
+    syms = {s.name: s.meta or {} for s in analyze_cpp(tmp_path).symbols}
+    assert syms["A"]["virtual_members"] == ["~A"]
+    assert syms["B"]["override_members"] == ["~B"]
+
+
 def test_a_class_with_no_such_members_records_nothing(tmp_path: Path) -> None:
     assert _symbols(tmp_path)["Empty"].meta is None
 
@@ -74,3 +82,37 @@ def test_an_inline_definition_carries_its_keywords(tmp_path: Path) -> None:
     assert not {"virtual", "override", "static"} & set(syms["Shape::inl"].modifiers or [])
     # An out-of-line definition has no keywords of its own; the class records them.
     assert not {"virtual", "override", "static"} & set(syms["Shape::peri"].modifiers or [])
+
+
+def test_a_class_records_the_other_names_it_declares_with_no_body(tmp_path: Path) -> None:
+    (tmp_path / "a.cc").write_text("""\
+class A : public B {
+ public:
+  explicit A(int x);
+  ~A();
+  MOZ_CAN_RUN_SCRIPT void Scripted(int a);
+  bool Guarded() MOZ_EXCLUDES(mMutex);
+  template <class T> void Made(T t);
+  X* Pointer();
+  const X& Reference() const;
+  void Gone() = delete;
+#ifdef XP_WIN
+  void Windows();
+#endif
+  void Defined() { Scripted(1); }
+  void Over() override;
+  static void Shared();
+  int field;
+  void (*callback)(int);
+  struct Inner { void Nested(); };
+  using B::Other;
+};
+struct { void Unnamed(); } gOnly;
+""")
+    symbols = {s.name: s for s in analyze_cpp(tmp_path).symbols}
+    assert (symbols["A::Gone"].modifiers, symbols["A::Defined"].modifiers) == (["deleted"], [])
+    meta = symbols["A"].meta or {}
+    # ``MOZ_EXCLUDES`` is an attribute beside the declarator, not a name.
+    assert meta["declared_members"] == [
+        "Gone", "Guarded", "Made", "Pointer", "Reference", "Scripted", "Windows",
+    ]

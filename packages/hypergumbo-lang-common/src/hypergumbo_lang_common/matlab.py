@@ -61,6 +61,7 @@ from hypergumbo_core.discovery import classify_dot_m_file, find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult, FileAnalysis, SymbolsAt, TreeSitterAnalyzer, ancestor_labels,
     make_symbol_id, enclosing_declared_symbol,
     populate_docstrings_from_tree, stamp_shape_ids, symbols_at,
@@ -351,19 +352,26 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
         # tie the lookup sees rather than the one collected last (ADR-0064).
         symbol_registry: dict[str, Symbol] = HolderRegistry()
 
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it (``skipping_failed_file``).
+        run = AnalysisRun(
+            execution_id=run_id,
+            run_signature="",
+            pass_id=PASS_ID,
+            version=PASS_VERSION,
+            toolchain=_get_python_toolchain(),
+        )
         # Pass 1: Collect all symbols
         for path in matlab_files:
             analysis = FileAnalysis()
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 _extract_symbols_recursive(tree.root_node, path, repo_root, analysis, run_id, self)
                 # This analyze() replaces the base loop: run its shape step here.
                 stamp_shape_ids(analysis)
                 populate_docstrings_from_tree(tree.root_node, content, analysis.symbols)
-            except Exception:
-                pass
-            # Outside the ``try``: a file whose walk raised part-way keeps the
+            # Outside the guard: a file whose walk raised part-way keeps the
             # symbols made before the error.
             symbols.extend(analysis.symbols)
 
@@ -374,7 +382,7 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
 
         # Pass 2: Extract edges
         for path in matlab_files:
-            try:
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 rel_path = str(path.relative_to(repo_root))
@@ -382,19 +390,10 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
                     tree.root_node, symbols_at(symbols, rel_path),
                     edges, resolver, rel_path, run_id,
                 )
-            except Exception:  # pragma: no cover
-                pass
 
         elapsed = time.time() - start_time
 
-        run = AnalysisRun(
-            execution_id=run_id,
-            run_signature="",
-            pass_id=PASS_ID,
-            version=PASS_VERSION,
-            toolchain=_get_python_toolchain(),
-            duration_ms=int(elapsed * 1000),
-        )
+        run.duration_ms = int(elapsed * 1000)
 
         return AnalysisResult(
             symbols=symbols,

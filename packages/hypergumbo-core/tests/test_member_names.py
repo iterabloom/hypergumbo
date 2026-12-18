@@ -21,9 +21,12 @@ from pathlib import Path
 from hypergumbo_core.member_names import (
     MEMBER_NAME_SEPARATORS,
     find_hand_rolled_separator_literals,
+    mask_type_arguments,
     member_owner,
     member_short_name,
+    specialized_template,
     split_member_name,
+    split_outside_arguments,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -127,3 +130,43 @@ def test_linter_ignores_single_separator_use(tmp_path: Path) -> None:
     pkg.mkdir(parents=True)
     (pkg / "fine.py").write_text('def f(n):\n    return n.rsplit(".", 1)[-1]\n')
     assert find_hand_rolled_separator_literals(tmp_path) == []
+
+
+def test_a_separator_inside_type_arguments_is_no_boundary() -> None:
+    """A C++ specialization's name holds its arguments, ``::`` and ``.`` among
+    them; its owner and its own name are read outside them."""
+    assert split_member_name("Tp<a::Maybe<T>>::Write") == ("Tp<a::Maybe<T>>", "Write")
+    assert split_member_name("n::Tp<a::B, c::D>") == ("n", "Tp<a::B, c::D>")
+    assert split_member_name("Tp<Args...>") == (None, "Tp<Args...>")
+    assert split_member_name("F<auto(a::B)->c::D>::f") == ("F<auto(a::B)->c::D>", "f")
+
+
+def test_an_operator_opens_no_argument_list() -> None:
+    """Controls: the ``<`` of an operator's name, and one nothing closes."""
+    assert split_member_name("A::operator<") == ("A", "operator<")
+    assert split_member_name("A<b::C>::operator<=>") == ("A<b::C>", "operator<=>")
+    assert split_member_name("A::operator->") == ("A", "operator->")
+    assert split_member_name("Foo#<=>") == ("Foo", "<=>")
+    assert split_member_name("a::f<b::c") == ("a::f<b", "c")
+    assert mask_type_arguments("myoperator<a::b>::f") == "myoperator<    >::f"
+
+
+def test_a_name_is_split_outside_its_arguments() -> None:
+    assert split_outside_arguments("n::Tp<a::B>::f", "::") == ["n", "Tp<a::B>", "f"]
+    assert split_outside_arguments("f", "::") == ["f"]
+
+
+def test_the_template_a_specialization_names() -> None:
+    assert specialized_template("n::Tp<a::B<C>>") == "n::Tp"
+    assert specialized_template("n::Tp<a::B>::Inner") is None
+    assert specialized_template("n::Tp") is None
+
+
+def test_only_the_word_before_a_bracket_is_read() -> None:
+    """The text before each outermost ``<`` is not searched again for it: 20,000
+    argument lists in one text (a generated method chain) are masked at once."""
+    chain = ".Add<a::B>(1)" * 20_000
+    assert mask_type_arguments(chain) == ".Add<    >(1)" * 20_000
+    assert mask_type_arguments("f <a::b>") == "f <    >"
+    assert mask_type_arguments("operator <a>") == "operator <a>"
+    assert mask_type_arguments("<a>") == "<a>"

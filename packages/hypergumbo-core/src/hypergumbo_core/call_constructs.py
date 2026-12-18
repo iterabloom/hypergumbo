@@ -65,6 +65,9 @@ itself or with no owner):
   instance-receiver call form here. NO VERDICT CAN MOVE THROUGH THIS today:
   elixir, erlang, haskell and ocaml catalogue no method-kind module, so the
   gate skips them before it reads a construct.
+* ``destructor`` -> None. ``delete p`` runs the destructor of the class ``p``
+  points to, and a destructor its bases' ones. No catalogue row names a
+  destructor, and an object's end is no evidence that a method was called.
 * ``constructor`` -> None. A construction reaches the TYPE, not a row of it.
   Whether a row names the constructor is a question about the NAME, which the
   gate's second route answers (``Command::new`` is a function-kind row). Mapping
@@ -121,6 +124,13 @@ CALL_CONSTRUCT_VALUES: Final[tuple[CallConstructValue, ...]] = (
         "the same kinds. On `instantiates` (dart, csharp, ruby, and the stub "
         "of a JavaScript / TypeScript `new` of a class the run does not "
         "declare): the construct of the construction itself.",
+    ),
+    CallConstructValue(
+        "destructor", None, ("cpp",),
+        "Object destruction written in the source, `delete p` or `p->~T()`: "
+        "the call runs the destructor of the declared class of `*p`, or, for "
+        "a class that writes none, the ones its bases write. Also a written "
+        "destructor's call of its bases' when its body is done.",
     ),
     CallConstructValue(
         "assignment", KIND_METHOD, ("javascript", "typescript"),

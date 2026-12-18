@@ -22,6 +22,20 @@ from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 
 
+def _file_symbol(language: str, path: str) -> Symbol:
+    return Symbol(
+        id=f"{language}:{path}:1-1:file:file", name="file", kind="file",
+        language=language, path=path, span=Span(1, 1, 0, 0), meta={},
+    )
+
+
+def _import_edge(src: Symbol, language: str, target: str, name: str) -> Edge:
+    return Edge.create(
+        src=src.id, dst=f"{language}:{target}:0-0:{name}:external_symbol",
+        edge_type="imports", line=1, origin=language, origin_run_id="run:t",
+    )
+
+
 class TestJavaScriptEventPatterns:
     """Tests for JavaScript event detection."""
 
@@ -243,15 +257,108 @@ class TestPythonEventPatterns:
             "from django.db.models.signals import post_save\n"
             "post_save.connect(on_user_saved, sender=User)\n"
         )
+        handlers = _file_symbol("python", "handlers.py")
         ctx = LinkerContext(
-            symbols=[], edges=[], repo_root=tmp_path,
-            detected_frameworks={"django"},
+            symbols=[handlers],
+            edges=[_import_edge(handlers, "python", "django.db.models.signals", "post_save")],
+            repo_root=tmp_path, detected_frameworks={"django"},
         )
         result = event_sourcing_linker(ctx)
         django_syms = [
             s for s in result.symbols if (s.meta or {}).get("framework") == "django"
         ]
         assert django_syms, "expected a Django signal symbol when django is detected"
+
+    def test_a_django_signal_site_needs_django_in_its_file(self, tmp_path: Path):
+        """A repository that uses Django somewhere: ``conn.send(...)`` in a
+        socket module that imports no Django is no signal (the language and
+        the import, as for any framework label)."""
+        (tmp_path / "net.py").write_text(
+            "import socket\n"
+            "def push(conn, data):\n"
+            "    conn.send(data)\n"
+            "    db.connect(handler)\n"
+            "    EventBus.publish('net:sent', data)\n"
+        )
+        net = _file_symbol("python", "net.py")
+        ctx = LinkerContext(
+            symbols=[net], edges=[_import_edge(net, "python", "socket", "socket")],
+            repo_root=tmp_path, detected_frameworks={"django"},
+        )
+        result = event_sourcing_linker(ctx)
+        assert sorted(
+            ((s.meta or {}).get("framework"), s.name) for s in result.symbols
+        ) == [("event_bus", "event_publisher:net:sent")]
+
+    def test_a_django_signal_reaches_django_along_its_name(self, tmp_path: Path):
+        """``from .signals import order_placed`` then ``order_placed.send(...)``:
+        the signal is made in a module that imports django.dispatch. A name
+        from a module that imports no Django carries nothing of Django's."""
+        (tmp_path / "signals.py").write_text(
+            "from django.dispatch import Signal\norder_placed = Signal()\n"
+        )
+        (tmp_path / "orders.py").write_text(
+            "from signals import order_placed\nfrom utils import helper\n"
+            "def place(o):\n"
+            "    order_placed.send(sender=o)\n"
+            "    helper.send(o)\n"
+        )
+        (tmp_path / "utils.py").write_text("import json\nhelper = None\n")
+        signals = _file_symbol("python", "signals.py")
+        orders = _file_symbol("python", "orders.py")
+        utils = _file_symbol("python", "utils.py")
+        edges = [
+            _import_edge(signals, "python", "django.dispatch", "Signal"),
+            _import_edge(utils, "python", "json", "json"),
+            _import_edge(orders, "python", "signals.py", "order_placed"),
+            _import_edge(orders, "python", "utils.py", "helper"),
+        ]
+        ctx = LinkerContext(
+            symbols=[signals, orders, utils], edges=edges, repo_root=tmp_path,
+            detected_frameworks={"django"},
+        )
+        result = event_sourcing_linker(ctx)
+        names = sorted(
+            s.name for s in result.symbols
+            if (s.meta or {}).get("framework") == "django"
+        )
+        assert names == ["event_publisher:order_placed"]
+
+    def test_a_spring_event_listener_needs_spring_in_its_package(
+        self, tmp_path: Path,
+    ):
+        """``@EventListener`` is Spring's only where the package imports
+        Spring: an annotation of the project's own is not."""
+        own = tmp_path / "own"
+        own.mkdir()
+        (own / "Bus.java").write_text(
+            "package own;\nclass Bus {\n  @EventListener\n  void on(E e) {}\n}\n"
+        )
+        spring = tmp_path / "app"
+        spring.mkdir()
+        (spring / "Listener.java").write_text(
+            "package app;\n"
+            "import org.springframework.context.event.EventListener;\n"
+            "class Listener {\n  @EventListener\n  void on(E e) {}\n}\n"
+        )
+        bus = _file_symbol("java", "own/Bus.java")
+        listener = _file_symbol("java", "app/Listener.java")
+        ctx = LinkerContext(
+            symbols=[bus, listener],
+            edges=[_import_edge(
+                listener, "java", "org.springframework.context.event.EventListener",
+                "EventListener",
+            )],
+            repo_root=tmp_path, detected_frameworks={"spring-boot"},
+        )
+        result = event_sourcing_linker(ctx)
+        paths = sorted(
+            s.path for s in result.symbols
+            if (s.meta or {}).get("framework") == "spring"
+        )
+        assert [Path(p).relative_to(tmp_path).as_posix() for p in paths] == [
+            "app/Listener.java",
+        ]
 
     def test_event_bus_publish(self, tmp_path: Path):
         """Detect EventBus.publish() pattern."""

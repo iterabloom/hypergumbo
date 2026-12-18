@@ -114,6 +114,11 @@ FAMILY_CONSEQUENCE: "dict[str, str]" = {
         "code, writing it into a page as HTML. Without them a claim cannot "
         "forbid code or DOM injection at all (ADR-0060)."
     ),
+    "taint_value_flow": (
+        "Names the argument a C++ read fills and the argument positions that "
+        "make its value dangerous, for an opt-in overlay. Without them that "
+        "overlay knows only that one function calls both a read and a copy."
+    ),
     "function_summaries": (
         "Describes callees whose source is not analysed. A wrong "
         "'terminates' verdict closes a branch that is really open and DELETES "

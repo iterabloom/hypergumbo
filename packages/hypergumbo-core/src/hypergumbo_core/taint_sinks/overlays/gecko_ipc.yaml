@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Opt-in overlay: raw memory copies, the sink half of the Gecko IPC overlay.
+#
+# NOT LOADED BY DEFAULT; see taint_sources/overlays/gecko_ipc.yaml for how a run
+# asks for it and what C++ flows can and cannot see.
+#
+# THE WHOLE CALL IS THE SINK HERE. Call-graph reachability has no argument
+# positions, so a flow from these rows says an IPC read and a memcpy are on one
+# call path, not that the value is the length. taint_value_flow/gecko_ipc.yaml names the
+# positions, the allocations, and the uses that are not calls (an index, pointer
+# arithmetic); where its walk covers a function, it decides.
+#
+# memcpy / memmove are matched where the file's #include closure reaches
+# <string.h> or <cstring>; mozilla::PodCopy and friends where it reaches
+# mozilla/PodOperations.h.
+provenance: community
+retrieved: 2026-12-17
+description: "A raw memory copy: the length and source pointer are trusted"
+zone: raw_memory_copy
+trust_level: untrusted
+
+sinks:
+  cpp:
+    - module: string
+      functions: [memcpy, memmove]
+    - module: mozilla/PodOperations
+      functions: [PodCopy, PodMove, PodArrayCopy, "mozilla::PodCopy", "mozilla::PodMove", "mozilla::PodArrayCopy"]

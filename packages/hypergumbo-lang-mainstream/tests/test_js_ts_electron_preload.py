@@ -71,6 +71,22 @@ def test_the_qualified_and_isolated_forms_inside_a_function(tmp_path: Path) -> N
     ]
 
 
+def test_the_exposure_names_what_it_hands_to_the_page(tmp_path: Path) -> None:
+    """Every literal name the file hands to the main world's ``window``, for
+    the label gate's page-global rule; a name the source does not spell, and
+    an isolated world's (no ``window`` of the page's), are not recorded."""
+    (tmp_path / "pre.ts").write_text(
+        "import { contextBridge } from 'electron';\n"
+        "contextBridge.exposeInMainWorld('electron', electronAPI);\n"
+        "contextBridge.exposeInMainWorld(`api`, api);\n"
+        "contextBridge.exposeInMainWorld(KEY, api);\n"
+        "contextBridge.exposeInIsolatedWorld(1, 'iso', {});\n"
+    )
+    by_name = {c.context_name: c.metadata for c in _preload_ucs(analyze_javascript(tmp_path))}
+    assert by_name["contextBridge.exposeInMainWorld"]["bridge_names"] == ["api", "electron"]
+    assert "bridge_names" not in by_name["contextBridge.exposeInIsolatedWorld"]
+
+
 def test_other_calls_named_like_it_are_not_a_bridge(tmp_path: Path) -> None:
     (tmp_path / "a.js").write_text(
         "exposeInMainWorld('api', {});\n"

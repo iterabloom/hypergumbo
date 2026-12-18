@@ -61,6 +61,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     claim_declaration_silence,
     AnalysisResult,
     TreeSitterAnalyzer,
@@ -385,33 +386,36 @@ class ProtoAnalyzer(TreeSitterAnalyzer):
         all_symbols: list[Symbol] = []
         all_edges: list[Edge] = []
 
-        for file_path in find_proto_files(repo_root):
-            try:
-                source = file_path.read_bytes()
-                tree = parser.parse(source)
-
-                rel_path = str(file_path.relative_to(repo_root))
-                symbols, edges = _extract_symbols_and_edges(
-                    tree, source, rel_path, run_id, file_path,
-                )
-
-                all_symbols.extend(symbols)
-                all_edges.extend(edges)
-                populate_docstrings_from_tree(tree.root_node, source, symbols)
-                files_analyzed += 1
-
-            except (OSError, IOError):  # pragma: no cover - defensive
-                continue  # Skip files we can't read
-
-        duration_ms = int((time.time() - start_time) * 1000)
-
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it, skipped, and the others are read.
         run = AnalysisRun(
             execution_id=run_id,
             pass_id=PASS_ID,
             version=PASS_VERSION,
-            files_analyzed=files_analyzed,
-            duration_ms=duration_ms,
         )
+        for file_path in find_proto_files(repo_root):
+            try:
+                source = file_path.read_bytes()
+            except (OSError, IOError):  # pragma: no cover - defensive
+                continue  # Skip files we can't read
+            rel_path = str(file_path.relative_to(repo_root))
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(source)
+                symbols, edges = _extract_symbols_and_edges(
+                    tree, source, rel_path, run_id, file_path,
+                )
+                populate_docstrings_from_tree(tree.root_node, source, symbols)
+                all_symbols.extend(symbols)
+                all_edges.extend(edges)
+            if failure.failed:
+                run.files_skipped += 1
+            else:
+                files_analyzed += 1
+
+        duration_ms = int((time.time() - start_time) * 1000)
+
+        run.files_analyzed = files_analyzed
+        run.duration_ms = duration_ms
         claim_declaration_silence(run, all_symbols, all_symbols, all_edges)
 
         return AnalysisResult(

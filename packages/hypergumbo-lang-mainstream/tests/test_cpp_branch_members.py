@@ -121,9 +121,8 @@ def test_a_guarded_field_types_its_receiver(tmp_path: Path) -> None:
         "  void run() { repo->save(); }\n"
         "};\n"
     )
-    hints = [
-        (e.meta or {}).get("receiver_type_hint")
-        for e in analyze_cpp(tmp_path).edges
-        if e.edge_type == "calls" and (e.meta or {}).get("callee_name") == "save"
-    ]
-    assert hints == ["Repo"]
+    result = analyze_cpp(tmp_path)
+    named = {s.id: s.name for s in result.symbols}
+    assert [
+        (named.get(e.dst), e.resolved_by) for e in result.edges if e.edge_type == "calls"
+    ] == [("Repo::save", "receiver_type")]

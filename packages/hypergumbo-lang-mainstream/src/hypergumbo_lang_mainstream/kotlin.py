@@ -329,6 +329,7 @@ from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import LookupResult, NameResolver
 from hypergumbo_core.analyze.base import (
     claim_declaration_silence,
+    skipping_failed_file,
     normalize_with_type_parameters,
     AnalysisResult,
     SymbolsAt,
@@ -4241,14 +4242,17 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
             # location-dependent — the regression the WI-bokab smoke test guards.
             rel_path = str(kt_file.relative_to(repo_root))
             file_stable_id = make_file_stable_id("kotlin", normalize_path(rel_path))
-            analysis = _extract_symbols_from_file(
-                kt_file, parser, run, file_stable_id, rel_path=rel_path,
-            )
-            # Only an unreadable file is skipped. A parsed file that declares
-            # nothing (an import-only file) still reaches the edge pass, which
-            # anchors its imports on the file (INV-zopiz).
+            # Only an unreadable file, or one whose reading raised, is
+            # skipped. A parsed file that declares nothing (an import-only
+            # file) still reaches the edge pass, which anchors its imports on
+            # the file (INV-zopiz).
+            analysis: FileAnalysis | None = None
+            with skipping_failed_file(run, rel_path, "symbols"):
+                analysis = _extract_symbols_from_file(
+                    kt_file, parser, run, file_stable_id, rel_path=rel_path,
+                )
             if analysis is None:
-                files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
+                files_skipped += 1
             else:
                 file_analyses[kt_file] = analysis
 
@@ -4314,22 +4318,24 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
         for kt_file, analysis in file_analyses.items():
             all_symbols.extend(analysis.symbols)
 
-            edges = _extract_edges_from_file(
-                kt_file, parser, analysis.symbol_by_name, global_symbols,
-                analysis.imports, run, resolver,
-                extension_index=extension_index, file_symbols=analysis.symbols,
-                project_by_qualified=project_by_qualified,
-            )
-            # ADR-0015 Tier 1: annotate edges with dataflow access modes
-            try:
-                _kt_source = kt_file.read_bytes()
-                _kt_tree = _parse_kotlin(parser, _kt_source)
-                _kt_df = _get_dataflow_config("kotlin")
-                if _kt_df is not None:
-                    edges = _annotate_dataflow(edges, _kt_tree, _kt_source, _kt_df)
-            except (OSError, IOError):  # pragma: no cover
-                pass
-            all_edges.extend(edges)
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, str(kt_file.relative_to(repo_root)), "edges"):
+                edges = _extract_edges_from_file(
+                    kt_file, parser, analysis.symbol_by_name, global_symbols,
+                    analysis.imports, run, resolver,
+                    extension_index=extension_index, file_symbols=analysis.symbols,
+                    project_by_qualified=project_by_qualified,
+                )
+                # ADR-0015 Tier 1: annotate edges with dataflow access modes
+                try:
+                    _kt_source = kt_file.read_bytes()
+                    _kt_tree = _parse_kotlin(parser, _kt_source)
+                    _kt_df = _get_dataflow_config("kotlin")
+                    if _kt_df is not None:
+                        edges = _annotate_dataflow(edges, _kt_tree, _kt_source, _kt_df)
+                except (OSError, IOError):  # pragma: no cover
+                    pass
+                all_edges.extend(edges)
 
         run.files_analyzed = len(file_analyses)
         run.files_skipped = files_skipped

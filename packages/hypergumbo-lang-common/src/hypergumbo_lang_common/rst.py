@@ -88,7 +88,7 @@ from hypergumbo_core.ir import (
 )
 from hypergumbo_core.analyze.base import (
     AnalysisResult, TreeSitterAnalyzer, make_doc_stable_id, make_doc_symbol_ids,
-    make_symbol_id,
+    make_symbol_id, skipping_failed_file,
     make_file_id, make_module_import_dst, populate_docstrings_from_tree,
 )
 from hypergumbo_core.analyze.edge_target import external_target, in_tree_file_id
@@ -236,31 +236,38 @@ class _RSTExtractor:
 
         parser = get_parser("rst")
 
-        for path in files:
-            try:
-                content = path.read_bytes()
-                tree = parser.parse(content)
-                self._styles = []
-                self._open_sections = []
-                before = len(self._symbols)
-                self._extract_symbols(tree.root_node, path)
-                populate_docstrings_from_tree(tree.root_node, content, self._symbols[before:])
-                self._files_analyzed += 1
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
-                continue
-
-        self._resolve_refs()
-
-        duration_ms = int((time.time() - start_time) * 1000)
-
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it; what the file added is dropped.
         run = AnalysisRun(
             pass_id=PASS_ID,
             execution_id=self._execution_id,
             version=PASS_VERSION,
             toolchain=_get_python_toolchain(),
-            duration_ms=duration_ms,
-            files_analyzed=self._files_analyzed,
         )
+        for path in files:
+            try:
+                content = path.read_bytes()
+            except OSError:  # pragma: no cover
+                continue
+            added = (len(self._symbols), len(self._edges), len(self._pending_refs))
+            with skipping_failed_file(run, str(path.relative_to(self.repo_root)), "symbols") as failure:
+                tree = parser.parse(content)
+                self._styles = []
+                self._open_sections = []
+                self._extract_symbols(tree.root_node, path)
+                populate_docstrings_from_tree(tree.root_node, content, self._symbols[added[0]:])
+            if failure.failed:
+                del self._symbols[added[0]:]
+                del self._edges[added[1]:]
+                del self._pending_refs[added[2]:]
+                run.files_skipped += 1
+            else:
+                self._files_analyzed += 1
+
+        self._resolve_refs()
+
+        run.duration_ms = int((time.time() - start_time) * 1000)
+        run.files_analyzed = self._files_analyzed
 
         return AnalysisResult(
             symbols=self._symbols,

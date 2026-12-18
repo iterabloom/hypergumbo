@@ -8,9 +8,10 @@ SELF-call. The receiver is typed where the source declares it (a local, a
 parameter, a field of the caller's class), and an untyped receiver is never
 bound by short name nor read as implicit ``this``.
 
-Since ADR-0064 the analyzer REPORTS such a call with the type it found
-(``receiver_type_hint``) and the shared linkers bind it; the tests that pin
-the target run the whole pipeline (``_linked``).
+The analyzer binds such a call where the tree declares the receiver's class
+(``cpp_receivers``); one whose class the tree does not declare is reported
+with the type it found (``receiver_type_hint``). The tests that pin the
+target run the whole pipeline (``_linked``).
 """
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp.py
 from __future__ import annotations
@@ -87,24 +88,15 @@ def test_a_local_or_parameter_names_its_class(tmp_path: Path) -> None:
         "int g(Model* p, const Other& o) { return p->Forward(1) + o.Forward(2); }\n"
     ))
     assert calls["f"] == ["Model::Forward"]
-    # Each receiver's call is reported with its own type ...
-    result = analyze_cpp(tmp_path / "repo")
-    g = next(s.id for s in result.symbols if s.name == "g")
-    assert sorted(
-        e.meta["receiver_type_hint"] for e in result.edges
-        if e.src == g and e.edge_type == "calls"
-    ) == ["Model", "Other"]
-    # ... and the linkers bind the first. Two stubs of one name from one
-    # caller collapse into one before any linker runs (a known gap of the
-    # shared layer, ADR-0064), so ``o.Forward(2)`` is not bound.
-    assert calls["g"] == ["Model::Forward"]
+    # Each receiver's call is bound on its own type, before two stubs of one
+    # name from one caller collapse into one.
+    assert sorted(calls["g"]) == ["Model::Forward", "Other::Forward"]
 
 
-def test_an_inherited_member_is_hinted_with_the_receiver_type(tmp_path: Path) -> None:
+def test_an_inherited_member_is_the_bases(tmp_path: Path) -> None:
     calls = _calls(tmp_path, "void h(Derived d) { d.Hook(); }\n")
     ((target, meta),) = calls["h"]
-    assert target.endswith(":0-0:Hook:unresolved")
-    assert meta.get("receiver_type_hint") == "Derived"
+    assert target == "Base::Hook"
     assert meta.get("call_construct") == "method"
 
 

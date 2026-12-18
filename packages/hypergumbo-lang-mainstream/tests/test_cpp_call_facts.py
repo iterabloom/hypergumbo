@@ -2,10 +2,11 @@
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp.py
 """What the C++ analyzer binds itself, and what it hands the shared pass (ADR-0064).
 
-The analyzer binds one kind of call: a bare ``f()`` / ``this->f()`` in a member
-function to its OWN class's member that the same file defines, chosen among
-its overloads by the argument count (C++ looks a name up in the member
-function's class before any namespace). Every other call is reported with the
+The analyzer binds a bare ``f()`` / ``this->f()`` in a member function to its
+OWN class's member that the same file defines, chosen among its overloads by
+the argument count (C++ looks a name up in the member function's class before
+any namespace), and a call on a receiver whose class and member the tree
+declares (``test_cpp_receivers.py``). Every other call is reported with the
 facts the shared linkers read, and they decide through the caller's file's
 import table (``AnalysisResult.import_scopes``, a table of NAMESPACES with
 ``own_namespace=None``: C++ namespaces nest) and the caller's declared name:
@@ -279,7 +280,7 @@ def test_own_member_choices_when_the_count_does_not_decide(tmp_path: Path) -> No
 def test_a_typed_receiver_is_reported_with_its_type_as_written(tmp_path: Path) -> None:
     result = _analyze(tmp_path, {"r.cpp": (
         "#include <memory>\n"
-        "namespace db { class Conn { public: void run(); };\n"
+        "namespace db { class Conn;\n"
         "struct Holder {\n"
         "  std::unique_ptr<Conn> conn_;\n"
         "  Holder* next_;\n"
@@ -291,8 +292,9 @@ def test_a_typed_receiver_is_reported_with_its_type_as_written(tmp_path: Path) -
         "}\n"
     )})
     holder = sorted((e.meta["callee_name"], e.meta.get("receiver_type_hint"))
-                    for e in _edges(result, "Holder::go"))
-    assert holder == [("go", "Holder"), ("run", "Conn")]
+                    for e in _edges(result, "Holder::go") if not e.is_resolved)
+    # ``next_->go()`` is ``Holder::go``, which the tree declares: bound.
+    assert holder == [("run", "Conn")]
     assert [_facts(e) for e in _edges(result, "f")] == [
         {"callee_name": "run", "receiver_type_hint": "db::Conn", "call_construct": "method",
          "argument_count": 0},
@@ -311,8 +313,7 @@ def test_a_field_and_a_parameter_keep_the_type_as_written(tmp_path: Path) -> Non
     elaborated ``class zmq::sock_t *`` are hinted with the namespace; a
     two-hop chain walks the written field types."""
     result = _analyze(tmp_path, {"f.cpp": (
-        "namespace zmq { class counter_t { public: void add(int n); };\n"
-        "class sock_t { public: int send(int f); }; }\n"
+        "namespace zmq { class counter_t; class sock_t; }\n"
         "struct Inner { zmq::counter_t c_; };\n"
         "struct Holder {\n"
         "  zmq::counter_t events_;\n"

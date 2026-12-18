@@ -27,7 +27,10 @@ Shared Components
   source when the analyzer gave one, else its ``node_for_symbol`` node)
   and ``docstring`` (``extract_doc_comment``, for symbols mapped in
   ``node_for_symbol``), with ``populate_docstrings_from_tree`` finding the
-  declaration node by position for the rest. Pass 2 runs ADR-0015 dataflow
+  declaration node by position for the rest. It then drops those nodes
+  (``FileAnalysis.release_tree_nodes``): a node keeps its whole tree alive,
+  and the analysis is kept until Pass 2, which parses the file again.
+  Pass 2 runs ADR-0015 dataflow
   annotation (``annotate_dataflow``) over each file's edges whenever the
   language has a dataflow config.
   Between the passes ``analyze()`` merges per-file Pass 1 registries into
@@ -51,6 +54,15 @@ Shared Components
   go, json_config, kotlin, latex, proto, ruby, vue) call the same helper.
   When the grammar is unavailable the run is returned skipped with
   ``skip_reason_code=DEPENDENCY_UNAVAILABLE``.
+  Each file of each pass runs inside ``skipping_failed_file``: an exception
+  while one file is read (``RecursionError`` included; memory exhaustion and
+  a broken catalogue excluded) skips that file instead of ending the pass. It
+  is recorded in ``limits.failed_files`` with an ``analysis_error`` reason
+  naming the step, the exception and the innermost frame, and a line goes to
+  stderr. A file whose Pass 1 raised adds no symbol and is counted skipped;
+  one whose Pass 2 raised keeps its symbols and adds no edge or usage
+  context. Every analyzer with its own loop over files uses the same guard,
+  and ``failed_file_summary`` is the end-of-run stderr line naming them.
 - **AnalysisResult**: Universal result type returned by all analyzers
 - **FileAnalysis**: Intermediate per-file analysis result
 - **Tree-sitter helpers**: node_text (slices the source bytes),
@@ -87,9 +99,15 @@ Shared Components
   (``FileTypeNames``, set per file by ``resolving_type_names``), so an imported
   and a qualified spelling of one type hash alike.
 - **Availability checking**: is_grammar_available
-- **Memory-pressure guard**: ``_check_memory_pressure`` raises
-  ``MemoryPressureError`` rather than letting a large repo take the process
-  down mid-analysis.
+- **Memory-pressure guard**: ``_check_memory_pressure``
+  (``memory_headroom.check_memory_pressure``) raises ``MemoryPressureError``
+  between files when the headroom (a container's cgroup room included) is
+  below ``HYPERGUMBO_MIN_MEMORY_MB``, rather than letting a large repo take
+  the process down mid-analysis. The shared loop calls it per file in both
+  passes, and ``skipping_failed_file`` calls it before each file's body, so
+  the loops of their own that skip by it are guarded too. The error stops
+  the whole run: no guard or orchestrator contains it, and the CLI exits
+  with its own code.
 
 Shared helpers
 --------------
@@ -156,6 +174,10 @@ Shared helpers
   floor key for every other kind (one definition, also read by
   ``spec_validator.compute_stable_id_stats``), and ``ancestor_labels``
   collects the enclosing scopes a producer hashes into its scope chain.
+  ``tree_ancestors`` finds the nodes around a node by one walk down from the
+  root (tree-sitter answers each ``parent`` by such a walk, so a climb costs
+  the square of the depth), and ``TreeAncestors`` keeps its answers for the
+  last few nodes an analyzer asks about.
 - **Shape ids.** ``compute_shape_id`` is the one tree-sitter shape walker
   (spec §6 shape_id): it hashes, through ``mint_shape_id``, the
   ``cst_structure`` skeleton of one node or of a run of sibling nodes
@@ -192,7 +214,9 @@ import hashlib
 import importlib.util
 import os
 import re as _re
+import sys
 import time
+import traceback
 import warnings
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -207,6 +231,7 @@ from ..dataflow import annotate_dataflow, get_dataflow_config
 from ..discovery import find_files
 from ..taxonomy import get_language
 from ..paths import normalize_path
+from ..run_status import count_parsed, count_step, stage_begin, stage_end
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, ExternalRef, NodeId, ShapeId, Span, StableId,
     Symbol, UsageContext, compute_config_fingerprint, compute_pass_version, make_pass_id,
@@ -235,50 +260,12 @@ from ..resolved_by import OWN_TYPE as _OWN_TYPE
 from ..symbol_resolution import HolderRegistry, NameResolver
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
 
-# ---------------------------------------------------------------------------
-# Memory safety: abort analysis before OOM crashes the machine
-# ---------------------------------------------------------------------------
-
-# Minimum available system memory (MB) before aborting an in-progress analysis.
-# When available memory drops below this threshold between files, the analysis
-# raises MemoryPressureError instead of continuing and risking OOM/swap thrash.
-# The threshold is low (512 MB) because it's a last-resort safety net — the
-# bakeoff scripts and smart-test have their own higher thresholds.
-_MIN_AVAILABLE_MB = int(os.environ.get("HYPERGUMBO_MIN_MEMORY_MB", "512"))
-
-
-class MemoryPressureError(MemoryError):
-    """Raised when available system memory is critically low during analysis.
-
-    This is a graceful abort — the analysis stops between files (not mid-parse)
-    and returns partial results or raises to the caller.  Prevents the OS from
-    thrashing swap or killing the process via OOM killer.
-    """
-
-
-def _check_memory_pressure() -> None:
-    """Raise MemoryPressureError if available memory is critically low.
-
-    Reads MemAvailable from /proc/meminfo (Linux).  No-op on non-Linux.
-    Called between files during analysis to catch memory exhaustion early.
-    """
-    if _MIN_AVAILABLE_MB <= 0:
-        return  # Disabled via env var
-    try:
-        with open("/proc/meminfo") as f:
-            for line in f:
-                if line.startswith("MemAvailable:"):
-                    available_mb = int(line.split()[1]) // 1024
-                    if available_mb < _MIN_AVAILABLE_MB:
-                        raise MemoryPressureError(
-                            f"Available memory ({available_mb} MB) below "
-                            f"threshold ({_MIN_AVAILABLE_MB} MB). Aborting "
-                            f"analysis to prevent OOM. Set "
-                            f"HYPERGUMBO_MIN_MEMORY_MB=0 to disable."
-                        )
-                    return
-    except (OSError, ValueError):
-        pass  # Non-Linux or /proc not available — skip check
+# Memory safety: the guard and its error live in ``memory_headroom`` (every
+# analysis loop reaches it, through ``find_files`` and ``skipping_failed_file``
+# as well as the shared loop below); re-exported here, where analyzers and
+# their tests import from.
+from ..memory_headroom import MemoryPressureError as MemoryPressureError
+from ..memory_headroom import check_memory_pressure as _check_memory_pressure
 
 
 if TYPE_CHECKING:
@@ -468,6 +455,18 @@ class FileAnalysis:
         ):
             self.shape_from_for_symbol[symbol.id] = shape_from
         return symbol
+
+    def release_tree_nodes(self) -> None:
+        """Drop the tree-sitter nodes Pass 1 kept for the shape and docstring steps.
+
+        A ``Node`` keeps its whole ``Tree`` alive, and a tree takes about 23
+        times its file's bytes (C++, measured), so an analysis kept for Pass 2
+        with these maps filled holds every file's tree until the analyzer
+        ends. Pass 2 parses each file again and reads neither map, so the
+        analyze loops call this once Pass 1 is done with the file.
+        """
+        self.node_for_symbol = {}
+        self.shape_from_for_symbol = {}
 
 
 @dataclass(frozen=True)
@@ -913,6 +912,9 @@ def record_partial_parse(run: AnalysisRun, path: str, tree: Any) -> int:
     "0 ... node(s)" for a file just recorded as broken.
     """
     root = tree.root_node
+    # The one per-file call every analyzer with its own loop makes: counts the
+    # file for the heartbeat when no explicit stage does (run_status).
+    count_parsed(path, root.end_byte)
     if not root.has_error:
         return 0
     count = 0
@@ -930,6 +932,124 @@ def record_partial_parse(run: AnalysisRun, path: str, tree: Any) -> int:
         f"region may be missing",
     )
     return count
+
+
+#: The ``limits.failed_files`` reason prefix for a file whose analysis RAISED
+#: and was skipped (:func:`skipping_failed_file`). A stable token, so a
+#: consumer can select these without parsing prose, and tell them from the
+#: :data:`PARTIAL_PARSE_REASON` records of files that were analysed.
+FILE_ERROR_REASON = "analysis_error"
+
+#: How much of an exception's message a reason keeps: a message can hold a
+#: whole repr (``argument_entry`` puts the refused dict in it).
+_FILE_ERROR_MESSAGE_CAP = 300
+
+
+class FileFailure:
+    """What :func:`skipping_failed_file` saw: ``failed`` is ``True`` once the
+    body raised and the file was skipped."""
+
+    __slots__ = ("failed",)
+
+    def __init__(self) -> None:
+        self.failed = False
+
+
+def _never_contained() -> tuple[type[BaseException], ...]:
+    """The exceptions a per-file guard lets through: memory exhaustion
+    (``MemoryError``, :class:`MemoryPressureError` among them), which the
+    next file would meet too, and a broken catalogue file
+    (``CatalogueError``), which ``all_analyzers`` reports as a failed run
+    rather than a crashed pass. ``KeyboardInterrupt`` and ``SystemExit`` are
+    no ``Exception`` and pass anyway."""
+    from ..yaml_catalogs import CatalogueError
+    return (MemoryError, CatalogueError)
+
+
+def record_file_error(run: AnalysisRun, path: str, step: str, exc: BaseException) -> str:
+    """Record that ``path`` was skipped because ``step`` raised ``exc``.
+
+    One ``limits.failed_files`` record (``run.record_failed_file``) whose
+    reason is ``"analysis_error: <step>: <Type>: <message> at
+    <module>:<line> <function>"``, the place being the innermost frame of the
+    traceback (for a ``RecursionError``, the function that recursed), and
+    the same line on stderr, at the moment it happens. Returns the reason.
+    """
+    message = str(exc)
+    if len(message) > _FILE_ERROR_MESSAGE_CAP:
+        message = message[:_FILE_ERROR_MESSAGE_CAP] + "..."
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = (
+        f" at {os.path.basename(frames[-1].filename)}:{frames[-1].lineno} {frames[-1].name}"
+        if frames else ""
+    )
+    reason = f"{FILE_ERROR_REASON}: {step}: {type(exc).__name__}: {message}{where}"
+    run.record_failed_file(path, reason)
+    sys.stderr.write(f"[{run.pass_id}] skipped {path}: {reason}\n")
+    return reason
+
+
+@contextmanager
+def skipping_failed_file(run: AnalysisRun, path: str, step: str) -> Iterator[FileFailure]:
+    """Run the body for one file; if it raises, skip the file instead of the pass.
+
+    The rule every loop over files follows: an exception while reading ONE
+    file (a ``RecursionError`` on a pathological nesting, a ``ValueError`` a
+    contract raised on a shape error recovery produced) costs that file, not
+    every other file of the language. The exception is recorded
+    (:func:`record_file_error`) and swallowed, and the yielded
+    :class:`FileFailure` says so, so the loop can count the file as skipped
+    and ``continue``. ``Exception`` is caught, ``RecursionError`` included;
+    memory exhaustion and a broken catalogue are not (:func:`_never_contained`).
+
+    The body must add the file's results to the pass's collections as its
+    LAST statements, so that a file that raised adds nothing of the step:
+    what it computed before raising is dropped with it.
+
+    Before the body it calls the memory guard
+    (``memory_headroom.check_memory_pressure``), whose
+    ``MemoryPressureError`` stops the run rather than skipping the file.
+    """
+    # The memory guard between files, for every loop that skips by this
+    # helper (those with a loop of their own among them): raised before the
+    # body, so the file is neither analysed nor recorded as failed.
+    _check_memory_pressure(run.pass_id, step, path)
+    outcome = FileFailure()
+    try:
+        yield outcome
+    except _never_contained():
+        raise
+    except Exception as exc:
+        outcome.failed = True
+        record_file_error(run, path, step, exc)
+
+
+#: How many skipped files the stderr summary names before it counts the rest.
+_FAILED_FILE_SUMMARY_NAMED = 5
+
+
+def failed_file_summary(failed_files: Iterable[Mapping[str, Any]]) -> Optional[str]:
+    """The one stderr line naming the files skipped because their analysis
+    raised (:data:`FILE_ERROR_REASON` records of ``limits.failed_files``),
+    or ``None`` when there are none.
+
+    The per-file line :func:`record_file_error` writes scrolls past with the
+    progress of a large run; this line comes at the end, beside the pass
+    summaries, so a file that was skipped is not read as a file that was
+    analysed and declares nothing."""
+    failed = [f for f in failed_files if str(f.get("reason", "")).startswith(FILE_ERROR_REASON)]
+    if not failed:
+        return None
+    named = []
+    for record in failed[:_FAILED_FILE_SUMMARY_NAMED]:
+        kind = str(record["reason"]).split(": ", 3)[2:3]
+        named.append(f"{record.get('path')} ({record.get('analyzer', '?')}: {''.join(kind)})")
+    more = len(failed) - len(named)
+    return (
+        f"[files] {len(failed)} file(s) skipped, in whole or in part, because "
+        f"their analysis raised (limits.failed_files, reason {FILE_ERROR_REASON}): "
+        + ", ".join(named) + (f", and {more} more" if more else "")
+    )
 
 
 def file_anchor_symbol(lang: str, path: str, pass_id: str, run_id: str) -> Symbol:
@@ -3486,9 +3606,16 @@ def extract_doc_comment(
     A comment with no documenting line gives ``None``: no summary is better
     than a row of dashes printed as what a function does.
     """
+    return _doc_comment_from(getattr(node, "prev_named_sibling", None), source, max_len, name)
+
+
+def _doc_comment_from(
+    prev: "tree_sitter.Node | None", source: bytes, max_len: int, name: str | None,
+) -> str | None:
+    """:func:`extract_doc_comment` of the declaration whose previous named
+    sibling is ``prev``."""
     # Collect comment nodes walking backwards from the declaration
     comment_nodes: list["tree_sitter.Node"] = []
-    prev = getattr(node, "prev_named_sibling", None)
     while prev is not None and prev.type in _DOC_COMMENT_TYPES:
         # Stop on blank-line gap (more than 1 line between consecutive nodes)
         if comment_nodes:
@@ -3546,10 +3673,18 @@ def populate_docstrings_from_tree(
     the target position until the actual declaration node is found.  This
     handles languages like Scala, Groovy, Ruby, and Elixir where the tree
     structure nests declarations inside body nodes.
+
+    A symbol a macro call expands to (meta ``expanded_from_macro``) gets
+    none: its span is the call's, and the comment before the call, or the
+    declaration the lookup drills to, belongs to something else.
     """
+    root: Optional["tree_sitter.Node"] = None  # the tree's root, found when first needed
+    positions: dict[int, dict[int, int]] = {}
     for sym in symbols:
         if sym.docstring is not None or sym.span is None:
             continue
+        if (sym.meta or {}).get("expanded_from_macro"):
+            continue  # its span is the macro call's: a comment there is not its own
         start = (sym.span.start_line - 1, sym.span.start_col)
         node = root_node.named_descendant_for_point_range(start, start)
         if node is None:
@@ -3569,16 +3704,42 @@ def populate_docstrings_from_tree(
         # Walk up: when drill-down lands on a leaf (e.g. primitive_type
         # in C/C++), walk up through ancestors on the same line to find
         # the declaration node whose prev_named_sibling is a comment.
+        # The ancestors come from one walk down and each previous sibling
+        # from its parent's children: both are a walk from the root when
+        # asked of the node, and a one-line nest climbs its whole depth.
+        if root is None:
+            root = root_node
+            while (above := root.parent) is not None:
+                root = above
         candidate = node
-        while candidate is not None:
-            doc = extract_doc_comment(candidate, source, name=sym.name)
+        for parent in [*tree_ancestors(root, node), None]:
+            doc = _doc_comment_from(
+                _previous_named(candidate, parent, positions), source, 80, sym.name)
             if doc is not None:
                 sym.docstring = doc
                 break
-            parent = candidate.parent
             if parent is None or parent.start_point[0] != start[0]:
                 break
             candidate = parent
+
+
+def _previous_named(
+    node: "tree_sitter.Node",
+    parent: "tree_sitter.Node | None",
+    positions: dict[int, dict[int, int]],
+) -> "tree_sitter.Node | None":
+    """``node.prev_named_sibling``, read from ``parent``'s named children
+    (``positions`` keeps where each child of an asked parent stands)."""
+    if parent is None:
+        return None
+    where = positions.get(parent.id)
+    named = parent.named_children
+    if where is None:
+        where = positions[parent.id] = {child.id: i for i, child in enumerate(named)}
+    index = where.get(node.id)
+    if index is None:  # pragma: no cover - a node is among its parent's children
+        return node.prev_named_sibling
+    return named[index - 1] if index > 0 else None
 
 
 # ---------------------------------------------------------------------------
@@ -4746,6 +4907,13 @@ def innermost_open_bracket(text: str, at: int, *, quotes: str = SIGNATURE_QUOTES
     return stack[-1] if stack else -1
 
 
+#: How many groups deep :func:`drop_function_type_parameter_names` rewrites;
+#: a group nested deeper is kept as written. Each level is two Python frames
+#: at most, so the bound keeps the rewrite well inside the default stack
+#: limit whatever stack the calling analyzer has already used.
+FUNCTION_TYPE_REWRITE_DEPTH = 64
+
+
 def drop_function_type_parameter_names(
     text: str,
     is_parameter_list: Callable[[str, int, int], bool],
@@ -4784,9 +4952,15 @@ def drop_function_type_parameter_names(
     ``results_follow`` (Go): a group right after a function type's parameter
     list is its result list (``func() (n int, err error)``), rewritten the
     same way.
+
+    The rewrite recurses once per group nested in a group, so a group nested
+    deeper than ``FUNCTION_TYPE_REWRITE_DEPTH`` is kept as written: a
+    signature nesting thousands of function types (generated code) would
+    otherwise exhaust Python's stack and lose its file. Every signature
+    nested less deeply comes back as before.
     """
-    def rewrite(t: str, first_is_declaration: bool) -> str:
-        if "(" not in t:
+    def rewrite(t: str, first_is_declaration: bool, depth: int = 0) -> str:
+        if "(" not in t or depth > FUNCTION_TYPE_REWRITE_DEPTH:
             return t
         out: list[str] = []
         i = 0
@@ -4809,18 +4983,18 @@ def drop_function_type_parameter_names(
             inner = t[i + 1:close]
             own = first_is_declaration and i == 0
             if not own and (i == result_list_at or is_parameter_list(t, i, close)):
-                inner = _rewrite_parameters(inner)
+                inner = _rewrite_parameters(inner, depth + 1)
                 after = close + 1
                 while after < len(t) and t[after].isspace():
                     after += 1
                 result_list_at = after if results_follow and i != result_list_at else -1
             else:
-                inner = rewrite(inner, False)
+                inner = rewrite(inner, False, depth + 1)
             out.append(f"({inner})")
             i = close + 1
         return "".join(out)
 
-    def _rewrite_parameters(inner: str) -> str:
+    def _rewrite_parameters(inner: str, depth: int) -> str:
         parts = split(inner)
         stripped = [p.strip() for p in parts]
         dropped = drop_names(stripped)
@@ -4828,7 +5002,7 @@ def drop_function_type_parameter_names(
         pos = 0
         for part, new in zip(stripped, dropped, strict=True):
             start = inner.find(part, pos)
-            out += [inner[pos:start], rewrite(new, False)]
+            out += [inner[pos:start], rewrite(new, False, depth)]
             pos = start + len(part)
         out.append(inner[pos:])
         return "".join(out)
@@ -4920,9 +5094,52 @@ def iter_tree(root: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
         stack.extend(reversed(node.children))
 
 
+def tree_ancestors(root: "tree_sitter.Node", node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The nodes around ``node`` in the tree whose root is ``root``, the
+    nearest first: what a climb by ``parent`` finds, by one walk down.
+
+    tree-sitter keeps no parent pointers: ``node.parent`` (and
+    ``prev_named_sibling``, which asks for the parent) is itself a walk down
+    from the root, so a climb by ``parent`` costs the square of the node's
+    depth, and one from every node of a nested run (callbacks in callbacks,
+    a minified bundle on one line) the cube of its depth. This walk takes the
+    same steps the library takes for one ``parent`` (``child_with_descendant``
+    from the root) and keeps every node on the way. ``root`` must be the root
+    of ``node``'s tree, not a subtree's."""
+    found: list["tree_sitter.Node"] = []
+    around: Optional["tree_sitter.Node"] = root
+    while around is not None and around != node:
+        found.append(around)
+        around = around.child_with_descendant(node)
+    found.reverse()
+    return found
+
+
+class TreeAncestors:
+    """:func:`tree_ancestors` of one tree, kept for the last ``kept`` nodes
+    asked: an analyzer asks several things of one node (the function around
+    a call, the class around it, the scope that binds its callee), and each
+    walk costs the node's depth. Each language makes one per tree, with as
+    many answers kept as it asks about distinct nodes in a row."""
+
+    def __init__(self, root: "tree_sitter.Node", kept: int = 1) -> None:
+        self._root = root
+        self._kept_most = kept
+        self._kept: dict["tree_sitter.Node", list["tree_sitter.Node"]] = {}
+
+    def __call__(self, node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+        found = self._kept.get(node)
+        if found is None:
+            if len(self._kept) >= self._kept_most:
+                del self._kept[next(iter(self._kept))]
+            found = self._kept[node] = tree_ancestors(self._root, node)
+        return found
+
+
 def ancestor_labels(
     node: "tree_sitter.Node",
     label_of: Callable[["tree_sitter.Node"], Optional[str]],
+    around: Optional[Iterable["tree_sitter.Node"]] = None,
 ) -> list[str]:
     """The labels of ``node``'s enclosing scopes, outermost first.
 
@@ -4931,17 +5148,22 @@ def ancestor_labels(
     a scope chain (ADR-0035 §1) passes a ``label_of`` naming the ancestors
     that open a scope in its grammar (a CSS ``@media`` query, a LaTeX
     section's title, a CMake ``function``) and joins the result with the
-    symbol's own name.
+    symbol's own name. ``around`` is ``node``'s ancestors, the nearest first
+    (:func:`tree_ancestors`), when the caller has them: a climb by ``parent``
+    costs the square of the depth.
     """
-    labels: list[str] = []
-    current = node.parent
-    while current is not None:
-        label = label_of(current)
-        if label is not None:
-            labels.append(label)
-        current = current.parent
+    if around is None:
+        around = _climb(node)
+    labels = [label for label in map(label_of, around) if label is not None]
     labels.reverse()
     return labels
+
+
+def _climb(node: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
+    """``node``'s ancestors by ``parent``, the nearest first."""
+    while (parent := node.parent) is not None:
+        yield parent
+        node = parent
 
 
 def html_element_tag(node: "tree_sitter.Node") -> Optional[str]:
@@ -6602,12 +6824,25 @@ class TreeSitterAnalyzer:
         files_analyzed = 0
         files_skipped = 0
 
-        for source_file in self._find_source_files(repo_root):
+        # Listed first, so the heartbeat has a total; under ``max_files`` the
+        # loop may stop early, so the generator is kept and the total is not
+        # counted rather than overstated.
+        source_files: Any = self._find_source_files(repo_root)
+        if max_files is None:
+            source_files = list(source_files)
+        stage_begin(
+            "pass 1/2 symbols",
+            source_files if isinstance(source_files, list) else None,
+        )
+        for source_file in source_files:
             if max_files is not None and files_analyzed >= max_files:
                 break
 
             # Memory safety: check between files to catch pressure early
-            _check_memory_pressure()
+            _check_memory_pressure(
+                effective_pass_id, "pass 1/2 symbols",
+                str(source_file.relative_to(repo_root)),
+            )
 
             try:
                 source = source_file.read_bytes()
@@ -6618,55 +6853,17 @@ class TreeSitterAnalyzer:
                     f"OSError: {e}",
                 )
                 continue
-
-            source, tree = self.parse_source(parser, source)
+            count_step(source_file, len(source))
             rel_path = str(source_file.relative_to(repo_root))
-            record_partial_parse(run, rel_path, tree)
-
-            analysis = self.extract_symbols_from_file(
-                tree, source, source_file, rel_path, run
-            )
-
-            # Optional: create file-level symbol
-            if self.create_file_symbols:
-                file_sym = Symbol(
-                    id=make_file_id(self.lang, rel_path),
-                    name=rel_path,
-                    kind="file",
-                    language=self.lang,
-                    path=rel_path,
-                    # Full-file span (WI-sijug): mirror bash.py / js_ts.py so the file
-                    # node fingerprints its real structure, not just line 1 (a shebang or
-                    # comment there filters to empty → a needless null). ``tree`` is parsed
-                    # above; end_point[0] is 0-indexed, so +1 gives the last 1-based line.
-                    span=Span(
-                        start_line=1, start_col=0,
-                        end_line=tree.root_node.end_point[0] + 1, end_col=0,
-                    ),
-                    origin=effective_pass_id,
-                    origin_run_id=run.execution_id,
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                file_analyses[source_file] = self._file_symbols_pass(
+                    parser, source, source_file, rel_path, run, effective_pass_id,
                 )
-                analysis.symbols.insert(0, file_sym)
-
-            # shape_id (spec §6 shape_id) and docstring for symbols with nodes
-            stamp_shape_ids(analysis)
-            if analysis.node_for_symbol:
-                sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
-                for sym_id, ts_node in analysis.node_for_symbol.items():
-                    sym = sym_by_id.get(sym_id)
-                    if sym is not None and sym.docstring is None:
-                        sym.docstring = extract_doc_comment(
-                            ts_node, source, name=sym.name)
-
-            # Fallback: populate docstrings for symbols without node_for_symbol
-            # by finding their tree-sitter nodes via position matching.
-            populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-
-            # Extract import aliases for Pass 2
-            import_aliases = self.get_import_aliases(tree, source)
-
-            file_analyses[source_file] = (analysis, import_aliases, source)
+            if failure.failed:
+                files_skipped += 1
+                continue
             files_analyzed += 1
+        stage_end()
 
         # 4. Build global symbol registry. A HolderRegistry answers as a plain
         # dict (the last symbol written under a name) and also keeps every
@@ -6717,34 +6914,47 @@ class TreeSitterAnalyzer:
         all_contexts: list[UsageContext] = []
         resolver = self.resolver_class(global_symbols)
 
+        stage_begin(
+            "pass 2/2 edges", total=len(file_analyses),
+            bytes_total=sum(len(entry[2]) for entry in file_analyses.values()),
+        )
         for source_file, (analysis, import_aliases, source) in file_analyses.items():
-            _check_memory_pressure()  # Between-file memory safety check
+            # Between-file memory safety check
+            _check_memory_pressure(
+                effective_pass_id, "pass 2/2 edges",
+                str(source_file.relative_to(repo_root)),
+            )
+            count_step(source_file, len(source))
             all_symbols.extend(analysis.symbols)
 
-            _, tree = self.parse_source(parser, source)
             rel_path = str(source_file.relative_to(repo_root))
+            # A file whose Pass 2 raises keeps its symbols (Pass 1 finished
+            # them) and loses its edges and usage contexts, both appended
+            # only once both are computed.
+            with skipping_failed_file(run, rel_path, "edges"):
+                _, tree = self.parse_source(parser, source)
+                self._current_file_symbols = analysis.symbols
+                if isinstance(resolver, NameResolver):
+                    # The own-file step of the shared lookup (WI-gizon): every
+                    # form a symbol's path takes while analyzers run.
+                    resolver.current_file = (str(source_file), rel_path)
+                edges = self.extract_edges_from_file(
+                    tree, source, source_file, rel_path,
+                    analysis.symbol_by_name, global_symbols, run,
+                    import_aliases, resolver,
+                )
+                # ADR-0015 Tier 1: automatic dataflow annotation from AST context
+                df_config = get_dataflow_config(self.lang)
+                if df_config is not None:
+                    edges = annotate_dataflow(edges, tree, source, df_config)
 
-            self._current_file_symbols = analysis.symbols
-            if isinstance(resolver, NameResolver):
-                # The own-file step of the shared lookup (WI-gizon): every
-                # form a symbol's path takes while analyzers run.
-                resolver.current_file = (str(source_file), rel_path)
-            edges = self.extract_edges_from_file(
-                tree, source, source_file, rel_path,
-                analysis.symbol_by_name, global_symbols, run,
-                import_aliases, resolver,
-            )
-            # ADR-0015 Tier 1: automatic dataflow annotation from AST context
-            df_config = get_dataflow_config(self.lang)
-            if df_config is not None:
-                edges = annotate_dataflow(edges, tree, source, df_config)
-            all_edges.extend(edges)
-
-            # 6. Usage contexts
-            contexts = self.extract_usage_contexts_from_file(
-                tree, source, source_file, analysis.symbol_by_name,
-            )
-            all_contexts.extend(contexts)
+                # 6. Usage contexts
+                contexts = self.extract_usage_contexts_from_file(
+                    tree, source, source_file, analysis.symbol_by_name,
+                )
+                all_edges.extend(edges)
+                all_contexts.extend(contexts)
+        stage_end()
 
         # Clear field + method-return-type registries to avoid stale
         # data across runs (mirrors the WI-kuroj cleanup pattern).
@@ -6770,6 +6980,66 @@ class TreeSitterAnalyzer:
             usage_contexts=all_contexts,
             run=run,
         )
+
+    def _file_symbols_pass(
+        self,
+        parser: "tree_sitter.Parser",
+        source: bytes,
+        source_file: Path,
+        rel_path: str,
+        run: AnalysisRun,
+        effective_pass_id: str,
+    ) -> tuple[FileAnalysis, dict[str, str], bytes]:
+        """Pass 1 of one file: parse, extract its symbols, stamp their shape
+        ids and docstrings, read its import aliases. Returns what Pass 2
+        reads back (``_analyze_body`` keeps it only when this returns, so a
+        file that raises adds no symbol)."""
+        source, tree = self.parse_source(parser, source)
+        record_partial_parse(run, rel_path, tree)
+
+        analysis = self.extract_symbols_from_file(
+            tree, source, source_file, rel_path, run
+        )
+
+        # Optional: create file-level symbol
+        if self.create_file_symbols:
+            file_sym = Symbol(
+                id=make_file_id(self.lang, rel_path),
+                name=rel_path,
+                kind="file",
+                language=self.lang,
+                path=rel_path,
+                # Full-file span (WI-sijug): mirror bash.py / js_ts.py so the file
+                # node fingerprints its real structure, not just line 1 (a shebang or
+                # comment there filters to empty → a needless null). ``tree`` is parsed
+                # above; end_point[0] is 0-indexed, so +1 gives the last 1-based line.
+                span=Span(
+                    start_line=1, start_col=0,
+                    end_line=tree.root_node.end_point[0] + 1, end_col=0,
+                ),
+                origin=effective_pass_id,
+                origin_run_id=run.execution_id,
+            )
+            analysis.symbols.insert(0, file_sym)
+
+        # shape_id (spec §6 shape_id) and docstring for symbols with nodes
+        stamp_shape_ids(analysis)
+        if analysis.node_for_symbol:
+            sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
+            for sym_id, ts_node in analysis.node_for_symbol.items():
+                sym = sym_by_id.get(sym_id)
+                if sym is not None and sym.docstring is None:
+                    sym.docstring = extract_doc_comment(
+                        ts_node, source, name=sym.name)
+
+        # Fallback: populate docstrings for symbols without node_for_symbol
+        # by finding their tree-sitter nodes via position matching.
+        populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
+
+        # Extract import aliases for Pass 2
+        import_aliases = self.get_import_aliases(tree, source)
+        analysis.release_tree_nodes()
+        return analysis, import_aliases, source
 
     # -- Registration helper -----------------------------------------------
 
