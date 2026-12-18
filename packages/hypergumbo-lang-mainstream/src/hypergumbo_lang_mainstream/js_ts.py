@@ -4203,6 +4203,19 @@ def _js_string_value(node: "tree_sitter.Node", source: bytes) -> str | None:
     return None
 
 
+def _main_world_name(
+    call: "tree_sitter.Node", method: str, source: bytes,
+) -> str | None:
+    """The literal name ``contextBridge.exposeInMainWorld('<name>', api)``
+    hands to the page's ``window``, or None (another exposure, or a name
+    the source does not spell)."""
+    if method != "exposeInMainWorld":
+        return None
+    args = call.child_by_field_name("arguments")
+    first = next((a for a in args.named_children if a.type != "comment"), None) if args else None
+    return _js_string_value(first, source) if first is not None else None
+
+
 def _dirname_segments(node: "tree_sitter.Node", source: bytes) -> list[str] | None:
     """The path segments after ``__dirname`` that ``node`` spells, or None.
 
@@ -4281,7 +4294,10 @@ def _extract_electron_preload_contexts(
     * a ``contextBridge.exposeInMainWorld`` / ``exposeInIsolatedWorld`` call
       anywhere in this file (receiver ``contextBridge`` or
       ``<x>.contextBridge``): ``context_name`` is
-      ``contextBridge.<method>``, ``position`` ``caller``, the ref this file;
+      ``contextBridge.<method>``, ``position`` ``caller``, the ref this file,
+      and ``metadata.bridge_names`` every literal name the file's
+      ``exposeInMainWorld`` calls hand to the page's ``window`` (the label
+      gate follows ``window.<name>.`` calls of a renderer to this file);
     * a ``preload`` property of a ``webPreferences`` object whose value is a
       literal path off ``__dirname`` (:func:`_dirname_segments`), resolved
       against this file's directory, naming a file of the analysis
@@ -4298,6 +4314,8 @@ def _extract_electron_preload_contexts(
     """
     contexts: list[UsageContext] = []
     seen: set[tuple[str, str]] = set()
+    #: exposure -> the literal names this file hands to the page's window
+    bridge_names: dict[str, set[str]] = {}
     directory = posixpath.dirname(rel_path)
 
     def span_of(node: "tree_sitter.Node") -> Span:
@@ -4324,9 +4342,13 @@ def _extract_electron_preload_contexts(
             ):
                 continue
             name = f"contextBridge.{method}"
+            exposed = _main_world_name(node, method, source)
             if (name, module_symbol.id) in seen:
+                if exposed is not None:
+                    bridge_names[name].add(exposed)
                 continue
             seen.add((name, module_symbol.id))
+            bridge_names[name] = set() if exposed is None else {exposed}
             contexts.append(UsageContext.create(
                 kind="call", context_name=name, position="caller",
                 path=str(file_path), span=span_of(node),
@@ -4361,6 +4383,10 @@ def _extract_electron_preload_contexts(
                 symbol_ref=target.id,
                 metadata={"preload_path": target_path, "declared_in": rel_path},
             ))
+    for ctx in contexts:
+        names = bridge_names.get(ctx.context_name)
+        if names:
+            ctx.metadata["bridge_names"] = sorted(names)
     return contexts
 
 

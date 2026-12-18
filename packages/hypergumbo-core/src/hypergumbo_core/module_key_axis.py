@@ -333,7 +333,7 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/js_ts.py"
                 ),
-                line=10244,
+                line=10270,
                 anchor='"process": "process",',
                 note=(
                     "The identity mapping that puts a global's own name into "

@@ -1943,13 +1943,28 @@ class _LabelGate:
     import of such a file.
     Each framework's reach is computed on first use, then a label costs a
     lookup.
+
+    THE PAGE GLOBAL. A file of the JavaScript family may call through an
+    object no import brings: ``window.<name>.ipcRenderer.on(...)`` in an
+    Electron renderer, where ``<name>`` is what a preload file of the
+    repository hands to the page (``contextBridge.exposeInMainWorld('<name>',
+    ...)``; the JS analyzer records the literal names in the exposure's
+    ``metadata["bridge_names"]``). Such a call reaches what the exposing
+    file's unit reaches itself (hop 0). The bare ``<name>.`` is a name of the
+    file's own (an import, a parameter, a local) and is not followed.
     """
 
     def __init__(
         self, pattern_defs: list[FrameworkPatternDef], symbols: list[Symbol],
-        edges: list[Edge] | None,
+        edges: list[Edge] | None, usage_contexts: list[UsageContext] | None = None,
     ) -> None:
         self._evidence = ImportEvidence(symbols, edges) if edges is not None else None
+        #: a name handed to the page's ``window`` -> the files that hand it
+        self._page_globals: dict[str, set[str]] = {}
+        for ctx in usage_contexts or ():
+            if ctx.context_name == "contextBridge.exposeInMainWorld":
+                for name in (ctx.metadata or {}).get("bridge_names") or ():
+                    self._page_globals.setdefault(name, set()).add(ctx.path)
         self._needs_import: dict[str, tuple[frozenset[str], frozenset[str] | None]] = {}
         for pattern_def in pattern_defs:
             if (
@@ -1990,11 +2005,20 @@ class _LabelGate:
             reach = self._reach[framework] = self._evidence.reach(modules, languages)
         hops = reach.get(unit)
         if hops is None:
-            return False
+            return self._through_page_global(called, reach)
         if hops == 0 or language not in NAMED_CHAIN_LANGUAGES:
             return True
         name = _matched_name(match, called)
         return name is not None and self._evidence.carries(unit, name, reach)
+
+    def _through_page_global(self, called: str | None, reach: dict[str, int]) -> bool:
+        """Whether ``called`` goes through ``window.<name>.`` that a file
+        reaching the framework itself hands to the page (the class
+        docstring)."""
+        if not called or not called.startswith("window."):
+            return False
+        name = called.split(".", 2)[1]
+        return any(reach.get(path) == 0 for path in self._page_globals.get(name, ()))
 
 
 class _FallbackNames:
@@ -2144,7 +2168,7 @@ def enrich_symbols(
             if pattern.prefix_from_parent:
                 patterns_with_prefix.append((pattern, pattern_def.id))
 
-    gate = _LabelGate(pattern_defs, symbols, edges)
+    gate = _LabelGate(pattern_defs, symbols, edges, usage_contexts)
     # The pattern files each language may match, so a symbol is tried
     # against its own language's files only.
     defs_by_language: dict[str | None, list[FrameworkPatternDef]] = {}
