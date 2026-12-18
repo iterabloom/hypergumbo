@@ -14,56 +14,70 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Summary
 
-Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL, Rust and Objective-C++, and JavaScript trees are analyzed about six times faster. A whole-tree run needs about half the memory it did, one bad file no longer ends a pass, and the same tree gives the same map anywhere.
+Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL, Rust and Objective-C++, C++ templates and receivers resolve far more often, and an opt-in taint overlay follows IPC values in C++. A whole-tree run needs about half the memory it did, one bad file no longer ends a pass, a run that runs out of memory says so and stops, and the same tree gives the same map wherever it sits.
 
 ### Added
 
 - **IPDL, WebIDL and XPIDL are read**, and each message, member and interface is linked to the C++ that implements it.
   - A WebIDL member keeps who may call it (`[ChromeOnly]`, `[Exposed]`, `[Pref]`, ...); `explain` shows it.
-- **C and C++ calls to Rust functions exported with C linkage** are linked to the Rust function.
-- **Objective-C++**: `.mm` files and mixed headers get C++ analysis too, with calls linked in both directions.
-- **C++ calls through smart pointers** (`std::unique_ptr`, `std::shared_ptr`, `RefPtr`, `nsCOMPtr`, a tree's own) reach the method of the object they hold.
-- **C++ destruction:** `delete` is linked to the destructor it runs, and a destructor to those of its base classes.
-- **XPCOM macros** (`NS_IMPL_ISUPPORTS`, cycle collection, ...) give the members they define.
-- **`verify-claims --taint-overlay gecko_ipc`** (off by default) follows a value read from an IPC message to an allocation size, a raw copy or an index, inside C++ functions.
-- **Progress counts files, bytes and speed for each pass**; `kill -USR1 <pid>` prints the files being read.
-- **The progress heartbeat shows free memory**, a container's limit included.
+  - `NS_DECL_NSIFOO` gives an interface's methods as overrides in the class that uses it.
+- **C and C++ calls to Rust functions exported with C linkage** are linked to the Rust function. C library and POSIX names are never matched, and a Rust export behind a compound `cfg(test)` counts as test-only.
+- **Objective-C++**: `.mm` files and mixed headers get C++ analysis too, with calls linked in both directions, including C++ written inside an ObjC class.
+- **C++ calls through smart pointers** (`std::unique_ptr`, `std::shared_ptr`, `RefPtr`, `nsCOMPtr`, a tree's own) reach the method of the object they hold, and a member call reaches the member its receiver's type has.
+- **C++ destruction:** `delete` is linked to the destructor it runs, and a destructor to those of its base classes, once each.
+- **XPCOM macros** (`NS_IMPL_ISUPPORTS`, cycle collection, ...) give the members they define; the table follows XPCOM's own headers.
+- **`verify-claims --taint-overlay gecko_ipc`** (off by default) follows a value read from an IPC message to an allocation size, a raw copy or an index, inside C++ functions. It removes a call-graph flow only when C++ value flow proves the value does not get there, and names the overlay behind an unknown label or a skipped overlay.
+- **`explain` and `slice --entry` take a qualified name** (`a::b::C::f`).
+- **The progress heartbeat counts files, bytes and speed for each pass, and shows free memory**, a container's limit included. `kill -USR1 <pid>` prints the files being read and never ends the run.
+- **`docs/surveys/firefox-commit-memorization-baseline.md`**, a preliminary survey for the planned Firefox evaluation.
 
 ### Changed
 
+- **A run that runs out of memory stops with exit 75** and writes no map. Every analyzer, linker and phase checks the `HYPERGUMBO_MIN_MEMORY_MB` threshold, and the headroom counts a container's limit. The message names the pass, the file, the memory left and the threshold, and how to change it; a plain `MemoryError` also exits 75 instead of 70. A run used to record a crashed pass and exit 0 with a partial map, which tests and `verify-claims` then read as "no call edges".
+- **A framework label needs that framework's language and an import reaching the file.** C++ classes are no longer labelled Celery, Pyramid or Flask, and a Go or JVM package takes a framework only from its own imports. On 22 open-source repositories, 1,174 labels went: 849 wrong and 325 withheld by design (Guice on a bare JSR-330 `@Inject`, FastAPI on a pydantic model alone).
+- **A route needs a web framework of its language.** Ruby, PHP and Play routes in a tree without one are dropped; Django `path()`, flask-restful's `add_resource`, Laravel's `Route::` and Django or Spring event sites each need their own framework.
+- **An Electron renderer reaches Electron through the preload's `window` object**, so its IPC handlers keep their label.
+- **Edge, usage-context and linker ids no longer hold the analysed folder's absolute path**, so every such id changes once and is then the same on every machine. Four trees now give byte-identical maps across hash seeds and folders.
 - **`dead-code-maybe` withholds what a runtime calls** (reference counting, `QueryInterface`, the cycle collector), with the reason.
-- **`explain` and `slice --entry` take a full qualified name** (`a::b::C::f`), and prefer a definition over a placeholder of the same name.
-- **A C++ call to an overloaded name that its argument count does not settle** is now unresolved instead of bound to one of them.
-- **An overloaded C++ virtual dispatches to the override with its own parameter types**, not to every override of the name.
-- **A run that runs out of memory stops with exit 75** and writes no map; every analyzer, linker and phase checks the `HYPERGUMBO_MIN_MEMORY_MB` threshold. It used to record a crashed pass and exit 0 with a partial map.
-- **A framework label needs that framework's language and an import reaching the file**; C++ classes are no longer labelled Celery, Pyramid or Flask.
-- **A route needs a web framework of its language**: Ruby, PHP and Play routes in a tree without one are dropped.
-- **Edge ids no longer hold the analysed folder's absolute path**, so every such id changes once.
+- **Name lookups in `explain` and `slice` prefer a definition** over a placeholder of the same name.
+- **A C++ call to an overloaded name its argument count does not settle** is unresolved instead of bound to one of them, and an overloaded virtual dispatches to the override with its own parameter types.
+- **`MALLOC_ARENA_MAX=2` is recommended for large trees** (spec, environment variables); hypergumbo does not set it itself.
 
 ### Fixed
 
-- **C++ templates:** a specialization keeps its arguments in its name, and a call reaches the one its types select, or none where a typedef outside the tree could change it.
-- **C++ macros:** a class whose head holds a macro is read, and a macro beside a name is not taken for the name.
-- **C++ parsing:** a name broken over lines, a declaration in a `for` condition and a macro read as a nested function no longer lose or misname symbols.
-- **C++ members:** a call stops at the class that declares the member, `p->Base::f()` is a call, and a pure virtual returning a pointer or reference is a symbol.
+- **C++ templates:** a specialization keeps its arguments in its name, and a call reaches the one its types select, a member specialized alone included. A typedef outside the tree leaves the call unresolved. Same-named types in different namespaces stay apart, and lookups search base classes.
+- **C++ calls and members:** a call stops at the class that declares the member. `p->Base::f()`, `p->template f<T>()`, `using Base::f` and both branches of an `#if` keep their calls. A pure virtual returning a pointer or reference is a symbol. A receiver is no longer typed by a static function or class of another file.
+- **C++ parsing:** class heads with macros or leading attributes are read. A name broken over lines, a declaration in a `for` condition and statement macros read as nested functions no longer lose or misname symbols. No function is named after a keyword.
+- **C++ inputs that hung or ended the pass:** a line of ampersands, a self-referencing alias, deep member templates, long template method chains and declarators of thousands of stars.
+- **Objective-C++:** a C++ name in a message argument is no selector, a block alone does not make a file Objective-C++, and a loop variable named `in` is no fast enumeration. C++ in a comment or string does not count, and a lone `.mm` no longer claims C headers. One file whose C++ reading fails is dropped and reported alone.
+- **IDL:** one unreadable file no longer costs the whole language. A member stops at the class that declares its method, and a deleted C++ method is never a binding's target. Test files' typedefs, `BinaryName`s and IPDL doubles no longer rename or replace production members.
+- **C++ value flow for the taint overlay:** callee checks, narrow types and enums are seen, stores into reachable locals and untyped receivers count as escapes, and one sized buffer no longer hides a fixed array.
+- **One file that raises skips that file, not the pass**, in every analyzer. Deep JavaScript nesting, Swift and C# parser-invented labels, Swift call chains, long function types and over-long paths no longer end a pass. A skipped file is named among the run's failed files; ten analyzers used to drop one without a word.
+- **Deeply nested JavaScript no longer takes minutes:** a 1,000-deep promise chain went from 526 s to 8 s, and 1,000 nested callbacks from over 25 minutes to 17 s. Ordinary files run at the same speed.
+- **Same tree, same map:** OpenAPI operations and TOML files are read in a fixed order, and parallel linkers merge their results only after the whole group ends.
+- **A SCIP relationship edge is on its definition's line**, never line 0, so Java relationship edges pair with their definitions and the map passes its schema.
+- **The validator knows every linker's pass ids on its first call** in a fresh process.
 - **`#import` counts as an include.**
-- **`SIGUSR1` no longer ends a run that shows no progress.**
-- **One file that raises skips that file, not the pass**, in every analyzer (deep JavaScript nesting, Swift lambda labels, long C++ declarators).
-- **Deeply nested JavaScript no longer takes minutes**: a 1,000-deep promise chain went from 526 s to 8 s.
-- **Same tree, same map:** OpenAPI and TOML order, parallel linkers and folder-named ids no longer vary between runs.
-- **A SCIP relationship edge is on its definition's line**, never line 0.
-- **The validator knows every linker's pass on its first call.**
-- **The sketch's structure tree no longer lists `<external>`**, and `add-extras` names the languages a backend analyses.
+- **The sketch's structure tree no longer lists `<external>`**, and `add-extras` names the languages a new backend analyses.
+
+### Performance
+
+- **Memory:** symbols and edges use slots and shared strings, the map is kept as records, and syntax trees are dropped after the first pass, JavaScript's included. On a Firefox slice the analysis data peak went from 681 to 357 MB, and on its devtools JavaScript the analyzer peak from 1,592 to 759 MB; the slice's run also uses about 12% less CPU. The last whole-Firefox run peaked at 97 GB; the estimate is now 40–70 GB, not yet measured.
+- **JavaScript and TypeScript:** one walk per file serves several passes, and fingerprinting hashes each line range once. A tree of 5,000 files went from 44 to 7 minutes.
+- **C++:** each file's parse, declarations, receivers and `#if` blocks are read once; the template reader and retried parses stay within a budget; walks to the enclosing node and the inheritance closure no longer repeat.
+- **Objective-C++, IDL and value flow:** each file goes through the C++ front end once, headers are read once per run, the IDL linkers share one class index, and the value-flow arbitration is linear.
+
+### Documentation
+
+- **README and `docs/example-output.md`** show the 11.2.0 sketch of hypergumbo, with the optional `add-extras` step.
+- **Exit 75 and `HYPERGUMBO_MIN_MEMORY_MB`** are documented in the spec and the `verify-claims` scope table, with where the check runs.
+- **What the C++ template reader costs and does not see**, and how Objective-C++ files share the C++ front end, are in their module docstrings and `ARCHITECTURE.md`.
 
 ### Development tools and CI
 
 - **`smart-test` runs selections of more than 2,100 files**; it used to end before pytest.
-
-### Performance
-
-- **JavaScript and TypeScript:** one walk per file serves several passes, and fingerprinting hashes each line range once. A tree of 5,000 files went from 44 to 7 minutes.
-- **Memory:** symbols and edges use slots and shared strings, the map is kept as records, and syntax trees are dropped after the first pass. The last whole-Firefox run peaked at 97 GB; the estimate is now 40–70 GB (not measured). Set `MALLOC_ARENA_MAX=2` for large trees to cut peak memory further.
-- **C++ and type hierarchy:** fewer walks per call and per class; a run on a Firefox slice uses about 12% less CPU.
+- **Tests no longer depend on which test ran first:** the pass-id and language catalogues load the linkers on their first call, and stub parsers no longer send a walk into an endless climb.
+- **The I/O catalogue** records that `array`, `itertools.chain` and `sys.platform` do no I/O.
 
 ## [11.2.0] - 2026-12-17
 
