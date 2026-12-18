@@ -2128,7 +2128,7 @@ _PASS_MINT_EXEMPT: dict[tuple[str, str], str] = {
     ("packages/hypergumbo-core/src/hypergumbo_core/analyze/base.py",
      "synthesize_file_anchors_for_paths"): "as above",
     ("packages/hypergumbo-core/src/hypergumbo_core/analyze/base.py",
-     "_analyze_body"): "kind=file, a TreeSitterAnalyzer's own file node: "
+     "_file_symbols_pass"): "kind=file, a TreeSitterAnalyzer's own file node: "
         "analyzer output, stamped by the backstop's file table formula",
     ("packages/hypergumbo-core/src/hypergumbo_core/cli.py", "cmd_dead_code_maybe"):
         "a transient Symbol rebuilt from a saved map's node dict for "
