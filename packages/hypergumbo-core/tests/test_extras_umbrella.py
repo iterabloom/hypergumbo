@@ -242,6 +242,28 @@ class TestAddExtrasInstall:
         assert "=== Summary ===" in out
         assert "already here  rust-analyzer" in out
 
+    def test_an_installed_backend_names_its_languages_in_the_summary(
+        self, capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """The summary says WHAT will be analysed with a new backend, as
+        install-backend does; the sentence had no subject."""
+        from hypergumbo_core.cli import cmd_add_extras
+
+        args = Namespace(check=False, skip=None, quiet=False)
+        components = [
+            ("scip-python", lambda: False, lambda quiet=False: True, None),
+            ("scip-java", lambda: False, lambda quiet=False: True, None),
+        ]
+        with patch(
+            "hypergumbo_core.cli._extras_components",
+            return_value=components,
+        ):
+            rc = cmd_add_extras(args)
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "Python will be analysed with it from now on." in out
+        assert "Java and Kotlin repositories will be analysed with it once you say yes" in out
+
     def test_quiet_suppresses_section_headers(
         self, capsys: pytest.CaptureFixture[str],
     ) -> None:
