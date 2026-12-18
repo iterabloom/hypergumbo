@@ -66,7 +66,12 @@ follow counts as getting there: an object one of whose parts holds the read
 (``Run(&req)`` after ``ReadParam(r, &req.cmd)``), anything handed to a call that
 was not followed or that keeps it (a container, a holder: every later call may
 hand it on), any call inside a lambda, and a sink handed a value not declared
-an integer. Those flows stay, and the value's leaving is an escape. So does a
+an integer. Those flows stay, and the value's leaving is an escape. A store
+leaves too unless only this function can name the memory: a global, a static
+or a member of ``this``, through a pointer or reference, and a local whose
+address (or the local itself, for a reference parameter, or as ``this``) a
+call was handed or a lambda captured by reference (:attr:`_State.shared`): a
+later call, or another function, may read it there. So does a
 call with a read's method name on a receiver whose type the walk cannot tell
 (a member, ``auto``; a ``typedef`` or ``using`` of the file or class is looked
 through): it may be a read, so it is listed as one not followed. Two sources
@@ -388,10 +393,14 @@ class _State:
     #: Reads something bounded on EVERY way here: what a caller may rely on.
     bounded: Origins = _NONE
     dead: bool = False
+    #: Locals another name may reach: their address, or the variable itself
+    #: where a reference parameter may bind it, was handed to a call, or a
+    #: lambda captured them by reference. A store into one has left.
+    shared: frozenset[str] = frozenset()
 
     def copy(self) -> "_State":
         return _State(dict(self.paths), self.sized, self.away, self.gone,
-                      self.bounded, self.dead)
+                      self.bounded, self.dead, self.shared)
 
     def drop(self, origins: Origins) -> None:
         """``origins`` are bounded here: no path carries them unchecked."""
@@ -434,7 +443,7 @@ def _join(a: _State, b: _State) -> _State:
     for p, v in b.paths.items():
         paths[p] = paths.get(p, _CLEAN) | v
     return _State(paths, a.sized | b.sized, a.away | b.away, a.gone | b.gone,
-                  a.bounded & b.bounded)
+                  a.bounded & b.bounded, False, a.shared | b.shared)
 
 
 def _join_all(states: Iterable[_State]) -> _State:
@@ -1060,8 +1069,11 @@ class _Walk:
     def _root(self, path: str) -> str:
         return re.split(r"[.*]", path, maxsplit=1)[0]
 
-    def _is_own(self, path: str) -> bool:
-        """Memory only this function names: a by-value local or parameter."""
+    def _is_own(self, path: str, st: _State) -> bool:
+        """Memory only this function names: a by-value local or parameter
+        whose address no call or lambda was handed (:attr:`_State.shared`)."""
+        if self._root(path) in st.shared:
+            return False
         decl = self.locals.get(self._root(path))
         if decl is None:
             return False
@@ -1123,6 +1135,17 @@ class _Walk:
         st.gone |= value.data()
         st.away |= held
         self.facts.leaves |= held
+
+    def _share(self, args: list[Any], st: _State) -> None:
+        """A call that is not a sink may keep what it is handed: ``&x``, or
+        ``x`` itself bound to a reference parameter. Either way a later store
+        into ``x`` is seen there, so ``x`` is no longer the function's own."""
+        for a in map(self._uncast, args):
+            if a.type == "pointer_expression" and self._operator(a) == "&":
+                a = a.child_by_field_name("argument")
+            path = self.path_of(a)
+            if path is not None and self._root(path) in self.locals:
+                st.shared |= {self._root(path)}
 
     def _hand_over(self, entering: _Value, stayed: Origins, st: _State, sink: bool) -> None:
         """What went into a call may be kept there (a container, a holder, a
@@ -1227,6 +1250,9 @@ class _Walk:
         for path, value in st.paths.items():
             if self._root(path) in words:
                 mentioned |= value
+        captures = node.child_by_field_name("captures")
+        if captures is not None and "&" in _text(captures, self.source):
+            st.shared |= frozenset(w for w in words if w in self.locals)
         self._leave(mentioned, st)
         for path, value in list(st.paths.items()):
             if value.held & mentioned.held:
@@ -1302,7 +1328,7 @@ class _Walk:
         if decl is not None and self.rows.is_checked(decl.type_text):
             value = value.result()
         st.store(path, value)
-        if value.data() and not self._is_own(path):
+        if value.data() and not self._is_own(path, st):
             self._leave(value, st)
         return value
 
@@ -1454,6 +1480,7 @@ class _Walk:
         else:
             stayed = self._enter(node, name, args, values, st)
             self._hand_over(entering, stayed, st, sink=False)
+            self._share([receiver, *args] if receiver is not None else args, st)
             if not rows.sizing.search(name) and rows.checking.search(name):
                 st.drop(passed.any())
             for path in targets:
@@ -1566,7 +1593,7 @@ class _Walk:
         else:
             value = _Value(origin(False))
         st.store(path, value)
-        if not self._is_own(path):
+        if not self._is_own(path, st):
             self._leave(value, st)
         return _CLEAN
 

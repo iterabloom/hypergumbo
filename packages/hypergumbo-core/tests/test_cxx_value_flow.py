@@ -1153,3 +1153,64 @@ def test_a_receiver_type_reads_only_its_own_function(tmp_path: Path) -> None:
     repo = cxx_value_flow._Repo(tmp_path, [], [], ROWS)
     assert repo._receiver_type(fn, 7, "Allocate") == "paramType"
     assert repo._receiver_type(fn, 6, "Allocate") == ""
+
+
+# -- a store another name can reach ------------------------------------------
+
+
+@pytest.mark.parametrize(("lines", "escapes"), [
+    pytest.param(["gLen = len;"], True, id="a global"),
+    pytest.param(["Holder::sLen = len;"], True, id="a static member"),
+    pytest.param(["this->mLen = len;"], True, id="a member of this"),
+    pytest.param(["mLen = len;"], True, id="a member of this, implicitly"),
+    pytest.param(["uint32_t* p = &gLen;", "*p = len;"], True, id="through a pointer to a global"),
+    pytest.param(["uint32_t& r = gLen;", "r = len;"], True, id="through a reference to a global"),
+    pytest.param(["uint32_t* p = &mLen;", "*p = len;"], True, id="through a pointer to a member"),
+    pytest.param(["uint32_t& r = this->mLen;", "r = len;"], True,
+                 id="through a reference to a member"),
+    pytest.param(["uint32_t* p = aSlot;", "*p = len;"], True, id="through a pointer parameter"),
+    pytest.param(["uint32_t slot = 0;", "Register(&slot);", "slot = len;"], True,
+                 id="a local whose address was handed out"),
+    pytest.param(["uint32_t slot = 0;", "uint32_t* p = &slot;", "Register(p);", "*p = len;"], True,
+                 id="through a pointer to a local handed out"),
+    pytest.param(["uint32_t slot = 0;", "uint32_t& r = slot;", "Register(&r);", "r = len;"], True,
+                 id="through a reference to a local handed out"),
+    pytest.param(["uint32_t slot = 0;", "Register(slot);", "slot = len;"], True,
+                 id="a local a reference parameter may have bound"),
+    pytest.param(["Holder h;", "h.Attach();", "h.mN = len;"], True,
+                 id="a member of a local object handed out as this"),
+    pytest.param(["uint32_t slot = 0;", "auto f = [&] { Use(slot); };", "Dispatch(f);",
+                  "slot = len;"], True, id="a local a lambda captured by reference"),
+    pytest.param(["uint32_t slot = 0;", "Register(&slot);", "ReadParam(aReader, &slot);"], True,
+                 id="read straight into a local whose address was handed out"),
+    pytest.param(["uint32_t copy = len;"], False, id="control: a local"),
+    pytest.param(["uint32_t slot = 0;", "Log(slot + 1);", "slot = len;"], False,
+                 id="control: a local only computed from in a call"),
+    pytest.param(["uint32_t slot = 0;", "auto f = [=] { Use(slot); };", "Dispatch(f);",
+                  "slot = len;"], False, id="control: a local a lambda captured by value"),
+    # Not proof either way: where a local pointer or reference points is not
+    # tracked, so a store through one counts as leaving (over-reported).
+    pytest.param(["uint32_t slot = 0;", "uint32_t* p = &slot;", "*p = len;"], True,
+                 id="through a pointer to a local nobody else names"),
+    pytest.param(["uint32_t slot = 0;", "uint32_t& r = slot;", "r = len;"], True,
+                 id="through a reference to a local nobody else names"),
+])
+@pytest.mark.parametrize("zone", [COPY, "network"])
+def test_a_store_another_name_can_reach_keeps_the_flow(
+    tmp_path: Path, lines: list[str], escapes: bool, zone: str,
+) -> None:
+    """Stored where a later call or another function can read it: the value
+    has left. The escape is recorded and the call-graph flow through a later
+    call stays; only a store nobody else can name settles anything."""
+    source = _body(READ, *lines, "Flush(dst);",
+                   params="MessageReader* aReader, char* dst, uint32_t* aSlot")
+    nodes, result = _analyze(tmp_path, source, ["Parser::Read"])
+    flush = _symbol("Flush", 1, 9, "flush.cpp")
+    at = next(n for n, t in enumerate(source.splitlines(), 1) if "Flush(" in t)
+    edges = [_call(nodes[0], flush, at),
+             {"src": flush["id"], "dst": _MEMCPY, "type": "calls", "line": 5}]
+    result = analyze_value_flow(tmp_path, nodes, edges, ROWS)
+    found = [e.construct for e in value_escapes(result)]
+    assert ("value_leaves_function" in found) == escapes, found
+    flow = _structural(nodes[0], flush["id"], _MEMCPY, zone)
+    assert len(arbitrate([flow], result, edges, {nodes[0]["id"]: set()})) == escapes
