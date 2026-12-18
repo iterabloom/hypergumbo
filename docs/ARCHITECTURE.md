@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **466** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 178 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **80651** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 19706, of which 11242 are functions, methods or classes
-- **328227** edges, test code included, by type:
-  - calls: 183024
-  - contains: 75036
-  - imports: 29714
-  - references: 19199
-  - instantiates: 15599
-  - module_attr_ref: 3297
-  - other: 2358
+- **470** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 182 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **81335** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 19878, of which 11350 are functions, methods or classes
+- **331313** edges, test code included, by type:
+  - calls: 184639
+  - contains: 75669
+  - imports: 30148
+  - references: 19399
+  - instantiates: 15743
+  - module_attr_ref: 3308
+  - other: 2407
 
 ## Package Architecture
 
@@ -282,17 +282,17 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2392.1 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2401.7 | hypergumbo_core/ir.py |
 | `node_text` | function | 1865.8 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
-| `Edge.create` | method | 1190.5 | hypergumbo_core/ir.py |
-| `TreeSitterAnalyzer` | class | 1037.6 | hypergumbo_core/analyze/base.py |
-| `Edge` | class | 939.0 | hypergumbo_core/ir.py |
+| `Edge.create` | method | 1207.0 | hypergumbo_core/ir.py |
+| `TreeSitterAnalyzer` | class | 1042.0 | hypergumbo_core/analyze/base.py |
+| `Edge` | class | 952.1 | hypergumbo_core/ir.py |
 | `iter_tree` | function | 918.7 | hypergumbo_core/analyze/base.py |
 | `AnalysisRun` | class | 893.5 | hypergumbo_core/ir.py |
-| `FileAnalysis` | class | 733.7 | hypergumbo_core/analyze/base.py |
+| `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 730.3 | hypergumbo_core/analyze/base.py |
-| `find_files` | function | 638.2 | hypergumbo_core/discovery.py |
+| `find_files` | function | 651.8 | hypergumbo_core/discovery.py |
 | `AnalysisResult` | class | 634.3 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 594.2 | hypergumbo_core/analyze/registry.py |
 | `find_child_by_type` | function | 548.0 | hypergumbo_core/analyze/base.py |
@@ -689,6 +689,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.fallback_coherence`**: INV-zuhub fallback-coherence linter.
 - **`hypergumbo_core.finalize`**: The finalize stage: the single pre-serialization reconcile point (A...
 - **`hypergumbo_core.fingerprint`**: Symbol-level structural content fingerprinting (WI-fanun).
+- **`hypergumbo_core.framework_evidence`**: Evidence that a framework pattern file may label a symbol.
 - **`hypergumbo_core.framework_patterns`**: Framework pattern matching for symbol enrichment (ADR-3aaa).
 - **`hypergumbo_core.gitleaks`**: Gitleaks integration for secret scanning.
 - **`hypergumbo_core.graph_rows`**: The reverse file walk, and the analysis graph kept as rows to answe...
@@ -719,6 +720,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.limits`**: Limits tracking for behavior map output.
 - **`hypergumbo_core.linkers.registry`**: Linker registry for dynamic dispatch.
 - **`hypergumbo_core.member_names`**: Single home for the owner/member separator vocabulary in ``Symbol.n...
+- **`hypergumbo_core.memory_headroom`**: How much more memory this process may take, and the guard that stop...
 - **`hypergumbo_core.meta_key_coherence`**: Producer-side registry gate for ``Edge.meta`` keys (WI-lijaz).
 - **`hypergumbo_core.meta_write_discipline`**: Static enforcement of ``MetaKeySpec.write_discipline`` (INV-hazov).
 - **`hypergumbo_core.metrics`**: Metrics computation for behavior map output.
@@ -754,12 +756,14 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.readme_prose`**: Which README text can be a project's description, stated once.
 - **`hypergumbo_core.receiver_blind_magnets`**: INV-fahub receiver-blind method-magnet detector (language-agnostic).
 - **`hypergumbo_core.receiver_origin`**: Where a receiver nobody could type came from: ``meta["receiver_orig...
+- **`hypergumbo_core.record_dicts`**: Records shown as their dicts: the survey's nodes and edges without ...
 - **`hypergumbo_core.reference_candidates`**: Which declarations a name written in a file can refer to.
 - **`hypergumbo_core.repo_fingerprint`**: Repository fingerprint: spec-defined hash of analyzed code state.
 - **`hypergumbo_core.repo_tier_offer`**: ADR-0047 ruling 9 — the developer-audience offer, and the decision ...
 - **`hypergumbo_core.reproducible`**: ``survey --reproducible``: the fixed values a byte-reproducible sur...
 - **`hypergumbo_core.resolved_by`**: The declared vocabulary of ``Edge.resolved_by``: what scoped the ch...
 - **`hypergumbo_core.resolved_by_sites`**: Static check of the resolution mark's two promises (audit-findings ...
+- **`hypergumbo_core.route_evidence`**: Evidence that an analyzer's route marker is an HTTP route.
 - **`hypergumbo_core.routes`**: Canonical route accessor: decides route-ness and extracts path, met...
 - **`hypergumbo_core.run_order`**: The order a self-selected test run hands its files to pytest in.
 - **`hypergumbo_core.run_state`**: What a test run ran against: the tree by content, and the environment.
@@ -1118,8 +1122,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 19a4e1fd29eb
-  commit_count: 11679
+  commit: 66d957e24927
+  commit_count: 11753
   hypergumbo: 11.2.0
   python: 3.12.3
 -->
