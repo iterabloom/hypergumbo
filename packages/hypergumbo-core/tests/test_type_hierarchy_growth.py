@@ -264,19 +264,9 @@ def test_overrides_keep_the_order_of_the_holders() -> None:
     assert [dst for _, dst, _ in _run(symbols, edges)] == [m.id for m in reversed(methods)]
 
 
-def test_find_implementing_methods_with_an_index_answers_as_the_linker() -> None:
+def test_an_override_is_found_in_the_child_class_only() -> None:
     base = _class("b.h", "Base", ["f"])
     child, other = _class("c.h", "C", []), _class("o.h", "O", [])
     f, cf, of = (_method(p, o, 2, "f") for p, o in (("b.h", "Base"), ("c.h", "C"), ("o.h", "O")))
     symbols = [base, child, other, f, cf, of]
-    names: dict[str, list[str]] = {}
-    for s in (base, child, other):
-        names.setdefault(s.name, []).append(s.id)
-    index = type_hierarchy.build_method_index(
-        symbols, names, {s.id: s for s in (base, child, other)},
-    )
-    found = type_hierarchy.find_implementing_methods(
-        f, base, {base.id: [child.id]}, symbols, index=index,
-    )
-    assert found == [cf]
     assert [dst for _, dst, _ in _run(symbols, [_extends(child, base)])] == [cf.id]

@@ -22,7 +22,7 @@ from pathlib import Path
 import pytest
 
 from hypergumbo_lang_mainstream.cpp import analyze_cpp, find_cpp_files
-from hypergumbo_lang_mainstream.header_owner import is_objcxx_header, objcxx_headers
+from hypergumbo_lang_mainstream.header_owner import cpp_headers, is_objcxx_header
 from hypergumbo_lang_mainstream.include_closure import include_directives
 from hypergumbo_lang_mainstream.objc import analyze_objc, find_objc_files
 from hypergumbo_lang_mainstream.objcxx import cpp_view, objcxx_scan
@@ -172,7 +172,7 @@ def test_objcxx_files_go_to_both_analyzers(tmp_path: Path) -> None:
     objc_files = {p.name for p in find_objc_files(tmp_path)}
     assert {"nsFoo.h", "nsFoo.mm"} <= cpp_files & objc_files
     assert "Pure.h" in objc_files and "Pure.h" not in cpp_files  # control: no C++ in it
-    assert [p.name for p in objcxx_headers(tmp_path)] == ["nsFoo.h"]
+    assert [p.name for p in cpp_headers(tmp_path, owned=False)] == ["nsFoo.h"]
     assert is_objcxx_header(tmp_path / "missing.h") is False
 
 

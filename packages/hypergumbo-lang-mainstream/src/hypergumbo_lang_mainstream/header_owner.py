@@ -62,7 +62,7 @@ Objective-C++ files go to two analyzers. A ``.mm`` and an ObjC header that
 also holds C++ (a ``namespace``, a ``template``, a class definition, an
 access label or a ``::`` name: :data:`_CPP_MARKER`, outside comments and
 literals, so prose naming ``CA::copy_image`` is no C++) are Objective-C++: ObjC
-still owns them, and :func:`objcxx_headers` (and ``cpp.py``'s finder, for ``.mm``) gives them to the C++ analyzer as
+still owns them, and ``cpp_headers(..., owned=False)`` (and ``cpp.py``'s finder, for ``.mm``) gives them to the C++ analyzer as
 well, which parses their C++ view (``objcxx.py``: the ObjC respelled away) and
 emits the C++ the ObjC grammar cannot read (``class nsCocoaWindow``, the
 out-of-line ``nsCocoaWindow::Show``). Each construct has one owner, so nothing
@@ -149,11 +149,6 @@ def _unmarked_holds_cpp(path: Path) -> bool:
     return run_memo(path, ("header_cpp", path), lambda: holds_cpp(_read_head(path)))
 
 
-def classify_dot_h_file(path: Path) -> Literal["objc", "c_family"]:
-    """``objc`` when the header carries ObjC-only syntax, else ``c_family``."""
-    return "objc" if header_facts(path).objc else "c_family"
-
-
 def is_objcxx_header(path: Path) -> bool:
     """An ObjC header that holds C++ too (module docstring)."""
     return header_facts(path).objcxx
@@ -191,12 +186,6 @@ def headers_owned_by(repo_root: Path, lang: HeaderOwner) -> list[Path]:
     """The ``.h`` files ``lang``'s analyzer should parse."""
     ownership = HeaderOwnership(repo_root)
     return [h for h in find_files(repo_root, ["*.h"]) if ownership.owner(h) == lang]
-
-
-def objcxx_headers(repo_root: Path) -> list[Path]:
-    """The Objective-C++ headers: those ObjC owns that hold C++ too. ObjC
-    owns them; the C++ analyzer reads them as well (module docstring)."""
-    return cpp_headers(repo_root, owned=False)
 
 
 def cpp_headers(repo_root: Path, *, owned: bool = True) -> list[Path]:

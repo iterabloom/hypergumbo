@@ -24,7 +24,7 @@ import pytest
 
 from hypergumbo_lang_mainstream.c import find_c_files
 from hypergumbo_lang_mainstream.cpp import find_cpp_files
-from hypergumbo_lang_mainstream.header_owner import classify_dot_h_file
+from hypergumbo_lang_mainstream.header_owner import header_facts
 from hypergumbo_lang_mainstream.objc import find_objc_files
 
 _OBJC_HEADER = "#import <Foundation/Foundation.h>\n@interface V : NSObject\n@end\n"
@@ -114,7 +114,7 @@ def test_every_header_has_exactly_one_owner(
 ])
 def test_an_objc_marker_makes_a_header_objc(tmp_path: Path, text: str) -> None:
     (tmp_path / "x.h").write_text(text)
-    assert classify_dot_h_file(tmp_path / "x.h") == "objc"
+    assert header_facts(tmp_path / "x.h").objc
 
 
 @pytest.mark.parametrize("text", [
@@ -125,11 +125,11 @@ def test_an_objc_marker_makes_a_header_objc(tmp_path: Path, text: str) -> None:
 ])
 def test_c_syntax_is_not_objc(tmp_path: Path, text: str) -> None:
     (tmp_path / "x.h").write_text(text)
-    assert classify_dot_h_file(tmp_path / "x.h") == "c_family"
+    assert not header_facts(tmp_path / "x.h").objc
 
 
 def test_an_unreadable_header_is_c_family(tmp_path: Path) -> None:
-    assert classify_dot_h_file(tmp_path / "missing.h") == "c_family"
+    assert not header_facts(tmp_path / "missing.h").objc
 
 
 def test_one_mm_keeps_the_c_calls_through_a_c_header(tmp_path: Path) -> None:
