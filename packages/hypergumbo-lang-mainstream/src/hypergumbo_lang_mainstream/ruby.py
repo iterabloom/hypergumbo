@@ -174,7 +174,7 @@ import time
 from dataclasses import dataclass
 import posixpath
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Iterable, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Iterator, Optional
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
 from hypergumbo_core.discovery import find_files
@@ -188,6 +188,8 @@ from hypergumbo_core import resolved_by
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     skipping_failed_file,
     claim_declaration_silence,
     record_partial_parse,
@@ -4107,6 +4109,8 @@ class RubyAnalyzer(TreeSitterAnalyzer):
 
     lang = "ruby"
     file_patterns: ClassVar[list[str]] = ["*.rb"]
+    #: ``analyze`` shares the files of each per-file step among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_ruby"
 
     def register_symbol(
@@ -4178,34 +4182,47 @@ class RubyAnalyzer(TreeSitterAnalyzer):
         all_rb_files: list[Path] = list(find_ruby_files(repo_root))
         files_skipped = 0
 
-        for rb_file in all_rb_files:
+        def symbols_of(rb_file: Path) -> FileAnalysis | None:
             try:
                 source = rb_file.read_bytes()
             except OSError as e:  # pragma: no cover - IO errors hard to trigger in tests
-                files_skipped += 1
                 run.record_failed_file(
                     str(rb_file.relative_to(repo_root)),
                     f"{type(e).__name__}: {e}",
                 )
-                continue
+                return None
             rel_path = str(rb_file.relative_to(repo_root))
-            # A file whose reading raises adds nothing and is skipped.
-            with skipping_failed_file(run, rel_path, "symbols") as failure:
+            found: FileAnalysis | None = None
+            with skipping_failed_file(run, rel_path, "symbols"):
                 tree = parser.parse(source)
                 record_partial_parse(run, rel_path, tree)  # WI-bulaz
                 analysis = _extract_symbols_from_file(
                     tree, source, rel_path, run.execution_id,
                 )
                 populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-                # Every parsed file reaches the edge pass, a file that declares
-                # nothing too: an RSpec spec or a script holds only top-level
-                # calls and requires, anchored on the file (INV-zopiz).
-                file_analyses[rb_file] = analysis
-            if failure.failed:
-                files_skipped += 1
+                # Every later step parses the file again and reads no node
+                # kept here; a node cannot leave a forked worker either.
+                analysis.release_tree_nodes()
+                found = analysis
+            return found
 
-        # Build the global symbol registry, and the method keys two files
-        # declare (``_declared_once``).
+        # Every per-file step below reads only its file and what the steps
+        # before it built, and returns what it found: forked workers may share
+        # its files out (``files_in_workers``), and the results are added here
+        # in file order, step after step, as a serial run adds them.
+        def each_file(items: list[Any], step: Callable[[Any], Any]) -> list[Any]:
+            outcomes = files_in_workers(items, step, run)
+            return [
+                file_outcome(outcomes, index, item, step, run)
+                for index, item in enumerate(items)
+            ]
+
+        for rb_file, analysis in zip(all_rb_files, each_file(all_rb_files, symbols_of), strict=True):
+            if analysis is None:
+                files_skipped += 1
+            else:
+                file_analyses[rb_file] = analysis
+
         global_symbols: dict[str, Symbol] = {}
         files_declaring: dict[str, set[str]] = {}
         for analysis in file_analyses.values():
@@ -4246,16 +4263,37 @@ class RubyAnalyzer(TreeSitterAnalyzer):
         all_edges: list[Edge] = []
         all_usage_contexts: list[UsageContext] = []
 
-        for rb_file, analysis in file_analyses.items():
-            all_symbols.extend(analysis.symbols)
+        analysed = list(file_analyses.items())
 
-            # A file whose edges raise keeps its symbols and adds no edge.
-            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "edges"):
+        def stage(
+            name: str, rb_file: Path, step: Callable[[], Any],
+        ) -> tuple[Any, list[dict[str, str]], list[str]]:
+            """``step()`` inside ``skipping_failed_file`` for ``name``: what
+            it returned (``None`` if it raised) and the failed-file records
+            and warnings it added, taken back out of ``run`` so that the
+            caller adds each stage's in file order."""
+            failed_at, warned_at = len(run.failed_files), len(run.warnings)
+            found = None
+            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), name):
+                found = step()
+            failed, warned = run.failed_files[failed_at:], run.warnings[warned_at:]
+            del run.failed_files[failed_at:], run.warnings[warned_at:]
+            return found, failed, warned
+
+        def per_file(item: tuple[Path, FileAnalysis]) -> list[tuple[Any, list[dict[str, str]], list[str]]]:
+            """Every step after Pass 1 for one file (edges, Rails callbacks
+            and registrations, ActiveRecord associations, delegates), on one
+            parse of the file, each step's outcome apart (``stage``)."""
+            rb_file, analysis = item
+            parsed: list[tuple[bytes, Any]] = []
+
+            def edges() -> list[Edge]:
                 source = rb_file.read_bytes()
                 tree = parser.parse(source)
+                parsed.append((source, tree))
                 rel_path = str(rb_file.relative_to(repo_root))
 
-                edges = _extract_edges_from_file(
+                found = _extract_edges_from_file(
                     tree, source, rel_path,
                     analysis.symbol_by_name, global_symbols,
                     run.execution_id, resolver,
@@ -4266,69 +4304,67 @@ class RubyAnalyzer(TreeSitterAnalyzer):
                     shared_keys=shared_keys,
                     recorded_ancestry=recorded_ancestry,
                 )
-                # ADR-0015 Tier 1: annotate edges with dataflow access modes
                 _ruby_df = _get_dataflow_config("ruby")
                 if _ruby_df is not None:
-                    edges = _annotate_dataflow(edges, tree, source, _ruby_df)
-                all_edges.extend(edges)
+                    found = _annotate_dataflow(found, tree, source, _ruby_df)
+                return found
 
-        # Pass 2b: Extract Rails callback edges (before_action, after_action, etc.)
-        # These create dispatches_to edges from controller class -> callback method.
-        for rb_file, analysis in file_analyses.items():
-            try:
-                source = rb_file.read_bytes()
-                tree = parser.parse(source)
-            except (OSError, IOError):  # pragma: no cover
-                continue
-            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "rails callbacks"):
+            outcomes = [stage("edges", rb_file, edges)]
+            if not parsed:  # pragma: no cover - the file could not be read
+                try:
+                    source = rb_file.read_bytes()
+                    parsed.append((source, parser.parse(source)))
+                except (OSError, IOError):  # pragma: no cover
+                    return outcomes + [(None, [], [])] * 3
+            source, tree = parsed[0]
+
+            def callbacks() -> tuple[list[Edge], list[UsageContext]]:
                 callback_edges = _extract_rails_callbacks(
                     tree, source, rb_file, analysis.symbol_by_name, global_symbols,
                     resolver, run.execution_id,
                 )
-                # Calls that hand a framework a local method or class (WI-movur).
                 registrations = _extract_registration_contexts(
                     tree, source, str(rb_file.relative_to(repo_root)),
                     global_symbols, constant_ancestors,
                 )
-                all_edges.extend(callback_edges)
-                all_usage_contexts.extend(registrations)
+                return callback_edges, registrations
 
-        # Pass 2c: Extract ActiveRecord association edges (has_many, belongs_to, etc.)
-        # These create association edges from model class -> target model class.
-        for rb_file, analysis in file_analyses.items():
-            try:
-                source = rb_file.read_bytes()
-                tree = parser.parse(source)
-            except (OSError, IOError):  # pragma: no cover
-                continue
-            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "associations"):
-                assoc_edges = _extract_activerecord_associations(
-                    tree, source, rb_file, analysis.symbol_by_name, global_symbols,
-                    run.execution_id,
-                )
-                all_edges.extend(assoc_edges)
+            outcomes.append(stage("rails callbacks", rb_file, callbacks))
+            outcomes.append(stage("associations", rb_file, lambda: _extract_activerecord_associations(
+                tree, source, rb_file, analysis.symbol_by_name, global_symbols,
+                run.execution_id,
+            )))
+            outcomes.append(stage("delegates", rb_file, lambda: _extract_ruby_delegates(
+                tree, source, rb_file, analysis.symbol_by_name, global_symbols,
+                run.execution_id,
+            )))
+            return outcomes
 
-        # Pass 2d: Extract Ruby delegate edges (delegate :method, to: :association)
-        # These create references edges (meta framework_dispatch
-        # ``ruby_delegate``) from class -> target method.
-        for rb_file, analysis in file_analyses.items():
-            try:
-                source = rb_file.read_bytes()
-                tree = parser.parse(source)
-            except (OSError, IOError):  # pragma: no cover
-                continue
-            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), "delegates"):
-                delegate_edges = _extract_ruby_delegates(
-                    tree, source, rb_file, analysis.symbol_by_name, global_symbols,
-                    run.execution_id,
-                )
-                all_edges.extend(delegate_edges)
+        # One forked round for every step after Pass 1; the steps' results,
+        # failed-file records and warnings are added step after step, each in
+        # file order, as the serial loops of one step each added them.
+        steps = each_file(analysed, per_file)
 
-        # Pass 3: Extract usage contexts and route symbols with file-path filtering.
-        # Test files (spec/, test/, etc.) use get/post/delete as HTTP test helpers,
-        # NOT route definitions. Only detect routes in:
-        # 1. Route definition files (routes.rb, config/routes/*.rb)
-        # 2. Non-test app files with Sinatra-style do-block routes
+        def add(index: int) -> Iterator[Any]:
+            for outcomes in steps:
+                found, failed, warned = outcomes[index]
+                run.failed_files.extend(failed)
+                run.warnings.extend(warned)
+                if found is not None:
+                    yield found
+
+        for (_, analysis), _outcomes in zip(analysed, steps, strict=True):
+            all_symbols.extend(analysis.symbols)
+        for edges_found in add(0):
+            all_edges.extend(edges_found)
+        for callback_edges, registrations in add(1):
+            all_edges.extend(callback_edges)
+            all_usage_contexts.extend(registrations)
+        for assoc_edges in add(2):
+            all_edges.extend(assoc_edges)
+        for delegate_edges in add(3):
+            all_edges.extend(delegate_edges)
+
         for rb_file in all_rb_files:
             is_test = _is_test_directory(rb_file, repo_root)
             if is_test:
