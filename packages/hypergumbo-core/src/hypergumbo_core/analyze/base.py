@@ -258,6 +258,8 @@ from ..candidates import listed as _listed_candidates
 from ..receiver_origin import well_formed as _origin_well_formed
 from ..resolved_by import OWN_TYPE as _OWN_TYPE
 from ..symbol_resolution import HolderRegistry, NameResolver
+from ..tree_walk import iter_tree as iter_tree
+from ..tree_walk import iter_tree_with_context as iter_tree_with_context
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
 
 # Memory safety: the guard and its error live in ``memory_headroom`` (every
@@ -5068,32 +5070,6 @@ def is_grammar_available(grammar_module: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def iter_tree(root: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
-    """Iterate over all nodes in a tree-sitter tree without recursion.
-
-    Uses an explicit stack to avoid RecursionError on deeply nested code
-    (large generated or framework sources can nest deeper than Python's
-    default 1000-frame recursion limit).
-
-    Args:
-        root: The root node of the tree to traverse
-
-    Yields:
-        Each node in depth-first order.
-
-    Example:
-        for node in iter_tree(tree.root_node):
-            if node.type == "function_definition":
-                # process function...
-    """
-    stack: list["tree_sitter.Node"] = [root]
-    while stack:
-        node = stack.pop()
-        yield node
-        # Add children in reverse order so leftmost is processed first
-        stack.extend(reversed(node.children))
-
-
 def tree_ancestors(root: "tree_sitter.Node", node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
     """The nodes around ``node`` in the tree whose root is ``root``, the
     nearest first: what a climb by ``parent`` finds, by one walk down.
@@ -5202,45 +5178,6 @@ def block_prelude(node: "tree_sitter.Node", block_type: str = "block") -> Option
             prefix = text[: child.start_byte - node.start_byte]
             return " ".join(prefix.decode("utf-8", errors="replace").split())
     return None
-
-
-def iter_tree_with_context(
-    root: "tree_sitter.Node",
-    context_types: set[str],
-) -> Iterator[tuple["tree_sitter.Node", Optional["tree_sitter.Node"]]]:
-    """Iterate over nodes with parent context tracking.
-
-    Useful for edge extraction where we need to know the enclosing
-    function/method when processing call expressions.
-
-    Args:
-        root: The root node of the tree to traverse
-        context_types: Node types that establish context (e.g., {"function_definition"})
-
-    Yields:
-        Tuples of (node, context_node) where context_node is the nearest
-        ancestor matching one of context_types, or None if outside any context.
-
-    Example:
-        for node, func_ctx in iter_tree_with_context(tree.root_node, {"function_definition"}):
-            if node.type == "call_expression" and func_ctx:
-                # We know which function contains this call
-    """
-    # Stack entries: (node, current_context)
-    stack: list[tuple["tree_sitter.Node", Optional["tree_sitter.Node"]]] = [
-        (root, None)
-    ]
-    while stack:
-        node, context = stack.pop()
-
-        # Update context if this node is a context type
-        new_context = node if node.type in context_types else context
-
-        yield node, context
-
-        # Add children with updated context
-        for child in reversed(node.children):
-            stack.append((child, new_context))
 
 
 # ---------------------------------------------------------------------------
