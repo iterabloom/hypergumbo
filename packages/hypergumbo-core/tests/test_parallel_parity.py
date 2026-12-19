@@ -336,3 +336,39 @@ def test_main_harvests_inputs_from_the_analyzers_tests(
     assert out.startswith("same: _Stateless on ") and "_Stub " not in out
     assert parallel_parity.main(["--workers", "2"]) == 1
     assert "no input: _Stub (its tests write no files)" in capsys.readouterr().out
+
+
+def test_files_in_workers_gives_each_items_outcome_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hypergumbo_core.analyze.base import file_outcome, files_in_workers
+    from hypergumbo_core.ir import AnalysisRun
+
+    monkeypatch.setattr(forked_workers, "MIN_ITEMS_PER_WORKER", 1)
+    run = AnalysisRun.create(pass_id="stub", version="0")
+
+    def work(item: int) -> int:
+        if item % 2:
+            run.record_failed_file(f"f{item}", "odd")
+            run.warnings.append(f"warned {item}")
+        return item * 10
+
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", "1")
+    assert files_in_workers(range(4), work, run) is None
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", "2")
+    outcomes = files_in_workers(list(range(4)), work, run)
+    assert outcomes is not None and run.failed_files == [] and run.warnings == []
+    assert [o[0] for o in outcomes] == [0, 10, 20, 30]
+    outcomes[2] = None  # its worker failed: the item runs here
+    got = [file_outcome(outcomes, i, i, work, run) for i in range(4)]
+    assert got == [0, 10, 20, 30]
+    assert [f["path"] for f in run.failed_files] == ["f1", "f3"]
+    assert run.warnings == ["warned 1", "warned 3"]
+    assert file_outcome(None, 0, 5, work, run) == 50
+
+
+def test_an_own_loop_that_forks_opts_in() -> None:
+    class _OwnLoop(_Stub):
+        own_loop_in_workers = True
+
+    assert parallel_parity.opted_in(_OwnLoop)

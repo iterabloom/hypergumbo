@@ -426,8 +426,8 @@ def tree_sitter_analyzers() -> list[type]:
 
 def opted_in(cls: type) -> bool:
     """Whether ``cls`` lets its passes run in forked workers."""
-    return bool(getattr(cls, "keeps_no_pass_state", False)
-                or getattr(cls, "declares_pass1_state", False))
+    return any(getattr(cls, flag, False) for flag in (
+        "keeps_no_pass_state", "declares_pass1_state", "own_loop_in_workers"))
 
 
 def load(spec: str) -> Callable[[], Any]:

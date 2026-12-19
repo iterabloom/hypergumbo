@@ -363,6 +363,64 @@ _Pass1Outcome = tuple[
 _NO_FACTS: tuple[()] = ()
 
 
+def files_in_workers(
+    items: Sequence[Any],
+    work: Callable[[Any], Any],
+    run: AnalysisRun,
+) -> "Optional[list[Optional[tuple[Any, list[Dict[str, str]], list[str]]]]]":
+    """``work`` on every item of ``items`` (one file of a pass, as the caller
+    shapes it), shared among forked workers (``forked_workers``); ``None``
+    when one worker is all ``worker_count`` allows.
+
+    For analyzers that run their own loop: worker ``k`` takes every
+    ``n``-th item from the ``k``-th, and sends back per item what ``work``
+    returned with the failed-file records and warnings that item added to
+    its copy of ``run``. One slot per item, in the order of ``items``: that
+    outcome, or ``None`` where the item's worker failed, which the caller
+    then runs itself (``work`` again, in this process). So the caller adds
+    results, records and warnings in item order, as a serial loop would,
+    whichever worker finished first. ``work`` must keep what it computes in
+    what it returns (and in ``run``): what it leaves anywhere else in a
+    worker is lost.
+    """
+    workers = worker_count(len(items))
+    if workers <= 1:
+        return None
+
+    def share(k: int) -> list[tuple[int, Any]]:  # pragma: no cover - runs in a fork
+        done = []
+        for index in range(k, len(items), workers):
+            failed_at, warned_at = len(run.failed_files), len(run.warnings)
+            result = work(items[index])
+            done.append((index, (result, run.failed_files[failed_at:], run.warnings[warned_at:])))
+        return done
+
+    outcomes: list[Optional[tuple[Any, list[Dict[str, str]], list[str]]]] = [None] * len(items)
+    for part in fork_map(share, workers):
+        for index, outcome in part or ():
+            outcomes[index] = outcome
+    return outcomes
+
+
+def file_outcome(
+    outcomes: "Optional[list[Optional[tuple[Any, list[Dict[str, str]], list[str]]]]]",
+    index: int,
+    item: Any,
+    work: Callable[[Any], Any],
+    run: AnalysisRun,
+) -> Any:
+    """What ``work`` gave for ``items[index]`` of :func:`files_in_workers`:
+    the worker's result, with its failed-file records and warnings added to
+    ``run`` here, or, where no worker ran the item, ``work(item)`` now."""
+    outcome = outcomes[index] if outcomes is not None else None
+    if outcome is None:
+        return work(item)
+    result, failed, warned = outcome
+    run.failed_files.extend(failed)
+    run.warnings.extend(warned)
+    return result
+
+
 def _contiguous_shares(sizes: Sequence[int], shares: int) -> list[tuple[int, int]]:
     """Cut ``range(len(sizes))`` into at most ``shares`` runs of consecutive
     items of about equal total size, as ``(start, stop)`` pairs; none empty."""
@@ -6225,6 +6283,13 @@ class TreeSitterAnalyzer:
     #: to its serial output.
     keeps_no_pass_state: ClassVar[bool] = False
 
+    #: True for an analyzer that runs its own two-pass loop (it overrides
+    #: ``analyze``) and shares that loop's files among forked workers with
+    #: :func:`files_in_workers`. It declares nothing to the base loop; the
+    #: flag says that its forked output must equal its serial output, which
+    #: ``parallel_parity`` checks.
+    own_loop_in_workers: ClassVar[bool] = False
+
     def fresh_pass1_state(self) -> Any:
         """In a forked worker, before its first file: put empty Pass-1 state
         on ``self`` and return it, so that what the worker's files add to it
@@ -7252,32 +7317,20 @@ class TreeSitterAnalyzer:
         order of edges, effects and records, never which worker finished
         first.
         """
-        workers = worker_count(len(items))
-        if workers <= 1:
-            return None
+        def work(
+            item: "tuple[Path, tuple[FileAnalysis, dict[str, str], bytes]]",
+        ) -> "Optional[tuple[list[Edge], list[UsageContext], Any]]":  # pragma: no cover - runs in a fork
+            source_file, (analysis, import_aliases, source) = item
+            rel_path = str(source_file.relative_to(repo_root))
+            result = None
+            with skipping_failed_file(run, rel_path, "edges"):
+                result = self._file_edges_pass(
+                    parser, facts, source_file, rel_path, analysis,
+                    import_aliases, source, global_symbols, run, resolver,
+                )
+            return result
 
-        def work(k: int) -> list[tuple[int, _Pass2Outcome]]:  # pragma: no cover - runs in a fork
-            done: list[tuple[int, _Pass2Outcome]] = []
-            for index in range(k, len(items), workers):
-                source_file, (analysis, import_aliases, source) = items[index]
-                rel_path = str(source_file.relative_to(repo_root))
-                failed_at, warned_at = len(run.failed_files), len(run.warnings)
-                result = None
-                with skipping_failed_file(run, rel_path, "edges"):
-                    result = self._file_edges_pass(
-                        parser, facts, source_file, rel_path, analysis,
-                        import_aliases, source, global_symbols, run, resolver,
-                    )
-                done.append((index, (
-                    result, run.failed_files[failed_at:], run.warnings[warned_at:],
-                )))
-            return done
-
-        outcomes: list[Optional[_Pass2Outcome]] = [None] * len(items)
-        for share in fork_map(work, workers):
-            for index, outcome in share or ():
-                outcomes[index] = outcome
-        return outcomes
+        return files_in_workers(items, work, run)
 
     def _file_edges_pass(
         self,
