@@ -6448,8 +6448,12 @@ def _extract_tree_symbols(
     )
     symbols.append(module_symbol)
 
-    # Track nodes we've already processed as route handlers (to avoid duplicates)
-    processed_handlers: set[int] = set()
+    # Track nodes we've already processed as route handlers (to avoid duplicates).
+    # The nodes themselves, not their ``id()``: a ``Node`` hashes and compares
+    # by the syntax node it stands for, while the walk below makes a new Python
+    # object for each node it visits and lets it go, so an ``id()`` names no
+    # node once the object is freed and a later node can be given the same one.
+    processed_handlers: set["tree_sitter.Node"] = set()
     # ``module.exports = { k: function () {} }``: the key functions it exports.
     commonjs_objects = _commonjs_exported_objects(tree.root_node, source)
     commonjs_exported: list[Symbol] = []
@@ -6462,7 +6466,7 @@ def _extract_tree_symbols(
 
     for node in iter_tree(tree.root_node):
         # Skip nodes we've already processed as route handlers
-        if id(node) in processed_handlers:
+        if node in processed_handlers:
             continue
 
         # Express-style route handler detection: app.get('/path', handler)
@@ -6473,7 +6477,7 @@ def _extract_tree_symbols(
                 handler_node, handler_name, is_external = _find_route_handler_in_call(node, source)
                 if handler_node:
                     # Mark the handler as processed to avoid extracting it again
-                    processed_handlers.add(id(handler_node))
+                    processed_handlers.add(handler_node)
                     websocket = _route_options_websocket(node, source)
 
                     if is_external:
@@ -6684,7 +6688,7 @@ def _extract_tree_symbols(
                         # (named after its variable), so mark it processed to
                         # keep the bare anonymous-callback branch below from
                         # re-emitting it.
-                        processed_handlers.add(id(value_node))
+                        processed_handlers.add(value_node)
                     elif _is_module_level_declaration(node):
                         # A module-level value declaration (const/let/var X =
                         # ...; or a bare `let s;`) that is NOT a function emits
@@ -7157,7 +7161,7 @@ def _extract_tree_symbols(
                     cyclomatic_complexity=compute_cyclomatic_complexity(node, lang),
                     meta={"anonymous": True},
                 ))
-                processed_handlers.add(id(node))
+                processed_handlers.add(node)
 
     # Mark symbols as is_exported=True when their defining declaration sits
     # under a top-level export_statement (WI-nimug / WI-zimum).

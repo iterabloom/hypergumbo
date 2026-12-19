@@ -545,7 +545,7 @@ def _fsharp_type_text(node: "tree_sitter.Node", source: bytes) -> str:
     (WI-sidus; core's ``without_comments`` reads C-style comments only, and a
     language-blind ``(* ... *)`` rule would eat C's ``(*)(int)``)."""
     cuts = [(c.start_byte, c.end_byte) for c in iter_tree(node)
-            if c is not node and "comment" in c.type]
+            if c != node and "comment" in c.type]
     if not cuts:
         return " ".join(node_text(node, source).split())
     parts, pos = [], node.start_byte
