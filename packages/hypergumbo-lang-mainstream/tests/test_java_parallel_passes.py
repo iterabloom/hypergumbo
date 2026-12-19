@@ -49,6 +49,6 @@ def test_forked_passes_give_the_serial_output(
 
 def test_a_file_record_crosses_without_its_tree() -> None:
     record = _JavaFileSymbols(b"class A {}", {}, {}, [], [], tree=object())
-    copy = pickle.loads(pickle.dumps(record))
+    copy = pickle.loads(pickle.dumps(record))  # noqa: S301 - our own bytes
     assert copy.tree is None and copy.source == b"class A {}"
     assert record.tree is not None
