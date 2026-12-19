@@ -60,7 +60,7 @@ def test_unresolved_calls_name_candidates_and_say_which_may_cross() -> None:
     crossing = [c for c in calls["calls"] if c["may_cross"]]
     assert crossing[0]["candidates"] == [b1["id"]]
     assert crossing[0]["callee"] == "self.b1"
-    same = [c for c in calls["calls"] if not c["may_cross"]][0]
+    same = next(c for c in calls["calls"] if not c["may_cross"])
     assert same["callee"] == "Thing.a1" and same["line"] == 3
     assert payload["summary"]["unresolved_may_cross"] == 1
 
