@@ -6159,6 +6159,67 @@ class TreeSitterAnalyzer:
         """
         return []
 
+    # -- Template methods: explicit pass-1 facts (parallel-ready Pass 2) ----
+
+    def pass2_facts(self) -> Optional[Any]:
+        """The facts of this run's Pass 1 that Pass 2 reads, as one bundle.
+
+        Template method. ``None`` (the default) says the analyzer has not
+        declared them: its Pass 2 reads whatever it keeps on ``self`` and
+        runs through :meth:`extract_edges_from_file`, one file after another
+        in this process.
+
+        An analyzer that returns a bundle instead promises three things,
+        which are what let a Pass 2 file run anywhere the bundle is (a
+        forked worker included) and still give a serial run's output:
+
+        1. :meth:`extract_file_edges` reads cross-file facts from the bundle
+           and the arguments the base loop passes, never from state another
+           file's Pass 2 writes;
+        2. everything Pass 2 of a file leaves behind besides its edges and
+           usage contexts comes back as that file's *effects*, and
+           :meth:`merge_file_effects` folds them into the run, file by file
+           in the order of the files;
+        3. whatever else Pass 2 changes is a memo: lost with a worker, it
+           is computed again, with the same answer.
+
+        Called once, after Pass 1 and the field and method-return registries,
+        before the first file of Pass 2.
+        """
+        return None
+
+    def extract_file_edges(
+        self,
+        facts: Any,
+        tree: "tree_sitter.Tree",
+        source: bytes,
+        file_path: Path,
+        rel_path: str,
+        local_symbols: dict[str, Symbol],
+        global_symbols: dict[str, Symbol],
+        run: AnalysisRun,
+        import_aliases: dict[str, str],
+        resolver: NameResolver,
+    ) -> tuple[list[Edge], Any]:
+        """Pass 2 of one file for an analyzer that declares its facts
+        (:meth:`pass2_facts`): the file's edges, and its effects for
+        :meth:`merge_file_effects`. The arguments after ``facts`` are those
+        of :meth:`extract_edges_from_file`.
+
+        The default runs :meth:`extract_edges_from_file` and has no effects,
+        right for an analyzer whose Pass 2 keeps nothing of its own."""
+        return self.extract_edges_from_file(
+            tree, source, file_path, rel_path, local_symbols, global_symbols,
+            run, import_aliases, resolver,
+        ), None
+
+    def merge_file_effects(self, facts: Any, effects: Any) -> None:
+        """Fold one file's Pass 2 effects (:meth:`extract_file_edges`) into
+        the run. Called for every file whose Pass 2 finished, in the order
+        of the files, so a list it extends comes out in a serial run's
+        order. Default: nothing to fold."""
+        return None
+
     # -- Field type resolution helpers --------------------------------------
 
     def resolve_receiver_type(
@@ -6850,6 +6911,7 @@ class TreeSitterAnalyzer:
         all_edges: list[Edge] = []
         all_contexts: list[UsageContext] = []
         resolver = self.resolver_class(global_symbols)
+        facts = self.pass2_facts()
 
         stage_begin(
             "pass 2/2 edges", total=len(file_analyses),
@@ -6866,29 +6928,15 @@ class TreeSitterAnalyzer:
 
             rel_path = str(source_file.relative_to(repo_root))
             # A file whose Pass 2 raises keeps its symbols (Pass 1 finished
-            # them) and loses its edges and usage contexts, both appended
-            # only once both are computed.
+            # them) and loses its edges, usage contexts and effects, all
+            # added only once all are computed.
             with skipping_failed_file(run, rel_path, "edges"):
-                _, tree = self.parse_source(parser, source)
-                self._current_file_symbols = analysis.symbols
-                if isinstance(resolver, NameResolver):
-                    # The own-file step of the shared lookup (WI-gizon): every
-                    # form a symbol's path takes while analyzers run.
-                    resolver.current_file = (str(source_file), rel_path)
-                edges = self.extract_edges_from_file(
-                    tree, source, source_file, rel_path,
-                    analysis.symbol_by_name, global_symbols, run,
-                    import_aliases, resolver,
+                edges, contexts, effects = self._file_edges_pass(
+                    parser, facts, source_file, rel_path, analysis,
+                    import_aliases, source, global_symbols, run, resolver,
                 )
-                # ADR-0015 Tier 1: automatic dataflow annotation from AST context
-                df_config = get_dataflow_config(self.lang)
-                if df_config is not None:
-                    edges = annotate_dataflow(edges, tree, source, df_config)
-
-                # 6. Usage contexts
-                contexts = self.extract_usage_contexts_from_file(
-                    tree, source, source_file, analysis.symbol_by_name,
-                )
+                if facts is not None:
+                    self.merge_file_effects(facts, effects)
                 all_edges.extend(edges)
                 all_contexts.extend(contexts)
         stage_end()
@@ -6977,6 +7025,54 @@ class TreeSitterAnalyzer:
         import_aliases = self.get_import_aliases(tree, source)
         analysis.release_tree_nodes()
         return analysis, import_aliases, source
+
+    def _file_edges_pass(
+        self,
+        parser: "tree_sitter.Parser",
+        facts: Optional[Any],
+        source_file: Path,
+        rel_path: str,
+        analysis: FileAnalysis,
+        import_aliases: dict[str, str],
+        source: bytes,
+        global_symbols: dict[str, Symbol],
+        run: AnalysisRun,
+        resolver: NameResolver,
+    ) -> tuple[list[Edge], list[UsageContext], Any]:
+        """Pass 2 of one file: parse, extract its edges, annotate their
+        dataflow, extract its usage contexts. Returns the edges, the
+        contexts and, for an analyzer that declares its Pass-1 facts
+        (``facts`` not ``None``), the file's effects, which the caller
+        merges (:meth:`merge_file_effects`)."""
+        _, tree = self.parse_source(parser, source)
+        self._current_file_symbols = analysis.symbols
+        if isinstance(resolver, NameResolver):
+            # The own-file step of the shared lookup (WI-gizon): every
+            # form a symbol's path takes while analyzers run.
+            resolver.current_file = (str(source_file), rel_path)
+        effects: Any = None
+        if facts is None:
+            edges = self.extract_edges_from_file(
+                tree, source, source_file, rel_path,
+                analysis.symbol_by_name, global_symbols, run,
+                import_aliases, resolver,
+            )
+        else:
+            edges, effects = self.extract_file_edges(
+                facts, tree, source, source_file, rel_path,
+                analysis.symbol_by_name, global_symbols, run,
+                import_aliases, resolver,
+            )
+        # ADR-0015 Tier 1: automatic dataflow annotation from AST context
+        df_config = get_dataflow_config(self.lang)
+        if df_config is not None:
+            edges = annotate_dataflow(edges, tree, source, df_config)
+
+        # 6. Usage contexts
+        contexts = self.extract_usage_contexts_from_file(
+            tree, source, source_file, analysis.symbol_by_name,
+        )
+        return edges, contexts, effects
 
     # -- Registration helper -----------------------------------------------
 

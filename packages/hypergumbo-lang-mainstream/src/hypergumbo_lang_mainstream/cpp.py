@@ -4934,6 +4934,29 @@ def _cpp_undefined_forward_classes(
     return [sym for _key, sym in sorted(first.values(), key=lambda pair: pair[0])]
 
 
+class CppPass2Facts(NamedTuple):
+    """What C++ Pass 2 reads from the run's Pass 1 besides the base loop's
+    arguments (``CppAnalyzer.pass2_facts``). Every field is complete once
+    Pass 1 ends, and Pass 2 only asks it questions: ``templates`` and
+    ``include_closure`` fill memo tables as they answer, which a worker may
+    lose and compute again with the same answer."""
+
+    templates: Optional[_CppTemplateMembers]
+    namespaces: "frozenset[str] | set[str]"
+    constructed_parts: dict[str, Optional[_CppConstructedParts]]
+    include_closure: Optional[IncludeClosure]
+
+
+class CppFileEffects(NamedTuple):
+    """What C++ Pass 2 of one file leaves for the run besides its edges
+    (``CppAnalyzer.extract_file_edges``): its import table, keyed by the
+    path as ``Symbol.path`` spells it, and the dispatch-table variables it
+    drew calls from (``table_symbols`` of ``_extract_edges_from_tree``)."""
+
+    import_scopes: dict[str, ImportScope]
+    table_symbols: list[Symbol]
+
+
 class CppAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based C++ analyzer.
 
@@ -5200,6 +5223,55 @@ class CppAnalyzer(TreeSitterAnalyzer):
             if sym_is_source and not existing_is_source:
                 global_symbols[symbol.name] = symbol  # pragma: no cover
 
+    def pass2_facts(self) -> CppPass2Facts:
+        """The Pass-1 facts C++ Pass 2 reads (``CppPass2Facts``)."""
+        return CppPass2Facts(
+            templates=self._templates,
+            namespaces=self._namespaces or frozenset(),
+            constructed_parts=self._constructed_parts or {},
+            include_closure=self._include_closure,
+        )
+
+    def extract_file_edges(
+        self,
+        facts: CppPass2Facts,
+        tree: "tree_sitter.Tree",
+        source: bytes,
+        file_path: Path,
+        rel_path: str,
+        local_symbols: dict[str, Symbol],
+        global_symbols: dict,
+        run: AnalysisRun,
+        import_aliases: dict[str, str],
+        resolver: NameResolver,
+    ) -> tuple[list[Edge], CppFileEffects]:
+        """Pass 2 of one file from ``facts`` alone: its edges, and its
+        import table and dispatch-table variables as its effects, which
+        ``merge_file_effects`` adds to the run's."""
+        effects = CppFileEffects(import_scopes={}, table_symbols=[])
+        edges = _extract_edges_from_tree(
+            tree, source, file_path, rel_path,
+            local_symbols, global_symbols, run, resolver,
+            namespace_aliases=import_aliases,
+            field_type_registry=getattr(self, "_field_type_registry", None),
+            file_symbols=self.file_symbols(local_symbols),
+            import_scopes=effects.import_scopes,
+            constructed_parts=facts.constructed_parts,
+            templates=facts.templates,
+            run_namespaces=facts.namespaces,
+            include_closure=facts.include_closure,
+            table_symbols=effects.table_symbols,
+        )
+        return edges, effects
+
+    def merge_file_effects(self, facts: CppPass2Facts, effects: CppFileEffects) -> None:
+        """Add one file's import table and dispatch-table variables to the
+        run's (``_import_scopes``, ``_table_symbols``), in file order."""
+        if self._import_scopes is not None:
+            self._import_scopes.update(effects.import_scopes)
+        if self._table_symbols is not None:
+            self._table_symbols.extend(effects.table_symbols)
+
     def extract_edges_from_file(
         self,
         tree: "tree_sitter.Tree",
@@ -5212,19 +5284,15 @@ class CppAnalyzer(TreeSitterAnalyzer):
         import_aliases: dict[str, str],
         resolver: NameResolver,
     ) -> list[Edge]:
-        return _extract_edges_from_tree(
-            tree, source, file_path, rel_path,
-            local_symbols, global_symbols, run, resolver,
-            namespace_aliases=import_aliases,
-            field_type_registry=getattr(self, "_field_type_registry", None),
-            file_symbols=self.file_symbols(local_symbols),
-            import_scopes=self._import_scopes,
-            constructed_parts=self._constructed_parts or {},
-            templates=self._templates,
-            run_namespaces=self._namespaces or frozenset(),
-            include_closure=self._include_closure,
-            table_symbols=self._table_symbols,
+        """One file's edges, its effects merged at once: what a caller
+        outside the base loop (a test, another analyzer) gets."""
+        facts = self.pass2_facts()
+        edges, effects = self.extract_file_edges(
+            facts, tree, source, file_path, rel_path, local_symbols,
+            global_symbols, run, import_aliases, resolver,
         )
+        self.merge_file_effects(facts, effects)
+        return edges
 
     def get_import_aliases(
         self,
