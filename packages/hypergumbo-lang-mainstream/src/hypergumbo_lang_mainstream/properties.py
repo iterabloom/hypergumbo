@@ -183,6 +183,9 @@ class PropertiesAnalyzer(TreeSitterAnalyzer):
 
     lang = "properties"
     file_patterns: ClassVar[list[str]] = ["*.properties"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "properties"
 
     def extract_symbols_from_file(

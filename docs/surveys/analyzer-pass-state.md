@@ -110,3 +110,18 @@ So for C++ a parallel pass 2 needs from pass 1: the file analyses and global reg
 - Whether the lazily filled caches of Circom, Scala, Swift, VHDL and Rust answer the same whatever order files ask in.
 - The 33 own-loop analyzers' state: they are out of reach of a base-class parallel loop until they move onto it.
 - Pass-2 mutation of pass-1 `Symbol` objects, for any analyzer: a parallel run's output compared with a serial run's is the check.
+
+## What a serial-versus-forked comparison found (2026-12-19)
+
+`python -m hypergumbo_core.parallel_parity --trial` ran every tree-sitter analyzer serially and with 2 and 3 forked workers on the trees its own unit tests write, treating each as if it kept no state between files (`keeps_no_pass_state`):
+
+| Outcome | Analyzers |
+|---|---|
+| Same output (47 of the 49 that look stateless above) | opted in with `keeps_no_pass_state` |
+| Same output, but keeps state by the table above | Ada, Bash, SQL, Verilog, VHDL (lazily filled caches; each needs a reading before it opts in) |
+| Different output | BitBake (listed above as stateless: Pass 1 fills the module-level `_pending_ref_store`, which this survey's static pass does not see), Clojure, Dart, Elixir, Erlang, F#, Groovy, Markdown, Nim, OCaml, Perl, requirements files, Rust, Scala, Solidity, Swift |
+| Not compared: grammar not installed | Circom, Lean, Wolfram (grammars built from source) |
+| Not compared: own loop, so no worker forks | the 33 listed above |
+
+A match covers the input the tests write and nothing more; a difference is a fact.
+
