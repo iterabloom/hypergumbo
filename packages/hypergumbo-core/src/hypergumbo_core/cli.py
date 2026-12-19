@@ -14990,7 +14990,10 @@ def run_survey(
         else:
             budget_base = str(out_path)
 
-        # Generate each budget file from full behavior map
+        # Generate each budget file from full behavior map. The tiers share
+        # what they derive from the symbols and edges alone.
+        from .compact import TierInputs
+        tier_inputs = TierInputs(all_symbols, all_edges)
         for budget_spec in budget_specs:
             try:
                 target_tokens = parse_tier_spec(budget_spec)
@@ -14998,7 +15001,8 @@ def run_survey(
                 if gzip_output:
                     budget_path = Path(str(budget_path) + ".gz")
                 tiered_map = format_tiered_behavior_map(
-                    behavior_map, all_symbols, all_edges, target_tokens
+                    behavior_map, all_symbols, all_edges, target_tokens,
+                    inputs=tier_inputs,
                 )
                 if tiered_map["tier_tokens_used"] > target_tokens:
                     # One node is left and the file is still over: what does
@@ -15031,6 +15035,9 @@ def run_survey(
             except ValueError:
                 # Skip invalid tier specs silently
                 pass
+        # The shared inputs hold the symbols and edges and their
+        # centralities; let them go with the tiers.
+        del tier_inputs
 
     # Apply compact mode if requested (modifies main output only)
     if compact:

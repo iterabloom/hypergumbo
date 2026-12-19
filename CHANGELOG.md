@@ -17,6 +17,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`sketch` reads its survey once.** The sketch and its 4x and 16x comparison sketches share the parsed survey, its file index, and the Symbols, Edges, coverage and file rankings built from it, where each used to read and rebuild them. The sketch step on a Firefox `dom/media` survey (316 MB) went from 55 s to 36 s, with the same output.
 - **Survey files are written with the C JSON encoder where Python has one that indents (3.13 and later)**, a few hundred records at a time, so the text is byte for byte what `json.dump(indent=2, sort_keys=True)` wrote and the whole text is never held. Rewriting the 316 MB survey takes 2.1 s instead of 5.8 s.
 - **Linkers mask comments faster.** The masker walks the tree with a cursor and blanks each comment in one step, and a linker can name literal text its patterns need, so a file without it is read but not parsed; the N-API linker does. On Firefox `dom/media` the linkers took 17 s instead of 26 s, with the same edges.
+- **Budget tiers are chosen faster, with the same result.** The connectivity selection keeps each candidate's selected neighbours as it goes and scores afresh only the candidates that join components, instead of scoring every candidate at every step; and the tiers of one survey share the eligible symbols and both centralities. The 4k, 16k and 64k tiers of Firefox `dom/media` took 9.4 s instead of 26.2 s, byte for byte the same files.
 
 ## [11.3.0] - 2026-12-18
 
