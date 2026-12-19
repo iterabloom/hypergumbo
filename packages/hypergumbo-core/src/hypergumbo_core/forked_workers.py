@@ -22,6 +22,17 @@ object to the permanent generation, so a collection in a child does not
 write to (and so copy) the pages holding the parent's objects; the parent
 unfreezes once every child has been forked.
 
+Process-wide tables a child adds to
+-----------------------------------
+Some facts a child computes land in a table of its own process rather than
+in what ``work`` returns: ``module_sets`` records each list of headers a C or
+C++ call could come from, by a content hash the call's edge carries, and
+finalize writes the list for every hash an edge names. Such a table is
+registered with :func:`share_back`; a child sends back the entries it added,
+and the parent adds them to its own table (``setdefault``) before it returns
+that child's result. A registered table must be a dict that only ever gains
+entries, since a child sends what lies past the length it had at the fork.
+
 Forking a process that runs other threads
 -----------------------------------------
 The analyzers of one run share a thread pool, so the fork happens while
@@ -42,6 +53,7 @@ process, Windows has no fork) the work runs serially unless
 from __future__ import annotations
 
 import gc
+import itertools
 import os
 import pickle
 import selectors
@@ -55,6 +67,18 @@ DEFAULT_MAX_WORKERS = 8
 #: Fewer items than this per worker, and the fork and the pickling cost more
 #: than the work they share.
 MIN_ITEMS_PER_WORKER = 16
+
+#: The process-wide tables a child sends its new entries of back to the
+#: parent (:func:`share_back`).
+_SHARED_BACK: list[dict[Any, Any]] = []
+
+
+def share_back(table: dict[Any, Any]) -> dict[Any, Any]:
+    """Register a process-wide, add-only ``table``: the entries a forked
+    child of :func:`fork_map` adds to it are added to the parent's. Returns
+    the table, so a module can register it where it defines it."""
+    _SHARED_BACK.append(table)
+    return table
 
 
 def available_cpus() -> int:
@@ -127,8 +151,14 @@ def fork_map(work: Callable[[int], Any], n: int) -> list[Optional[Any]]:
 def _child(work: Callable[[int], Any], index: int, write_end: int) -> None:  # pragma: no cover - runs in a fork
     """Run ``work(index)`` in a forked child, send the pickled result and exit."""
     code = 0
+    marks = [len(table) for table in _SHARED_BACK]
     try:
-        payload = pickle.dumps(work(index), protocol=pickle.HIGHEST_PROTOCOL)
+        result = work(index)
+        added = [
+            list(itertools.islice(table.items(), mark, None))
+            for table, mark in zip(_SHARED_BACK, marks, strict=True)
+        ]
+        payload = pickle.dumps((result, added), protocol=pickle.HIGHEST_PROTOCOL)
     except BaseException as exc:  # the parent redoes the work
         sys.stderr.write(f"hypergumbo: worker {index} failed ({type(exc).__name__}: {exc}); "
                          f"its share runs in the main process\n")
@@ -162,10 +192,15 @@ def _read_all(readers: list[int]) -> list[bytes]:
 
 
 def _result(raw: bytes) -> Optional[Any]:
-    """The child's result, ``None`` for an empty or broken payload."""
+    """The child's result, ``None`` for an empty or broken payload; the
+    entries it added to the shared-back tables join the parent's."""
     if not raw:
         return None
     try:
-        return pickle.loads(raw)  # noqa: S301 - written by our own child
+        result, added = pickle.loads(raw)  # noqa: S301 - written by our own child
     except Exception:  # pragma: no cover - a child killed mid-write
         return None
+    for table, entries in zip(_SHARED_BACK, added, strict=True):
+        for key, value in entries:
+            table.setdefault(key, value)
+    return result

@@ -98,3 +98,26 @@ def test_locks_are_new_in_a_child() -> None:
 
 def test_an_empty_payload_is_no_result() -> None:
     assert forked_workers._result(b"") is None
+
+
+def test_entries_a_child_adds_to_a_shared_back_table_reach_the_parent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    table = {"kept": "before the fork"}
+    monkeypatch.setattr(forked_workers, "_SHARED_BACK", [])
+    assert forked_workers.share_back(table) is table
+
+    def work(i: int) -> int:
+        table[f"from-{i}"] = i
+        table["kept"] = "changed in a child"  # not new: not sent back
+        return i
+
+    assert fork_map(work, 2) == [0, 1]
+    assert table == {"kept": "before the fork", "from-0": 0, "from-1": 1}
+
+
+def test_module_sets_made_in_a_worker_expand_in_the_parent() -> None:
+    from hypergumbo_core.module_sets import expand_module_slot, module_slot
+
+    (handle,) = fork_map(lambda i: module_slot(["forked_a.h", f"forked_b{os.getpid()}.h"]), 1)
+    assert expand_module_slot(handle).startswith("forked_a.h,forked_b")
