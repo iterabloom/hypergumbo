@@ -140,6 +140,7 @@ from . import __version__
 from .axis_meta_keys import call_family_edge_types, per_call_site_keys
 from .resolved_by import RESOLVED_BY_KEY, RESOLVED_BY_VALUES_KEY, require_declared
 from .identity_schemes import STABLE_ID_PREFIX
+from .forked_workers import before_fork
 
 StableId = NewType("StableId", str)
 """A ``Symbol.stable_id`` value (ADR-0035): ``hgstableid<N>:<16hex>``, or
@@ -1135,6 +1136,7 @@ def format_legacy_dst(ref: ExternalRef) -> str:
     )
 
 
+@before_fork
 @functools.lru_cache(maxsize=1)
 def _known_languages_for_evidence() -> "frozenset[str]":
     """Memoized language catalog for central-stamping ``evidence_lang`` at
@@ -1142,7 +1144,8 @@ def _known_languages_for_evidence() -> "frozenset[str]":
     union set on every call, so it is cached here — the stamp only ever yields
     ``None`` or a real catalog member and ``spec_validator`` re-checks the live
     catalog, so a stale cache stays correctness-safe (the analyzer/linker registry
-    is not mutated after discovery)."""
+    is not mutated after discovery). Filled before a fork (``before_fork``),
+    so forked workers inherit it rather than each loading the catalog."""
     from hypergumbo_core.catalog import all_known_languages
     return all_known_languages()
 

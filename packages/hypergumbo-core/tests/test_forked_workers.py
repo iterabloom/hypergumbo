@@ -159,3 +159,26 @@ def test_stats_count_forked_and_failed_workers(monkeypatch: pytest.MonkeyPatch) 
 
     fork_map(work, 3)
     assert forked_workers.stats == {"workers": 3, "failed": 1}
+
+
+def test_before_fork_fills_a_memo_once_in_the_parent(monkeypatch) -> None:
+    """A registered fill runs in the parent before each fork, so the
+    children see its memo filled and never fill it themselves."""
+    memo: dict[str, int] = {}
+    calls: list[int] = []
+
+    def fill() -> None:
+        calls.append(os.getpid())
+        memo.setdefault("value", 42)
+
+    monkeypatch.setattr(forked_workers, "_BEFORE_FORK", [])
+    assert forked_workers.before_fork(fill) is fill
+    results = forked_workers.fork_map(lambda index: (memo.get("value"), len(calls)), 2)
+    assert results == [(42, 1), (42, 1)]
+    assert calls == [os.getpid()]
+
+
+def test_the_language_catalog_is_filled_before_a_fork() -> None:
+    from hypergumbo_core import ir
+
+    assert ir._known_languages_for_evidence in forked_workers._BEFORE_FORK

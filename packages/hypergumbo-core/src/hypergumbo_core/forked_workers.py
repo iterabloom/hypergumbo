@@ -37,6 +37,15 @@ A table whose module a child imports after the fork is sent whole, and the
 parent imports that module to have the table to add to: a worker's first
 import of a module must not lose what it adds there.
 
+Setup done once, before the first fork
+--------------------------------------
+Some memos are loaded on first use and then kept for the process: the
+language catalog that ``Edge.create`` reads loads every analyzer module (one
+to three seconds). Filled in a child, such a memo is lost with it, and every
+child of every fork pays for it again. A module registers the function that
+fills it with :func:`before_fork`, and :func:`fork_map` calls each one in the
+parent before it forks, so the children inherit the memo filled.
+
 Forking a process that runs other threads
 -----------------------------------------
 The analyzers of one run share a thread pool, so the fork happens while
@@ -92,6 +101,20 @@ _SHARED_BACK: dict[str, dict[Any, Any]] = {}
 #: itself). A run whose output matches a serial run's proves little if no
 #: worker ran or one fell back, so ``parallel_parity`` reads these.
 stats: dict[str, int] = {"workers": 0, "failed": 0}
+
+#: What :func:`fork_map` calls before it forks (:func:`before_fork`).
+_BEFORE_FORK: list[Callable[[], Any]] = []
+
+
+def before_fork(fill: Callable[[], Any]) -> Callable[[], Any]:
+    """Register ``fill``, a function that fills a process-wide memo, to be
+    called in the parent before :func:`fork_map` forks, so its children
+    inherit the memo filled instead of each filling it again. ``fill`` must
+    be cheap once its memo is full (it is called before every fork) and
+    change nothing a run's output reads. Returns ``fill``, so it can be used
+    as a decorator."""
+    _BEFORE_FORK.append(fill)
+    return fill
 
 
 def share_back(table: dict[Any, Any], name: str) -> dict[Any, Any]:
@@ -158,6 +181,8 @@ def fork_map(work: Callable[[int], Any], n: int) -> list[Optional[Any]]:
     parent could not unpickle; ``work``'s own results must not be ``None``
     for the two to be told apart.
     """
+    for fill in _BEFORE_FORK:
+        fill()
     readers: list[int] = []
     pids: list[int] = []
     gc.freeze()
