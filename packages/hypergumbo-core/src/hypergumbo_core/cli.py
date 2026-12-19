@@ -1183,7 +1183,20 @@ def _validate_require_sections(require_sections: "list[str] | None") -> int | No
 
 @_restores_declaration
 def cmd_sketch(args: argparse.Namespace) -> int:
-    """Generate token-budgeted Markdown sketch to stdout."""
+    """Generate token-budgeted Markdown sketch to stdout.
+
+    The sketch and its 4x and 16x comparison sketches are built from one
+    survey, so they share its read and the budget-independent work done on it
+    (:func:`sketch.shared_map_reads`).
+    """
+    from .sketch import shared_map_reads
+
+    with shared_map_reads():
+        return _cmd_sketch(args)
+
+
+def _cmd_sketch(args: argparse.Namespace) -> int:
+    """:func:`cmd_sketch` inside its shared map reads."""
     repo_root = Path(args.path).resolve()
 
     if not repo_root.exists():
