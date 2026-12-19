@@ -23,6 +23,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Changed
 
+- **The BitBake, requirements-file and Markdown analyzers read files in forked worker processes**, both passes: Pass 1 hands back the references (BitBake) or edges (the other two) it collects for later, merged in file order.
 - **The JavaScript/TypeScript analyzer reads files in forked worker processes** in its symbol, edge and usage-context passes over JS/TS files (Svelte and Vue components stay serial). On zod (773 files) it takes 9.2 s on 4 cores instead of 20.5 s, and on Express 2.9 s instead of 5.6 s, with the same symbols, edges, usage contexts and import scopes.
 - **The Java analyzer reads files in forked worker processes**, both passes, in its own loop. A worker's Pass-1 record comes back without its syntax tree, which is parsed again where it arrives. On Apache Commons Lang (665 Java files) it takes 13 s on 4 cores instead of 25 s, with the same symbols, edges and import scopes; the work between the passes stays serial.
 - **The Go analyzer reads files in forked worker processes**, both passes, in its own loop (`files_in_workers` shares out the files of a loop that is not the base class's; each file's results are added in file order). On Prometheus (787 Go files) it takes 22 s on 4 cores instead of 63 s, with the same symbols, edges, usage contexts and import scopes.
