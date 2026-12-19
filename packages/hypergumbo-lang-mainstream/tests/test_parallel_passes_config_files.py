@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The CSS, JSON, XML, TOML and Ansible analyzers share their single pass's
-files among forked workers and give the serial output: the same symbols,
-edges and failed-file records, in the same order."""
+"""The CSS, JSON, XML, TOML, Ansible and Dockerfile analyzers share their
+single pass's files among forked workers and give the serial output: the
+same symbols, edges and failed-file records, in the same order. A Dockerfile
+stage named by a later Dockerfile still links to it: the links are drawn in
+the parent, in file order, on the stages of the files before."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,6 +13,7 @@ import pytest
 import hypergumbo_core.forked_workers as forked_workers
 from hypergumbo_core.parallel_parity import output_of
 from hypergumbo_lang_mainstream.css import CSSAnalyzer
+from hypergumbo_lang_mainstream.dockerfile import DockerfileAnalyzer
 from hypergumbo_lang_mainstream.json_config import JsonTreeSitterAnalyzer
 from hypergumbo_lang_mainstream.toml_config import TomlAnalyzer
 from hypergumbo_lang_mainstream.xml_config import XmlAnalyzer
@@ -66,6 +69,13 @@ TREES: dict[str, dict[str, str]] = {
         "roles/web/handlers/main.yml": "- name: restart nginx\n  service:\n    name: nginx\n",
         "roles/web/tasks/extra.yml": "- name: Extra\n  debug:\n    msg: hi\n",
     },
+    "dockerfile": {
+        "a/Dockerfile": "FROM alpine AS base\nARG VERSION\nENV A=1 B=2\nEXPOSE 80\n",
+        "b/Dockerfile": "FROM base AS build\nCOPY --from=base /x /y\nRUN make\n",
+        "c/Dockerfile": "FROM build\nCOPY --from=build /app /app\nFROM scratch AS final\n"
+                        "COPY --from=0 /app /app\n",
+        "d/Dockerfile.prod": "COPY --from=base /early /early\nFROM base\nEXPOSE 443\n",
+    },
 }
 
 ANALYZERS = {
@@ -74,6 +84,7 @@ ANALYZERS = {
     "xml": XmlAnalyzer,
     "toml": TomlAnalyzer,
     "ansible": AnsibleAnalyzer,
+    "dockerfile": DockerfileAnalyzer,
 }
 
 
@@ -103,3 +114,22 @@ def test_forked_files_give_the_serial_output(
         assert output_of(analyzer().analyze(repo)) == serial
         assert forked_workers.stats["workers"] and not forked_workers.stats["failed"]
 
+
+def test_a_dockerfile_stage_links_to_a_stage_of_an_earlier_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = _repo(tmp_path, TREES["dockerfile"])
+    monkeypatch.setattr(forked_workers, "MIN_ITEMS_PER_WORKER", 1)
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", "3")
+    result = DockerfileAnalyzer().analyze(repo)
+    path_of = {sym.id: sym.path for sym in result.symbols}
+    crossing = {
+        (path_of[edge.src], path_of[edge.dst], edge.evidence_type)
+        for edge in result.edges
+        if path_of[edge.src] != path_of[edge.dst]
+    }
+    assert ("b/Dockerfile", "a/Dockerfile", "dockerfile_from") in crossing
+    assert ("b/Dockerfile", "a/Dockerfile", "dockerfile_copy_from") in crossing
+    # A COPY --from before the file's first FROM has no stage to link from.
+    assert not any(src == "d/Dockerfile.prod" and kind == "dockerfile_copy_from"
+                   for src, _, kind in crossing)
