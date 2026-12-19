@@ -16,6 +16,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - No queued analyzer starts after another runs out of memory, whatever the thread timing.
 
+### Development tools and CI
+
+- `ci-debug trace` no longer crashes on tests last run in a deleted worktree.
+
 ## [11.3.0] - 2026-12-18
 
 ### Summary
