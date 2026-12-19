@@ -405,6 +405,8 @@ from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.type_visibility import declaring_files, without_type_arguments
 from hypergumbo_core.linkers.js_module import SpecifierResolver
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     AnalysisResult,
     TreeSitterAnalyzer,
     ancestor_labels,
@@ -595,6 +597,9 @@ class JstsTreeSitterAnalyzer(TreeSitterAnalyzer):
         "*.js", "*.jsx", "*.ts", "*.tsx", "*.mjs", "*.cjs", "*.mts", "*.cts",
         "*.svelte", "*.vue",
     ]
+    #: ``_analyze_javascript_impl`` shares the files of its passes over
+    #: JS/TS files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_javascript"
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
@@ -10149,34 +10154,40 @@ def _analyze_javascript_impl(
     # Analyze JS/TS files
     js_ts_files = list(find_js_ts_files(repo_root, max_files=max_files))
     stage_begin("pass 1/3 parse", js_ts_files)
-    for file_path in js_ts_files:
-        count_step(file_path, -1)
+    def symbols_of(file_path: Path) -> tuple[_ParsedFile, list[Symbol]] | None:
+        """Pass 1 of one file; ``None`` for a file that is skipped."""
         parser = _get_parser_for_file(file_path)
         if parser is None:
-            files_skipped += 1
-            continue
-
+            return None
         try:
             source = file_path.read_bytes()
         except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
-            files_skipped += 1
             run.record_failed_file(str(file_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")
-            continue
+            return None
         # Skip binary files: .ts extension is ambiguous between TypeScript
         # and MPEG Transport Stream.  Null bytes in the first 8 KB indicate
         # binary content (same heuristic git uses).
         if b"\x00" in source[:8192]:
-            files_skipped += 1
-            continue
+            return None
         # A file that raises is skipped whole: its parsed file and its symbols
         # are added together, after both are made (``skipping_failed_file``).
-        with skipping_failed_file(run, str(file_path.relative_to(repo_root)), "symbols") as failure:
-            parsed, symbols = _parse_js_ts_file(file_path, parser, source, run, repo_root)
-            parsed_files.append(parsed)
-            all_symbols.extend(symbols)
-        if failure.failed:
+        found: tuple[_ParsedFile, list[Symbol]] | None = None
+        with skipping_failed_file(run, str(file_path.relative_to(repo_root)), "symbols"):
+            found = _parse_js_ts_file(file_path, parser, source, run, repo_root)
+        return found
+
+    # Each file's Pass 1 reads only the file, so forked workers may share the
+    # files out (``files_in_workers``); they are taken here in file order.
+    symbol_outcomes = files_in_workers(js_ts_files, symbols_of, run)
+    for index, file_path in enumerate(js_ts_files):
+        count_step(file_path, -1)
+        found = file_outcome(symbol_outcomes, index, file_path, symbols_of, run)
+        if found is None:
             files_skipped += 1
             continue
+        parsed, symbols = found
+        parsed_files.append(parsed)
+        all_symbols.extend(symbols)
         files_analyzed += 1
 
     # Analyze Svelte and Vue single-file components: one extractor and one
@@ -10243,10 +10254,10 @@ def _analyze_javascript_impl(
     registration_contexts: list[UsageContext] = []
     source_bytes = sum(len(pf.source) for pf in parsed_files)
     stage_begin("pass 2/3 edges", total=len(parsed_files), bytes_total=source_bytes)
-    for pf in parsed_files:
-        count_step(pf.path, len(pf.source))
+    def edges_of(pf: _ParsedFile) -> tuple[list[Edge], list[UsageContext]] | None:
         # A file whose edges raise loses them and its registration contexts
         # (gathered per file, added with its edges); its symbols stay.
+        found: tuple[list[Edge], list[UsageContext]] | None = None
         with skipping_failed_file(run, _rel_or_abs(pf.path, repo_root), "edges"):
             tree = pf.parse()  # the file's tree for this pass only (_ParsedFile)
             file_registrations: list[UsageContext] = []
@@ -10336,15 +10347,25 @@ def _analyze_javascript_impl(
             # ADR-0015 Tier 1: automatic dataflow annotation from AST context
             if _df_config is not None:
                 annotate_dataflow(edges, tree, pf.source, _df_config)
-            all_edges.extend(edges)
-            registration_contexts.extend(file_registrations)
+            found = (edges, file_registrations)
+        return found
+
+    # Each file's Pass 2 returns its edges and registration contexts, so
+    # forked workers may share the files out; they are added in file order.
+    edge_outcomes = files_in_workers(parsed_files, edges_of, run)
+    for index, pf in enumerate(parsed_files):
+        count_step(pf.path, len(pf.source))
+        edges_found = file_outcome(edge_outcomes, index, pf, edges_of, run)
+        if edges_found is not None:
+            all_edges.extend(edges_found[0])
+            registration_contexts.extend(edges_found[1])
 
     # Pass 3: Extract usage contexts for call-based frameworks
     all_usage_contexts: list[UsageContext] = []
     stage_begin("pass 3/3 usages", total=len(parsed_files), bytes_total=source_bytes)
-    for pf in parsed_files:
-        count_step(pf.path, len(pf.source))
+    def contexts_of(pf: _ParsedFile) -> list[UsageContext] | None:
         # A file whose extractors raise adds none of its contexts.
+        found: list[UsageContext] | None = None
         with skipping_failed_file(run, _rel_or_abs(pf.path, repo_root), "usage contexts"):
             file_contexts: list[UsageContext] = []
             tree = pf.parse()  # the file's tree for this pass only (_ParsedFile)
@@ -10403,7 +10424,17 @@ def _analyze_javascript_impl(
                     tree, pf.source, pf.path, pf_name, file_mod_sym,
                     global_symbols, pf.line_offset, nodes,
                 ))
-            all_usage_contexts.extend(file_contexts)
+            found = file_contexts
+        return found
+
+    # Each file's Pass 3 returns its contexts, so forked workers may share the
+    # files out; they are added in file order.
+    context_outcomes = files_in_workers(parsed_files, contexts_of, run)
+    for index, pf in enumerate(parsed_files):
+        count_step(pf.path, len(pf.source))
+        contexts_found = file_outcome(context_outcomes, index, pf, contexts_of, run)
+        if contexts_found is not None:
+            all_usage_contexts.extend(contexts_found)
     stage_end()
     # The registration contexts recorded in Pass 2 go after the framework
     # extractors' own (route, bootstrap, preload) contexts of the same calls.
