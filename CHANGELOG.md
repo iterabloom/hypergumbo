@@ -23,6 +23,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Changed
 
+- **The C# analyzer reads files in forked worker processes**, both passes, in its own loop. On Serilog it takes 5.6 s on 4 cores instead of 10.6 s, with the same symbols, edges and import scopes.
 - **The Rust analyzer reads files in forked worker processes**, both passes. Pass 1 hands back the run's tables (files seen, method owners, free functions' return types, `use` bindings); Pass 2 hands back each file's import table and the `runs_with_type` marks it puts on the file's methods, which a worker could only make on its copy. On tokio (921 files) it takes 9.8 s on 4 cores instead of 22 s, with the same symbols, edges, usage contexts and import scopes.
 - **The BitBake, requirements-file and Markdown analyzers read files in forked worker processes**, both passes: Pass 1 hands back the references (BitBake) or edges (the other two) it collects for later, merged in file order.
 - **The JavaScript/TypeScript analyzer reads files in forked worker processes** in its symbol, edge and usage-context passes over JS/TS files (Svelte and Vue components stay serial). On zod (773 files) it takes 9.2 s on 4 cores instead of 20.5 s, and on Express 2.9 s instead of 5.6 s, with the same symbols, edges, usage contexts and import scopes.
