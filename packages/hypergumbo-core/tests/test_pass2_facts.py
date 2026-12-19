@@ -304,3 +304,52 @@ def test_an_unreadable_file_is_skipped_by_a_worker(tmp_path: Path, monkeypatch) 
     assert result.run.files_skipped == 1
     assert [f["path"] for f in result.run.failed_files] == ["f03.stub"]
     assert result.run.failed_files[0]["reason"].startswith("OSError")
+
+
+class _FileTables(_Stub):
+    """Pass 2 of a file adds to a dict, a list and a set it never reads
+    (``pass2_file_tables``); a file named ``bad.stub`` adds, then raises."""
+
+    pass2_file_tables: ClassVar[tuple[str, ...]] = ("scopes", "contexts", "seen")
+
+    def __init__(self) -> None:
+        self.scopes: dict[str, str] = {}
+        self.contexts: list[str] = []
+        self.seen: set[str] = set()
+
+    def extract_edges_from_file(
+        self, tree, source, file_path, rel_path, local_symbols,
+        global_symbols, run, import_aliases, resolver,
+    ):
+        assert not self.scopes and not self.contexts and not self.seen  # empty for each file
+        self.scopes[rel_path] = f"scope of {rel_path}"
+        self.contexts.append(rel_path)
+        self.seen.add(rel_path)
+        if rel_path == "bad.stub":
+            raise ValueError("broken file")
+        return super().extract_edges_from_file(
+            tree, source, file_path, rel_path, local_symbols,
+            global_symbols, run, import_aliases, resolver,
+        )
+
+
+def test_named_file_tables_are_each_files_effects(tmp_path: Path, monkeypatch) -> None:
+    """Each file's Pass 2 starts its tables empty; what it adds joins the
+    run's in file order, serially and in forked workers alike, and a file
+    whose Pass 2 raises adds nothing (the run's tables are put back)."""
+    import hypergumbo_core.forked_workers as fw
+
+    monkeypatch.setattr(fw, "MIN_ITEMS_PER_WORKER", 1)
+    repo = _repo(tmp_path, ["a.stub", "b.stub", "bad.stub", "c.stub", "d.stub"])
+    runs = []
+    for workers in ("1", "3"):
+        monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", workers)
+        analyzer = _FileTables()
+        assert analyzer.pass2_facts() == ()
+        result = analyzer.analyze(repo)
+        runs.append((analyzer.scopes, analyzer.contexts, analyzer.seen, len(result.edges)))
+    good = ["a.stub", "b.stub", "c.stub", "d.stub"]
+    assert runs[0] == runs[1] == (
+        {name: f"scope of {name}" for name in good}, good, set(good), 4,
+    )
+    assert list(runs[1][0]) == good

@@ -6325,6 +6325,14 @@ class TreeSitterAnalyzer:
     #: ``parallel_parity`` checks.
     own_loop_in_workers: ClassVar[bool] = False
 
+    #: The names of the containers on ``self`` (dicts, lists, sets) that
+    #: Pass 2 of a file only adds to and never reads, typically each file's
+    #: import table: for each file they start empty, and what the file adds
+    #: is its effect, added to the run's containers in file order. With
+    #: nothing else kept between files in Pass 2, naming them is all the
+    #: declaring an analyzer needs (:meth:`pass2_facts` is then empty).
+    pass2_file_tables: ClassVar[tuple[str, ...]] = ()
+
     def fresh_pass1_state(self) -> Any:
         """In a forked worker, before its first file: put empty Pass-1 state
         on ``self`` and return it, so that what the worker's files add to it
@@ -6371,7 +6379,7 @@ class TreeSitterAnalyzer:
         state between files (:attr:`keeps_no_pass_state`), whose Pass 2
         needs none: an empty bundle.
         """
-        return _NO_FACTS if self.keeps_no_pass_state else None
+        return _NO_FACTS if self.keeps_no_pass_state or self.pass2_file_tables else None
 
     def extract_file_edges(
         self,
@@ -6391,19 +6399,42 @@ class TreeSitterAnalyzer:
         :meth:`merge_file_effects`. The arguments after ``facts`` are those
         of :meth:`extract_edges_from_file`.
 
-        The default runs :meth:`extract_edges_from_file` and has no effects,
-        right for an analyzer whose Pass 2 keeps nothing of its own."""
-        return self.extract_edges_from_file(
-            tree, source, file_path, rel_path, local_symbols, global_symbols,
-            run, import_aliases, resolver,
-        ), None
+        The default runs :meth:`extract_edges_from_file`; its effects are
+        what the file added to the containers :attr:`pass2_file_tables`
+        names (``None`` when it names none)."""
+        if not self.pass2_file_tables:
+            return self.extract_edges_from_file(
+                tree, source, file_path, rel_path, local_symbols, global_symbols,
+                run, import_aliases, resolver,
+            ), None
+        run_tables = [getattr(self, name) for name in self.pass2_file_tables]
+        file_tables = [type(table)() for table in run_tables]
+        for name, table in zip(self.pass2_file_tables, file_tables, strict=True):
+            setattr(self, name, table)
+        try:
+            edges = self.extract_edges_from_file(
+                tree, source, file_path, rel_path, local_symbols, global_symbols,
+                run, import_aliases, resolver,
+            )
+        finally:
+            for name, table in zip(self.pass2_file_tables, run_tables, strict=True):
+                setattr(self, name, table)
+        return edges, file_tables
 
     def merge_file_effects(self, facts: Any, effects: Any) -> None:
         """Fold one file's Pass 2 effects (:meth:`extract_file_edges`) into
         the run. Called for every file whose Pass 2 finished, in the order
         of the files, so a list it extends comes out in a serial run's
-        order. Default: nothing to fold."""
-        return None
+        order. Default: add what the file added to the containers
+        :attr:`pass2_file_tables` names (nothing when it names none)."""
+        if not self.pass2_file_tables:
+            return
+        for name, added in zip(self.pass2_file_tables, effects, strict=True):
+            table = getattr(self, name)
+            if isinstance(table, list):
+                table.extend(added)
+            else:
+                table.update(added)
 
     # -- Field type resolution helpers --------------------------------------
 
