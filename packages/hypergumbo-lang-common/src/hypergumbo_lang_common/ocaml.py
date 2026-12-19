@@ -1082,6 +1082,10 @@ class OcamlAnalyzer(TreeSitterAnalyzer):
     file_patterns: ClassVar[list[str]] = ["*.ml"]
     grammar_module = "tree_sitter_ocaml"
     create_file_symbols = True
+    #: Pass 1 keeps nothing between files, and Pass 2 of a file only adds
+    #: its import table: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    pass2_file_tables: ClassVar[tuple[str, ...]] = ("_import_scopes",)
 
     def _create_parser(self) -> "tree_sitter.Parser":
         """Create parser using OCaml's non-standard language_ocaml() entry point."""

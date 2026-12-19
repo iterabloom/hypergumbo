@@ -1404,6 +1404,14 @@ def _extract_usage_contexts(
     return contexts
 
 
+class _ClojurePass1State(NamedTuple):
+    """What Pass 1 of a run of files adds to the run (forked workers): the
+    files declaring each namespace, and the files with a main guard."""
+
+    namespace_files: dict[str, list[str]]
+    main_guard_paths: set[str]
+
+
 class ClojureAnalyzer(TreeSitterAnalyzer):
     """Clojure language analyzer using tree-sitter-language-pack.
 
@@ -1417,9 +1425,14 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
     lang = "clojure"
     file_patterns: ClassVar[list[str]] = ["*.clj", "*.cljs", "*.cljc", "*.edn"]
     #: Files of the current run with a Babashka main guard (Pass 1 -> post_process).
-    _main_guard_paths: frozenset[str] = frozenset()
+    _main_guard_paths: set[str]
     language_pack_name = "clojure"
     create_file_symbols = True
+    #: Pass 1 only adds to the namespace files and the main-guard paths
+    #: (:class:`_ClojurePass1State`), and Pass 2 of a file only adds its
+    #: import table: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    pass2_file_tables: ClassVar[tuple[str, ...]] = ("_import_scopes",)
 
     def __init__(self) -> None:
         super().__init__()
@@ -1428,8 +1441,10 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
     def _reset_run(self) -> None:
         """The state one run keeps between its passes: the files declaring
         each namespace (pass 1, read by pass 2) and each file's table (pass 2,
-        handed over in the result)."""
+        handed over in the result), and the files with a main guard (pass 1,
+        read by post_process)."""
         self._namespace_files: dict[str, list[str]] = {}
+        self._main_guard_paths = set()
         self._import_scopes: dict[str, ImportScope] = {}
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
@@ -1476,8 +1491,21 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
             if sym.kind == "module":
                 self._namespace_files.setdefault(sym.name, []).append(rel_path)
         if _has_babashka_main_guard(tree.root_node, source):
-            self._main_guard_paths = self._main_guard_paths | {rel_path}
+            self._main_guard_paths.add(rel_path)
         return analysis
+
+    def fresh_pass1_state(self) -> "_ClojurePass1State":
+        """Empty Pass-1 tables, put on ``self`` for a forked worker."""
+        state = _ClojurePass1State({}, set())
+        self._namespace_files, self._main_guard_paths = state
+        return state
+
+    def merge_pass1_state(self, state: "_ClojurePass1State") -> None:
+        """Add a worker's namespace files and main-guard paths to the run's,
+        in file order."""
+        for name, paths in state.namespace_files.items():
+            self._namespace_files.setdefault(name, []).extend(paths)
+        self._main_guard_paths.update(state.main_guard_paths)
 
     def post_process(
         self,
@@ -1503,7 +1531,7 @@ class ClojureAnalyzer(TreeSitterAnalyzer):
                     sym.meta, "concepts",
                     [{"concept": "main_guard", "framework": "babashka"}],
                 )
-        self._main_guard_paths = frozenset()
+        self._main_guard_paths = set()
         return symbols, edges, usage_contexts
 
     def extract_edges_from_file(

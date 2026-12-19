@@ -1150,6 +1150,16 @@ class _FsharpIndex:
             elif sym.kind in _FSHARP_MEMBER_KINDS:
                 self.members.setdefault(sym.name, []).append(sym)
 
+    def merge(self, other: "_FsharpIndex") -> None:
+        """Add another index's files, recorded after this one's (a forked
+        worker's run of files), as :meth:`add_file` of each would have."""
+        self.scopes.update(other.scopes)
+        self.opens.update(other.opens)
+        for name, types in other.types.items():
+            self.types.setdefault(name, []).extend(types)
+        for name, members in other.members.items():
+            self.members.setdefault(name, []).extend(members)
+
     def _full_names(self, sym: Symbol) -> set[str]:
         """A type's name under each header of its file (``Geo.Lib.M.Shape``)."""
         return {
@@ -2204,6 +2214,25 @@ class FsharpAnalyzer(TreeSitterAnalyzer):
         # (extracted separately in get_import_aliases)
 
         return analysis
+
+    #: Pass 1 only adds to the run's index, and Pass 2 reads it and keeps
+    #: nothing: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> _FsharpIndex:
+        """An empty index, put on ``self`` for a forked worker. A worker sends
+        it back with its files' analyses, in one message, so the symbols it
+        holds are those analyses' symbols."""
+        self._fsharp_index = _FsharpIndex()
+        return self._fsharp_index
+
+    def merge_pass1_state(self, state: _FsharpIndex) -> None:
+        """Add a worker's index to the run's, in file order."""
+        self._fsharp_index.merge(state)
+
+    def pass2_facts(self) -> tuple[()]:
+        """Pass 2 reads the index from ``self`` and writes nothing."""
+        return ()
 
     def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
         """Keep fields, class-like types and members OUT of the name-keyed
