@@ -357,6 +357,12 @@ _Pass1Outcome = tuple[
 ]
 
 
+#: The Pass-1 facts of an analyzer that keeps no state between files
+#: (``TreeSitterAnalyzer.keeps_no_pass_state``): an empty bundle, which is
+#: not ``None`` and so lets Pass 2 run in forked workers.
+_NO_FACTS: tuple[()] = ()
+
+
 def _contiguous_shares(sizes: Sequence[int], shares: int) -> list[tuple[int, int]]:
     """Cut ``range(len(sizes))`` into at most ``shares`` runs of consecutive
     items of about equal total size, as ``(start, stop)`` pairs; none empty."""
@@ -6207,17 +6213,32 @@ class TreeSitterAnalyzer:
     #: in forked workers. False (the default): Pass 1 runs in this process.
     declares_pass1_state: ClassVar[bool] = False
 
+    #: True for an analyzer that keeps nothing of its own between files:
+    #: Pass 1 of a file reads and writes only what it returns, and Pass 2 of
+    #: a file reads only what the base loop hands it and changes nothing but
+    #: its own edges and usage contexts. Both passes may then run in forked
+    #: workers with no state to declare: Pass-1 state is ``None``, the
+    #: Pass-1 facts are empty, and no file leaves effects. A survey of the
+    #: code cannot show that an analyzer qualifies (a helper can keep
+    #: module state, Pass 2 can change a Pass-1 ``Symbol``), so an analyzer
+    #: says so only once ``parallel_parity`` finds its forked output equal
+    #: to its serial output.
+    keeps_no_pass_state: ClassVar[bool] = False
+
     def fresh_pass1_state(self) -> Any:
         """In a forked worker, before its first file: put empty Pass-1 state
         on ``self`` and return it, so that what the worker's files add to it
-        can be sent back. Called only when :attr:`declares_pass1_state`."""
-        return None  # pragma: no cover - only analyzers that declare it are asked
+        can be sent back. Called only when :attr:`declares_pass1_state` or
+        :attr:`keeps_no_pass_state`; the default (``None``) is right for the
+        second."""
+        return None
 
     def merge_pass1_state(self, state: Any) -> None:
         """Add one worker's Pass-1 state (:meth:`fresh_pass1_state`, filled
         by a run of consecutive files) to the run's, as Pass 1 of those files
-        here would have. Called share by share, in file order."""
-        return None  # pragma: no cover - only analyzers that declare it are asked
+        here would have. Called share by share, in file order. Default:
+        nothing to add (:attr:`keeps_no_pass_state`)."""
+        return None
 
     # -- Template methods: explicit pass-1 facts (parallel-ready Pass 2) ----
 
@@ -6245,8 +6266,12 @@ class TreeSitterAnalyzer:
 
         Called once, after Pass 1 and the field and method-return registries,
         before the first file of Pass 2.
+
+        The default declares no facts, except for an analyzer that keeps no
+        state between files (:attr:`keeps_no_pass_state`), whose Pass 2
+        needs none: an empty bundle.
         """
-        return None
+        return _NO_FACTS if self.keeps_no_pass_state else None
 
     def extract_file_edges(
         self,
@@ -6896,7 +6921,8 @@ class TreeSitterAnalyzer:
         # state and a run over every file; None to read every file here.
         shares = (
             self._pass1_in_workers(parser, source_files, repo_root, run, effective_pass_id)
-            if self.declares_pass1_state and isinstance(source_files, list) else None
+            if (self.declares_pass1_state or self.keeps_no_pass_state)
+            and isinstance(source_files, list) else None
         )
         if shares is None:
             for source_file in source_files:

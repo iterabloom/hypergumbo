@@ -104,8 +104,8 @@ def test_entries_a_child_adds_to_a_shared_back_table_reach_the_parent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     table = {"kept": "before the fork"}
-    monkeypatch.setattr(forked_workers, "_SHARED_BACK", [])
-    assert forked_workers.share_back(table) is table
+    monkeypatch.setattr(forked_workers, "_SHARED_BACK", {})
+    assert forked_workers.share_back(table, "test:table") is table
 
     def work(i: int) -> int:
         table[f"from-{i}"] = i
@@ -121,3 +121,41 @@ def test_module_sets_made_in_a_worker_expand_in_the_parent() -> None:
 
     (handle,) = fork_map(lambda i: module_slot(["forked_a.h", f"forked_b{os.getpid()}.h"]), 1)
     assert expand_module_slot(handle).startswith("forked_a.h,forked_b")
+
+
+def test_a_table_a_child_registers_after_the_fork_reaches_the_parent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path,
+) -> None:
+    """A worker's first import of a module that registers a table: what it
+    adds there is not lost, the parent imports the module to receive it."""
+    module = tmp_path / "late_shared_table.py"
+    module.write_text(
+        "from hypergumbo_core.forked_workers import share_back\n"
+        "TABLE = share_back({}, f'{__name__}:TABLE')\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(forked_workers, "_SHARED_BACK", {})
+    monkeypatch.delitem(sys.modules, "late_shared_table", raising=False)
+
+    def work(i: int) -> int:
+        import late_shared_table
+
+        late_shared_table.TABLE[f"from-{i}"] = i
+        return i
+
+    assert fork_map(work, 2) == [0, 1]
+    import late_shared_table
+
+    assert late_shared_table.TABLE == {"from-0": 0, "from-1": 1}
+
+
+def test_stats_count_forked_and_failed_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(forked_workers, "stats", {"workers": 0, "failed": 0})
+
+    def work(i: int) -> int:
+        if i == 2:
+            raise RuntimeError("boom")
+        return i
+
+    fork_map(work, 3)
+    assert forked_workers.stats == {"workers": 3, "failed": 1}

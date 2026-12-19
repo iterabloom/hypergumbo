@@ -12,6 +12,15 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Added
+
+- **`python -m hypergumbo_core.parallel_parity` checks that an analyzer gives the same output with its passes in forked workers as in one process.** It runs the analyzer serially and with 2 and 3 workers, each run in a child process of its own, on the little trees the analyzer's own unit tests write, with several workers forced on even a handful of files, and compares symbols, edges, usage contexts, import scopes, failed files, warnings and shared tables item by item and in order. All 105 tree-sitter analyzers take about 90 seconds on 4 cores; one takes 1 to 3 seconds. `--trial` tries an analyzer that has not opted in. A run where no worker forked or one failed is reported as such, not as a match.
+- **An analyzer that keeps nothing of its own between files can say so** (`keeps_no_pass_state`), and both its passes then run in forked workers with no state to declare.
+
+### Fixed
+
+- **A forked worker no longer fails when it is the first to import a module that registers a shared-back table** (`forked_workers.share_back`, now keyed by name): the parent imports that module to receive what the worker added, where the worker used to fail and its share ran again in the main process.
+
 ### Changed
 
 - **The C++ analyzer reads files in forked worker processes**, both passes, one worker per CPU up to 8 on Linux (`HYPERGUMBO_ANALYZER_WORKERS` sets the number; `0` or `1` runs serially). Each file's results and each worker's Pass-1 state are added in file order, so the output is a serial run's. On Firefox's `dom/media` the C++ analyzer takes 27 s on 4 cores instead of 88 s, and a whole `survey` 101 s instead of 191 s. Other tree-sitter analyzers stay serial until they declare what each pass keeps (`declares_pass1_state`, `pass2_facts`).
