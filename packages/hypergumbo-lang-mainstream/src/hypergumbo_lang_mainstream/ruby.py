@@ -188,7 +188,10 @@ from hypergumbo_core import resolved_by
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
+    StepOutcome,
+    add_step,
     file_outcome,
+    file_step,
     files_in_workers,
     skipping_failed_file,
     claim_declaration_silence,
@@ -4265,22 +4268,10 @@ class RubyAnalyzer(TreeSitterAnalyzer):
 
         analysed = list(file_analyses.items())
 
-        def stage(
-            name: str, rb_file: Path, step: Callable[[], Any],
-        ) -> tuple[Any, list[dict[str, str]], list[str]]:
-            """``step()`` inside ``skipping_failed_file`` for ``name``: what
-            it returned (``None`` if it raised) and the failed-file records
-            and warnings it added, taken back out of ``run`` so that the
-            caller adds each stage's in file order."""
-            failed_at, warned_at = len(run.failed_files), len(run.warnings)
-            found = None
-            with skipping_failed_file(run, str(rb_file.relative_to(repo_root)), name):
-                found = step()
-            failed, warned = run.failed_files[failed_at:], run.warnings[warned_at:]
-            del run.failed_files[failed_at:], run.warnings[warned_at:]
-            return found, failed, warned
+        def stage(name: str, rb_file: Path, step: Callable[[], Any]) -> StepOutcome:
+            return file_step(run, str(rb_file.relative_to(repo_root)), name, step)
 
-        def per_file(item: tuple[Path, FileAnalysis]) -> list[tuple[Any, list[dict[str, str]], list[str]]]:
+        def per_file(item: tuple[Path, FileAnalysis]) -> list[StepOutcome]:
             """Every step after Pass 1 for one file (edges, Rails callbacks
             and registrations, ActiveRecord associations, delegates), on one
             parse of the file, each step's outcome apart (``stage``)."""
@@ -4347,9 +4338,7 @@ class RubyAnalyzer(TreeSitterAnalyzer):
 
         def add(index: int) -> Iterator[Any]:
             for outcomes in steps:
-                found, failed, warned = outcomes[index]
-                run.failed_files.extend(failed)
-                run.warnings.extend(warned)
+                found = add_step(run, outcomes[index])
                 if found is not None:
                     yield found
 

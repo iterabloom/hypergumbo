@@ -23,6 +23,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Changed
 
+- **The PHP analyzer reads files in forked worker processes**: every step of a file (symbols, edges, Laravel routes) runs in one worker, since none reads another file. On Laravel's framework (3,223 files) it takes 18.6 s on 4 cores instead of 44 s, with the same symbols, edges, usage contexts and import scopes.
 - **The Ruby analyzer reads files in forked worker processes**: Pass 1, then one round for every step after it (edges, Rails callbacks, ActiveRecord associations, delegates), which now parses each file once instead of four times. Each step's results and failure records are still added step after step, in file order. On Discourse's `app/` (1,394 files) it takes 9.3 s on 4 cores instead of 19.4 s (15.8 s serially), with the same symbols, edges, usage contexts and import scopes. Rails routes stay serial.
 - **The C# analyzer reads files in forked worker processes**, both passes, in its own loop. On Serilog it takes 5.6 s on 4 cores instead of 10.6 s, with the same symbols, edges and import scopes.
 - **The Rust analyzer reads files in forked worker processes**, both passes. Pass 1 hands back the run's tables (files seen, method owners, free functions' return types, `use` bindings); Pass 2 hands back each file's import table and the `runs_with_type` marks it puts on the file's methods, which a worker could only make on its copy. On tokio (921 files) it takes 9.8 s on 4 cores instead of 22 s, with the same symbols, edges, usage contexts and import scopes.

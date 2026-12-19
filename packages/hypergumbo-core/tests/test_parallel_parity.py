@@ -372,3 +372,23 @@ def test_an_own_loop_that_forks_opts_in() -> None:
         own_loop_in_workers = True
 
     assert parallel_parity.opted_in(_OwnLoop)
+
+
+def test_file_step_takes_its_records_back_out_of_the_run() -> None:
+    from hypergumbo_core.analyze.base import add_step, file_step
+    from hypergumbo_core.ir import AnalysisRun
+
+    run = AnalysisRun.create(pass_id="stub", version="0")
+
+    def broken() -> int:
+        run.warnings.append("before the fall")
+        raise RuntimeError("broken step")
+
+    ok = file_step(run, "a.x", "edges", lambda: 7)
+    failed = file_step(run, "b.x", "routes", broken)
+    assert ok == (7, [], []) and run.failed_files == [] and run.warnings == []
+    assert failed[0] is None and failed[2] == ["before the fall"]
+    assert failed[1][0]["path"] == "b.x" and "routes" in failed[1][0]["reason"]
+    assert add_step(run, failed) is None and add_step(run, ok) == 7
+    assert [f["path"] for f in run.failed_files] == ["b.x"]
+    assert run.warnings == ["before the fall"]

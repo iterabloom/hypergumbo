@@ -421,6 +421,41 @@ def file_outcome(
     return result
 
 
+#: What :func:`file_step` gives back: the step's result (``None`` if it
+#: raised), then the failed-file records and the warnings it added.
+StepOutcome = tuple[Any, list[Dict[str, str]], list[str]]
+
+
+def file_step(
+    run: AnalysisRun, rel_path: str, stage: str, step: Callable[[], Any],
+) -> StepOutcome:
+    """``step()`` for one file inside ``skipping_failed_file(run, rel_path,
+    stage)``, with the failed-file records and warnings it added taken back
+    out of ``run`` and returned beside its result.
+
+    For a per-file function of :func:`files_in_workers` that runs several
+    steps an analyzer's own loop ran as separate loops over the files: the
+    caller adds each step's outcome (:func:`add_step`) step after step, each
+    in file order, so the records come out as the separate loops left them,
+    wherever the function ran."""
+    failed_at, warned_at = len(run.failed_files), len(run.warnings)
+    found = None
+    with skipping_failed_file(run, rel_path, stage):
+        found = step()
+    failed, warned = run.failed_files[failed_at:], run.warnings[warned_at:]
+    del run.failed_files[failed_at:], run.warnings[warned_at:]
+    return found, failed, warned
+
+
+def add_step(run: AnalysisRun, outcome: StepOutcome) -> Any:
+    """Add a :func:`file_step` outcome's records and warnings to ``run`` and
+    return its result (``None`` for a step that raised)."""
+    found, failed, warned = outcome
+    run.failed_files.extend(failed)
+    run.warnings.extend(warned)
+    return found
+
+
 def _contiguous_shares(sizes: Sequence[int], shares: int) -> list[tuple[int, int]]:
     """Cut ``range(len(sizes))`` into at most ``shares`` runs of consecutive
     items of about equal total size, as ``(start, stop)`` pairs; none empty."""
