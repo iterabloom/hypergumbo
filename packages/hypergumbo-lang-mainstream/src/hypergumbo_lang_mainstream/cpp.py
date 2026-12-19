@@ -2421,6 +2421,23 @@ class _CppTemplateMembers:
         self._functions: dict[tuple[str, int, int], Symbol] = {}
         self._possible: dict[tuple[int, str], list[str]] = {}
 
+    def __getstate__(self) -> dict[str, object]:
+        """What Pass 1 built (a forked Pass-1 worker sends it back): the
+        declarations and the indexed functions and methods. ``_possible`` is
+        a Pass-2 memo keyed by ``id()``, meaningless in another process."""
+        return {"declared": self.declared, "_methods": self._methods, "_functions": self._functions}
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        self.__dict__.update(state)
+        self._possible = {}
+
+    def merge(self, other: "_CppTemplateMembers") -> None:
+        """Add what Pass 1 of later files built into ``other``."""
+        self.declared.merge_declarations(other.declared)
+        self._functions.update(other._functions)
+        for key, held in other._methods.items():
+            self._methods.setdefault(key, []).extend(held)
+
     def index(self, symbols: list[Symbol]) -> None:
         """Take in one file's functions and methods."""
         for symbol in symbols:
@@ -4947,6 +4964,19 @@ class CppPass2Facts(NamedTuple):
     include_closure: Optional[IncludeClosure]
 
 
+class CppPass1State(NamedTuple):
+    """What C++ Pass 1 adds to for the run (``CppAnalyzer.fresh_pass1_state``):
+    every field only gains entries as files are read, and no file's Pass 1
+    reads what another's added."""
+
+    prototypes: dict[str, list[list[dict[str, Any]]]]
+    forward_classes: list[Symbol]
+    templates: "_CppTemplateMembers"
+    namespaces: set[str]
+    constructed_parts: dict[str, Optional[_CppConstructedParts]]
+    respelled: dict[bytes, tuple[tuple[int, bytes], ...]]
+
+
 class CppFileEffects(NamedTuple):
     """What C++ Pass 2 of one file leaves for the run besides its edges
     (``CppAnalyzer.extract_file_edges``): its import table, keyed by the
@@ -5222,6 +5252,43 @@ class CppAnalyzer(TreeSitterAnalyzer):
             )
             if sym_is_source and not existing_is_source:
                 global_symbols[symbol.name] = symbol  # pragma: no cover
+
+    declares_pass1_state: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> CppPass1State:
+        """Empty Pass-1 state on ``self``, for a forked Pass-1 worker."""
+        state = CppPass1State(
+            prototypes={}, forward_classes=[], templates=_CppTemplateMembers(),
+            namespaces=set(), constructed_parts={}, respelled={},
+        )
+        self._prototypes = state.prototypes
+        self._forward_classes = state.forward_classes
+        self._templates = state.templates
+        self._namespaces = state.namespaces
+        self._constructed_parts = state.constructed_parts
+        self._respelled = state.respelled
+        return state
+
+    def merge_pass1_state(self, state: CppPass1State) -> None:
+        """Add a run of later files' Pass-1 state to the run's: prototypes,
+        forward declarations and template declarations keep file order; two
+        files that disagree on a class's constructed parts leave None, as
+        ``_record_constructed_parts`` does within one run."""
+        if self._prototypes is not None:
+            for name, lists in state.prototypes.items():
+                self._prototypes.setdefault(name, []).extend(lists)
+        if self._forward_classes is not None:
+            self._forward_classes.extend(state.forward_classes)
+        if self._templates is not None:
+            self._templates.merge(state.templates)
+        if self._namespaces is not None:
+            self._namespaces.update(state.namespaces)
+        if self._constructed_parts is not None:
+            parts = self._constructed_parts
+            for key, found in state.constructed_parts.items():
+                parts[key] = found if parts.get(key, found) == found else None
+        if self._respelled is not None:
+            self._respelled.update(state.respelled)
 
     def pass2_facts(self) -> CppPass2Facts:
         """The Pass-1 facts C++ Pass 2 reads (``CppPass2Facts``)."""

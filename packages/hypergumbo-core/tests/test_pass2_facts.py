@@ -203,3 +203,104 @@ def test_a_failed_worker_share_runs_in_the_main_process(tmp_path: Path, monkeypa
     assert os.getpid() in forked.pids and len(forked.pids) == 2
     assert forked.merged == serial.merged
     assert _canonical(forked_result) == _canonical(serial_result)
+
+
+# -- Pass 1 in forked workers ----------------------------------------------
+
+from hypergumbo_core.analyze.base import _contiguous_shares  # noqa: E402
+
+
+def test_contiguous_shares_cover_every_item_once_in_order() -> None:
+    for sizes, shares in [
+        ([5] * 10, 3), ([100, 1, 1, 1, 1, 1], 3), ([0] * 5, 2), ([7], 4),
+        ([1, 2, 3, 4, 5, 6, 7, 8], 8), ([3, 3], 2),
+    ]:
+        cuts = _contiguous_shares(sizes, shares)
+        assert 1 <= len(cuts) <= shares
+        assert [i for start, stop in cuts for i in range(start, stop)] == list(range(len(sizes)))
+        assert all(start < stop for start, stop in cuts)
+    even = _contiguous_shares([10] * 12, 3)
+    assert even == [(0, 4), (4, 8), (8, 12)]
+
+
+class _Accumulates(_Stub):
+    """Pass 1 adds each file's name to a run list; ``post_process`` hands
+    the list out as one symbol per entry, so its order is in the output."""
+
+    declares_pass1_state = True
+
+    def __init__(self, fail_on: str = "") -> None:
+        self.fail_on = fail_on
+        self.seen: list[str] = []
+
+    def extract_symbols_from_file(self, tree, source, file_path, rel_path, run):
+        self.seen.append(rel_path)
+        if rel_path == self.fail_on:
+            raise ValueError("broken file")
+        return super().extract_symbols_from_file(tree, source, file_path, rel_path, run)
+
+    def fresh_pass1_state(self) -> Any:
+        self.seen = []
+        return (self.seen, os.getpid())
+
+    def merge_pass1_state(self, state) -> None:
+        seen, pid = state
+        self.seen.extend(seen)
+        self.pids.add(pid)
+
+
+def _pass1_run(monkeypatch, repo: Path, workers: str, **kw) -> tuple[_Accumulates, Any]:
+    import hypergumbo_core.forked_workers as fw
+
+    monkeypatch.setattr(fw, "MIN_ITEMS_PER_WORKER", 1)
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", workers)
+    analyzer = _Accumulates(**kw)
+    analyzer.pids = set()
+    return analyzer, analyzer.analyze(repo)
+
+
+def test_pass_1_in_forked_workers_gives_the_serial_output(tmp_path: Path, monkeypatch) -> None:
+    repo = _repo(tmp_path, [f"f{i:02d}.stub" for i in range(10)])
+    serial, serial_result = _pass1_run(monkeypatch, repo, "1", fail_on="f04.stub")
+    forked, forked_result = _pass1_run(monkeypatch, repo, "3", fail_on="f04.stub")
+    assert serial.pids == set()  # never asked for fresh state
+    assert len(forked.pids) == 3 and os.getpid() not in forked.pids
+    assert forked.seen == serial.seen == [f"f{i:02d}.stub" for i in range(10)]
+    assert _canonical(forked_result) == _canonical(serial_result)
+    assert forked_result.run.files_analyzed == 9 and forked_result.run.files_skipped == 1
+
+
+def test_a_failed_pass_1_share_is_read_in_the_main_process(tmp_path: Path, monkeypatch) -> None:
+    import hypergumbo_core.analyze.base as base
+
+    real_fork_map = base.fork_map
+
+    def middle_share_lost(work, n):
+        results = real_fork_map(work, n)
+        results[1] = None
+        return results
+
+    monkeypatch.setattr(base, "fork_map", middle_share_lost)
+    repo = _repo(tmp_path, [f"f{i:02d}.stub" for i in range(9)])
+    serial, serial_result = _pass1_run(monkeypatch, repo, "1")
+    forked, forked_result = _pass1_run(monkeypatch, repo, "3")
+    assert len(forked.pids) == 2
+    assert forked.seen == serial.seen
+    assert _canonical(forked_result) == _canonical(serial_result)
+
+
+def test_an_unreadable_file_is_skipped_by_a_worker(tmp_path: Path, monkeypatch) -> None:
+    repo = _repo(tmp_path, [f"f{i:02d}.stub" for i in range(6)])
+    real_read = Path.read_bytes
+
+    def read_bytes(self: Path) -> bytes:
+        if self.name == "f03.stub":
+            raise PermissionError("not readable")
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    forked, result = _pass1_run(monkeypatch, repo, "2")
+    assert len(forked.pids) == 2
+    assert result.run.files_skipped == 1
+    assert [f["path"] for f in result.run.failed_files] == ["f03.stub"]
+    assert result.run.failed_files[0]["reason"].startswith("OSError")

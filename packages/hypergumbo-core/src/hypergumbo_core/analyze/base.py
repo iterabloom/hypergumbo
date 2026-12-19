@@ -346,6 +346,33 @@ _Pass2Outcome = tuple[
 ]
 
 
+#: What a forked Pass-1 worker sends back for one file
+#: (``TreeSitterAnalyzer._pass1_in_workers``): its ``(analysis, aliases,
+#: source)`` entry (``None`` when the file was skipped), then the failed-file
+#: records and the warnings the file added to the worker's copy of the run.
+_Pass1Outcome = tuple[
+    "Optional[tuple[FileAnalysis, dict[str, str], bytes]]",
+    "list[Dict[str, str]]",
+    "list[str]",
+]
+
+
+def _contiguous_shares(sizes: Sequence[int], shares: int) -> list[tuple[int, int]]:
+    """Cut ``range(len(sizes))`` into at most ``shares`` runs of consecutive
+    items of about equal total size, as ``(start, stop)`` pairs; none empty."""
+    total = sum(sizes)
+    cuts: list[tuple[int, int]] = []
+    start, running = 0, 0
+    for index, size in enumerate(sizes):
+        running += size
+        left = shares - len(cuts) - 1
+        if left and running * shares >= total * (len(cuts) + 1) and len(sizes) - index - 1 >= left:
+            cuts.append((start, index + 1))
+            start = index + 1
+    cuts.append((start, len(sizes)))
+    return [cut for cut in cuts if cut[0] < cut[1]]
+
+
 @dataclass
 class FileAnalysis:
     """Intermediate analysis result for a single source file.
@@ -6171,6 +6198,27 @@ class TreeSitterAnalyzer:
         """
         return []
 
+    # -- Template methods: Pass-1 state (parallel-ready Pass 1) -------------
+
+    #: True for an analyzer whose Pass 1 of a file only ADDS to the state it
+    #: keeps for the run, never reads what other files added, and that
+    #: declares that state with :meth:`fresh_pass1_state` and
+    #: :meth:`merge_pass1_state`. The base loop may then read runs of files
+    #: in forked workers. False (the default): Pass 1 runs in this process.
+    declares_pass1_state: ClassVar[bool] = False
+
+    def fresh_pass1_state(self) -> Any:
+        """In a forked worker, before its first file: put empty Pass-1 state
+        on ``self`` and return it, so that what the worker's files add to it
+        can be sent back. Called only when :attr:`declares_pass1_state`."""
+        return None  # pragma: no cover - only analyzers that declare it are asked
+
+    def merge_pass1_state(self, state: Any) -> None:
+        """Add one worker's Pass-1 state (:meth:`fresh_pass1_state`, filled
+        by a run of consecutive files) to the run's, as Pass 1 of those files
+        here would have. Called share by share, in file order."""
+        return None  # pragma: no cover - only analyzers that declare it are asked
+
     # -- Template methods: explicit pass-1 facts (parallel-ready Pass 2) ----
 
     def pass2_facts(self) -> Optional[Any]:
@@ -6844,35 +6892,54 @@ class TreeSitterAnalyzer:
             "pass 1/2 symbols",
             source_files if isinstance(source_files, list) else None,
         )
-        for source_file in source_files:
-            if max_files is not None and files_analyzed >= max_files:
-                break
-
-            # Memory safety: check between files to catch pressure early
-            _check_memory_pressure(
-                effective_pass_id, "pass 1/2 symbols",
-                str(source_file.relative_to(repo_root)),
-            )
-
-            try:
-                source = source_file.read_bytes()
-            except OSError as e:
-                files_skipped += 1
-                run.record_failed_file(
-                    str(source_file.relative_to(repo_root)),
-                    f"OSError: {e}",
+        # Pass 1 in forked workers, for an analyzer that declares its Pass-1
+        # state and a run over every file; None to read every file here.
+        shares = (
+            self._pass1_in_workers(parser, source_files, repo_root, run, effective_pass_id)
+            if self.declares_pass1_state and isinstance(source_files, list) else None
+        )
+        if shares is None:
+            for source_file in source_files:
+                if max_files is not None and files_analyzed >= max_files:
+                    break
+                entry = self._pass1_file(
+                    parser, source_file, repo_root, run, effective_pass_id,
                 )
-                continue
-            count_step(source_file, len(source))
-            rel_path = str(source_file.relative_to(repo_root))
-            with skipping_failed_file(run, rel_path, "symbols") as failure:
-                file_analyses[source_file] = self._file_symbols_pass(
-                    parser, source, source_file, rel_path, run, effective_pass_id,
-                )
-            if failure.failed:
-                files_skipped += 1
-                continue
-            files_analyzed += 1
+                if entry is None:
+                    files_skipped += 1
+                    continue
+                file_analyses[source_file] = entry
+                files_analyzed += 1
+        else:
+            # Each share is a run of consecutive files; their state and their
+            # entries are added share by share, in file order, so every list
+            # the state keeps comes out as a serial run's.
+            for (start, stop), share in shares:
+                if share is None:
+                    # Its worker failed: the share is read here, into the
+                    # run's own state, at its place in the order (and
+                    # counted for the heartbeat as it is read).
+                    done = [
+                        (self._pass1_file(
+                            parser, source_files[i], repo_root, run, effective_pass_id,
+                        ), [], [])
+                        for i in range(start, stop)
+                    ]
+                else:
+                    state, done = share
+                    self.merge_pass1_state(state)
+                for source_file, (entry, failed, warned) in zip(
+                    source_files[start:stop], done, strict=True,
+                ):
+                    run.failed_files.extend(failed)
+                    run.warnings.extend(warned)
+                    if share is not None:
+                        count_step(source_file, len(entry[2]) if entry is not None else 0)
+                    if entry is None:
+                        files_skipped += 1
+                        continue
+                    file_analyses[source_file] = entry
+                    files_analyzed += 1
         stage_end()
 
         # 4. Build global symbol registry. A HolderRegistry answers as a plain
@@ -7000,6 +7067,79 @@ class TreeSitterAnalyzer:
             usage_contexts=all_contexts,
             run=run,
         )
+
+    def _pass1_file(
+        self,
+        parser: "tree_sitter.Parser",
+        source_file: Path,
+        repo_root: Path,
+        run: AnalysisRun,
+        effective_pass_id: str,
+    ) -> Optional[tuple[FileAnalysis, dict[str, str], bytes]]:
+        """Pass 1 of one file as the loop runs it: the memory check, the
+        read (an ``OSError`` is recorded and skips the file), the step count,
+        then :meth:`_file_symbols_pass` inside ``skipping_failed_file``.
+        ``None`` for a skipped file."""
+        rel_path = str(source_file.relative_to(repo_root))
+        # Memory safety: check between files to catch pressure early
+        _check_memory_pressure(effective_pass_id, "pass 1/2 symbols", rel_path)
+        try:
+            source = source_file.read_bytes()
+        except OSError as e:
+            run.record_failed_file(rel_path, f"OSError: {e}")
+            return None
+        count_step(source_file, len(source))
+        entry = None
+        with skipping_failed_file(run, rel_path, "symbols"):
+            entry = self._file_symbols_pass(
+                parser, source, source_file, rel_path, run, effective_pass_id,
+            )
+        return entry
+
+    def _pass1_in_workers(
+        self,
+        parser: "tree_sitter.Parser",
+        source_files: list[Path],
+        repo_root: Path,
+        run: AnalysisRun,
+        effective_pass_id: str,
+    ) -> "Optional[list[tuple[tuple[int, int], Optional[tuple[Any, list[_Pass1Outcome]]]]]]":
+        """Pass 1 of ``source_files`` in forked workers (``forked_workers``),
+        for an analyzer that declares its Pass-1 state; ``None`` when one
+        worker is all ``worker_count`` allows.
+
+        The files are cut into one run of consecutive files per worker, of
+        about equal bytes. A worker installs fresh Pass-1 state
+        (:meth:`fresh_pass1_state`), runs :meth:`_pass1_file` on each of its
+        files and sends back that state and, per file, its entry (``None``
+        when skipped) with the failed-file records and warnings the file
+        added to its copy of ``run``. Since a worker's files are consecutive,
+        merging the states share by share keeps a serial run's order. Each
+        slot of the result is a share's ``(start, stop)`` and what its worker
+        sent, or ``None`` where the worker failed.
+        """
+        workers = worker_count(len(source_files))
+        if workers <= 1:
+            return None
+        sizes = []
+        for path in source_files:
+            try:
+                sizes.append(path.stat().st_size)
+            except OSError:
+                sizes.append(0)
+        ranges = _contiguous_shares(sizes, workers)
+
+        def work(k: int) -> tuple[Any, list[_Pass1Outcome]]:  # pragma: no cover - runs in a fork
+            state = self.fresh_pass1_state()
+            done: list[_Pass1Outcome] = []
+            start, stop = ranges[k]
+            for source_file in source_files[start:stop]:
+                failed_at, warned_at = len(run.failed_files), len(run.warnings)
+                entry = self._pass1_file(parser, source_file, repo_root, run, effective_pass_id)
+                done.append((entry, run.failed_files[failed_at:], run.warnings[warned_at:]))
+            return state, done
+
+        return list(zip(ranges, fork_map(work, len(ranges)), strict=True))
 
     def _file_symbols_pass(
         self,

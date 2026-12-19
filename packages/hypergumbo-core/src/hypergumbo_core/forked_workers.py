@@ -58,7 +58,17 @@ import os
 import pickle
 import selectors
 import sys
+import warnings
 from typing import Any, Callable, Optional
+
+# Python warns at every fork of a process that runs other threads, since a
+# lock one of them held stays held in the child. The module docstring says
+# which locks the work takes and how each is made new in the child; the
+# warning says nothing more, so it is not shown for these forks.
+warnings.filterwarnings(
+    "ignore", message=r"This process \(pid=\d+\) is multi-threaded",
+    category=DeprecationWarning, module=__name__,
+)
 
 #: How many workers a pass may fork when ``HYPERGUMBO_ANALYZER_WORKERS`` does
 #: not say: one per CPU this process may run on, at most this many.
