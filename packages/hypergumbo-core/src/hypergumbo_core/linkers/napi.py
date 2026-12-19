@@ -145,6 +145,18 @@ _INSTANCE_ACCESSOR_RE = re.compile(
 )
 
 
+# A literal every scan pattern below contains: a file with none of them is not
+# parsed for masking (``read_masked_source``'s ``needles``). Keep in step with
+# the patterns; ``tests/test_napi_linker.py`` checks every pattern against it.
+_SCAN_NEEDLES = (
+    "napi_create_function",
+    "Napi::Function::New",
+    "InstanceMethod",
+    "StaticMethod",
+    "InstanceAccessor",
+)
+
+
 @dataclass
 class NAPILinkResult:
     """Result of N-API linking."""
@@ -164,7 +176,9 @@ def _scan_c_cpp_file_for_napi_exports(
     - evidence_type: 'napi_create_function' or 'napi_addon_api'
     """
     try:
-        content = read_masked_source(file_path, encoding="utf-8", errors="replace")
+        content = read_masked_source(
+            file_path, encoding="utf-8", errors="replace", needles=_SCAN_NEEDLES,
+        )
     except (OSError, UnicodeDecodeError):  # pragma: no cover - defensive for I/O errors
         return []
 
