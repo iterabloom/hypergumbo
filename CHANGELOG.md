@@ -14,6 +14,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Changed
 
+- **C++ Pass 2 runs in forked worker processes**, one per CPU up to 8 on Linux (`HYPERGUMBO_ANALYZER_WORKERS` sets the number; `0` or `1` runs serially). Each file's results are added in file order, so the output is a serial run's. On Firefox's `dom/media` the C++ analyzer takes 52 s on 4 cores instead of 84 s. Other tree-sitter analyzers keep a serial Pass 2 until they declare what Pass 1 hands it (`pass2_facts`).
 - **Analyzers walk syntax trees with a tree-sitter cursor** instead of building a list of each node's children: the same nodes in the same order, and the C++ analyzer takes about 30% less time on Firefox's `dom/media` (122 s to 86 s, 2,166 files). The shared walkers moved to `hypergumbo_core.tree_walk`; `analyze.base` still exports them.
 
 ## [11.3.0] - 2026-12-18

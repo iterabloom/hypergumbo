@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Run one piece of work in several forked processes and collect their results.
+
+How it works
+------------
+:func:`fork_map` forks ``n`` children of the calling process. Child ``i``
+calls ``work(i)``, pickles what it returns, writes it to a pipe and leaves
+with ``os._exit``, so it runs no ``atexit`` handler and flushes no buffer it
+inherited. The parent reads every pipe to its end (all at once, so no child
+blocks on a full pipe), reaps the children and unpickles. A child that
+raised, died or wrote something that does not unpickle gives ``None`` in its
+slot; the caller does that share of the work itself, so a failed worker
+costs time and never output.
+
+Why fork
+--------
+The work an analyzer hands out (Pass 2 of a share of its files) reads what
+the process built before: the files' symbols, the global registry, the
+analyzer's Pass-1 facts. A forked child has all of it already, at no copy
+cost until a page is written. Before forking, ``gc.freeze()`` moves every
+object to the permanent generation, so a collection in a child does not
+write to (and so copy) the pages holding the parent's objects; the parent
+unfreezes once every child has been forked.
+
+Forking a process that runs other threads
+-----------------------------------------
+The analyzers of one run share a thread pool, so the fork happens while
+other threads run. A child has only the forking thread, and a lock another
+thread held at the fork stays held in the child forever. The two locks the
+analyzers' code takes on its way (the YAML parse memo of ``yaml_catalogs``
+and the run-status line of ``run_status``) are made new in the child by
+``os.register_at_fork`` hooks in their own modules; logging does the same
+for its handlers, and CPython for the import lock.
+
+Where it is used
+----------------
+Only on Linux by default, where ``fork`` is the platform's own way to start
+a process; elsewhere (macOS forbids much in a forked child of a threaded
+process, Windows has no fork) the work runs serially unless
+``HYPERGUMBO_ANALYZER_WORKERS`` asks for workers. See :func:`worker_count`.
+"""
+from __future__ import annotations
+
+import gc
+import os
+import pickle
+import selectors
+import sys
+from typing import Any, Callable, Optional
+
+#: How many workers a pass may fork when ``HYPERGUMBO_ANALYZER_WORKERS`` does
+#: not say: one per CPU this process may run on, at most this many.
+DEFAULT_MAX_WORKERS = 8
+
+#: Fewer items than this per worker, and the fork and the pickling cost more
+#: than the work they share.
+MIN_ITEMS_PER_WORKER = 16
+
+
+def available_cpus() -> int:
+    """The CPUs this process may run on (its affinity mask where the
+    platform has one), at least 1."""
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except AttributeError:  # pragma: no cover - no affinity mask (macOS)
+        return max(1, os.cpu_count() or 1)
+
+
+def worker_count(items: int) -> int:
+    """How many forked workers to share ``items`` items among; 1 for none.
+
+    ``HYPERGUMBO_ANALYZER_WORKERS`` sets the number (``0`` or ``1``: run
+    serially); without it, Linux uses one worker per available CPU, at most
+    :data:`DEFAULT_MAX_WORKERS`, and other platforms one. Never more than
+    leaves each worker :data:`MIN_ITEMS_PER_WORKER` items, and 1 wherever
+    ``os.fork`` does not exist. A value that is not a whole number is refused
+    (``ValueError``) rather than read as some default.
+    """
+    if not hasattr(os, "fork"):  # pragma: no cover - Windows
+        return 1
+    raw = os.environ.get("HYPERGUMBO_ANALYZER_WORKERS", "").strip()
+    if raw:
+        try:
+            wanted = int(raw)
+        except ValueError:
+            raise ValueError(
+                f"HYPERGUMBO_ANALYZER_WORKERS={raw!r}: give a whole number "
+                f"of workers (0 or 1 to run serially)."
+            ) from None
+    elif sys.platform.startswith("linux"):
+        wanted = min(available_cpus(), DEFAULT_MAX_WORKERS)
+    else:  # pragma: no cover - the suite runs on Linux
+        wanted = 1
+    return max(1, min(wanted, items // MIN_ITEMS_PER_WORKER))
+
+
+def fork_map(work: Callable[[int], Any], n: int) -> list[Optional[Any]]:
+    """``[work(0), ..., work(n - 1)]``, each computed in a forked child.
+
+    ``None`` stands for a child that raised, died or returned something the
+    parent could not unpickle; ``work``'s own results must not be ``None``
+    for the two to be told apart.
+    """
+    readers: list[int] = []
+    pids: list[int] = []
+    gc.freeze()
+    try:
+        for index in range(n):
+            read_end, write_end = os.pipe()
+            pid = os.fork()
+            if pid == 0:  # pragma: no cover - the child; its lines run in a fork
+                os.close(read_end)
+                _child(work, index, write_end)
+            os.close(write_end)
+            readers.append(read_end)
+            pids.append(pid)
+    finally:
+        gc.unfreeze()
+    data = _read_all(readers)
+    results: list[Optional[Any]] = []
+    for pid, raw in zip(pids, data, strict=True):
+        _, status = os.waitpid(pid, 0)
+        results.append(_result(raw) if os.waitstatus_to_exitcode(status) == 0 else None)
+    return results
+
+
+def _child(work: Callable[[int], Any], index: int, write_end: int) -> None:  # pragma: no cover - runs in a fork
+    """Run ``work(index)`` in a forked child, send the pickled result and exit."""
+    code = 0
+    try:
+        payload = pickle.dumps(work(index), protocol=pickle.HIGHEST_PROTOCOL)
+    except BaseException as exc:  # the parent redoes the work
+        sys.stderr.write(f"hypergumbo: worker {index} failed ({type(exc).__name__}: {exc}); "
+                         f"its share runs in the main process\n")
+        payload, code = b"", 1
+    try:
+        view = memoryview(payload)
+        while view:
+            view = view[os.write(write_end, view):]
+        os.close(write_end)
+    finally:
+        os._exit(code)
+
+
+def _read_all(readers: list[int]) -> list[bytes]:
+    """Every pipe in ``readers`` read to its end, in the order given."""
+    chunks: dict[int, list[bytes]] = {fd: [] for fd in readers}
+    with selectors.DefaultSelector() as selector:
+        for fd in readers:
+            selector.register(fd, selectors.EVENT_READ)
+        open_fds = len(readers)
+        while open_fds:
+            for key, _ in selector.select():
+                block = os.read(key.fd, 1 << 20)
+                if block:
+                    chunks[key.fd].append(block)
+                else:
+                    selector.unregister(key.fd)
+                    os.close(key.fd)
+                    open_fds -= 1
+    return [b"".join(chunks[fd]) for fd in readers]
+
+
+def _result(raw: bytes) -> Optional[Any]:
+    """The child's result, ``None`` for an empty or broken payload."""
+    if not raw:
+        return None
+    try:
+        return pickle.loads(raw)  # noqa: S301 - written by our own child
+    except Exception:  # pragma: no cover - a child killed mid-write
+        return None

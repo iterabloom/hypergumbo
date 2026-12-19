@@ -259,6 +259,7 @@ from ..receiver_origin import well_formed as _origin_well_formed
 from ..resolved_by import OWN_TYPE as _OWN_TYPE
 from ..symbol_resolution import HolderRegistry, NameResolver
 from ..tree_walk import iter_tree as iter_tree
+from ..forked_workers import fork_map, worker_count
 from ..tree_walk import iter_tree_with_context as iter_tree_with_context
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
 
@@ -332,6 +333,17 @@ class AnalysisResult:
     ``LinkerContext.site_references`` is where the site-resolution linker
     reads it. Empty for every other analyzer.
     """
+
+
+#: What a forked worker sends back for one file of Pass 2
+#: (``TreeSitterAnalyzer._pass2_in_workers``): the file's edges, usage
+#: contexts and effects (``None`` when the file raised), then the failed-file
+#: records and the warnings the file added to the worker's copy of the run.
+_Pass2Outcome = tuple[
+    "Optional[tuple[list[Edge], list[UsageContext], Any]]",
+    "list[Dict[str, str]]",
+    "list[str]",
+]
 
 
 @dataclass
@@ -6917,7 +6929,17 @@ class TreeSitterAnalyzer:
             "pass 2/2 edges", total=len(file_analyses),
             bytes_total=sum(len(entry[2]) for entry in file_analyses.values()),
         )
-        for source_file, (analysis, import_aliases, source) in file_analyses.items():
+        items = list(file_analyses.items())
+        # Pass 2 in forked workers, for an analyzer that declares its facts;
+        # None to run every file here. Either way the loop below adds each
+        # file's results in file order, so the output is a serial run's.
+        outcomes = (
+            self._pass2_in_workers(
+                parser, facts, items, repo_root, global_symbols, run, resolver,
+            )
+            if facts is not None else None
+        )
+        for index, (source_file, (analysis, import_aliases, source)) in enumerate(items):
             # Between-file memory safety check
             _check_memory_pressure(
                 effective_pass_id, "pass 2/2 edges",
@@ -6927,6 +6949,19 @@ class TreeSitterAnalyzer:
             all_symbols.extend(analysis.symbols)
 
             rel_path = str(source_file.relative_to(repo_root))
+            outcome = outcomes[index] if outcomes is not None else None
+            if outcome is not None:
+                # A worker ran this file: its failed-file records and
+                # warnings, then (unless it failed) its results.
+                result, failed, warned = outcome
+                run.failed_files.extend(failed)
+                run.warnings.extend(warned)
+                if result is not None:
+                    edges, contexts, effects = result
+                    self.merge_file_effects(facts, effects)
+                    all_edges.extend(edges)
+                    all_contexts.extend(contexts)
+                continue
             # A file whose Pass 2 raises keeps its symbols (Pass 1 finished
             # them) and loses its edges, usage contexts and effects, all
             # added only once all are computed.
@@ -7025,6 +7060,58 @@ class TreeSitterAnalyzer:
         import_aliases = self.get_import_aliases(tree, source)
         analysis.release_tree_nodes()
         return analysis, import_aliases, source
+
+    def _pass2_in_workers(
+        self,
+        parser: "tree_sitter.Parser",
+        facts: Any,
+        items: "list[tuple[Path, tuple[FileAnalysis, dict[str, str], bytes]]]",
+        repo_root: Path,
+        global_symbols: dict[str, Symbol],
+        run: AnalysisRun,
+        resolver: NameResolver,
+    ) -> "Optional[list[Optional[_Pass2Outcome]]]":
+        """Pass 2 of ``items`` in forked workers (``forked_workers``), for an
+        analyzer that declares its Pass-1 facts; ``None`` when one worker is
+        all ``worker_count`` allows.
+
+        Worker ``k`` takes every ``n``-th file from the ``k``-th, so each
+        gets headers and sources alike, and runs :meth:`_file_edges_pass`
+        on each inside ``skipping_failed_file``, as the serial loop does.
+        It sends back, per file, its results (``None`` for a file that
+        raised) and the failed-file records and warnings that file added to
+        its copy of ``run``. The result has one slot per file: the file's
+        outcome, or ``None`` where its worker failed, which the caller then
+        runs itself. Only the file order of the caller's loop decides the
+        order of edges, effects and records, never which worker finished
+        first.
+        """
+        workers = worker_count(len(items))
+        if workers <= 1:
+            return None
+
+        def work(k: int) -> list[tuple[int, _Pass2Outcome]]:  # pragma: no cover - runs in a fork
+            done: list[tuple[int, _Pass2Outcome]] = []
+            for index in range(k, len(items), workers):
+                source_file, (analysis, import_aliases, source) = items[index]
+                rel_path = str(source_file.relative_to(repo_root))
+                failed_at, warned_at = len(run.failed_files), len(run.warnings)
+                result = None
+                with skipping_failed_file(run, rel_path, "edges"):
+                    result = self._file_edges_pass(
+                        parser, facts, source_file, rel_path, analysis,
+                        import_aliases, source, global_symbols, run, resolver,
+                    )
+                done.append((index, (
+                    result, run.failed_files[failed_at:], run.warnings[warned_at:],
+                )))
+            return done
+
+        outcomes: list[Optional[_Pass2Outcome]] = [None] * len(items)
+        for share in fork_map(work, workers):
+            for index, outcome in share or ():
+                outcomes[index] = outcome
+        return outcomes
 
     def _file_edges_pass(
         self,

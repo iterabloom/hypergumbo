@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""``forked_workers``: results come back in the order of the work, a worker
+that fails gives ``None`` for its share, and the worker count follows
+``HYPERGUMBO_ANALYZER_WORKERS``, the CPUs and the amount of work."""
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+
+from hypergumbo_core import forked_workers
+from hypergumbo_core.forked_workers import (
+    MIN_ITEMS_PER_WORKER,
+    available_cpus,
+    fork_map,
+    worker_count,
+)
+
+
+def test_results_come_back_in_work_order() -> None:
+    assert fork_map(lambda i: {"share": i}, 3) == [{"share": i} for i in range(3)]
+    pids = fork_map(lambda i: os.getpid(), 3)
+    assert os.getpid() not in pids and len(set(pids)) == 3
+
+
+def test_a_large_result_is_read_whole() -> None:
+    """More than a pipe holds, from several children at once."""
+    big = fork_map(lambda i: bytes([i]) * (3 << 20), 3)
+    assert [len(b) for b in big] == [3 << 20] * 3
+    assert [b[:1] for b in big] == [b"\x00", b"\x01", b"\x02"]
+
+
+def test_a_worker_that_raises_gives_none(capfd: pytest.CaptureFixture[str]) -> None:
+    def work(i: int) -> int:
+        if i == 1:
+            raise RuntimeError("boom")
+        return i * 10
+
+    assert fork_map(work, 3) == [0, None, 20]
+    assert "worker 1 failed (RuntimeError: boom)" in capfd.readouterr().err
+
+
+def test_a_worker_whose_result_does_not_pickle_gives_none(capfd: pytest.CaptureFixture[str]) -> None:
+    assert fork_map(lambda i: (lambda: i) if i == 0 else i, 2) == [None, 1]
+    assert "worker 0 failed" in capfd.readouterr().err
+
+
+def test_a_worker_that_dies_gives_none() -> None:
+    def work(i: int) -> int:
+        if i == 0:
+            os._exit(3)
+        return i
+
+    assert fork_map(work, 2) == [None, 1]
+
+
+def test_worker_count_follows_the_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    plenty = 100 * MIN_ITEMS_PER_WORKER
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", "3")
+    assert worker_count(plenty) == 3
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", "0")
+    assert worker_count(plenty) == 1
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", "4")
+    assert worker_count(2 * MIN_ITEMS_PER_WORKER) == 2  # no share below the minimum
+    assert worker_count(MIN_ITEMS_PER_WORKER - 1) == 1
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", "many")
+    with pytest.raises(ValueError, match="whole number"):
+        worker_count(plenty)
+
+
+def test_worker_count_default_is_the_cpus_on_linux(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HYPERGUMBO_ANALYZER_WORKERS", raising=False)
+    monkeypatch.setattr(forked_workers, "available_cpus", lambda: 64)
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert worker_count(10_000) == forked_workers.DEFAULT_MAX_WORKERS
+    monkeypatch.setattr(forked_workers, "available_cpus", lambda: 3)
+    assert worker_count(10_000) == 3
+
+
+def test_available_cpus_is_at_least_one() -> None:
+    assert available_cpus() >= 1
+
+
+def test_locks_are_new_in_a_child() -> None:
+    """A lock another thread held at the fork does not hold up the child."""
+    from hypergumbo_core import run_status, yaml_catalogs
+
+    with yaml_catalogs._PARSED_YAML_LOCK, run_status.STATUS._lock:
+        # Held by this thread in the parent; the child must get them freely.
+        got = fork_map(lambda i: (
+            yaml_catalogs._PARSED_YAML_LOCK.acquire(timeout=5),
+            run_status.STATUS._lock.acquire(timeout=5),
+            run_status.STATUS._live,
+        ), 1)
+    assert got == [(True, True, False)]
+
+
+def test_an_empty_payload_is_no_result() -> None:
+    assert forked_workers._result(b"") is None

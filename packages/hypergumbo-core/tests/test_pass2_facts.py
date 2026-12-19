@@ -9,6 +9,7 @@ declares none keeps the ``extract_edges_from_file`` path.
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import MagicMock
@@ -136,3 +137,69 @@ def test_undeclared_facts_keep_the_serial_path(tmp_path: Path) -> None:
     analyzer = _Stub()
     assert analyzer.pass2_facts() is None
     assert len(analyzer.analyze(repo).edges) == 1
+
+
+class _Parallel(_Declares):
+    """Effects carry the pid of the process that ran the file, so a test can
+    see the work was shared; edges and merge order must not show it."""
+
+    def extract_file_edges(self, facts, tree, source, file_path, rel_path, *rest):
+        edges, effect = super().extract_file_edges(facts, tree, source, file_path, rel_path, *rest)
+        return edges, (effect, os.getpid())
+
+    def merge_file_effects(self, facts, effects) -> None:
+        effect, pid = effects
+        self.merged.append(effect)
+        self.pids.add(pid)
+
+
+def _analyze_with_workers(
+    monkeypatch, repo: Path, workers: str, fail_on: str = "",
+) -> tuple[_Parallel, Any]:
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", workers)
+    analyzer = _Parallel(fail_on=fail_on)
+    analyzer.pids = set()
+    return analyzer, analyzer.analyze(repo)
+
+
+def _canonical(result: Any) -> tuple[list[str], list[str], list[dict[str, str]]]:
+    return (
+        [e.id for e in result.edges],
+        [s.id for s in result.symbols],
+        list(result.run.failed_files),
+    )
+
+
+def test_pass_2_in_forked_workers_gives_the_serial_output(tmp_path: Path, monkeypatch) -> None:
+    import hypergumbo_core.forked_workers as fw
+
+    monkeypatch.setattr(fw, "MIN_ITEMS_PER_WORKER", 1)
+    repo = _repo(tmp_path, [f"f{i:02d}.stub" for i in range(12)])
+    serial, serial_result = _analyze_with_workers(monkeypatch, repo, "1", fail_on="f05.stub")
+    forked, forked_result = _analyze_with_workers(monkeypatch, repo, "3", fail_on="f05.stub")
+    assert serial.pids == {os.getpid()}
+    assert len(forked.pids) == 3 and os.getpid() not in forked.pids
+    assert forked.merged == serial.merged
+    assert _canonical(forked_result) == _canonical(serial_result)
+    assert [f["path"] for f in forked_result.run.failed_files] == ["f05.stub"]
+
+
+def test_a_failed_worker_share_runs_in_the_main_process(tmp_path: Path, monkeypatch) -> None:
+    import hypergumbo_core.analyze.base as base
+    import hypergumbo_core.forked_workers as fw
+
+    monkeypatch.setattr(fw, "MIN_ITEMS_PER_WORKER", 1)
+    real_fork_map = base.fork_map
+
+    def first_share_lost(work, n):
+        results = real_fork_map(work, n)
+        results[0] = None
+        return results
+
+    monkeypatch.setattr(base, "fork_map", first_share_lost)
+    repo = _repo(tmp_path, [f"f{i:02d}.stub" for i in range(6)])
+    serial, serial_result = _analyze_with_workers(monkeypatch, repo, "1")
+    forked, forked_result = _analyze_with_workers(monkeypatch, repo, "2")
+    assert os.getpid() in forked.pids and len(forked.pids) == 2
+    assert forked.merged == serial.merged
+    assert _canonical(forked_result) == _canonical(serial_result)
