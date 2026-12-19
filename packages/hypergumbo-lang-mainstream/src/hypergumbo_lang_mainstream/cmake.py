@@ -22,8 +22,9 @@ How It Works
 1. Check if tree-sitter-cmake is available
 2. If not available, return skipped result (not an error)
 3. Pass 1, file by file: a single tree traversal extracts target/function/
-   macro definitions into a shared target registry and resolves
-   target_link_libraries into edges in the same pass
+   macro definitions and the file's target steps (each target defined, each
+   target_link_libraries read); the steps are replayed against a shared
+   target registry in file order, which resolves the links into edges
 4. Create links edges for library dependencies
 5. Pass 2, once every file is read: the include scopes, then the calls
    (below)
@@ -143,7 +144,7 @@ import hashlib
 import posixpath
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
 from hypergumbo_core import resolved_by
 from hypergumbo_core.discovery import find_files
@@ -154,7 +155,7 @@ from hypergumbo_core.ir import (
 from hypergumbo_core.analyze.base import (
     AnalysisResult, TreeSitterAnalyzer, ancestor_labels, iter_tree, make_file_id,
     make_module_import_dst, make_symbol_id, make_unresolved_edge, node_text,
-    FileAnalysis, stamp_shape_ids,
+    FileAnalysis, file_outcome, files_in_workers, stamp_shape_ids,
 )
 from hypergumbo_core.analyze.edge_target import external_target
 from hypergumbo_core.symbol_resolution import MATCH_EXACT, HolderRegistry, NameResolver
@@ -283,17 +284,22 @@ def _target_stable_id(
     )
 
 
+#: One step of a file's ``target_registry`` work, in file order
+#: (``_process_cmake_tree``): ``("define", name, id)`` registers a target
+#: under its lower-cased name, ``("link", target, dependencies, line)`` is a
+#: ``target_link_libraries`` read against the registry as it stands then
+#: (``_cmake_link_edges``).
+_CMakeTargetStep = tuple[Any, ...]
+
+
 def _process_cmake_tree(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
     declared: FileAnalysis,
-    edges: list[Edge],
-    target_registry: dict[str, NodeId],
-    *,
-    run_id: str,
+    target_steps: list[_CMakeTargetStep],
 ) -> None:
-    """Process CMake AST tree to extract symbols and edges.
+    """Process CMake AST tree to extract symbols and target steps.
 
     Args:
         root_node: Root tree-sitter node to process
@@ -301,9 +307,12 @@ def _process_cmake_tree(
         rel_path: Relative path to file
         declared: The file's symbols; each goes through ``add_symbol`` (two
             same-name declarations on one line get two ids, ADR-0036 Ruling 1),
-            so ``target_registry`` records the id each symbol holds after it.
-        edges: List to append edges to
-        target_registry: Registry mapping target names to symbol IDs
+            so a ``define`` step records the id each symbol holds after it.
+        target_steps: The file's target steps, in file order: each target
+            defined and each ``target_link_libraries`` read. The run replays
+            them against its registry (``_cmake_link_edges``), so a link
+            sees the targets of the files read before it and of its own
+            file above it, wherever the file was read.
     """
     for node in iter_tree(root_node):
         if node.type == "normal_command":
@@ -335,7 +344,7 @@ def _process_cmake_tree(
                     origin=PASS_ID,
                 )
                 declared.add_symbol(sym)
-                target_registry[project_name.lower()] = sym.id
+                target_steps.append(("define", project_name.lower(), sym.id))
 
             elif cmd_name == "add_library" and args:
                 # Library target
@@ -362,7 +371,7 @@ def _process_cmake_tree(
                     origin=PASS_ID,
                 )
                 declared.add_symbol(sym)
-                target_registry[lib_name.lower()] = sym.id
+                target_steps.append(("define", lib_name.lower(), sym.id))
 
             elif cmd_name == "add_executable" and args:
                 # Executable target
@@ -389,54 +398,14 @@ def _process_cmake_tree(
                     origin=PASS_ID,
                 )
                 declared.add_symbol(sym)
-                target_registry[exe_name.lower()] = sym.id
+                target_steps.append(("define", exe_name.lower(), sym.id))
 
             elif cmd_name == "target_link_libraries" and len(args) >= 2:
-                # Link dependency edges
+                # Link dependency edges (``_cmake_link_edges``)
                 target_name = args[0]
                 start_line = node.start_point[0] + 1
 
-                # Get source target ID
-                src_id = target_registry.get(target_name.lower())
-                if src_id:
-                    # Skip visibility keywords
-                    visibility_keywords = {"public", "private", "interface"}
-                    for dep in args[1:]:
-                        if dep.lower() in visibility_keywords:
-                            continue
-                        # Look up dependency
-                        dst_ref: Optional[ExternalRef] = None
-                        resolved = dep.lower() in target_registry
-                        if resolved:
-                            dst_id: str = target_registry[dep.lower()]
-                            confidence = 0.90
-                        else:
-                            # A library no file read so far defines: a
-                            # stand-in in the id grammar. An imported target
-                            # ``Pkg::Lib`` names its package, which goes in
-                            # the path slot (a colon in the name slot is no
-                            # id); a bare name, a ``${VAR}`` or a flag has no
-                            # known package.
-                            package, scoped, library = dep.rpartition("::")
-                            if scoped and package and library:
-                                dst_id, dst_ref = external_target("cmake", library, package)
-                            else:
-                                dst_id, dst_ref = external_target("cmake", dep)
-                            confidence = 0.70
-
-                        edge = Edge.create(
-                            src=src_id,
-                            dst=dst_id,
-                            edge_type="links",
-                            line=start_line,
-                            confidence=confidence,
-                            origin=PASS_ID,
-                            evidence_type="cmake_target_link",
-                            origin_run_id=run_id,
-                            is_resolved=resolved,
-                            dst_ref=dst_ref,
-                        )
-                        edges.append(edge)
+                target_steps.append(("link", target_name, args[1:], start_line))
 
             elif cmd_name == "add_subdirectory" and args:
                 # Subdirectory include
@@ -531,7 +500,7 @@ def _process_cmake_tree(
                         # The whole ``function_def`` (command, body, end
                         # command) is its shape (WI-gifak decision D6).
                         declared.add_symbol(sym, node)
-                        target_registry[func_name.lower()] = sym.id
+                        target_steps.append(("define", func_name.lower(), sym.id))
                     break
 
         elif node.type == "macro_def":
@@ -574,8 +543,69 @@ def _process_cmake_tree(
                         # The whole ``macro_def`` (command, body, end
                         # command) is its shape (WI-gifak decision D6).
                         declared.add_symbol(sym, node)
-                        target_registry[macro_name.lower()] = sym.id
+                        target_steps.append(("define", macro_name.lower(), sym.id))
                     break
+
+
+def _cmake_link_edges(
+    target_steps: list[_CMakeTargetStep],
+    target_registry: dict[str, NodeId],
+    run_id: str,
+) -> list[Edge]:
+    """Replay one file's target steps (``_process_cmake_tree``) against the
+    run's registry: a ``define`` registers its target, a ``link`` makes one
+    ``links`` edge per dependency, read against the registry as it stands
+    at that step (the targets of the files read before and of this file
+    above it)."""
+    edges: list[Edge] = []
+    for step in target_steps:
+        if step[0] == "define":
+            _, name, symbol_id = step
+            target_registry[name] = symbol_id
+            continue
+        _, target_name, dependencies, start_line = step
+        # Get source target ID
+        src_id = target_registry.get(target_name.lower())
+        if src_id:
+            # Skip visibility keywords
+            visibility_keywords = {"public", "private", "interface"}
+            for dep in dependencies:
+                if dep.lower() in visibility_keywords:
+                    continue
+                # Look up dependency
+                dst_ref: Optional[ExternalRef] = None
+                resolved = dep.lower() in target_registry
+                if resolved:
+                    dst_id: str = target_registry[dep.lower()]
+                    confidence = 0.90
+                else:
+                    # A library no file read so far defines: a
+                    # stand-in in the id grammar. An imported target
+                    # ``Pkg::Lib`` names its package, which goes in
+                    # the path slot (a colon in the name slot is no
+                    # id); a bare name, a ``${VAR}`` or a flag has no
+                    # known package.
+                    package, scoped, library = dep.rpartition("::")
+                    if scoped and package and library:
+                        dst_id, dst_ref = external_target("cmake", library, package)
+                    else:
+                        dst_id, dst_ref = external_target("cmake", dep)
+                    confidence = 0.70
+
+                edge = Edge.create(
+                    src=src_id,
+                    dst=dst_id,
+                    edge_type="links",
+                    line=start_line,
+                    confidence=confidence,
+                    origin=PASS_ID,
+                    evidence_type="cmake_target_link",
+                    origin_run_id=run_id,
+                    is_resolved=resolved,
+                    dst_ref=dst_ref,
+                )
+                edges.append(edge)
+    return edges
 
 
 #: The variable naming the directory of the file being read itself.
@@ -593,11 +623,15 @@ _ROOT, _LIST_DIR, _SOURCE_DIR = "root", "list_dir", "source_dir"
 
 @dataclass
 class _CMakeFile:
-    """One file's facts for the scope and call pass (pass 2)."""
+    """One file's facts for the scope and call pass (pass 2).
+
+    Its tree goes only as far as the process that parsed it: a forked worker
+    sends the rest back (``root`` is then ``None``), and pass 2 parses the
+    file again where it needs the tree (``_cmake_root``)."""
 
     rel_path: str
     source: bytes
-    root: "tree_sitter.Node"
+    root: "Optional[tree_sitter.Node]"
     symbols: list[Symbol]
     #: ``include()`` arguments as written (quotes off), with their lines.
     includes: list[tuple[str, int]] = field(default_factory=list)
@@ -605,6 +639,31 @@ class _CMakeFile:
     subdirs: list[tuple[str, int]] = field(default_factory=list)
     #: The directories this file adds to CMAKE_MODULE_PATH, as written.
     module_paths: list[str] = field(default_factory=list)
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "root": None}
+
+
+@dataclass
+class _CMakeRead:
+    """What pass 1 of one file gives the run, in the order the run adds it:
+    whether the file was parsed (``counted``, which counts it as analysed),
+    its target steps (replayed though a later step raised, as the run's
+    registry and edge list kept what came before the raise), and its facts,
+    or the exception's type and message when a step raised."""
+
+    counted: bool = False
+    target_steps: list[_CMakeTargetStep] = field(default_factory=list)
+    info: Optional[_CMakeFile] = None
+    error: Optional[tuple[str, str]] = None
+
+
+def _cmake_root(info: _CMakeFile, parser: "tree_sitter.Parser") -> "tree_sitter.Node":
+    """``info``'s tree, parsed again from its bytes when it came from a
+    forked worker without it: the same bytes, the same tree."""
+    if info.root is None:
+        info.root = parser.parse(info.source).root_node
+    return info.root
 
 
 def _written_path(arg: str) -> Optional[tuple[str, str]]:
@@ -917,14 +976,17 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
     packages, subdirectories, and ``links`` edges from target_link_libraries.
 
     Overrides ``analyze`` because CMake uses a single-pass approach: both
-    symbols and ``links`` edges (target_link_libraries) are extracted together since
-    target link references need the target registry built during the same pass.
+    symbols and ``links`` edges (target_link_libraries) come from pass 1, since
+    target link references need the target registry as the files before
+    them left it (each file's target steps, replayed in file order).
     A second pass, after every file is read, builds the include scopes and the
     ``calls`` / ``includes`` edges (module docstring).
     """
 
     lang = "cmake"
     file_patterns: ClassVar[list[str]] = ["CMakeLists.txt", "*.cmake"]
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_cmake"
 
     def analyze(
@@ -935,8 +997,9 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
         """Run CMake analysis with single-pass symbol+edge extraction.
 
         CMake target_link_libraries references need the target registry
-        built during symbol extraction, so both symbols and edges are
-        extracted in a single pass through ``_process_cmake_tree``.
+        built during symbol extraction: ``_process_cmake_tree`` records a
+        file's target steps, and ``_cmake_link_edges`` replays them against
+        the registry in file order, which makes the ``links`` edges.
         """
         import time as _time
         import warnings as _warnings
@@ -976,15 +1039,14 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
 
         cmake_files = list(find_cmake_files(repo_root))
 
-        for cmake_path in cmake_files:
-            if max_files is not None and files_analyzed >= max_files:
-                break  # pragma: no cover
-
+        def read_of(cmake_path: Path) -> _CMakeRead:
+            """Pass 1 of one file (``_CMakeRead``)."""
+            read = _CMakeRead()
             try:
                 rel_path = str(cmake_path.relative_to(repo_root))
                 source = cmake_path.read_bytes()
                 tree = parser.parse(source)
-                files_analyzed += 1
+                read.counted = True
 
                 declared = FileAnalysis()
                 _process_cmake_tree(
@@ -992,35 +1054,69 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
                     source,
                     rel_path,
                     declared,
-                    edges,
-                    target_registry,
-
-                    run_id=run.execution_id,
+                    read.target_steps,
                 )
                 # This loop replaces the base class's, so it runs the shared
                 # shape step itself (functions and macros hand their nodes).
                 stamp_shape_ids(declared)
-                symbols.extend(declared.symbols)
-                for sym in declared.symbols:
-                    if sym.kind in ("function", "macro"):
-                        commands[sym.name.lower()] = sym
-                parsed[rel_path] = _CMakeFile(rel_path, source, tree.root_node, declared.symbols)
+                read.info = _CMakeFile(rel_path, source, tree.root_node, declared.symbols)
 
             except MemoryError:
                 raise  # the machine's, not the file's: the run stops (cli: exit 75)
             except Exception as e:  # pragma: no cover
+                read.error = (type(e).__name__, str(e))  # pragma: no cover
+                return read  # pragma: no cover
+            # The file's include / add_subdirectory / module-path facts, for
+            # pass 2's scopes; they read only the file.
+            _scan_cmake_scope(read.info)
+            return read
+
+        # Pass 1 of a file reads only the file, so forked workers may share
+        # the files out (``files_in_workers``). What a file does to the
+        # target registry comes back as its steps, replayed here in file
+        # order: a link sees the targets of the files before it, as when
+        # each file read and wrote the registry in turn. With a file budget,
+        # the files are read here, one by one, until it is spent.
+        read_outcomes = files_in_workers(cmake_files, read_of, run) if max_files is None else None
+        for index, cmake_path in enumerate(cmake_files):
+            if max_files is not None and files_analyzed >= max_files:
+                break  # pragma: no cover
+
+            read = file_outcome(read_outcomes, index, cmake_path, read_of, run)
+            if read.counted:
+                files_analyzed += 1
+            edges.extend(_cmake_link_edges(read.target_steps, target_registry, run.execution_id))
+            if read.info is not None:
+                symbols.extend(read.info.symbols)
+                for sym in read.info.symbols:
+                    if sym.kind in ("function", "macro"):
+                        commands[sym.name.lower()] = sym
+                parsed[read.info.rel_path] = read.info
+            else:  # pragma: no cover
+                kind, message = read.error or ("", "")  # pragma: no cover
                 files_skipped += 1  # pragma: no cover
-                warnings_list.append(f"Failed to parse {cmake_path}: {e}")  # pragma: no cover
-                run.record_failed_file(str(cmake_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
+                warnings_list.append(f"Failed to parse {cmake_path}: {message}")  # pragma: no cover
+                run.record_failed_file(str(cmake_path.relative_to(repo_root)), f"{kind}: {message}")  # pragma: no cover
 
         # Pass 2: include scopes, then calls (every definition is known).
-        for info in parsed.values():
-            _scan_cmake_scope(info)
         visible, forms = _cmake_scopes(parsed)
         resolver = NameResolver(commands)
-        for rel_path, info in parsed.items():
-            edges.extend(_cmake_include_edges(rel_path, forms[rel_path], run.execution_id))
-            edges.extend(_cmake_call_edges(info, visible[rel_path], resolver, run.execution_id))
+
+        def edges_of(info: _CMakeFile) -> list[Edge]:
+            """Pass 2 of one file: its includes and calls edges."""
+            _cmake_root(info, parser)
+            return [
+                *_cmake_include_edges(info.rel_path, forms[info.rel_path], run.execution_id),
+                *_cmake_call_edges(info, visible[info.rel_path], resolver, run.execution_id),
+            ]
+
+        # Pass 2 of a file reads the run's scopes and commands (made before
+        # the workers fork) and returns its edges, so forked workers may
+        # share the files out; the edges are added in file order.
+        pass2_files = list(parsed.values())
+        edge_outcomes = files_in_workers(pass2_files, edges_of, run) if max_files is None else None
+        for index, info in enumerate(pass2_files):
+            edges.extend(file_outcome(edge_outcomes, index, info, edges_of, run))
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped
