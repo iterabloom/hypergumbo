@@ -631,6 +631,10 @@ class LeanAnalyzer(TreeSitterAnalyzer):
 
     lang = "lean"
     file_patterns: ClassVar[list[str]] = ["*.lean"]
+    #: Pass 1 keeps nothing between files; Pass 2 keeps only the run's set of
+    #: Lean paths, built from the registry, which each worker builds again
+    #: with the same answer.
+    keeps_no_pass_state: ClassVar[bool] = True
     grammar_module = "tree_sitter_lean"
     create_file_symbols = True
 
