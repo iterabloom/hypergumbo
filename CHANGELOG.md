@@ -12,6 +12,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Fixed
+
+- No queued analyzer starts after another runs out of memory, whatever the thread timing.
+
 ## [11.3.0] - 2026-12-18
 
 ### Summary
