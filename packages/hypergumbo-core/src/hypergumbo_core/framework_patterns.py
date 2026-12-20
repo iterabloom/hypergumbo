@@ -1234,6 +1234,22 @@ def _user_framework_files(
     return own, community
 
 
+def community_channel_framework_files() -> "list[tuple[Path, FrameworkPatternDef]]":
+    """Every file in the user's ``frameworks.d`` that declares
+    ``provenance: community``, each read as its own definition, in channel
+    order. ``dead-code-maybe`` uses them to say what each one keeps reachable
+    (ADR-0068, ruling of 2026-12-20)."""
+    from .catalogue_home import user_channel_files
+    from .yaml_catalogs import declares_community
+
+    found: "list[tuple[Path, FrameworkPatternDef]]" = []
+    for path in user_channel_files("frameworks"):
+        data = read_catalogue_yaml(path, what="framework pattern file")
+        if declares_community(data):
+            found.append((path, _framework_def(path, data)))
+    return found
+
+
 def _framework_def(path: Path, data: "dict[str, Any]") -> FrameworkPatternDef:
     """``data``, read from ``path``, as a definition; refused naming the file."""
     # A broken file -- the user's or shipped -- is refused naming it

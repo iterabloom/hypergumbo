@@ -10363,8 +10363,30 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # Component seed sets, composed per mode below. Computed once so the
     # disclosure buckets can re-BFS from alternate cohorts cheaply.
     entrypoint_seed_ids: set[str] = set()
-    if seeds_mode in ("production", "entrypoints", "all"):
+    # The IR the entrypoint detection ran on, kept for the community-file
+    # disclosure below (None when this seed mode detects no entrypoints).
+    ir_nodes: "list[Any] | None" = None
+    ir_edges: "list[Any]" = []
+    min_conf = getattr(args, "min_confidence", 0.0)
+
+    def _entry_seeds(ir_syms: "list[Any]", ir_rels: "list[Any]") -> set[str]:
         from .entrypoints import apply_rank_floor, detect_entrypoint_candidates
+
+        # WI-mitoj: every entry above the rank floor seeds, not the capped
+        # overview -- the cap sizes a display list, and an entry it leaves
+        # out would turn its whole call tree into dead-code candidates
+        # decided by the rank order among equals. ADR-0039 ruling 3:
+        # --min-confidence on entrypoint seeds is a prominence filter, so it
+        # keys on rank_score, matching the entrypoint list's own ordering.
+        return {
+            ep.symbol_id
+            for ep in apply_rank_floor(detect_entrypoint_candidates(
+                ir_syms, ir_rels, repo_root=repo_root,
+            ))
+            if ep.rank_score >= min_conf
+        }
+
+    if seeds_mode in ("production", "entrypoints", "all"):
         from .ir import Edge, Span, Symbol
 
         # Convert dict nodes/edges to IR objects for entrypoint detection
@@ -10401,19 +10423,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         # hand-built Edge would make every reconstructed edge claim the
         # ``ast_call_direct`` inference pathway it was never told (INV-nudoj).
         ir_edges = [Edge.from_dict(e) for e in edges]
-
-        # WI-mitoj: every entry above the rank floor seeds, not the capped
-        # overview -- the cap sizes a display list, and an entry it leaves
-        # out would turn its whole call tree into dead-code candidates
-        # decided by the rank order among equals.
-        min_conf = getattr(args, "min_confidence", 0.0)
-        for ep in apply_rank_floor(detect_entrypoint_candidates(
-            ir_nodes, ir_edges, repo_root=repo_root,
-        )):
-            # ADR-0039 ruling 3: --min-confidence on entrypoint seeds is a
-            # prominence filter, so it keys on rank_score, matching the entrypoint list's own ordering.
-            if ep.rank_score >= min_conf:
-                entrypoint_seed_ids.add(ep.symbol_id)
+        entrypoint_seed_ids = _entry_seeds(ir_nodes, ir_edges)
 
     # usage_contexts cross-reference (WI-vuton heuristic 2). A symbol that
     # appears as a callable-position (``view_func``) in a usage_context
@@ -10435,13 +10445,14 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
             view_func_seed_ids.add(ref)
 
     # Compose the active seed set for the resolved mode.
-    seed_ids: set[str] = set(view_func_seed_ids)
+    non_entry_seed_ids: set[str] = set(view_func_seed_ids)
+    if seeds_mode in ("production", "exports", "all"):
+        non_entry_seed_ids |= exported_symbols
+    if seeds_mode in ("tests", "all"):
+        non_entry_seed_ids |= test_symbols
+    seed_ids: set[str] = set(non_entry_seed_ids)
     if seeds_mode in ("production", "entrypoints", "all"):
         seed_ids |= entrypoint_seed_ids
-    if seeds_mode in ("production", "exports", "all"):
-        seed_ids |= exported_symbols
-    if seeds_mode in ("tests", "all"):
-        seed_ids |= test_symbols
 
     # BFS from seeds through call-flow edges.
     call_graph: dict[str, list[str]] = {}
@@ -10496,6 +10507,19 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # also seeded — the WI-jufih dead-code-vs-coverage contradiction, disclosed
     # rather than silently absorbed.
     production_keys = set(production_symbols)
+    # ADR-0068 (owner ruling, 2026-12-20): a community framework file in the
+    # user's channel takes effect, and this lists, per file, the callables
+    # reached only because it is installed, so a wrong row is easy to see.
+    community_frameworks: "list[dict[str, Any]]" = []
+    if ir_nodes is not None:
+        from .community_framework_effects import kept_reachable_by_community_files
+
+        community_frameworks = kept_reachable_by_community_files(
+            ir_nodes, ir_edges, detect_seeds=_entry_seeds,
+            other_seeds=non_entry_seed_ids,
+            walk=lambda seeds: _bfs_reachable(seeds, call_graph),
+            reachable=reachable, production=production_keys,
+        )
     entrypoint_only_dead: int | None = None
     test_only_reachable: int | None = None
     # The IDENTITIES, not only the count (WI-jozah): "reachable only from
@@ -10921,6 +10945,10 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                     1 for n in dead_candidates if not hangs_off[n["id"]]
                 ),
                 "withheld_reached_from_withheld": len(withheld_from_withheld),
+                # ADR-0068: callables reached only because a community
+                # framework file in the user's channel is installed.
+                "kept_reachable_by_community_frameworks": len(
+                    {i for f in community_frameworks for i in f["kept_reachable"]}),
             },
             "dead_candidates": [
                 {
@@ -11013,6 +11041,21 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for n in withheld_from_withheld
             ],
+            # ADR-0068. ALWAYS PRESENT, empty when the user's frameworks.d
+            # holds no community file; one entry per such file otherwise,
+            # with an empty list when it keeps nothing reachable.
+            "community_frameworks": [
+                {
+                    "file": f["file"],
+                    "framework": f["framework"],
+                    "kept_reachable": [
+                        {"id": i, "name": production_symbols[i].get("name", ""),
+                         "path": production_symbols[i].get("path", "")}
+                        for i in f["kept_reachable"]
+                    ],
+                }
+                for f in community_frameworks
+            ],
         }
         print(json.dumps(
             add_schema_envelope(
@@ -11058,6 +11101,17 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
             "  withheld, reached only from withheld code: "
             f"{len(withheld_from_withheld)}"
         )
+        # ADR-0068: shown whenever such a file is installed, so a wrong row
+        # in a file someone else wrote is easy to spot and remove.
+        for f in community_frameworks:
+            kept = f["kept_reachable"]
+            print(f"  kept reachable by community file frameworks.d/{f['file']} "
+                  f"({f['framework']}): {len(kept)}")
+            for i in kept[:10]:
+                node = production_symbols[i]
+                print(f"    {node.get('name', '')}  {node.get('path', '')}")
+            if len(kept) > 10:
+                print(f"    ... and {len(kept) - 10} more")
         print()
 
         if dead_candidates:

@@ -340,12 +340,24 @@ These need an owner ruling before rollout step 1; none is decided here.
   the overlay re-emitted from its parsed form, as `pull` already installs it,
   so comments never leave the machine. The same care applies to evidence:
   `limitations` is free text, and `full` disclosure names a repository.
-- **Framework rows remove dead-code findings.** ADR-0061 left `frameworks`
-  rows "disclosed, not withheld" on a measurement of verify-claims verdicts,
-  flows and caveats, and says "a family later shown to remove a finding gets
-  the withholding". The bakeoff shows framework rows removing `dead-code-maybe`
-  candidates, and every shipped framework file is community tier, so applying
-  that sentence literally would affect the shipped files, not only pulled
-  ones. The question is whether a dead-code candidate is a "finding" in
-  ADR-0061's sense, and if so whether community entrypoints are withheld from
-  `dead-code-maybe` or only disclosed there.
+- **Ruled, 2026-12-20: framework rows that remove dead-code candidates.**
+  The bakeoff showed framework rows removing `dead-code-maybe` candidates,
+  which ADR-0061's measurement (verify-claims verdicts, flows and caveats) had
+  not covered. The owner's ruling splits by where the file came from:
+  - **Shipped framework files** (pydantic included) take effect normally.
+    They are reviewed before they ship.
+  - **Community framework files in the user's `frameworks.d`** (what `pull`
+    installs) also take effect, and `dead-code-maybe` lists, per file, the
+    callables reached only because that file is installed (`community_frameworks`
+    in the JSON, one line per file in the text view). A wrong or hostile row
+    that hides real dead code is then visible and easy to undo by deleting the
+    file.
+
+  How it squares with ADR-0061: that ADR's rule is "takes effect, disclosed"
+  for rows that add, and "withheld" for rows that remove, with `frameworks`
+  kept at "disclosed, not withheld" by measurement. This ruling keeps
+  frameworks out of the withheld column for dead-code too, and makes the
+  disclosure concrete for the one command where those rows remove findings:
+  the removal is named, row by row, instead of withheld. The listing covers
+  definition-based patterns; a file's `usage:` rows act through recorded call
+  sites later in the pipeline and are not attributed yet.

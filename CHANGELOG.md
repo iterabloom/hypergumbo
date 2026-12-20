@@ -22,6 +22,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **Pydantic validators and serializers are no longer reported as dead code.** A new shipped framework file marks methods decorated `field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator` or `root_validator` as callbacks pydantic runs, so they and the helpers only they call count as reached once pydantic is detected.
 
+### Changed
+
+- **`dead-code-maybe` names what each community framework file you installed keeps alive.** For every file in `frameworks.d` that declares `provenance: community`, the output lists the callables reached only because that file is installed (`community_frameworks` in the JSON, schema 0.8.0; one line per file in the text view), so a wrong row that hides real dead code is easy to spot and remove.
+
 ### Development tools and CI
 
 - **Relay batches survive a failed commit or a restart, and envelopes sign only the UTC day** (hypergumbo-social, unreleased): the relay commits whatever git shows uncommitted, so nothing accepted is lost, and `created_utc` to the second became `created_day`, which no longer undoes the relays' batching.
