@@ -33,3 +33,10 @@
   clock: 3  # 14b1
   nonce: 14b1  # 14b1
   message: "Recurred 2026-12-09 03:15Z in a loaded pre-PR run (13,181 tests, -n auto) on branch jgstern-agent/fix/views-name-their-population, which touches no jank code: 'fatal: could not fetch fd35aa40... from promisor remote' at history.read_history(clones['partial']). The file alone passes (18 passed). Log: ~/hypergumbo_lab_notebook/prepr_kojof/selected.log."  # 14b1
+- op: discuss  # dfdc
+  at: '2026-12-20T12:00:19Z'  # dfdc
+  by: agent  # dfdc
+  actor: jgstern_agent  # dfdc
+  clock: 4  # dfdc
+  nonce: dfdc  # dfdc
+  message: "Second occurrence, 2026-12-20 11:25-11:57Z: pre-PR self-selected run of branch jgstern-agent/feat/speedup-post-analyzers-b88447 (53,445 passed, this 1 failed; load ~1.0, 4 cores, xdist). Same shape: the refetch returned 0, then read_history raised HistoryError \"could not fetch 6046f50a... from promisor remote\" with lazy fetching disabled. The class passed 3 of 3 when run alone right after. The branch touches neither jank nor git launching (its safety_zones change is JSON writing only)."  # dfdc

@@ -1,0 +1,51 @@
+- op: create  # dcbc
+  at: '2026-12-20T18:09:47Z'  # dcbc
+  by: agent  # dcbc
+  actor: jgstern_agent  # dcbc
+  clock: 1  # dcbc
+  nonce: dcbc  # dcbc
+  data:  # dcbc
+    kind: work_item  # dcbc
+    title: "One predicate for 'this pass forks': parallel_parity.opted_in ignores a Pass-2-only opt-in through pass2_facts"  # dcbc
+    status: todo_soft  # dcbc
+    priority: 2  # dcbc
+    parent:  # dcbc
+    tags:  # dcbc
+    - parallel  # dcbc
+    - concept_audit  # dcbc
+    isbefore: []  # dcbc
+    duplicate_of: []  # dcbc
+    not_duplicate_of: []  # dcbc
+    pr_ref:  # dcbc
+    description: "\"Does this analyzer's pass run in forked workers\" is answered in four places that do not agree: the Pass 1 loop forks on `declares_pass1_state or keeps_no_pass_state` (analyze/base.py ~7055); the Pass 2 loop forks when `pass2_facts()` is not None (base.py ~7150-7165; the base default returns an empty bundle for `keeps_no_pass_state` or a non-empty `pass2_file_tables`); `own_loop_in_workers` marks an own loop that calls `files_in_workers`; and `parallel_parity.opted_in` (parallel_parity.py:431), which picks the analyzers the parity check and the per-package parity tests cover, reads only the three flags.\n\nCONSEQUENCE (near-defect, none live): an analyzer that opts into a forked Pass 2 alone (overrides `pass2_facts` to return a bundle, or names `pass2_file_tables`, with no Pass-1 flag) forks in every run while the parity check skips it. On dev 82d88b3ef every one of the 23 analyzers that opt into a forked Pass 2 also sets a Pass-1 flag (22 declares_pass1_state, Bash keeps_no_pass_state), so none is skipped today.\n\nAlso: `pass2_facts()` answers three questions at once: what Pass 2 reads, whether Pass 2 forks, and (Bash) where to build a memo in the parent before Pass 2 forks, the job forked_workers.before_fork does elsewhere.\n\nFrom concept audit docs/audits/0035-forked-worker-contract.md (pair P2, the silent-defects section).\n\nCLOSE WHEN: one predicate per pass (\"this pass forks\") is what both the loop and parallel_parity.opted_in read, with a test that an analyzer opting into a forked Pass 2 alone is covered by the parity check."  # dcbc
+    fields: {}  # dcbc
+- op: discuss  # a203
+  at: '2026-12-20T18:11:27Z'  # a203
+  by: agent  # a203
+  actor: jgstern_agent  # a203
+  clock: 2  # a203
+  nonce: a203  # a203
+  message: "Also in scope (audit 0035 pair P6): OCaml and Groovy keep nothing in Pass 1 and add only an import table in Pass 2, so they set declares_pass1_state with no declared state (base default fresh/merge), because keeps_no_pass_state also promises Pass 2 adds nothing. Correct output, wrong word: the per-pass predicate should let a pass say it forks with nothing to merge."  # a203
+- op: update  # 80f9
+  at: '2026-12-20T19:59:38Z'  # 80f9
+  by: agent  # 80f9
+  actor: jgstern_agent  # 80f9
+  clock: 3  # 80f9
+  nonce: 80f9  # 80f9
+  set:  # 80f9
+    status: in_progress  # 80f9
+- op: update  # 234c
+  at: '2026-12-20T21:55:14Z'  # 234c
+  by: agent  # 234c
+  actor: jgstern_agent  # 234c
+  clock: 4  # 234c
+  nonce: 234c  # 234c
+  set:  # 234c
+    status: done  # 234c
+- op: discuss  # d0ca
+  at: '2026-12-20T21:55:14Z'  # d0ca
+  by: agent  # d0ca
+  actor: jgstern_agent  # d0ca
+  clock: 5  # d0ca
+  nonce: d0ca  # d0ca
+  message: "Fixed in PR #2732 (dev 0de35cf0f). TreeSitterAnalyzer.forks_pass1() and forks_pass2() answer \"does this pass fork\"; the Pass 1 loop (base.py ~7084), the Pass 2 loop (~7178) and parallel_parity.opted_in (~442) all read them. Pass 2 opts in with the declaration declares_pass2_facts, not by what pass2_facts() returns; the 11 overrides that only returned () were removed. OCaml and Groovy (P6): fresh_pass1_state's docstring now says its default suits an analyzer whose Pass 1 keeps nothing and whose Pass 2 names its tables.\n\nBehavioral evidence (re-run on dev e6b0a3d57): a stub with only declares_pass2_facts, and one with only pass2_file_tables -> forks_pass1 False, forks_pass2 True, opted_in True. Live tree: 105 analyzers, 105 opted in, no Pass-2 forker outside opted_in. parallel_parity --opted-in before the PR: 105 of 105 same. Tests: test_parallel_parity::test_an_analyzer_that_forks_only_its_pass_2_is_checked (red with opted_in reverted to the three flags), ::test_every_override_of_a_forked_pass_method_is_in_a_pass_that_forks (red with Scala's flag removed), test_pass2_facts::test_a_bundle_without_the_declaration_is_never_asked_for.\n\nNOT ASSERTED: pass2_facts() still doubles as the hook for a step that must run once in this process before Pass 2 forks (Scala qualifies registries, Swift joins extensions, Circom and Bash build caches); the docstring says so, no separate hook was made. The three Pass-1-state spellings (merge_pass1_state, merge_file_effects, share_back) are left as audit 0035 ruled (DOCUMENT), and the per-table merge rule is still written nowhere in one place.\nRESIDUAL: none filed."  # d0ca
