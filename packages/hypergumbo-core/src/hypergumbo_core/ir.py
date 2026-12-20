@@ -1393,7 +1393,7 @@ class Edge:
         # (ADR-0039); no consumer keys on it yet, so it changes no current value.
         if evidence_lang is None:
             cand = src.split(":", 1)[0] if ":" in src else None
-            if cand in _known_languages_for_evidence():
+            if cand is not None and cand in _known_languages_for_evidence():
                 # Interned: one string per language, not one per edge.
                 evidence_lang = sys.intern(cand)
         # Generate deterministic edge ID from src, dst, type, AND line
