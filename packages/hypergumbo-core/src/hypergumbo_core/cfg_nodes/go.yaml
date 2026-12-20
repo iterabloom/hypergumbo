@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: ODbL-1.0
 # ADR-0017 §1d: CFG node mapping for Go (tree-sitter-go grammar)
 #
 # Includes the `deferred` semantic hook for Go's defer statement.

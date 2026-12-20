@@ -48,8 +48,10 @@ keeping this package separate keeps hypergumbo itself usable there.
   algorithm (`ed25519`), the catalogue states it builds on (`parents`: by
   default the hash of the family's catalogue as your hypergumbo-core ships
   it, or `--parent` with another assertion's hash), and the hash of the
-  publisher statement in `attestation.py`. These are a record kept so the
-  collection's licensing can be decided later; they bind only the signer.
+  publisher statement in `attestation.py`, which offers the record under the
+  Open Database License 1.0 (ODbL-1.0), the license of hypergumbo's shipped
+  catalogue data ([LICENSING.md](../../LICENSING.md)). Relays accept no other
+  license.
 - **Relays.** A relay is a small program anyone can run
   (`hypergumbo-social-relay`) behind a Tor onion service. It checks each
   envelope, keeps it in a git repository, commits in batches (hourly by

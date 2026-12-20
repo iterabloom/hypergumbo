@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: ODbL-1.0
 # robfig/cron scheduled jobs - Go (WI-movur)
 #
 # cron runs a job the repository hands it: ``c.AddFunc(spec, sweep)`` takes a

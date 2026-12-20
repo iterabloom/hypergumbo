@@ -127,10 +127,11 @@ If you prefer manual control without installing CLI tools like `tea`:
 
 ## Licensing
 
-This repository uses dual licensing:
+This repository uses three licenses ([LICENSING.md](LICENSING.md) lists the files):
 
 - **AGPL-3.0** for the core hypergumbo tool (`packages/hypergumbo-core/`, `packages/hypergumbo-lang-*/`)
 - **MPL-2.0** for the tracker package (`packages/hypergumbo-tracker/`)
+- **ODbL-1.0** for the shipped catalogue data: the `.yaml` files in hypergumbo-core's catalogue directories (`frameworks/`, `dataflow_patterns/`, `taint_*/` and the rest LICENSING.md names), whose header is `# SPDX-License-Identifier: ODbL-1.0`
 
 **SPDX headers:** Every `.py` source file must include a license header as its first line:
 
@@ -144,7 +145,9 @@ or for the tracker package:
 # SPDX-License-Identifier: MPL-2.0
 ```
 
-**DCO covers both licenses.** Your `Signed-off-by` line certifies you have the right to submit under the applicable license. No CLA is required.
+`scripts/license-headers --fix` writes the right header for each file, including ODbL-1.0 on catalogue data.
+
+**DCO covers all three licenses.** Your `Signed-off-by` line certifies you have the right to submit under the license of each file you change: for a catalogue `.yaml` file, that you offer your contribution under ODbL-1.0. No CLA is required.
 
 ## Canonical forge
 GitHub is the source of truth for issues and PRs. A self-hosted Forgejo is retained only as a CI failover (see [docs/sops/CI_FAILOVER.md](docs/sops/CI_FAILOVER.md)).

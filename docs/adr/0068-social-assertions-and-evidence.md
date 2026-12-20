@@ -565,3 +565,24 @@ The plan:
 **Open, to decide before the format is frozen:** whether version 1 should
 carry a post-quantum signature beside ed25519 (a hybrid), which closes the gap
 at a cost of a few kilobytes per record and per delegation. Nothing does yet.
+
+### Records are offered under ODbL-1.0 (owner ruling, 2026-12-20)
+
+The shipped catalogue data moved from AGPL-3.0-or-later to ODbL-1.0, file by
+file (each catalogue `.yaml` file's SPDX line says ODbL-1.0; LICENSING.md lists
+the split; `scripts/license-headers` keeps it). The code stays
+AGPL-3.0-or-later. Records shared by `hypergumbo social` are catalogue data, so
+the envelope's one accepted `license` is now `ODbL-1.0`, and the publisher
+statement names it. The format is unreleased, so it stays version 1.
+
+Why ODbL: it is written for databases. Its share-alike applies when a database
+derived from this one is used publicly, which is how catalogue data is reused,
+and it binds as a contract as well as through copyright, which matters for
+data whose copyright protection is uncertain. Splitting by file keeps each
+file's terms unambiguous: a reader learns a file's license from its own first
+line.
+
+Checked before the change: every commit that touched the catalogue
+directories (388 in the full history) was authored by the owner's agent
+account, with the owner or that account as committer; no file had another
+author.

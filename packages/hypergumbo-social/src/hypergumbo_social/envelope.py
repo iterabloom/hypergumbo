@@ -14,7 +14,7 @@ COMMON FIELDS, on every kind::
     kind                "catalogue-overlay", "evidence" or "retraction"
     author              the signer's ed25519 public key, hex
     created_day         "YYYY-MM-DD", the UTC day it was signed (see WHY A DAY)
-    license             "AGPL-3.0-or-later" (the only value v1 accepts)
+    license             "ODbL-1.0" (the only value v1 accepts)
     attestation_sha256  sha256 of the statement the signer agrees to
                         (``attestation.py``); must be one a reader accepts
     role                "person" or "agent": the signer's relationship to the
@@ -90,10 +90,13 @@ added, ``origin`` was removed, and
 the format kept its version number 1. Once a release ships, any change to a
 field set takes a new version.
 
-WHY THE LICENSE IS FIXED. Shipped catalogue files are AGPL-3.0-or-later, and
-overlays are mostly edits of the seeds ``init-catalogs`` copies out, so a
-looser license could not be honoured (owner ruling, 2026-12-05). With one
-allowed value there is no per-author choice to get wrong.
+WHY THE LICENSE IS FIXED, AND WHY ODbL. A record is catalogue data, and the
+shipped catalogue data is ODbL-1.0 (owner ruling, 2026-12-20; LICENSING.md).
+Overlays are mostly edits of the seeds ``init-catalogs`` copies out, so a looser
+license could not be honoured, and with one allowed value there is no
+per-author choice to get wrong. The ODbL suits data: its share-alike applies
+when a derived database is used publicly, and it binds as a contract as well
+as through copyright. The code that handles records stays AGPL-3.0-or-later.
 """
 
 from __future__ import annotations
@@ -137,7 +140,7 @@ VERSION = 1
 KIND = "catalogue-overlay"
 KIND_EVIDENCE = "evidence"
 KIND_RETRACTION = "retraction"
-LICENSE = "AGPL-3.0-or-later"
+LICENSE = "ODbL-1.0"
 MAX_PARENTS = 16
 MAX_REASON = 200
 COMMON_FIELDS = frozenset({

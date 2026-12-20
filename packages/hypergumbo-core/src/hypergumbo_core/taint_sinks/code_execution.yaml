@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: ODbL-1.0
 # ADR-0060: Built-in taint sinks that are NOT I/O boundaries -- in-process code
 # execution. (WI-nokab)
 #

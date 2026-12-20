@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: ODbL-1.0
 # Fastify framework patterns (ADR-3aaa)
 #
 # Fastify is a fast Node.js web framework. Routes are defined using
