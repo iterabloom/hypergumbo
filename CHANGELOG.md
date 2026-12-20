@@ -29,6 +29,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Development tools and CI
 
 - **Relay batches survive a failed commit or a restart, and envelopes sign only the UTC day** (hypergumbo-social, unreleased): the relay commits whatever git shows uncommitted, so nothing accepted is lost, and `created_utc` to the second became `created_day`, which no longer undoes the relays' batching.
+- **`hypergumbo social publish` sends an overlay's data, not its comments** (unreleased package): the file is re-emitted from its parsed form, and that rewritten text is what the user sees and agrees to, so a comment holding a name, an email address or a path never leaves the machine.
 - **ADR-0068 (proposed)** drafts how shared catalogue knowledge would be organized around assertions and evidence.
 - **Scheduled CI installs `hypergumbo-social` and measures its coverage**, and `check-package-coverage` checks it alone. The release lists leave it out until it is released, and a test keeps every release list from naming it until all of them do.
 

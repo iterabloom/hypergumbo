@@ -97,9 +97,15 @@ never changes the assertion it is about. Its fields, versioned by an
     them were looked at individually out of how many.
   - `true_findings_lost`: removed candidates judged really dead (the regression
     the review warned of: the same "38 → 5" can hide "20 → 3").
-  - `limitations`: free text.
+  - `limitations`: free text, at most 500 characters. The one free-text field
+    in a record, so it gets the care a published comment needs: the client
+    shows it in the preview the user agrees to, and warns, naming the match,
+    when it holds anything shaped like an email address, a URL, an absolute
+    file path or a home directory. The user can edit it or go on; nothing is
+    removed silently, because the text is theirs.
 - **disclosure**: one of `minimal`, `quantitative`, `contextual`, `sanitized`,
-  `full`. Only `full` names a repository and commit. `sanitized` carries a
+  `full`. Only `full` names a repository and commit, and the client asks for
+  it separately before signing a `full` record. `sanitized` carries a
   small, made-up reproduction instead. Lower levels carry less, and readers
   weigh them less (section 5); nothing obliges a contributor to say more than
   they choose.
@@ -336,10 +342,13 @@ These need an owner ruling before rollout step 1; none is decided here.
   stays in the reader's own file and is never sent. One place drifts: `publish`
   sends the overlay's text exactly as written, comments included, so a
   comment holding a name, an email address or an internal path is published.
-  It is shown before the user agrees, but nothing removes it. Proposed: publish
-  the overlay re-emitted from its parsed form, as `pull` already installs it,
-  so comments never leave the machine. The same care applies to evidence:
-  `limitations` is free text, and `full` disclosure names a repository.
+  Fixed (owner ruling, 2026-12-20): `publish` now signs and sends the
+  overlay re-emitted from its parsed form, as `pull` installs it, and shows
+  that rewritten text as what the user agrees to; comments and formatting
+  never leave the machine. Values themselves are still published as written,
+  since they are the data. For evidence, section 3 caps `limitations` and has
+  the client warn on contact details and paths in it, and `full` disclosure,
+  which names a repository, is asked for separately.
 - **Ruled, 2026-12-20: framework rows that remove dead-code candidates.**
   The bakeoff showed framework rows removing `dead-code-maybe` candidates,
   which ADR-0061's measurement (verify-claims verdicts, flows and caveats) had

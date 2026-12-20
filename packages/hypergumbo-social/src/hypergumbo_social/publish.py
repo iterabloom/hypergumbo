@@ -1,11 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Publishing: check an overlay, sign it, and hand the envelope to relays.
 
-ONLY THE FILE THE USER NAMES IS EVER SENT. :func:`prepare` reads that one file
-and nothing else: nothing derived from an analysed repository, no survey, no
-path. The text is checked with the family's own loader first, so a malformed
-overlay never leaves the machine, and the command line shows the exact text and
-asks before anything is written or sent. That is the main defence against
+ONLY THE FILE THE USER NAMES IS EVER SENT, AND ONLY ITS DATA. :func:`prepare`
+reads that one file and nothing else: nothing derived from an analysed
+repository, no survey, no path. The text is checked with the family's own
+loader first, so a malformed overlay never leaves the machine. What is signed
+and sent is the file re-emitted from its parsed form
+(:func:`~hypergumbo_social.families.plain_data`): comments and formatting stay
+behind, because a comment can carry a name, an email address or an internal
+path. The command line shows that exact rewritten text and asks before anything
+is written or sent. That is the main defence against
 deanonymisation by content, and the reason the package does not behave like the
 data thieves supply-chain scanners look for.
 
@@ -30,7 +34,7 @@ from typing import Callable, List, Sequence, Tuple
 
 from . import socks5
 from .envelope import Envelope, EnvelopeError, build_envelope, mirror_path, serialize
-from .families import shipped_state_sha256, validate_overlay
+from .families import plain_data, shipped_state_sha256, validate_overlay
 from .identity import Identity
 from .lists import Relay
 
@@ -72,6 +76,8 @@ def prepare(
         text = overlay.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise PublishError(f"cannot read {overlay}: {exc}") from exc
+    validate_overlay(family, text)
+    text = plain_data(text)
     validate_overlay(family, text)
     try:
         envelope = build_envelope(

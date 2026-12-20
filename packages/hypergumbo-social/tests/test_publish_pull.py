@@ -300,3 +300,16 @@ def test_an_installed_file_that_still_says_community_is_refreshed(xdg, tmp_path,
     path.write_text(damage + fresh if damage.startswith("#") else damage)
     assert _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home()).installed == [path]
     assert path.read_text() == fresh
+
+
+def test_publish_sends_the_data_without_comments_or_formatting(tmp_path):
+    import yaml
+
+    text = ("# Written by Jo Example <jo@corp.example>, see /home/jo/notes\n"
+            "summaries:\n"
+            "  - function: \"zz.f\"   # from ticket CORP-123\n"
+            "    param_to_return: {0: true}\n")
+    env = _publish(tmp_path, new_identity(), "function_summaries", text)
+    for leak in ("Jo Example", "jo@corp.example", "/home/jo", "CORP-123", "#"):
+        assert leak not in env["payload"]
+    assert yaml.safe_load(env["payload"]) == yaml.safe_load(text)

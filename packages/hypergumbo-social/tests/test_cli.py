@@ -72,6 +72,7 @@ def test_publish_to_dir_shows_payload_and_asks(xdg, tmp_path, capsys):
     code, out, err = run(capsys, *args)                        # declined
     assert code == 1 and "zz.cli" in out and "not published" in err
     assert "origin: human" in out and "publisher attestation, version 1" in out
+    assert "comments and formatting are not sent" in out
     assert not (tmp_path / "m").exists()
 
     def eof(prompt):

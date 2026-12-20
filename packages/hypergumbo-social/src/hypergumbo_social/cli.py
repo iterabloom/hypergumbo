@@ -169,7 +169,8 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     where = (f"{len(relays)} relay(s) over Tor" if args.via_tor
              else f"directory {args.to_dir}")
     _out(f"This exact text will be published as a {args.family} overlay, signed by "
-         f"{envelope['author']}, to {where}:")
+         f"{envelope['author']}, to {where}. It is your file's data alone; its "
+         f"comments and formatting are not sent:")
     _out("-" * 72)
     _out(envelope["payload"].rstrip("\n"))
     _out("-" * 72)
