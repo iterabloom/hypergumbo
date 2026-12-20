@@ -93,6 +93,16 @@ replaces it, and a pulled row never displaces a shipped row or your own.
 `unfollow` followed by `pull` removes the files of authors you no longer
 follow.
 
+**A pulled frameworks file only acts on frameworks hypergumbo detects in the
+repository you analyse**, which means declared in a manifest *and* imported by
+the code (a framework that is declared but never imported is treated as dev- or
+test-only and dropped before any framework rows run). A file for a framework id
+hypergumbo does not detect, such as an in-house framework, takes effect only
+when you run with `--frameworks <id>`. Pulled files cannot switch detection on
+for themselves. For the same reason, `social evidence dead-code` on a
+repository that declares the framework but never imports it shows 0 removed:
+that is an honest result, not a failed run.
+
 ## Commands
 
 ```

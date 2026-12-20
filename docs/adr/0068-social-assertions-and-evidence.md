@@ -486,3 +486,16 @@ These need an owner ruling before rollout step 1; none is decided here.
 Measuring (who contributes, how much evidence accumulates, how often it
 disagrees, any abuse) needs a running network and is not code. Nothing was
 added for it.
+
+### Open: may a pulled frameworks file switch on detection for its own id?
+
+Found 2026-12-20 while checking a null result. Framework rows run only for
+frameworks the analysis detects, declared in a manifest and imported by the
+code (`refine_frameworks` drops declared-but-not-imported ones). So a shared
+frameworks file for an id hypergumbo never detects, such as an in-house
+framework, takes effect only under `--frameworks <id>`. Letting a pulled
+`community` file add its own id to the detected set would let a network peer
+widen what runs on a reader's repositories, which is a trust decision for the
+owner, not a fix. Until it is decided, the package README says so, and evidence
+runs on repositories that declare but do not import the framework report 0
+removed.
