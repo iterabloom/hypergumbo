@@ -19,6 +19,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Linkers mask comments faster.** The masker walks the tree with a cursor and blanks each comment in one step, and a linker can name literal text its patterns need, so a file without it is read but not parsed; the N-API linker does. On Firefox `dom/media` the linkers took 17 s instead of 26 s, with the same edges.
 - **Budget tiers are chosen faster, with the same result.** The connectivity selection keeps each candidate's selected neighbours as it goes and scores afresh only the candidates that join components, instead of scoring every candidate at every step; and the tiers of one survey share the eligible symbols and both centralities. The 4k, 16k and 64k tiers of Firefox `dom/media` took 9.4 s instead of 26.2 s, byte for byte the same files.
 
+### Fixed
+
+- No queued analyzer starts after another runs out of memory, whatever the thread timing.
+
+### Development tools and CI
+
+- `ci-debug trace` no longer crashes on tests last run in a deleted worktree.
+
 ## [11.3.0] - 2026-12-18
 
 ### Summary
