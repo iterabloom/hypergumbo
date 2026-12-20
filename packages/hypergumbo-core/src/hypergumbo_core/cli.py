@@ -189,9 +189,13 @@ files. A second walk also steps from the caller of each unresolved call onto
 the callables its facts admit (``unresolved_call_hops``); a candidate that
 walk reaches is listed apart, not reported. An unreached callable is a candidate only if the run holds a call
 edge onto some callable of its language and kind (``call_evidence_groups``);
-the others are withheld and listed apart, with their groups. What only
+the others are withheld and listed apart, with their groups. A callable a
+runtime calls with no call the tree spells (the symbol fact
+``called_by_runtime``) is withheld too, listed in
+``called_by_runtime_withheld``. What only
 withheld code reaches (from a cross-language demotion, an override of a
-reached method or a group with no call evidence) is withheld with it, in
+reached method, a group with no call evidence or a callable a runtime
+calls) is withheld with it, in
 ``withheld_reached_from_withheld``, with the rules it hangs from. The
 candidates are listed most confident first (``dead_code_structure``: roots
 before what hangs off them, fewest name mentions first), each carrying its

@@ -1126,8 +1126,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 72a158e646d3
-  commit_count: 11879
+  commit: 900bfea9ff58
+  commit_count: 11884
   hypergumbo: 11.3.0
   python: 3.12.3
 -->

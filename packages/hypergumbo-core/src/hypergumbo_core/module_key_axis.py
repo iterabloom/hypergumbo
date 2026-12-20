@@ -53,7 +53,8 @@ conflation (two of them are ONE defect in two languages: INV-fofoj's java half
 IS INV-januj). In emitted maps the slot of an edge pointing at an external
 stand-in often carries something other than a single module identity: the
 ``external`` sentinel, a disjunction (a cpp/c ``module-set-`` handle, a java
-comma-joined set) or ``<unknown>`` -- the notions declared below. Producers
+comma-joined set) -- the notions declared below -- or ``<unknown>``, which
+no notion declares. Producers
 also disagree on what the thing is: the local feeding ``module_path`` is
 variously ``path_hint``, ``module_hint``, ``module_name``, ``mod``, ``ns``,
 ``receiver``, ``wildcard_module`` and the literal ``"redirect"``.
@@ -278,7 +279,7 @@ MODULE_KEY_NOTIONS: Final[tuple[ModuleKeyNotion, ...]] = (
                     "packages/hypergumbo-lang-mainstream/src/"
                     "hypergumbo_lang_mainstream/cpp.py"
                 ),
-                line=3506,
+                line=3528,
                 anchor="module_hint = module_slot(_slots)",
                 note=(
                     "Every header the file can see (its own includes, quoted "

@@ -12,8 +12,10 @@ Uses TreeSitterAnalyzer base class for grammar checking and parser creation.
 2. Extracts variables, mixins, functions, and rule sets
 3. Links mixin includes (@include) to mixin definitions
 
-``ScssAnalyzer.analyze()`` is overridden to do a single pass per file
-(symbols and edges together) with one mixin table shared across all files.
+``ScssAnalyzer.analyze()`` is overridden to read each file once (its
+symbols and its ``@include`` sites; forked workers may share the reads out)
+and then, in file order, to draw each file's includes against the mixins
+that file defined before the include and those the files before it defined.
 An ``@include`` is resolved against the mixins seen so far, so an include
 processed before its mixin's definition (later in the same file, or in a
 file walked later) gets the dangling target even though the mixin exists.
