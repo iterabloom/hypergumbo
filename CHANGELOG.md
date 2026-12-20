@@ -17,6 +17,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The C++ analyzer reads files in forked worker processes**, both passes, one worker per CPU up to 8 on Linux (`HYPERGUMBO_ANALYZER_WORKERS` sets the number; `0` or `1` runs serially). Each file's results and each worker's Pass-1 state are added in file order, so the output is a serial run's. On Firefox's `dom/media` the C++ analyzer takes 27 s on 4 cores instead of 88 s, and a whole `survey` 101 s instead of 191 s. Other tree-sitter analyzers stay serial until they declare what each pass keeps (`declares_pass1_state`, `pass2_facts`).
 - **Analyzers walk syntax trees with a tree-sitter cursor** instead of building a list of each node's children: the same nodes in the same order, and the C++ analyzer takes about 30% less time on Firefox's `dom/media` (122 s to 86 s, 2,166 files). The shared walkers moved to `hypergumbo_core.tree_walk`; `analyze.base` still exports them.
 
+### Fixed
+
+- No queued analyzer starts after another runs out of memory, whatever the thread timing.
+
+### Development tools and CI
+
+- `ci-debug trace` no longer crashes on tests last run in a deleted worktree.
+
 ## [11.3.0] - 2026-12-18
 
 ### Summary
