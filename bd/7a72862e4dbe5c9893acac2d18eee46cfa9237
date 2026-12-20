@@ -1,0 +1,3 @@
+Original commit body from 3ce263e0ec8c776d739b3a368132ac3091c57ed8:
+
+Archaeology round 6 over the 9 files with flagged text new since round 5 (owner's ruling). Four Opus reviewers read all 1,628 blocks and changed 41 in 7 files; prose only (prose-only-files --code empty). Five claims false about the code corrected (cli.py's _relativize_ir_paths comments and a test path; test_orchestrator_fail_open's caller and its never-aborts claim). Re-scan: blocks >= 0.9/0.8/0.5 go 36/59/171 -> 35/57/170, no file newly flagged. No code defects found. One changelog line for today's staleness audit and this round.
