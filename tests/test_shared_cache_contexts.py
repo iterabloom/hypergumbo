@@ -34,10 +34,12 @@ import pytest
 
 from hypergumbo_core.prose_only import shared_work_used, unwrapped_caches
 from hypergumbo_core.selection_index import (
+    FILLED_BY,
     blocks_run_at_import,
     is_shared_context,
     open_index,
     shared_context,
+    shared_work_of,
     statement_records,
     update_from_run,
 )
@@ -226,6 +228,8 @@ class Run:
     #: coverage context -> names of the functions of work.py a line of which ran under it
     ran: dict[str, set[str]]
     record: dict[str, Any]
+    #: every coverage context a line of work.py ran under, as the plugin named it
+    contexts: set[str]
 
 
 def _functions_by_line(source: str) -> dict[int, str]:
@@ -266,6 +270,7 @@ def _run(tmp_path: Path, workers: str, *, test_contexts: bool = True,
     assert done.returncode == 0, done.stdout + done.stderr
     by_line = _functions_by_line(_PROJECT["work.py"])
     ran: dict[str, set[str]] = {}
+    contexts: set[str] = set()
     conn = sqlite3.connect(db)
     for context, numbits in conn.execute(
             "SELECT c.context, lb.numbits FROM line_bits lb "
@@ -273,7 +278,8 @@ def _run(tmp_path: Path, workers: str, *, test_contexts: bool = True,
             "WHERE f.path LIKE '%work.py'"):
         names = {by_line[n] for n in _numbits(numbits) if n in by_line}
         if names:
-            ran.setdefault(context, set()).update(names)
+            ran.setdefault(shared_work_of(context), set()).update(names)
+            contexts.add(context)
     conn.close()
     found: dict[str, Any] = {"tests": {}, "nested": {}, "unwrapped": set()}
     for part in sorted(reads.glob("*.json")):
@@ -282,7 +288,7 @@ def _run(tmp_path: Path, workers: str, *, test_contexts: bool = True,
         found["unwrapped"].update(data["unwrapped_caches"])
         for key, inner in data["nested"].items():
             found["nested"].setdefault(key, set()).update(inner)
-    return Run(project, db, reads, ran, found)
+    return Run(project, db, reads, ran, found, contexts)
 
 
 @pytest.fixture(scope="module", params=["0", "2"])
@@ -470,3 +476,15 @@ def test_without_pytest_covs_test_contexts_nothing_is_labelled_and_uses_are_kept
     plain = _run(tmp_path_factory.mktemp("plain"), "0", test_contexts=False)
     assert set(plain.ran) == {""}
     assert _caches(plain, "test_a.py::test_hits") == {"work.py::table"}
+
+
+def test_a_fill_is_named_with_the_file_of_the_test_it_ran_in(run: Run) -> None:
+    """Only test_events.py calls ``size_of``; ``table`` is filled by
+    test_a.py's tests (and test_api.py's, which clears it). The pass cache
+    lends a fill's lines when the file that filled them is skipped."""
+    size = shared_context("cache", "work.py::size_of")
+    assert {c for c in run.contexts if shared_work_of(c) == size} == {
+        size + FILLED_BY + "test_events.py"}
+    fillers = {c.partition(FILLED_BY)[2] for c in run.contexts if shared_work_of(c) == TABLE}
+    assert "test_a.py" in fillers and fillers <= {"test_a.py", "test_api.py"}
+    assert all(FILLED_BY in c for c in run.contexts if is_shared_context(c))
