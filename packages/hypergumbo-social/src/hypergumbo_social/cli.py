@@ -22,7 +22,8 @@ import sys
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from . import lists, paths
+from . import attestation, lists, paths
+from .envelope import ORIGINS
 from .families import OverlayError, accepted_families
 from .identity import IdentityError, create_identity, load_identity
 
@@ -71,6 +72,12 @@ def _parser() -> argparse.ArgumentParser:
     pub = sub.add_parser("publish", help="sign an overlay and publish it")
     pub.add_argument("overlay", type=Path)
     pub.add_argument("--family", required=True, choices=accepted_families())
+    pub.add_argument("--origin", required=True, choices=ORIGINS,
+                     help="who produced the overlay; signed into the envelope")
+    pub.add_argument("--parent", action="append", default=[], metavar="SHA256",
+                     help="hash of a catalogue state the overlay builds on, such as "
+                          "another envelope's payload_sha256 (repeatable; default: "
+                          "this install's shipped catalogue for the family)")
     dest = pub.add_mutually_exclusive_group(required=True)
     dest.add_argument("--to-dir", type=Path, help="write the envelope under this directory")
     dest.add_argument("--via-tor", action="store_true",
@@ -157,7 +164,8 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         if not relays:
             _err("your relay list is empty; add one with `hypergumbo social relays add`")
             return EXIT_USAGE
-    envelope = prepare(load_identity(paths.identity_path()), args.family, args.overlay)
+    envelope = prepare(load_identity(paths.identity_path()), args.family, args.overlay,
+                       origin=args.origin, parents=args.parent)
     where = (f"{len(relays)} relay(s) over Tor" if args.via_tor
              else f"directory {args.to_dir}")
     _out(f"This exact text will be published as a {args.family} overlay, signed by "
@@ -165,6 +173,9 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     _out("-" * 72)
     _out(envelope["payload"].rstrip("\n"))
     _out("-" * 72)
+    _out(f"origin: {envelope['origin']}; parents: {', '.join(envelope['parents'])}")
+    _out("By publishing, you sign this statement:")
+    _out(attestation.ACCEPTED[envelope["attestation_sha256"]].rstrip("\n"))
     if not args.yes and not _confirm("Publish it? [y/N] ", ask):
         _err("not published")
         return EXIT_FAILED

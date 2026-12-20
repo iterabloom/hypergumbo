@@ -9,6 +9,13 @@ FORMAT. One JSON object with exactly these fields::
     author          the publisher's ed25519 public key, hex
     created_utc     "YYYY-MM-DDTHH:MM:SSZ"
     license         "AGPL-3.0-or-later" (the only value v1 accepts)
+    origin          who produced the payload: "human", "agent", "mixed"
+                    or "steward-generated"
+    parents         1 to 16 distinct sha256 hex hashes of the catalogue
+                    states the overlay builds on (see PARENTS below)
+    attestation_sha256
+                    sha256 of the statement the publisher signs
+                    (``attestation.py``); must be one a reader accepts
     payload_sha256  sha256 of ``payload``'s UTF-8 bytes, hex
     payload         the overlay YAML, as text
     sig             ed25519 over the canonical JSON of every other field
@@ -29,6 +36,22 @@ missing or extra field, any license but the one v1 allows, and any envelope
 whose hash or signature does not check out. It never guesses: an envelope from
 a newer client is refused, not half-read.
 
+PARENTS. A parent names a catalogue state by hash: the shipped catalogue of
+the publisher's hypergumbo-core for that family
+(``families.shipped_state_sha256``), which is the default, or the
+``payload_sha256`` of another envelope the overlay was built from. The chain
+says what each overlay came from. It is a record, not a check: a reader does
+not need to hold the parents to accept an envelope.
+
+ORIGIN AND ATTESTATION. Both are inside the signed bytes, so neither can be
+changed or stripped without breaking the signature. They exist to keep the
+collection's licensing choices open later: what the publisher stated, about
+what kind of work, under which words.
+
+UNRELEASED FORMAT. ``origin``, ``parents`` and ``attestation_sha256`` were added
+before any release, so the format kept its version number 1. Once a release
+ships, any change to the field set takes a new version.
+
 WHY THE LICENSE IS FIXED. Shipped catalogue files are AGPL-3.0-or-later, and
 overlays are mostly edits of the seeds ``init-catalogs`` copies out, so a
 looser license could not be honoured (owner ruling, 2026-12-05). With one
@@ -41,14 +64,17 @@ import hashlib
 import json
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
+from . import attestation
 from .identity import Identity, is_public_key_hex, verify_signature
 
 __all__ = [
     "FIELDS",
     "KIND",
     "LICENSE",
+    "MAX_PARENTS",
+    "ORIGINS",
     "VERSION",
     "EnvelopeError",
     "build_envelope",
@@ -64,9 +90,11 @@ __all__ = [
 VERSION = 1
 KIND = "catalogue-overlay"
 LICENSE = "AGPL-3.0-or-later"
+ORIGINS = ("human", "agent", "mixed", "steward-generated")
+MAX_PARENTS = 16
 FIELDS = frozenset({
-    "v", "kind", "family", "author", "created_utc", "license",
-    "payload_sha256", "payload", "sig",
+    "v", "kind", "family", "author", "created_utc", "license", "origin",
+    "parents", "attestation_sha256", "payload_sha256", "payload", "sig",
 })
 
 _TIME_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
@@ -101,10 +129,14 @@ def _now_utc() -> str:
 
 
 def build_envelope(
-    identity: Identity, family: str, payload: str,
+    identity: Identity, family: str, payload: str, *,
+    origin: str, parents: Sequence[str],
     created_utc: Optional[str] = None,
 ) -> Envelope:
-    """Wrap ``payload`` in a signed v1 envelope authored by ``identity``."""
+    """Wrap ``payload`` in a signed v1 envelope authored by ``identity``.
+
+    It signs the current attestation (``attestation.CURRENT``).
+    """
     envelope: Envelope = {
         "v": VERSION,
         "kind": KIND,
@@ -112,6 +144,9 @@ def build_envelope(
         "author": identity.public_key_hex,
         "created_utc": created_utc or _now_utc(),
         "license": LICENSE,
+        "origin": origin,
+        "parents": list(parents),
+        "attestation_sha256": attestation.CURRENT,
         "payload_sha256": payload_sha256(payload),
         "payload": payload,
     }
@@ -148,6 +183,17 @@ def verify_envelope(envelope: Any) -> Envelope:
     created = envelope["created_utc"]
     if not isinstance(created, str) or not _TIME_RE.match(created):
         raise EnvelopeError(f"malformed created_utc {created!r}")
+    if envelope["origin"] not in ORIGINS:
+        raise EnvelopeError(
+            f"origin {envelope['origin']!r} is not one of {', '.join(ORIGINS)}")
+    parents = envelope["parents"]
+    if (not isinstance(parents, list) or not 1 <= len(parents) <= MAX_PARENTS
+            or not all(isinstance(p, str) and _SHA_RE.match(p) for p in parents)
+            or len(set(parents)) != len(parents)):
+        raise EnvelopeError(
+            f"parents must be 1 to {MAX_PARENTS} distinct sha256 hex hashes")
+    if envelope["attestation_sha256"] not in attestation.ACCEPTED:
+        raise EnvelopeError("attestation_sha256 names no attestation this client accepts")
     payload = envelope["payload"]
     if not isinstance(payload, str):
         raise EnvelopeError("payload must be text")

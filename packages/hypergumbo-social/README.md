@@ -16,10 +16,17 @@ keeping this package separate keeps hypergumbo itself usable there.
 
 - **Identity.** `hypergumbo social init` makes one ed25519 signing key. Its
   public key (64 hex characters) is your whole identity; there is no account.
-- **Publishing.** `hypergumbo social publish overlay.yaml --family frameworks`
-  checks the overlay with that family's own loader, shows you the exact text,
-  asks before going on, signs it, and sends it **over Tor** to every relay in
-  your relay list.
+- **Publishing.** `hypergumbo social publish overlay.yaml --family frameworks --origin human`
+  checks the overlay with that family's own loader, shows you the exact text
+  and the statement you sign with it, asks before going on, signs it, and sends
+  it **over Tor** to every relay in your relay list.
+- **What the signature covers.** Besides the overlay, the envelope records
+  who produced it (`--origin`: `human`, `agent`, `mixed` or
+  `steward-generated`), the catalogue states it builds on (`parents`: by
+  default the hash of the family's catalogue as your hypergumbo-core ships
+  it, or `--parent` with another envelope's hash), and the hash of the
+  publisher statement in `attestation.py`. These are a record kept so the
+  collection's licensing can be decided later; they bind only the signer.
 - **Relays.** A relay is a small program anyone can run
   (`hypergumbo-social-relay`) behind a Tor onion service. It checks each
   envelope, keeps it in a git repository, commits in batches (hourly by
@@ -37,7 +44,7 @@ command named.
 
 | Command | Sends | To | Over |
 |---|---|---|---|
-| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, a timestamp, the license id and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
+| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, a timestamp, the license id, the origin you chose, the parent hashes, the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
 | `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list | HTTPS (or `file://` for local tests) |
 | `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
 | `social init`, `whoami`, `follow`, `unfollow`, `following`, `relays ...` | Nothing | — | No network |
@@ -83,7 +90,7 @@ hypergumbo social following
 hypergumbo social relays add <56-char>.onion [--mirror https://...]
 hypergumbo social relays remove <address>
 hypergumbo social relays list
-hypergumbo social publish FILE --family F (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT]
+hypergumbo social publish FILE --family F --origin O [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT]
 hypergumbo social pull (--from-dir DIR | --from-git)
 ```
 

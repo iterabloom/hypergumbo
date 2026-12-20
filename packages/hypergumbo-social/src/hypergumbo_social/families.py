@@ -32,6 +32,7 @@ tags or anchors the author wrote; what lands on disk is plain data.
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 from pathlib import Path
 from typing import Callable, Dict, Tuple
@@ -42,6 +43,7 @@ __all__ = [
     "VALIDATORS",
     "OverlayError",
     "accepted_families",
+    "shipped_state_sha256",
     "stamp_community",
     "validate_overlay",
 ]
@@ -58,6 +60,23 @@ def accepted_families() -> Tuple[str, ...]:
     from hypergumbo_core.yaml_catalogs import YAML_CATALOGS
 
     return tuple(sorted(s.directory for s in YAML_CATALOGS if s.user_channel))
+
+
+def shipped_state_sha256(family: str) -> str:
+    """The hash of the catalogue ``family`` ships in the installed hypergumbo-core.
+
+    sha256 over one ``<relative path>\\0<file sha256>\\n`` line per shipped
+    ``.yaml`` file, sorted by path. It is the default parent of an envelope
+    (see ``envelope.py``): the catalogue state an overlay is written against.
+    Two installs of the same core give the same hash.
+    """
+    import hypergumbo_core
+
+    root = Path(hypergumbo_core.__file__).parent / family
+    lines = sorted(
+        f"{p.relative_to(root).as_posix()}\0{hashlib.sha256(p.read_bytes()).hexdigest()}\n"
+        for p in root.rglob("*.yaml") if p.is_file())
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
 
 
 def _frameworks(path: Path) -> None:

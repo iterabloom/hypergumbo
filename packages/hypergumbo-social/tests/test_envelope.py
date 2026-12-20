@@ -28,8 +28,13 @@ _PROPS = settings(max_examples=40, deadline=None,
                   suppress_health_check=[HealthCheck.too_slow])
 
 
-def _make(payload="a: 1\n", family="frameworks", ident=_IDENT):
-    return build_envelope(ident, family, payload, created_utc="2026-12-04T23:54:00Z")
+_PARENT = "ab" * 32
+
+
+def _make(payload="a: 1\n", family="frameworks", ident=_IDENT, origin="human",
+          parents=(_PARENT,)):
+    return build_envelope(ident, family, payload, origin=origin, parents=parents,
+                          created_utc="2026-12-04T23:54:00Z")
 
 
 @_PROPS
@@ -50,7 +55,8 @@ def test_reserialization_is_byte_stable(payload):
 
 _MUTATIONS = {
     "v": 2, "kind": "other", "family": "taint_sinks", "author": _OTHER.public_key_hex,
-    "created_utc": "2026-12-05T00:00:00Z", "license": "CC0-1.0",
+    "created_utc": "2026-12-05T00:00:00Z", "license": "CC0-1.0", "origin": "agent",
+    "parents": ["cd" * 32], "attestation_sha256": "0" * 64,
     "payload_sha256": "0" * 64, "payload": "b: 2\n", "sig": "00" * 64,
 }
 
@@ -77,6 +83,14 @@ def test_resigning_with_another_key_under_the_same_author_fails():
     (lambda e: e.update(family="Bad-Family"), "family"),
     (lambda e: e.update(author="nothex"), "author"),
     (lambda e: e.update(created_utc="yesterday"), "created_utc"),
+    (lambda e: e.update(origin="robot"), "origin"),
+    (lambda e: e.update(origin=["human"]), "origin"),
+    (lambda e: e.update(parents=[]), "parents"),
+    (lambda e: e.update(parents="ab" * 32), "parents"),
+    (lambda e: e.update(parents=["AB" * 32]), "parents"),
+    (lambda e: e.update(parents=[_PARENT, _PARENT]), "parents"),
+    (lambda e: e.update(parents=[f"{i:064x}" for i in range(env.MAX_PARENTS + 1)]), "parents"),
+    (lambda e: e.update(attestation_sha256="0" * 64), "attestation"),
     (lambda e: e.update(payload=5), "payload must be text"),
     (lambda e: e.update(payload_sha256=7), "payload_sha256"),
     (lambda e: e.update(sig=None), "signature"),
@@ -103,8 +117,31 @@ def test_canonical_form_has_sorted_keys_no_whitespace_and_raw_utf8():
 
 
 def test_build_uses_the_current_time_when_none_is_given():
-    e = build_envelope(_IDENT, "frameworks", "a: 1\n")
+    e = build_envelope(_IDENT, "frameworks", "a: 1\n", origin="mixed", parents=[_PARENT])
     verify_envelope(e)
+
+
+@pytest.mark.parametrize("origin", env.ORIGINS)
+def test_every_origin_and_up_to_max_parents_sign_and_verify(origin):
+    parents = [f"{i:064x}" for i in range(env.MAX_PARENTS)]
+    e = _make(origin=origin, parents=parents)
+    assert parse(serialize(e))["parents"] == parents
+
+
+def test_the_signature_covers_origin_parents_and_attestation():
+    from hypergumbo_social import attestation
+
+    e = _make()
+    assert e["attestation_sha256"] == attestation.CURRENT
+    signed = json.loads(env.signed_bytes(e))
+    assert {"origin", "parents", "attestation_sha256"} <= set(signed)
+
+
+def test_the_attestation_hash_names_its_text():
+    from hypergumbo_social import attestation
+
+    assert attestation.ACCEPTED[attestation.CURRENT] == attestation.TEXT_V1
+    assert attestation.sha256_of(attestation.TEXT_V1) == attestation.CURRENT
 
 
 def test_mirror_path_is_author_then_content_address():

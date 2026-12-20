@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 import pytest
 import yaml
 
@@ -21,7 +23,7 @@ from .helpers import new_identity, summary_overlay
 def _publish(tmp_path, ident, family, text, name="o.yaml"):
     src = tmp_path / name
     src.write_text(text)
-    return prepare(ident, family, src)
+    return prepare(ident, family, src, origin="human")
 
 
 def _pull(roots, followed, home):
@@ -51,10 +53,35 @@ def test_publish_refuses_malformed_yaml_and_unreadable_and_oversized(tmp_path, m
     with pytest.raises(OverlayError):
         _publish(tmp_path, ident, "frameworks", "id: [unclosed\n")
     with pytest.raises(PublishError, match="cannot read"):
-        prepare(ident, "frameworks", tmp_path / "missing.yaml")
+        prepare(ident, "frameworks", tmp_path / "missing.yaml", origin="human")
     monkeypatch.setattr("hypergumbo_social.publish.MAX_ENVELOPE_BYTES", 10)
     with pytest.raises(PublishError, match="at most 10"):
         _publish(tmp_path, ident, "function_summaries", summary_overlay("x.f"))
+
+
+def test_default_parent_is_the_shipped_catalogue_and_explicit_parents_win(tmp_path):
+    from hypergumbo_social.families import shipped_state_sha256
+
+    ident = new_identity()
+    env = _publish(tmp_path, ident, "function_summaries", summary_overlay("x.f"))
+    assert env["parents"] == [shipped_state_sha256("function_summaries")]
+    assert env["origin"] == "human"
+    src = tmp_path / "p.yaml"
+    src.write_text(summary_overlay("x.g"))
+    chained = prepare(ident, "function_summaries", src, origin="agent",
+                      parents=[env["payload_sha256"]])
+    assert chained["parents"] == [env["payload_sha256"]]
+    with pytest.raises(PublishError, match="parents"):
+        prepare(ident, "function_summaries", src, origin="agent", parents=["nothex"])
+
+
+def test_shipped_state_hash_is_stable_and_differs_by_family():
+    from hypergumbo_social.families import accepted_families, shipped_state_sha256
+
+    hashes = {f: shipped_state_sha256(f) for f in accepted_families()}
+    assert hashes == {f: shipped_state_sha256(f) for f in accepted_families()}
+    assert len(set(hashes.values())) == len(hashes)
+    assert shipped_state_sha256("no_such_family") == hashlib.sha256(b"").hexdigest()
 
 
 def test_pulled_overlay_changes_analysis_output_as_community_tier(xdg, tmp_path):
@@ -127,7 +154,7 @@ def test_payload_that_stops_loading_once_stamped_is_rejected(xdg, tmp_path, monk
 
 def test_unshareable_family_in_a_signed_envelope_is_rejected(xdg, tmp_path):
     ident = new_identity()
-    env = build_envelope(ident, "cfg_nodes", "a: 1\n")
+    env = build_envelope(ident, "cfg_nodes", "a: 1\n", origin="human", parents=["ab" * 32])
     write_to_dir(env, tmp_path / "m")
     report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
     assert "cannot be shared" in report.rejected[0]
