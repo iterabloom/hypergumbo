@@ -1,0 +1,3 @@
+Original commit body from 27400689ca1acf807471854759c4089da817d276:
+
+The C findings of the 2026-12-20 docstring-staleness audit, verified: discovery.py names the run-wide fact memo, find_files' memory guard and the failing-git disclosure; cpp.py's How It Works gains an Objective-C++ step. One line citation repinned.
