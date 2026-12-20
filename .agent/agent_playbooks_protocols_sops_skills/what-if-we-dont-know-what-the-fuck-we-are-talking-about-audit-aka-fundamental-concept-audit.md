@@ -1379,6 +1379,28 @@ runs can find prior work:
   edges a site gets. Filed: WI-rapul, WI-dogim, WI-dohoz, WI-hovul, WI-kuhoz,
   WI-losig, WI-gotoz. Full write-up: `docs/audits/0033-instantiates.md`.
 
+- **2026-12-20 — the forked-worker contract.** Trigger: the cadence hook
+  (695 commits against a threshold of 72); the owner left the domain to the
+  agent, which took the subject of most commits since the last audit (the
+  analyzer passes run in forked workers). Suspicion: five names (Pass-1
+  state, Pass-2 facts, Pass-2 file tables, a file's effects, shared-back
+  tables) for two things. **Partially confirmed.** The three "a file's
+  additions, folded in file order" names differ for real reasons (merged per
+  worker share, per file, or at module scope); what they share is that the
+  merge must apply the serial write's own rule per table (Scala keeps the
+  first writer, Erlang and Nim the last), written nowhere: DOCUMENT. The
+  leak is elsewhere: "this pass forks" is spelled four ways (three flags and
+  a non-`None` `pass2_facts()`), and `pass2_facts()` also says what Pass 2
+  reads and, in Bash, where to warm a memo. OCaml and Groovy say "Pass 1
+  keeps nothing" with `declares_pass1_state`.
+
+  The lesson worth carrying: **an enumeration of the spellings is a reader
+  too.** `parallel_parity.opted_in` lists three of the four, so an analyzer
+  that forked only its Pass 2 would run in workers with no parity check.
+  None does today (checked on the 105 classes at run time, inherited flags
+  included). Filed: WI-bulat. Full write-up:
+  `docs/audits/0035-forked-worker-contract.md`.
+
 ## Relationship to other playbooks
 
 - **Structural Fix and Scope Expansion Protocol** — used when fixing a
