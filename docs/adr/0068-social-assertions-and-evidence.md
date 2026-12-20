@@ -449,3 +449,40 @@ These need an owner ruling before rollout step 1; none is decided here.
   can attach evidence to their own assertion without pulling it first.
 - `social share` (section 9) is not built: `publish` already takes a file from
   the user's channel, and `evidence dead-code` attaches the run.
+
+### Rollout step 3 (2026-12-20)
+
+- `policy.toml` holds `evidence_keys` (keys, or `"follows"` for every followed
+  key) and `[[rule]]` tables, each testing one record: method, minimum
+  disclosure, accepted conclusions, removed at least, true findings lost at
+  most, added at most, whether the signer must differ from the assertion's
+  author, and a veto when any counted record lost a true finding. With no
+  file, `pull` installs what followed keys sign, as before (answer 1).
+- Chosen defaults for a bare `[[rule]]`: `dead-code-before-after`,
+  `contextual` or more, conclusion `supports`, removed at least 1, true
+  findings lost at most 0, added unlimited, another author's record, veto on.
+  A bucketed count passes a lower limit by its low end and an upper limit by
+  its high end.
+- Trusted keys are the follow list itself, not a policy setting, so `follow`
+  keeps its meaning (section 6).
+- `pull` now decides over the local store, not only what it just read: an
+  assertion stays installed while its reason holds even if a mirror stops
+  carrying it, and files whose reason is gone are removed. A file installed
+  for a followed author is kept as before.
+- `suggest [REPO]` matches by `(ecosystem, normalized name)` and language, and
+  labels each match `declared`, `declared, versions not checked` or `language
+  detected`. Development dependencies are not told apart from the rest yet
+  (`declared_dependency_names` does not separate them), so the "development
+  only" label answer 5 proposed is not shown. Matches are listed by family and
+  hash, never by their evidence. Evidence from keys outside the evidence set
+  is shown and marked as such.
+- `adopt HASH [--repo REPO]` installs one assertion and records it, with the
+  basis of the match, in `adopted.toml`; `unadopt` removes the record and the
+  next `pull` removes the file. Adopting refuses an assertion that would not
+  install (a family that cannot be shared) and records nothing.
+
+### Rollout step 4
+
+Measuring (who contributes, how much evidence accumulates, how often it
+disagrees, any abuse) needs a running network and is not code. Nothing was
+added for it.

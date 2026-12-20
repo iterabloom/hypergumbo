@@ -21,7 +21,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from . import attestation, lists, paths
 from .applies_to import format_spec, parse_spec
@@ -135,6 +135,17 @@ def _parser() -> argparse.ArgumentParser:
     dc.add_argument("--confirm-full", action="store_true",
                     help="agree in advance to naming the repository (full disclosure)")
     _destination(dc)
+
+    sg = sub.add_parser("suggest", help="list stored assertions that apply to a repository, "
+                                        "with their evidence (installs nothing)")
+    sg.add_argument("repo", nargs="?", type=Path, default=Path("."))
+    ad = sub.add_parser("adopt", help="install one stored assertion, whoever signed it")
+    ad.add_argument("assertion", metavar="HASH")
+    ad.add_argument("--repo", type=Path, default=None,
+                    help="record what the assertion matched in this repository")
+    un = sub.add_parser("unadopt", help="stop installing an adopted assertion")
+    un.add_argument("assertion", metavar="HASH")
+    sub.add_parser("policy", help="show the install policy in effect")
 
     pl = sub.add_parser("pull", help="install followed authors' overlays")
     src = pl.add_mutually_exclusive_group(required=True)
@@ -395,6 +406,26 @@ def _cmd_evidence(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     return _deliver(record, args, relays)
 
 
+def _stored() -> Tuple[Dict[Tuple[str, str], Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    from .pull import PullReport, collect, collect_evidence
+
+    report = PullReport()  # the store holds only records this client wrote
+    return collect(paths.store_dir(), report), collect_evidence(paths.store_dir(), report)
+
+
+def _reasons(stored: Dict[Tuple[str, str], Dict[str, Any]],
+             evidence: Dict[str, Dict[str, Any]], followed: Set[str]) -> Dict[str, str]:
+    """Assertion hash -> why it installs although no followed key signed it."""
+    from .policy import decide, load_policy
+
+    reasons = {a.hash: f"adopted ({a.basis})" if a.basis else "adopted"
+               for a in lists.read_adopted(paths.adopted_path())}
+    for sha, why in decide(load_policy(paths.policy_path()), stored, evidence,
+                           followed).items():
+        reasons.setdefault(sha, why)
+    return reasons
+
+
 def _cmd_pull(args: argparse.Namespace) -> int:
     from . import mirrors
     from .evidence import describe
@@ -424,24 +455,131 @@ def _cmd_pull(args: argparse.Namespace) -> int:
         roots = [r.path for r in results if r.path is not None]
     else:
         roots = list(args.from_dir)
-    envelopes = merge(collect(root, report) for root in roots)
-    evidence = merge(collect_evidence(root, report) for root in roots)
-    keep(paths.store_dir(), envelopes, evidence)
+    keep(paths.store_dir(), merge(collect(root, report) for root in roots),
+         merge(collect_evidence(root, report) for root in roots))
+    stored, evidence = _stored()
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
-    install(envelopes, followed, paths.catalogue_home(), report)
+    install(stored, followed, paths.catalogue_home(), report,
+            _reasons(stored, evidence, followed))
     for path in report.installed:
         _out(f"installed {path}")
     grouped = evidence_by_subject(evidence)
     for label, sha in report.present:
+        if sha in report.because:
+            _out(f"because   {label}: {report.because[sha]}")
         for record in grouped.get(sha, []):
             _out(f"evidence  {label}: {describe(record)}")
     for path in report.removed:
-        _out(f"removed   {path} (author no longer followed)")
+        _out(f"removed   {path} (no longer followed, adopted or admitted by your policy)")
     for reason in report.rejected:
         _err(f"rejected {reason}")
     _out(f"{len(report.installed)} installed, {report.unchanged} unchanged, "
          f"{len(report.removed)} removed, {report.not_followed} from authors you do "
          f"not follow, {len(report.rejected)} rejected")
+    return EXIT_OK
+
+
+def _cmd_suggest(args: argparse.Namespace) -> int:
+    from . import experiment
+    from .applies_to import format_spec, match
+    from .evidence import describe
+    from .policy import load_policy
+    from .pull import evidence_by_subject
+
+    if not args.repo.is_dir():
+        _err(f"{args.repo} is not a directory")
+        return EXIT_USAGE
+    deps, languages = experiment.repo_facts(args.repo)
+    stored, evidence = _stored()
+    followed = {f.key for f in lists.read_follows(paths.follows_path())}
+    policy = load_policy(paths.policy_path())
+    reasons = _reasons(stored, evidence, followed)
+    grouped = evidence_by_subject(evidence)
+    authors: Dict[str, List[str]] = {}
+    first: Dict[str, Dict[str, Any]] = {}
+    for (author, sha), envelope in sorted(stored.items()):
+        authors.setdefault(sha, []).append(author)
+        first.setdefault(sha, envelope)
+    shown = 0
+    for sha in sorted(first, key=lambda s: (first[s]["family"], s)):
+        envelope = first[sha]
+        found = match(envelope["applies_to"], deps, languages)
+        if not found:
+            continue
+        shown += 1
+        signers = authors[sha]
+        if any(a in followed for a in signers):
+            status = "installed: you follow its author"
+        elif sha in reasons:
+            status = f"installed: {reasons[sha]}"
+        else:
+            status = "not installed"
+        _out(f"{sha[:16]}  {envelope['family']}  by {', '.join(a[:8] for a in signers)}  "
+             f"[{status}]")
+        matched = [m.condition for m in found]
+        _out("    applies here: " + "; ".join(
+            f"{format_spec(m.condition)} ({m.basis})" for m in found))
+        rest = [c for c in envelope["applies_to"] if c not in matched]
+        if rest:
+            _out("    not seen here: " + "; ".join(format_spec(c) for c in rest))
+        for record in grouped.get(sha, []):
+            counted = policy.counts_evidence_from(record["author"], followed)
+            _out(f"    evidence: {describe(record)}"
+                 + ("" if counted else "  (not from one of your evidence keys)"))
+    _out(f"{shown} stored assertion(s) apply to {args.repo}; nothing was installed. "
+         "Install one with `hypergumbo social adopt HASH --repo REPO`.")
+    return EXIT_OK
+
+
+def _cmd_adopt(args: argparse.Namespace) -> int:
+    from datetime import datetime, timezone
+
+    from . import experiment
+    from .applies_to import format_spec, match
+    from .envelope import assertion_sha256
+    from .pull import PullReport, find_assertion, install
+
+    envelope = find_assertion(paths.store_dir(), args.assertion)
+    sha = assertion_sha256(envelope)
+    if args.repo is None:
+        basis = "adopted by hash; no repository checked"
+    else:
+        found = match(envelope["applies_to"], *experiment.repo_facts(args.repo))
+        basis = ("; ".join(f"{format_spec(m.condition)}: {m.basis}" for m in found)
+                 or "nothing it names was seen in the repository")
+    report = install({(envelope["author"], sha): envelope}, set(), paths.catalogue_home(),
+                     PullReport(), {sha: "adopted"}, remove=False)
+    if report.rejected:
+        _err(f"rejected {report.rejected[0]}")
+        return EXIT_FAILED
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    new = lists.add_adopted(paths.adopted_path(), lists.Adopted(sha, basis, day))
+    for path in report.installed:
+        _out(f"installed {path}")
+    _out(f"{'adopted' if new else 'already adopted'} {sha} ({basis})")
+    return EXIT_OK
+
+
+def _cmd_unadopt(args: argparse.Namespace) -> int:
+    matches = [a for a in lists.read_adopted(paths.adopted_path())
+               if a.hash.startswith(args.assertion)]
+    if len(matches) != 1 or len(args.assertion) < 8:
+        _err(f"{args.assertion!r} does not name exactly one adopted assertion "
+             "(give at least 8 hex digits)")
+        return EXIT_USAGE
+    lists.remove_adopted(paths.adopted_path(), matches[0].hash)
+    _out("unadopted; the next pull removes it unless you follow its author or your "
+         "policy admits it")
+    return EXIT_OK
+
+
+def _cmd_policy(args: argparse.Namespace) -> int:
+    from .policy import describe_policy, load_policy
+
+    path = paths.policy_path()
+    _out(f"{path}{'' if path.is_file() else ' (absent: the default applies)'}")
+    for line in describe_policy(load_policy(path)):
+        _out(line)
     return EXIT_OK
 
 
@@ -459,7 +597,8 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
         handler = {
             "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
             "unfollow": _cmd_unfollow, "following": _cmd_following,
-            "relays": _cmd_relays, "pull": _cmd_pull,
+            "relays": _cmd_relays, "pull": _cmd_pull, "suggest": _cmd_suggest,
+            "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
         }[args.cmd]
         return handler(args)
     except (IdentityError, lists.ListError, OverlayError, ValueError) as exc:

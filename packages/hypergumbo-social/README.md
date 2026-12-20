@@ -107,7 +107,48 @@ hypergumbo social relays list
 hypergumbo social publish FILE --family F --origin O --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT] [--without-secret-scan]
 hypergumbo social pull (--from-dir DIR | --from-git)
 hypergumbo social evidence dead-code REPO --assertion HASH --disclosure LEVEL [--seeds VIEW] (--to-dir DIR | --via-tor) [...]
+hypergumbo social suggest [REPO]           # stored assertions that apply here, with evidence
+hypergumbo social adopt HASH [--repo REPO] # install one, whoever signed it
+hypergumbo social unadopt HASH
+hypergumbo social policy                    # the install policy in effect
 ```
+
+### What gets installed: follows, adoptions and your policy
+
+`pull` installs three kinds of assertion, all as `community` files:
+
+1. those signed by a key you follow (the default, and the only kind unless you
+   do more);
+2. those you adopted with `social adopt` (listed in
+   `$XDG_CONFIG_HOME/hypergumbo/social/adopted.toml`, with what the match
+   rested on);
+3. those your policy admits on evidence
+   (`$XDG_CONFIG_HOME/hypergumbo/social/policy.toml`, which no command writes):
+
+```toml
+evidence_keys = ["follows"]   # whose evidence counts: "follows" or 64-hex keys
+
+[[rule]]                      # every setting below is optional; these are the defaults
+min_disclosure = "contextual"
+conclusions = ["supports"]
+removed_at_least = 1
+max_true_findings_lost = 0
+other_author = true           # the record's signer is not the assertion's
+veto_true_findings_lost = true
+# max_added = 0               # no limit unless set
+```
+
+A rule tests one evidence record. An assertion is admitted when one record
+about it, signed by an evidence key, passes a rule, unless the veto applies:
+any record from those keys that lost a true finding. Nothing counts, sums or
+ranks records. Rounded counts are read cautiously: `removed 3-5` does not pass
+`removed_at_least = 4`.
+
+`suggest` reads the local store (everything you published or pulled), matches
+each assertion's `applies_to` against the repository's declared dependency
+names and detected languages, and lists the matches with how each was matched
+and every evidence record about it. Versions are not compared yet. It installs
+nothing and sends nothing.
 
 ### Evidence from one command
 

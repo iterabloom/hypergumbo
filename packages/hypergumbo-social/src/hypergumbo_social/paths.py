@@ -13,6 +13,8 @@ Layout::
     $XDG_CONFIG_HOME/hypergumbo/social/identity.key   signing key (0600)
     $XDG_CONFIG_HOME/hypergumbo/social/follows.toml   followed author keys
     $XDG_CONFIG_HOME/hypergumbo/social/relays.toml    the user's relay list
+    $XDG_CONFIG_HOME/hypergumbo/social/policy.toml    the install policy (optional)
+    $XDG_CONFIG_HOME/hypergumbo/social/adopted.toml   assertions adopted one by one
     $XDG_CACHE_HOME/hypergumbo/social/mirrors/        cloned relay mirrors
     $XDG_CACHE_HOME/hypergumbo/social/store/          every valid record pulled
 """
@@ -26,10 +28,12 @@ from typing import Mapping, Optional
 from hypergumbo_core.catalogue_home import user_catalogue_home
 
 __all__ = [
+    "adopted_path",
     "cache_dir",
     "catalogue_home",
     "follows_path",
     "identity_path",
+    "policy_path",
     "relays_path",
     "social_dir",
     "store_dir",
@@ -74,3 +78,13 @@ def cache_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
 def store_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
     """The local store of pulled records, laid out like a mirror."""
     return cache_dir(environ, home) / "store"
+
+
+def policy_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The install policy."""
+    return social_dir(environ, home) / "policy.toml"
+
+
+def adopted_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The list of adopted assertions."""
+    return social_dir(environ, home) / "adopted.toml"

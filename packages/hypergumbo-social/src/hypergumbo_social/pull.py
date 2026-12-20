@@ -36,10 +36,18 @@ line, by their observations (``evidence.describe``); nothing is counted,
 summed or ranked. Every valid record read, followed or not, is also kept in a
 local store (:func:`keep`) under the cache, so ``suggest`` can work offline.
 
-UNFOLLOW. A pull removes the installed files of authors who are no longer
-followed (matched by the ``00-social--<author8>--`` prefix), so unfollowing and
-pulling withdraws that author's rows. Files of followed authors are kept even
-when a mirror no longer carries them: a mirror going quiet is not a retraction.
+BEYOND FOLLOWS (ADR-0068 rollout step 3). ``install`` also takes ``extra``:
+assertions the reader's policy admits on evidence (``policy.py``) or that the
+reader adopted one by one (``social adopt``), whoever signed them. The command
+line decides over the local store, not only what this pull read, so an
+assertion stays installed while its reason holds even when a mirror stops
+carrying it.
+
+UNFOLLOW. A pull removes installed files whose author is no longer followed
+(matched by the ``00-social--<author8>--`` prefix) and whose assertion is not
+in ``extra`` either, so unfollowing, un-adopting or a policy change, then
+pulling, withdraws those rows. Files of followed authors are kept even when a
+mirror no longer carries them: a mirror going quiet is not a retraction.
 """
 
 from __future__ import annotations
@@ -92,8 +100,10 @@ class PullReport:
     not_followed: int = 0
     rejected: List[str] = field(default_factory=list)
     removed: List[Path] = field(default_factory=list)
-    #: (label, assertion hash) of every followed assertion now installed
+    #: (label, assertion hash) of every assertion now installed
     present: List[Tuple[str, str]] = field(default_factory=list)
+    #: assertion hash -> why it is installed, for those no followed key signed
+    because: Dict[str, str] = field(default_factory=dict)
 
 
 def installed_name(envelope: Envelope) -> str:
@@ -190,16 +200,26 @@ def channel(family: str) -> Optional[str]:
 
 def install(
     envelopes: Mapping[Key, Envelope], followed: Set[str], home: Path,
-    report: PullReport,
+    report: PullReport, extra: Optional[Mapping[str, str]] = None,
+    remove: bool = True,
 ) -> PullReport:
-    """Install followed authors' overlays into ``home``'s channels as community files."""
+    """Install, as community files in ``home``'s channels, the assertions of
+    followed authors and those whose hash is in ``extra`` (hash -> why: the
+    policy admitted it, or the user adopted it). An ``extra`` assertion signed
+    by several unfollowed keys is the same rows for the same domain, so it is
+    installed once."""
+    extra = extra or {}
     families = set(accepted_families())
+    placed: Set[str] = set()
     for (author, sha), envelope in sorted(envelopes.items()):
-        if author not in followed:
+        if author not in followed and (sha not in extra or sha in placed):
             report.not_followed += 1
             continue
+        placed.add(sha)
         family = envelope["family"]
         label = f"{author[:8]}/{sha[:8]} ({family})"
+        if author not in followed:
+            report.because[sha] = extra[sha]
         if family not in families:
             report.rejected.append(f"{label}: family cannot be shared")
             continue
@@ -224,7 +244,8 @@ def install(
         target.write_text(text, encoding="utf-8")
         report.installed.append(target)
         report.present.append((label, sha))
-    _remove_unfollowed(followed, home, report)
+    if remove:
+        _remove_unfollowed(followed, set(extra), home, report)
     return report
 
 
@@ -238,12 +259,14 @@ def _still_community(text: str) -> bool:
         return True
 
 
-def _remove_unfollowed(followed: Set[str], home: Path, report: PullReport) -> None:
+def _remove_unfollowed(followed: Set[str], extra: Set[str], home: Path,
+                       report: PullReport) -> None:
     keep = {key[:8] for key in followed}
+    kept_shas = {sha[:8] for sha in extra}
     for family in accepted_families():
         directory = home / str(channel(family))
         for path in sorted(directory.glob(f"{PREFIX}*.yaml")):
-            author8 = path.name[len(PREFIX):].split("--", 1)[0]
-            if author8 not in keep:
+            author8, _, rest = path.name[len(PREFIX):].partition("--")
+            if author8 not in keep and rest[:8] not in kept_shas:
                 path.unlink()
                 report.removed.append(path)
