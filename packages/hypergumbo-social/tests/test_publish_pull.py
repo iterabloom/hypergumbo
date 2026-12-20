@@ -273,3 +273,30 @@ def test_pulled_files_of_every_family_named_by_key_are_read(xdg, tmp_path):
 def test_publish_refuses_a_file_that_does_not_say_what_it_is_for(tmp_path, family, text, key):
     with pytest.raises(OverlayError, match=f"'{key}:'"):
         _publish(tmp_path, new_identity(), family, text)
+
+
+def test_a_pulled_file_the_user_vouched_for_is_not_restamped(xdg, tmp_path):
+    """The README says: delete the provenance line to vouch for a pulled file.
+    The next pull must keep that file, not stamp it community again."""
+    ident = new_identity()
+    write_to_dir(_publish(tmp_path, ident, "function_summaries", summary_overlay("zz.v")),
+                 tmp_path / "m")
+    report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    (path,) = report.installed
+    vouched = path.read_text().replace("provenance: community\n", "")
+    path.write_text(vouched)
+    again = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    assert again.installed == [] and again.unchanged == 1
+    assert path.read_text() == vouched
+
+
+@pytest.mark.parametrize("damage", ["# stale header\n", "key: [unclosed\n"])
+def test_an_installed_file_that_still_says_community_is_refreshed(xdg, tmp_path, damage):
+    ident = new_identity()
+    write_to_dir(_publish(tmp_path, ident, "function_summaries", summary_overlay("zz.r")),
+                 tmp_path / "m")
+    (path,) = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home()).installed
+    fresh = path.read_text()
+    path.write_text(damage + fresh if damage.startswith("#") else damage)
+    assert _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home()).installed == [path]
+    assert path.read_text() == fresh

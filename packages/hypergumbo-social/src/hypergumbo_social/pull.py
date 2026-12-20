@@ -39,6 +39,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
+import yaml
+
 from .envelope import Envelope, EnvelopeError, mirror_path, parse
 from .families import OverlayError, accepted_families, stamp_community, validate_overlay
 from .publish import MAX_ENVELOPE_BYTES
@@ -135,14 +137,29 @@ def install(
             continue
         directory = home / str(_channel(family))
         target = directory / installed_name(envelope)
-        if target.is_file() and target.read_text(encoding="utf-8") == text:
-            report.unchanged += 1
-            continue
+        if target.is_file():
+            current = target.read_text(encoding="utf-8")
+            # Unchanged, or the user deleted its provenance line to vouch for
+            # it (the README's instruction): either way it stays as it is. A
+            # file that still says community is ours to refresh.
+            if current == text or not _still_community(current):
+                report.unchanged += 1
+                continue
         directory.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
         report.installed.append(target)
     _remove_unfollowed(followed, home, report)
     return report
+
+
+def _still_community(text: str) -> bool:
+    """Whether an installed file still declares ``provenance: community``."""
+    from hypergumbo_core.yaml_catalogs import declares_community
+
+    try:
+        return declares_community(yaml.safe_load(text))
+    except yaml.YAMLError:
+        return True
 
 
 def _remove_unfollowed(followed: Set[str], home: Path, report: PullReport) -> None:
