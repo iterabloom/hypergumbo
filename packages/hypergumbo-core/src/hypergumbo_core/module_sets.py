@@ -75,7 +75,10 @@ _HEX_DIGITS = 16
 #: Handle -> comma-joined list. Shared back from forked workers
 #: (``forked_workers.share_back``): a C++ Pass 2 run in a worker makes
 #: handles there, and finalize, in the parent, writes their lists.
-_SETS: dict[str, str] = share_back({}, f"{__name__}:_SETS")
+_SETS: dict[str, str] = {}
+# Registered apart from the display, so the kept-work guard still sees
+# ``_SETS`` as module state (it reads a container bound to a display).
+share_back(_SETS, f"{__name__}:_SETS")
 _WARNED: set[str] = set()
 
 

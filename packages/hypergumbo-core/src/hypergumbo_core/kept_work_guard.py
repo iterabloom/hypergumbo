@@ -392,6 +392,15 @@ EXEMPT: dict[str, str] = {
     _CORE + "discovery.py::set_max_file_bytes": _SETTER,
     _CORE + "discovery.py::set_trace_deps_override": _SETTER,
     _CORE + "entrypoints.py::Entrypoint.__post_init__": _CONSTRUCTION,
+    _CORE + "forked_workers.py::before_fork":
+        _REGISTRY,
+    _CORE + "forked_workers.py::fork_map": (
+        "adds the call's worker and failure counts to stats, which only "
+        "parallel_parity reads, and resets before each run it checks; nothing "
+        "computed is kept for a later caller"
+    ),
+    _CORE + "forked_workers.py::share_back":
+        _REGISTRY,
     _CORE + "framework_patterns.py::clear_pattern_cache": _CLEARS,
     _CORE + "function_summaries/__init__.py::clear_summary_cache": _CLEARS,
     _CORE + "ir.py::AnalysisRun.__post_init__": _CONSTRUCTION,
@@ -423,6 +432,11 @@ EXEMPT: dict[str, str] = {
     _CORE + "tool_path.py::set_analysis_root":
         _RESTORES + " (the caller restores the value it returns)",
     _CORE + "verify_claims.py::TaintFlowConstraint.__post_init__": _CONSTRUCTION,
+    _CORE + "yaml_catalogs.py::_parsed_yaml_after_fork": (
+        "gives a forked child (os.register_at_fork) a new lock for the parsed-YAML "
+        "cache, since another thread may have held the old one at the fork: a "
+        "lock, not work kept"
+    ),
     "packages/hypergumbo-core/tests/test_check_schema_coverage.py::_BaselineSwap.__enter__":
         _RESTORES,
     "packages/hypergumbo-core/tests/test_check_schema_coverage.py::_BaselineSwap.__exit__":
@@ -431,6 +445,10 @@ EXEMPT: dict[str, str] = {
     _EXT1 + "bitbake.py::BitBakeAnalyzer.analyze":
         _per_run("the pending-reference store is cleared when a run starts"),
     _EXT1 + "bitbake.py::BitBakeAnalyzer.extract_symbols_from_file":
+        _per_run("the pending-reference store is cleared when a run starts"),
+    _EXT1 + "bitbake.py::BitBakeAnalyzer.fresh_pass1_state":
+        _per_run("the pending-reference store is cleared when a run starts"),
+    _EXT1 + "bitbake.py::BitBakeAnalyzer.merge_pass1_state":
         _per_run("the pending-reference store is cleared when a run starts"),
     _EXT1 + "circom.py::CircomTreeSitterAnalyzer._pass1_record":
         _per_run("reset when a run starts and ends"),
