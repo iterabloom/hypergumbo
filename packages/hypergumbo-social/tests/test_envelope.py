@@ -34,7 +34,7 @@ _PARENT = "ab" * 32
 def _make(payload="a: 1\n", family="frameworks", ident=_IDENT, origin="human",
           parents=(_PARENT,)):
     return build_envelope(ident, family, payload, origin=origin, parents=parents,
-                          created_utc="2026-12-04T23:54:00Z")
+                          created_day="2026-12-04")
 
 
 @_PROPS
@@ -55,7 +55,7 @@ def test_reserialization_is_byte_stable(payload):
 
 _MUTATIONS = {
     "v": 2, "kind": "other", "family": "taint_sinks", "author": _OTHER.public_key_hex,
-    "created_utc": "2026-12-05T00:00:00Z", "license": "CC0-1.0", "origin": "agent",
+    "created_day": "2026-12-05", "license": "CC0-1.0", "origin": "agent",
     "parents": ["cd" * 32], "attestation_sha256": "0" * 64,
     "payload_sha256": "0" * 64, "payload": "b: 2\n", "sig": "00" * 64,
 }
@@ -82,7 +82,8 @@ def test_resigning_with_another_key_under_the_same_author_fails():
     (lambda e: e.update(extra=1), "extra"),
     (lambda e: e.update(family="Bad-Family"), "family"),
     (lambda e: e.update(author="nothex"), "author"),
-    (lambda e: e.update(created_utc="yesterday"), "created_utc"),
+    (lambda e: e.update(created_day="yesterday"), "created_day"),
+    (lambda e: e.update(created_day="2026-12-04T23:54:00Z"), "created_day"),
     (lambda e: e.update(origin="robot"), "origin"),
     (lambda e: e.update(origin=["human"]), "origin"),
     (lambda e: e.update(parents=[]), "parents"),
@@ -147,3 +148,8 @@ def test_the_attestation_hash_names_its_text():
 def test_mirror_path_is_author_then_content_address():
     e = _make()
     assert mirror_path(e) == f"feeds/{e['author']}/{e['payload_sha256']}.json"
+
+
+def test_the_signed_date_carries_no_time_of_day():
+    e = build_envelope(_IDENT, "frameworks", "a: 1\n", origin="human", parents=[_PARENT])
+    assert len(e["created_day"]) == 10 and "T" not in e["created_day"]

@@ -44,7 +44,7 @@ command named.
 
 | Command | Sends | To | Over |
 |---|---|---|---|
-| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, a timestamp, the license id, the origin you chose, the parent hashes, the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
+| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, the origin you chose, the parent hashes, the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
 | `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list | HTTPS (or `file://` for local tests) |
 | `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
 | `social init`, `whoami`, `follow`, `unfollow`, `following`, `relays ...` | Nothing | — | No network |

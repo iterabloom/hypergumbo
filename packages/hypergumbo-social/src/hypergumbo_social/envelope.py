@@ -7,7 +7,7 @@ FORMAT. One JSON object with exactly these fields::
     kind            "catalogue-overlay"
     family          the catalogue family, e.g. "frameworks"
     author          the publisher's ed25519 public key, hex
-    created_utc     "YYYY-MM-DDTHH:MM:SSZ"
+    created_day     "YYYY-MM-DD", the UTC day it was signed (see WHY A DAY)
     license         "AGPL-3.0-or-later" (the only value v1 accepts)
     origin          who produced the payload: "human", "agent", "mixed"
                     or "steward-generated"
@@ -48,8 +48,14 @@ changed or stripped without breaking the signature. They exist to keep the
 collection's licensing choices open later: what the publisher stated, about
 what kind of work, under which words.
 
-UNRELEASED FORMAT. ``origin``, ``parents`` and ``attestation_sha256`` were added
-before any release, so the format kept its version number 1. Once a release
+WHY A DAY. Relays commit in batches so that the mirror does not show when
+anyone uploaded, and a signed time to the second would undo that: every reader
+would see the moment each overlay was signed, which is close to the moment it
+was sent. The signed date is the UTC day only.
+
+UNRELEASED FORMAT. ``origin``, ``parents`` and ``attestation_sha256`` were added,
+and ``created_utc`` (to the second) became ``created_day``, before any release,
+so the format kept its version number 1. Once a release
 ships, any change to the field set takes a new version.
 
 WHY THE LICENSE IS FIXED. Shipped catalogue files are AGPL-3.0-or-later, and
@@ -93,11 +99,11 @@ LICENSE = "AGPL-3.0-or-later"
 ORIGINS = ("human", "agent", "mixed", "steward-generated")
 MAX_PARENTS = 16
 FIELDS = frozenset({
-    "v", "kind", "family", "author", "created_utc", "license", "origin",
+    "v", "kind", "family", "author", "created_day", "license", "origin",
     "parents", "attestation_sha256", "payload_sha256", "payload", "sig",
 })
 
-_TIME_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+_DAY_RE = re.compile(r"\A\d{4}-\d{2}-\d{2}\Z")
 _SHA_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _FAMILY_RE = re.compile(r"\A[a-z][a-z0-9_]*\Z")
 
@@ -124,14 +130,14 @@ def signed_bytes(envelope: Envelope) -> bytes:
     return canonical_bytes({k: v for k, v in envelope.items() if k != "sig"})
 
 
-def _now_utc() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def _today_utc() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
 def build_envelope(
     identity: Identity, family: str, payload: str, *,
     origin: str, parents: Sequence[str],
-    created_utc: Optional[str] = None,
+    created_day: Optional[str] = None,
 ) -> Envelope:
     """Wrap ``payload`` in a signed v1 envelope authored by ``identity``.
 
@@ -142,7 +148,7 @@ def build_envelope(
         "kind": KIND,
         "family": family,
         "author": identity.public_key_hex,
-        "created_utc": created_utc or _now_utc(),
+        "created_day": created_day or _today_utc(),
         "license": LICENSE,
         "origin": origin,
         "parents": list(parents),
@@ -180,9 +186,9 @@ def verify_envelope(envelope: Any) -> Envelope:
         raise EnvelopeError(f"malformed family {family!r}")
     if not is_public_key_hex(envelope["author"]):
         raise EnvelopeError("author is not a 64-hex-character public key")
-    created = envelope["created_utc"]
-    if not isinstance(created, str) or not _TIME_RE.match(created):
-        raise EnvelopeError(f"malformed created_utc {created!r}")
+    created = envelope["created_day"]
+    if not isinstance(created, str) or not _DAY_RE.match(created):
+        raise EnvelopeError(f"malformed created_day {created!r}")
     if envelope["origin"] not in ORIGINS:
         raise EnvelopeError(
             f"origin {envelope['origin']!r} is not one of {', '.join(ORIGINS)}")
