@@ -73,7 +73,7 @@ def test_merged_type_tables_equal_one_table_recording_both(
 ) -> None:
     import tree_sitter_language_pack as pack
 
-    def node(record: "str | None"):  # noqa: ANN202 - a tree-sitter node
+    def node(record: "str | None"):
         text = f"type T = {record}\n" if record else "type T = object\n"
         source = text.encode()
         root = pack.get_parser("nim").parse(source).root_node
