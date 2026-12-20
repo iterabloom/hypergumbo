@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Fail-open containment at the analyzer + linker orchestrators (§17 / WI-madal L3).
+"""Fail-open containment at the analyzer + linker orchestrators (§17).
 
 §17 of the spec guarantees that ``hypergumbo run`` emits valid (if partial)
-JSON even when analysis is incomplete: a single failing pass must never abort
-the whole run. WI-madal's L1/L2 fixes covered per-file read errors and the
-fingerprint pre-pass; the subjects here are **L3** — the two orchestrator
-``future.result()`` sites that previously let ANY exception escaping a pass
-kill the entire run:
+JSON even when analysis is incomplete: a single failing pass must not abort
+the whole run. The subjects here are the two orchestrators, where an
+exception escaping a whole pass surfaces from ``future.result()`` or the
+direct call and, uncontained, would kill the entire run (history: WI-madal
+L3):
 
 * ``analyze/all_analyzers.run_all_analyzers`` — the threaded analyzer
-  dispatcher (the production path used by ``cli.run_behavior_map``), and
+  dispatcher (the production path used by ``cli.run_survey``), and
 * ``linkers/registry.run_all_linkers`` — the linker dispatcher, in BOTH its
   serial (single-linker priority group) and parallel (multi-linker group)
   branches.
@@ -18,7 +18,12 @@ A crashed pass is recorded *pass-level* (it is not tied to one file) via
 ``Limits.record_crashed_pass`` -> ``skipped_passes`` with a ``crashed:``
 reason, distinct from the deliberate "no files matched" / "grammar not
 available" skips, and ``partial_results_reason`` is set so the top-level
-honesty signal fires. No new output-schema field is introduced.
+honesty signal fires. The crash travels on these existing channels; there is
+no crash-specific output field.
+
+Two exceptions are not contained and reach the CLI: a ``CatalogueError``
+raised by an analyzer, and memory exhaustion in any pass
+(``TestMemoryExhaustionIsNotContained``).
 """
 
 from __future__ import annotations
@@ -139,7 +144,7 @@ class TestAnalyzerOrchestratorFailOpen:
     def test_a_broken_catalogue_file_is_not_contained(self, tmp_path: Path) -> None:
         """The exception to fail-open: a CatalogueError (a user's
         library_signatures.d file that does not parse) would crash the pass
-        identically on every run, and containing it emitted a map with the
+        identically on every run, and containing it would emit a map with the
         language missing at exit 0. It reaches the CLI, which exits 2."""
         from hypergumbo_core.yaml_catalogs import CatalogueError
 
@@ -243,8 +248,8 @@ class TestMemoryExhaustionIsNotContained:
     (the guard between files found less headroom than
     ``HYPERGUMBO_MIN_MEMORY_MB``) or a ``MemoryError`` is a condition of the
     machine, which every later pass meets too. Contained as one crashed pass,
-    the run went on and wrote a partial map at exit 0, which a reader took for
-    a repository with no calls. It reaches the CLI, which stops the run."""
+    the run would go on and write a partial map at exit 0 that reads as a
+    repository with no calls. It reaches the CLI, which stops the run."""
 
     @staticmethod
     def _ctx() -> LinkerContext:
@@ -297,9 +302,9 @@ class TestMemoryExhaustionIsNotContained:
     ) -> None:
         """The worker that runs out of memory stops the queue itself. The main
         thread learns of it only when it collects that result, and a free worker
-        does not wait for it: held back here until the worker has had time to
-        take the next analyzer, a stop made from the main thread alone came too
-        late (the 3.13 nightly of 76e37453 lost that race on its own)."""
+        does not wait for that, so a stop made from the main thread alone can
+        come after the worker has taken the next analyzer. The test holds the
+        main thread back to open that window every time."""
         import concurrent.futures
         import time
 

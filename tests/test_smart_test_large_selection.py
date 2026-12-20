@@ -3,9 +3,9 @@
 
 Linux takes at most 128 KiB in ONE argument of a command (``MAX_ARG_STRLEN``),
 whatever the total may be. A list of test files interpolated into a
-``python3 -c`` program is one argument, so at about 2,100 files the estimate of
-the wall time failed with exit 126, and ``set -e`` ended the run before pytest.
-The estimate reads the list from standard input instead.
+``python3 -c`` program is one argument, so past about 2,100 files that program
+cannot be started (exit 126), and under ``set -e`` the run ends before pytest.
+The wall-time estimate therefore reads the list from standard input.
 """
 from __future__ import annotations
 

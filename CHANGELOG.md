@@ -58,6 +58,7 @@ Analysis runs in parallel: every tree-sitter analyzer reads files in forked work
 
 ### Development tools and CI
 
+- **A staleness audit corrects 12 module docstrings, and comments in 7 files state present rules, not history.**
 - `ci-debug trace` no longer crashes on tests last run in a deleted worktree.
 - smart-test's pass cache lends a skipped file's cached-function fills; no false coverage failures.
 
