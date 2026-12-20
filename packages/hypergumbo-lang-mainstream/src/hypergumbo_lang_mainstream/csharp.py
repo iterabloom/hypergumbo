@@ -59,7 +59,7 @@ This analyzer uses tree-sitter to parse C# files and extract:
   bare-name table key and deleting the first does not move the second's ids
   (INV-fabih). A file-scoped namespace is single per file and not in the
   chain.
-- A class, record, struct or interface records its base list in
+- A class, record or interface (not a ``struct``) records its base list in
   ``meta["base_classes"]``; the inheritance linker turns it into ``extends``
   / ``implements`` edges; an interface records its bases too, so
   ``interface IChild : IBase`` gets its edge (WI-ruzid).

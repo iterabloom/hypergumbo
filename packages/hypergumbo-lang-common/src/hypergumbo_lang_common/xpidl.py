@@ -10,7 +10,8 @@ no base, and no declaration says what ``GetBar`` implements.
 What it emits
 -------------
 - ``interface``: one per declaration, with ``base_classes`` (its one base).
-- ``class``, in C++: the generated abstract class, same name and lines,
+- ``class``, in C++: the generated abstract class, same name, spanning
+  the ``interface`` keyword of the declaration's head,
   with ``meta["generated_from"]``, so the inheritance linker has a base to
   bind ``: public nsIFoo`` to. It carries ``base_classes`` too, and
   so ``nsIFoo`` reaches ``nsISupports``.

@@ -66,8 +66,9 @@ whatever branch they stand.
 Who may call it
 ---------------
 ``meta["access_attributes"]`` holds ``[ChromeOnly]``, ``[Pref]``, ``[Func]``,
-``[SecureContext]``, ``[Exposed]``, ``[NeedsCallerType]`` and
-``[NeedsSubjectPrincipal]`` as written (:meth:`_Bindings.member_access`). What
+``[SecureContext]``, ``[Exposed]``, ``[NeedsCallerType]``,
+``[NeedsSubjectPrincipal]``, ``[GetterNeedsSubjectPrincipal]`` and
+``[SetterNeedsSubjectPrincipal]`` as written (:meth:`_Bindings.member_access`). What
 ``Bindings.conf`` or the C++ adds is not there.
 
 How It Works

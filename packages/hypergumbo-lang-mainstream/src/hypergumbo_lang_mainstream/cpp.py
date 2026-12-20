@@ -14,10 +14,16 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   bodiless class head that is parse recovery is still minted: it is the only
   symbol that class has. Three class-macro shapes that produce such
   recovery (``class EXPORT X : B {``, ``class X FINAL : B {``, a member
-  macro call with no ``;``) are blanked for the parse of a damaged file
-  (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus)
+  macro call with no ``;``) are blanked for the parse of a damaged file,
+  or of one whose parse misreads a class head with no ERROR
+  (``struct MOZ_STACK_CLASS Closure {``, ``cpp_misread_class_heads``)
+  (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus);
+  attribute macros beside a declarator
+  (``void Lock() MOZ_CAPABILITY_ACQUIRE() {``) are blanked where that has
+  less damage (``_cpp_blank_attribute_macros``)
 - Gecko's XPCOM and cycle-collection macros (``cpp_xpcom``, one table):
-  their calls are blanked for the parse of every file that makes one, the
+  their calls are blanked for the parse of every file that makes one,
+  unless that parse has more damage than the parse without it; the
   members they DEFINE are ``method`` symbols at the macro
   (``Foo::QueryInterface`` at ``NS_IMPL_ISUPPORTS``, with
   ``meta.expanded_from_macro``), and those they only declare join the
@@ -89,8 +95,13 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   internal ``helper`` stay apart; a header's get no such scope
 - Function call relationships: a call is bound here only to a member of
   the caller's own class (``own_member``) or an internal-linkage function
-  (``own_internal``) that this file defines, or to a member of a
-  class-template specialization (``report_template_call``); every other
+  (``own_internal``) that this file defines, to the one definition a
+  ``using Base::f;`` of the caller's class brings in (``brought_in``), to
+  the one definition its receiver's declared type selects
+  (``report_receiver_call``), to a member of a class-template
+  specialization (``report_template_call``), or to the destructors that
+  ``delete p``, ``p->~T()`` or a destructor runs (``report_destruction``,
+  ``destroyed_with``); every other
   call goes out as an unresolved stub with its facts, and the linkers bind it (ADR-0064;
   details below)
 - Include directives
@@ -154,7 +165,8 @@ Call-edge details:
   defined there is a free function.
 - **Qualified class names** (INV-tohuj): a class, struct or enum DEFINED under
   a qualified name -- the pimpl idiom's ``class OnlineStream::Impl { .. }`` --
-  is named as declared, template arguments dropped (``_cpp_type_name``), with
+  is named as declared, template arguments dropped unless its last part has
+  them (``template <> struct IPC::Tp<int>`` keeps them; ``_cpp_type_name``), with
   its fields and enumerators; its members are ``OnlineStream::Impl::m``, the
   name an out-of-line ``void OnlineStream::Impl::m() {}`` already has, and a
   bare call in its body binds its own member. A union owns its members
@@ -172,17 +184,22 @@ Call-edge details:
   (``v.clear()``); no step binds it by its name, whatever the name
   (``LIBRARY_NAMES_SCREENED`` is off). A bare or ``this->`` call that is
   neither a member of the caller's own class defined in this file
-  (``own_member``) nor an internal-linkage function of this file
-  (``own_internal``) goes out unresolved, with ``enclosing_class`` in a
+  (``own_member``), an internal-linkage function of this file
+  (``own_internal``) nor the one base member a ``using Base::f;`` of its
+  class brings in (``brought_in``) goes out unresolved, with ``enclosing_class`` in a
   member function; the linkers decide it.
 - **Explicit receivers** (WI-lamij): ``impl_->Generate()`` / ``m.Forward()`` is
   a call on a VALUE. Its receiver is typed where the source declares it -- a
   local or parameter of the enclosing function, else a field of the caller's
   class (``class_field_types``, which unwraps ``unique_ptr<T>`` / ``T*``); a
   smart pointer's own ``.`` member is not the pointee's
-  (``_cpp_receiver_class``). A typed call is not bound here: it goes out
-  unresolved with its type in ``receiver_type_hint``, which the
-  inherited_calls linker looks up and walks. An untyped one
+  (``_cpp_receiver_class``). A typed call is bound here to the one
+  definition its declared type selects (``report_receiver_call``); one the
+  argument count leaves among overloads goes out unresolved with them in
+  ``candidates``, one whose member the tree declares and does not define
+  names that class as its module, and one whose member no known class
+  declares goes out unresolved with its type in ``receiver_type_hint``,
+  which the inherited_calls linker looks up and walks. An untyped one
   never takes the enclosing class as its hint, a same-file short-name hit or
   an ``enclosing_class`` stamp: those are implicit-``this`` evidence, and the
   pimpl idiom (``X::Generate`` forwarding to ``impl_->Generate``) turns them
@@ -248,8 +265,10 @@ Call-edge details:
   ``meta["parameters"]`` keeps the type as written. A call the analyzer
   binds itself (a member of the caller's own class, or an internal-linkage
   function, that this file defines) is chosen among those definitions by
-  the call's argument count (``choose``, over ``choose_overload``); every
-  other call carries ``argument_count`` and the linkers choose. Several that
+  the call's argument count (``choose``, over ``choose_overload``); a call
+  on a receiver of known declared type is chosen by its count, then by its
+  argument types (``on_receiver``); every other call carries
+  ``argument_count`` and the linkers choose. Several that
   can take the call are a tie (ADR-0064 ruling 4), except ``#if``
   alternatives with one signature: the call is the unresolved stub any
   other call of that shape is (its argument count, ``enclosing_class``,
@@ -289,8 +308,11 @@ How It Works
    - Pass 1: Parse all files, extract all symbols into global registry
    - Pass 2: Report calls and instantiations with their facts; bind only a
      call of the caller's own class's member, of an internal-linkage
-     function this file defines, or of a member of a class-template
-     specialization (the linkers decide the rest, ADR-0064)
+     function this file defines, of a base member a using-declaration
+     brings in, of the one definition its receiver's declared type
+     selects, of a member of a class-template specialization, or of a
+     destructor that ``delete`` or a destructor runs (the linkers decide
+     the rest, ADR-0064)
 4. Detect include directives and new expressions
 5. Header dedup: a ``.h`` file is included only when ``header_owner``
    gives it to C++: the repo holds a C++ file (``.cpp``/``.cc``/``.cxx``

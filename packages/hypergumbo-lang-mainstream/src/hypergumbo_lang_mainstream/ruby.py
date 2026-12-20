@@ -74,6 +74,10 @@ How It Works
      innermost name alone (``X``, ``X.run``) and would let ``A::X`` and
      ``A::B::X`` clobber each other; ``Symbol.name`` and ``qualified_name``
      are inputs of ``stable_id`` and stay as they are (INV-dosoz).
+     The per-file registry also holds each method under its bare name
+     (``go``), read by the lookups of one file that have no owner path: a
+     top-level send, a ``method(:x)`` with no class-qualified match, and a
+     ``key: x`` hash value.
    - Pass 2: Detect calls and resolve against global symbol registry.
      A call in no method is anchored on the class or module whose body
      holds it (``_SCOPE_BODY_NODES``), else on the file (INV-bamij).

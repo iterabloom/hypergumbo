@@ -36,7 +36,8 @@ The numbers follow the ADR-0043 §6.1 slot plan; slots 5 and 9 have no sub-step.
   serialized edges carry the verdict, and before referential integrity so the FK predicate
   validates it. This slot comes from ADR-0037, not from the §6.1 plan.
 * 7a stub demotion (ADR-0057 §14: first the stubs a resolved edge names in
-  ``derived_from``, then same-site stubs); 7b visibility fold (INV-jusot); 7c repro-grammar
+  ``derived_from``, then the stubs a pass stated it consumed in
+  ``meta["consumed_by"]``, then same-site stubs); 7b visibility fold (INV-jusot); 7c repro-grammar
   pruning; 7d inherited-owner stamp (``owner_ancestry`` — a call on an in-repo type that
   does not define the member names the type's external ancestors); 7e, under
   ``survey --reproducible`` only, content-derived run ids rewritten into every
