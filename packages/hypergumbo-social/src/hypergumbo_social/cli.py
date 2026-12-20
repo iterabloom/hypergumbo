@@ -21,14 +21,16 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 from . import attestation, lists, paths
 from .applies_to import format_spec, parse_spec
-from .envelope import ORIGINS
 from .evidence import ADJUDICATION_METHODS, CONCLUSIONS, DISCLOSURE
 from .families import OverlayError, accepted_families
 from .identity import IdentityError, create_identity, load_identity
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .roles import Signer
 
 __all__ = ["main"]
 
@@ -65,8 +67,19 @@ def _parser() -> argparse.ArgumentParser:
                     "read from relay mirrors. Nothing here runs during analysis.")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
-    sub.add_parser("init", help="create your signing identity (once)")
-    sub.add_parser("whoami", help="print your public key")
+    ini = sub.add_parser("init", help="create your signing identity (once)")
+    ini.add_argument("--agent", action="store_true",
+                     help="this key acts for a person (or another agent), who must "
+                          "delegate to it before it can publish")
+    sub.add_parser("whoami", help="print your public key and role")
+    dg = sub.add_parser("delegate", help="let an agent key act for you")
+    dg.add_argument("agent_key")
+    dg.add_argument("--days", type=int, default=365, help="how long it lasts (default 365)")
+    dg.add_argument("--out", type=Path, default=None,
+                    help="write the delegation here (default: print it)")
+    acc = sub.add_parser("accept-delegation",
+                         help="store the delegation a person (or agent) made for this key")
+    acc.add_argument("file", type=Path)
 
     f = sub.add_parser("follow", help="trust an author's overlays")
     f.add_argument("key")
@@ -88,8 +101,6 @@ def _parser() -> argparse.ArgumentParser:
     pub = sub.add_parser("publish", help="sign an overlay and publish it")
     pub.add_argument("overlay", type=Path)
     pub.add_argument("--family", required=True, choices=accepted_families())
-    pub.add_argument("--origin", required=True, choices=ORIGINS,
-                     help="who produced the overlay; signed into the envelope")
     pub.add_argument("--applies-to", action="append", required=True, metavar="CONDITION",
                      dest="applies_to",
                      help="where the overlay holds, e.g. package:pypi:pydantic:>=2,<3, "
@@ -166,13 +177,92 @@ def _err(text: str) -> None:
 
 def _cmd_init(args: argparse.Namespace) -> int:
     ident = create_identity(paths.identity_path())
-    _out(f"created {paths.identity_path()}")
+    role = "agent" if args.agent else "person"
+    paths.role_path().write_text(role + "\n", encoding="utf-8")
+    _out(f"created {paths.identity_path()} ({role} key)")
     _out(ident.public_key_hex)
+    if args.agent:
+        _out("before it can publish, the person it acts for runs "
+             f"`hypergumbo social delegate {ident.public_key_hex}` and you run "
+             "`hypergumbo social accept-delegation FILE`")
     return EXIT_OK
 
 
+def _signer() -> "Signer":
+    from .roles import load_signer
+
+    return load_signer(load_identity(paths.identity_path()), paths.role_path(),
+                       paths.delegation_path())
+
+
+def _signing() -> Dict[str, Any]:
+    """The role and delegation to sign with; refuses an undelegated agent."""
+    signer = _signer()
+    signer.require_chain()
+    return {"role": signer.role, "delegation": signer.chain}
+
+
+def _describe_signer(record: Dict[str, Any]) -> str:
+    from .roles import answerable
+
+    if record["role"] == "person":
+        return f"{record['author']}, as a person who answers for it"
+    return f"{record['author']}, as an agent acting for the person {answerable(record)}"
+
+
 def _cmd_whoami(args: argparse.Namespace) -> int:
-    _out(load_identity(paths.identity_path()).public_key_hex)
+    from datetime import datetime, timezone
+
+    from .roles import check_chain
+
+    signer = _signer()
+    _out(signer.identity.public_key_hex)
+    if signer.role == "person":
+        _out("role: person")
+    elif not signer.chain:
+        _out("role: agent, with no delegation yet")
+    else:
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        person = check_chain(signer.identity.public_key_hex, signer.chain, today)
+        _out(f"role: agent for {person} (delegation expires "
+             f"{signer.chain[0]['expires_day']})")
+    return EXIT_OK
+
+
+def _cmd_delegate(args: argparse.Namespace) -> int:
+    import json
+
+    from .roles import delegate
+
+    signer = _signer()
+    signer.require_chain()
+    statement = delegate(signer.identity, signer.role, args.agent_key.strip().lower(),
+                         days=args.days)
+    text = json.dumps([statement, *signer.chain], indent=2) + "\n"
+    if args.out is None:
+        _out(text.rstrip("\n"))
+    else:
+        args.out.write_text(text, encoding="utf-8")
+        _out(f"wrote {args.out}; give it to the agent key's holder")
+    return EXIT_OK
+
+
+def _cmd_accept_delegation(args: argparse.Namespace) -> int:
+    import json
+    from datetime import datetime, timezone
+
+    from .roles import check_chain, read_chain
+
+    signer = _signer()
+    if signer.role != "agent":
+        _err("this is a person key; only an agent key accepts a delegation "
+             "(`social init --agent` makes one)")
+        return EXIT_USAGE
+    chain = read_chain(args.file)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    person = check_chain(signer.identity.public_key_hex, chain, today)
+    paths.delegation_path().write_text(json.dumps(chain, indent=2) + "\n", encoding="utf-8")
+    _out(f"this key now acts for the person {person} until {chain[0]['expires_day']}")
     return EXIT_OK
 
 
@@ -264,15 +354,15 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
 
     conditions = [parse_spec(spec) for spec in args.applies_to]
     envelope = prepare(load_identity(paths.identity_path()), args.family, args.overlay,
-                       origin=args.origin, applies_to=conditions, parents=args.parent,
-                       scan=_scanner(args))
+                       applies_to=conditions, parents=args.parent,
+                       scan=_scanner(args), **_signing())
     _out(f"This exact text will be published as a {args.family} overlay, signed by "
-         f"{envelope['author']}, to {_where(args, relays)}. It is your file's data alone; its "
+         f"{_describe_signer(envelope)}, to {_where(args, relays)}. It is your file's data alone; its "
          f"comments and formatting are not sent:")
     _out("-" * 72)
     _out(envelope["payload"].rstrip("\n"))
     _out("-" * 72)
-    _out(f"origin: {envelope['origin']}; parents: {', '.join(envelope['parents'])}")
+    _out(f"parents: {', '.join(envelope['parents'])}")
     _out("applies to: " + "; ".join(format_spec(c) for c in envelope["applies_to"]))
     _out("secret scan: " + ("SKIPPED (--without-secret-scan)" if args.without_secret_scan
                             else "gitleaks found nothing"))
@@ -384,8 +474,8 @@ def _cmd_evidence(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         repository=({"url": args.repository_url, "commit": args.commit}
                     if level == "full" else None))
     record = prepare_evidence(load_identity(paths.identity_path()), body,
-                              scan=_scanner(args))
-    _out(f"This exact record will be published, signed by {record['author']}, to "
+                              scan=_scanner(args), **_signing())
+    _out(f"This exact record will be published, signed by {_describe_signer(record)}, to "
          f"{_where(args, relays)}:")
     _out("-" * 72)
     _out(json.dumps({k: v for k, v in record.items() if k != "sig"}, indent=2,
@@ -484,7 +574,8 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
     from .applies_to import format_spec, match
     from .evidence import describe
     from .policy import load_policy
-    from .pull import evidence_by_subject
+    from .pull import evidence_by_subject, is_followed
+    from .roles import signed_by
 
     if not args.repo.is_dir():
         _err(f"{args.repo} is not a directory")
@@ -508,13 +599,14 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
             continue
         shown += 1
         signers = authors[sha]
-        if any(a in followed for a in signers):
+        if any(is_followed(stored[(a, sha)], followed) for a in signers):
             status = "installed: you follow its author"
         elif sha in reasons:
             status = f"installed: {reasons[sha]}"
         else:
             status = "not installed"
-        _out(f"{sha[:16]}  {envelope['family']}  by {', '.join(a[:8] for a in signers)}  "
+        _out(f"{sha[:16]}  {envelope['family']}  by "
+             f"{', '.join(signed_by(stored[(a, sha)]) for a in signers)}  "
              f"[{status}]")
         matched = [m.condition for m in found]
         _out("    applies here: " + "; ".join(
@@ -523,7 +615,7 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
         if rest:
             _out("    not seen here: " + "; ".join(format_spec(c) for c in rest))
         for record in grouped.get(sha, []):
-            counted = policy.counts_evidence_from(record["author"], followed)
+            counted = policy.counts_evidence_from(record, followed)
             _out(f"    evidence: {describe(record)}"
                  + ("" if counted else "  (not from one of your evidence keys)"))
     _out(f"{shown} stored assertion(s) apply to {args.repo}; nothing was installed. "
@@ -596,6 +688,7 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
             return _cmd_evidence(args, ask)
         handler = {
             "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
+            "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,
             "unfollow": _cmd_unfollow, "following": _cmd_following,
             "relays": _cmd_relays, "pull": _cmd_pull, "suggest": _cmd_suggest,
             "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,

@@ -38,7 +38,7 @@ from .helpers import APPLIES, new_identity, summary_overlay
 IDENT = new_identity()
 PYDANTIC = {"kind": "package", "ecosystem": "pypi", "name": "pydantic", "versions": ">=2"}
 SUBJECT = build_envelope(IDENT, "function_summaries", summary_overlay("x.f"),
-                         origin="human", applies_to=[PYDANTIC], parents=["ab" * 32])
+                         applies_to=[PYDANTIC], parents=["ab" * 32])
 COUNTS = {"before": 120, "after": 101, "removed": 19, "added": 0,
           "true_findings_lost": 0, "reviewed": 19, "reviewed_of": 19}
 ENVIRONMENT = {"hypergumbo_version": "2.1.0", "catalogue_state": "cd" * 32,
@@ -255,7 +255,7 @@ def test_an_unknown_kind_is_refused():
 
 def test_the_same_rows_for_two_domains_are_two_assertions():
     other = build_envelope(IDENT, "function_summaries", summary_overlay("x.f"),
-                           origin="human", applies_to=APPLIES, parents=["ab" * 32])
+                           applies_to=APPLIES, parents=["ab" * 32])
     assert other["payload_sha256"] == SUBJECT["payload_sha256"]
     assert assertion_sha256(other) != assertion_sha256(SUBJECT)
     assert mirror_path(other) != mirror_path(SUBJECT)

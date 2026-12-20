@@ -21,7 +21,7 @@ GO = {"kind": "convention", "language": "go"}
 
 def _assertion(ident=None, fn="zz.f", applies_to=(PYDANTIC, GO)):
     return build_envelope(ident or new_identity(), "function_summaries", summary_overlay(fn),
-                          origin="agent", applies_to=list(applies_to), parents=["ab" * 32])
+                          applies_to=list(applies_to), parents=["ab" * 32])
 
 
 def _counts(removed=19, added=0, lost=0):
@@ -63,8 +63,10 @@ def test_a_policy_file_reads_keys_and_rules(xdg):
     assert policy.rules[0] == Rule()
     assert policy.rules[1].max_added == 2 and policy.rules[1].conclusions == (
         "supports", "boundary")
-    assert policy.counts_evidence_from("f" * 64, {"f" * 64})
-    assert not policy.counts_evidence_from("f" * 64, set())
+    record = {"author": "f" * 64, "role": "person"}
+    assert policy.counts_evidence_from(record, {"f" * 64})
+    assert not policy.counts_evidence_from(record, set())
+    assert policy.counts_evidence_from({"author": key, "role": "person"}, set())
     lines = describe_policy(policy)
     assert "the keys you follow, " + key in lines[1]
     assert "added at most 2" in lines[3] and "vetoed" not in lines[3]
@@ -248,8 +250,7 @@ def test_adopt_without_a_repo_and_of_a_nonmatching_repo(world, capsys, monkeypat
 
 
 def test_adopt_refuses_what_would_not_install(xdg, capsys):
-    env = build_envelope(new_identity(), "cfg_nodes", "a: 1\n", origin="human",
-                         applies_to=[GO], parents=["ab" * 32])
+    env = build_envelope(new_identity(), "cfg_nodes", "a: 1\n", applies_to=[GO], parents=["ab" * 32])
     write_to_dir(env, store_dir())
     code, _, err = run(capsys, "adopt", assertion_sha256(env)[:8])
     assert code == 1 and "cannot be shared" in err

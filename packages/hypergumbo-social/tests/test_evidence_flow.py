@@ -42,7 +42,7 @@ class Clock:
 def _assertion(tmp_path, ident, fn="zz.f"):
     src = tmp_path / f"{fn}.yaml"
     src.write_text(summary_overlay(fn))
-    return prepare(ident, "function_summaries", src, origin="human", applies_to=APPLIES,
+    return prepare(ident, "function_summaries", src, applies_to=APPLIES,
                    scan=clean_scan)
 
 
@@ -96,11 +96,9 @@ def test_publish_refuses_before_signing_on_a_finding(tmp_path):
         return [("generic-api-key", "Generic API Key", 3)]
 
     with pytest.raises(PublishError, match="line 3 of the overlay"):
-        prepare(new_identity(), "function_summaries", src, origin="human",
-                applies_to=APPLIES, scan=scan)
+        prepare(new_identity(), "function_summaries", src, applies_to=APPLIES, scan=scan)
     assert '"convention"' in seen[0] and "zz.key" in seen[0]
-    unscanned = prepare(new_identity(), "function_summaries", src, origin="human",
-                        applies_to=APPLIES, scan=None)
+    unscanned = prepare(new_identity(), "function_summaries", src, applies_to=APPLIES, scan=None)
     assert unscanned["applies_to"] == APPLIES
 
 

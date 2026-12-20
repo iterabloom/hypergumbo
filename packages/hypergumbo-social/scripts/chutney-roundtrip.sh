@@ -145,7 +145,7 @@ EOF
 # tests the transport, and need not depend on gitleaks being installed.
 published=""
 for attempt in 1 2 3 4 5 6; do
-    if hg publish "$WORK/overlay.yaml" --family function_summaries --origin human \
+    if hg publish "$WORK/overlay.yaml" --family function_summaries \
         --applies-to convention:python --without-secret-scan --via-tor --socks "127.0.0.1:$SOCKS_PORT" --timeout 60 --yes; then
         published=yes
         break

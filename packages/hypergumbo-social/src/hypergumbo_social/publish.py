@@ -102,8 +102,9 @@ def _sized(envelope: Envelope, limit: int) -> Envelope:
 
 def prepare(
     identity: Identity, family: str, overlay: Path, *,
-    origin: str, applies_to: Sequence[Mapping[str, str]], parents: Sequence[str] = (),
-    scan: Optional[Scanner] = gitleaks_scan,
+    applies_to: Sequence[Mapping[str, str]], parents: Sequence[str] = (),
+    scan: Optional[Scanner] = gitleaks_scan, role: str = "person",
+    delegation: Sequence[Mapping[str, Any]] = (),
 ) -> Envelope:
     """The signed assertion for ``overlay``, after the family's loader accepts it
     and the secret scan finds nothing.
@@ -123,8 +124,8 @@ def prepare(
           scan)
     try:
         envelope = build_envelope(
-            identity, family, text, origin=origin, applies_to=applies_to,
-            parents=list(parents) or [shipped_state_sha256(family)])
+            identity, family, text, applies_to=applies_to, role=role,
+            delegation=delegation, parents=list(parents) or [shipped_state_sha256(family)])
     except EnvelopeError as exc:
         raise PublishError(str(exc)) from exc
     return _sized(envelope, MAX_ENVELOPE_BYTES)
@@ -132,13 +133,15 @@ def prepare(
 
 def prepare_evidence(
     identity: Identity, body: Mapping[str, Any], *,
-    scan: Optional[Scanner] = gitleaks_scan,
+    scan: Optional[Scanner] = gitleaks_scan, role: str = "person",
+    delegation: Sequence[Mapping[str, Any]] = (),
 ) -> Envelope:
     """The signed evidence record for ``body`` (``evidence.evidence_body``),
     after the secret scan finds nothing in its free text."""
     _scan(free_text(body), scan)
     try:
-        envelope = sign_record(identity, KIND_EVIDENCE, body)
+        envelope = sign_record(identity, KIND_EVIDENCE, body, role=role,
+                               delegation=delegation)
     except EnvelopeError as exc:
         raise PublishError(str(exc)) from exc
     return _sized(envelope, MAX_EVIDENCE_BYTES)

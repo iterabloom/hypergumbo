@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The statement a publisher signs with every envelope.
 
-An envelope carries ``attestation_sha256``, the sha256 of the UTF-8 text below,
-inside the signed bytes: the signature then covers both the overlay and the
+A record carries ``attestation_sha256``, the sha256 of the UTF-8 text below,
+inside the signed bytes, and so does each delegation, where the person accepts
+the statement for everything the agent signs (``roles.py``): the signature then covers both the overlay and the
 exact words the publisher agreed to. ``publish`` prints the text before it asks.
 
 WHY A HASH AND NOT THE TEXT. Every envelope would otherwise repeat the same
@@ -31,14 +32,15 @@ __all__ = ["ACCEPTED", "CURRENT", "TEXT_V1", "sha256_of"]
 TEXT_V1 = """\
 hypergumbo-social publisher attestation, version 1
 
-By signing this envelope with my key, I certify that:
+By signing this record as a person, or by delegating to an agent that signs
+it for me, I certify that:
 1. I have the right to submit this content.
-2. I offer it under the license this envelope names, and it may be included
+2. I offer it under the license this record names, and it may be included
    in collections of catalogue overlays.
-3. I understand that the envelope is public and permanent: relays and their
+3. I understand that the record is public and permanent: relays and their
    mirrors keep it, and it cannot be withdrawn.
-4. If an AI agent or another program produced it, I operate that program, I
-   configured or reviewed the run, and I accept these terms for its output.
+4. I answer for it. If an AI agent or another program produced it, I operate
+   that program or delegated to it, and I accept these terms for its output.
 """
 
 

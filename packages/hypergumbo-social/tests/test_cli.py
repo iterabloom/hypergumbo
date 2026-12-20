@@ -35,7 +35,7 @@ def test_init_whoami_and_second_init(xdg, capsys):
     code, out, _ = run(capsys, "init")
     assert code == 0 and identity_path().is_file()
     key = out.splitlines()[-1]
-    assert run(capsys, "whoami")[1].strip() == key
+    assert run(capsys, "whoami")[1].splitlines()[0] == key
     code, _, err = run(capsys, "init")
     assert code == 2 and "already exists" in err
 
@@ -75,11 +75,12 @@ def test_publish_to_dir_shows_payload_and_asks(xdg, tmp_path, capsys):
     run(capsys, "init")
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.cli"))
-    args = ("publish", str(src), "--family", "function_summaries", "--origin", "human", *APPLY,
+    args = ("publish", str(src), "--family", "function_summaries", *APPLY,
             "--to-dir", str(tmp_path / "m"))
     code, out, err = run(capsys, *args)                        # declined
     assert code == 1 and "zz.cli" in out and "not published" in err
-    assert "origin: human" in out and "publisher attestation, version 1" in out
+    assert "as a person who answers for it" in out
+    assert "publisher attestation, version 1" in out
     assert "comments and formatting are not sent" in out
     assert not (tmp_path / "m").exists()
 
@@ -97,7 +98,7 @@ def test_publish_refuses_a_malformed_overlay(xdg, tmp_path, capsys):
     run(capsys, "init")
     src = tmp_path / "o.yaml"
     src.write_text("- not a mapping\n")
-    code, _, err = run(capsys, "publish", str(src), "--family", "frameworks", "--origin", "human", *APPLY,
+    code, _, err = run(capsys, "publish", str(src), "--family", "frameworks", *APPLY,
                        "--to-dir", str(tmp_path / "m"), "--yes")
     assert code == 2 and "does not load" in err
 
@@ -106,7 +107,7 @@ def test_publish_via_tor_needs_relays_then_reports_each(xdg, tmp_path, capsys):
     run(capsys, "init")
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.tor"))
-    base = ("publish", str(src), "--family", "function_summaries", "--origin", "agent", *APPLY,
+    base = ("publish", str(src), "--family", "function_summaries", *APPLY,
             "--via-tor", "--yes")
     code, _, err = run(capsys, *base)
     assert code == 2 and "relay list is empty" in err
@@ -130,10 +131,10 @@ def test_publish_via_tor_needs_relays_then_reports_each(xdg, tmp_path, capsys):
 
 def test_pull_from_dir_and_from_git(xdg, tmp_path, capsys):
     run(capsys, "init")
-    me = run(capsys, "whoami")[1].strip()
+    me = run(capsys, "whoami")[1].splitlines()[0]
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.pull"))
-    run(capsys, "publish", str(src), "--family", "function_summaries", "--origin", "human", *APPLY,
+    run(capsys, "publish", str(src), "--family", "function_summaries", *APPLY,
         "--to-dir", str(tmp_path / "m"), "--yes")
     # A bad file in the mirror is reported, not fatal.
     bad = tmp_path / "m" / "feeds" / me / ("0" * 64 + ".json")
@@ -171,7 +172,7 @@ def test_publish_refuses_on_a_secret_or_a_missing_scanner(xdg, tmp_path, capsys,
     run(capsys, "init")
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.secret"))
-    args = ("publish", str(src), "--family", "function_summaries", "--origin", "human",
+    args = ("publish", str(src), "--family", "function_summaries",
             *APPLY, "--to-dir", str(tmp_path / "m"), "--yes")
     monkeypatch.setattr("hypergumbo_social.secret_scan.gitleaks_scan",
                         lambda text: [("generic-api-key", "Generic API Key", 2)])
@@ -190,14 +191,14 @@ def test_publish_shows_where_the_overlay_applies(xdg, tmp_path, capsys):
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.dom"))
     code, out, _ = run(capsys, "publish", str(src), "--family", "function_summaries",
-                       "--origin", "human", "--applies-to", "package:pypi:pydantic:>=2",
+                       "--applies-to", "package:pypi:pydantic:>=2",
                        "--applies-to", "runtime:python", "--to-dir", str(tmp_path / "m"),
                        "--yes")
     assert code == 0
     assert "applies to: package:pypi:pydantic:>=2; runtime:python" in out
     assert "secret scan: gitleaks found nothing" in out
     code, _, err = run(capsys, "publish", str(src), "--family", "function_summaries",
-                       "--origin", "human", "--applies-to", "package:pip:x",
+                       "--applies-to", "package:pip:x",
                        "--to-dir", str(tmp_path / "m"), "--yes")
     assert code == 2 and "unknown ecosystem" in err
 
@@ -210,10 +211,10 @@ def test_pull_lists_each_installed_assertions_evidence(xdg, tmp_path, capsys):
     from .helpers import new_identity
 
     run(capsys, "init")
-    me = run(capsys, "whoami")[1].strip()
+    me = run(capsys, "whoami")[1].splitlines()[0]
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.ev"))
-    run(capsys, "publish", str(src), "--family", "function_summaries", "--origin", "human",
+    run(capsys, "publish", str(src), "--family", "function_summaries",
         *APPLY, "--to-dir", str(tmp_path / "m"), "--yes")
     (subject_path,) = (tmp_path / "m" / "feeds").rglob("*.json")
     subject = parse(subject_path.read_bytes())

@@ -499,3 +499,69 @@ widen what runs on a reader's repositories, which is a trust decision for the
 owner, not a fix. Until it is decided, the package README says so, and evidence
 runs on repositories that declare but do not import the framework report 0
 removed.
+
+### Who answers for a record: persons and agents (owner ruling, 2026-12-20)
+
+The flat `origin` label (human, agent, mixed, steward-generated) is gone. The
+roles are the tracker's ([ADR-0067](0067-tracker-person-and-agent.md)): a
+**person** is where responsibility for an act comes to rest; an **agent** acts
+on behalf of a person or of another agent. Every record now carries:
+
+- `role`: `person` or `agent`;
+- `delegation`: `[]` for a person; for an agent, the signed statements from
+  the author up to a person, each naming the agent, its principal, the
+  principal's role, the days it is in force (at most three years, one by
+  default) and the attestation the principal accepts for what the agent signs.
+  At most 4 links; the person at the end is the record's `for` in ADR-0067's
+  sense. Statements travel inside the record, so a reader verifies without
+  fetching anything, as ADR-0066's ops carry their certificates.
+- `sig_alg`: see below.
+
+A person who signs work an agent drafted takes responsibility by signing as a
+person, so there is no "mixed". Nothing certifies that a person key is held by
+a person: in a network with no root, signing as a person is the act of taking
+responsibility, which is the claim that matters. ADR-0066's root-issued
+certificates have no counterpart here. The attestation text now says the signer
+answers for the record, or delegated to the agent that signed it.
+
+Defaults chosen:
+- `social init` makes a person key; `social init --agent` an agent key, which
+  cannot publish until `social accept-delegation` stores a valid chain made by
+  `social delegate` on the principal's machine. An agent with a chain can
+  delegate onward.
+- **A broken, missing or expired chain makes the record invalid**, like a bad
+  signature: relays refuse it, `pull` rejects it naming the reason. There is no
+  half-trusted state.
+- **Following a person trusts their agents**: `pull` installs an agent's
+  assertion when the reader follows the agent key or the person its chain ends
+  at. An evidence key counts likewise for its agents' records. The policy's
+  `other_author` compares the persons the record and the assertion answer to,
+  so a person's own agent is not independent evidence.
+- Expiry is checked against the record's own `created_day`, which the signer
+  reports, so it bounds an honest agent's reuse of a delegation, not a thief's
+  backdating. Withdrawing a delegation early needs the retraction kind (answer
+  3), still unbuilt.
+
+### If elliptic curves break
+
+Every record and every delegation names its signature algorithm (`sig_alg`);
+version 1 accepts only `ed25519`. If ed25519 is broken, anyone could sign as
+any existing key and backdate records, since `created_day` is self-reported.
+The plan:
+
+1. **Switch by version.** A new format version names a new algorithm (or two),
+   and readers stop accepting `ed25519` records from that version on. Keys are
+   then re-established: each person signs a statement binding their old key to
+   their new one, which is only trustworthy if signed before the break.
+2. **Order older records by what mirrors saw.** Relays commit to git and push
+   to mirrors; the mirror's history shows when a record was first seen. A
+   record a mirror held before the break was published before anyone could
+   forge it, so readers can keep it and refuse later-appearing ones that claim
+   an old date.
+3. **Rerun evidence.** An evidence record states an experiment anyone can
+   repeat (`social evidence dead-code`), so a doubtful claim can be checked
+   again without trusting who signed it.
+
+**Open, to decide before the format is frozen:** whether version 1 should
+carry a post-quantum signature beside ed25519 (a hybrid), which closes the gap
+at a cost of a few kilobytes per record and per delegation. Nothing does yet.

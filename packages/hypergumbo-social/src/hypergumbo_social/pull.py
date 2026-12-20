@@ -43,9 +43,13 @@ line decides over the local store, not only what this pull read, so an
 assertion stays installed while its reason holds even when a mirror stops
 carrying it.
 
+FOLLOWING A PERSON TRUSTS THEIR AGENTS (ADR-0067). An assertion signed by an
+agent key installs when the reader follows the agent key or the person its
+delegation chain ends at (:func:`is_followed`).
+
 UNFOLLOW. A pull removes installed files whose author is no longer followed
-(matched by the ``00-social--<author8>--`` prefix) and whose assertion is not
-in ``extra`` either, so unfollowing, un-adopting or a policy change, then
+(matched by the ``00-social--<author8>--`` prefix) and that no follow, adoption
+or policy admitted in this run either, so unfollowing, un-adopting or a policy change, then
 pulling, withdraws those rows. Files of followed authors are kept even when a
 mirror no longer carries them: a mirror going quiet is not a retraction.
 """
@@ -71,6 +75,7 @@ from .envelope import (
 )
 from .families import OverlayError, accepted_families, stamp_community, validate_overlay
 from .publish import MAX_ENVELOPE_BYTES, MAX_EVIDENCE_BYTES, write_to_dir
+from .roles import answerable, signed_by
 
 __all__ = [
     "PREFIX",
@@ -82,6 +87,7 @@ __all__ = [
     "find_assertion",
     "install",
     "installed_name",
+    "is_followed",
     "keep",
     "merge",
 ]
@@ -211,14 +217,17 @@ def install(
     extra = extra or {}
     families = set(accepted_families())
     placed: Set[str] = set()
-    for (author, sha), envelope in sorted(envelopes.items()):
-        if author not in followed and (sha not in extra or sha in placed):
+    admitted: Set[str] = set()
+    for (_author, sha), envelope in sorted(envelopes.items()):
+        trusted = is_followed(envelope, followed)
+        if not trusted and (sha not in extra or sha in placed):
             report.not_followed += 1
             continue
         placed.add(sha)
+        admitted.add(installed_name(envelope))
         family = envelope["family"]
-        label = f"{author[:8]}/{sha[:8]} ({family})"
-        if author not in followed:
+        label = f"{signed_by(envelope)}/{sha[:8]} ({family})"
+        if not trusted:
             report.because[sha] = extra[sha]
         if family not in families:
             report.rejected.append(f"{label}: family cannot be shared")
@@ -245,8 +254,14 @@ def install(
         report.installed.append(target)
         report.present.append((label, sha))
     if remove:
-        _remove_unfollowed(followed, set(extra), home, report)
+        _remove_unfollowed(followed, admitted, home, report)
     return report
+
+
+def is_followed(record: Envelope, followed: Set[str]) -> bool:
+    """Whether the reader follows the record's author or the person it is for:
+    following a person trusts what their agents sign (ADR-0067's ``for``)."""
+    return record["author"] in followed or answerable(record) in followed
 
 
 def _still_community(text: str) -> bool:
@@ -259,14 +274,13 @@ def _still_community(text: str) -> bool:
         return True
 
 
-def _remove_unfollowed(followed: Set[str], extra: Set[str], home: Path,
+def _remove_unfollowed(followed: Set[str], admitted: Set[str], home: Path,
                        report: PullReport) -> None:
     keep = {key[:8] for key in followed}
-    kept_shas = {sha[:8] for sha in extra}
     for family in accepted_families():
         directory = home / str(channel(family))
         for path in sorted(directory.glob(f"{PREFIX}*.yaml")):
-            author8, _, rest = path.name[len(PREFIX):].partition("--")
-            if author8 not in keep and rest[:8] not in kept_shas:
+            author8 = path.name[len(PREFIX):].partition("--")[0]
+            if author8 not in keep and path.name not in admitted:
                 path.unlink()
                 report.removed.append(path)

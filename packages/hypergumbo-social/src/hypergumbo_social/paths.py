@@ -11,6 +11,8 @@ injectable for the same reason core's are: tests never touch the real
 Layout::
 
     $XDG_CONFIG_HOME/hypergumbo/social/identity.key   signing key (0600)
+    $XDG_CONFIG_HOME/hypergumbo/social/role           "person" (default) or "agent"
+    $XDG_CONFIG_HOME/hypergumbo/social/delegation.json an agent key's delegations
     $XDG_CONFIG_HOME/hypergumbo/social/follows.toml   followed author keys
     $XDG_CONFIG_HOME/hypergumbo/social/relays.toml    the user's relay list
     $XDG_CONFIG_HOME/hypergumbo/social/policy.toml    the install policy (optional)
@@ -31,10 +33,12 @@ __all__ = [
     "adopted_path",
     "cache_dir",
     "catalogue_home",
+    "delegation_path",
     "follows_path",
     "identity_path",
     "policy_path",
     "relays_path",
+    "role_path",
     "social_dir",
     "store_dir",
 ]
@@ -88,3 +92,13 @@ def policy_path(environ: Env = None, home: Optional[Path] = None) -> Path:
 def adopted_path(environ: Env = None, home: Optional[Path] = None) -> Path:
     """The list of adopted assertions."""
     return social_dir(environ, home) / "adopted.toml"
+
+
+def role_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The role this key signs in."""
+    return social_dir(environ, home) / "role"
+
+
+def delegation_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """An agent key's delegation chain."""
+    return social_dir(environ, home) / "delegation.json"

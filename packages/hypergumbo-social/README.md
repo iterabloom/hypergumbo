@@ -16,7 +16,17 @@ keeping this package separate keeps hypergumbo itself usable there.
 
 - **Identity.** `hypergumbo social init` makes one ed25519 signing key. Its
   public key (64 hex characters) is your whole identity; there is no account.
-- **Publishing.** `hypergumbo social publish overlay.yaml --family frameworks --origin human --applies-to package:pypi:django:>=4`
+- **Persons and agents** (the tracker's roles, ADR-0067). A person key is
+  where responsibility for what it signs comes to rest. An agent key acts for
+  a person (or for another agent acting for one): make it with
+  `social init --agent`, have the person run `social delegate AGENT_KEY`
+  (default one year), and give the agent the file to
+  `social accept-delegation`. Every record an agent signs carries that chain
+  of delegations, so anyone can see whom it is for, and following a person
+  trusts what their agents sign. An agent with no valid delegation cannot
+  publish, and readers and relays refuse a record whose chain is broken or
+  expired.
+- **Publishing.** `hypergumbo social publish overlay.yaml --family frameworks --applies-to package:pypi:django:>=4`
   checks the overlay with that family's own loader, runs gitleaks over the
   text that would be signed, shows you that exact text and the statement you
   sign with it, asks before going on, signs it, and sends it **over Tor** to
@@ -34,8 +44,8 @@ keeping this package separate keeps hypergumbo itself usable there.
   signing unless the record names a repository or uses made-up code. Evidence
   is shown next to the assertion it is about; nothing counts, sums or ranks it.
 - **What the signature covers.** Besides the overlay, the envelope records
-  who produced it (`--origin`: `human`, `agent`, `mixed` or
-  `steward-generated`), the catalogue states it builds on (`parents`: by
+  the signer's role and, for an agent, its delegations, the signature
+  algorithm (`ed25519`), the catalogue states it builds on (`parents`: by
   default the hash of the family's catalogue as your hypergumbo-core ships
   it, or `--parent` with another assertion's hash), and the hash of the
   publisher statement in `attestation.py`. These are a record kept so the
@@ -59,7 +69,7 @@ command named.
 
 | Command | Sends | To | Over |
 |---|---|---|---|
-| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, the origin you chose, the parent hashes, where it applies (`--applies-to`), the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
+| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, your role (and, for an agent key, the delegations to its person), the parent hashes, where it applies (`--applies-to`), the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
 | `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list | HTTPS (or `file://` for local tests) |
 | `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
 | `social init`, `whoami`, `follow`, `unfollow`, `following`, `relays ...` | Nothing | — | No network |
@@ -114,7 +124,10 @@ hypergumbo social following
 hypergumbo social relays add <56-char>.onion [--mirror https://...]
 hypergumbo social relays remove <address>
 hypergumbo social relays list
-hypergumbo social publish FILE --family F --origin O --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT] [--without-secret-scan]
+hypergumbo social init --agent              # an agent key, for a person to delegate to
+hypergumbo social delegate AGENT_KEY [--days N] [--out FILE]
+hypergumbo social accept-delegation FILE
+hypergumbo social publish FILE --family F --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT] [--without-secret-scan]
 hypergumbo social pull (--from-dir DIR | --from-git)
 hypergumbo social evidence dead-code REPO --assertion HASH --disclosure LEVEL [--seeds VIEW] (--to-dir DIR | --via-tor) [...]
 hypergumbo social suggest [REPO]           # stored assertions that apply here, with evidence

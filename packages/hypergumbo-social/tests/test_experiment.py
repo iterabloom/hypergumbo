@@ -51,7 +51,7 @@ def setup(xdg, tmp_path, capsys, monkeypatch):
     run(capsys, "init")
     src = tmp_path / "o.yaml"
     src.write_text(sample_overlay("frameworks"))
-    code, out, _ = run(capsys, "publish", str(src), "--family", "frameworks", "--origin", "agent",
+    code, out, _ = run(capsys, "publish", str(src), "--family", "frameworks",
                        "--applies-to", "package:pypi:flask", "--applies-to", "runtime:go",
                        "--to-dir", str(tmp_path / "m"), "--yes")
     assert code == 0

@@ -22,8 +22,8 @@ THE FILE::
     removed_at_least = 1                  # default: candidates removed
     max_true_findings_lost = 0            # default
     max_added = 0                         # optional; no limit when absent
-    other_author = true                   # default: the record's signer is
-                                          # not the assertion's
+    other_author = true                   # default: the record and the
+                                          # assertion answer to different persons
     veto_true_findings_lost = true        # default: see below
 
 NEVER A COUNT OF RECORDS (owner ruling, 2026-12-20). A rule passes or fails on
@@ -57,6 +57,7 @@ from .envelope import Envelope, record_sha256
 from .evidence import CONCLUSIONS, DISCLOSURE, METHODS
 from .identity import is_public_key_hex
 from .lists import ListError
+from .roles import answerable, signed_by
 
 if sys.version_info >= (3, 11):
     import tomllib
@@ -86,8 +87,10 @@ class Policy:
     follows_count: bool = False  # "follows" is in evidence_keys
     rules: Tuple[Rule, ...] = field(default_factory=tuple)
 
-    def counts_evidence_from(self, key: str, followed: Set[str]) -> bool:
-        return key in self.evidence_keys or (self.follows_count and key in followed)
+    def counts_evidence_from(self, record: Mapping[str, Any], followed: Set[str]) -> bool:
+        """Whether a record's signer, or the person it is for, is an evidence key."""
+        keys = {record["author"], answerable(record)}
+        return bool(keys & self.evidence_keys) or (self.follows_count and bool(keys & followed))
 
 
 def _rule(raw: Any, where: str) -> Rule:
@@ -149,7 +152,7 @@ def passes(rule: Rule, record: Envelope, assertion: Envelope) -> bool:
     if (record["method"] != rule.method or not obs["executed"]
             or LEVELS.index(record["disclosure"]) < LEVELS.index(rule.min_disclosure)
             or record["conclusion"] not in rule.conclusions
-            or (rule.other_author and record["author"] == assertion["author"])):
+            or (rule.other_author and answerable(record) == answerable(assertion))):
         return False
     counts = obs["counts"]
     if counts is None:  # every rule limits true findings lost, which needs counts
@@ -178,7 +181,7 @@ def decide(
     from .pull import evidence_by_subject
 
     counted = {h: r for h, r in evidence.items()
-               if policy.counts_evidence_from(r["author"], followed)}
+               if policy.counts_evidence_from(r, followed)}
     grouped = evidence_by_subject(counted)
     chosen: Dict[str, str] = {}
     for (_author, sha), assertion in sorted(assertions.items()):
@@ -191,7 +194,7 @@ def decide(
             hit = next((r for r in records if passes(rule, r, assertion)), None)
             if hit is not None:
                 chosen[sha] = (f"policy rule {number}: evidence {record_sha256(hit)[:8]} "
-                               f"by {hit['author'][:8]}")
+                               f"by {signed_by(hit)}")
                 break
     return chosen
 

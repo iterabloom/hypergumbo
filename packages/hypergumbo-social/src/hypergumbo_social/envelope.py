@@ -17,13 +17,16 @@ COMMON FIELDS, on every kind::
     license             "AGPL-3.0-or-later" (the only value v1 accepts)
     attestation_sha256  sha256 of the statement the signer agrees to
                         (``attestation.py``); must be one a reader accepts
-    sig                 ed25519 over the canonical JSON of every other field
+    role                "person" or "agent": the signer's relationship to the
+                        record (``roles.py``, after ADR-0067)
+    delegation          [] for a person; for an agent, the signed delegations
+                        from the author to the person it acts for
+    sig_alg             "ed25519", the only algorithm v1 accepts
+    sig                 the signature, over the canonical JSON of every other field
 
 THE ASSERTION adds::
 
     family          the catalogue family, e.g. "frameworks"
-    origin          who produced the payload: "human", "agent", "mixed"
-                    or "steward-generated"
     parents         1 to 16 distinct sha256 hashes of the catalogue states
                     the overlay builds on (see PARENTS below)
     applies_to      1 to 16 conditions saying where it holds (``applies_to.py``)
@@ -66,18 +69,23 @@ another assertion the overlay was built from. The chain says what each overlay
 came from. It is a record, not a check: a reader does not need to hold the
 parents to accept an assertion.
 
-ORIGIN AND ATTESTATION. Both are inside the signed bytes, so neither can be
-changed or stripped without breaking the signature. They exist to keep the
-collection's licensing choices open later: what the signer stated, about what
-kind of work, under which words.
+ROLE AND ATTESTATION. Both are inside the signed bytes, so neither can be
+changed or stripped without breaking the signature. Who answers for a record
+always ends at a person key: the author, or the person an agent's delegation
+chain names, who accepted the attestation for that agent when signing the
+delegation. A person who signs work an agent drafted takes responsibility for
+it by signing as a person; there is no "mixed" label. This replaced a flat
+``origin`` label (human, agent, mixed, steward-generated) before any release
+(owner ruling, 2026-12-20).
 
 WHY A DAY. Relays commit in batches so that the mirror does not show when
 anyone uploaded, and a signed time to the second would undo that: every reader
 would see the moment each record was signed, which is close to the moment it
 was sent. The signed date is the UTC day only.
 
-UNRELEASED FORMAT. ``origin``, ``parents``, ``attestation_sha256``,
-``applies_to`` and the evidence and retraction kinds were added, and
+UNRELEASED FORMAT. ``parents``, ``attestation_sha256``, ``applies_to``,
+``role``, ``delegation``, ``sig_alg`` and the evidence and retraction kinds were
+added, ``origin`` was removed, and
 ``created_utc`` (to the second) became ``created_day``, before any release, so
 the format kept its version number 1. Once a release ships, any change to a
 field set takes a new version.
@@ -98,6 +106,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 
 from . import attestation
 from .identity import Identity, is_public_key_hex, verify_signature
+from .roles import ROLES, SIG_ALGS, DelegationError, check_chain
 
 __all__ = [
     "COMMON_FIELDS",
@@ -107,7 +116,6 @@ __all__ = [
     "KIND_RETRACTION",
     "LICENSE",
     "MAX_PARENTS",
-    "ORIGINS",
     "RETRACTION_FIELDS",
     "VERSION",
     "EnvelopeError",
@@ -130,15 +138,15 @@ KIND = "catalogue-overlay"
 KIND_EVIDENCE = "evidence"
 KIND_RETRACTION = "retraction"
 LICENSE = "AGPL-3.0-or-later"
-ORIGINS = ("human", "agent", "mixed", "steward-generated")
 MAX_PARENTS = 16
 MAX_REASON = 200
 COMMON_FIELDS = frozenset({
-    "v", "kind", "author", "created_day", "license", "attestation_sha256", "sig",
+    "v", "kind", "author", "created_day", "license", "attestation_sha256",
+    "role", "delegation", "sig_alg", "sig",
 })
 #: The assertion's fields.
 FIELDS = COMMON_FIELDS | {
-    "family", "origin", "parents", "applies_to", "payload_sha256", "payload",
+    "family", "parents", "applies_to", "payload_sha256", "payload",
 }
 RETRACTION_FIELDS = COMMON_FIELDS | {"withdrawn", "replaced_by", "reason"}
 
@@ -179,9 +187,11 @@ def _today_utc() -> str:
 
 def sign_record(
     identity: Identity, kind: str, body: Mapping[str, Any],
-    created_day: Optional[str] = None,
+    created_day: Optional[str] = None, *, role: str = "person",
+    delegation: Sequence[Mapping[str, Any]] = (),
 ) -> Envelope:
-    """``body`` with the common fields added, signed by ``identity``, verified.
+    """``body`` with the common fields added, signed by ``identity`` in
+    ``role`` (an agent passes its delegation chain), verified.
 
     It signs the current attestation (``attestation.CURRENT``).
     """
@@ -192,6 +202,9 @@ def sign_record(
         "created_day": created_day or _today_utc(),
         "license": LICENSE,
         "attestation_sha256": attestation.CURRENT,
+        "role": role,
+        "delegation": [dict(s) for s in delegation],
+        "sig_alg": "ed25519",
         **body,
     }
     envelope["sig"] = identity.sign(signed_bytes(envelope))
@@ -201,18 +214,18 @@ def sign_record(
 
 def build_envelope(
     identity: Identity, family: str, payload: str, *,
-    origin: str, parents: Sequence[str], applies_to: Sequence[Mapping[str, str]],
-    created_day: Optional[str] = None,
+    parents: Sequence[str], applies_to: Sequence[Mapping[str, str]],
+    created_day: Optional[str] = None, role: str = "person",
+    delegation: Sequence[Mapping[str, Any]] = (),
 ) -> Envelope:
     """Wrap ``payload`` in a signed v1 assertion authored by ``identity``."""
     return sign_record(identity, KIND, {
         "family": family,
-        "origin": origin,
         "parents": list(parents),
         "applies_to": [dict(c) for c in applies_to],
         "payload_sha256": payload_sha256(payload),
         "payload": payload,
-    }, created_day)
+    }, created_day, role=role, delegation=delegation)
 
 
 def _hash_list(value: Any, name: str, low: int) -> None:
@@ -260,6 +273,9 @@ def verify_envelope(envelope: Any) -> Envelope:
         raise EnvelopeError(f"malformed created_day {created!r}")
     if envelope["attestation_sha256"] not in attestation.ACCEPTED:
         raise EnvelopeError("attestation_sha256 names no attestation this client accepts")
+    if envelope["sig_alg"] not in SIG_ALGS:
+        raise EnvelopeError(f"unsupported signature algorithm {envelope['sig_alg']!r}")
+    _check_role(envelope)
     if envelope["kind"] == KIND:
         _check_assertion(envelope)
     elif envelope["kind"] == KIND_EVIDENCE:
@@ -275,15 +291,26 @@ def verify_envelope(envelope: Any) -> Envelope:
     return envelope
 
 
+def _check_role(envelope: Envelope) -> None:
+    role = envelope["role"]
+    if role not in ROLES:
+        raise EnvelopeError(f"role must be one of {', '.join(ROLES)}")
+    if role == "person":
+        if envelope["delegation"] != []:
+            raise EnvelopeError("a person's record carries no delegation")
+        return
+    try:
+        check_chain(envelope["author"], envelope["delegation"], envelope["created_day"])
+    except DelegationError as exc:
+        raise EnvelopeError(f"delegation: {exc}") from exc
+
+
 def _check_assertion(envelope: Envelope) -> None:
     from .applies_to import AppliesToError, validate
 
     family = envelope["family"]
     if not isinstance(family, str) or not _FAMILY_RE.match(family):
         raise EnvelopeError(f"malformed family {family!r}")
-    if envelope["origin"] not in ORIGINS:
-        raise EnvelopeError(
-            f"origin {envelope['origin']!r} is not one of {', '.join(ORIGINS)}")
     _hash_list(envelope["parents"], "parents", 1)
     try:
         validate(envelope["applies_to"])

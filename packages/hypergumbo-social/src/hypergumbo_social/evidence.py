@@ -72,6 +72,7 @@ from .envelope import (
     sign_record,
 )
 from .identity import Identity
+from .roles import signed_by
 
 __all__ = [
     "CONCLUSIONS",
@@ -198,9 +199,11 @@ def evidence_body(
 
 def build_evidence(
     identity: Identity, body: Mapping[str, Any], created_day: Optional[str] = None,
+    *, role: str = "person", delegation: Sequence[Mapping[str, Any]] = (),
 ) -> Envelope:
     """Sign ``body`` (from :func:`evidence_body`) as an evidence record."""
-    return sign_record(identity, KIND_EVIDENCE, body, created_day)
+    return sign_record(identity, KIND_EVIDENCE, body, created_day, role=role,
+                       delegation=delegation)
 
 
 def free_text(body: Mapping[str, Any]) -> List[Tuple[str, str]]:
@@ -227,7 +230,7 @@ def _count(pair: Sequence[Optional[int]]) -> str:
 def describe(record: Envelope) -> str:
     """One record as one line: what was run and what was seen, never a score."""
     obs = record["observations"]
-    parts = [f"{record_sha256(record)[:8]} by {record['author'][:8]}",
+    parts = [f"{record_sha256(record)[:8]} by {signed_by(record)}",
              record["method"], f"disclosure {record['disclosure']}"]
     if not obs["executed"]:
         parts.append("not run")
