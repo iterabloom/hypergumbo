@@ -2218,6 +2218,9 @@ class FsharpAnalyzer(TreeSitterAnalyzer):
     #: Pass 1 only adds to the run's index, and Pass 2 reads it and keeps
     #: nothing: both passes may run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the index from ``self`` and writes nothing. Pass 2 may run
+    #: in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def fresh_pass1_state(self) -> _FsharpIndex:
         """An empty index, put on ``self`` for a forked worker. A worker sends
@@ -2230,9 +2233,6 @@ class FsharpAnalyzer(TreeSitterAnalyzer):
         """Add a worker's index to the run's, in file order."""
         self._fsharp_index.merge(state)
 
-    def pass2_facts(self) -> tuple[()]:
-        """Pass 2 reads the index from ``self`` and writes nothing."""
-        return ()
 
     def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
         """Keep fields, class-like types and members OUT of the name-keyed

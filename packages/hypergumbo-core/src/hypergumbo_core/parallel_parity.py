@@ -429,9 +429,17 @@ def tree_sitter_analyzers() -> list[type]:
 
 
 def opted_in(cls: type) -> bool:
-    """Whether ``cls`` lets its passes run in forked workers."""
-    return any(getattr(cls, flag, False) for flag in (
-        "keeps_no_pass_state", "declares_pass1_state", "own_loop_in_workers"))
+    """Whether ``cls`` lets any of its passes run in forked workers: the
+    base loop's two passes, by the predicates the loop itself reads
+    (:meth:`~TreeSitterAnalyzer.forks_pass1`,
+    :meth:`~TreeSitterAnalyzer.forks_pass2`), or a loop of its own
+    (``own_loop_in_workers``). Reading the loop's predicates, not a list of
+    flags, is what keeps an analyzer that forks only its Pass 2 checked."""
+    from .analyze.base import TreeSitterAnalyzer
+
+    if not issubclass(cls, TreeSitterAnalyzer):
+        return False
+    return cls.forks_pass1() or cls.forks_pass2() or cls.own_loop_in_workers
 
 
 def load(spec: str) -> type:

@@ -744,6 +744,9 @@ class SqlAnalyzer(TreeSitterAnalyzer):
     #: Pass 1 only adds to the arity table, and Pass 2 reads it and keeps
     #: nothing: both passes may run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the arity table from ``self`` and writes nothing. Pass 2
+    #: may run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def fresh_pass1_state(self) -> "dict[tuple[str, int, int], ArityBounds]":
         """An empty arity table, put on ``self`` for a forked worker."""
@@ -754,9 +757,6 @@ class SqlAnalyzer(TreeSitterAnalyzer):
         """Add a worker's arities to the run's table."""
         self._call_bounds.update(state)
 
-    def pass2_facts(self) -> tuple[()]:
-        """Pass 2 reads the arity table from ``self`` and writes nothing."""
-        return ()
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """The base class's two passes, with this run's arity table."""

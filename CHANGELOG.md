@@ -40,7 +40,7 @@ Analysis runs in parallel: every tree-sitter analyzer reads files in forked work
 
   A whole Firefox `dom/media` `survey` takes 101 s instead of 191 s. Small trees gain little. Workers start with the language catalog loaded, so none spends 1 to 3 s reading it.
 - **`python -m hypergumbo_core.parallel_parity`** checks that an analyzer's output is the same with 1, 2 and 3 workers; all 105 take about 90 s. `--trial` tries one that has not opted in.
-- **An analyzer opts in by saying what its passes keep**: `keeps_no_pass_state`, `declares_pass1_state`, `pass2_facts` or `pass2_file_tables`; `files_in_workers` shares out a loop of its own. `docs/surveys/analyzer-pass-state.md` lists what each analyzer keeps.
+- **An analyzer opts in by saying what its passes keep**: `keeps_no_pass_state`, `declares_pass1_state`, `declares_pass2_facts` or `pass2_file_tables`, which `forks_pass1()` and `forks_pass2()` read for the loop and the parity check alike; `files_in_workers` shares out a loop of its own. `docs/surveys/analyzer-pass-state.md` lists what each analyzer keeps.
 - **`safety_zones.worker_pipe_write`** carries a worker's result to its parent and refuses any descriptor but a pipe, so the host-filesystem security claims hold with workers.
 
 ### Changed

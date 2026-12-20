@@ -803,6 +803,9 @@ class CircomTreeSitterAnalyzer(TreeSitterAnalyzer):
     #: from it (:meth:`pass2_facts`) and keeps nothing else: both passes may
     #: run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def fresh_pass1_state(self) -> _Pass1Record:
         """An empty record, put on ``self`` for a forked worker. A worker

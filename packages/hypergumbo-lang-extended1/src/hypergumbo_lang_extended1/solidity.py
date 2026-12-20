@@ -1843,6 +1843,9 @@ class SolidityAnalyzer(TreeSitterAnalyzer):
     #: Pass 1 only adds each file's symbols and scope tables, and Pass 2
     #: reads them and keeps nothing: both passes may run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the per-file tables from ``self`` and writes nothing. Pass
+    #: 2 may run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -1867,9 +1870,6 @@ class SolidityAnalyzer(TreeSitterAnalyzer):
         self._file_symbols.update(file_symbols)
         self._file_scopes.update(file_scopes)
 
-    def pass2_facts(self) -> tuple[()]:
-        """Pass 2 reads the per-file tables from ``self`` and writes nothing."""
-        return ()
 
     def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
         """Keep field/variable symbols OUT of the call-resolution registry (WI-jusus).

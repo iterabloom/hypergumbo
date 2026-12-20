@@ -6421,6 +6421,9 @@ class RustAnalyzer(TreeSitterAnalyzer):
     # (``_rust_mark_runs_with_type``): both come back as the file's effects.
 
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run's state from ``self`` as Pass 1 left it. Pass 2 may
+    #: run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
     #: Per symbol id, the ``meta`` Pass 2 gave a symbol of its own file,
     #: applied to the run's symbols in ``post_process``; live in ``analyze``.
     _file_meta: "dict[str, dict[str, Any]] | None" = None
@@ -6450,8 +6453,6 @@ class RustAnalyzer(TreeSitterAnalyzer):
         self._free_fn_return.update(state.free_fn_return)
         self._use_bindings.update(state.use_bindings)
 
-    def pass2_facts(self) -> tuple[()]:
-        return ()
 
     def extract_file_edges(
         self, facts: Any, tree: "tree_sitter.Tree", source: bytes,
