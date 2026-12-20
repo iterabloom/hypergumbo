@@ -315,19 +315,26 @@ def _with_user_library_patterns(
     order, so a user row is consulted last and can only add a match where the
     shipped rows found none. This channel widens recognition; it does not
     silence it.
+
+    A file applies to ``language`` when its file name or its ``language:`` key
+    names it, so a file whose name says nothing about the language (one a tool
+    installed under a name of its own) is read too. The user's own rows come
+    before the rows of files that declare ``provenance: community`` (ADR-0061):
+    where both match a call, the user's row is the one consulted first.
     """
     from .catalogue_home import user_channel_files
-    from .yaml_catalogs import CatalogueError, read_catalogue_yaml
+    from .yaml_catalogs import CatalogueError, declares_community, read_catalogue_yaml
 
     extra: "List[Dict[str, Any]]" = []
+    community: "List[Dict[str, Any]]" = []
     for path in user_channel_files("dataflow_patterns"):
-        if path.stem != language:
-            continue
         # Refused, not skipped: a file that does not parse, is not a mapping,
         # or whose ``library_patterns`` is not a list of rows was read as "no
         # extra rows" in silence, a narrower recognition the user never asked
         # for. CatalogueError names the file and the CLI exits 2.
         data = read_catalogue_yaml(path, what="dataflow pattern file")
+        if language not in (path.stem, data.get("language")):
+            continue
         rows = data.get("library_patterns") or []
         if not isinstance(rows, list) or not all(
                 isinstance(row, dict) for row in rows):
@@ -335,7 +342,8 @@ def _with_user_library_patterns(
                 f"dataflow pattern file {path}: 'library_patterns:' must be a "
                 f"list of mappings."
             )
-        extra.extend(rows)
+        (community if declares_community(data) else extra).extend(rows)
+    extra.extend(community)
     if not extra:
         return config
     return replace(config,
