@@ -16,6 +16,14 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **Analyzers walk syntax trees with a tree-sitter cursor** instead of building a list of each node's children: the same nodes in the same order, and the C++ analyzer takes about 30% less time on Firefox's `dom/media` (122 s to 86 s, 2,166 files). The shared walkers moved to `hypergumbo_core.tree_walk`; `analyze.base` still exports them.
 
+### Fixed
+
+- No queued analyzer starts after another runs out of memory, whatever the thread timing.
+
+### Development tools and CI
+
+- `ci-debug trace` no longer crashes on tests last run in a deleted worktree.
+
 ## [11.3.0] - 2026-12-18
 
 ### Summary
