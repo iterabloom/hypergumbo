@@ -524,6 +524,8 @@ class WolframAnalyzer(TreeSitterAnalyzer):
 
     lang = "wolfram"
     file_patterns: ClassVar[list[str]] = ["*.wl", "*.wls", "*.nb"]
+    #: Neither pass keeps anything between files.
+    keeps_no_pass_state: ClassVar[bool] = True
     grammar_module = "tree_sitter_wolfram"
     create_file_symbols = True
 

@@ -1840,6 +1840,9 @@ class SolidityAnalyzer(TreeSitterAnalyzer):
     lang = "solidity"
     file_patterns: ClassVar[list[str]] = ["*.sol"]
     grammar_module = "tree_sitter_solidity"
+    #: Pass 1 only adds each file's symbols and scope tables, and Pass 2
+    #: reads them and keeps nothing: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -1848,6 +1851,25 @@ class SolidityAnalyzer(TreeSitterAnalyzer):
         # Pass 2 needs all of them at once: a base contract, a receiver's
         # type and an attached library may each be declared in another file.
         self._file_scopes: dict[str, _FileScopes] = {}
+
+    def fresh_pass1_state(self) -> "tuple[dict[str, list[Symbol]], dict[str, _FileScopes]]":
+        """Empty per-file tables, put on ``self`` for a forked worker. A
+        worker sends them back with its files' analyses, in one message, so
+        the symbols they hold are those analyses' symbols."""
+        self._file_symbols, self._file_scopes = {}, {}
+        return self._file_symbols, self._file_scopes
+
+    def merge_pass1_state(
+        self, state: "tuple[dict[str, list[Symbol]], dict[str, _FileScopes]]",
+    ) -> None:
+        """Add a worker's per-file tables to the run's, in file order."""
+        file_symbols, file_scopes = state
+        self._file_symbols.update(file_symbols)
+        self._file_scopes.update(file_scopes)
+
+    def pass2_facts(self) -> tuple[()]:
+        """Pass 2 reads the per-file tables from ``self`` and writes nothing."""
+        return ()
 
     def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
         """Keep field/variable symbols OUT of the call-resolution registry (WI-jusus).

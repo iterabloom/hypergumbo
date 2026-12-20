@@ -57,6 +57,7 @@ environment definitions are global and take no scope.
 """
 
 import posixpath
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, AbstractSet, Any, ClassVar, Iterable, Iterator, Optional
 
@@ -67,6 +68,8 @@ from hypergumbo_core.analyze.base import (
     FileAnalysis,
     TreeSitterAnalyzer,
     ancestor_labels,
+    file_outcome,
+    files_in_workers,
     iter_tree,
     make_file_id,
     make_module_import_dst,
@@ -427,6 +430,22 @@ def _labels_by_name(symbols: "Iterable[Symbol]") -> dict[str, list[Symbol]]:
     return labels
 
 
+@dataclass
+class _LatexFile:
+    """A file Pass 1 read: what Pass 2 reads of it. The tree is dropped when
+    the file leaves a forked worker (a tree-sitter ``Tree`` cannot be
+    pickled); Pass 2 then parses the source again."""
+
+    path: Path
+    rel_path: str
+    source: bytes
+    symbols: list[Symbol]
+    tree: Optional["tree_sitter.Tree"] = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "tree": None}
+
+
 def is_latex_tree_sitter_available() -> bool:
     """Check if tree-sitter-language-pack with LaTeX support is available."""
     return _analyzer._check_grammar_available()
@@ -439,6 +458,8 @@ class LatexAnalyzer(TreeSitterAnalyzer):
     pass_version = "0.1.0"
     file_patterns: ClassVar[list[str]] = ["*.tex", "*.sty", "*.cls"]
     language_pack_name = "latex"
+    # Both passes of analyze() run per file in forked workers (files_in_workers).
+    own_loop_in_workers: ClassVar[bool] = True
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
         """Find LaTeX files with recursive patterns and deduplication."""
@@ -520,39 +541,61 @@ class LatexAnalyzer(TreeSitterAnalyzer):
         symbols: list[Symbol] = []
         edges: list[Edge] = []
 
-        # Pass 1: Extract symbols
-        file_trees: dict[Path, tuple[bytes, object]] = {}
-        for file_path in latex_files:
+        # Pass 1: Extract symbols. Each file's symbols read only the file, so
+        # forked workers may share the files out (``files_in_workers``); what
+        # each file gives is added here in file order.
+        def symbols_of(file_path: Path) -> tuple[bool, Optional[_LatexFile]]:
+            """``(failed, the file read)``: ``(False, None)`` for a file that
+            could not be read, ``(True, None)`` for one whose reading raised."""
             try:
                 source_bytes = file_path.read_bytes()
             except (OSError, IOError):  # pragma: no cover
-                continue
+                return False, None
             rel_path = str(file_path.relative_to(repo_root))
+            found: Optional[_LatexFile] = None
             # A file whose reading raises adds nothing and is skipped.
-            with skipping_failed_file(run, rel_path, "symbols") as failure:
+            with skipping_failed_file(run, rel_path, "symbols"):
                 tree = parser.parse(source_bytes)
                 file_symbols = _extract_symbols_from_file(rel_path, source_bytes, tree, run)
                 populate_docstrings_from_tree(tree.root_node, source_bytes, file_symbols)
-                symbols.extend(file_symbols)
-                file_trees[file_path] = (source_bytes, tree)
-            if failure.failed:
+                found = _LatexFile(file_path, rel_path, source_bytes, file_symbols, tree)
+            return found is None, found
+
+        read: list[_LatexFile] = []
+        symbol_outcomes = files_in_workers(latex_files, symbols_of, run)
+        for index, file_path in enumerate(latex_files):
+            failed, found = file_outcome(symbol_outcomes, index, file_path, symbols_of, run)
+            if found is not None:
+                symbols.extend(found.symbols)
+                read.append(found)
+            if failed:
                 run.files_skipped += 1
 
         labels = _labels_by_name(symbols)
 
-        # Pass 2: Extract edges
-        for file_path, (source_bytes, tree) in file_trees.items():
-            rel_path = str(file_path.relative_to(repo_root))
+        # Pass 2: Extract edges. Each file's edges read the file and the
+        # run's labels and change nothing else, so forked workers may share
+        # the files out; the edges are added in file order.
+        def edges_of(latex_file: _LatexFile) -> Optional[list[Edge]]:
+            found: Optional[list[Edge]] = None
             # A file whose edges raise keeps its symbols and adds no edge.
-            with skipping_failed_file(run, rel_path, "edges"):
-                file_edges = _extract_edges_from_file(
-                    file_path, rel_path, source_bytes, tree, labels,
+            with skipping_failed_file(run, latex_file.rel_path, "edges"):
+                # A file read in a forked worker comes without its tree.
+                tree = latex_file.tree or parser.parse(latex_file.source)
+                found = _extract_edges_from_file(
+                    latex_file.path, latex_file.rel_path, latex_file.source, tree, labels,
                     run_id=run.execution_id,
                 )
+            return found
+
+        edge_outcomes = files_in_workers(read, edges_of, run)
+        for index, latex_file in enumerate(read):
+            file_edges = file_outcome(edge_outcomes, index, latex_file, edges_of, run)
+            if file_edges is not None:
                 edges.extend(file_edges)
 
         # Update run stats
-        run.files_analyzed = len(file_trees)
+        run.files_analyzed = len(read)
         claim_declaration_silence(run, symbols, symbols, edges)
         run.duration_ms = int((time.time() - start_time) * 1000)
 

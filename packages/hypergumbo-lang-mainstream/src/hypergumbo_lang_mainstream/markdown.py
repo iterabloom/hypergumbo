@@ -216,6 +216,21 @@ class MarkdownAnalyzer(TreeSitterAnalyzer):
         self._pending_edges: list[Edge] = []
         return super().analyze(repo_root, max_files)
 
+    #: Pass 1 of a file only appends the file's link edges to
+    #: ``_pending_edges``, so it may run in forked workers; Pass 2 keeps
+    #: nothing of its own.
+    declares_pass1_state: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> list[Edge]:
+        self._pending_edges = []
+        return self._pending_edges
+
+    def merge_pass1_state(self, state: list[Edge]) -> None:
+        self._pending_edges.extend(state)
+
+    def pass2_facts(self) -> tuple[()]:
+        return ()
+
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
         """Yield markdown files (*.md and *.markdown, deduplicated)."""
         yield from find_markdown_files(repo_root)

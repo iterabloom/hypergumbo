@@ -176,6 +176,12 @@ _UNENUMERABLE_META_WRITES: dict[tuple[str, str], str] = {
         "registry-DERIVED '<key>_values' companions (axis_meta_keys."
         "_per_call_site_values_specs); a call that may add keys is an escape."
     ),
+    ("packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/rust.py",
+     "file_meta[sym.id]"): (
+        "RustAnalyzer.post_process: gives each symbol back the whole meta dict "
+        "Pass 2 gave its copy in a forked worker (merge_file_effects); every key "
+        "in it was written by a literal in Pass 2, where it is enumerated."
+    ),
 }
 
 

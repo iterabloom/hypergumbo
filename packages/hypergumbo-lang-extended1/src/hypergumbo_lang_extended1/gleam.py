@@ -208,6 +208,9 @@ class GleamAnalyzer(TreeSitterAnalyzer):
 
     lang = "gleam"
     file_patterns: ClassVar[list[str]] = ["*.gleam"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "gleam"
 
     def extract_symbols_from_file(

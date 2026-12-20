@@ -19,7 +19,8 @@ The ZONE-ENFORCED ones are not: :func:`cache_rmtree`, :func:`cache_unlink`,
 :func:`tmp_artifact_extract` (``dest`` and
 every archive member; non-regular tar members refused) and
 :func:`install_artifact_copy`, :func:`install_artifact_chmod`,
-:func:`install_artifact_unlink` and the four ``backend_tools_*`` wrappers
+:func:`install_artifact_unlink`, :func:`worker_pipe_write` (the descriptor
+must be a pipe) and the four ``backend_tools_*`` wrappers
 (``dest`` and every archive member for :func:`backend_tools_extract`) first
 resolve the path and raise
 :class:`SafetyZoneViolation` if it escapes its zone root (symlinks
@@ -89,6 +90,10 @@ How to use — the full wrapper inventory, by zone:
   ``--home``).
 - **developer_checkout** — :func:`developer_checkout_write`, the example tree
   the repo-tier offer places in ``~/hypergumbo`` on a "y" (ADR-0047 ruling 9).
+- **worker_pipe** — :func:`worker_pipe_write`, a forked worker's pickled
+  result written to the pipe its parent made before the fork
+  (``forked_workers``, ``parallel_parity``). Zone-enforced: a descriptor that
+  is not a pipe raises.
 - **analyser_backend** — the SCIP indexers (scip-python and scip-typescript run
   whenever they are installed, rust-analyzer and scip-java only after a yes:
   ADR-0045 ruling 9), which READ the analysed
@@ -1384,3 +1389,19 @@ def developer_checkout_write(path: Path, content: str) -> None:
     _safety_zone_barrier()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+
+
+def worker_pipe_write(fd: int, data: bytes | memoryview) -> int:
+    """Write ``data`` to the pipe a forked worker reports its result on.
+
+    SAFETY ZONE: ``worker_pipe``. ``forked_workers`` and ``parallel_parity``
+    make a pipe, fork, and the child writes its pickled result to the write
+    end; the bytes go to this process's parent, never to a file. Zone-
+    enforced: ``fd`` must be a pipe (``S_ISFIFO``), so a descriptor of a
+    file, socket or device raises :class:`SafetyZoneViolation` and nothing
+    is written. Returns what ``os.write`` returns.
+    """
+    _safety_zone_barrier()
+    if not stat.S_ISFIFO(os.fstat(fd).st_mode):
+        raise SafetyZoneViolation(f"worker_pipe_write: descriptor {fd} is not a pipe")
+    return os.write(fd, data)

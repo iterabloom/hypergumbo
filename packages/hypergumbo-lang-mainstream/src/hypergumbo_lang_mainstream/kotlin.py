@@ -328,6 +328,8 @@ from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import LookupResult, NameResolver
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     claim_declaration_silence,
     skipping_failed_file,
     normalize_with_type_parameters,
@@ -4196,6 +4198,8 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
 
     lang = "kotlin"
     file_patterns: ClassVar[list[str]] = ["*.kt"]
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_kotlin"
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
@@ -4234,7 +4238,7 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
         file_analyses: dict[Path, FileAnalysis] = {}
         files_skipped = 0
 
-        for kt_file in find_kotlin_files(repo_root):
+        def symbols_of(kt_file: Path) -> FileAnalysis | None:
             # WI-bokab (v7): compute the file-identity anchor from the
             # REPO-RELATIVE path. ``kt_file`` is absolute (``find_kotlin_files``
             # yields absolute paths joined onto ``repo_root``), so folding
@@ -4251,6 +4255,14 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
                 analysis = _extract_symbols_from_file(
                     kt_file, parser, run, file_stable_id, rel_path=rel_path,
                 )
+            return analysis
+
+        # Each file's Pass 1 reads only the file, so forked workers may share
+        # the files out (``files_in_workers``); they are taken in file order.
+        kt_files = list(find_kotlin_files(repo_root))
+        symbol_outcomes = files_in_workers(kt_files, symbols_of, run)
+        for index, kt_file in enumerate(kt_files):
+            analysis = file_outcome(symbol_outcomes, index, kt_file, symbols_of, run)
             if analysis is None:
                 files_skipped += 1
             else:
@@ -4315,9 +4327,9 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
         import_scopes = {
             str(kt_file): analysis.import_scope for kt_file, analysis in file_analyses.items()
         }
-        for kt_file, analysis in file_analyses.items():
-            all_symbols.extend(analysis.symbols)
-
+        def edges_of(item: tuple[Path, FileAnalysis]) -> list[Edge] | None:
+            kt_file, analysis = item
+            found: list[Edge] | None = None
             # A file whose edges raise keeps its symbols and adds no edge.
             with skipping_failed_file(run, str(kt_file.relative_to(repo_root)), "edges"):
                 edges = _extract_edges_from_file(
@@ -4335,7 +4347,18 @@ class KotlinAnalyzer(TreeSitterAnalyzer):
                         edges = _annotate_dataflow(edges, _kt_tree, _kt_source, _kt_df)
                 except (OSError, IOError):  # pragma: no cover
                     pass
-                all_edges.extend(edges)
+                found = edges
+            return found
+
+        # Each file's Pass 2 returns its edges, so forked workers may share the
+        # files out; they are added in file order.
+        edge_items = list(file_analyses.items())
+        edge_outcomes = files_in_workers(edge_items, edges_of, run)
+        for index, item in enumerate(edge_items):
+            all_symbols.extend(item[1].symbols)
+            found = file_outcome(edge_outcomes, index, item, edges_of, run)
+            if found is not None:
+                all_edges.extend(found)
 
         run.files_analyzed = len(file_analyses)
         run.files_skipped = files_skipped

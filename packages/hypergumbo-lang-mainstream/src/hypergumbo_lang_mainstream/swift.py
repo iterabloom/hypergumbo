@@ -5979,6 +5979,22 @@ def _swift_parse_bytes(source: bytes) -> bytes:
     return _SWIFT_INNER_DOLLAR_RE.sub(b"_", source)
 
 
+class _SwiftPass1State(NamedTuple):
+    """What Pass 1 of a run of files adds to the run (forked workers): each
+    file's imported modules, the conformance-writing extensions in file
+    order, the local types, the generic parameters by symbol id, the
+    typealias names, and each file's module and the rule that found it
+    (``_SwiftModules``: Pass 2 reads the set of the run's named modules)."""
+
+    file_imports: dict[str, set[str]]
+    extensions: list["_SwiftExtension"]
+    local_types: set[str]
+    type_parameters: dict[str, frozenset[str]]
+    typealiases: set[str]
+    module_of: dict[str, str]
+    rule_of: dict[str, str]
+
+
 class SwiftAnalyzer(TreeSitterAnalyzer):
     """Swift language analyzer using tree-sitter-swift."""
 
@@ -6005,6 +6021,10 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
     lang = "swift"
     file_patterns: ClassVar[list[str]] = ["*.swift"]
     grammar_module = "tree_sitter_swift"
+    #: Pass 1 only adds to the tables of :class:`_SwiftPass1State`; Pass 2
+    #: of a file reads the run's tables and leaves its import table and its
+    #: route symbols as effects, so both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -6045,6 +6065,9 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         #: ancestor walk reads ``base_classes`` from Pass 2's first call on,
         #: so in-file and cross-file answers see the same supertypes.
         self._extensions: list[_SwiftExtension] = []
+        #: The route symbols of the file in Pass 2 (``extract_file_edges``),
+        #: sent back with its effects; ``None`` outside that path.
+        self._file_route_symbols: list[Symbol] | None = None
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """The base two-pass analysis, with each file's module found by
@@ -6061,6 +6084,7 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
             self._import_scopes = {}
             self._file_imports = {}
             self._extensions = []
+            self._file_route_symbols = None
         return result
 
     def _module(self, rel_path: str) -> str:
@@ -6123,14 +6147,7 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract call and import edges from a Swift file, and its import
         table (:func:`_swift_import_scope`) for the linkers."""
-        modules = self._modules.module_of if self._modules is not None else {}
-        named_modules = {m for m in modules.values() if m}
-        extensions, self._extensions = self._extensions, []
-        if extensions:
-            _swift_state_extension_conformances(
-                extensions, self._type_decls, self._local_types, self._typealiases,
-                self._module, self._file_imports, named_modules,
-            )
+        named_modules = self._join_extensions()
         self._import_scopes[rel_path] = _swift_import_scope(
             tree, source, self._module(rel_path), named_modules,
         )
@@ -6150,6 +6167,74 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
             typealiases=self._typealiases,
         )
 
+    def fresh_pass1_state(self) -> _SwiftPass1State:
+        """Empty Pass-1 tables, put on ``self`` for a forked worker."""
+        state = _SwiftPass1State({}, [], set(), {}, set(), {}, {})
+        (self._file_imports, self._extensions, self._local_types,
+         self._type_parameters, self._typealiases) = state[:5]
+        if self._modules is not None:
+            self._modules.module_of, self._modules.rule_of = state.module_of, state.rule_of
+        return state
+
+    def merge_pass1_state(self, state: _SwiftPass1State) -> None:
+        """Add a worker's Pass-1 tables to the run's, in file order."""
+        self._file_imports.update(state.file_imports)
+        self._extensions.extend(state.extensions)
+        self._local_types.update(state.local_types)
+        self._type_parameters.update(state.type_parameters)
+        self._typealiases.update(state.typealiases)
+        if self._modules is not None:
+            self._modules.module_of.update(state.module_of)
+            self._modules.rule_of.update(state.rule_of)
+
+    def _join_extensions(self) -> set[str]:
+        """Join the run's conformance extensions to the types they extend
+        (:func:`_swift_state_extension_conformances`) once, and empty the
+        list; the run's named modules."""
+        modules = self._modules.module_of if self._modules is not None else {}
+        named_modules = {m for m in modules.values() if m}
+        extensions, self._extensions = self._extensions, []
+        if extensions:
+            _swift_state_extension_conformances(
+                extensions, self._type_decls, self._local_types, self._typealiases,
+                self._module, self._file_imports, named_modules,
+            )
+        return named_modules
+
+    def pass2_facts(self) -> tuple[()]:
+        """Pass 2 reads the run's tables from ``self``. The extensions are
+        joined here, in this process, before any file's Pass 2: that join
+        writes the ``base_classes`` of Pass-1 symbols, which a worker's copy
+        would keep to itself."""
+        self._join_extensions()
+        return ()
+
+    def extract_file_edges(
+        self, facts: tuple[()], tree: "tree_sitter.Tree", source: bytes,
+        file_path: Path, rel_path: str,
+        local_symbols: dict[str, Symbol], global_symbols: dict,
+        run: "AnalysisRun", import_aliases: dict[str, str],
+        resolver: "NameResolver",
+    ) -> tuple[list[Edge], tuple[str, ImportScope, list[Symbol]]]:
+        """Pass 2 of one file; its effects are its path and its route
+        symbols, which :meth:`extract_usage_contexts_from_file` adds to the
+        list returned here (it runs after this, on the same file), and its
+        import table."""
+        edges = self.extract_edges_from_file(
+            tree, source, file_path, rel_path, local_symbols, global_symbols,
+            run, import_aliases, resolver,
+        )
+        self._file_route_symbols = []
+        return edges, (rel_path, self._import_scopes[rel_path], self._file_route_symbols)
+
+    def merge_file_effects(
+        self, facts: tuple[()], effects: tuple[str, ImportScope, list[Symbol]],
+    ) -> None:
+        """Add a file's import table and route symbols to the run's."""
+        rel_path, scope, route_symbols = effects
+        self._import_scopes[rel_path] = scope
+        self._pending_route_symbols.extend(route_symbols)
+
     def extract_usage_contexts_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, symbol_by_name: dict[str, Symbol],
@@ -6159,7 +6244,11 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         contexts, route_symbols = _extract_vapor_usage_contexts(
             tree.root_node, source, file_path, symbol_by_name, run_id,
         )
-        self._pending_route_symbols.extend(route_symbols)
+        if self._file_route_symbols is not None:
+            # Pass 2 through extract_file_edges: the file's effects carry them.
+            self._file_route_symbols.extend(route_symbols)
+        else:
+            self._pending_route_symbols.extend(route_symbols)
         return contexts
 
     def post_process(

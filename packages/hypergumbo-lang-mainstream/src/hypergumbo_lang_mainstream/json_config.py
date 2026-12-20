@@ -50,7 +50,7 @@ from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
-    claim_declaration_silence,
+    claim_declaration_silence, file_outcome, files_in_workers,
     AnalysisResult, TreeSitterAnalyzer, make_manifest_target_dst, make_symbol_id,
 )
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -87,6 +87,8 @@ class JsonTreeSitterAnalyzer(TreeSitterAnalyzer):
 
     lang = "json"
     file_patterns: ClassVar[list[str]] = ["*.json"]
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
     language_pack_name = "json"
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
@@ -933,6 +935,14 @@ def analyze_json_files(repo_root: Path) -> AnalysisResult:
     return _json_analyzer.analyze(repo_root)
 
 
+#: What one JSON file gives (``_analyze_json_impl``): its symbols and edges,
+#: whether it was parsed, then the warning and the failed-file record of a
+#: file whose processing raised (``None`` and ``None`` otherwise).
+_JsonFileOutcome = tuple[
+    list[Symbol], list[Edge], bool, Optional[str], Optional[dict[str, str]],
+]
+
+
 def _analyze_json_impl(repo_root: Path) -> AnalysisResult:
     """Internal implementation of JSON analysis.
 
@@ -981,7 +991,14 @@ def _analyze_json_impl(repo_root: Path) -> AnalysisResult:
 
     json_files = list(find_json_files(repo_root))
 
-    for json_path in json_files:
+    def file_of(json_path: Path) -> _JsonFileOutcome:
+        """One file's symbols and edges, whether it was parsed, and the
+        warning and failed-file record of a file whose processing raised.
+        A file that raised keeps what it found before, as the serial loop
+        that added to the run's lists in place kept it."""
+        file_symbols: list[Symbol] = []
+        file_edges: list[Edge] = []
+        analyzed = False
         try:
             rel_path = str(json_path.relative_to(repo_root))
             source = json_path.read_bytes()
@@ -990,23 +1007,41 @@ def _analyze_json_impl(repo_root: Path) -> AnalysisResult:
             json_type = _detect_json_type(json_path)
 
             tree = parser.parse(source)
-            files_analyzed += 1
+            analyzed = True
 
             # Process based on type
             if json_type == "package_json":
-                _process_package_json(tree.root_node, source, rel_path, symbols, edges, run.execution_id)
+                _process_package_json(tree.root_node, source, rel_path, file_symbols, file_edges, run.execution_id)
             elif json_type == "tsconfig":
-                _process_tsconfig(tree.root_node, source, rel_path, symbols, edges, run.execution_id)
+                _process_tsconfig(tree.root_node, source, rel_path, file_symbols, file_edges, run.execution_id)
             elif json_type == "composer":
-                _process_composer_json(tree.root_node, source, rel_path, symbols, edges, run.execution_id)
+                _process_composer_json(tree.root_node, source, rel_path, file_symbols, file_edges, run.execution_id)
             # Generic JSON files are not extracted (too noisy)
 
         except MemoryError:
             raise  # the machine's, not the file's: the run stops (cli: exit 75)
         except Exception as e:  # pragma: no cover
-            files_skipped += 1  # pragma: no cover
-            warnings_list.append(f"Failed to parse {json_path}: {e}")  # pragma: no cover
-            failed_files_list.append({"path": str(json_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"})  # pragma: no cover
+            return (  # pragma: no cover
+                file_symbols, file_edges, analyzed,
+                f"Failed to parse {json_path}: {e}",
+                {"path": str(json_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"},
+            )
+        return file_symbols, file_edges, analyzed, None, None
+
+    # A file's symbols and edges read only the file, so forked workers may
+    # share the files out (``files_in_workers``); they are added in file order.
+    outcomes = files_in_workers(json_files, file_of, run)
+    for index, json_path in enumerate(json_files):
+        file_symbols, file_edges, analyzed, warning, failure = file_outcome(
+            outcomes, index, json_path, file_of, run,
+        )
+        symbols.extend(file_symbols)
+        edges.extend(file_edges)
+        files_analyzed += analyzed
+        if failure is not None:  # pragma: no cover - a file whose processing raised
+            files_skipped += 1
+            warnings_list.append(warning)
+            failed_files_list.append(failure)
 
     duration_ms = int((time.time() - start_time) * 1000)
 

@@ -478,6 +478,11 @@ def _perl_import_scope(
     return scope
 
 
+#: ``PerlAnalyzer._run_id`` once the run's tables are empty and the next
+#: file's run is theirs (never a run's execution id).
+_ADOPT_RUN = "<adopt>"
+
+
 class PerlAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based Perl analyzer.
 
@@ -507,6 +512,13 @@ class PerlAnalyzer(TreeSitterAnalyzer):
     # base-class auto-emitted Symbol (span=1-1) would duplicate it under
     # the same id.
     create_file_symbols = False
+    #: Pass 1 only adds to the export lists and the files' packages, and
+    #: Pass 2 of a file only adds its import table: both passes may run in
+    #: forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    pass2_file_tables: ClassVar[tuple[str, ...]] = ("_import_scopes",)
+    #: The run the tables below belong to; ``_ADOPT_RUN`` once :meth:`analyze`
+    #: (or a forked worker) has emptied them, for the next file to adopt.
     _run_id: Optional[str] = None
     _exports: "dict[str, dict[str, tuple[str, ...]]]"
     _file_packages: "dict[str, set[str]]"
@@ -520,9 +532,28 @@ class PerlAnalyzer(TreeSitterAnalyzer):
         """The base two-pass analysis, with every file's import table in the
         result: a file with no ``use`` has an empty one, which still tells the
         linkers that this file's calls are reported for them to resolve."""
+        self._exports, self._file_packages, self._import_scopes = {}, {}, {}
+        self._run_id = _ADOPT_RUN
         result = super().analyze(repo_root, max_files)
         result.import_scopes = dict(self._import_scopes)
         return result
+
+    def fresh_pass1_state(self) -> "tuple[dict[str, dict[str, tuple[str, ...]]], dict[str, set[str]]]":
+        """Empty export lists and file packages, put on ``self`` for a forked
+        worker, whose first file adopts the run."""
+        self._exports, self._file_packages = {}, {}
+        self._run_id = _ADOPT_RUN
+        return self._exports, self._file_packages
+
+    def merge_pass1_state(
+        self, state: "tuple[dict[str, dict[str, tuple[str, ...]]], dict[str, set[str]]]",
+    ) -> None:
+        """Add a worker's export lists and file packages to the run's, in
+        file order."""
+        exports, file_packages = state
+        for package, by_file in exports.items():
+            self._exports.setdefault(package, {}).update(by_file)
+        self._file_packages.update(file_packages)
 
     def _exports_of(self, package: str) -> Optional[tuple[str, ...]]:
         """``package``'s ``@EXPORT`` as the tree declares it: one list, or
@@ -547,7 +578,9 @@ class PerlAnalyzer(TreeSitterAnalyzer):
         ``qualified_name`` is the full name its stable id already hashes: the
         package's name, ``Package::sub``, a ``main`` sub's bare name.
         """
-        if self._run_id != run.execution_id:
+        if self._run_id == _ADOPT_RUN:
+            self._run_id = run.execution_id
+        elif self._run_id != run.execution_id:
             self._run_id = run.execution_id
             self._exports, self._file_packages, self._import_scopes = {}, {}, {}
         for package, exported in _package_exports(tree, source).items():

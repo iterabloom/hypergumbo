@@ -347,6 +347,9 @@ class CapnpAnalyzer(TreeSitterAnalyzer):
 
     lang = "capnp"
     file_patterns: ClassVar[list[str]] = ["*.capnp"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "capnp"
 
     def extract_symbols_from_file(

@@ -55,6 +55,7 @@ from typing import Any, Container, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from . import kept_work
 from .axis_meta_keys import is_access_mode_not_applicable
+from .tree_walk import iter_tree_with_context
 from .yaml_catalogs import reject_unknown_keys, safe_load_once
 
 if TYPE_CHECKING:
@@ -369,19 +370,16 @@ def _build_line_index(
     every grammar without per-language hardcoding.
     """
     index: Dict[int, Tuple[Any, Any]] = {}
-    stack = [(root_node, None)]
-    while stack:
-        node, around = stack.pop()
-        if node.type in positional:
+    # Pre-order, so a deeper node on a line overwrites a shallower one; the
+    # walk's context is the nearest positional ancestor, and a positional
+    # node is its own "around".
+    for node, around in iter_tree_with_context(root_node, positional):
+        node_type = node.type
+        if node_type in positional:
             around = node
-        # Record this node for its start line (deeper nodes overwrite shallower).
         # Skip comments so they don't shadow the real-code node on the same line.
-        if "comment" not in node.type:
+        if "comment" not in node_type:
             index[node.start_point[0]] = node, around
-        # Push children in reverse order so left-to-right processing
-        # means later (deeper) children overwrite earlier ones
-        for child in reversed(node.children):
-            stack.append((child, around))
     return index
 
 
