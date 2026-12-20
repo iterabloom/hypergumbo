@@ -1,0 +1,3 @@
+Original commit body from 771eb250c2bc4cb86174d7de5bb6fb6be4bae429:
+
+User-facing notes for 11.4.0 in docs/RELEASE-NOTES-11.X.md (## Unreleased, which prepare-release promotes) and the Version History row in CHANGELOG.md: parallel worker processes with the same output, faster post-analysis steps, Ruby bare calls; what differs from 11.3.0 (Ruby call edges, the C run record, Python selectors); HYPERGUMBO_ANALYZER_WORKERS for tight memory; no security change.
