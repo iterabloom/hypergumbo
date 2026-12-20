@@ -4860,8 +4860,8 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
         for key, element in state.element_types.items():
             self._element_types.setdefault(key, element)
         self._callables.update(state.callables)
-        for key, context in state.type_contexts.items():
-            self._type_contexts.setdefault(key, context)
+        for context_key, context in state.type_contexts.items():
+            self._type_contexts.setdefault(context_key, context)
 
     def pass2_facts(self) -> tuple[()]:
         """Pass 2 reads the run's tables from ``self``. Two steps that the

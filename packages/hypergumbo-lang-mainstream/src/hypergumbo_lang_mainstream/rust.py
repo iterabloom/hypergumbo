@@ -6466,7 +6466,7 @@ class RustAnalyzer(TreeSitterAnalyzer):
             tree, source, file_path, rel_path, local_symbols, global_symbols,
             run, import_aliases, resolver,
         )
-        changed = {
+        changed: dict[str, dict[str, Any]] = {
             symbol.id: dict(symbol.meta or {})
             for symbol, meta in zip(own, before, strict=True) if symbol.meta != meta
         }

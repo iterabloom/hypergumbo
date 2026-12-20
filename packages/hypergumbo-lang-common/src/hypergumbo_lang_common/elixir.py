@@ -3783,7 +3783,8 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         runs after this on the same file. The run id the routes carry is set
         here, since Pass 1 may have run in other processes."""
         self._current_run_id = run.execution_id
-        self._file_adopted = adopted = []
+        adopted: list[tuple[str, list[str]]] = []
+        self._file_adopted = adopted
         try:
             edges, tables = super().extract_file_edges(
                 facts, tree, source, file_path, rel_path, local_symbols,

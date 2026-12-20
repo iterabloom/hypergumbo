@@ -7076,7 +7076,7 @@ class TreeSitterAnalyzer:
                     # Its worker failed: the share is read here, into the
                     # run's own state, at its place in the order (and
                     # counted for the heartbeat as it is read).
-                    done = [
+                    done: list[_Pass1Outcome] = [
                         (self._pass1_file(
                             parser, source_files[i], repo_root, run, effective_pass_id,
                         ), [], [])

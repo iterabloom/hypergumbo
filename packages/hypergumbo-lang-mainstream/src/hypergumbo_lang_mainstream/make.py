@@ -544,6 +544,7 @@ def _make_call_sites(info: _MakeFile) -> Iterator[tuple[str, int, "tree_sitter.N
     ``function_call`` node; a ``define`` body is raw text, read with
     ``_RAW_CALL``. A computed name (``$(call $(F),x)``) is not read.
     """
+    assert info.root is not None, "edges_of parses it again first (_make_root)"
     for node in iter_tree(info.root):
         if node.type == "function_call" and any(c.type == "call" for c in node.children):
             args = next(c for c in node.children if c.type == "arguments")
