@@ -240,7 +240,14 @@ def read_manifest(text: str) -> tuple[str, set[str], set[str]]:
 
 
 def touched_files(index: Optional[Path], test: str, root: Path) -> list[str]:
-    """Repo-relative files the selection index records ``test`` running."""
+    """Repo-relative files the selection index records ``test`` running.
+
+    The index is shared by every checkout of the repository, and a test's rows
+    name files under the checkout that ran it last: this one, or another
+    worktree, which may have been deleted since. Each path is made relative to
+    the longest of ``root`` and the checkouts the index records runs in; a path
+    under none of them cannot be named in this repository and is left out
+    (handed to ``git log`` as it is, git exits 128)."""
     if index is None or not index.exists():
         return []
     conn = sqlite3.connect(f"file:{index}?mode=ro", uri=True)
@@ -249,10 +256,16 @@ def touched_files(index: Optional[Path], test: str, root: Path) -> list[str]:
             "SELECT DISTINCT f.path FROM test t JOIN test_block tb ON tb.test = t.id "
             "JOIN block b ON b.id = tb.block JOIN file f ON f.id = b.file "
             "WHERE t.test_id IN (?, ?)", (test, f"{root}/{test}")).fetchall()
+        checkouts = {c for (c,) in conn.execute("SELECT DISTINCT checkout FROM run") if c}
     finally:
         conn.close()
-    prefix = f"{root}/"
-    return sorted(str(p)[len(prefix):] if str(p).startswith(prefix) else str(p) for (p,) in rows)
+    prefixes = sorted({f"{c}/" for c in checkouts | {str(root)}}, key=len, reverse=True)
+    named = set()
+    for (path,) in rows:
+        prefix = next((p for p in prefixes if str(path).startswith(p)), None)
+        if prefix is not None:
+            named.add(str(path)[len(prefix):])
+    return sorted(named)
 
 
 def tests_on_line(index: Optional[Path], path: str, line: int, root: Path,
