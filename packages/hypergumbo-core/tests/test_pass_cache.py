@@ -474,6 +474,14 @@ class TestFilledBy:
     def test_a_fill_whose_function_nobody_is_recorded_using_is_not_kept(self) -> None:
         assert keep(_FILLED_ROWS, _GATED, {}).shared == {}
 
+    def test_a_record_that_names_no_users_lends_nothing(self) -> None:
+        """A record read back without its users (``from_json`` of data that
+        lacks them) lends neither a fill nor work named with no filler."""
+        kept = keep(_FILLED_ROWS, _GATED, _BOTH_USE)
+        bare = from_json({**to_json(kept), "users": {}})
+        assert bare.shared == kept.shared and bare.users == {}
+        assert 41 not in carried(bare, {"t/test_a.py", "t/test_b.py"}, _TOP).get("src/hub.py", set())
+
     def test_the_next_record_keeps_a_skipped_filler_s_fill(self) -> None:
         old = keep(_FILLED_ROWS, _GATED, _BOTH_USE)
         fresh = keep([("src/hub.py", "t/test_b.py::test_p|run", [20]),
