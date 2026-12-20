@@ -82,6 +82,56 @@ codes and a configuration key differ from 10.x.
 
 ---
 
+## Unreleased
+
+> No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
+> `--json` envelope version changes. A run with workers gives the same map
+> as one without. Output that differs from 11.3.0: Ruby call edges (below),
+> the C analyzer's run record (it now carries `pass_version`, grammar
+> versions and the configuration fingerprint, as the others do), and Python
+> `selectors` calls, no longer counted as I/O.
+
+### At a glance
+
+- **Analysis runs in parallel worker processes, with the same output.** On
+  Linux each analyzer shares its files among forked workers, one per
+  available CPU up to 8. Times on 4 cores: C++ on Firefox `dom/media` 88 s
+  to 27 s, Go on Prometheus 63 s to 22 s, Java on Apache Commons Lang 25 s
+  to 13 s, Rust on tokio 22 s to 9.8 s, JS/TS on zod 20.5 s to 9.2 s. A whole
+  `survey` of Firefox `dom/media` takes 101 s instead of 191 s. Small trees
+  gain little.
+- **The steps after analysis are faster**: `sketch` reads its survey once
+  (55 s to 36 s on a 316 MB survey), survey files are written faster on
+  Python 3.13+ (5.8 s to 2.1 s), linkers 26 s to 17 s, budget tiers 26.2 s
+  to 9.4 s.
+- **Ruby: a bare call outside every method** (`helper` at the top of a
+  script, `setup` in a class body, a call in a Rails callback block) gets a
+  call edge, as `helper()` already did.
+
+### If you script hypergumbo
+
+- **`HYPERGUMBO_ANALYZER_WORKERS`** sets the number of workers; `0` or `1`
+  runs in one process, as 11.3.0 did. Use it if memory is tight: every
+  worker is a process of its own. On macOS and other platforms analysis
+  stays in one process unless this variable asks for workers.
+- **Ruby trees have more call edges.** Most of the new ones are a bare
+  `private` in a class body, marked as a core Ruby name as `private :x`
+  already was. In an RSpec file wrapped in a `module`, a helper such as a
+  `subject` or `let` name can bind to a method of that module with the same
+  name; this was already true of the same call written with parentheses.
+- **An analyzer you wrote yourself** stays in one process until it declares
+  what its passes keep (`docs/surveys/analyzer-pass-state.md`);
+  `python -m hypergumbo_core.parallel_parity` checks that its output is the
+  same with workers.
+
+### Security
+
+No change to what hypergumbo reads, writes, runs or downloads. Workers are
+forked copies of the run and send their results back over a pipe. The I/O
+catalogue records Python's `selectors` module as doing no I/O.
+
+---
+
 ## 11.3.0 — 2026-12-18
 
 > No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
