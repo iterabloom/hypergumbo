@@ -1,0 +1,3 @@
+Original commit body from 23e81e9cb13d8b73529848d1391b63d25bff5033:
+
+Docstring-staleness audit, 2026-12-20: 60 files read (10 flagged, 30 rolling, 20 most changed), 23 findings, 19 accepted by default-reject verifiers. This PR has the 16 A/B/D prose fixes in 11 files, records the 60 reviews in the ledger, and repins one line citation. The 3 C findings follow in their own PR; one code defect (Ruby bare call outside a method) is a tracker item.
