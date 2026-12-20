@@ -55,6 +55,7 @@ Analysis runs in parallel: every tree-sitter analyzer reads files in forked work
 ### Fixed
 
 - No queued analyzer starts after another runs out of memory, whatever the thread timing.
+- **Ruby: a bare call outside every method** (`helper` in a script, `setup` in a class body) is drawn from the file or class, as `helper()` is.
 
 ### Development tools and CI
 
