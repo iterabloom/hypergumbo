@@ -103,9 +103,10 @@ never changes the assertion it is about. Its fields, versioned by an
   small, made-up reproduction instead. Lower levels carry less, and readers
   weigh them less (section 5); nothing obliges a contributor to say more than
   they choose.
-- **conclusion**: the evidence author's own reading: `supports`, `contradicts`,
-  `boundary` (holds in some of the observed domain and not the rest) or
-  `inconclusive`.
+- **conclusion**: the evidence author's own reading of this one experiment:
+  `supports`, `contradicts`, `boundary` (holds in some of the observed domain
+  and not the rest) or `inconclusive`. It is a statement about one run, never a
+  vote: nothing counts, sums or ranks conclusions (section 4).
 
 **The observations and the conclusion are separate fields on purpose.** A
 reader may use the counts and reject the conclusion. A negative result is a
@@ -120,6 +121,12 @@ reader computes a decision locally from the assertion, its evidence and their
 own policy, and the decision is never sent anywhere. Disputed assertions stay
 available, with the contradicting evidence shown next to the supporting.
 
+**No ratings, published or local** (owner ruling, 2026-12-20). Nothing in the
+client or the relays counts, sums, averages or ranks evidence conclusions,
+for an assertion or for a key, and nothing keeps a tally per author. A reader
+sees each evidence record by its observations; a policy rule tests the
+observations of a record, never a number of records.
+
 ### 5. The local trust decision is a policy file the reader owns
 
 `$XDG_CONFIG_HOME/hypergumbo/social/policy.toml` says which assertions `pull`
@@ -127,10 +134,12 @@ installs. Its inputs:
 
 - **trusted keys**: assertions by these keys install with no evidence. This is
   today's follow list, carried over unchanged.
-- **evidence rules**: for example, "install an assertion whose `applies_to`
-  matches this repository and that has at least N `supports` records at
-  disclosure `contextual` or higher, from keys in my evidence set, and no
-  record with `true_findings_lost` above zero".
+- **evidence rules**: each tests one record's observations, never a count of
+  records. For example, "install an assertion whose `applies_to` matches this
+  repository when an evidence record from a key in my evidence set, at
+  disclosure `contextual` or higher, observed candidates removed and none of
+  them true findings, and no record from that set observed a true finding
+  lost".
 - **evidence keys**: whose evidence counts. Evidence from unknown keys is shown
   but counts for nothing by default, because keys are free to make (section 8).
 
@@ -153,8 +162,9 @@ Readers already download whole mirrors, so every assertion and every evidence
 record is local after a pull. A new command, `hypergumbo social suggest`,
 matches assertions' `applies_to` against what the profile detects in the
 current repository (languages, dependencies and their versions) and lists the
-matches with their evidence summed by field: supporting and contradicting
-counts, disclosure levels, regressions reported. It installs nothing.
+matches with their evidence records, each shown by its observations (method,
+domain, counts, true findings lost, disclosure) and its author's conclusion.
+It does not sum, score or order them by conclusion. It installs nothing.
 `social adopt <hash>` installs one assertion on the reader's explicit say-so.
 No query leaves the machine, so discovery reveals nothing about the reader's
 repository to anyone.
@@ -210,7 +220,7 @@ freezes it.
   next to supporting evidence instead of being lost.
 - Readers carry more data and more decisions. The default policy keeps today's
   behaviour, so nobody has to write one to keep working.
-- Evidence counts can be gamed by anyone willing to make keys. Section 5's
+- Evidence can be faked by anyone willing to make keys. Section 5's
   default (unknown keys count for nothing) contains that, at the cost of slow
   spread at first.
 - Exact counts from private repositories can leak something about them.
@@ -286,14 +296,14 @@ branch (2026-12-20). The owner's first reading, on 2026-12-20, was yes to 4 and
 
 5. **Matching by dependency name. Proposed: yes, matching on (ecosystem,
    normalized name)**, each suggestion labelled with its basis: declared,
-   declared and imported, or development only. The label is kept on the
-   evidence totals `suggest` shows and on the `adopt` record, so name-only
+   declared and imported, or development only. The label is kept on each
+   evidence record `suggest` shows and on the `adopt` record, so name-only
    adoptions can be checked again once versions are read. Reason: `suggest`
    installs nothing, so a wrong match costs one line the reader ignores, and
    the profile already tells imported frameworks from development-only ones.
    Catch: a name-only match across a major-version split (pydantic 1 against
-   2) suggests an assertion written for the other version, and evidence summed
-   across both versions reads as support in the wrong one. Cost: the profile
+   2) suggests an assertion written for the other version, and evidence from
+   the other version reads as support in the wrong one. Cost: the profile
    builds dependency-name sets and discards them; `RepoProfile` would keep
    them, with per-ecosystem name folding (PEP 503, npm's case sensitivity,
    Maven `group:artifact`, Go `/vN`). Transitive dependencies and renamed
@@ -316,10 +326,20 @@ branch (2026-12-20). The owner's first reading, on 2026-12-20, was yes to 4 and
 
 These need an owner ruling before rollout step 1; none is decided here.
 
-- **The spec lists "No accounts, ratings, or social features" as a non-goal**
-  (`docs/hypergumbo-spec.md` section 2). The social package, and section 7's
-  evidence totals, sit against it. Either the non-goal is narrowed (for
-  example to core, with optional packages excepted) or the package's scope is.
+- **Ruled, 2026-12-20: the spec's non-goal means no accounts holding
+  personally identifying information, and no ratings.** The spec now says so
+  (section 2), and this ADR follows it: sections 3, 4, 5 and 7 forbid counting
+  or ranking evidence conclusions, per assertion or per key. Checked against
+  the ruling on this branch: a key carries no metadata (the public key is the
+  whole identity); envelopes carry no name, address, host or path; the relay
+  commits under a fixed identity and logs no client address; a follow label
+  stays in the reader's own file and is never sent. One place drifts: `publish`
+  sends the overlay's text exactly as written, comments included, so a
+  comment holding a name, an email address or an internal path is published.
+  It is shown before the user agrees, but nothing removes it. Proposed: publish
+  the overlay re-emitted from its parsed form, as `pull` already installs it,
+  so comments never leave the machine. The same care applies to evidence:
+  `limitations` is free text, and `full` disclosure names a repository.
 - **Framework rows remove dead-code findings.** ADR-0061 left `frameworks`
   rows "disclosed, not withheld" on a measurement of verify-claims verdicts,
   flows and caveats, and says "a family later shown to remove a finding gets
