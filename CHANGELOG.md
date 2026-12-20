@@ -18,6 +18,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder.** A file names its target by its `id:` (frameworks) or `language:` key as well as by its file name, and a file that declares `provenance: community` only adds: its framework patterns join the definition instead of replacing it, and its rows never displace a shipped row or the user's own.
 - **Installed packages can add a `hypergumbo` subcommand** through the `hypergumbo.commands` entry-point group. Built-in commands always win, and only the named plugin is loaded.
 
+### Fixed
+
+- **Pydantic validators and serializers are no longer reported as dead code.** A new shipped framework file marks methods decorated `field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator` or `root_validator` as callbacks pydantic runs, so they and the helpers only they call count as reached once pydantic is detected.
+
 ### Development tools and CI
 
 - **Scheduled CI installs `hypergumbo-social` and measures its coverage**, and `check-package-coverage` checks it alone. The release lists leave it out until it is released, and a test keeps every release list from naming it until all of them do.

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Pydantic model hooks.
+#
+# Pydantic calls a model's validators and serializers itself, while it builds
+# a model from input or dumps it. Nothing in the project calls them, so
+# without this file every hook, and every helper only a hook calls, is listed
+# by dead-code-maybe's entrypoint view (and by its default view when the hook
+# is private, `_name`). `event_handler` marks them as callbacks the framework
+# runs: the closest of the entrypoint concepts, since a hook runs when a model
+# is validated or serialized.
+#
+# Covers pydantic v2 (`field_validator`, `model_validator`, `field_serializer`,
+# `model_serializer`) and the v1 names v2 still accepts (`validator`,
+# `root_validator`), bare or as `pydantic.<name>`. `computed_field` is left
+# out: it decorates a property, which the dead-code universe does not count.
+#
+# Measured on two repositories neither written for this file (2026-12-20, from
+# a hypergumbo-social bakeoff): Netflix/dispatch's entrypoint view lost 19
+# false positives, mealie's 102, and no candidate was added.
+
+# ADR-0061: shipped, not maintained by hypergumbo. `retrieved` is the date these
+# rows were last edited, the latest date they can have been checked upstream.
+provenance: community
+retrieved: 2026-12-20
+id: pydantic
+language: python
+
+patterns:
+  - concept: event_handler
+    decorator: "^(pydantic\\.)?(field_validator|model_validator|validator|root_validator|field_serializer|model_serializer)$"
