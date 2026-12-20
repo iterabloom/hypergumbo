@@ -8,7 +8,9 @@ node they are given: down to the first child, across to the next sibling,
 and back up when a node has no sibling left. A cursor made from a node is
 bounded by it, so a walk from a subtree never leaves the subtree. The order
 is pre-order, leftmost child first, anonymous nodes included: the order of a
-stack walk over ``node.children``.
+stack walk over ``node.children``. The first node yielded is the node given,
+the same object (the cursor's ``Node`` for it is a new one), so a caller that
+skips the start by identity (``n is not root``) skips it.
 
 Why a cursor
 ------------
@@ -93,15 +95,22 @@ def iter_tree(root: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
     first_child = cursor.goto_first_child
     next_sibling = cursor.goto_next_sibling
     parent = cursor.goto_parent
-    # ``cursor.node`` is typed Optional for an empty cursor; one made from a
-    # node always stands on a node. Not ``cast``: a call per node visited.
+    # The first node yielded is ``root`` itself, the object the caller holds,
+    # as the ``children`` walk yielded it: a caller may skip it by identity
+    # (``n is not root``), and the cursor's own ``Node`` for it never is.
+    node = root
     while True:
-        yield cursor.node  # type: ignore[misc]
+        yield node
         if first_child():
+            # ``cursor.node`` is typed Optional for an empty cursor; one made
+            # from a node always stands on a node. Not ``cast``: a call per
+            # node visited.
+            node = cursor.node  # type: ignore[assignment]
             continue
         while not next_sibling():
             if not parent():
                 return
+        node = cursor.node  # type: ignore[assignment]
 
 
 def iter_tree_with_context(
@@ -149,14 +158,16 @@ def iter_tree_with_context(
         return
     cursor = root.walk()
     contexts: list[Optional["tree_sitter.Node"]] = [None]
+    node = root  # ``root`` itself first, as in iter_tree
     while True:
-        node = cursor.node  # type: ignore[assignment]  # see iter_tree
         context = contexts[-1]
         yield node, context
         if cursor.goto_first_child():
             contexts.append(node if node.type in context_types else context)
+            node = cursor.node  # type: ignore[assignment]  # see iter_tree
             continue
         while not cursor.goto_next_sibling():
             if not cursor.goto_parent():
                 return
             contexts.pop()
+        node = cursor.node  # type: ignore[assignment]  # see iter_tree

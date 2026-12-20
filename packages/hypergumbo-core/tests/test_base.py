@@ -187,6 +187,20 @@ class TestIterTreeCursorWalk:
             leaf = leaf.children[0]
         assert [_where(n) for n in iter_tree(leaf)] == [_where(leaf)]
 
+    def test_the_node_a_walk_starts_from_is_the_first_node_it_yields(self) -> None:
+        """The walk yields the node it was given, the same object, as the
+        ``children`` walk did: a caller may skip it by identity
+        (``n is not root``), and a fresh ``Node`` for it is never ``root``.
+        Scala's package-form reading skipped a braced package that way, and
+        read every braced ``package p.q { }`` as nested in itself."""
+        root = self._tree().root_node
+        for start in (root, *root.children):
+            assert next(iter_tree(start)) is start
+            assert next(iter_tree_with_context(start, {"function_definition"}))[0] is start
+        main = [c for c in root.children if c.type == "function_definition"][-1]
+        contexts = {id(c) for n, c in iter_tree_with_context(main, {"function_definition"}) if c}
+        assert contexts == {id(main)}
+
     def test_walk_with_context_matches_children_walk(self) -> None:
         root = self._tree().root_node
         types = {"function_definition", "compound_statement"}
