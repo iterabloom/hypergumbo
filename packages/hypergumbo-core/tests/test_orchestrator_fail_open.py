@@ -292,6 +292,44 @@ class TestMemoryExhaustionIsNotContained:
             _all_analyzers.run_all_analyzers(tmp_path)
         assert started == ["oom-first"]
 
+    def test_the_stop_does_not_wait_for_the_main_thread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The worker that runs out of memory stops the queue itself. The main
+        thread learns of it only when it collects that result, and a free worker
+        does not wait for it: held back here until the worker has had time to
+        take the next analyzer, a stop made from the main thread alone came too
+        late (the 3.13 nightly of 76e37453 lost that race on its own)."""
+        import concurrent.futures
+        import time
+
+        started: list[str] = []
+        result = concurrent.futures.Future.result
+
+        def _late(future, timeout=None):
+            try:
+                return result(future, timeout)
+            except MemoryError:
+                time.sleep(0.2)
+                raise
+
+        @register_analyzer("oom-first", priority=10, language_state="no_language")
+        def _oom(root, **kwargs):
+            started.append("oom-first")
+            raise MemoryPressureError("low")
+
+        @register_analyzer("queued", priority=20, language_state="no_language")
+        def _queued(root, **kwargs):
+            started.append("queued")
+            return _healthy_analysis_result("queued")
+
+        _analyzer_registry_mod._discovered = True
+        monkeypatch.setattr(_all_analyzers.os, "cpu_count", lambda: 1)
+        monkeypatch.setattr(concurrent.futures.Future, "result", _late)
+        with pytest.raises(MemoryPressureError):
+            _all_analyzers.run_all_analyzers(tmp_path)
+        assert started == ["oom-first"]
+
     @pytest.mark.parametrize("priorities", [(10, 20), (30, 30)], ids=["serial", "parallel"])
     def test_a_linker_out_of_memory_stops_the_run(self, priorities) -> None:
         @register_linker("oom-ln", priority=priorities[0])
