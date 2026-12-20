@@ -306,6 +306,34 @@ def test_an_unreadable_file_is_skipped_by_a_worker(tmp_path: Path, monkeypatch) 
     assert result.run.failed_files[0]["reason"].startswith("OSError")
 
 
+def test_a_file_gone_after_listing_is_skipped_as_in_one_process(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """The shares are cut by file size; a file deleted between the listing
+    and that measuring counts as empty, keeps its place in its share, and
+    is skipped as a serial run skips it, the other files merged in order."""
+    repo = _repo(tmp_path, [f"f{i:02d}.stub" for i in range(6)])
+    real_find = _Accumulates._find_source_files
+
+    def find_then_delete(self, repo_root: Path):
+        found = list(real_find(self, repo_root))
+        gone = repo_root / "f02.stub"
+        if gone.exists():
+            gone.unlink()
+        return found
+
+    monkeypatch.setattr(_Accumulates, "_find_source_files", find_then_delete)
+    forked, forked_result = _pass1_run(monkeypatch, repo, "2")
+    assert len(forked.pids) == 2
+    assert [f["path"] for f in forked_result.run.failed_files] == ["f02.stub"]
+    (repo / "f02.stub").write_text("")
+    serial, serial_result = _pass1_run(monkeypatch, repo, "1")
+    assert serial.pids == set()
+    assert _canonical(forked_result) == _canonical(serial_result)
+    assert forked.seen == serial.seen
+    assert forked_result.run.files_skipped == serial_result.run.files_skipped == 1
+
+
 class _FileTables(_Stub):
     """Pass 2 of a file adds to a dict, a list and a set it never reads
     (``pass2_file_tables``); a file named ``bad.stub`` adds, then raises."""
