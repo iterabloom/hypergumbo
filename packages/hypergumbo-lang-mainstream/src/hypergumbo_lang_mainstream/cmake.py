@@ -144,7 +144,7 @@ import hashlib
 import posixpath
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Iterator, NamedTuple, Optional, Union
 
 from hypergumbo_core import resolved_by
 from hypergumbo_core.discovery import find_files
@@ -284,12 +284,28 @@ def _target_stable_id(
     )
 
 
+class _TargetDefined(NamedTuple):
+    """A target defined: registered under its lower-cased ``name``."""
+
+    name: str
+    symbol_id: NodeId
+
+
+class _TargetLinked(NamedTuple):
+    """A ``target_link_libraries``, read against the registry as it stands
+    at this step (``_cmake_link_edges``)."""
+
+    target: str
+    dependencies: list[str]
+    line: int
+
+
 #: One step of a file's ``target_registry`` work, in file order
-#: (``_process_cmake_tree``): ``("define", name, id)`` registers a target
-#: under its lower-cased name, ``("link", target, dependencies, line)`` is a
-#: ``target_link_libraries`` read against the registry as it stands then
-#: (``_cmake_link_edges``).
-_CMakeTargetStep = tuple[Any, ...]
+#: (``_process_cmake_tree``). Two record types, built by keyword, rather than
+#: tagged tuples: the id-construction check follows ``step.symbol_id`` to the
+#: ``sym.id`` passed for it, where a tuple's third item is the id of a
+#: definition and the dependency list of a link alike.
+_CMakeTargetStep = Union[_TargetDefined, _TargetLinked]
 
 
 def _process_cmake_tree(
@@ -344,7 +360,7 @@ def _process_cmake_tree(
                     origin=PASS_ID,
                 )
                 declared.add_symbol(sym)
-                target_steps.append(("define", project_name.lower(), sym.id))
+                target_steps.append(_TargetDefined(name=project_name.lower(), symbol_id=sym.id))
 
             elif cmd_name == "add_library" and args:
                 # Library target
@@ -371,7 +387,7 @@ def _process_cmake_tree(
                     origin=PASS_ID,
                 )
                 declared.add_symbol(sym)
-                target_steps.append(("define", lib_name.lower(), sym.id))
+                target_steps.append(_TargetDefined(name=lib_name.lower(), symbol_id=sym.id))
 
             elif cmd_name == "add_executable" and args:
                 # Executable target
@@ -398,14 +414,16 @@ def _process_cmake_tree(
                     origin=PASS_ID,
                 )
                 declared.add_symbol(sym)
-                target_steps.append(("define", exe_name.lower(), sym.id))
+                target_steps.append(_TargetDefined(name=exe_name.lower(), symbol_id=sym.id))
 
             elif cmd_name == "target_link_libraries" and len(args) >= 2:
                 # Link dependency edges (``_cmake_link_edges``)
                 target_name = args[0]
                 start_line = node.start_point[0] + 1
 
-                target_steps.append(("link", target_name, args[1:], start_line))
+                target_steps.append(_TargetLinked(
+                    target=target_name, dependencies=args[1:], line=start_line,
+                ))
 
             elif cmd_name == "add_subdirectory" and args:
                 # Subdirectory include
@@ -500,7 +518,7 @@ def _process_cmake_tree(
                         # The whole ``function_def`` (command, body, end
                         # command) is its shape (WI-gifak decision D6).
                         declared.add_symbol(sym, node)
-                        target_steps.append(("define", func_name.lower(), sym.id))
+                        target_steps.append(_TargetDefined(name=func_name.lower(), symbol_id=sym.id))
                     break
 
         elif node.type == "macro_def":
@@ -543,7 +561,7 @@ def _process_cmake_tree(
                         # The whole ``macro_def`` (command, body, end
                         # command) is its shape (WI-gifak decision D6).
                         declared.add_symbol(sym, node)
-                        target_steps.append(("define", macro_name.lower(), sym.id))
+                        target_steps.append(_TargetDefined(name=macro_name.lower(), symbol_id=sym.id))
                     break
 
 
@@ -559,11 +577,10 @@ def _cmake_link_edges(
     above it)."""
     edges: list[Edge] = []
     for step in target_steps:
-        if step[0] == "define":
-            _, name, symbol_id = step
-            target_registry[name] = symbol_id
+        if isinstance(step, _TargetDefined):
+            target_registry[step.name] = step.symbol_id
             continue
-        _, target_name, dependencies, start_line = step
+        target_name, dependencies, start_line = step.target, step.dependencies, step.line
         # Get source target ID
         src_id = target_registry.get(target_name.lower())
         if src_id:
@@ -706,6 +723,7 @@ def _resolved_paths(written: str, rel_path: str, source_dirs: set[str]) -> set[s
 
 def _scan_cmake_scope(info: _CMakeFile) -> None:
     """Fill ``info``'s include / add_subdirectory / module-path facts."""
+    assert info.root is not None, "read while the file's tree is held"
     for node in iter_tree(info.root):
         if node.type != "normal_command":
             continue
@@ -927,6 +945,7 @@ def _cmake_call_edges(
     }
     file_id = make_file_id("cmake", info.rel_path)
     edges: list[Edge] = []
+    assert info.root is not None, "edges_of parses it again first (_cmake_root)"
     for node in iter_tree(info.root):
         if node.type != "normal_command":
             continue

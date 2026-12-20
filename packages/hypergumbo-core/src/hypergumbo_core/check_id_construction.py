@@ -956,15 +956,16 @@ def _container_writes_of(node: ast.AST) -> list[tuple[str, ast.expr]]:
 
 def _attribute_writes_of(node: ast.AST) -> list[tuple[str, ast.expr]]:
     """``(attribute name, value)`` for ``obj.attr = v`` and for a keyword a
-    class is constructed with (a callee spelled with a capital):
-    ``Emission(action_symbol_id=v)``. Matched by name in the module."""
+    class is constructed with (a callee spelled with a capital, after any
+    leading underscores of a private class): ``Emission(action_symbol_id=v)``,
+    ``_Include(stylesheet_id=v)``. Matched by name in the module."""
     found: list[tuple[str, ast.expr]] = []
     if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         found.extend(
             (t.attr, node.value) for t in targets if isinstance(t, ast.Attribute)
         )
-    elif isinstance(node, ast.Call) and (_callee_name(node) or "")[:1].isupper():
+    elif isinstance(node, ast.Call) and (_callee_name(node) or "").lstrip("_")[:1].isupper():
         found.extend(
             (k.arg, k.value) for k in node.keywords if k.arg is not None
         )

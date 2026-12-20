@@ -69,7 +69,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, NamedTuple, Optional
 
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     file_outcome,
     files_in_workers,
@@ -446,9 +446,11 @@ def _extract_include(
 
     rel_path = path.relative_to(repo_root)
     line = node.start_point[0] + 1
+    # By keyword: the id-construction check reads a field at the values
+    # passed for it by name.
     edges.append(_Include(
-        make_file_id("scss", str(rel_path)), mixin_name, line,
-        mixin_definitions.get(mixin_name),
+        stylesheet_id=make_file_id("scss", str(rel_path)), mixin_name=mixin_name,
+        line=line, own_definition=mixin_definitions.get(mixin_name),
     ))
 
 
@@ -457,7 +459,7 @@ class _Include(NamedTuple):
     the line, and the id of the mixin of that name the file itself defined
     before the include (``None`` if it defined none)."""
 
-    stylesheet_id: str
+    stylesheet_id: NodeId
     mixin_name: str
     line: int
     own_definition: Optional[str]
