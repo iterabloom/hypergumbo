@@ -69,7 +69,7 @@ import gc
 import importlib
 import itertools
 import os
-import pickle
+import pickle  # nosec B403 - unpickles only our own forked children's output
 import selectors
 import sys
 import warnings
@@ -258,7 +258,7 @@ def _result(raw: bytes) -> Optional[Any]:
     if not raw:
         return None
     try:
-        result, added = pickle.loads(raw)  # noqa: S301 - written by our own child
+        result, added = pickle.loads(raw)  # noqa: S301 - written by our own child  # nosec B301
     except Exception:  # pragma: no cover - a child killed mid-write
         return None
     for name, entries in added.items():

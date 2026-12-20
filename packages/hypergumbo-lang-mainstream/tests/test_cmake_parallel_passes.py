@@ -12,12 +12,15 @@ from pathlib import Path
 import pytest
 
 import hypergumbo_core.forked_workers as forked_workers
+from hypergumbo_core.ir import NodeId
 from hypergumbo_core.parallel_parity import output_of
 from hypergumbo_lang_mainstream.cmake import (
     CMakeAnalyzer,
     _CMakeFile,
     _cmake_link_edges,
     _cmake_root,
+    _TargetDefined,
+    _TargetLinked,
 )
 
 FILES = {
@@ -60,9 +63,9 @@ def test_forked_passes_give_the_serial_output(
 def test_a_link_reads_the_registry_as_it_stands_at_its_step() -> None:
     registry: dict[str, str] = {"core": "cmake:core"}
     edges = _cmake_link_edges([
-        ("link", "lib", ["PRIVATE", "core"], 1),  # no ``lib`` yet: no edge
-        ("define", "lib", "cmake:lib"),
-        ("link", "LIB", ["core", "zlib"], 3),
+        _TargetLinked(target="lib", dependencies=["PRIVATE", "core"], line=1),  # no ``lib`` yet
+        _TargetDefined(name="lib", symbol_id=NodeId("cmake:lib")),
+        _TargetLinked(target="LIB", dependencies=["core", "zlib"], line=3),
     ], registry, "run")
     assert [(e.src, e.dst.startswith("cmake:core"), e.is_resolved) for e in edges] == [
         ("cmake:lib", True, True), ("cmake:lib", False, False),

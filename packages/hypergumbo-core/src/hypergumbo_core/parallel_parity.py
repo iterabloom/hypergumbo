@@ -64,7 +64,7 @@ import importlib.metadata
 import inspect
 import json
 import os
-import pickle
+import pickle  # nosec B403 - unpickles only our own forked children's output
 import sys
 import tempfile
 import textwrap
@@ -73,7 +73,7 @@ import traceback
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, Optional, Sequence, TypeGuard
 
 from . import forked_workers
 
@@ -242,7 +242,8 @@ def _in_child(fn: Callable[[], Any]) -> tuple[bool, Any]:
     _, status = os.waitpid(pid, 0)
     if not data:
         return False, f"the child died (exit status {os.waitstatus_to_exitcode(status)})"
-    return pickle.loads(data)  # noqa: S301 - written by our own child
+    outcome: tuple[bool, Any] = pickle.loads(data)  # noqa: S301 - written by our own child  # nosec B301
+    return outcome
 
 
 def _run(make: Callable[[], Any], root: Path, workers: int, trial: bool) -> Run:
@@ -328,9 +329,11 @@ def _path_parts(node: ast.AST) -> Optional[tuple[str, ...]]:
 _BARE_NAMES = frozenset({"Dockerfile", "Makefile", "makefile", "GNUmakefile", "BUILD", "BUCK"})
 
 
-def _a_file(parts: Optional[tuple[str, ...]]) -> bool:
+def _a_file(parts: Optional[tuple[str, ...]]) -> TypeGuard[tuple[str, ...]]:
     """Whether ``parts`` names a file (it has a suffix, or a known bare name)."""
-    return bool(parts) and ("." in parts[-1] or parts[-1] in _BARE_NAMES)
+    if not parts:
+        return False
+    return "." in parts[-1] or parts[-1] in _BARE_NAMES
 
 
 def _string_names(nodes: Iterable[ast.AST]) -> dict[str, str]:
@@ -430,12 +433,13 @@ def opted_in(cls: type) -> bool:
         "keeps_no_pass_state", "declares_pass1_state", "own_loop_in_workers"))
 
 
-def load(spec: str) -> Callable[[], Any]:
+def load(spec: str) -> type:
     """The analyzer class named by ``module.path:Name``, or by a bare class
     name among :func:`tree_sitter_analyzers`."""
     module, _, attr = spec.partition(":")
     if attr:
-        return getattr(importlib.import_module(module), attr)
+        named: type = getattr(importlib.import_module(module), attr)
+        return named
     for cls in tree_sitter_analyzers():
         if cls.__name__ == spec:
             return cls
@@ -473,7 +477,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             roots = list(args.root)
             if not roots:
                 root = Path(scratch) / cls.__name__
-                if not sum(harvest(t, root) for t in test_files_of(cls)):
+                harvested = 0
+                for test_file in test_files_of(cls):
+                    harvested += harvest(test_file, root)
+                if not harvested:
                     print(f"no input: {cls.__name__} (its tests write no files)")
                     worst = 1
                     continue

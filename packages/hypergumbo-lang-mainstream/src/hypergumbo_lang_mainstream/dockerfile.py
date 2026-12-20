@@ -47,7 +47,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult, TreeSitterAnalyzer, file_outcome, files_in_workers, find_child_by_type,
     iter_tree, make_symbol_id, node_text,
@@ -150,9 +150,9 @@ def _extract_arg_name(arg_instruction: "tree_sitter.Node", source: bytes) -> Opt
 #: instructions (:func:`_link_stages`): ``("stage", name, stage_id, line)``
 #: registers a stage under its lower-cased name, ``("from", image, stage_id,
 #: line)`` is a ``FROM`` of that stage naming an image, ``("copy", stage,
-#: stage_id, line)`` a ``COPY --from`` in that stage (``stage_id`` empty
-#: before the file's first stage).
-_StageStep = tuple[str, str, str, int]
+#: stage_id, line)`` a ``COPY --from`` in that stage (none before the file's
+#: first stage: such a copy links nothing).
+_StageStep = tuple[str, str, NodeId, int]
 
 
 def _dockerfile_tree_symbols(
@@ -341,7 +341,8 @@ def _dockerfile_tree_symbols(
                         break
 
                 start_line = node.start_point[0] + 1
-                steps.append(("copy", from_stage.lower(), current_stage_id or "", start_line))
+                if current_stage_id:
+                    steps.append(("copy", from_stage.lower(), current_stage_id, start_line))
 
 
 def _link_stages(
