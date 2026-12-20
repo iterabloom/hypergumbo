@@ -670,6 +670,18 @@ class RunStatus:
 STATUS = RunStatus()
 
 
+def _status_after_fork() -> None:
+    """In a forked child (``forked_workers``): a new lock, since the
+    heartbeat thread may have held the old one at the fork and does not
+    exist here to release it; and no live line, which is the parent's."""
+    STATUS._lock = threading.RLock()
+    STATUS._live = False
+
+
+if hasattr(os, "register_at_fork"):  # pragma: no branch - every POSIX Python
+    os.register_at_fork(after_in_child=_status_after_fork)
+
+
 def begin(progress: bool) -> bool:
     """Module-level ``RunStatus.begin`` on the process-wide status."""
     return STATUS.begin(progress)

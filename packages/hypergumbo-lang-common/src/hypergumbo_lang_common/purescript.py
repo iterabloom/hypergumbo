@@ -69,6 +69,7 @@ from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Sy
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     AnalysisResult, FileAnalysis, TreeSitterAnalyzer, make_symbol_id,
+    file_outcome, files_in_workers,
     populate_docstrings_from_tree, skipping_failed_file, stamp_shape_ids,
 )
 from hypergumbo_core.analyze.edge_target import external_target
@@ -276,43 +277,73 @@ class _PureScriptExtractor:
             toolchain=_get_python_toolchain(),
         )
 
-        # Pass 1: Collect all symbols
-        for path in ps_files:
+        # Pass 1: Collect all symbols. Each file's symbols, and the function
+        # each of its equations folds into, read only the file, so forked
+        # workers may share the files out (``files_in_workers``): a file
+        # starts from empty ``symbols`` and ``_equation_owner`` and returns
+        # them, and they are added here in file order.
+        def symbols_of(
+            path: Path,
+        ) -> Optional[tuple[bool, list[Symbol], dict[tuple[str, int], NodeId]]]:
+            """``(failed, symbols, equation owners)``; ``None`` for a file
+            that could not be read."""
             try:
                 content = path.read_bytes()
             except OSError:  # pragma: no cover
-                continue
-            before = len(self.symbols)
+                return None
+            self.symbols, self._equation_owner = [], {}
             with skipping_failed_file(run, self._rel(path), "symbols") as failure:
                 tree = parser.parse(content)
                 self._current_module = None
                 self._file = FileAnalysis()
                 self._extract_symbols(tree.root_node, path)
-                self._file.symbols = self.symbols[before:]
+                self._file.symbols = self.symbols
                 stamp_shape_ids(self._file)
-                populate_docstrings_from_tree(tree.root_node, content, self.symbols[before:])
-            if failure.failed:
-                del self.symbols[before:]
+                populate_docstrings_from_tree(tree.root_node, content, self.symbols)
+            # A file whose reading raises adds no symbol; the owners of the
+            # equations it read are kept, as they always were.
+            return failure.failed, [] if failure.failed else self.symbols, self._equation_owner
+
+        symbols: list[Symbol] = []
+        equation_owner: dict[tuple[str, int], NodeId] = {}
+        symbol_outcomes = files_in_workers(ps_files, symbols_of, run)
+        for index, path in enumerate(ps_files):
+            read = file_outcome(symbol_outcomes, index, path, symbols_of, run)
+            if read is None:  # pragma: no cover - the file could not be read
+                continue
+            failed, file_symbols, file_owners = read
+            symbols.extend(file_symbols)
+            equation_owner.update(file_owners)
+            if failed:
                 run.files_skipped += 1
+        self.symbols, self._equation_owner = symbols, equation_owner
 
         # Build symbol registry
         for sym in self.symbols:
             self._symbol_registry[sym.name] = sym.id
 
-        # Pass 2: Extract edges
-        for path in ps_files:
+        # Pass 2: Extract edges. Each file's edges read the file and the
+        # tables Pass 1 built and change nothing else, so forked workers may
+        # share the files out: a file starts from empty ``edges`` and returns
+        # them, and they are added here in file order.
+        def edges_of(path: Path) -> Optional[list[Edge]]:
             try:
                 content = path.read_bytes()
             except OSError:  # pragma: no cover
-                continue
-            before = len(self.edges)
+                return None
+            self.edges = []
             # A file whose edges raise keeps its symbols and adds no edge.
             with skipping_failed_file(run, self._rel(path), "edges") as failure:
                 tree = parser.parse(content)
                 self._current_module = None
                 self._extract_edges(tree.root_node, path)
-            if failure.failed:
-                del self.edges[before:]
+            return None if failure.failed else self.edges
+
+        edges: list[Edge] = []
+        edge_outcomes = files_in_workers(ps_files, edges_of, run)
+        for index, path in enumerate(ps_files):
+            edges.extend(file_outcome(edge_outcomes, index, path, edges_of, run) or ())
+        self.edges = edges
 
         run.duration_ms = int((time.time() - start_time) * 1000)
 
@@ -654,6 +685,8 @@ class PureScriptAnalyzer(TreeSitterAnalyzer):
     lang = "purescript"
     file_patterns: ClassVar[list[str]] = ["**/*.purs"]
     language_pack_name = "purescript"
+    # Both passes of analyze() run per file in forked workers (files_in_workers).
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
         """Run PureScript analysis with cross-file symbol registry."""

@@ -122,6 +122,22 @@ class RequirementsAnalyzer(TreeSitterAnalyzer):
         self._pending_edges: list[Edge] = []
         return super().analyze(repo_root, max_files)
 
+    #: Pass 1 of a file only appends the file's dependency edges to
+    #: ``_pending_edges``, so it may run in forked workers; Pass 2 keeps
+    #: nothing of its own.
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run's state from ``self`` as Pass 1 left it. Pass 2 may
+    #: run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> list[Edge]:
+        self._pending_edges = []
+        return self._pending_edges
+
+    def merge_pass1_state(self, state: list[Edge]) -> None:
+        self._pending_edges.extend(state)
+
+
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
         """Yield requirements files using multi-pattern discovery."""
         yield from find_requirements_files(repo_root)

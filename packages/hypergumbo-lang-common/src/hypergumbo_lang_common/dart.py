@@ -2563,6 +2563,13 @@ class DartAnalyzer(TreeSitterAnalyzer):
     file_patterns: ClassVar[list[str]] = ["*.dart"]
     language_pack_name = "dart"
     create_file_symbols = True
+    #: Pass 1 only adds to the heritage records and the run facts' per-file
+    #: tables; Pass 2 reads them and keeps nothing: both passes may run in
+    #: forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run facts from ``self`` and writes nothing. Pass 2 may
+    #: run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     #: WI-lahub: heritage clauses recorded in Pass 1, resolved in
     #: ``post_process`` once every file's classes and mixins exist. A list only
@@ -2616,6 +2623,26 @@ class DartAnalyzer(TreeSitterAnalyzer):
             self._facts.import_scopes[rel_path] = _dart_import_scope(
                 directives, rel_path, self._facts.packages)
         return analysis
+
+    def fresh_pass1_state(self) -> "tuple[list[_HeritageRef], _DartRunFacts]":
+        """Empty Pass-1 records, put on ``self`` for a forked worker. A
+        worker sends them back with its files' analyses, in one message, so
+        the symbols they hold are those analyses' symbols."""
+        packages = self._facts.packages if self._facts is not None else {}
+        self._heritage_refs, self._facts = [], _DartRunFacts(packages=packages)
+        return self._heritage_refs, self._facts
+
+    def merge_pass1_state(self, state: "tuple[list[_HeritageRef], _DartRunFacts]") -> None:
+        """Add a worker's records to the run's, in file order."""
+        refs, facts = state
+        if self._heritage_refs is not None:
+            self._heritage_refs.extend(refs)
+        if self._facts is not None:
+            self._facts.directives.update(facts.directives)
+            self._facts.top_level.update(facts.top_level)
+            self._facts.symbols.update(facts.symbols)
+            self._facts.import_scopes.update(facts.import_scopes)
+
 
     def post_process(
         self,

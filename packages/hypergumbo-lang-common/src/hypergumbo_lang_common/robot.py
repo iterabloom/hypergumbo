@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import posixpath
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TYPE_CHECKING, ClassVar
 
@@ -81,6 +82,8 @@ from hypergumbo_core.analyze.base import (
     skipping_failed_file,
     AnalysisResult,
     TreeSitterAnalyzer,
+    file_outcome,
+    files_in_workers,
     make_doc_stable_id,
     make_doc_symbol_ids,
     make_file_id,
@@ -759,6 +762,21 @@ class _RobotExtractor:
         return _NONE, None, None
 
 
+@dataclass
+class _RobotRead:
+    """What Pass 1 gives for one file: its symbols and imports edges, its
+    entries in the run's tables (``_RobotExtractor``), and whether it was
+    read whole (counted as analyzed)."""
+
+    symbols: list[Symbol]
+    edges: list[Edge]
+    keywords: dict[str, dict[str, list[Symbol]]]
+    suites: set[str]
+    resources: dict[str, list[str]]
+    declared_at: dict[tuple[str, int], NodeId]
+    analyzed: bool
+
+
 class RobotAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based analyzer for Robot Framework files.
 
@@ -769,6 +787,8 @@ class RobotAnalyzer(TreeSitterAnalyzer):
     lang = "robot"
     file_patterns: ClassVar[list[str]] = ["**/*.robot", "**/*.resource"]
     grammar_module = "tree_sitter_robot"
+    # Both passes of analyze() run per file in forked workers (files_in_workers).
+    own_loop_in_workers: ClassVar[bool] = True
 
     def _create_parser(self) -> "tree_sitter.Parser":
         """Create Robot Framework parser from standalone grammar."""
@@ -818,24 +838,68 @@ class RobotAnalyzer(TreeSitterAnalyzer):
             version=PASS_VERSION,
             toolchain=_get_python_toolchain(),
         )
-        # Pass 1: Extract symbols
-        for path in files:
+        # Pass 1: Extract symbols. A file's symbols, imports edges and its
+        # entries in the run's tables (its keywords, whether it is a suite,
+        # its resources, its definitions by line) read only the file and the
+        # tree's file ids, so forked workers may share the files out
+        # (``files_in_workers``): a file starts from empty tables and returns
+        # them (what it made before an error included), and they are added
+        # here in file order.
+        def symbols_of(path: Path) -> _RobotRead:
+            extractor._symbols, extractor._edges = [], []
+            extractor._keywords, extractor._suites = {}, set()
+            extractor._resources, extractor._declared_at = {}, {}
+            analyzed = False
             with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
-                before = len(extractor._symbols)
                 extractor.extract_symbols(tree.root_node, path)
-                populate_docstrings_from_tree(tree.root_node, content, extractor._symbols[before:])
-                extractor._files_analyzed += 1
+                populate_docstrings_from_tree(tree.root_node, content, extractor._symbols)
+                analyzed = True
+            return _RobotRead(
+                extractor._symbols, extractor._edges, extractor._keywords,
+                extractor._suites, extractor._resources, extractor._declared_at, analyzed,
+            )
+
+        symbols: list[Symbol] = []
+        edges: list[Edge] = []
+        keywords: dict[str, dict[str, list[Symbol]]] = {}
+        suites: set[str] = set()
+        resources: dict[str, list[str]] = {}
+        declared_at: dict[tuple[str, int], NodeId] = {}
+        symbol_outcomes = files_in_workers(files, symbols_of, run)
+        for index, path in enumerate(files):
+            read = file_outcome(symbol_outcomes, index, path, symbols_of, run)
+            symbols.extend(read.symbols)
+            edges.extend(read.edges)
+            keywords.update(read.keywords)
+            suites.update(read.suites)
+            resources.update(read.resources)
+            declared_at.update(read.declared_at)
+            extractor._files_analyzed += int(read.analyzed)
+        extractor._symbols, extractor._edges = symbols, edges
+        extractor._keywords, extractor._suites = keywords, suites
+        extractor._resources, extractor._declared_at = resources, declared_at
 
         extractor.index_executing_suites()
 
-        # Pass 2: Extract edges
-        for path in files:
+        # Pass 2: Extract edges. Each file's calls read the file and the
+        # tables Pass 1 built and change nothing else, so forked workers may
+        # share the files out: a file starts from no edges and no enclosing
+        # definition and returns its edges (those made before an error
+        # included), added here in file order.
+        def edges_of(path: Path) -> list[Edge]:
+            extractor._edges, extractor._current_container = [], None
             with skipping_failed_file(run, str(path.relative_to(repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 extractor.extract_edges(tree.root_node, path)
+            return extractor._edges
+
+        edge_outcomes = files_in_workers(files, edges_of, run)
+        for index, path in enumerate(files):
+            edges.extend(file_outcome(edge_outcomes, index, path, edges_of, run))
+        extractor._edges = edges
 
         duration_ms = int((time.time() - start_time) * 1000)
 

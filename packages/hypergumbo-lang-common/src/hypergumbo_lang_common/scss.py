@@ -12,8 +12,10 @@ Uses TreeSitterAnalyzer base class for grammar checking and parser creation.
 2. Extracts variables, mixins, functions, and rule sets
 3. Links mixin includes (@include) to mixin definitions
 
-``ScssAnalyzer.analyze()`` is overridden to do a single pass per file
-(symbols and edges together) with one mixin table shared across all files.
+``ScssAnalyzer.analyze()`` is overridden to read each file once (its
+symbols and its ``@include`` sites; forked workers may share the reads out)
+and then, in file order, to draw each file's includes against the mixins
+that file defined before the include and those the files before it defined.
 An ``@include`` is resolved against the mixins seen so far, so an include
 processed before its mixin's definition (later in the same file, or in a
 file walked later) gets the dangling target even though the mixin exists.
@@ -66,11 +68,13 @@ Why This Design
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Optional
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, Optional
 
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     skipping_failed_file,
     AnalysisResult,
     TreeSitterAnalyzer,
@@ -169,7 +173,7 @@ def _extract_scss_symbols(
     path: Path,
     repo_root: Path,
     declared: FileAnalysis,
-    edges: list[Edge],
+    edges: list[_Include],
     execution_id: str,
     mixin_definitions: dict[str, str],
 ) -> None:
@@ -423,10 +427,15 @@ def _extract_rule_set(
 
 def _extract_include(
     node: "tree_sitter.Node", path: Path, repo_root: Path,
-    declared: FileAnalysis, edges: list[Edge],
+    declared: FileAnalysis, edges: list[_Include],
     execution_id: str, mixin_definitions: dict[str, str],
 ) -> None:
-    """Extract a mixin include and create edge."""
+    """Record a mixin include, for :func:`_include_edge` to draw.
+
+    The include is kept with the id of the mixin of its name that its own
+    file defined before it, if any: a file may be read in a forked worker,
+    which cannot see what the files before it defined. The run adds those
+    (``ScssAnalyzer.analyze``) when it draws the edge."""
     mixin_name = ""
 
     for child in node.children:
@@ -439,30 +448,61 @@ def _extract_include(
 
     rel_path = path.relative_to(repo_root)
     line = node.start_point[0] + 1
+    # By keyword: the id-construction check reads a field at the values
+    # passed for it by name.
+    edges.append(_Include(
+        stylesheet_id=make_file_id("scss", str(rel_path)), mixin_name=mixin_name,
+        line=line, own_definition=mixin_definitions.get(mixin_name),
+    ))
 
+
+class _Include(NamedTuple):
+    """One ``@include`` of a file: the stylesheet's id, the mixin's name,
+    the line, and the id of the mixin of that name the file itself defined
+    before the include (``None`` if it defined none)."""
+
+    stylesheet_id: NodeId
+    mixin_name: str
+    line: int
+    own_definition: Optional[str]
+
+
+def _include_edge(
+    include: _Include, mixin_definitions: dict[str, str], execution_id: str,
+) -> Edge:
+    """The ``includes`` edge of ``include``, where ``mixin_definitions`` holds
+    the mixins the files before its file defined."""
     # Cluster E sub-case (b) per audit-findings 0010: per-include Symbol
     # was redundant. Edge src is now the stylesheet file id; edge is
     # emitted unconditionally — when the mixin isn't defined in the
     # local file, dst is a 5-part dangling id so unresolved-include
     # cases keep their representation in the graph.
-    stylesheet_id = make_file_id("scss", str(rel_path))
-    dst = mixin_definitions.get(
-        mixin_name, f"scss:mixin:{mixin_name}:1-1:{mixin_name}:mixin"
-    )
-    edge = Edge.create(
-        src=stylesheet_id,
-        dst=dst,
+    mixin_name = include.mixin_name
+    dst = include.own_definition or mixin_definitions.get(mixin_name)
+    return Edge.create(
+        src=include.stylesheet_id,
+        dst=dst or f"scss:mixin:{mixin_name}:1-1:{mixin_name}:mixin",
         edge_type="includes",
-        line=line,
+        line=include.line,
         origin=PASS_ID,
         origin_run_id=execution_id,
         evidence_type="include",
         # ADR-0039: the include is certain, so it derives the base;
         # a target defined elsewhere is unresolved (ADR-0037).
-        is_resolved=mixin_name in mixin_definitions,
+        is_resolved=dst is not None,
         meta={"mixin_name": mixin_name, "ref_construct": "sass_mixin"},
     )
-    edges.append(edge)
+
+
+class _ScssFile(NamedTuple):
+    """What reading one file gave: its symbols (``None`` if the reading
+    raised before they were complete), its includes and the mixins it
+    defined (as far as it got), and whether the whole reading succeeded."""
+
+    symbols: Optional[list[Symbol]]
+    includes: list[_Include]
+    mixin_definitions: dict[str, str]
+    analyzed: bool
 
 
 class ScssAnalyzer(TreeSitterAnalyzer):
@@ -471,6 +511,8 @@ class ScssAnalyzer(TreeSitterAnalyzer):
     lang = "scss"
     file_patterns: ClassVar[list[str]] = ["*.scss", "*.sass"]
     language_pack_name = "scss"
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """Override analyze for SCSS's single-pass mixin tracking."""
@@ -509,7 +551,11 @@ class ScssAnalyzer(TreeSitterAnalyzer):
         files_analyzed = 0
         mixin_definitions: dict[str, str] = {}  # mixin name -> symbol id
 
-        for path in files:
+        def read(path: Path) -> _ScssFile:
+            file_symbols: Optional[list[Symbol]] = None
+            includes: list[_Include] = []
+            defined: dict[str, str] = {}
+            analyzed = False
             with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
@@ -519,13 +565,30 @@ class ScssAnalyzer(TreeSitterAnalyzer):
                 declared = FileAnalysis()
                 _extract_scss_symbols(
                     tree.root_node, path, repo_root,
-                    declared, edges, run.execution_id, mixin_definitions,
+                    declared, includes, run.execution_id, defined,
                 )
                 # This analyze() replaces the base loop: run its shape step here.
                 stamp_shape_ids(declared)
-                symbols.extend(declared.symbols)
+                file_symbols = declared.symbols
                 populate_docstrings_from_tree(tree.root_node, content, declared.symbols)
-                files_analyzed += 1
+                analyzed = True
+            return _ScssFile(file_symbols, includes, defined, analyzed)
+
+        # A file's reading sees only the file: forked workers may share the
+        # files out (``files_in_workers``). Its includes are drawn here, in
+        # file order, against the mixins the files before it defined, as a
+        # serial loop draws them.
+        outcomes = files_in_workers(files, read, run)
+        for index, path in enumerate(files):
+            found = file_outcome(outcomes, index, path, read, run)
+            edges.extend(
+                _include_edge(include, mixin_definitions, run.execution_id)
+                for include in found.includes
+            )
+            mixin_definitions.update(found.mixin_definitions)
+            if found.symbols is not None:
+                symbols.extend(found.symbols)
+            files_analyzed += found.analyzed
 
         run.duration_ms = int((_time.time() - start_time) * 1000)
         run.files_analyzed = files_analyzed

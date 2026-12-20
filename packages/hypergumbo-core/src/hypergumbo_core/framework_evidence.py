@@ -14,8 +14,10 @@ label takes two pieces of evidence besides the name (the owner's rule):
    are one; Java, Kotlin, Scala and Groovy; C and C++; C# and F#), since a
    JVM framework's annotations are written the same from Kotlin as from
    Java, and a Vue or Svelte file's script is JavaScript. ``multi`` (and a
-   missing value) names no language: the twelve convention files apply to
-   every language, row by row. :func:`language_family` is the rule;
+   missing value) names no language: the eight convention files that say
+   ``multi`` apply to every language, row by row (the other four,
+   ``go-net-http``, ``node-http``, ``python-http-server`` and ``otp``, name
+   their language). :func:`language_family` is the rule;
    ``framework_patterns`` applies it to definition rows and usage rows alike.
 
 2. The framework is imported or declared. The repository-level half is the

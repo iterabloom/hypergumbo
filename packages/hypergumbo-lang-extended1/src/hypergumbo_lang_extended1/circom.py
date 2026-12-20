@@ -799,6 +799,35 @@ class CircomTreeSitterAnalyzer(TreeSitterAnalyzer):
             self._record = None
             self._scope = None
 
+    #: Pass 1 only adds to the run's record; Pass 2 reads the scope built
+    #: from it (:meth:`pass2_facts`) and keeps nothing else: both passes may
+    #: run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> _Pass1Record:
+        """An empty record, put on ``self`` for a forked worker. A worker
+        sends it back with its files' analyses, in one message, so the
+        symbols it holds are those analyses' symbols."""
+        self._record = _Pass1Record()
+        return self._record
+
+    def merge_pass1_state(self, state: _Pass1Record) -> None:
+        """Add a worker's record to the run's, in file order."""
+        record = self._pass1_record()
+        record.symbols_by_path.update(state.symbols_by_path)
+        record.signal_owners.update(state.signal_owners)
+        record.includes.update(state.includes)
+
+    def pass2_facts(self) -> tuple[()]:
+        """Build the run's scope here, once, before Pass 2, from the whole
+        record (the first file of Pass 2 would build the same one), so
+        forked workers share it rather than each building it."""
+        self._scope = _CircomScope(self._pass1_record())
+        return ()
+
     def _pass1_record(self) -> _Pass1Record:
         if self._record is None:  # pragma: no cover - analyze() sets it
             self._record = _Pass1Record()

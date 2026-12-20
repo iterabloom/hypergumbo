@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **470** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 182 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **81335** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 19878, of which 11350 are functions, methods or classes
-- **331313** edges, test code included, by type:
-  - calls: 184639
-  - contains: 75669
-  - imports: 30148
-  - references: 19399
-  - instantiates: 15743
-  - module_attr_ref: 3308
-  - other: 2407
+- **474** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 186 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **82367** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20432, of which 11616 are functions, methods or classes
+- **335184** edges, test code included, by type:
+  - calls: 186356
+  - contains: 76596
+  - imports: 30697
+  - references: 19715
+  - instantiates: 15926
+  - module_attr_ref: 3340
+  - other: 2554
 
 ## Package Architecture
 
@@ -286,17 +286,17 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | `node_text` | function | 1865.8 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1207.0 | hypergumbo_core/ir.py |
-| `TreeSitterAnalyzer` | class | 1042.0 | hypergumbo_core/analyze/base.py |
+| `TreeSitterAnalyzer` | class | 1104.0 | hypergumbo_core/analyze/base.py |
+| `iter_tree` | function | 1083.2 | hypergumbo_core/tree_walk.py |
 | `Edge` | class | 952.1 | hypergumbo_core/ir.py |
-| `iter_tree` | function | 918.7 | hypergumbo_core/analyze/base.py |
 | `AnalysisRun` | class | 893.5 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 730.3 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 651.8 | hypergumbo_core/discovery.py |
-| `AnalysisResult` | class | 634.3 | hypergumbo_core/analyze/base.py |
+| `AnalysisResult` | class | 630.8 | hypergumbo_core/analyze/base.py |
 | `register_analyzer` | function | 594.2 | hypergumbo_core/analyze/registry.py |
 | `find_child_by_type` | function | 548.0 | hypergumbo_core/analyze/base.py |
-| `compute_cyclomatic_complexity` | function | 499.5 | hypergumbo_core/analyze/cyclomatic.py |
+| `compute_cyclomatic_complexity` | function | 485.5 | hypergumbo_core/analyze/cyclomatic.py |
 
 ## Pattern System
 
@@ -689,6 +689,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.fallback_coherence`**: INV-zuhub fallback-coherence linter.
 - **`hypergumbo_core.finalize`**: The finalize stage: the single pre-serialization reconcile point (A...
 - **`hypergumbo_core.fingerprint`**: Symbol-level structural content fingerprinting (WI-fanun).
+- **`hypergumbo_core.forked_workers`**: Run one piece of work in several forked processes and collect their...
 - **`hypergumbo_core.framework_evidence`**: Evidence that a framework pattern file may label a symbol.
 - **`hypergumbo_core.framework_patterns`**: Framework pattern matching for symbol enrichment (ADR-3aaa).
 - **`hypergumbo_core.gitleaks`**: Gitleaks integration for secret scanning.
@@ -712,6 +713,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.jank.report`**: Build the ``jank`` report: cells per package row and period, file t...
 - **`hypergumbo_core.jank.space`**: Replay the history to know every file's size and package at every c...
 - **`hypergumbo_core.js_package_entry`**: The file a bare npm specifier names inside an in-tree package: Node...
+- **`hypergumbo_core.json_chunks`**: The text of ``json.dump(obj, f, indent=2, sort_keys=True)``, in chu...
 - **`hypergumbo_core.jvm_proxy`**: The user's proxy, said the way a JVM takes it.
 - **`hypergumbo_core.kept_work`**: Work a function keeps for later calls, shown to the test recorder.
 - **`hypergumbo_core.kept_work_guard`**: The guard over work kept by hand: every function of the repository ...
@@ -736,6 +738,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.own_file_first`**: A name that several files declare: the caller's own file's, or nobo...
 - **`hypergumbo_core.own_member`**: The members a type declares, as a call in the type's body sees them...
 - **`hypergumbo_core.owner_ancestry`**: A call on an in-repo type it does not define reaches the type's LIB...
+- **`hypergumbo_core.parallel_parity`**: Check that an analyzer gives the same output with its passes in forked
 - **`hypergumbo_core.partial_install_warnings`**: Runtime warnings for partial installations (ADR-0010 Item 8).
 - **`hypergumbo_core.pass_cache`**: When a recorded pass may stand in for running a test file again.
 - **`hypergumbo_core.pass_clock`**: Per-pass cost clock: a pass's wall time AND its own-thread CPU time.
@@ -809,6 +812,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.tier_projection`**: What a budget tier carries of each part of a survey (WI-lavum).
 - **`hypergumbo_core.tool_path`**: Find an external tool on ``PATH`` without finding one the analysed ...
 - **`hypergumbo_core.tool_probe`**: Availability probes: ask a backend's tool ``--version`` where the a...
+- **`hypergumbo_core.tree_walk`**: Walks over a tree-sitter tree: every node, in source order, without...
 - **`hypergumbo_core.type_visibility`**: Which type a name means, as seen from one place in one file (ADR-00...
 - **`hypergumbo_core.user_config`**: User and project configuration files (ADR-0045 rulings 1, 2, 3, 5; ...
 - **`hypergumbo_core.validation_ratchet`**: Shrink-only ratchet comparison for validation-report violation matr...
@@ -1122,8 +1126,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 66d957e24927
-  commit_count: 11753
-  hypergumbo: 11.2.0
+  commit: 900bfea9ff58
+  commit_count: 11884
+  hypergumbo: 11.3.0
   python: 3.12.3
 -->

@@ -1905,8 +1905,8 @@ def _safe_load_catalog_yaml(
 #: "loaded" while contributing nothing, and a dropped source or sink is the
 #: false-all-clear direction. ``description`` / ``notes`` / ``provenance`` /
 #: ``retrieved`` are read by the disclosure or by people. The claims file's
-#: own allowlists (WI-bopoz, ``verify_claims._reject_unknown_keys``) are the
-#: precedent.
+#: own allowlists (``verify_claims._reject_unknown_keys``) apply the same
+#: rule (history: WI-bopoz).
 _DOC_KEYS: Final[frozenset[str]] = frozenset(
     {"description", "notes", "provenance", "retrieved"})
 _SOURCE_FILE_KEYS: Final[frozenset[str]] = _DOC_KEYS | {"taint_label", "sources"}
@@ -2338,10 +2338,10 @@ def _derive_auto_imports_from_io_primitives(
     user's, who would have to declare ``requests.post`` twice in two schemas.
     Every overlay is handed to every language's load, and ``load_catalog``
     decides which apply (``overlay_languages_for``: the language, its alias,
-    its parent), the rule the boundary arm uses. Grouping them here by their
-    declared ``language:`` was a second rule, and it disagreed: a
-    ``language: javascript`` overlay reached io-boundaries' typescript
-    catalogue and not this arm's (WI-tobit).
+    its parent), the rule the boundary arm uses. Do not group them here by
+    their declared ``language:``: that is a second rule, and it disagrees,
+    since a ``language: javascript`` overlay reaches io-boundaries'
+    typescript catalogue and would miss this arm's (history: WI-tobit).
 
     ``include_defaults`` is ``load_catalog``'s: ``False`` leaves the shipped
     COMMUNITY overlays out, so ``--no-default-overlays`` reaches the taint arm
@@ -5818,10 +5818,10 @@ def _ddg_taint_reaches(
     — an index holding nothing at all — must not report the
     removal-licensing verdict. (2) at least leaves an escape to classify; (3)
     leaves silence, so no amount of work on the escape vocabulary would
-    surface it. The
-    principled remedy is a coverage gate — forfeit refutation for any function
-    whose CFG statement extents fail to cover every call node in its body —
-    which catches the class mechanically instead of enumerating known gaps.
+    surface it. The coverage gate (``forfeit_refutation`` below: refutation
+    is forfeited for any function whose CFG statement extents fail to cover
+    every call node in its body) catches the class mechanically instead of
+    enumerating known gaps.
     Treating an unrecorded definition as unknown is the conservative floor
     under that gate, not a substitute for it.
 
@@ -7058,9 +7058,9 @@ def propagate_taint_ddg(
             if not fn_has_ddg:
                 pass
             elif sink_node != source_fn:
-                # §3a is intraprocedural by construction. This blocker is
-                # expected to dominate (WI-kabif), and it is the one §4
-                # function summaries exist to lift.
+                # §3a is intraprocedural by construction. This is the
+                # blocker §4 function summaries exist to lift (history:
+                # WI-kabif).
                 blocked_by = WALK_BLOCKED_CROSS_FUNCTION
             elif not source_call_lines:
                 blocked_by = WALK_BLOCKED_NO_SOURCE_CALL_LINE

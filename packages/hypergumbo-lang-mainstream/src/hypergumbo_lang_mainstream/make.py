@@ -94,7 +94,7 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Iterator, Optional
 
 from hypergumbo_core import resolved_by
 from hypergumbo_core.discovery import find_files
@@ -102,6 +102,8 @@ from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, ma
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     ancestor_labels,
+    file_outcome,
+    files_in_workers,
     iter_tree,
     make_file_id,
     make_module_import_dst,
@@ -204,16 +206,45 @@ def _conditional_label(node: "tree_sitter.Node", source: bytes) -> Optional[str]
 
 @dataclass
 class _MakeFile:
-    """One file's facts for pass 2: its symbols, prerequisites and includes."""
+    """One file's facts for pass 2: its symbols, prerequisites and includes.
+
+    Its tree goes only as far as the process that parsed it: a forked worker
+    sends the rest back (``root`` is then ``None``), and pass 2 parses the
+    file again where it needs the tree (``_make_root``)."""
 
     rel_path: str
     source: bytes
-    root: "tree_sitter.Node"
+    root: "Optional[tree_sitter.Node]"
     symbols: list[Symbol] = field(default_factory=list)
     #: ``(target symbol, prerequisite as written, line)``.
     prerequisites: list[tuple[Symbol, str, int]] = field(default_factory=list)
     #: ``include`` names as written.
     includes: list[str] = field(default_factory=list)
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "root": None}
+
+
+@dataclass
+class _MakeRead:
+    """What pass 1 of one file gives the run, in the order the run adds it:
+    whether the file was parsed (``counted``, which counts it as analysed),
+    the ``includes`` edges it made (kept though a later step raised, as the
+    run's own list kept them), and its facts, or the exception's type and
+    message when a step raised."""
+
+    counted: bool = False
+    edges: list[Edge] = field(default_factory=list)
+    info: Optional[_MakeFile] = None
+    error: Optional[tuple[str, str]] = None
+
+
+def _make_root(info: _MakeFile, parser: "tree_sitter.Parser") -> "tree_sitter.Node":
+    """``info``'s tree, parsed again from its bytes when it came from a
+    forked worker without it: the same bytes, the same tree."""
+    if info.root is None:
+        info.root = parser.parse(info.source).root_node
+    return info.root
 
 
 def _process_make_tree(
@@ -513,6 +544,7 @@ def _make_call_sites(info: _MakeFile) -> Iterator[tuple[str, int, "tree_sitter.N
     ``function_call`` node; a ``define`` body is raw text, read with
     ``_RAW_CALL``. A computed name (``$(call $(F),x)``) is not read.
     """
+    assert info.root is not None, "edges_of parses it again first (_make_root)"
     for node in iter_tree(info.root):
         if node.type == "function_call" and any(c.type == "call" for c in node.children):
             args = next(c for c in node.children if c.type == "arguments")
@@ -606,6 +638,8 @@ class MakeAnalyzer(TreeSitterAnalyzer):
     # base class does not derive it from ``lang``.
     lang = "makefile"
     pass_id = PASS_ID
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     file_patterns: ClassVar[list[str]] = ["Makefile", "makefile", "*.mk", "GNUmakefile"]
     grammar_module = "tree_sitter_make"
 
@@ -648,15 +682,14 @@ class MakeAnalyzer(TreeSitterAnalyzer):
 
         make_files = list(find_make_files(repo_root))
 
-        for make_path in make_files:
-            if max_files is not None and files_analyzed >= max_files:
-                break  # pragma: no cover
-
+        def read_of(make_path: Path) -> _MakeRead:
+            """Pass 1 of one file (``_MakeRead``)."""
+            read = _MakeRead()
             try:
                 rel_path = str(make_path.relative_to(repo_root))
                 source = make_path.read_bytes()
                 tree = parser.parse(source)
-                files_analyzed += 1
+                read.counted = True
 
                 # Process this file
                 info = _MakeFile(rel_path, source, tree.root_node)
@@ -665,21 +698,41 @@ class MakeAnalyzer(TreeSitterAnalyzer):
                     source,
                     rel_path,
                     info.symbols,
-                    edges,
+                    read.edges,
                     info,
 
                     run_id=run.execution_id,
                     abs_path=make_path,
                 )
-                symbols.extend(info.symbols)
-                parsed[rel_path] = info
+                read.info = info
 
             except MemoryError:
                 raise  # the machine's, not the file's: the run stops (cli: exit 75)
             except Exception as e:  # pragma: no cover
+                read.error = (type(e).__name__, str(e))  # pragma: no cover
+            return read
+
+        # Pass 1 of a file reads only the file, so forked workers may share
+        # the files out (``files_in_workers``); what each gives is added here
+        # in file order. With a file budget, the files are read here, one by
+        # one, until it is spent.
+        read_outcomes = files_in_workers(make_files, read_of, run) if max_files is None else None
+        for index, make_path in enumerate(make_files):
+            if max_files is not None and files_analyzed >= max_files:
+                break  # pragma: no cover
+
+            read = file_outcome(read_outcomes, index, make_path, read_of, run)
+            if read.counted:
+                files_analyzed += 1
+            edges.extend(read.edges)
+            if read.info is not None:
+                symbols.extend(read.info.symbols)
+                parsed[read.info.rel_path] = read.info
+            else:  # pragma: no cover
+                kind, message = read.error or ("", "")  # pragma: no cover
                 files_skipped += 1  # pragma: no cover
-                warnings_list.append(f"Failed to parse {make_path}: {e}")  # pragma: no cover
-                run.record_failed_file(str(make_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
+                warnings_list.append(f"Failed to parse {make_path}: {message}")  # pragma: no cover
+                run.record_failed_file(str(make_path.relative_to(repo_root)), f"{kind}: {message}")  # pragma: no cover
 
         # Pass 2 (WI-dijof, collect-then-resolve): every target, define and
         # variable of the run is known before a prerequisite or a call is
@@ -697,13 +750,26 @@ class MakeAnalyzer(TreeSitterAnalyzer):
         visible = _make_scopes(parsed)
         target_resolver = NameResolver(targets)
         function_resolver = NameResolver(functions)
-        for rel_path, info in parsed.items():
-            edges.extend(_make_dependency_edges(
-                info, visible[rel_path], target_resolver, run.execution_id,
-            ))
-            edges.extend(_make_call_edges(
-                info, visible[rel_path], function_resolver, run.execution_id,
-            ))
+
+        def edges_of(info: _MakeFile) -> list[Edge]:
+            """Pass 2 of one file: its prerequisite and call edges."""
+            _make_root(info, parser)
+            return [
+                *_make_dependency_edges(
+                    info, visible[info.rel_path], target_resolver, run.execution_id,
+                ),
+                *_make_call_edges(
+                    info, visible[info.rel_path], function_resolver, run.execution_id,
+                ),
+            ]
+
+        # Pass 2 of a file reads the run's tables (made before the workers
+        # fork) and returns its edges, so forked workers may share the files
+        # out; the edges are added in file order.
+        pass2_files = list(parsed.values())
+        edge_outcomes = files_in_workers(pass2_files, edges_of, run) if max_files is None else None
+        for index, info in enumerate(pass2_files):
+            edges.extend(file_outcome(edge_outcomes, index, info, edges_of, run))
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped

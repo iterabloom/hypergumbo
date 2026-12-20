@@ -80,6 +80,8 @@ Prohibited zones (claim: zero unsanitized reach):
 the contents read from them where the def-use chain follows) does not
 reach a filesystem write outside the safety_zones wrappers. Inside the
 permitted zones the wrappers resolve every path and raise on escape;
+a forked worker's results, made from that content, go to its parent
+through worker_pipe_write, which raises unless the descriptor is a pipe;
 the three sites where a repo-chosen value does sit in a path or argv
 position are enumerated by reading, not by this claim (0032 §5).
 
@@ -201,7 +203,9 @@ grants and the offer's answer under $XDG_STATE_HOME/hypergumbo),
 user_config_mkdir / user_config_write (the catalogue home
 init-catalogs seeds), and developer_checkout_write (the offer's
 example tree in ~/hypergumbo, never written while the analysed path
-overlaps that checkout).
+overlaps that checkout). A forked analysis worker sends its result to
+its parent through worker_pipe_write (worker_pipe), which raises
+unless the descriptor is a pipe.
 
 **runtime-cli-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Runtime CLI subcommands do not initiate network sends. Embedding
 model weights are downloaded only by install-embeddings (and by

@@ -580,6 +580,31 @@ class VhdlAnalyzer(TreeSitterAnalyzer):
         finally:
             self._record = None
 
+    #: Pass 1 only adds to the run record, and Pass 2 reads it and keeps
+    #: nothing but a per-file memo: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run record from ``self``; its use-item cache is reset
+    #: for each file. Pass 2 may run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> _RunRecord:
+        """An empty run record, put on ``self`` for a forked worker. A worker
+        sends it back with its files' analyses, in one message, so the
+        symbols it holds are those analyses' symbols."""
+        self._record = _RunRecord()
+        return self._record
+
+    def merge_pass1_state(self, state: _RunRecord) -> None:
+        """Add a worker's run record to the run's, in file order."""
+        assert self._record is not None
+        record = self._record
+        for package, symbols in state.package_subprograms.items():
+            record.package_subprograms.setdefault(package, []).extend(symbols)
+        for unit, uses in state.unit_uses.items():
+            record.unit_uses.setdefault(unit, []).extend(uses)
+        record.profiles.update(state.profiles)
+
+
     def _run_record(self) -> _RunRecord:
         """The record of the run in progress; outside ``analyze`` (a pass
         called on its own) an empty one, which keeps nothing."""

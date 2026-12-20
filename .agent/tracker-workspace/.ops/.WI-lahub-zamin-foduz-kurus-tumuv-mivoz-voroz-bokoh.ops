@@ -1,0 +1,21 @@
+- op: create  # 3307
+  at: '2026-12-20T18:44:52Z'  # 3307
+  by: agent  # 3307
+  actor: jgstern_agent  # 3307
+  clock: 1  # 3307
+  nonce: '3307'  # 3307
+  data:  # 3307
+    kind: work_item  # 3307
+    title: "Ruby: a call in a block given to a method in a class body is bound as a send to the class, though the block's receiver decides self (RSpec examples)"  # 3307
+    status: todo_hard  # 3307
+    priority: 2  # 3307
+    parent:  # 3307
+    tags:  # 3307
+    - ruby  # 3307
+    - analyzer  # 3307
+    isbefore: []  # 3307
+    duplicate_of: []  # 3307
+    not_duplicate_of: []  # 3307
+    pr_ref:  # 3307
+    description: "A call inside a block that is given to a method in a class or module body is sent as if `self` were that class or module, so the inherited-calls linker binds it by name to a method the class declares in any file. Which object `self` is inside such a block is decided by the method taking the block, and the source at the call site does not say: Rails callbacks, validations and scopes run it on an instance or relation of the class (the binding is right), but RSpec's `describe` / `it` run it on an example of an anonymous group class (the binding is wrong).\n\nREPRO: lib/config.rb `module Postal; def self.signer; end; end`; spec/s_spec.rb `module Postal; RSpec.describe Signer do; subject(:signer) { 1 }; it 'x' do; expect(signer(1)).to eq(1); end; end; end`. analyze_ruby emits `ruby:Postal:0-0:signer:unresolved` with enclosing_class Postal at line 5, which the inherited-calls linker binds to `Postal.signer`. The real callee is the `subject(:signer)` helper. A bare `signer` there does the same since the WI-didaz fix (before it, a bare call outside a method emitted nothing).\n\nMECHANISM: ruby.py `_call_anchor` anchors a call in no method on the class or module whose body holds it; `_bare_send` / `_ruby_stub` put that class in `enclosing_class`; the inherited-calls linker walks the class's declarations in other files. The block's receiver never enters. Related: `_bare_send` tries `Owner#name` before `Owner.name` for every class-body anchor, though a direct class-body statement's `self` is the class (its `.` methods) and a callback block's is an instance (its `#` methods).\n\nEXTENT (measured with measure-arms, base d34b2fda9 vs the WI-didaz fix, trees postal, mastodon/lib, mastodon/app/services, chatwoot/app): of the 28 call sites the fix newly resolved, 21 are right (before_action / after_create / validates `unless:` / scope lambda blocks, and one direct module-body call) and 7 wrong (all `signer` in postal's spec/lib/postal/signer_spec.rb, an RSpec file wrapped in `module Postal`). NOT measured: how many parenthesised or argument-taking calls in such blocks were already bound this way (the population predates the fix); other DSLs that rebind self (`Class.new do`, `instance_eval`, `included do`, `class_methods do`).\n\nCLOSE WHEN: the repro's `signer(1)` and bare `signer` inside the RSpec example block bind no method of Postal, and a test pins that, with a Rails callback block's call (`before_action { set_resource }` binding the controller's `#set_resource`) still bound as a control."  # 3307
+    fields: {}  # 3307

@@ -1179,6 +1179,10 @@ class ErlangAnalyzer(TreeSitterAnalyzer):
     file_patterns: ClassVar[list[str]] = ["*.erl", "*.hrl"]
     language_pack_name = "erlang"
     create_file_symbols = True
+    #: Pass 1 only adds each file's module name, and Pass 2 of a file only
+    #: adds its import table: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    pass2_file_tables: ClassVar[tuple[str, ...]] = ("_import_scopes",)
 
     _file_module_names: dict[str, str]  # rel_path -> module_name
     # WI-hidit: behaviour resolution. Filled by ``register_symbol`` (run over
@@ -1229,6 +1233,15 @@ class ErlangAnalyzer(TreeSitterAnalyzer):
                 analysis.symbol_by_name[sym.name] = sym
 
         return analysis
+
+    def fresh_pass1_state(self) -> dict[str, str]:
+        """An empty module-name table, put on ``self`` for a forked worker."""
+        self._file_module_names = {}
+        return self._file_module_names
+
+    def merge_pass1_state(self, state: dict[str, str]) -> None:
+        """Add a worker's module names to the run's, in file order."""
+        self._file_module_names.update(state)
 
     def register_symbol(
         self,

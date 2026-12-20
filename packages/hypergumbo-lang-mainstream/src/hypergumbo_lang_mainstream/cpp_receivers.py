@@ -283,6 +283,35 @@ class CppReceivers(CppTemplates):
         self._by_last_name: dict[str, set[str]] = {}
         self._scopes: dict[tuple[tuple[str, ...], str], tuple[str, ...]] = {}
 
+    # -- the run's declarations, across processes -------------------------
+
+    _DECLARATION_SETS = (*CppTemplates._DECLARATION_SETS, "_const", "_included", "_internal")
+
+    def _init_args(self) -> tuple[object, ...]:
+        return (*super()._init_args(), self._defined)
+
+    def _declaration_names(self) -> tuple[str, ...]:
+        return (
+            *super()._declaration_names(),
+            "_signatures", "_brought", "_results", "_by_last_name", "_globals",
+        )
+
+    def merge_declarations(self, other: "CppTemplates") -> None:
+        """Add ``other``'s declarations, read from files after this one's:
+        the base class's, and the signatures, ``using`` members, free
+        function results and namespace-scope variables this class reads."""
+        assert isinstance(other, CppReceivers)
+        super().merge_declarations(other)
+        self._signatures.update(other._signatures)
+        self._brought.update(other._brought)
+        self._results.update(other._results)
+        for last, names in other._by_last_name.items():
+            self._by_last_name.setdefault(last, set()).update(names)
+        for path, declared in other._globals.items():
+            mine = self._globals.setdefault(path, {})
+            for name, held in declared.items():
+                mine.setdefault(name, set()).update(held)
+
     # -- reading ---------------------------------------------------------
 
     def read_declarations(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:

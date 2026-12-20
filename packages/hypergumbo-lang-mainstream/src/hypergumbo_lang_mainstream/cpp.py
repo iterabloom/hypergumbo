@@ -14,10 +14,16 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   bodiless class head that is parse recovery is still minted: it is the only
   symbol that class has. Three class-macro shapes that produce such
   recovery (``class EXPORT X : B {``, ``class X FINAL : B {``, a member
-  macro call with no ``;``) are blanked for the parse of a damaged file
-  (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus)
+  macro call with no ``;``) are blanked for the parse of a damaged file,
+  or of one whose parse misreads a class head with no ERROR
+  (``struct MOZ_STACK_CLASS Closure {``, ``cpp_misread_class_heads``)
+  (``CppAnalyzer.parse_source``, ``_cpp_macro_respelling``; WI-divus);
+  attribute macros beside a declarator
+  (``void Lock() MOZ_CAPABILITY_ACQUIRE() {``) are blanked where that has
+  less damage (``_cpp_blank_attribute_macros``)
 - Gecko's XPCOM and cycle-collection macros (``cpp_xpcom``, one table):
-  their calls are blanked for the parse of every file that makes one, the
+  their calls are blanked for the parse of every file that makes one,
+  unless that parse has more damage than the parse without it; the
   members they DEFINE are ``method`` symbols at the macro
   (``Foo::QueryInterface`` at ``NS_IMPL_ISUPPORTS``, with
   ``meta.expanded_from_macro``), and those they only declare join the
@@ -89,8 +95,13 @@ This analyzer uses tree-sitter to parse C++ files and extract:
   internal ``helper`` stay apart; a header's get no such scope
 - Function call relationships: a call is bound here only to a member of
   the caller's own class (``own_member``) or an internal-linkage function
-  (``own_internal``) that this file defines, or to a member of a
-  class-template specialization (``report_template_call``); every other
+  (``own_internal``) that this file defines, to the one definition a
+  ``using Base::f;`` of the caller's class brings in (``brought_in``), to
+  the one definition its receiver's declared type selects
+  (``report_receiver_call``), to a member of a class-template
+  specialization (``report_template_call``), or to the destructors that
+  ``delete p``, ``p->~T()`` or a destructor runs (``report_destruction``,
+  ``destroyed_with``); every other
   call goes out as an unresolved stub with its facts, and the linkers bind it (ADR-0064;
   details below)
 - Include directives
@@ -154,7 +165,8 @@ Call-edge details:
   defined there is a free function.
 - **Qualified class names** (INV-tohuj): a class, struct or enum DEFINED under
   a qualified name -- the pimpl idiom's ``class OnlineStream::Impl { .. }`` --
-  is named as declared, template arguments dropped (``_cpp_type_name``), with
+  is named as declared, template arguments dropped unless its last part has
+  them (``template <> struct IPC::Tp<int>`` keeps them; ``_cpp_type_name``), with
   its fields and enumerators; its members are ``OnlineStream::Impl::m``, the
   name an out-of-line ``void OnlineStream::Impl::m() {}`` already has, and a
   bare call in its body binds its own member. A union owns its members
@@ -172,17 +184,22 @@ Call-edge details:
   (``v.clear()``); no step binds it by its name, whatever the name
   (``LIBRARY_NAMES_SCREENED`` is off). A bare or ``this->`` call that is
   neither a member of the caller's own class defined in this file
-  (``own_member``) nor an internal-linkage function of this file
-  (``own_internal``) goes out unresolved, with ``enclosing_class`` in a
+  (``own_member``), an internal-linkage function of this file
+  (``own_internal``) nor the one base member a ``using Base::f;`` of its
+  class brings in (``brought_in``) goes out unresolved, with ``enclosing_class`` in a
   member function; the linkers decide it.
 - **Explicit receivers** (WI-lamij): ``impl_->Generate()`` / ``m.Forward()`` is
   a call on a VALUE. Its receiver is typed where the source declares it -- a
   local or parameter of the enclosing function, else a field of the caller's
   class (``class_field_types``, which unwraps ``unique_ptr<T>`` / ``T*``); a
   smart pointer's own ``.`` member is not the pointee's
-  (``_cpp_receiver_class``). A typed call is not bound here: it goes out
-  unresolved with its type in ``receiver_type_hint``, which the
-  inherited_calls linker looks up and walks. An untyped one
+  (``_cpp_receiver_class``). A typed call is bound here to the one
+  definition its declared type selects (``report_receiver_call``); one the
+  argument count leaves among overloads goes out unresolved with them in
+  ``candidates``, one whose member the tree declares and does not define
+  names that class as its module, and one whose member no known class
+  declares goes out unresolved with its type in ``receiver_type_hint``,
+  which the inherited_calls linker looks up and walks. An untyped one
   never takes the enclosing class as its hint, a same-file short-name hit or
   an ``enclosing_class`` stamp: those are implicit-``this`` evidence, and the
   pimpl idiom (``X::Generate`` forwarding to ``impl_->Generate``) turns them
@@ -248,8 +265,10 @@ Call-edge details:
   ``meta["parameters"]`` keeps the type as written. A call the analyzer
   binds itself (a member of the caller's own class, or an internal-linkage
   function, that this file defines) is chosen among those definitions by
-  the call's argument count (``choose``, over ``choose_overload``); every
-  other call carries ``argument_count`` and the linkers choose. Several that
+  the call's argument count (``choose``, over ``choose_overload``); a call
+  on a receiver of known declared type is chosen by its count, then by its
+  argument types (``on_receiver``); every other call carries
+  ``argument_count`` and the linkers choose. Several that
   can take the call are a tie (ADR-0064 ruling 4), except ``#if``
   alternatives with one signature: the call is the unresolved stub any
   other call of that shape is (its argument count, ``enclosing_class``,
@@ -289,13 +308,22 @@ How It Works
    - Pass 1: Parse all files, extract all symbols into global registry
    - Pass 2: Report calls and instantiations with their facts; bind only a
      call of the caller's own class's member, of an internal-linkage
-     function this file defines, or of a member of a class-template
-     specialization (the linkers decide the rest, ADR-0064)
+     function this file defines, of a base member a using-declaration
+     brings in, of the one definition its receiver's declared type
+     selects, of a member of a class-template specialization, or of a
+     destructor that ``delete`` or a destructor runs (the linkers decide
+     the rest, ADR-0064)
 4. Detect include directives and new expressions
 5. Header dedup: a ``.h`` file is included only when ``header_owner``
    gives it to C++: the repo holds a C++ file (``.cpp``/``.cc``/``.cxx``
    or ``.hpp``/``.hxx``) and the header carries no ObjC marker.  In pure C
    repos, ``.h`` files belong to the C analyzer.
+6. Objective-C++: a ``.mm`` file, and a ``.h`` that ``header_owner`` gives
+   to ObjC but that holds C++, are read as well. ObjC owns them; this
+   analyzer parses their C++ view (``objcxx.cpp_view``: the same length,
+   the ObjC respelled for tree-sitter-cpp), and a run that reads every
+   file keeps their C++ functions for the ObjC analyzer
+   (``share_cxx_functions``).
 
 Why This Design
 ---------------
@@ -2420,6 +2448,23 @@ class _CppTemplateMembers:
         self._methods: dict[tuple[str, str], list[tuple[str, Symbol]]] = {}
         self._functions: dict[tuple[str, int, int], Symbol] = {}
         self._possible: dict[tuple[int, str], list[str]] = {}
+
+    def __getstate__(self) -> dict[str, object]:
+        """What Pass 1 built (a forked Pass-1 worker sends it back): the
+        declarations and the indexed functions and methods. ``_possible`` is
+        a Pass-2 memo keyed by ``id()``, meaningless in another process."""
+        return {"declared": self.declared, "_methods": self._methods, "_functions": self._functions}
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        self.__dict__.update(state)
+        self._possible = {}
+
+    def merge(self, other: "_CppTemplateMembers") -> None:
+        """Add what Pass 1 of later files built into ``other``."""
+        self.declared.merge_declarations(other.declared)
+        self._functions.update(other._functions)
+        for key, held in other._methods.items():
+            self._methods.setdefault(key, []).extend(held)
 
     def index(self, symbols: list[Symbol]) -> None:
         """Take in one file's functions and methods."""
@@ -4934,6 +4979,42 @@ def _cpp_undefined_forward_classes(
     return [sym for _key, sym in sorted(first.values(), key=lambda pair: pair[0])]
 
 
+class CppPass2Facts(NamedTuple):
+    """What C++ Pass 2 reads from the run's Pass 1 besides the base loop's
+    arguments (``CppAnalyzer.pass2_facts``). Every field is complete once
+    Pass 1 ends, and Pass 2 only asks it questions: ``templates`` and
+    ``include_closure`` fill memo tables as they answer, which a worker may
+    lose and compute again with the same answer."""
+
+    templates: Optional[_CppTemplateMembers]
+    namespaces: "frozenset[str] | set[str]"
+    constructed_parts: dict[str, Optional[_CppConstructedParts]]
+    include_closure: Optional[IncludeClosure]
+
+
+class CppPass1State(NamedTuple):
+    """What C++ Pass 1 adds to for the run (``CppAnalyzer.fresh_pass1_state``):
+    every field only gains entries as files are read, and no file's Pass 1
+    reads what another's added."""
+
+    prototypes: dict[str, list[list[dict[str, Any]]]]
+    forward_classes: list[Symbol]
+    templates: "_CppTemplateMembers"
+    namespaces: set[str]
+    constructed_parts: dict[str, Optional[_CppConstructedParts]]
+    respelled: dict[bytes, tuple[tuple[int, bytes], ...]]
+
+
+class CppFileEffects(NamedTuple):
+    """What C++ Pass 2 of one file leaves for the run besides its edges
+    (``CppAnalyzer.extract_file_edges``): its import table, keyed by the
+    path as ``Symbol.path`` spells it, and the dispatch-table variables it
+    drew calls from (``table_symbols`` of ``_extract_edges_from_tree``)."""
+
+    import_scopes: dict[str, ImportScope]
+    table_symbols: list[Symbol]
+
+
 class CppAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based C++ analyzer.
 
@@ -5200,6 +5281,95 @@ class CppAnalyzer(TreeSitterAnalyzer):
             if sym_is_source and not existing_is_source:
                 global_symbols[symbol.name] = symbol  # pragma: no cover
 
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> CppPass1State:
+        """Empty Pass-1 state on ``self``, for a forked Pass-1 worker."""
+        state = CppPass1State(
+            prototypes={}, forward_classes=[], templates=_CppTemplateMembers(),
+            namespaces=set(), constructed_parts={}, respelled={},
+        )
+        self._prototypes = state.prototypes
+        self._forward_classes = state.forward_classes
+        self._templates = state.templates
+        self._namespaces = state.namespaces
+        self._constructed_parts = state.constructed_parts
+        self._respelled = state.respelled
+        return state
+
+    def merge_pass1_state(self, state: CppPass1State) -> None:
+        """Add a run of later files' Pass-1 state to the run's: prototypes,
+        forward declarations and template declarations keep file order; two
+        files that disagree on a class's constructed parts leave None, as
+        ``_record_constructed_parts`` does within one run."""
+        if self._prototypes is not None:
+            for name, lists in state.prototypes.items():
+                self._prototypes.setdefault(name, []).extend(lists)
+        if self._forward_classes is not None:
+            self._forward_classes.extend(state.forward_classes)
+        if self._templates is not None:
+            self._templates.merge(state.templates)
+        if self._namespaces is not None:
+            self._namespaces.update(state.namespaces)
+        if self._constructed_parts is not None:
+            parts = self._constructed_parts
+            for key, found in state.constructed_parts.items():
+                parts[key] = found if parts.get(key, found) == found else None
+        if self._respelled is not None:
+            self._respelled.update(state.respelled)
+
+    def pass2_facts(self) -> CppPass2Facts:
+        """The Pass-1 facts C++ Pass 2 reads (``CppPass2Facts``)."""
+        return CppPass2Facts(
+            templates=self._templates,
+            namespaces=self._namespaces or frozenset(),
+            constructed_parts=self._constructed_parts or {},
+            include_closure=self._include_closure,
+        )
+
+    def extract_file_edges(
+        self,
+        facts: CppPass2Facts,
+        tree: "tree_sitter.Tree",
+        source: bytes,
+        file_path: Path,
+        rel_path: str,
+        local_symbols: dict[str, Symbol],
+        global_symbols: dict,
+        run: AnalysisRun,
+        import_aliases: dict[str, str],
+        resolver: NameResolver,
+    ) -> tuple[list[Edge], CppFileEffects]:
+        """Pass 2 of one file from ``facts`` alone: its edges, and its
+        import table and dispatch-table variables as its effects, which
+        ``merge_file_effects`` adds to the run's."""
+        effects = CppFileEffects(import_scopes={}, table_symbols=[])
+        edges = _extract_edges_from_tree(
+            tree, source, file_path, rel_path,
+            local_symbols, global_symbols, run, resolver,
+            namespace_aliases=import_aliases,
+            field_type_registry=getattr(self, "_field_type_registry", None),
+            file_symbols=self.file_symbols(local_symbols),
+            import_scopes=effects.import_scopes,
+            constructed_parts=facts.constructed_parts,
+            templates=facts.templates,
+            run_namespaces=facts.namespaces,
+            include_closure=facts.include_closure,
+            table_symbols=effects.table_symbols,
+        )
+        return edges, effects
+
+    def merge_file_effects(self, facts: CppPass2Facts, effects: CppFileEffects) -> None:
+        """Add one file's import table and dispatch-table variables to the
+        run's (``_import_scopes``, ``_table_symbols``), in file order."""
+        if self._import_scopes is not None:
+            self._import_scopes.update(effects.import_scopes)
+        if self._table_symbols is not None:
+            self._table_symbols.extend(effects.table_symbols)
+
     def extract_edges_from_file(
         self,
         tree: "tree_sitter.Tree",
@@ -5212,19 +5382,15 @@ class CppAnalyzer(TreeSitterAnalyzer):
         import_aliases: dict[str, str],
         resolver: NameResolver,
     ) -> list[Edge]:
-        return _extract_edges_from_tree(
-            tree, source, file_path, rel_path,
-            local_symbols, global_symbols, run, resolver,
-            namespace_aliases=import_aliases,
-            field_type_registry=getattr(self, "_field_type_registry", None),
-            file_symbols=self.file_symbols(local_symbols),
-            import_scopes=self._import_scopes,
-            constructed_parts=self._constructed_parts or {},
-            templates=self._templates,
-            run_namespaces=self._namespaces or frozenset(),
-            include_closure=self._include_closure,
-            table_symbols=self._table_symbols,
+        """One file's edges, its effects merged at once: what a caller
+        outside the base loop (a test, another analyzer) gets."""
+        facts = self.pass2_facts()
+        edges, effects = self.extract_file_edges(
+            facts, tree, source, file_path, rel_path, local_symbols,
+            global_symbols, run, import_aliases, resolver,
         )
+        self.merge_file_effects(facts, effects)
+        return edges
 
     def get_import_aliases(
         self,

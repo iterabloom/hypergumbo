@@ -103,6 +103,8 @@ from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     skipping_failed_file,
     record_partial_parse,
     AnalysisResult,
@@ -165,6 +167,22 @@ class FileAnalysis:
     symbols: list[Symbol]
     declarations: SymbolsAt = field(default_factory=dict)
     scopes: "_Scopes" = field(default=None)  # type: ignore[assignment]
+
+
+@dataclass
+class _LuaFileSymbols:
+    """What Pass 1 of one Lua file found. Its tree goes only as far as the
+    process that parsed it: a forked worker sends the rest back, and the
+    file is parsed again where it arrives (``tree`` is then ``None``)."""
+
+    path: str
+    source: bytes
+    symbols: list[Symbol]
+    bindings: list[Symbol]
+    tree: object = None  # tree_sitter.Tree
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "tree": None}
 
 
 def _extract_lua_signature(
@@ -1437,6 +1455,8 @@ class LuaAnalyzer(TreeSitterAnalyzer):
 
     lang = "lua"
     file_patterns: ClassVar[list[str]] = ["*.lua"]
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_lua"
 
     def analyze(
@@ -1476,30 +1496,21 @@ class LuaAnalyzer(TreeSitterAnalyzer):
         all_symbols: list[Symbol] = []
         files_analyzed = 0
 
-        for lua_file in find_lua_files(repo_root):
+        def symbols_of(lua_file: Path) -> "_LuaFileSymbols | bool | None":
+            """Pass 1 of one file: what it declares; ``False`` for a file
+            whose reading raised (skipped), ``None`` for one that cannot be
+            read (passed over)."""
             try:
                 source = lua_file.read_bytes()
             except OSError:  # pragma: no cover
-                continue
-
+                return None
             rel_path = str(lua_file.relative_to(repo_root))
+            found: _LuaFileSymbols | bool = False
             # A file whose reading raises adds nothing and is skipped: what it
             # declares is added after the last step that can raise.
-            with skipping_failed_file(run, rel_path, "symbols") as failure:
+            with skipping_failed_file(run, rel_path, "symbols"):
                 tree = parser.parse(source)
                 record_partial_parse(run, rel_path, tree)  # WI-bulaz
-
-                # Create file symbol
-                file_symbol = Symbol(
-                    id=make_file_id("lua", rel_path),
-                    name="file",
-                    kind="file",
-                    language="lua",
-                    path=rel_path,
-                    span=Span(start_line=1, end_line=1, start_col=0, end_col=0),
-                    origin=PASS_ID,
-                    origin_run_id=run_id,
-                )
 
                 # Extract symbols
                 file_symbols = _extract_symbols_from_file(tree, source, rel_path, run_id)
@@ -1513,22 +1524,45 @@ class LuaAnalyzer(TreeSitterAnalyzer):
                 # later takes its ``@<column>`` (ADR-0036 Ruling 1), before the
                 # edge pass reads an id off a symbol.
                 distinguish_same_line_ids([*file_symbols, *bindings])
+                found = _LuaFileSymbols(rel_path, source, file_symbols, bindings, tree)
+            return found
 
-                analysis = FileAnalysis(
-                    path=rel_path,
-                    source=source,
-                    tree=tree,
-                    symbols=file_symbols,
-                    declarations=symbols_at(file_symbols),
-                    scopes=_Scopes(source),
-                )
-                all_symbols.append(file_symbol)
-                all_symbols.extend(file_symbols)
-                all_symbols.extend(bindings)
-                file_analyses.append(analysis)
-            if failure.failed:
+        # Each file's Pass 1 reads only the file, so forked workers may share
+        # the files out (``files_in_workers``); they are taken in file order.
+        # A worker's file comes back without its tree: Pass 2 reads every
+        # file's tree (a ``require`` reads the module file's ``return``), so
+        # the file is parsed again here: the same bytes, the same tree.
+        lua_files = list(find_lua_files(repo_root))
+        symbol_outcomes = files_in_workers(lua_files, symbols_of, run)
+        for index, lua_file in enumerate(lua_files):
+            found = file_outcome(symbol_outcomes, index, lua_file, symbols_of, run)
+            if found is None:  # pragma: no cover - an unreadable file
+                continue
+            if found is False:
                 run.files_skipped += 1
                 continue
+            assert isinstance(found, _LuaFileSymbols)
+            # The file symbol: the anchor of the file's edges.
+            all_symbols.append(Symbol(
+                id=make_file_id("lua", found.path),
+                name="file",
+                kind="file",
+                language="lua",
+                path=found.path,
+                span=Span(start_line=1, end_line=1, start_col=0, end_col=0),
+                origin=PASS_ID,
+                origin_run_id=run_id,
+            ))
+            all_symbols.extend(found.symbols)
+            all_symbols.extend(found.bindings)
+            file_analyses.append(FileAnalysis(
+                path=found.path,
+                source=found.source,
+                tree=found.tree or parser.parse(found.source),
+                symbols=found.symbols,
+                declarations=symbols_at(found.symbols),
+                scopes=_Scopes(found.source),
+            ))
             files_analyzed += 1
 
         # Pass 2: edges. A call is bound only where Lua's own rules name its
@@ -1537,13 +1571,27 @@ class LuaAnalyzer(TreeSitterAnalyzer):
         calls = _LuaCalls({fa.path: fa for fa in file_analyses}, repo_root.resolve().name)
         all_edges: list[Edge] = []
         import_scopes: dict[str, ImportScope] = {}
-        for fa in file_analyses:
+
+        def edges_of(fa: FileAnalysis) -> list[Edge] | None:
+            """Pass 2 of one file: its edges (``None`` when they raised)."""
+            found: list[Edge] | None = None
             # A file whose edges raise keeps its symbols and adds no edge.
             with skipping_failed_file(run, fa.path, "edges"):
                 edges = _extract_edges_from_file(fa, calls, run_id)
                 # ADR-0015 Tier 1: automatic dataflow annotation
                 if _df_config is not None:
                     annotate_dataflow(edges, fa.tree, fa.source, _df_config)
+                found = edges
+            return found
+
+        # Pass 2 of a file reads every file's analysis (made before the
+        # workers fork) and changes nothing but its own edges (``_LuaCalls``
+        # only caches what it reads), so forked workers may share the files
+        # out; the edges are added in file order.
+        edge_outcomes = files_in_workers(file_analyses, edges_of, run)
+        for index, fa in enumerate(file_analyses):
+            edges = file_outcome(edge_outcomes, index, fa, edges_of, run)
+            if edges is not None:
                 all_edges.extend(edges)
             import_scopes[fa.path] = _import_scope()
 

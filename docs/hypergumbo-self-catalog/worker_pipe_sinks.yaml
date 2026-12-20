@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# hypergumbo's in-repo self-audit catalogue — worker_pipe zone sinks.
+#
+# A forked analysis worker (forked_workers.fork_map, and the developer check
+# parallel_parity) writes its pickled result to the write end of a pipe its
+# parent made before the fork. The bytes are derived from the analysed
+# repository's content and go to the parent process, never to a file: the
+# wrapper raises unless the descriptor is a pipe (S_ISFIFO). Declared here so
+# the host_fs claims do not read os.write on that pipe as a filesystem write.
+zone: worker_pipe
+trust_level: untrusted
+
+sinks:
+  python:
+    - module: hypergumbo_core.safety_zones
+      functions:
+        - worker_pipe_write

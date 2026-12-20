@@ -401,6 +401,9 @@ class PowerShellAnalyzer(TreeSitterAnalyzer):
 
     lang = "powershell"
     file_patterns: ClassVar[list[str]] = ["*.ps1", "*.psm1", "*.psd1"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "powershell"
 
     def extract_symbols_from_file(

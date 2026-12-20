@@ -155,14 +155,10 @@ from hypergumbo_core import kept_work, resolved_by
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
 from hypergumbo_core.module_sets import module_slot
-from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, Span, Symbol, UsageContext, make_pass_id
 from hypergumbo_core.own_file_first import declaration_in, declaration_meant, record_declaration
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
-    claim_declaration_silence,
-    record_partial_parse,
-    skipping_failed_file,
-    stamp_shape_ids,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -173,7 +169,6 @@ from hypergumbo_core.analyze.base import (
     make_symbol_id,
     make_unresolved_edge,
     node_text,
-    populate_docstrings_from_tree,
     stamp_io_mode_from_call,
     symbols_at,
     SymbolsAt,
@@ -191,13 +186,11 @@ from hypergumbo_core.analyze.c_family import (
 )
 from hypergumbo_core.analyze.edge_source import anchor_in_definitions, mark_stand_in
 from hypergumbo_core.analyze.registry import register_analyzer
-from hypergumbo_core.dataflow import annotate_dataflow, get_dataflow_config
 from hypergumbo_lang_mainstream.header_owner import headers_owned_by
 from hypergumbo_lang_mainstream.include_closure import IncludeClosure
 from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
 )
-from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
 from hypergumbo_core.overload_arity import nested_qualified_name
 
 if TYPE_CHECKING:
@@ -206,7 +199,6 @@ if TYPE_CHECKING:
 PASS_ID = make_pass_id("c")
 
 # ADR-0015: Dataflow config for C — loaded once at module level
-_df_config = get_dataflow_config("c")
 
 
 def _remap_edge_ids(
@@ -2100,9 +2092,10 @@ class CAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based C analyzer.
 
     Uses tree-sitter-c to parse C files and extract functions, structs, enums,
-    typedefs, and call edges. Overrides ``analyze`` to use
-    custom file discovery that takes only the .h files ``header_owner``
-    gives to C (avoids duplicates with the C++ and ObjC analyzers). Overrides ``register_symbol`` to record
+    typedefs, and call edges, in the base two-pass loop, which may run each
+    pass in forked workers. File discovery takes only the .h files
+    ``header_owner`` gives to C (avoids duplicates with the C++ and ObjC
+    analyzers). Overrides ``register_symbol`` to record
     each function for the name rule (``_c_register``), with the linkage pass 1
     read for it; a prototype is recorded apart from a definition and is
     asked only when the name finds no definition.
@@ -2144,6 +2137,21 @@ class CAnalyzer(TreeSitterAnalyzer):
         analysis.symbols = symbols
         for sym in symbols:
             analysis.symbol_by_name[sym.name] = sym
+        # INV-nohob: what the call sites into each function need (pass 2),
+        # and the lines where each one stores into memory it does not own.
+        by_id: dict[str, Symbol] = {s.id: s for s in symbols}
+        for sym_id, node in analysis.node_for_symbol.items():
+            if node.type == "function_definition":
+                if self._function_facts is not None:
+                    self._function_facts[sym_id] = _c_function_facts(node, source)
+                if self._internal_linkage is not None and c_family_is_static(node, source):
+                    self._internal_linkage.add(sym_id)
+                stores = _c_non_local_store_lines(node, source)
+                if stores and sym_id in by_id:
+                    by_id[sym_id].meta = {
+                        **(by_id[sym_id].meta or {}),
+                        "non_local_store_lines": stores,
+                    }
         return analysis
 
     def register_symbol(
@@ -2183,170 +2191,161 @@ class CAnalyzer(TreeSitterAnalyzer):
         _emit_stdio_identifier_refs(tree, source, file_path, run, edges)
         return edges
 
+    #: Pass 1 of a file only adds to the run's function facts and its set of
+    #: ``static`` functions, so it may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
+
+    #: Live only inside ``analyze()``: the repository root, each file's
+    #: table for the linkers, the files' dispatch-table symbols (by file, in
+    #: file order) and the ids of the functions a library's headers export.
+    _repo_root: Optional[Path] = None
+    _import_scopes: Optional[dict[str, ImportScope]] = None
+    _file_tables: Optional[list[tuple[str, list[Symbol]]]] = None
+    _exported_ids: Optional[set[str]] = None
+
     def analyze(
         self,
         repo_root: Path,
         max_files: Optional[int] = None,
     ) -> AnalysisResult:
-        """Run analysis with custom file discovery for .h dedup.
+        """The base two-pass loop (so its passes can run in forked workers),
+        with the run's state set up around it.
 
-        Overrides the base ``analyze`` to use ``find_c_files``, which takes
-        only the headers ``header_owner`` gives to C.
+        Pass 1 adds each function's facts (``_c_function_facts``) and the ids
+        of the ``static`` ones to the run (:meth:`fresh_pass1_state`,
+        :meth:`merge_pass1_state`); the registry reads the second. Pass 2
+        reads both and the include graph (:meth:`pass2_facts`), and leaves
+        per file its table for the linkers, its dispatch-table symbols and
+        the functions a library's headers export (:class:`_CFileEffects`),
+        merged in file order. :meth:`post_process` places each file's table
+        symbols after the file's own and drops declarations that a
+        definition replaces.
         """
-        import time as _time
-        import warnings as _warnings
-
-        start_time = _time.time()
-        run = AnalysisRun.create(pass_id=PASS_ID, version=PASS_VERSION)
-
-        if not self._check_grammar_available():
-            _warnings.warn(
-                f"{self.lang} analysis skipped: grammar not available. "
-                f"Install the required tree-sitter grammar package.",
-                UserWarning,
-                stacklevel=2,
-            )
-            run.duration_ms = int((_time.time() - start_time) * 1000)
-            return AnalysisResult(
-                run=run,
-                skipped=True,
-                skip_reason=f"{self.lang} tree-sitter grammar not available",
-                skip_reason_code=DEPENDENCY_UNAVAILABLE,
-            )
-
-        parser = self._create_parser()
-
-        source_files = find_c_files(repo_root)
-
-        file_analyses: dict[Path, tuple[FileAnalysis, dict[str, str]]] = {}
-        function_facts: dict[str, tuple[bool, Optional[int]]] = {}
-        internal_linkage: set[str] = set()
-        files_analyzed = 0
-        files_skipped = 0
-
-        for source_file in source_files:
-            if max_files is not None and files_analyzed >= max_files:
-                break  # pragma: no cover
-
-            try:
-                source = source_file.read_bytes()
-            except OSError as e:  # pragma: no cover - IO errors hard to trigger in tests
-                files_skipped += 1
-                run.record_failed_file(
-                    str(source_file.relative_to(repo_root)),
-                    f"{type(e).__name__}: {e}",
-                )
-                continue
-
-            rel_path = str(source_file.relative_to(repo_root))
-            # A file that raises adds nothing (its facts are merged last).
-            with skipping_failed_file(run, rel_path, "symbols") as failure:
-                tree = parser.parse(source)
-                record_partial_parse(run, rel_path, tree)  # WI-bulaz
-                analysis = self.extract_symbols_from_file(
-                    tree, source, source_file, rel_path, run,
-                )
-                populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-                # INV-nohob: what the call sites into each function need (pass 2),
-                # and the lines where each one stores into memory it does not own.
-                _by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
-                file_facts: dict[str, tuple[bool, Optional[int]]] = {}
-                file_statics: set[str] = set()
-                for _sym_id, _node in analysis.node_for_symbol.items():
-                    if _node.type == "function_definition":
-                        file_facts[_sym_id] = _c_function_facts(_node, source)
-                        if c_family_is_static(_node, source):
-                            file_statics.add(_sym_id)
-                        _stores = _c_non_local_store_lines(_node, source)
-                        if _stores and _sym_id in _by_id:
-                            _by_id[_sym_id].meta = {
-                                **(_by_id[_sym_id].meta or {}),
-                                "non_local_store_lines": _stores,
-                            }
-                # This analyze() replaces the base loop: run its shape step here.
-                stamp_shape_ids(analysis)
-                import_aliases = self.get_import_aliases(tree, source)
-                analysis.release_tree_nodes()
-                function_facts.update(file_facts)
-                internal_linkage.update(file_statics)
-                file_analyses[source_file] = (analysis, import_aliases)
-            if failure.failed:
-                files_skipped += 1
-                continue
-            files_analyzed += 1
-
-        # Build global symbol registry
-        self._internal_linkage = internal_linkage
-        global_symbols: dict = {}
-        for analysis, _ in file_analyses.values():
-            for symbol in analysis.symbols:
-                self.register_symbol(symbol, global_symbols)
-
-        # Pass 2: Extract edges
-        all_symbols: list[Symbol] = []
-        all_edges: list[Edge] = []
-        resolver = self.resolver_class(global_symbols)
+        self._repo_root = repo_root
+        self._function_facts = {}
+        self._internal_linkage = set()
         # INV-zikul: one include graph per run, so each header is read once.
         self._include_closure = IncludeClosure(repo_root)
-        self._function_facts = function_facts
-        import_scopes: dict[str, ImportScope] = {}
+        self._import_scopes = {}
+        self._file_tables = []
+        self._exported_ids = set()
+        try:
+            result = super().analyze(repo_root, max_files)
+            result.import_scopes = self._import_scopes
+            return result
+        finally:
+            self._repo_root = None
+            self._function_facts = None
+            self._internal_linkage = None
+            self._include_closure = None
+            self._import_scopes = None
+            self._file_tables = None
+            self._exported_ids = None
+            self._table_symbols = None
 
-        for source_file, (analysis, import_aliases) in file_analyses.items():
-            all_symbols.extend(analysis.symbols)
-            rel_path = str(source_file.relative_to(repo_root))
-            # A file whose edges raise keeps its symbols and adds no edge.
-            with skipping_failed_file(run, rel_path, "edges"):
-                source = source_file.read_bytes()
-                tree = parser.parse(source)
-                # As the base ``analyze`` does (INV-midag): without it
-                # ``file_symbols()`` falls back to ``symbol_by_name``, which keeps
-                # ONE of an #ifdef/#else pair, so the other's calls would be
-                # anchored to it or, found by position, dropped.
-                self._current_file_symbols = analysis.symbols
-                self._table_symbols = []
-                reached = self._include_closure.reached(source_file, source)
-                file_scope = _c_file_table(reached, repo_root)
-                # A definition its library declares with an export macro is
-                # public API (``include_closure``, EXPORTED FUNCTIONS). ``static``
-                # is internal linkage, whatever a header says of the name.
-                exported = self._include_closure.exported_functions(source_file, source, reached)
-                for symbol in analysis.symbols if exported else ():
-                    if (
-                        symbol.kind == "function"
-                        and symbol.name in exported
-                        and "declaration" not in symbol.modifiers
-                        and symbol.id not in internal_linkage
-                    ):
-                        symbol.is_exported = True
-                edges = self.extract_edges_from_file(
-                    tree, source, source_file, rel_path,
-                    analysis.symbol_by_name, global_symbols, run,
-                    import_aliases, resolver,
-                )
-                # ADR-0015 Tier 1: automatic dataflow annotation from AST context
-                if _df_config is not None:
-                    annotate_dataflow(edges, tree, source, _df_config)
-                import_scopes[rel_path] = file_scope
-                all_edges.extend(edges)
-                all_symbols.extend(self._table_symbols)
-        self._current_file_symbols = None
-        self._table_symbols = None
-        self._include_closure = None
-        self._function_facts = None
-        self._internal_linkage = None
+    def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
+        """``find_c_files``: only the headers ``header_owner`` gives to C,
+        then the sources."""
+        return find_c_files(repo_root)
 
-        # Deduplicate: remove declaration-only symbols when a definition
-        # exists for the same function name.  Declarations in headers produce
-        # orphan nodes because calls resolve to the definition.
-        declared = list(all_symbols)  # the scan's finding (WI-lisan)
+    def fresh_pass1_state(self) -> tuple[dict[str, tuple[bool, Optional[int]]], set[str]]:
+        self._function_facts = {}
+        self._internal_linkage = set()
+        return self._function_facts, self._internal_linkage
+
+    def merge_pass1_state(
+        self, state: tuple[dict[str, tuple[bool, Optional[int]]], set[str]],
+    ) -> None:
+        facts, statics = state
+        assert self._function_facts is not None and self._internal_linkage is not None
+        self._function_facts.update(facts)
+        self._internal_linkage.update(statics)
+
+    def pass2_facts(self) -> "_CPass2Facts":
+        assert self._include_closure is not None and self._function_facts is not None
+        assert self._repo_root is not None and self._internal_linkage is not None
+        return _CPass2Facts(
+            self._repo_root, self._include_closure, self._function_facts,
+            self._internal_linkage,
+        )
+
+    def extract_file_edges(
+        self,
+        facts: "_CPass2Facts",
+        tree: "tree_sitter.Tree",
+        source: bytes,
+        file_path: Path,
+        rel_path: str,
+        local_symbols: dict[str, Symbol],
+        global_symbols: dict[str, Symbol],
+        run: AnalysisRun,
+        import_aliases: dict[str, str],
+        resolver: NameResolver,
+    ) -> tuple[list[Edge], "_CFileEffects"]:
+        """Pass 2 of one C file: its table for the linkers, the functions
+        its library's headers export, then its edges and dispatch tables."""
+        reached = facts.include_closure.reached(file_path, source)
+        file_scope = _c_file_table(reached, facts.repo_root)
+        # A definition its library declares with an export macro is
+        # public API (``include_closure``, EXPORTED FUNCTIONS). ``static``
+        # is internal linkage, whatever a header says of the name.
+        exported = facts.include_closure.exported_functions(file_path, source, reached)
+        exported_ids: list[str] = []
+        for symbol in (self._current_file_symbols or ()) if exported else ():
+            if (
+                symbol.kind == "function"
+                and symbol.name in exported
+                and "declaration" not in symbol.modifiers
+                and symbol.id not in facts.internal_linkage
+            ):
+                symbol.is_exported = True
+                exported_ids.append(symbol.id)
+        self._table_symbols = []
+        try:
+            edges = self.extract_edges_from_file(
+                tree, source, file_path, rel_path, local_symbols, global_symbols,
+                run, import_aliases, resolver,
+            )
+            tables = self._table_symbols
+        finally:
+            self._table_symbols = None
+        return edges, _CFileEffects(rel_path, str(file_path), file_scope, tables, exported_ids)
+
+    def merge_file_effects(self, facts: "_CPass2Facts", effects: "_CFileEffects") -> None:
+        assert self._import_scopes is not None and self._file_tables is not None
+        assert self._exported_ids is not None
+        self._import_scopes[effects.rel_path] = effects.file_scope
+        self._file_tables.append((effects.path, effects.table_symbols))
+        self._exported_ids.update(effects.exported_ids)
+
+    def post_process(
+        self,
+        symbols: list[Symbol],
+        edges: list[Edge],
+        usage_contexts: list[UsageContext],
+        run: AnalysisRun,
+    ) -> tuple[list[Symbol], list[Edge], list[UsageContext]]:
+        """Mark what libraries export, put each file's dispatch-table
+        symbols right after the file's own (where a serial Pass 2 appended
+        them), then drop each declaration-only function a definition of
+        the same name replaces, pointing its edges at the definition.
+        Declarations in headers would otherwise be orphan nodes, since
+        calls resolve to the definition."""
+        exported_ids = self._exported_ids or set()
+        for symbol in symbols:
+            if symbol.id in exported_ids:
+                symbol.is_exported = True
+        all_symbols = _with_file_tables(symbols, self._file_tables or [])
+
         definition_by_name: dict[str, Symbol] = {}
         for sym in all_symbols:
             if sym.kind == "function" and "declaration" not in sym.modifiers:
                 definition_by_name[sym.name] = sym
 
         # Build a remap table: declaration ID → definition ID.
-        # Edges targeting a removed declaration should point to the
-        # surviving definition instead.
         id_remap: dict[str, NodeId] = {}
         kept: list[Symbol] = []
         for sym in all_symbols:
@@ -2358,23 +2357,61 @@ class CAnalyzer(TreeSitterAnalyzer):
                 id_remap[sym.id] = definition_by_name[sym.name].id
             else:
                 kept.append(sym)
-        all_symbols = kept
 
         # Rewrite edge src/dst that reference removed declaration IDs
         if id_remap:
-            all_edges = _remap_edge_ids(all_edges, id_remap)
+            edges = _remap_edge_ids(edges, id_remap)
+        return kept, edges, usage_contexts
 
-        run.files_analyzed = files_analyzed
-        run.files_skipped = files_skipped
-        claim_declaration_silence(run, declared, all_symbols, all_edges)
-        run.duration_ms = int((_time.time() - start_time) * 1000)
 
-        return AnalysisResult(
-            symbols=all_symbols,
-            edges=all_edges,
-            run=run,
-            import_scopes=import_scopes,
-        )
+class _CPass2Facts(NamedTuple):
+    """What Pass 2 of a C file reads besides the symbol registry."""
+
+    repo_root: Path
+    include_closure: IncludeClosure
+    function_facts: dict[str, tuple[bool, Optional[int]]]
+    internal_linkage: set[str]
+
+
+class _CFileEffects(NamedTuple):
+    """What Pass 2 of one C file leaves for the run (merged in file order)."""
+
+    rel_path: str
+    path: str  # the file's ``Symbol.path``
+    file_scope: ImportScope
+    table_symbols: list[Symbol]
+    exported_ids: list[str]
+
+
+def _with_file_tables(
+    symbols: list[Symbol], file_tables: list[tuple[str, list[Symbol]]],
+) -> list[Symbol]:
+    """``symbols`` (each file's in one run, files in Pass-2 order) with each
+    file's dispatch-table symbols inserted after the file's own: where a
+    serial Pass 2 appended them. ``file_tables`` holds one entry per file
+    whose Pass 2 finished, in the same order. A file with tables and no
+    symbol of its own gets them before the next file's symbols."""
+    order = {path: index for index, (path, _) in enumerate(file_tables)}
+    out: list[Symbol] = []
+    flushed = 0
+
+    def flush(upto: int) -> None:
+        nonlocal flushed
+        while flushed < upto:
+            out.extend(file_tables[flushed][1])
+            flushed += 1
+
+    previous: Optional[str] = None
+    for symbol in symbols:
+        if symbol.path != previous:
+            if previous in order:
+                flush(order[previous] + 1)
+            if symbol.path in order:
+                flush(order[symbol.path])
+            previous = symbol.path
+        out.append(symbol)
+    flush(len(file_tables))
+    return out
 
 
 _analyzer = CAnalyzer()

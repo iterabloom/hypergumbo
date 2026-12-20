@@ -7,8 +7,11 @@ be, a line counted as covered that no surviving test ran.
 """
 from __future__ import annotations
 
+from hypergumbo_core import selection_index
 from hypergumbo_core.graph_select import is_test_file
 from hypergumbo_core.pass_cache import (
+    FILLED_BY,
+    SHARED_CONTEXT,
     KeptLines,
     carried,
     delta,
@@ -434,6 +437,58 @@ class TestSharedWork:
         assert from_json(to_json(kept)) == kept
         assert to_json(kept)["users"] == {_CACHE: ["t/test_a.py"],
                                           _FIXTURE: ["t/test_a.py", "t/test_b.py"]}
+
+
+#: One cached function filled twice, each fill inside a test of its own
+#: file: test_a's fill took a path (line 41) test_b's did not.
+_BY_A, _BY_B = _CACHE + FILLED_BY + "t/test_a.py", _CACHE + FILLED_BY + "t/test_b.py"
+_FILLED_ROWS = [*_ROWS, ("src/hub.py", _BY_A, [40, 41]), ("src/hub.py", _BY_B, [40])]
+_BOTH_USE = {_CACHE: {"t/test_a.py", "t/test_b.py"}}
+
+
+class TestFilledBy:
+    """A fill done inside a test is named with that test's file. Its lines
+    are lent whenever that file is skipped, though another user of the
+    function runs again: the skipped file's own run filled them, the claim
+    the record makes for the lines its tests ran."""
+
+    def test_the_prefix_and_the_filler_mark_are_the_selection_index_s(self) -> None:
+        assert (SHARED_CONTEXT, FILLED_BY) == (selection_index.SHARED_CONTEXT,
+                                               selection_index.FILLED_BY)
+
+    def test_each_fill_is_kept_with_the_users_of_its_function(self) -> None:
+        kept = keep(_FILLED_ROWS, _GATED, _BOTH_USE)
+        assert kept.shared == {"src/hub.py": {_BY_A: {40, 41}, _BY_B: {40}}}
+        assert kept.users == {_BY_A: {"t/test_a.py", "t/test_b.py"},
+                              _BY_B: {"t/test_a.py", "t/test_b.py"}}
+
+    def test_a_skipped_filler_s_lines_are_lent_while_another_user_runs(self) -> None:
+        kept = keep(_FILLED_ROWS, _GATED, _BOTH_USE)
+        assert carried(kept, {"t/test_a.py"}, _TOP)["src/hub.py"] >= {40, 41}
+
+    def test_a_filler_that_runs_again_shows_its_own_lines(self) -> None:
+        kept = keep(_FILLED_ROWS, _GATED, _BOTH_USE)
+        lent = carried(kept, {"t/test_b.py"}, _TOP)["src/hub.py"]
+        assert 40 in lent and 41 not in lent
+
+    def test_a_fill_whose_function_nobody_is_recorded_using_is_not_kept(self) -> None:
+        assert keep(_FILLED_ROWS, _GATED, {}).shared == {}
+
+    def test_a_record_that_names_no_users_lends_nothing(self) -> None:
+        """A record read back without its users (``from_json`` of data that
+        lacks them) lends neither a fill nor work named with no filler."""
+        kept = keep(_FILLED_ROWS, _GATED, _BOTH_USE)
+        bare = from_json({**to_json(kept), "users": {}})
+        assert bare.shared == kept.shared and bare.users == {}
+        assert 41 not in carried(bare, {"t/test_a.py", "t/test_b.py"}, _TOP).get("src/hub.py", set())
+
+    def test_the_next_record_keeps_a_skipped_filler_s_fill(self) -> None:
+        old = keep(_FILLED_ROWS, _GATED, _BOTH_USE)
+        fresh = keep([("src/hub.py", "t/test_b.py::test_p|run", [20]),
+                      ("src/hub.py", _BY_B, [40])], _GATED, {_CACHE: {"t/test_b.py"}})
+        both = merged(fresh, old, skipped={"t/test_a.py"})
+        assert both.shared == {"src/hub.py": {_BY_A: {40, 41}, _BY_B: {40}}}
+        assert carried(both, {"t/test_a.py"}, _TOP)["src/hub.py"] >= {40, 41}
 
 
 class TestToImport:

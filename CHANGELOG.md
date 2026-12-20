@@ -3,7 +3,7 @@
 
 All notable changes to hypergumbo are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-- Released **tool** is at: v11.3.0
+- Released **tool** is at: v11.4.0
 - Released **schema** is at: v0.29.2
 
 This changelog tracks the **tool version** (package releases). The **schema version** is tracked separately in `schema.py` as `SCHEMA_VERSION`. The schema version changes when `docs/schema.json` has significant updates: breaking changes to the behavior map output format (minor bump) or additions like new type definitions for YAML validation (patch bump).
@@ -11,6 +11,60 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 > **Looking for the reader-friendly summary?** See **[docs/RELEASE-NOTES-11.X.md](docs/RELEASE-NOTES-11.X.md)** for the audience-organized release notes of the current line — each opens with a TL;DR naming the breaking changes. Earlier lines: [10.x](docs/RELEASE-NOTES-10.X.md), [9.x](docs/RELEASE-NOTES-9.X.md), [8.x](docs/RELEASE-NOTES-8.X.md), [7.x](docs/RELEASE-NOTES-7.X.md), [6.x](docs/RELEASE-NOTES-6.X.md), [5.x](docs/RELEASE-NOTES-5.X.md). This file is the **implementer log**: structured, mechanism-level entries per release.
 
 ## [Unreleased]
+
+## [11.4.0] - 2026-12-20
+
+### Summary
+
+Analysis runs in parallel worker processes with unchanged output, and the steps after it (sketch, survey writing, linkers, budget tiers) are faster.
+
+### Added
+
+- **Analyzers read files in forked worker processes**, one per CPU up to 8 on Linux (`HYPERGUMBO_ANALYZER_WORKERS`; `0` or `1` runs serially). All 105 tree-sitter analyzers do, with the same symbols, edges, usage contexts and import scopes as one process. A few steps stay serial: Objective-C++ scanning, Svelte and Vue components, Rails routes. Times on 4 cores:
+
+  | Analyzer | Repository | Before | After |
+  |---|---|---|---|
+  | C++ | Firefox `dom/media` | 88 s | 27 s |
+  | Go | Prometheus | 63 s | 22 s |
+  | PHP | Laravel framework | 44 s | 18.6 s |
+  | C | curl | 29 s | 9.6 s |
+  | Java | Apache Commons Lang | 25 s | 13 s |
+  | Rust | tokio | 22 s | 9.8 s |
+  | JS/TS | zod | 20.5 s | 9.2 s |
+  | Ruby | Discourse `app/` | 19.4 s | 9.3 s |
+  | Scala | cats | 18.3 s | 7.0 s |
+  | Kotlin | OkHttp | 18 s | 7.4 s |
+  | Lua | Kong | 13.6 s | 6.6 s |
+  | C# | Serilog | 10.6 s | 5.6 s |
+  | Verilog | Ibex | 9.4 s | 4.6 s |
+  | Swift | Vapor | 7.6 s | 3.1 s |
+  | Elixir | Phoenix | 7.3 s | 3.4 s |
+
+  A whole Firefox `dom/media` `survey` takes 101 s instead of 191 s. Small trees gain little. Workers start with the language catalog loaded, so none spends 1 to 3 s reading it.
+- **`python -m hypergumbo_core.parallel_parity`** checks that an analyzer's output is the same with 1, 2 and 3 workers; all 105 take about 90 s. `--trial` tries one that has not opted in.
+- **An analyzer opts in by declaring what its passes keep** (`keeps_no_pass_state`, `declares_pass1_state`, `declares_pass2_facts`, `pass2_file_tables`). `forks_pass1()` and `forks_pass2()` turn that into the one answer the loops and the parity check read; an analyzer with its own loop uses `files_in_workers`. `docs/surveys/analyzer-pass-state.md` lists what each analyzer keeps.
+- **`safety_zones.worker_pipe_write`** sends a worker's result to its parent and writes to nothing but a pipe, so the security claims about the host filesystem still hold.
+
+### Changed
+
+- **Analyzers walk syntax trees with a tree-sitter cursor**, about 30% faster on C++; the walkers moved to `hypergumbo_core.tree_walk`.
+- **`sketch` reads its survey once** for the sketch and its comparison sketches: 55 s to 36 s on a 316 MB survey.
+- **Survey files are written with the C JSON encoder** on Python 3.13+, byte for byte the same: 5.8 s to 2.1 s.
+- **Linkers mask comments faster** and skip files lacking text their patterns need: 26 s to 17 s.
+- **Budget tiers are chosen faster**, with the same files: 26.2 s to 9.4 s for three tiers.
+- **The C analyzer runs on the base two-pass loop**, so its run record carries `pass_version`, grammar versions and the configuration fingerprint.
+- **Python's `selectors` module is catalogued as in-process**: waiting on descriptors you already hold is not reported as I/O.
+
+### Fixed
+
+- **A run that runs out of memory starts no further analyzer**, however its threads are timed.
+- **Ruby: a bare call outside every method** (`helper` in a script, `setup` in a class body) now gets a call edge from the file or class, as `helper()` did.
+
+### Development tools and CI
+
+- **Audits**: 12 module docstrings corrected, comments in 7 files restated as present rules, and `docs/audits/0035` on the vocabulary of forked workers.
+- **`ci-debug trace`** reads test records made in another checkout, including a deleted worktree.
+- **smart-test's pass cache** no longer reports lines as uncovered when it skips the test file that filled a shared cache.
 
 ## [11.3.0] - 2026-12-18
 
@@ -3385,6 +3439,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| 11.4.0 | 2026-12-20 | Analysis in parallel worker processes with the same output (`HYPERGUMBO_ANALYZER_WORKERS`): C++ on Firefox `dom/media` 88 s to 27 s; faster `sketch`, survey writing, linkers and budget tiers; Ruby bare calls outside methods get call edges |
 | 11.3.0 | 2026-12-18 | Gecko (Firefox) C++: IPDL, WebIDL, XPIDL, Rust and Objective-C++ calls linked, templates and smart pointers resolved, an opt-in IPC taint overlay; exit 75 when memory runs out; one bad file skips that file; same tree, same map; framework labels need an import |
 | 11.2.0 | 2026-12-17 | With no terminal (CI, cron), a run stops with exit 2 when rust-analyzer or scip-java would run the repository's code; `--backend tree-sitter` or `--backend <name>` answers in advance. Installed backends are used, scip-python included; `hypergumbo install-backend` installs one with the Node.js, JDK or Rust it needs |
 | 11.1.0 | 2026-12-15 | `repeat-finder` in 75 languages, with its own `schema_version` 0.2.0; I/O on library objects classified under the scip-python backend; catalogue grants cover a module's classes (`types_read:`); install commands safe in an untrusted directory; the Python pass faster again |
@@ -3426,7 +3481,8 @@ Initial public release with comprehensive static analysis capabilities.
 | 0.6.0   | 2025-12-29 | Lean, Wolfram, Agda analyzers; release automation            |
 | 0.5.0   | 2025-12-26 | Initial release: 32 analyzers, 12 linkers                    |
 
-[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.3.0...HEAD
+[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.4.0...HEAD
+[11.4.0]: https://github.com/iterabloom/hypergumbo/compare/v11.3.0...v11.4.0
 [11.3.0]: https://github.com/iterabloom/hypergumbo/compare/v11.2.0...v11.3.0
 [11.2.0]: https://github.com/iterabloom/hypergumbo/compare/v11.1.0...v11.2.0
 [11.1.0]: https://github.com/iterabloom/hypergumbo/compare/v11.0.0...v11.1.0

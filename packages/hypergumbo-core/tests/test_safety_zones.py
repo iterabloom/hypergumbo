@@ -15,6 +15,7 @@ These tests confirm:
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 from pathlib import Path
 
@@ -41,6 +42,7 @@ from hypergumbo_core.safety_zones import (
     tmp_artifact_write_bytes,
     user_out_open_json_dump,
     user_out_write,
+    worker_pipe_write,
 )
 
 
@@ -788,3 +790,26 @@ def test_install_artifact_write_refuses_a_symlink_out_of_the_zone(
 
     assert outside.read_bytes() == b"theirs"
     assert outside.stat().st_mode & 0o777 == 0o755
+
+
+def test_worker_pipe_write_writes_to_a_pipe() -> None:
+    read_end, write_end = os.pipe()
+    try:
+        assert worker_pipe_write(write_end, b"result") == 6
+        assert os.read(read_end, 16) == b"result"
+    finally:
+        os.close(read_end)
+        os.close(write_end)
+
+
+def test_worker_pipe_write_refuses_a_descriptor_that_is_not_a_pipe(tmp_path: Path) -> None:
+    """A file descriptor of a regular file is a host-filesystem write: the
+    worker_pipe zone is only the pipe a forked worker reports back on."""
+    target = tmp_path / "f"
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        with pytest.raises(SafetyZoneViolation):
+            worker_pipe_write(fd, b"result")
+    finally:
+        os.close(fd)
+    assert target.read_bytes() == b""

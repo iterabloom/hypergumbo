@@ -5,15 +5,15 @@ within a file.
 
 WHY THIS FILE EXISTS. On a bundled or minified JavaScript file (a vendored
 React, a source-map test bundle) every symbol sits on one line or a few, so
-every symbol's span maps to the same bytes and the same located subtree; the
-post-pass split the whole file into lines and walked that subtree once per
-symbol, and kept every file's parse tree alive until the pass ended. On
-devtools/client the stage ran past 22 minutes. The pass now keeps one line
-table per file, computes each distinct line range once, and frees a file's
-tree before the next file is parsed.
+every symbol's span maps to the same bytes and the same located subtree. A
+pass that splits the file into lines and walks that subtree once per symbol
+costs symbols times file size on such a file, and one that keeps every
+file's parse tree alive until it ends holds all of them in memory at once.
+So the pass keeps one line table per file, computes each distinct line range
+once, and frees a file's tree before the next file is parsed.
 
 WHAT THESE TESTS PROTECT. A fingerprint is output data, so the pass may only
-get faster: every value is compared with a reference copy of the old
+get faster: every value is compared with a reference copy of the plain
 per-symbol algorithm (kept here, not imported). The two speed rules and the
 memory rule are pinned directly, each with a control that shows the probe can
 fail.
@@ -60,7 +60,7 @@ def _reference_byte_range(
 
 
 def _reference_fingerprint(language: str, start: int, end: int, source: bytes) -> str | None:
-    """One-shot: parse, map lines to bytes the old way, locate and hash."""
+    """One-shot: parse, map lines to bytes per symbol, locate and hash."""
     tree = _parse_tree_sitter(language, source)
     assert tree is not None
     byte_range = _reference_byte_range(source, start, end)

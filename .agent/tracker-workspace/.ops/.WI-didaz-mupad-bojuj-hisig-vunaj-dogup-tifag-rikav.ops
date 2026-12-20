@@ -1,0 +1,44 @@
+- op: create  # e015
+  at: '2026-12-20T14:41:05Z'  # e015
+  by: agent  # e015
+  actor: jgstern_agent  # e015
+  clock: 1  # e015
+  nonce: e015  # e015
+  data:  # e015
+    kind: work_item  # e015
+    title: "Ruby: a bare call outside every method emits no calls edge (the bare-identifier arm anchors on the enclosing method only)"  # e015
+    status: todo_hard  # e015
+    priority: 2  # e015
+    parent:  # e015
+    tags:  # e015
+    - ruby  # e015
+    - analyzer  # e015
+    isbefore: []  # e015
+    duplicate_of: []  # e015
+    not_duplicate_of: []  # e015
+    pr_ref:  # e015
+    description: "A bare-identifier Ruby call outside every method (a top-level `helper`, or `setup` written bare in a class body) emits no calls edge; the same call written with parentheses (`setup()`) is anchored on the class or module, else on the file.\n\nREPRO (docstring-audit verifier, 2026-12-20): a temp .rb file with `def helper; end` and `helper` at file level, plus `setup` and `setup()` in a class body. Only `setup()` emitted a call (from App:class); bare `helper` and bare `setup` emitted nothing.\n\nMECHANISM: in ruby.py's Pass 2 the `call` arm and the `method(:x)` arm anchor on `_get_enclosing_method`, else the enclosing class/module (`_SCOPE_BODY_NODES`), else `file_anchor`; the bare-identifier arm uses `_get_enclosing_method` alone, so outside a method it has no caller and drops the call. `_bare_send` / `_caller_owner` already handle class-body and file-anchor callers.\n\nINTENDED: ruby.py's module docstring (\"A call in no method is anchored on the class or module whose body holds it, else on the file\") and tests/test_package_level_call_anchor.py (\"Every call site an analyzer parses must emit a calls edge anchored on SOME symbol\").\n\nEXTENT: swept only Ruby's arms. Not checked: whether other analyzers have an arm that anchors on the enclosing method alone.\n\nCLOSE WHEN: the repro's bare `helper` and bare `setup` each emit a calls edge anchored on the file and the class respectively, with a test pinning both."  # e015
+    fields: {}  # e015
+- op: update  # fb8e
+  at: '2026-12-20T18:32:01Z'  # fb8e
+  by: agent  # fb8e
+  actor: jgstern_agent  # fb8e
+  clock: 2  # fb8e
+  nonce: fb8e  # fb8e
+  set:  # fb8e
+    status: in_progress  # fb8e
+- op: update  # c2b6
+  at: '2026-12-20T19:59:16Z'  # c2b6
+  by: agent  # c2b6
+  actor: jgstern_agent  # c2b6
+  clock: 3  # c2b6
+  nonce: c2b6  # c2b6
+  set:  # c2b6
+    status: done  # c2b6
+- op: discuss  # 2764
+  at: '2026-12-20T19:59:16Z'  # 2764
+  by: agent  # 2764
+  actor: jgstern_agent  # 2764
+  clock: 4  # 2764
+  nonce: '2764'  # 2764
+  message: "Fixed in PR #2731 (dev fda371a86). Every Ruby call-site arm (call, method(:x), bare identifier, hash-value reference) now takes its anchor from _call_anchor: the enclosing method, else the class or module whose body holds the site, else the file. Bare super still needs a method (Ruby raises outside one).\n\nBehavioral evidence (the filed repro, re-run on dev ca5518652): `def helper; end` / `helper` at file level, `def self.setup; end` / `setup` / `setup()` in class App -> line 2 file -> helper; line 5 App:class -> App.setup; line 6 App:class -> App.setup. Pinned by packages/hypergumbo-lang-mainstream/tests/test_ruby_bare_call_outside_methods.py (file and class anchors, the hash-value reference, locals at file and class level emit nothing, a bare call in a method keeps its method).\n\nMeasured (measure-arms, base d34b2fda9; postal, mastodon/lib, mastodon/app/services, chatwoot/app): 28 sites newly resolved, 0 lost; 21 right, 7 wrong (RSpec examples in a spec wrapped in module Postal).\n\nNOT ASSERTED: that other analyzers have no call arm anchored on the enclosing function alone (not swept); that calls inside blocks in a class body reach the right method.\nRESIDUAL: WI-lahub (a block's receiver decides self; RSpec examples mis-bind, already true of the parenthesised form). Other analyzers' arms: not swept, no item."  # 2764

@@ -15,8 +15,8 @@ end, so every definition after it in the file was lost (Gecko's
 which leaves an assignment, ``depth = depths[d]``, that the grammar reads; a
 call in the initialiser and the loop body parse as written. Every other byte
 stays, so spans and text are the file's. The analyzer tries it only on a
-damaged parse and keeps it only when it has less damage
-(``c_family_reparse``), as it does its class-macro respelling.
+damaged parse and keeps it only when it has fewer ERROR and MISSING
+nodes (``c_family_parse_damage``) than the parse as written.
 
 The rule is narrow on purpose. A condition is respelled only when it has the
 shape a declaration has and an expression cannot: before its first top-level
