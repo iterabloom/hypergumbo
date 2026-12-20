@@ -6,7 +6,8 @@ hypergumbo-core hands every argument after the word ``social`` to :func:`main`
 core's parser never sees these flags.
 
 EXIT CODES: 0 done; 1 the command ran and failed (no relay accepted, no mirror
-answered, an overlay was refused, the user declined); 2 bad input (argparse,
+answered, an overlay was refused, the user declined, an experiment's analysis
+failed); 2 bad input (argparse,
 a malformed key, address or file).
 
 EXPLICIT, NEVER IMPLICIT. Each command writes only what it names: ``init`` the
@@ -20,11 +21,12 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import attestation, lists, paths
 from .applies_to import format_spec, parse_spec
 from .envelope import ORIGINS
+from .evidence import ADJUDICATION_METHODS, CONCLUSIONS, DISCLOSURE
 from .families import OverlayError, accepted_families
 from .identity import IdentityError, create_identity, load_identity
 
@@ -41,6 +43,19 @@ def _socks(text: str) -> Tuple[str, int]:
     if not sep or not host or not port.isdigit():
         raise argparse.ArgumentTypeError(f"expected HOST:PORT, got {text!r}")
     return host, int(port)
+
+
+def _destination(p: argparse.ArgumentParser) -> None:
+    dest = p.add_mutually_exclusive_group(required=True)
+    dest.add_argument("--to-dir", type=Path, help="write the record under this directory")
+    dest.add_argument("--via-tor", action="store_true",
+                      help="send to every relay in your relay list over Tor")
+    p.add_argument("--socks", type=_socks, default=_socks(DEFAULT_SOCKS),
+                   help=f"tor's SOCKS port (default {DEFAULT_SOCKS})")
+    p.add_argument("--timeout", type=float, default=120.0)
+    p.add_argument("--yes", action="store_true", help="do not ask before publishing")
+    p.add_argument("--without-secret-scan", action="store_true",
+                   help="publish even though gitleaks cannot check the text first")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -84,16 +99,42 @@ def _parser() -> argparse.ArgumentParser:
                      help="hash of a catalogue state the overlay builds on, such as "
                           "another assertion's hash (repeatable; default: "
                           "this install's shipped catalogue for the family)")
-    pub.add_argument("--without-secret-scan", action="store_true",
-                     help="publish even though gitleaks cannot check the text first")
-    dest = pub.add_mutually_exclusive_group(required=True)
-    dest.add_argument("--to-dir", type=Path, help="write the envelope under this directory")
-    dest.add_argument("--via-tor", action="store_true",
-                      help="send to every relay in your relay list over Tor")
-    pub.add_argument("--socks", type=_socks, default=_socks(DEFAULT_SOCKS),
-                     help=f"tor's SOCKS port (default {DEFAULT_SOCKS})")
-    pub.add_argument("--timeout", type=float, default=120.0)
-    pub.add_argument("--yes", action="store_true", help="do not ask before publishing")
+    _destination(pub)
+
+    ev = sub.add_parser("evidence", help="publish evidence about an assertion")
+    evsub = ev.add_subparsers(dest="evidence_cmd", required=True, metavar="METHOD")
+    dc = evsub.add_parser(
+        "dead-code", help="run dead-code-maybe without and with an assertion, and "
+                          "publish what changed")
+    dc.add_argument("repo", type=Path, help="the repository to run it on")
+    dc.add_argument("--assertion", required=True, metavar="HASH",
+                    help="the assertion's hash, or its first 8+ hex digits "
+                         "(it must be in your local store: pull or publish it first)")
+    dc.add_argument("--seeds", default="entrypoints",
+                    choices=["production", "entrypoints", "tests", "exports", "all"],
+                    help="dead-code-maybe's seed view (default: entrypoints, the strict view)")
+    dc.add_argument("--disclosure", required=True, choices=list(DISCLOSURE),
+                    help="how much the record says; see the package README")
+    dc.add_argument("--conclusion", choices=CONCLUSIONS,
+                    help="your reading of this run (asked if not given)")
+    dc.add_argument("--adjudication", choices=ADJUDICATION_METHODS,
+                    help="how removed and added candidates were judged (asked if not given)")
+    dc.add_argument("--detail", default=None,
+                    help="the rule, or the model, used to judge them (asked if not given)")
+    dc.add_argument("--true-findings-lost", type=int, default=None, metavar="N",
+                    help="removed candidates judged really dead (asked if not given)")
+    dc.add_argument("--reviewed", type=int, default=None, metavar="N",
+                    help="removed and added candidates looked at one by one (asked if not given)")
+    dc.add_argument("--limitations", default=None,
+                    help="what the run does not show, at most 500 characters")
+    dc.add_argument("--reproduction", type=Path, default=None, metavar="FILE",
+                    help="a small made-up reproduction (sanitized disclosure only)")
+    dc.add_argument("--repository-url", default=None,
+                    help="the repository's public URL (full disclosure only)")
+    dc.add_argument("--commit", default=None, help="the commit run on (full disclosure only)")
+    dc.add_argument("--confirm-full", action="store_true",
+                    help="agree in advance to naming the repository (full disclosure)")
+    _destination(dc)
 
     pl = sub.add_parser("pull", help="install followed authors' overlays")
     src = pl.add_mutually_exclusive_group(required=True)
@@ -163,25 +204,59 @@ def _confirm(prompt: str, ask: Callable[[str], str]) -> bool:
         return False
 
 
-def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
-    from .publish import prepare, send_via_tor, write_to_dir
+def _relays(args: argparse.Namespace) -> Optional[List[lists.Relay]]:
+    """The relays to send to: [] for --to-dir, None when --via-tor has none."""
+    if not args.via_tor:
+        return []
+    relays = lists.read_relays(paths.relays_path())
+    if not relays:
+        _err("your relay list is empty; add one with `hypergumbo social relays add`")
+        return None
+    return relays
 
-    relays = []
-    if args.via_tor:
-        relays = lists.read_relays(paths.relays_path())
-        if not relays:
-            _err("your relay list is empty; add one with `hypergumbo social relays add`")
-            return EXIT_USAGE
-    from .secret_scan import gitleaks_scan
+
+def _scanner(args: argparse.Namespace) -> Optional[Callable[[str], Any]]:
+    from . import secret_scan
+
+    return None if args.without_secret_scan else secret_scan.gitleaks_scan
+
+
+def _where(args: argparse.Namespace, relays: List[lists.Relay]) -> str:
+    return (f"{len(relays)} relay(s) over Tor" if args.via_tor
+            else f"directory {args.to_dir}")
+
+
+def _deliver(envelope: Dict[str, Any], args: argparse.Namespace,
+             relays: List[lists.Relay]) -> int:
+    from .publish import send_via_tor, write_to_dir
+
+    write_to_dir(envelope, paths.store_dir())
+    if not args.via_tor:
+        path, written = write_to_dir(envelope, args.to_dir)
+        _out(f"{'wrote' if written else 'already present'}: {path}")
+        return EXIT_OK
+    results = send_via_tor(envelope, relays, args.socks, args.timeout)
+    for result in results:
+        _out(f"{'accepted' if result.accepted else 'FAILED  '}  {result.relay}  {result.detail}")
+    accepted = sum(r.accepted for r in results)
+    _out(f"{accepted} of {len(results)} relay(s) accepted the record")
+    return EXIT_OK if accepted else EXIT_FAILED
+
+
+def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
+    from .envelope import assertion_sha256
+    from .publish import prepare
+
+    relays = _relays(args)
+    if relays is None:
+        return EXIT_USAGE
 
     conditions = [parse_spec(spec) for spec in args.applies_to]
     envelope = prepare(load_identity(paths.identity_path()), args.family, args.overlay,
                        origin=args.origin, applies_to=conditions, parents=args.parent,
-                       scan=None if args.without_secret_scan else gitleaks_scan)
-    where = (f"{len(relays)} relay(s) over Tor" if args.via_tor
-             else f"directory {args.to_dir}")
+                       scan=_scanner(args))
     _out(f"This exact text will be published as a {args.family} overlay, signed by "
-         f"{envelope['author']}, to {where}. It is your file's data alone; its "
+         f"{envelope['author']}, to {_where(args, relays)}. It is your file's data alone; its "
          f"comments and formatting are not sent:")
     _out("-" * 72)
     _out(envelope["payload"].rstrip("\n"))
@@ -195,16 +270,129 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     if not args.yes and not _confirm("Publish it? [y/N] ", ask):
         _err("not published")
         return EXIT_FAILED
-    if not args.via_tor:
-        path, written = write_to_dir(envelope, args.to_dir)
-        _out(f"{'wrote' if written else 'already present'}: {path}")
-        return EXIT_OK
-    results = send_via_tor(envelope, relays, args.socks, args.timeout)
-    for result in results:
-        _out(f"{'accepted' if result.accepted else 'FAILED  '}  {result.relay}  {result.detail}")
-    accepted = sum(r.accepted for r in results)
-    _out(f"{accepted} of {len(results)} relay(s) accepted the envelope")
-    return EXIT_OK if accepted else EXIT_FAILED
+    _out(f"assertion {assertion_sha256(envelope)}")
+    return _deliver(envelope, args, relays)
+
+
+def _ask_value(given: Any, prompt: str, ask: Callable[[str], str],
+               parse: Callable[[str], Any]) -> Any:
+    """``given``, or the answer to ``prompt`` read by ``parse``."""
+    if given is not None:
+        return given
+    try:
+        answer = ask(prompt)
+    except EOFError:
+        raise ValueError(f"no answer to {prompt.strip()!r}; give it as a flag") from None
+    return parse(answer.strip())
+
+
+def _choice(options: Tuple[str, ...]) -> Callable[[str], str]:
+    def parse(text: str) -> str:
+        if text not in options:
+            raise ValueError(f"answer one of {', '.join(options)}")
+        return text
+    return parse
+
+
+def _count(text: str) -> int:
+    if not text.isdigit():
+        raise ValueError(f"{text!r} is not a count")
+    return int(text)
+
+
+def _cmd_evidence(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
+    import json
+
+    from hypergumbo_core import __version__
+
+    from . import experiment
+    from .families import shipped_state_sha256
+    from .evidence import evidence_body, privacy_warnings
+    from .publish import prepare_evidence
+    from .pull import channel, find_assertion, installed_name
+
+    relays = _relays(args)
+    if relays is None:
+        return EXIT_USAGE
+    level = args.disclosure
+    if level == "full" and not (args.repository_url and args.commit):
+        _err("full disclosure names the repository: give --repository-url and --commit")
+        return EXIT_USAGE
+    if level == "sanitized" and args.reproduction is None:
+        _err("sanitized disclosure carries a made-up reproduction: give --reproduction FILE")
+        return EXIT_USAGE
+    if not args.repo.is_dir():
+        _err(f"{args.repo} is not a directory")
+        return EXIT_USAGE
+    reproduction = (args.reproduction.read_text(encoding="utf-8")
+                    if args.reproduction is not None else None)
+    subject = find_assertion(paths.store_dir(), args.assertion)
+    _out(f"running dead-code-maybe --seeds {args.seeds} on {args.repo} without, "
+         f"then with, the assertion...")
+    outcome = experiment.before_after(
+        subject, args.repo, paths.catalogue_home(), str(channel(subject["family"])),
+        installed_name(subject), args.seeds, runner=experiment.run_dead_code)
+    removed, added = outcome.removed, outcome.added
+    _out(f"before {len(outcome.before)}, after {len(outcome.after)}: "
+         f"{len(removed)} removed, {len(added)} added")
+    for _id, label in removed:
+        _out(f"  removed  {label}")
+    for _id, label in added:
+        _out(f"  added    {label}")
+    lost = _ask_value(args.true_findings_lost,
+                      "How many removed candidates are really dead (true findings lost)? ",
+                      ask, _count)
+    reviewed = _ask_value(args.reviewed,
+                          "How many removed and added candidates did you look at one by one? ",
+                          ask, _count)
+    if lost > len(removed) or reviewed > len(removed) + len(added):
+        _err("those counts are larger than the candidates the run changed")
+        return EXIT_USAGE
+    adjudication = _ask_value(args.adjudication,
+                              f"How were they judged ({', '.join(ADJUDICATION_METHODS)})? ",
+                              ask, _choice(ADJUDICATION_METHODS))
+    detail = _ask_value(args.detail, "The rule, or the model, used (one line): ", ask, str)
+    conclusion = _ask_value(args.conclusion,
+                            f"Your reading of this run ({', '.join(CONCLUSIONS)})? ",
+                            ask, _choice(CONCLUSIONS))
+    limitations = args.limitations or ""
+    deps, languages = experiment.repo_facts(args.repo)
+    from .applies_to import match
+
+    body = evidence_body(
+        subject, disclosure=level, conclusion=conclusion, executed=True,
+        counts={"before": len(outcome.before), "after": len(outcome.after),
+                "removed": len(removed), "added": len(added), "true_findings_lost": lost,
+                "reviewed": reviewed, "reviewed_of": len(removed) + len(added)},
+        adjudication=adjudication, adjudication_detail=detail, limitations=limitations,
+        environment={"hypergumbo_version": __version__,
+                     "catalogue_state": shipped_state_sha256(subject["family"]),
+                     "command": f"dead-code-maybe --format json --seeds {args.seeds}"},
+        observed=[m.condition for m in match(subject["applies_to"], deps, languages)],
+        reproduction=reproduction,
+        repository=({"url": args.repository_url, "commit": args.commit}
+                    if level == "full" else None))
+    record = prepare_evidence(load_identity(paths.identity_path()), body,
+                              scan=_scanner(args))
+    _out(f"This exact record will be published, signed by {record['author']}, to "
+         f"{_where(args, relays)}:")
+    _out("-" * 72)
+    _out(json.dumps({k: v for k, v in record.items() if k != "sig"}, indent=2,
+                    ensure_ascii=False))
+    _out("-" * 72)
+    for warning in privacy_warnings(limitations):
+        _out(f"warning: limitations holds {warning}; edit it if that is not meant to be public")
+    _out("secret scan: " + ("SKIPPED (--without-secret-scan)" if args.without_secret_scan
+                            else "gitleaks found nothing"))
+    if level == "full" and not args.confirm_full and not _confirm(
+            f"This record names {args.repository_url} at {args.commit}. "
+            "Publish the repository's name? [y/N] ", ask):
+        _err("not published")
+        return EXIT_FAILED
+    if not args.yes and not _confirm("Publish it? [y/N] ", ask):
+        _err("not published")
+        return EXIT_FAILED
+    return _deliver(record, args, relays)
 
 
 def _cmd_pull(args: argparse.Namespace) -> int:
@@ -266,6 +454,8 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
     try:
         if args.cmd == "publish":
             return _cmd_publish(args, ask)
+        if args.cmd == "evidence":
+            return _cmd_evidence(args, ask)
         handler = {
             "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
             "unfollow": _cmd_unfollow, "following": _cmd_following,
@@ -275,3 +465,9 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
     except (IdentityError, lists.ListError, OverlayError, ValueError) as exc:
         _err(str(exc))
         return EXIT_USAGE
+    except OSError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    except RuntimeError as exc:  # the experiment could not run
+        _err(str(exc))
+        return EXIT_FAILED

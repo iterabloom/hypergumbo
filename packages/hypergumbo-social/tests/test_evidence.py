@@ -153,6 +153,10 @@ def test_privacy_warnings_name_the_match(text, label):
     assert any(line.startswith(label) for line in found)
 
 
+def test_one_match_is_named_once():
+    assert privacy_warnings("ran in /home/alice/work") == ["a home directory: '/home/alice/work'"]
+
+
 def test_plain_prose_gets_no_privacy_warning():
     assert privacy_warnings("one repository, pydantic 2, no tests run") == []
 

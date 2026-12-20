@@ -106,7 +106,33 @@ hypergumbo social relays remove <address>
 hypergumbo social relays list
 hypergumbo social publish FILE --family F --origin O --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT] [--without-secret-scan]
 hypergumbo social pull (--from-dir DIR | --from-git)
+hypergumbo social evidence dead-code REPO --assertion HASH --disclosure LEVEL [--seeds VIEW] (--to-dir DIR | --via-tor) [...]
 ```
+
+### Evidence from one command
+
+`social evidence dead-code REPO --assertion HASH --disclosure LEVEL` runs
+`hypergumbo dead-code-maybe` on REPO twice, without and then with the
+assertion installed (each run in a temporary copy of your catalogue home; your
+own is not written), and lists the candidates the assertion removed and
+added. It then asks how many removed candidates were really dead, how many you
+looked at one by one, how you judged them and your reading of the run (or take
+`--true-findings-lost`, `--reviewed`, `--adjudication`, `--detail` and
+`--conclusion`), and shows the exact record before signing. The assertion must
+be in your local store: anything you published or pulled is.
+
+Disclosure levels, from least to most said:
+
+| Level | Counts | Also carries |
+|---|---|---|
+| `minimal` | none | nothing else |
+| `quantitative` | rounded into buckets (0, 1-2, 3-5, 6-10, 11-20, ...) | nothing else |
+| `contextual` | rounded | hypergumbo version, catalogue state, the command, and which of the assertion's own conditions held |
+| `sanitized` | exact | as contextual, plus a made-up reproduction (`--reproduction FILE`) |
+| `full` | exact | as contextual, plus the repository's URL and commit (`--repository-url`, `--commit`), asked for separately before signing (`--confirm-full` answers in advance) |
+
+`--limitations` is the one free-text field; the preview warns about anything in
+it shaped like an email address, a URL, an absolute path or a home directory.
 
 ## Running a relay
 

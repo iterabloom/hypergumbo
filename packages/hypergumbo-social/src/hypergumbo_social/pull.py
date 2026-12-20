@@ -44,6 +44,7 @@ when a mirror no longer carries them: a mirror going quiet is not a retraction.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple, TypeVar
@@ -66,9 +67,11 @@ from .publish import MAX_ENVELOPE_BYTES, MAX_EVIDENCE_BYTES, write_to_dir
 __all__ = [
     "PREFIX",
     "PullReport",
+    "channel",
     "collect",
     "collect_evidence",
     "evidence_by_subject",
+    "find_assertion",
     "install",
     "installed_name",
     "keep",
@@ -76,6 +79,7 @@ __all__ = [
 ]
 
 PREFIX = "00-social--"
+_REF_RE = re.compile(r"\A[0-9a-f]{8,64}\Z")
 
 Key = Tuple[str, str]
 K = TypeVar("K")
@@ -135,6 +139,26 @@ def collect_evidence(root: Path, report: PullReport) -> Dict[str, Envelope]:
             for e in _read(root, "evidence", KIND_EVIDENCE, MAX_EVIDENCE_BYTES, report)}
 
 
+def find_assertion(store: Path, ref: str) -> Envelope:
+    """The stored assertion whose hash starts with ``ref`` (8 to 64 hex digits).
+
+    Raises ValueError when ``ref`` is malformed, names nothing, or names
+    several assertions. The same assertion signed by two authors is the same
+    rows for the same domain, so either copy serves.
+    """
+    if not _REF_RE.match(ref):
+        raise ValueError(f"{ref!r} is not an assertion hash (give at least 8 hex digits)")
+    found: Dict[str, Envelope] = {}
+    for (_author, sha), envelope in sorted(collect(store, PullReport()).items()):
+        if sha.startswith(ref):
+            found.setdefault(sha, envelope)
+    if not found:
+        raise ValueError(f"no assertion {ref} in the local store; pull or publish it first")
+    if len(found) > 1:
+        raise ValueError(f"{ref} names {len(found)} assertions; give more of the hash")
+    return next(iter(found.values()))
+
+
 def evidence_by_subject(evidence: Mapping[str, Envelope]) -> Dict[str, List[Envelope]]:
     """Evidence records grouped by the assertion they are about, each group in
     hash order (a fixed order that says nothing about the records)."""
@@ -158,7 +182,7 @@ def merge(sources: Iterable[Mapping[K, Envelope]]) -> Dict[K, Envelope]:
     return merged
 
 
-def _channel(family: str) -> Optional[str]:
+def channel(family: str) -> Optional[str]:
     from hypergumbo_core.yaml_catalogs import YAML_CATALOGS
 
     return next((s.user_channel for s in YAML_CATALOGS if s.directory == family), None)
@@ -185,7 +209,7 @@ def install(
         except OverlayError as exc:
             report.rejected.append(f"{label}: {exc}")
             continue
-        directory = home / str(_channel(family))
+        directory = home / str(channel(family))
         target = directory / installed_name(envelope)
         if target.is_file():
             current = target.read_text(encoding="utf-8")
@@ -217,7 +241,7 @@ def _still_community(text: str) -> bool:
 def _remove_unfollowed(followed: Set[str], home: Path, report: PullReport) -> None:
     keep = {key[:8] for key in followed}
     for family in accepted_families():
-        directory = home / str(_channel(family))
+        directory = home / str(channel(family))
         for path in sorted(directory.glob(f"{PREFIX}*.yaml")):
             author8 = path.name[len(PREFIX):].split("--", 1)[0]
             if author8 not in keep:

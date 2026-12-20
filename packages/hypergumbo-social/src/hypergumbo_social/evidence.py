@@ -133,10 +133,12 @@ def bucket(n: int) -> List[Optional[int]]:
 
 def privacy_warnings(text: str) -> List[str]:
     """What in ``text`` looks like contact details or a path, one line each."""
-    found = []
+    found: List[str] = []
+    seen: List[str] = []
     for label, pattern in _PRIVATE:
         m = pattern.search(text)
-        if m:
+        if m and not any(m.group(0) in earlier for earlier in seen):
+            seen.append(m.group(0))
             found.append(f"{label}: {m.group(0)!r}")
     return found
 

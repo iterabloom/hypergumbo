@@ -421,3 +421,31 @@ These need an owner ruling before rollout step 1; none is decided here.
   assertion the records about it (one line each, by their observations and
   their author's reading, in hash order), and keeps every valid record it read
   in a local store under the cache. Installation is unchanged.
+
+### Rollout step 2 (2026-12-20)
+
+- `social evidence dead-code REPO --assertion HASH --disclosure LEVEL` runs
+  `dead-code-maybe` twice in child processes, each with a temporary
+  `XDG_CONFIG_HOME` holding a copy of the user's catalogue home (the signing
+  key's `social/` directory left out). The first run leaves out the
+  assertion's installed file, if present; the second adds it exactly as `pull`
+  would. The user's own home is never written.
+- It prints the removed and added candidates, then asks for the adjudication
+  (true findings lost, how many were reviewed one by one, method, detail) and
+  the conclusion, unless flags give them. Chosen defaults: the seed view is
+  `entrypoints`, the strict view the first bakeoff measured; `--disclosure`
+  has no default, because what a record says is the contributor's choice.
+- `observed` is the subset of the assertion's own `applies_to` that holds in
+  the repository, read from the manifests' declared dependency names
+  (`hypergumbo_core.profile.declared_dependency_names`, new and public; the
+  profile's schema is unchanged) and the detected languages. Versions are not
+  read, so a `package` condition with a range is recorded as observed on its
+  name alone.
+- `full` disclosure asks a second, separate question naming the repository
+  before signing; `--confirm-full` answers it in advance. The repository URL
+  and commit come only from flags, never from git, so a remote URL with a token
+  in it is never picked up.
+- `publish` now also keeps what it published in the local store, so an author
+  can attach evidence to their own assertion without pulling it first.
+- `social share` (section 9) is not built: `publish` already takes a file from
+  the user's channel, and `evidence dead-code` attaches the run.
