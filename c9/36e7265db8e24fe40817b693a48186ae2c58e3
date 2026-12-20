@@ -1,0 +1,3 @@
+Original commit body from 74862c5946a89a49b95658f33643d4beb645023a:
+
+Changelog audit for reader-friendliness and concision: one-sentence summary; plainer opt-in, Fixed and development-tool lines with bold leads; adds the Python selectors catalogue row, the one user-visible change the section lacked. 655 words for 98 commits since 11.3.0 (~6.7 per commit). The diff against v11.3.0 stays inside [Unreleased]. Tracker changelog unchanged: its two commits since 0.13.0 are a docstring and a test.
