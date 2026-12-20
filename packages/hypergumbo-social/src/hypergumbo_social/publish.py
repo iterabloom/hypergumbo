@@ -13,9 +13,15 @@ is written or sent. That is the main defence against
 deanonymisation by content, and the reason the package does not behave like the
 data thieves supply-chain scanners look for.
 
+SCANNED BEFORE SIGNING. The rewritten text and its ``applies_to``, or an
+evidence record's free text, go through the secret scan (``secret_scan.py``)
+before anything is signed; a finding, or a scan that could not run, refuses.
+``scan=None`` skips it, which the command line allows only with
+``--without-secret-scan``.
+
 TWO DESTINATIONS.
 
-* :func:`write_to_dir` stores the envelope at ``feeds/<author>/<sha>.json``
+* :func:`write_to_dir` stores the record at its mirror path
   under a local directory: the offline stand-in for a relay, used by tests and
   by anyone moving overlays by hand. Re-publishing the same overlay is a no-op.
 * :func:`send_via_tor` POSTs it to ``http://<onion>/envelope`` on every relay in
@@ -30,19 +36,32 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Sequence, Tuple
+from typing import Any, Callable, List, Mapping, Optional, Sequence, Tuple
 
 from . import socks5
-from .envelope import Envelope, EnvelopeError, build_envelope, mirror_path, serialize
+from .envelope import (
+    KIND_EVIDENCE,
+    Envelope,
+    EnvelopeError,
+    build_envelope,
+    canonical_bytes,
+    mirror_path,
+    serialize,
+    sign_record,
+)
+from .evidence import free_text
 from .families import plain_data, shipped_state_sha256, validate_overlay
 from .identity import Identity
 from .lists import Relay
+from .secret_scan import Scanner, SecretScanError, check, gitleaks_scan
 
 __all__ = [
     "MAX_ENVELOPE_BYTES",
+    "MAX_EVIDENCE_BYTES",
     "PublishError",
     "RelayResult",
     "prepare",
+    "prepare_evidence",
     "send_via_tor",
     "write_to_dir",
 ]
@@ -50,6 +69,8 @@ __all__ = [
 #: The size cap relays enforce by default; publish refuses anything larger
 #: rather than sending it to be refused.
 MAX_ENVELOPE_BYTES = 64 * 1024
+#: The smaller cap for evidence records (ADR-0068 answer 6).
+MAX_EVIDENCE_BYTES = 8 * 1024
 
 
 class PublishError(ValueError):
@@ -63,11 +84,29 @@ class RelayResult:
     detail: str
 
 
+def _scan(pieces: Sequence[Tuple[str, str]], scan: Optional[Scanner]) -> None:
+    if scan is None:
+        return
+    try:
+        check(pieces, scan)
+    except SecretScanError as exc:
+        raise PublishError(str(exc)) from exc
+
+
+def _sized(envelope: Envelope, limit: int) -> Envelope:
+    size = len(serialize(envelope))
+    if size > limit:
+        raise PublishError(f"the record is {size} bytes; relays accept at most {limit}")
+    return envelope
+
+
 def prepare(
     identity: Identity, family: str, overlay: Path, *,
-    origin: str, parents: Sequence[str] = (),
+    origin: str, applies_to: Sequence[Mapping[str, str]], parents: Sequence[str] = (),
+    scan: Optional[Scanner] = gitleaks_scan,
 ) -> Envelope:
-    """The signed envelope for ``overlay``, after the family's loader accepts it.
+    """The signed assertion for ``overlay``, after the family's loader accepts it
+    and the secret scan finds nothing.
 
     With no ``parents``, the one parent is the family's shipped catalogue in
     this hypergumbo-core (:func:`families.shipped_state_sha256`).
@@ -79,21 +118,35 @@ def prepare(
     validate_overlay(family, text)
     text = plain_data(text)
     validate_overlay(family, text)
+    _scan([("the overlay", text),
+           ("applies_to", "\n".join(canonical_bytes(c).decode() for c in applies_to))],
+          scan)
     try:
         envelope = build_envelope(
-            identity, family, text, origin=origin,
+            identity, family, text, origin=origin, applies_to=applies_to,
             parents=list(parents) or [shipped_state_sha256(family)])
     except EnvelopeError as exc:
         raise PublishError(str(exc)) from exc
-    size = len(serialize(envelope))
-    if size > MAX_ENVELOPE_BYTES:
-        raise PublishError(
-            f"the envelope is {size} bytes; relays accept at most {MAX_ENVELOPE_BYTES}")
-    return envelope
+    return _sized(envelope, MAX_ENVELOPE_BYTES)
+
+
+def prepare_evidence(
+    identity: Identity, body: Mapping[str, Any], *,
+    scan: Optional[Scanner] = gitleaks_scan,
+) -> Envelope:
+    """The signed evidence record for ``body`` (``evidence.evidence_body``),
+    after the secret scan finds nothing in its free text."""
+    _scan(free_text(body), scan)
+    try:
+        envelope = sign_record(identity, KIND_EVIDENCE, body)
+    except EnvelopeError as exc:
+        raise PublishError(str(exc)) from exc
+    return _sized(envelope, MAX_EVIDENCE_BYTES)
 
 
 def write_to_dir(envelope: Envelope, root: Path) -> Tuple[Path, bool]:
-    """Store ``envelope`` under ``root``; (path, True) if written, False if present."""
+    """Store a record under ``root`` at its mirror path; (path, True) if
+    written, False if already present."""
     path = root / mirror_path(envelope)
     data = serialize(envelope)
     if path.is_file() and path.read_bytes() == data:

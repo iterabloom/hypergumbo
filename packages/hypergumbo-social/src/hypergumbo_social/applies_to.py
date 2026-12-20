@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Where an assertion holds: the ``applies_to`` conditions (ADR-0068 section 2).
+
+An assertion states the domain it claims to hold in as a non-empty list of
+conditions. Each condition is one of five kinds, chosen by what the assertion
+is about rather than one version field on everything:
+
+==============  ==========================================  ======================
+kind            fields                                      example
+==============  ==========================================  ======================
+``package``     ``ecosystem``, ``name``, ``versions``        pypi pydantic >=2,<3
+``runtime``     ``language``, ``versions``                  python >=3.10
+``receiver``    ``language``, ``type``                      python builtins.list
+``convention``  ``language``                                a naming rule
+``fingerprint`` ``sha256``                                  one vendored file
+==============  ==========================================  ======================
+
+VERSIONS ARE OPAQUE (ADR-0068 answer 2). ``versions`` is the ecosystem's own
+range syntax, copied as the author wrote it, or the empty string for "any
+version". Nothing evaluates it yet: the profile reads dependency names, not
+versions, so a match on a ``package`` condition is a name match and says so.
+
+MATCHING (:func:`match`) compares a condition against what a repository
+declares: ``package`` by (ecosystem, normalized name), ``runtime``,
+``receiver`` and ``convention`` by language. ``fingerprint`` needs file
+contents and never matches here. Each match carries its basis, which
+``suggest`` shows and ``adopt`` records (ADR-0068 answer 5).
+
+ON THE COMMAND LINE (:func:`parse_spec`) a condition is written
+``kind:field:field...``, splitting on the first colons only so a version range
+may contain any character::
+
+    package:pypi:pydantic:>=2,<3
+    runtime:python:>=3.10
+    receiver:python:builtins.list
+    convention:python
+    fingerprint:<64 hex>
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+
+__all__ = [
+    "ECOSYSTEMS",
+    "KINDS",
+    "AppliesToError",
+    "Match",
+    "format_spec",
+    "match",
+    "normalize_name",
+    "parse_spec",
+    "validate",
+]
+
+#: kind -> its fields, in order (the order :func:`parse_spec` reads them).
+KINDS: Dict[str, Tuple[str, ...]] = {
+    "package": ("ecosystem", "name", "versions"),
+    "runtime": ("language", "versions"),
+    "receiver": ("language", "type"),
+    "convention": ("language",),
+    "fingerprint": ("sha256",),
+}
+#: Ecosystems a ``package`` condition may name.
+ECOSYSTEMS = ("cargo", "go", "maven", "npm", "packagist", "pypi", "rubygems")
+MAX_CONDITIONS = 16
+MAX_FIELD = 200
+
+_SHA_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+_LANG_RE = re.compile(r"\A[a-z][a-z0-9_+#-]*\Z")
+_PEP503 = re.compile(r"[-_.]+")
+
+
+class AppliesToError(ValueError):
+    """A condition is malformed."""
+
+
+def _check(condition: Any) -> None:
+    if not isinstance(condition, dict) or "kind" not in condition:
+        raise AppliesToError("a condition must be a mapping with a 'kind'")
+    kind = condition["kind"]
+    if kind not in KINDS:
+        raise AppliesToError(f"unknown condition kind {kind!r}; one of {', '.join(KINDS)}")
+    fields = KINDS[kind]
+    if set(condition) != {"kind", *fields}:
+        raise AppliesToError(f"a {kind} condition has exactly the fields {', '.join(fields)}")
+    for name in fields:
+        value = condition[name]
+        if not isinstance(value, str) or len(value) > MAX_FIELD:
+            raise AppliesToError(f"{kind} {name} must be text of at most {MAX_FIELD} characters")
+        if name != "versions" and not value:
+            raise AppliesToError(f"{kind} {name} must not be empty")
+    if kind == "package" and condition["ecosystem"] not in ECOSYSTEMS:
+        raise AppliesToError(
+            f"unknown ecosystem {condition['ecosystem']!r}; one of {', '.join(ECOSYSTEMS)}")
+    if "language" in condition and not _LANG_RE.match(condition["language"]):
+        raise AppliesToError(f"malformed language {condition['language']!r}")
+    if kind == "fingerprint" and not _SHA_RE.match(condition["sha256"]):
+        raise AppliesToError("a fingerprint is a sha256 in lower-case hex")
+
+
+def validate(conditions: Any) -> None:
+    """Raise :class:`AppliesToError` unless ``conditions`` is a valid list."""
+    if not isinstance(conditions, list) or not 1 <= len(conditions) <= MAX_CONDITIONS:
+        raise AppliesToError(f"applies_to must list 1 to {MAX_CONDITIONS} conditions")
+    for condition in conditions:
+        _check(condition)
+    if len({tuple(sorted(c.items())) for c in conditions}) != len(conditions):
+        raise AppliesToError("applies_to lists a condition twice")
+
+
+def parse_spec(spec: str) -> Dict[str, str]:
+    """``kind:field:...`` from the command line, as a checked condition."""
+    kind, _, rest = spec.partition(":")
+    fields = KINDS.get(kind)
+    if fields is None:
+        raise AppliesToError(f"unknown condition kind {kind!r}; one of {', '.join(KINDS)}")
+    parts = rest.split(":", len(fields) - 1) if rest else []
+    if fields[-1] == "versions" and len(parts) == len(fields) - 1:
+        parts.append("")
+    if len(parts) != len(fields):
+        raise AppliesToError(f"write a {kind} condition as {kind}:{':'.join(fields)}")
+    condition = {"kind": kind, **dict(zip(fields, parts, strict=True))}
+    _check(condition)
+    return condition
+
+
+def format_spec(condition: Mapping[str, str]) -> str:
+    """A condition written back the way :func:`parse_spec` reads it."""
+    kind = condition["kind"]
+    values = [condition[f] for f in KINDS[kind]]
+    if values[-1] == "" and KINDS[kind][-1] == "versions":
+        values.pop()
+    return ":".join([kind, *values])
+
+
+def normalize_name(ecosystem: str, name: str) -> str:
+    """A package name as its ecosystem compares names."""
+    if ecosystem == "pypi":
+        return _PEP503.sub("-", name).lower()
+    if ecosystem == "cargo":
+        return name.replace("_", "-").lower()
+    if ecosystem in ("packagist", "rubygems"):
+        return name.lower()
+    return name  # npm, go and maven names are compared as written
+
+
+@dataclass(frozen=True)
+class Match:
+    condition: Mapping[str, str]
+    basis: str  # what the match rests on, shown to the reader
+
+
+def match(
+    conditions: Sequence[Mapping[str, str]],
+    dependencies: Mapping[str, Set[str]],
+    languages: Set[str],
+) -> List[Match]:
+    """The conditions a repository meets, each with the basis of the match.
+
+    ``dependencies`` maps an ecosystem to the normalized names the repository
+    declares; ``languages`` are the languages the profile detected.
+    """
+    found: List[Match] = []
+    for condition in conditions:
+        basis: Optional[str] = None
+        kind = condition["kind"]
+        if kind == "package":
+            eco = condition["ecosystem"]
+            if normalize_name(eco, condition["name"]) in dependencies.get(eco, set()):
+                basis = ("declared, versions not checked" if condition["versions"]
+                         else "declared")
+        elif kind == "runtime" and condition["language"] in languages:
+            basis = ("language detected, versions not checked" if condition["versions"]
+                     else "language detected")
+        elif kind in ("receiver", "convention") and condition["language"] in languages:
+            basis = "language detected"
+        if basis is not None:
+            found.append(Match(condition, basis))
+    return found

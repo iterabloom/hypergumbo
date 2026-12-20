@@ -203,7 +203,7 @@ def plain_data(text: str) -> str:
     keep their order. Raises :class:`OverlayError` for a document that is not
     a mapping.
     """
-    return yaml.safe_dump(_mapping(text), sort_keys=False, allow_unicode=True)
+    return str(yaml.safe_dump(_mapping(text), sort_keys=False, allow_unicode=True))
 
 
 def stamp_community(text: str) -> str:
@@ -213,8 +213,8 @@ def stamp_community(text: str) -> str:
     family's loader accepts anyway.
     """
     data = _mapping(text)
-    stamped = {"provenance": COMMUNITY}
+    stamped: Dict[str, object] = {"provenance": COMMUNITY}
     stamped.update((k, v) for k, v in data.items() if k != "provenance")
     header = "# Installed by `hypergumbo social pull`. Delete the provenance line\n" \
              "# below only if you have read these rows and vouch for them.\n"
-    return header + yaml.safe_dump(stamped, sort_keys=False, allow_unicode=True)
+    return header + str(yaml.safe_dump(stamped, sort_keys=False, allow_unicode=True))

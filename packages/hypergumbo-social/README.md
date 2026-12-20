@@ -16,15 +16,28 @@ keeping this package separate keeps hypergumbo itself usable there.
 
 - **Identity.** `hypergumbo social init` makes one ed25519 signing key. Its
   public key (64 hex characters) is your whole identity; there is no account.
-- **Publishing.** `hypergumbo social publish overlay.yaml --family frameworks --origin human`
-  checks the overlay with that family's own loader, shows you the exact text
-  and the statement you sign with it, asks before going on, signs it, and sends
-  it **over Tor** to every relay in your relay list.
+- **Publishing.** `hypergumbo social publish overlay.yaml --family frameworks --origin human --applies-to package:pypi:django:>=4`
+  checks the overlay with that family's own loader, runs gitleaks over the
+  text that would be signed, shows you that exact text and the statement you
+  sign with it, asks before going on, signs it, and sends it **over Tor** to
+  every relay in your relay list. A gitleaks finding refuses, naming the rule
+  and the line; so does a missing gitleaks (`hypergumbo install-gitleaks`),
+  unless you pass `--without-secret-scan`.
+- **Assertions and evidence** (ADR-0068). A published overlay is an
+  *assertion*: its rows plus where they hold (`--applies-to`, repeatable:
+  `package:ECOSYSTEM:NAME[:VERSIONS]`, `runtime:LANGUAGE[:VERSIONS]`,
+  `receiver:LANGUAGE:TYPE`, `convention:LANGUAGE` or `fingerprint:SHA256`).
+  Its hash covers both, so the same rows stated for two domains are two
+  assertions. An *evidence* record reports one experiment about one
+  assertion: what was run, the counts seen, how they were judged, and the
+  signer's reading of that one run. Counts are rounded into buckets before
+  signing unless the record names a repository or uses made-up code. Evidence
+  is shown next to the assertion it is about; nothing counts, sums or ranks it.
 - **What the signature covers.** Besides the overlay, the envelope records
   who produced it (`--origin`: `human`, `agent`, `mixed` or
   `steward-generated`), the catalogue states it builds on (`parents`: by
   default the hash of the family's catalogue as your hypergumbo-core ships
-  it, or `--parent` with another envelope's hash), and the hash of the
+  it, or `--parent` with another assertion's hash), and the hash of the
   publisher statement in `attestation.py`. These are a record kept so the
   collection's licensing can be decided later; they bind only the signer.
 - **Relays.** A relay is a small program anyone can run
@@ -33,8 +46,10 @@ keeping this package separate keeps hypergumbo itself usable there.
   default) and pushes the repository to an ordinary git host: its mirror.
 - **Reading.** `hypergumbo social pull` clones or fetches **every** listed
   relay's mirror whole, over ordinary HTTPS, merges them by content hash, keeps
-  only envelopes from authors you follow, and installs them into your
-  catalogue home as `community`-tier files.
+  only assertions from authors you follow, and installs them into your
+  catalogue home as `community`-tier files. Under each installed assertion it
+  lists the evidence records about it, one line each. Every valid record it
+  read is also kept in `$XDG_CACHE_HOME/hypergumbo/social/store/`.
 
 ## Network behaviour: everything this package sends, and to where
 
@@ -44,7 +59,7 @@ command named.
 
 | Command | Sends | To | Over |
 |---|---|---|---|
-| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, the origin you chose, the parent hashes, the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
+| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, the origin you chose, the parent hashes, where it applies (`--applies-to`), the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
 | `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list | HTTPS (or `file://` for local tests) |
 | `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
 | `social init`, `whoami`, `follow`, `unfollow`, `following`, `relays ...` | Nothing | — | No network |
@@ -68,7 +83,7 @@ never displace a built-in row. A file with no provenance line counts as
 vouched for by you, so `pull` never writes one. If you have read an installed
 overlay and vouch for it, delete its provenance line yourself.
 
-Installed files are named `00-social--<author8>--<sha8>.yaml` inside the
+Installed files are named `00-social--<author8>--<assertion8>.yaml` inside the
 family's existing `<family>.d/` directory. Every loader reads every file in
 its channel: a file says what it is for by its `id:` (frameworks) or its
 `language:` (dataflow patterns, library signatures), which `publish` therefore
@@ -89,7 +104,7 @@ hypergumbo social following
 hypergumbo social relays add <56-char>.onion [--mirror https://...]
 hypergumbo social relays remove <address>
 hypergumbo social relays list
-hypergumbo social publish FILE --family F --origin O [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT]
+hypergumbo social publish FILE --family F --origin O --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT] [--without-secret-scan]
 hypergumbo social pull (--from-dir DIR | --from-git)
 ```
 
@@ -108,10 +123,14 @@ hypergumbo-social-relay --repo /srv/hg-relay --port 8080 --mirror-remote origin
    (`git -C /srv/hg-relay remote add origin https://...`) to a git host you
    choose. Publish the onion address and the mirror URL wherever you like;
    nothing in this package names any operator.
-4. The relay accepts `POST /envelope`, checks the signature, a 64 KiB size cap,
-   a per-author cap (20 a day by default), that the family is shareable and
-   that the payload parses, and stores accepted envelopes at
-   `feeds/<author>/<sha256>.json`. It commits and pushes once per batch
+4. The relay accepts `POST /envelope`, checks the signature and a 64 KiB size
+   cap. For an assertion it checks a per-author cap (20 a day by default),
+   that the family is shareable and that the payload parses, and stores it at
+   `feeds/<author>/<assertion hash>.json`. For an evidence record it checks an
+   8 KiB size cap and its own caps (50 a day per author, 5 a day per author
+   about any one assertion), and stores it at
+   `evidence/<assertion hash>/<record hash>.json`. Retractions are refused
+   until readers honour them. It commits and pushes once per batch
    interval, never once per upload, so commit times do not reveal upload
    times. It never records a client address.
 

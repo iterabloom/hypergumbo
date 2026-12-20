@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from . import attestation, lists, paths
+from .applies_to import format_spec, parse_spec
 from .envelope import ORIGINS
 from .families import OverlayError, accepted_families
 from .identity import IdentityError, create_identity, load_identity
@@ -74,10 +75,17 @@ def _parser() -> argparse.ArgumentParser:
     pub.add_argument("--family", required=True, choices=accepted_families())
     pub.add_argument("--origin", required=True, choices=ORIGINS,
                      help="who produced the overlay; signed into the envelope")
+    pub.add_argument("--applies-to", action="append", required=True, metavar="CONDITION",
+                     dest="applies_to",
+                     help="where the overlay holds, e.g. package:pypi:pydantic:>=2,<3, "
+                          "runtime:python:>=3.10, receiver:python:builtins.list, "
+                          "convention:python or fingerprint:SHA256 (repeatable)")
     pub.add_argument("--parent", action="append", default=[], metavar="SHA256",
                      help="hash of a catalogue state the overlay builds on, such as "
-                          "another envelope's payload_sha256 (repeatable; default: "
+                          "another assertion's hash (repeatable; default: "
                           "this install's shipped catalogue for the family)")
+    pub.add_argument("--without-secret-scan", action="store_true",
+                     help="publish even though gitleaks cannot check the text first")
     dest = pub.add_mutually_exclusive_group(required=True)
     dest.add_argument("--to-dir", type=Path, help="write the envelope under this directory")
     dest.add_argument("--via-tor", action="store_true",
@@ -164,8 +172,12 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         if not relays:
             _err("your relay list is empty; add one with `hypergumbo social relays add`")
             return EXIT_USAGE
+    from .secret_scan import gitleaks_scan
+
+    conditions = [parse_spec(spec) for spec in args.applies_to]
     envelope = prepare(load_identity(paths.identity_path()), args.family, args.overlay,
-                       origin=args.origin, parents=args.parent)
+                       origin=args.origin, applies_to=conditions, parents=args.parent,
+                       scan=None if args.without_secret_scan else gitleaks_scan)
     where = (f"{len(relays)} relay(s) over Tor" if args.via_tor
              else f"directory {args.to_dir}")
     _out(f"This exact text will be published as a {args.family} overlay, signed by "
@@ -175,6 +187,9 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     _out(envelope["payload"].rstrip("\n"))
     _out("-" * 72)
     _out(f"origin: {envelope['origin']}; parents: {', '.join(envelope['parents'])}")
+    _out("applies to: " + "; ".join(format_spec(c) for c in envelope["applies_to"]))
+    _out("secret scan: " + ("SKIPPED (--without-secret-scan)" if args.without_secret_scan
+                            else "gitleaks found nothing"))
     _out("By publishing, you sign this statement:")
     _out(attestation.ACCEPTED[envelope["attestation_sha256"]].rstrip("\n"))
     if not args.yes and not _confirm("Publish it? [y/N] ", ask):
@@ -194,7 +209,16 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
 
 def _cmd_pull(args: argparse.Namespace) -> int:
     from . import mirrors
-    from .pull import PullReport, collect, install, merge
+    from .evidence import describe
+    from .pull import (
+        PullReport,
+        collect,
+        collect_evidence,
+        evidence_by_subject,
+        install,
+        keep,
+        merge,
+    )
 
     report = PullReport()
     if args.from_git:
@@ -213,10 +237,16 @@ def _cmd_pull(args: argparse.Namespace) -> int:
     else:
         roots = list(args.from_dir)
     envelopes = merge(collect(root, report) for root in roots)
+    evidence = merge(collect_evidence(root, report) for root in roots)
+    keep(paths.store_dir(), envelopes, evidence)
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
     install(envelopes, followed, paths.catalogue_home(), report)
     for path in report.installed:
         _out(f"installed {path}")
+    grouped = evidence_by_subject(evidence)
+    for label, sha in report.present:
+        for record in grouped.get(sha, []):
+            _out(f"evidence  {label}: {describe(record)}")
     for path in report.removed:
         _out(f"removed   {path} (author no longer followed)")
     for reason in report.rejected:

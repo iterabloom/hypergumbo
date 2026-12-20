@@ -14,6 +14,7 @@ Layout::
     $XDG_CONFIG_HOME/hypergumbo/social/follows.toml   followed author keys
     $XDG_CONFIG_HOME/hypergumbo/social/relays.toml    the user's relay list
     $XDG_CACHE_HOME/hypergumbo/social/mirrors/        cloned relay mirrors
+    $XDG_CACHE_HOME/hypergumbo/social/store/          every valid record pulled
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ __all__ = [
     "identity_path",
     "relays_path",
     "social_dir",
+    "store_dir",
 ]
 
 Env = Optional[Mapping[str, str]]
@@ -38,7 +40,7 @@ Env = Optional[Mapping[str, str]]
 
 def catalogue_home(environ: Env = None, home: Optional[Path] = None) -> Path:
     """``$XDG_CONFIG_HOME/hypergumbo/``: where the ``<family>.d/`` channels live."""
-    return user_catalogue_home(environ, home)
+    return Path(user_catalogue_home(environ, home))
 
 
 def social_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
@@ -67,3 +69,8 @@ def cache_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
     base = env.get("XDG_CACHE_HOME")
     root = Path(base) if base else (home or Path.home()) / ".cache"
     return root / "hypergumbo" / "social"
+
+
+def store_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The local store of pulled records, laid out like a mirror."""
+    return cache_dir(environ, home) / "store"

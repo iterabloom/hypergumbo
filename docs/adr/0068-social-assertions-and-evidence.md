@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ADR-0068: Shared Catalogue Knowledge Is Organized Around Assertions and Their Evidence
 
-Status: Proposed — a draft for the owner's review (2026-12-20), with proposed answers to its open questions; nothing in it is built
+Status: Accepted — with the proposed answers to its open questions (owner, 2026-12-20); built in the rollout order of section 10, see "As built"
 Related: [ADR-0047](0047-catalogue-scope-and-user-visible-homes.md), [ADR-0061](0061-catalogue-tiers-for-every-family.md), `packages/hypergumbo-social/` (the envelope format in `envelope.py`)
 
 ## Context
@@ -233,12 +233,11 @@ freezes it.
   Disclosure levels let a contributor share less, and section 5 lets readers
   weigh less-disclosed evidence lower.
 
-## Open questions, with proposed answers
+## Open questions, with their answers
 
-Each answer below is a recommendation for the owner's review, not a decision.
-They were researched against ADR-0047, ADR-0061, the spec and the code on this
-branch (2026-12-20). The owner's first reading, on 2026-12-20, was yes to 4 and
-5 and undecided on the rest.
+The owner accepted every answer below on 2026-12-20, when asking for this ADR
+to be built. They were researched against ADR-0047, ADR-0061, the spec and the
+code on this branch the same day.
 
 1. **Default policy. Proposed: keep "trusted keys only" as the default.**
    Evidence rules are lines a user adds to `policy.toml`; `suggest` and `adopt`
@@ -376,3 +375,49 @@ These need an owner ruling before rollout step 1; none is decided here.
   the removal is named, row by row, instead of withheld. The listing covers
   definition-based patterns; a file's `usage:` rows act through recorded call
   sites later in the pipeline and are not attributed yet.
+
+## As built
+
+### Rollout step 1 (2026-12-20)
+
+- **Format.** `applies_to` is a required field of every assertion
+  (`applies_to.py`); the assertion's hash covers its payload and `applies_to`
+  together, and installed files are named by it. The `evidence` kind
+  (`evidence.py`) and the `retraction` kind are both in format version 1. A
+  retraction verifies, but relays refuse it and `pull` does not read it, until
+  someone first needs to withdraw something (answer 3).
+- **What each disclosure level carries** (answer 4 asked for this table). A
+  field a level does not carry is null, so the field set never varies:
+
+  | level | counts | environment | observed | reproduction | repository |
+  | --- | --- | --- | --- | --- | --- |
+  | `minimal` | none | none | none | none | none |
+  | `quantitative` | 1-2-5 buckets | none | none | none | none |
+  | `contextual` | 1-2-5 buckets | yes | only conditions the assertion names | none | none |
+  | `sanitized` | exact | yes | yes | yes | none |
+  | `full` | exact | yes | yes | none | yes |
+
+  Counts are `before`, `after`, `removed`, `added`, `true_findings_lost`,
+  `reviewed` and `reviewed_of`, each signed as `[low, high]` (`[n, n]` when
+  exact, `[10001, null]` above the top bucket), with `counts_form` naming the
+  scheme (`bucketed-125` or `exact`).
+- **Relay limits for evidence** (answer 6), chosen defaults: 8 KiB per record,
+  50 new records a day per author, and 5 a day per author about any one
+  assertion. Each is a relay flag. They are kept in memory like the assertion
+  cap.
+- **Secret scan before signing** (owner request, 2026-12-20). Before a record
+  is signed, gitleaks runs, through core's integration, over everything the
+  user supplied: the whole rewritten overlay and its `applies_to`, or every
+  free-text field of an evidence record. A finding refuses, naming the rule
+  and the line of the piece it sits in; the matched text is not printed.
+  **When gitleaks is missing or cannot run, publishing refuses too** and says
+  to run `hypergumbo install-gitleaks`. `--without-secret-scan` publishes
+  unchecked, and the preview then says the scan was skipped. Reason: a signed
+  record cannot be withdrawn from an append-only relay, and installing
+  gitleaks is one command; the opt-out keeps a machine where gitleaks cannot
+  run from being shut out. The warnings on contact details and paths in
+  `limitations` stay as section 3 describes.
+- **pull** reads `evidence/` from every mirror, lists under each installed
+  assertion the records about it (one line each, by their observations and
+  their author's reading, in hash order), and keeps every valid record it read
+  in a local store under the cache. Installation is unchanged.

@@ -16,7 +16,7 @@ from hypergumbo_social.relay import server as relay_server
 from hypergumbo_social.relay.server import RelayStore, make_server
 
 from .fake_socks import FakeSocks
-from .helpers import new_identity, onion, summary_overlay
+from .helpers import APPLIES, new_identity, onion, summary_overlay
 
 DAY = 86400.0
 
@@ -31,7 +31,7 @@ class Clock:
 
 def _env(ident=None, fn="zz.f", family="function_summaries", payload=None):
     return build_envelope(ident or new_identity(), family, payload or summary_overlay(fn),
-                          origin="agent", parents=["ab" * 32])
+                          origin="agent", applies_to=APPLIES, parents=["ab" * 32])
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_batching_commits_once_per_flush_not_per_upload(store):
     assert store.flush() == 2
     log = _git(store.repo, "log", "--format=%an <%ae> %cn <%ce> %s").splitlines()
     fixed = "hypergumbo-social-relay <relay@hypergumbo-social.invalid>"
-    assert log == [f"{fixed} {fixed} batch: 2 envelope(s)"]
+    assert log == [f"{fixed} {fixed} batch: 2 record(s)"]
     assert store.flush() == 0
 
 

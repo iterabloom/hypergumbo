@@ -140,11 +140,13 @@ summaries:
   - function: "chutney_roundtrip.example"
     param_to_return: {0: true}
 EOF
-# Onion services can take a while to become reachable after bootstrap.
+# Onion services can take a while to become reachable after bootstrap. The
+# overlay is the fixed text above, so the secret scan is skipped: this script
+# tests the transport, and need not depend on gitleaks being installed.
 published=""
 for attempt in 1 2 3 4 5 6; do
-    if hg publish "$WORK/overlay.yaml" --family function_summaries --origin human --via-tor \
-        --socks "127.0.0.1:$SOCKS_PORT" --timeout 60 --yes; then
+    if hg publish "$WORK/overlay.yaml" --family function_summaries --origin human \
+        --applies-to convention:python --without-secret-scan --via-tor --socks "127.0.0.1:$SOCKS_PORT" --timeout 60 --yes; then
         published=yes
         break
     fi

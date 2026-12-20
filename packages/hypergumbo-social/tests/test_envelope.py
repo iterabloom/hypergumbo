@@ -29,12 +29,13 @@ _PROPS = settings(max_examples=40, deadline=None,
 
 
 _PARENT = "ab" * 32
+APPLIES = [{"kind": "convention", "language": "python"}]
 
 
 def _make(payload="a: 1\n", family="frameworks", ident=_IDENT, origin="human",
-          parents=(_PARENT,)):
-    return build_envelope(ident, family, payload, origin=origin, parents=parents,
-                          created_day="2026-12-04")
+          parents=(_PARENT,), applies_to=APPLIES):
+    return build_envelope(ident, family, payload, origin=origin, applies_to=applies_to,
+                          parents=parents, created_day="2026-12-04")
 
 
 @_PROPS
@@ -58,6 +59,7 @@ _MUTATIONS = {
     "created_day": "2026-12-05", "license": "CC0-1.0", "origin": "agent",
     "parents": ["cd" * 32], "attestation_sha256": "0" * 64,
     "payload_sha256": "0" * 64, "payload": "b: 2\n", "sig": "00" * 64,
+    "applies_to": [{"kind": "convention", "language": "go"}],
 }
 
 
@@ -92,6 +94,8 @@ def test_resigning_with_another_key_under_the_same_author_fails():
     (lambda e: e.update(parents=[_PARENT, _PARENT]), "parents"),
     (lambda e: e.update(parents=[f"{i:064x}" for i in range(env.MAX_PARENTS + 1)]), "parents"),
     (lambda e: e.update(attestation_sha256="0" * 64), "attestation"),
+    (lambda e: e.update(applies_to=[]), "applies_to"),
+    (lambda e: e.update(applies_to=[{"kind": "convention"}]), "applies_to"),
     (lambda e: e.update(payload=5), "payload must be text"),
     (lambda e: e.update(payload_sha256=7), "payload_sha256"),
     (lambda e: e.update(sig=None), "signature"),
@@ -118,7 +122,8 @@ def test_canonical_form_has_sorted_keys_no_whitespace_and_raw_utf8():
 
 
 def test_build_uses_the_current_time_when_none_is_given():
-    e = build_envelope(_IDENT, "frameworks", "a: 1\n", origin="mixed", parents=[_PARENT])
+    e = build_envelope(_IDENT, "frameworks", "a: 1\n", origin="mixed", applies_to=APPLIES,
+                       parents=[_PARENT])
     verify_envelope(e)
 
 
@@ -147,9 +152,10 @@ def test_the_attestation_hash_names_its_text():
 
 def test_mirror_path_is_author_then_content_address():
     e = _make()
-    assert mirror_path(e) == f"feeds/{e['author']}/{e['payload_sha256']}.json"
+    assert mirror_path(e) == f"feeds/{e['author']}/{env.assertion_sha256(e)}.json"
 
 
 def test_the_signed_date_carries_no_time_of_day():
-    e = build_envelope(_IDENT, "frameworks", "a: 1\n", origin="human", parents=[_PARENT])
+    e = build_envelope(_IDENT, "frameworks", "a: 1\n", origin="human", applies_to=APPLIES,
+                       parents=[_PARENT])
     assert len(e["created_day"]) == 10 and "T" not in e["created_day"]

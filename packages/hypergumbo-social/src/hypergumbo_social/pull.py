@@ -14,18 +14,27 @@ disk is exactly what the loader will accept.
 
 WHERE FILES LAND (owner ruling, 2026-12-05). Straight into the existing
 ``$XDG_CONFIG_HOME/hypergumbo/<family>.d/`` directory, named
-``00-social--<author8>--<sha8>.yaml``. The loaders list a channel with
+``00-social--<author8>--<assertion8>.yaml``. The loaders list a channel with
 ``sorted(glob("*.yaml"))``, lowest precedence first, so ``00-`` sorts pulled
 files before the user's own and the user's rows win a clash. No core change is
 needed, and the results cache picks the files up through
 ``analysis_channel_token`` like any other channel file.
 
-WHAT IS READ. :func:`collect` walks ``feeds/<author>/<sha>.json`` under a mirror
-directory. A file whose envelope does not verify, or does not sit at the path
-its own author and hash name, is rejected and counted; symlinks and oversized
-files are skipped unread. Envelopes from several mirrors merge by
-``(author, payload_sha256)``, so an overlay that reached several relays installs
-once (:func:`merge`).
+WHAT IS READ. :func:`collect` walks ``feeds/<author>/<hash>.json`` under a
+mirror directory and :func:`collect_evidence` walks
+``evidence/<subject>/<hash>.json``. A file whose record does not verify, or does
+not sit at the path its own content names, is rejected and counted; symlinks
+and oversized files are skipped unread. Retractions are not read: the kind is
+defined but not honoured yet (ADR-0068 answer 3). Assertions from several
+mirrors merge by ``(author, assertion hash)`` and evidence by its own hash, so a
+record that reached several relays counts once (:func:`merge`).
+
+EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0068 rollout step 1). Installation is
+unchanged: followed authors' assertions install, whatever evidence says. For
+each installed assertion the command line lists its evidence records one per
+line, by their observations (``evidence.describe``); nothing is counted,
+summed or ranked. Every valid record read, followed or not, is also kept in a
+local store (:func:`keep`) under the cache, so ``suggest`` can work offline.
 
 UNFOLLOW. A pull removes the installed files of authors who are no longer
 followed (matched by the ``00-social--<author8>--`` prefix), so unfollowing and
@@ -37,26 +46,39 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Iterable, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple, TypeVar
 
 import yaml
 
-from .envelope import Envelope, EnvelopeError, mirror_path, parse
+from .envelope import (
+    KIND,
+    KIND_EVIDENCE,
+    Envelope,
+    EnvelopeError,
+    assertion_sha256,
+    mirror_path,
+    parse,
+    record_id,
+)
 from .families import OverlayError, accepted_families, stamp_community, validate_overlay
-from .publish import MAX_ENVELOPE_BYTES
+from .publish import MAX_ENVELOPE_BYTES, MAX_EVIDENCE_BYTES, write_to_dir
 
 __all__ = [
     "PREFIX",
     "PullReport",
     "collect",
+    "collect_evidence",
+    "evidence_by_subject",
     "install",
     "installed_name",
+    "keep",
     "merge",
 ]
 
 PREFIX = "00-social--"
 
 Key = Tuple[str, str]
+K = TypeVar("K")
 
 
 @dataclass
@@ -66,42 +88,70 @@ class PullReport:
     not_followed: int = 0
     rejected: List[str] = field(default_factory=list)
     removed: List[Path] = field(default_factory=list)
+    #: (label, assertion hash) of every followed assertion now installed
+    present: List[Tuple[str, str]] = field(default_factory=list)
 
 
 def installed_name(envelope: Envelope) -> str:
-    """``00-social--<author8>--<sha8>.yaml``."""
-    return f"{PREFIX}{envelope['author'][:8]}--{envelope['payload_sha256'][:8]}.yaml"
+    """``00-social--<author8>--<assertion8>.yaml``."""
+    return f"{PREFIX}{envelope['author'][:8]}--{assertion_sha256(envelope)[:8]}.yaml"
 
 
-def collect(root: Path, report: PullReport) -> Dict[Key, Envelope]:
-    """Every valid envelope under ``root/feeds``, keyed by (author, sha)."""
-    found: Dict[Key, Envelope] = {}
-    feeds = root / "feeds"
-    if not feeds.is_dir():
+def _read(root: Path, where: str, kind: str, limit: int,
+          report: PullReport) -> List[Envelope]:
+    found: List[Envelope] = []
+    top = root / where
+    if not top.is_dir():
         return found
-    for path in sorted(feeds.glob("*/*.json")):
+    for path in sorted(top.glob("*/*.json")):
         rel = path.relative_to(root).as_posix()
         if path.is_symlink() or not path.is_file():
             report.rejected.append(f"{rel}: not a regular file")
             continue
-        if path.stat().st_size > MAX_ENVELOPE_BYTES:
-            report.rejected.append(f"{rel}: larger than {MAX_ENVELOPE_BYTES} bytes")
+        if path.stat().st_size > limit:
+            report.rejected.append(f"{rel}: larger than {limit} bytes")
             continue
         try:
             envelope = parse(path.read_bytes())
         except EnvelopeError as exc:
             report.rejected.append(f"{rel}: {exc}")
             continue
-        if mirror_path(envelope) != rel:
+        if envelope["kind"] != kind or mirror_path(envelope) != rel:
             report.rejected.append(f"{rel}: stored at the wrong path for its content")
             continue
-        found[(envelope["author"], envelope["payload_sha256"])] = envelope
+        found.append(envelope)
     return found
 
 
-def merge(sources: Iterable[Mapping[Key, Envelope]]) -> Dict[Key, Envelope]:
-    """Union of several mirrors' envelopes; identical overlays collapse to one."""
-    merged: Dict[Key, Envelope] = {}
+def collect(root: Path, report: PullReport) -> Dict[Key, Envelope]:
+    """Every valid assertion under ``root/feeds``, keyed by (author, hash)."""
+    return {(e["author"], assertion_sha256(e)): e
+            for e in _read(root, "feeds", KIND, MAX_ENVELOPE_BYTES, report)}
+
+
+def collect_evidence(root: Path, report: PullReport) -> Dict[str, Envelope]:
+    """Every valid evidence record under ``root/evidence``, keyed by its hash."""
+    return {record_id(e): e
+            for e in _read(root, "evidence", KIND_EVIDENCE, MAX_EVIDENCE_BYTES, report)}
+
+
+def evidence_by_subject(evidence: Mapping[str, Envelope]) -> Dict[str, List[Envelope]]:
+    """Evidence records grouped by the assertion they are about, each group in
+    hash order (a fixed order that says nothing about the records)."""
+    grouped: Dict[str, List[Envelope]] = {}
+    for _hash, record in sorted(evidence.items()):
+        grouped.setdefault(record["subject"], []).append(record)
+    return grouped
+
+
+def keep(store: Path, *sources: Mapping[Any, Envelope]) -> int:
+    """Copy records into the local store at their mirror paths; the count new."""
+    return sum(write_to_dir(e, store)[1] for source in sources for e in source.values())
+
+
+def merge(sources: Iterable[Mapping[K, Envelope]]) -> Dict[K, Envelope]:
+    """Union of several mirrors' records; the same record collapses to one."""
+    merged: Dict[K, Envelope] = {}
     for source in sources:
         for key, envelope in source.items():
             merged.setdefault(key, envelope)
@@ -120,12 +170,12 @@ def install(
 ) -> PullReport:
     """Install followed authors' overlays into ``home``'s channels as community files."""
     families = set(accepted_families())
-    for (author, _sha), envelope in sorted(envelopes.items()):
+    for (author, sha), envelope in sorted(envelopes.items()):
         if author not in followed:
             report.not_followed += 1
             continue
         family = envelope["family"]
-        label = f"{author[:8]}/{envelope['payload_sha256'][:8]} ({family})"
+        label = f"{author[:8]}/{sha[:8]} ({family})"
         if family not in families:
             report.rejected.append(f"{label}: family cannot be shared")
             continue
@@ -144,10 +194,12 @@ def install(
             # file that still says community is ours to refresh.
             if current == text or not _still_community(current):
                 report.unchanged += 1
+                report.present.append((label, sha))
                 continue
         directory.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
         report.installed.append(target)
+        report.present.append((label, sha))
     _remove_unfollowed(followed, home, report)
     return report
 
@@ -157,7 +209,7 @@ def _still_community(text: str) -> bool:
     from hypergumbo_core.yaml_catalogs import declares_community
 
     try:
-        return declares_community(yaml.safe_load(text))
+        return bool(declares_community(yaml.safe_load(text)))
     except yaml.YAMLError:
         return True
 
