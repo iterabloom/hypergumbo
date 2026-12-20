@@ -67,9 +67,11 @@ def test_publish_to_dir_shows_payload_and_asks(xdg, tmp_path, capsys):
     run(capsys, "init")
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.cli"))
-    args = ("publish", str(src), "--family", "function_summaries", "--to-dir", str(tmp_path / "m"))
+    args = ("publish", str(src), "--family", "function_summaries", "--origin", "human",
+            "--to-dir", str(tmp_path / "m"))
     code, out, err = run(capsys, *args)                        # declined
     assert code == 1 and "zz.cli" in out and "not published" in err
+    assert "origin: human" in out and "publisher attestation, version 1" in out
     assert not (tmp_path / "m").exists()
 
     def eof(prompt):
@@ -86,7 +88,7 @@ def test_publish_refuses_a_malformed_overlay(xdg, tmp_path, capsys):
     run(capsys, "init")
     src = tmp_path / "o.yaml"
     src.write_text("- not a mapping\n")
-    code, _, err = run(capsys, "publish", str(src), "--family", "frameworks",
+    code, _, err = run(capsys, "publish", str(src), "--family", "frameworks", "--origin", "human",
                        "--to-dir", str(tmp_path / "m"), "--yes")
     assert code == 2 and "does not load" in err
 
@@ -95,7 +97,8 @@ def test_publish_via_tor_needs_relays_then_reports_each(xdg, tmp_path, capsys):
     run(capsys, "init")
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.tor"))
-    base = ("publish", str(src), "--family", "function_summaries", "--via-tor", "--yes")
+    base = ("publish", str(src), "--family", "function_summaries", "--origin", "agent",
+            "--via-tor", "--yes")
     code, _, err = run(capsys, *base)
     assert code == 2 and "relay list is empty" in err
 
@@ -121,7 +124,7 @@ def test_pull_from_dir_and_from_git(xdg, tmp_path, capsys):
     me = run(capsys, "whoami")[1].strip()
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.pull"))
-    run(capsys, "publish", str(src), "--family", "function_summaries",
+    run(capsys, "publish", str(src), "--family", "function_summaries", "--origin", "human",
         "--to-dir", str(tmp_path / "m"), "--yes")
     # A bad file in the mirror is reported, not fatal.
     bad = tmp_path / "m" / "feeds" / me / ("0" * 64 + ".json")

@@ -143,7 +143,7 @@ EOF
 # Onion services can take a while to become reachable after bootstrap.
 published=""
 for attempt in 1 2 3 4 5 6; do
-    if hg publish "$WORK/overlay.yaml" --family function_summaries --via-tor \
+    if hg publish "$WORK/overlay.yaml" --family function_summaries --origin human --via-tor \
         --socks "127.0.0.1:$SOCKS_PORT" --timeout 60 --yes; then
         published=yes
         break

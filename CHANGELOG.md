@@ -14,8 +14,13 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Added
 
-- **`hypergumbo social`, a new optional package (`hypergumbo-social`, not released yet)** for sharing catalogue overlays without an account: `init` makes an ed25519 key, `publish` signs an overlay and sends it to the relays you list over your own Tor daemon's SOCKS port (or writes it to a folder), and `pull` installs overlays from authors you follow, read from relays' git mirrors or a folder, into each family's `<family>.d/` channel at the `community` tier. The package also ships the relay program, `hypergumbo-social-relay`. Core never imports it, ships no relay address, and makes no network call; the README lists what goes over the network and when.
+- **`hypergumbo social`, a new optional package (`hypergumbo-social`, not released yet)** for sharing catalogue overlays without an account: `init` makes an ed25519 key, `publish` signs an overlay, with who produced it, the catalogue states it builds on and the publisher statement it is offered under, and sends it to the relays you list over your own Tor daemon's SOCKS port (or writes it to a folder), and `pull` installs overlays from authors you follow, read from relays' git mirrors or a folder, into each family's `<family>.d/` channel at the `community` tier. The package also ships the relay program, `hypergumbo-social-relay`. Core never imports it, ships no relay address, and makes no network call; the README lists what goes over the network and when.
+- **The `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder.** A file names its target by its `id:` (frameworks) or `language:` key as well as by its file name, and a file that declares `provenance: community` only adds: its framework patterns join the definition instead of replacing it, and its rows never displace a shipped row or the user's own.
 - **Installed packages can add a `hypergumbo` subcommand** through the `hypergumbo.commands` entry-point group. Built-in commands always win, and only the named plugin is loaded.
+
+### Fixed
+
+- **Pydantic validators and serializers are no longer reported as dead code.** A new shipped framework file marks methods decorated `field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator` or `root_validator` as callbacks pydantic runs, so they and the helpers only they call count as reached once pydantic is detected.
 
 ### Development tools and CI
 

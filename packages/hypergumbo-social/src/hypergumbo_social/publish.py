@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Callable, List, Sequence, Tuple
 
 from . import socks5
-from .envelope import Envelope, build_envelope, mirror_path, serialize
-from .families import validate_overlay
+from .envelope import Envelope, EnvelopeError, build_envelope, mirror_path, serialize
+from .families import shipped_state_sha256, validate_overlay
 from .identity import Identity
 from .lists import Relay
 
@@ -59,14 +59,26 @@ class RelayResult:
     detail: str
 
 
-def prepare(identity: Identity, family: str, overlay: Path) -> Envelope:
-    """The signed envelope for ``overlay``, after the family's loader accepts it."""
+def prepare(
+    identity: Identity, family: str, overlay: Path, *,
+    origin: str, parents: Sequence[str] = (),
+) -> Envelope:
+    """The signed envelope for ``overlay``, after the family's loader accepts it.
+
+    With no ``parents``, the one parent is the family's shipped catalogue in
+    this hypergumbo-core (:func:`families.shipped_state_sha256`).
+    """
     try:
         text = overlay.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise PublishError(f"cannot read {overlay}: {exc}") from exc
     validate_overlay(family, text)
-    envelope = build_envelope(identity, family, text)
+    try:
+        envelope = build_envelope(
+            identity, family, text, origin=origin,
+            parents=list(parents) or [shipped_state_sha256(family)])
+    except EnvelopeError as exc:
+        raise PublishError(str(exc)) from exc
     size = len(serialize(envelope))
     if size > MAX_ENVELOPE_BYTES:
         raise PublishError(

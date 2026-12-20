@@ -32,6 +32,7 @@ tags or anchors the author wrote; what lands on disk is plain data.
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 from pathlib import Path
 from typing import Callable, Dict, Tuple
@@ -42,6 +43,7 @@ __all__ = [
     "VALIDATORS",
     "OverlayError",
     "accepted_families",
+    "shipped_state_sha256",
     "stamp_community",
     "validate_overlay",
 ]
@@ -60,11 +62,39 @@ def accepted_families() -> Tuple[str, ...]:
     return tuple(sorted(s.directory for s in YAML_CATALOGS if s.user_channel))
 
 
+def shipped_state_sha256(family: str) -> str:
+    """The hash of the catalogue ``family`` ships in the installed hypergumbo-core.
+
+    sha256 over one ``<relative path>\\0<file sha256>\\n`` line per shipped
+    ``.yaml`` file, sorted by path. It is the default parent of an envelope
+    (see ``envelope.py``): the catalogue state an overlay is written against.
+    Two installs of the same core give the same hash.
+    """
+    import hypergumbo_core
+
+    root = Path(hypergumbo_core.__file__).parent / family
+    lines = sorted(
+        f"{p.relative_to(root).as_posix()}\0{hashlib.sha256(p.read_bytes()).hexdigest()}\n"
+        for p in root.rglob("*.yaml") if p.is_file())
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+
+
+def _names_its_target(data: Dict[str, object], key: str, path: Path) -> None:
+    """A pulled file is installed under a name of its own, so the loader can
+    only tell what it is for from ``key`` (``id:`` or ``language:``)."""
+    from hypergumbo_core.yaml_catalogs import CatalogueError
+
+    if not isinstance(data.get(key), str) or not data[key]:
+        raise CatalogueError(
+            f"{path}: a shared file must say what it is for with a '{key}:' line.")
+
+
 def _frameworks(path: Path) -> None:
     from hypergumbo_core.framework_patterns import FrameworkPatternDef
     from hypergumbo_core.yaml_catalogs import read_catalogue_yaml
 
     data = read_catalogue_yaml(path, what="framework pattern file")
+    _names_its_target(data, "id", path)
     FrameworkPatternDef.from_dict(data)
 
 
@@ -75,6 +105,7 @@ def _dataflow_patterns(path: Path) -> None:
     # (dataflow._with_user_library_patterns) and refuses it unless it is a
     # list of mappings; the same check, the same refusal.
     data = read_catalogue_yaml(path, what="dataflow pattern file")
+    _names_its_target(data, "language", path)
     rows = data.get("library_patterns") or []
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         raise CatalogueError(
@@ -113,7 +144,10 @@ def _function_summaries(path: Path) -> None:
 
 def _library_signatures(path: Path) -> None:
     from hypergumbo_core.library_signatures import _rows_from
+    from hypergumbo_core.yaml_catalogs import read_catalogue_yaml
 
+    _names_its_target(read_catalogue_yaml(path, what="library signature file"),
+                      "language", path)
     for section in ("signatures", "package_variables", "tuple_returns", "member_types"):
         _rows_from(path, section)
 

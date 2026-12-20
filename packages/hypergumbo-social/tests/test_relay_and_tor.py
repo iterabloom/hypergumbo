@@ -30,7 +30,8 @@ class Clock:
 
 
 def _env(ident=None, fn="zz.f", family="function_summaries", payload=None):
-    return build_envelope(ident or new_identity(), family, payload or summary_overlay(fn))
+    return build_envelope(ident or new_identity(), family, payload or summary_overlay(fn),
+                          origin="agent", parents=["ab" * 32])
 
 
 @pytest.fixture
