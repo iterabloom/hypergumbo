@@ -1181,22 +1181,34 @@ def _validate_require_sections(require_sections: "list[str] | None") -> int | No
     return None
 
 
+def _in_shared_map_reads(fn: _CommandFn) -> _CommandFn:
+    """Run ``fn`` inside :func:`sketch.shared_map_reads`.
+
+    A decorator, not a ``with`` block around a helper, so the command's body
+    stays in the ``cmd_*`` function the source scans read: the consent check
+    (``test_backend_consent_cli``) and the declaration pairing
+    (``test_declared_test_inputs``).
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        from .sketch import shared_map_reads
+
+        with shared_map_reads():
+            return fn(*args, **kwargs)
+
+    return cast(_CommandFn, wrapper)
+
+
+@_in_shared_map_reads
 @_restores_declaration
 def cmd_sketch(args: argparse.Namespace) -> int:
     """Generate token-budgeted Markdown sketch to stdout.
 
     The sketch and its 4x and 16x comparison sketches are built from one
     survey, so they share its read and the budget-independent work done on it
-    (:func:`sketch.shared_map_reads`).
+    (:func:`sketch.shared_map_reads`, applied by :func:`_in_shared_map_reads`).
     """
-    from .sketch import shared_map_reads
-
-    with shared_map_reads():
-        return _cmd_sketch(args)
-
-
-def _cmd_sketch(args: argparse.Namespace) -> int:
-    """:func:`cmd_sketch` inside its shared map reads."""
     repo_root = Path(args.path).resolve()
 
     if not repo_root.exists():
