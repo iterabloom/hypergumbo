@@ -14,7 +14,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Summary
 
-Analysis runs in parallel: every tree-sitter analyzer reads files in forked worker processes, with the same output as one process. The steps after analysis (sketch, survey writing, linkers, budget tiers) are faster too.
+Analysis runs in parallel worker processes with unchanged output, and the steps after it (sketch, survey writing, linkers, budget tiers) are faster.
 
 ### Added
 
@@ -40,8 +40,8 @@ Analysis runs in parallel: every tree-sitter analyzer reads files in forked work
 
   A whole Firefox `dom/media` `survey` takes 101 s instead of 191 s. Small trees gain little. Workers start with the language catalog loaded, so none spends 1 to 3 s reading it.
 - **`python -m hypergumbo_core.parallel_parity`** checks that an analyzer's output is the same with 1, 2 and 3 workers; all 105 take about 90 s. `--trial` tries one that has not opted in.
-- **An analyzer opts in by saying what its passes keep**: `keeps_no_pass_state`, `declares_pass1_state`, `declares_pass2_facts` or `pass2_file_tables`, which `forks_pass1()` and `forks_pass2()` read for the loop and the parity check alike; `files_in_workers` shares out a loop of its own. `docs/surveys/analyzer-pass-state.md` lists what each analyzer keeps.
-- **`safety_zones.worker_pipe_write`** carries a worker's result to its parent and refuses any descriptor but a pipe, so the host-filesystem security claims hold with workers.
+- **An analyzer opts in by declaring what its passes keep** (`keeps_no_pass_state`, `declares_pass1_state`, `declares_pass2_facts`, `pass2_file_tables`). `forks_pass1()` and `forks_pass2()` turn that into the one answer the loops and the parity check read; an analyzer with its own loop uses `files_in_workers`. `docs/surveys/analyzer-pass-state.md` lists what each analyzer keeps.
+- **`safety_zones.worker_pipe_write`** sends a worker's result to its parent and writes to nothing but a pipe, so the security claims about the host filesystem still hold.
 
 ### Changed
 
@@ -51,17 +51,18 @@ Analysis runs in parallel: every tree-sitter analyzer reads files in forked work
 - **Linkers mask comments faster** and skip files lacking text their patterns need: 26 s to 17 s.
 - **Budget tiers are chosen faster**, with the same files: 26.2 s to 9.4 s for three tiers.
 - **The C analyzer runs on the base two-pass loop**, so its run record carries `pass_version`, grammar versions and the configuration fingerprint.
+- **Python's `selectors` module is catalogued as in-process**: waiting on descriptors you already hold is not reported as I/O.
 
 ### Fixed
 
-- No queued analyzer starts after another runs out of memory, whatever the thread timing.
-- **Ruby: a bare call outside every method** (`helper` in a script, `setup` in a class body) is drawn from the file or class, as `helper()` is.
+- **A run that runs out of memory starts no further analyzer**, however its threads are timed.
+- **Ruby: a bare call outside every method** (`helper` in a script, `setup` in a class body) now gets a call edge from the file or class, as `helper()` did.
 
 ### Development tools and CI
 
-- **A staleness audit corrects 12 module docstrings, and comments in 7 files state present rules, not history.**
-- `ci-debug trace` no longer crashes on tests last run in a deleted worktree.
-- smart-test's pass cache lends a skipped file's cached-function fills; no false coverage failures.
+- **Audits**: 12 module docstrings corrected, comments in 7 files restated as present rules, and `docs/audits/0035` on the vocabulary of forked workers.
+- **`ci-debug trace`** reads test records made in another checkout, including a deleted worktree.
+- **smart-test's pass cache** no longer reports lines as uncovered when it skips the test file that filled a shared cache.
 
 ## [11.3.0] - 2026-12-18
 
