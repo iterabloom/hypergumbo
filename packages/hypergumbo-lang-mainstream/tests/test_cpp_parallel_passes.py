@@ -42,6 +42,7 @@ FILES = {
         #include "use.h"
         using namespace geo;
         namespace app {
+        static int calls = 0;
         static int helper(int v) { return area(v, v); }
         int run(Point p) { Box<int> b{p.x}; return helper(b.get()); }
         }

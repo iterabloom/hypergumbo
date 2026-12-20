@@ -807,3 +807,15 @@ def test_sigusr1_handler_swallows_a_failed_write(monkeypatch: pytest.MonkeyPatch
     status = RunStatus(io.StringIO())
     status._drawn = 10  # a phase line is drawn: the report starts on a new line
     status._on_signal(10, None)  # raises nothing
+
+
+def test_a_forked_child_gets_a_new_lock_and_no_live_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What ``os.register_at_fork`` runs in a child: the heartbeat thread
+    that may hold the parent's lock is not there to release it, and the
+    live line is the parent's to draw."""
+    held = run_status.STATUS._lock
+    monkeypatch.setattr(run_status.STATUS, "_lock", held)
+    monkeypatch.setattr(run_status.STATUS, "_live", True)
+    run_status._status_after_fork()
+    assert run_status.STATUS._lock is not held
+    assert run_status.STATUS._live is False
