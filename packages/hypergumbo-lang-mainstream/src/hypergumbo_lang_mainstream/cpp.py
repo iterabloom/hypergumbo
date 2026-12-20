@@ -318,6 +318,12 @@ How It Works
    gives it to C++: the repo holds a C++ file (``.cpp``/``.cc``/``.cxx``
    or ``.hpp``/``.hxx``) and the header carries no ObjC marker.  In pure C
    repos, ``.h`` files belong to the C analyzer.
+6. Objective-C++: a ``.mm`` file, and a ``.h`` that ``header_owner`` gives
+   to ObjC but that holds C++, are read as well. ObjC owns them; this
+   analyzer parses their C++ view (``objcxx.cpp_view``: the same length,
+   the ObjC respelled for tree-sitter-cpp), and a run that reads every
+   file keeps their C++ functions for the ObjC analyzer
+   (``share_cxx_functions``).
 
 Why This Design
 ---------------

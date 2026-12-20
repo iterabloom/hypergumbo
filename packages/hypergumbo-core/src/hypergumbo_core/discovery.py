@@ -29,6 +29,14 @@ respecting exclude patterns. Also provides:
   bare name, and both match a pure ``*.ext`` pattern case-insensitively
   (INV-kalaj).
 
+- **Run-wide facts and the memory guard:** ``run_memo(path, key, compute)``
+  keeps a fact about a file or root (which analyzer owns a ``.h``) on the
+  installed ``FileIndex`` (``FileIndex.memo``), so the analyzers of one run
+  compute it once; with no index covering the path (``run_memo_active`` is
+  false, a direct analyzer call) it is computed for each call.
+  ``find_files`` calls the memory guard
+  (``memory_headroom.check_memory_pressure``) before each file it yields.
+
 - **Per-analyzer file budget (WI-fomid):** ``run_all_analyzers`` opens
   ``analyzer_file_budget(limit)`` (a ``ContextVar``, so it binds only that
   worker thread; linkers are never charged) around each analyzer run, and
@@ -196,7 +204,11 @@ respecting exclude patterns. Also provides:
   ``walks_into`` reuse the answer a run already has; and a walk that is
   neither asks ``vcs_ignored``. NO ANSWER, NO EXCLUSION: outside a git work
   tree, with git missing or failing, or when the analysed directory is
-  itself ignored (the user named it), nothing is left out. Installed
+  itself ignored (the user named it), nothing is left out. When there is a
+  work tree and git cannot be started or fails in it, ``FileIndex.build``
+  keeps git's reason (``vcs_unanswered``) and
+  ``format_vcs_unanswered_disclosure`` turns it into a stderr line saying
+  the ignore rules were not applied. Installed
   dependency source keeps its own rules: an ignored ``node_modules/`` under
   ``--trace-deps`` is analysed.
 """
