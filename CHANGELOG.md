@@ -53,6 +53,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Development tools and CI
 
 - `ci-debug trace` no longer crashes on tests last run in a deleted worktree.
+- smart-test's pass cache lends a skipped file's cached-function fills; no false coverage failures.
 
 ## [11.3.0] - 2026-12-18
 
