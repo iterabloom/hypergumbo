@@ -82,7 +82,7 @@ codes and a configuration key differ from 10.x.
 
 ---
 
-## Unreleased
+## 11.4.0 — 2026-12-20
 
 > No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
 > `--json` envelope version changes. A run with workers gives the same map

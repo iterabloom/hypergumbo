@@ -3,7 +3,7 @@
 
 All notable changes to hypergumbo are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-- Released **tool** is at: v11.3.0
+- Released **tool** is at: v11.4.0
 - Released **schema** is at: v0.29.2
 
 This changelog tracks the **tool version** (package releases). The **schema version** is tracked separately in `schema.py` as `SCHEMA_VERSION`. The schema version changes when `docs/schema.json` has significant updates: breaking changes to the behavior map output format (minor bump) or additions like new type definitions for YAML validation (patch bump).
@@ -11,6 +11,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 > **Looking for the reader-friendly summary?** See **[docs/RELEASE-NOTES-11.X.md](docs/RELEASE-NOTES-11.X.md)** for the audience-organized release notes of the current line — each opens with a TL;DR naming the breaking changes. Earlier lines: [10.x](docs/RELEASE-NOTES-10.X.md), [9.x](docs/RELEASE-NOTES-9.X.md), [8.x](docs/RELEASE-NOTES-8.X.md), [7.x](docs/RELEASE-NOTES-7.X.md), [6.x](docs/RELEASE-NOTES-6.X.md), [5.x](docs/RELEASE-NOTES-5.X.md). This file is the **implementer log**: structured, mechanism-level entries per release.
 
 ## [Unreleased]
+
+## [11.4.0] - 2026-12-20
 
 ### Summary
 
@@ -3437,7 +3439,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
-| Unreleased | — | Analysis in parallel worker processes with the same output (`HYPERGUMBO_ANALYZER_WORKERS`): C++ on Firefox `dom/media` 88 s to 27 s; faster `sketch`, survey writing, linkers and budget tiers; Ruby bare calls outside methods get call edges |
+| 11.4.0 | 2026-12-20 | Analysis in parallel worker processes with the same output (`HYPERGUMBO_ANALYZER_WORKERS`): C++ on Firefox `dom/media` 88 s to 27 s; faster `sketch`, survey writing, linkers and budget tiers; Ruby bare calls outside methods get call edges |
 | 11.3.0 | 2026-12-18 | Gecko (Firefox) C++: IPDL, WebIDL, XPIDL, Rust and Objective-C++ calls linked, templates and smart pointers resolved, an opt-in IPC taint overlay; exit 75 when memory runs out; one bad file skips that file; same tree, same map; framework labels need an import |
 | 11.2.0 | 2026-12-17 | With no terminal (CI, cron), a run stops with exit 2 when rust-analyzer or scip-java would run the repository's code; `--backend tree-sitter` or `--backend <name>` answers in advance. Installed backends are used, scip-python included; `hypergumbo install-backend` installs one with the Node.js, JDK or Rust it needs |
 | 11.1.0 | 2026-12-15 | `repeat-finder` in 75 languages, with its own `schema_version` 0.2.0; I/O on library objects classified under the scip-python backend; catalogue grants cover a module's classes (`types_read:`); install commands safe in an untrusted directory; the Python pass faster again |
@@ -3479,7 +3481,8 @@ Initial public release with comprehensive static analysis capabilities.
 | 0.6.0   | 2025-12-29 | Lean, Wolfram, Agda analyzers; release automation            |
 | 0.5.0   | 2025-12-26 | Initial release: 32 analyzers, 12 linkers                    |
 
-[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.3.0...HEAD
+[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.4.0...HEAD
+[11.4.0]: https://github.com/iterabloom/hypergumbo/compare/v11.3.0...v11.4.0
 [11.3.0]: https://github.com/iterabloom/hypergumbo/compare/v11.2.0...v11.3.0
 [11.2.0]: https://github.com/iterabloom/hypergumbo/compare/v11.1.0...v11.2.0
 [11.1.0]: https://github.com/iterabloom/hypergumbo/compare/v11.0.0...v11.1.0
