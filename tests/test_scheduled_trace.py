@@ -245,6 +245,37 @@ def test_the_index_says_what_a_test_runs_and_who_ran_a_line(repo: Repo, tmp_path
     assert st.tests_on_line(tmp_path / "absent.sqlite", "src/a.py", 2, repo.root, source) == []
 
 
+def test_files_another_checkout_recorded_are_named_relative_to_this_one(
+    repo: Repo, tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """The index is shared by every checkout of the repository, and a test's
+    rows name files under the checkout that ran it last, which may be a
+    worktree deleted since. Its files are this repository's files all the
+    same: named relative to it, never handed to ``git log`` under a directory
+    outside the repository (git exits 128 and the trace died). A path under
+    no checkout the index knows is left out."""
+    from hypergumbo_core import selection_index as si
+    from hypergumbo_core.block_hash import blocks_for_source
+
+    source = (repo.root / "src/a.py").read_text()
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    gone = elsewhere / "deleted-worktree"
+    key, stray = str(gone / "src/a.py"), str(elsewhere / "nowhere/src/b.py")
+    index = elsewhere / "index.sqlite"
+    conn = si.open_index(index)
+    digests = {p: {b.name: b.digest for b in blocks_for_source(p, source)} for p in (key, stray)}
+    si.store_edges(conn, {"tests/test_a.py::test_a": [(key, "f"), (stray, "f")]},
+                   digests=digests)
+    si._record_run(conn, checkout=str(gone), measured=[key], producers=["tests/test_a.py::test_a"],
+                   ran=["tests/test_a.py::test_a"], complete=False)
+    conn.commit()
+    conn.close()
+    touched = st.touched_files(index, "tests/test_a.py::test_a", repo.root)
+    assert touched == ["src/a.py"]
+    changed = repo.commit("change a", {"src/a.py": "def f():\n    return 2\n"})
+    assert [c.sha for c in st.History(repo.root, repo.green, changed).changing(*touched)] == [changed]
+
+
 # ── the command ─────────────────────────────────────────────────────────────
 
 def _stub_ci_debug(tmp_path: Path, logs: dict[str, str], pr: str = "77") -> Path:
