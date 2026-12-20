@@ -1,0 +1,14 @@
+Original commit body from 770604e9a9072d9fba35d84b02b4902d190e43ac:
+
+Post-analysis speedups, with the same output:
+- sketch reads its survey once; the sketch and its 4x and 16x comparison sketches share the parsed survey and the budget-independent work on it
+- survey files are written with the C JSON encoder where Python has one that indents (3.13+), byte for byte what json.dump(indent=2, sort_keys=True) wrote
+- linkers mask comments faster (cursor walk; a linker can name literal text its patterns need)
+- budget tiers are chosen faster: the connectivity selection keeps each candidate's selected neighbours as it goes and rescoring only the candidates that join components; tiers share their inputs
+
+Fixes made while bringing it up to date with dev:
+- cmd_sketch keeps its body (a decorator opens the shared reads), so the backend-consent and declaration-pairing source scans read it
+- TierInputs' lazy attributes exempted from the kept-work guard as per-run state
+- the adjacency-scanning scorer retired from compact.py; the frontier test keeps it as its reference; two keys dropped from the shrink-only test-only-reachability baseline
+
+Pre-PR: PREPR_FINAL=1: 53,446 passed; typed self-map PASS (25 claims unchanged); every package alone at 100%.
