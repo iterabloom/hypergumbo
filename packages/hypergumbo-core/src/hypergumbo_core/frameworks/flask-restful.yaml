@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # Flask-RESTful framework patterns (ADR-3aaa)
 #
 # Flask-RESTful is a Flask extension for building REST APIs with Resource classes.

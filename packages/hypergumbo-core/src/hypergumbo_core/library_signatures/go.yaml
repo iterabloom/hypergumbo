@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # Library signatures for Go: what a stdlib producer RETURNS.
 #
 # WI-lalot. The return-type registry is built from ANALYSED declarations, so a

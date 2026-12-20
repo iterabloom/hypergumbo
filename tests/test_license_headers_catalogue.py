@@ -45,3 +45,6 @@ def test_every_shipped_catalogue_file_says_odbl():
         assert path.read_text(encoding="utf-8").splitlines()[0] == lh.ODBL_HASH, path
     assert (core / "ODbL-1.0.txt").read_text(encoding="utf-8").startswith(
         "## Open Data Commons Open Database License (ODbL)")
+    assert (core / "LicenseRef-DbCL-1.0.txt").read_text(encoding="utf-8").startswith(
+        "ODC Database Contents License (DbCL)")
+    assert lh.ODBL_HASH.endswith("ODbL-1.0 AND LicenseRef-DbCL-1.0")

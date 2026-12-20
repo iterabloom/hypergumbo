@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # ADR-0017 §1d: CFG node mapping for Java (tree-sitter-java grammar)
 #
 # Also used as a base for Kotlin, Scala, and Groovy with minor overrides.

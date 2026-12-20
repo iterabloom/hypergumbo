@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # ADR-0017 §1d: CFG node mapping for Rust (tree-sitter-rust grammar)
 #
 # Maps tree-sitter-rust node types to generic control-flow categories.

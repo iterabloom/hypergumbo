@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # ADR-0017 §4b: Function summaries for TypeScript/JavaScript stdlib
 #
 # Declares data flow through stdlib functions for interprocedural taint

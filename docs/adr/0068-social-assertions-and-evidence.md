@@ -586,3 +586,21 @@ Checked before the change: every commit that touched the catalogue
 directories (388 in the full history) was authored by the owner's agent
 account, with the owner or that account as committer; no file had another
 author.
+
+### Entries under the Database Contents License (owner ruling, 2026-12-20)
+
+The ODbL covers the database: the collection, its structure and the taking of
+a substantial part. It leaves the rights in each single entry to a separate
+license, so the catalogue's entries, and what records carry, are under the
+Database Contents License 1.0 (DbCL-1.0), the standard pairing (OpenStreetMap
+uses it): whatever rights exist in an entry, such as a long note in a rule or
+the free-text `limitations` of an evidence record, are given on the same terms
+as the database, and share-alike is not weakened. Most entries are facts in a
+fixed format and carry no rights at all; the DbCL removes the doubt for those
+that do.
+
+The envelope's `license` stays one fixed value, now
+`ODbL-1.0 AND LicenseRef-DbCL-1.0` (the DbCL is not on the SPDX list), and the
+catalogue files' SPDX lines say the same. The publisher statement says the
+contributor offers the database under ODbL and its contents under DbCL. The
+format stays version 1.

@@ -35,9 +35,10 @@ hypergumbo-social publisher attestation, version 1
 By signing this record as a person, or by delegating to an agent that signs
 it for me, I certify that:
 1. I have the right to submit this content.
-2. I offer it under the license this record names, the Open Database
-   License 1.0 (ODbL-1.0), and it may be included in collections of
-   catalogue overlays.
+2. I offer it under the licenses this record names: as part of a database,
+   under the Open Database License 1.0 (ODbL-1.0), and its contents under
+   the Database Contents License 1.0 (DbCL-1.0). It may be included in
+   collections of catalogue overlays.
 3. I understand that the record is public and permanent: relays and their
    mirrors keep it, and it cannot be withdrawn.
 4. I answer for it. If an AI agent or another program produced it, I operate

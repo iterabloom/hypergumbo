@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # Go Web Framework patterns (ADR-3aaa v1.0.x + v1.1.x)
 #
 # Matches common Go web frameworks: Gin, Echo, Fiber, Chi, net/http, go-restful.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # Bottle framework patterns (ADR-3aaa)
 #
 # Bottle is a fast, simple Python micro-framework similar to Flask.

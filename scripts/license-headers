@@ -5,10 +5,12 @@
 Hypergumbo's files are under three licenses (LICENSING.md):
   - AGPL-3.0-or-later: the code, and everything not listed below
   - MPL-2.0: packages/hypergumbo-tracker/
-  - ODbL-1.0: the shipped catalogue data, the YAML files in the catalogue
-    directories of hypergumbo-core (CATALOGUE_DIRS below; owner ruling,
-    2026-12-20). Code beside them (``__init__.py``) and prose (``.md``) stay
-    AGPL.
+  - ODbL-1.0 AND LicenseRef-DbCL-1.0: the shipped catalogue data, the YAML
+    files in the catalogue directories of hypergumbo-core (CATALOGUE_DIRS
+    below; owner rulings, 2026-12-20). The database is under the Open Database
+    License, its individual contents under the Database Contents License,
+    which the SPDX list does not name, hence the LicenseRef. Code beside them
+    (``__init__.py``) and prose (``.md``) stay AGPL.
 
 Supported file types:
   - Python (.py):    # SPDX-License-Identifier: ...
@@ -31,7 +33,7 @@ from pathlib import Path
 AGPL_HASH = "# SPDX-License-Identifier: AGPL-3.0-or-later"
 MPL_HASH = "# SPDX-License-Identifier: MPL-2.0"
 AGPL_HTML = "<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->"
-ODBL_HASH = "# SPDX-License-Identifier: ODbL-1.0"
+ODBL_HASH = "# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0"
 
 # The shipped catalogue directories: hypergumbo_core.yaml_catalogs.YAML_CATALOGS'
 # directories. A test keeps this list equal to that registry.

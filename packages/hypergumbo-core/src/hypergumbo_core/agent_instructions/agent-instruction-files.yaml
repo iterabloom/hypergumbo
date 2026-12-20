@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # Files that coding-agent tools load as instructions, keyed by the tool that
 # reads each one (read by hypergumbo_core.agent_instructions).
 #

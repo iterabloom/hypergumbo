@@ -119,7 +119,9 @@ def test_parse_refuses_non_envelopes(data):
 def test_canonical_form_has_sorted_keys_no_whitespace_and_raw_utf8():
     e = _make("name: café\n")
     data = serialize(e)
-    assert b" " not in data.replace("name: café".encode(), b"")
+    # The only spaces are inside values: the payload and the license expression.
+    assert b" " not in data.replace("name: café".encode(), b"").replace(
+        env.LICENSE.encode(), b"")
     assert "café".encode() in data
     assert list(json.loads(data)) == sorted(e)
 

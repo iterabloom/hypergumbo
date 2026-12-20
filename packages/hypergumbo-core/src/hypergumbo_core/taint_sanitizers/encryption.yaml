@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # ADR-0017: Built-in taint sanitizer catalog — encryption.
 #
 # Encryption functions that convert plaintext to ciphertext.

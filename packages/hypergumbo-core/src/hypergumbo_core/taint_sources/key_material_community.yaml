@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # ADR-0017: Taint sources — third-party key material ("key_material").
 #
 # A COMMUNITY companion (ADR-0061): these rows describe third-party libraries

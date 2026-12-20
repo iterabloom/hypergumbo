@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: ODbL-1.0
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # ADR-0017 §1d: CFG node mapping for C (tree-sitter-c grammar), WI-himob.
 #
 # Child references: "field:name" → child_by_field_name("name"),
