@@ -220,6 +220,9 @@ class MarkdownAnalyzer(TreeSitterAnalyzer):
     #: ``_pending_edges``, so it may run in forked workers; Pass 2 keeps
     #: nothing of its own.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run's state from ``self`` as Pass 1 left it. Pass 2 may
+    #: run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def fresh_pass1_state(self) -> list[Edge]:
         self._pending_edges = []
@@ -228,8 +231,6 @@ class MarkdownAnalyzer(TreeSitterAnalyzer):
     def merge_pass1_state(self, state: list[Edge]) -> None:
         self._pending_edges.extend(state)
 
-    def pass2_facts(self) -> tuple[()]:
-        return ()
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
         """Yield markdown files (*.md and *.markdown, deduplicated)."""

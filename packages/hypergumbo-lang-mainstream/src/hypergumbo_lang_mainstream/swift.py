@@ -6025,6 +6025,9 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
     #: of a file reads the run's tables and leaves its import table and its
     #: route symbols as effects, so both passes may run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def __init__(self) -> None:
         super().__init__()

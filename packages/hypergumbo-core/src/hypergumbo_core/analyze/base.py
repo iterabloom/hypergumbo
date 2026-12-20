@@ -357,9 +357,9 @@ _Pass1Outcome = tuple[
 ]
 
 
-#: The Pass-1 facts of an analyzer that keeps no state between files
-#: (``TreeSitterAnalyzer.keeps_no_pass_state``): an empty bundle, which is
-#: not ``None`` and so lets Pass 2 run in forked workers.
+#: The Pass-1 facts of an analyzer whose Pass 2 forks and reads nothing
+#: but ``self`` and its arguments (``TreeSitterAnalyzer.forks_pass2``): an
+#: empty bundle.
 _NO_FACTS: tuple[()] = ()
 
 
@@ -6333,19 +6333,45 @@ class TreeSitterAnalyzer:
     #: declaring an analyzer needs (:meth:`pass2_facts` is then empty).
     pass2_file_tables: ClassVar[tuple[str, ...]] = ()
 
+    #: True for an analyzer whose Pass 2 keeps the promises of
+    #: :meth:`pass2_facts`: it reads cross-file facts only from the bundle
+    #: that method returns (or from ``self``, as Pass 1 left it), and what
+    #: else a file's Pass 2 leaves behind comes back as its effects. Pass 2
+    #: may then run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = False
+
+    @classmethod
+    def forks_pass1(cls) -> bool:
+        """Whether Pass 1 of a run over a list of files may be shared among
+        forked workers. The one place the question is answered: the base
+        loop and ``parallel_parity`` both read it."""
+        return cls.declares_pass1_state or cls.keeps_no_pass_state
+
+    @classmethod
+    def forks_pass2(cls) -> bool:
+        """Whether Pass 2 may be shared among forked workers: the analyzer
+        declares what its Pass 2 reads and leaves (:attr:`declares_pass2_facts`,
+        :attr:`pass2_file_tables`) or keeps nothing between files. The one
+        place the question is answered: the base loop and
+        ``parallel_parity`` both read it."""
+        return (cls.declares_pass2_facts or bool(cls.pass2_file_tables)
+                or cls.keeps_no_pass_state)
+
     def fresh_pass1_state(self) -> Any:
         """In a forked worker, before its first file: put empty Pass-1 state
         on ``self`` and return it, so that what the worker's files add to it
-        can be sent back. Called only when :attr:`declares_pass1_state` or
-        :attr:`keeps_no_pass_state`; the default (``None``) is right for the
-        second."""
+        can be sent back. Called only when :meth:`forks_pass1`. The default
+        (``None``, nothing kept) is right for an analyzer whose Pass 1 keeps
+        nothing between files: one that keeps no state at all, or one that
+        declares its Pass-1 state empty and keeps tables only in Pass 2
+        (OCaml and Groovy, through :attr:`pass2_file_tables`)."""
         return None
 
     def merge_pass1_state(self, state: Any) -> None:
         """Add one worker's Pass-1 state (:meth:`fresh_pass1_state`, filled
         by a run of consecutive files) to the run's, as Pass 1 of those files
         here would have. Called share by share, in file order. Default:
-        nothing to add (:attr:`keeps_no_pass_state`)."""
+        nothing to add, the counterpart of :meth:`fresh_pass1_state`'s."""
         return None
 
     # -- Template methods: explicit pass-1 facts (parallel-ready Pass 2) ----
@@ -6353,14 +6379,16 @@ class TreeSitterAnalyzer:
     def pass2_facts(self) -> Optional[Any]:
         """The facts of this run's Pass 1 that Pass 2 reads, as one bundle.
 
-        Template method. ``None`` (the default) says the analyzer has not
-        declared them: its Pass 2 reads whatever it keeps on ``self`` and
-        runs through :meth:`extract_edges_from_file`, one file after another
-        in this process.
+        Template method, called by the base loop only when
+        :meth:`forks_pass2`; whether Pass 2 forks is that method's answer,
+        never this one's. An analyzer whose Pass 2 does not fork has no
+        bundle (``None``): its Pass 2 reads whatever it keeps on ``self``
+        and runs through :meth:`extract_edges_from_file`, one file after
+        another in this process.
 
-        An analyzer that returns a bundle instead promises three things,
-        which are what let a Pass 2 file run anywhere the bundle is (a
-        forked worker included) and still give a serial run's output:
+        An analyzer whose Pass 2 forks promises three things, which are what
+        let a Pass 2 file run anywhere the bundle is (a forked worker
+        included) and still give a serial run's output:
 
         1. :meth:`extract_file_edges` reads cross-file facts from the bundle
            and the arguments the base loop passes, never from state another
@@ -6373,13 +6401,14 @@ class TreeSitterAnalyzer:
            is computed again, with the same answer.
 
         Called once, after Pass 1 and the field and method-return registries,
-        before the first file of Pass 2.
+        before the first file of Pass 2, in this process: an override may
+        also take here a step that must happen once, before Pass 2 forks
+        (Scala qualifies its registries, Swift joins its extensions).
 
-        The default declares no facts, except for an analyzer that keeps no
-        state between files (:attr:`keeps_no_pass_state`), whose Pass 2
-        needs none: an empty bundle.
+        The default is an empty bundle for an analyzer whose Pass 2 forks
+        (its Pass 2 reads ``self`` as Pass 1 left it), ``None`` otherwise.
         """
-        return _NO_FACTS if self.keeps_no_pass_state or self.pass2_file_tables else None
+        return _NO_FACTS if self.forks_pass2() else None
 
     def extract_file_edges(
         self,
@@ -7048,12 +7077,11 @@ class TreeSitterAnalyzer:
             "pass 1/2 symbols",
             source_files if isinstance(source_files, list) else None,
         )
-        # Pass 1 in forked workers, for an analyzer that declares its Pass-1
-        # state and a run over every file; None to read every file here.
+        # Pass 1 in forked workers, when ``forks_pass1()`` and the run is
+        # over every file; None to read every file here.
         shares = (
             self._pass1_in_workers(parser, source_files, repo_root, run, effective_pass_id)
-            if (self.declares_pass1_state or self.keeps_no_pass_state)
-            and isinstance(source_files, list) else None
+            if self.forks_pass1() and isinstance(source_files, list) else None
         )
         if shares is None:
             for source_file in source_files:
@@ -7147,15 +7175,15 @@ class TreeSitterAnalyzer:
         all_edges: list[Edge] = []
         all_contexts: list[UsageContext] = []
         resolver = self.resolver_class(global_symbols)
-        facts = self.pass2_facts()
+        facts = self.pass2_facts() if self.forks_pass2() else None
 
         stage_begin(
             "pass 2/2 edges", total=len(file_analyses),
             bytes_total=sum(len(entry[2]) for entry in file_analyses.values()),
         )
         items = list(file_analyses.items())
-        # Pass 2 in forked workers, for an analyzer that declares its facts;
-        # None to run every file here. Either way the loop below adds each
+        # Pass 2 in forked workers, when ``forks_pass2()``; None to run
+        # every file here. Either way the loop below adds each
         # file's results in file order, so the output is a serial run's.
         outcomes = (
             self._pass2_in_workers(

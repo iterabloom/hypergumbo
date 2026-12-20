@@ -67,6 +67,8 @@ class _Stub(TreeSitterAnalyzer):
 class _Declares(_Stub):
     """Declares its facts and leaves one effect per file."""
 
+    declares_pass2_facts = True
+
     def __init__(self, fail_on: str = "") -> None:
         self.fail_on = fail_on
         self.facts_asked = 0
@@ -123,6 +125,8 @@ def test_defaults_delegate_to_extract_edges_from_file(tmp_path: Path) -> None:
     methods gets its edges from ``extract_edges_from_file`` and no effects."""
 
     class _FactsOnly(_Stub):
+        declares_pass2_facts = True
+
         def pass2_facts(self) -> Any:
             return ()
 
@@ -137,6 +141,26 @@ def test_undeclared_facts_keep_the_serial_path(tmp_path: Path) -> None:
     analyzer = _Stub()
     assert analyzer.pass2_facts() is None
     assert len(analyzer.analyze(repo).edges) == 1
+
+
+def test_a_bundle_without_the_declaration_is_never_asked_for(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """Whether Pass 2 forks is ``forks_pass2``'s answer, not what
+    ``pass2_facts`` returns: an override that returns a bundle without
+    ``declares_pass2_facts`` is not called, and Pass 2 runs here."""
+    import hypergumbo_core.forked_workers as fw
+
+    class _Undeclared(_Declares):
+        declares_pass2_facts = False
+
+    monkeypatch.setattr(fw, "MIN_ITEMS_PER_WORKER", 1)
+    monkeypatch.setenv("HYPERGUMBO_ANALYZER_WORKERS", "3")
+    analyzer = _Undeclared()
+    assert not analyzer.forks_pass2()
+    result = analyzer.analyze(_repo(tmp_path, ["a.stub", "b.stub"]))
+    assert analyzer.facts_asked == 0 and analyzer.merged == []
+    assert len(result.edges) == 2
 
 
 class _Parallel(_Declares):

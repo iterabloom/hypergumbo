@@ -1347,6 +1347,10 @@ class NimAnalyzer(TreeSitterAnalyzer):
     #: generics (:class:`_NimScope`), and Pass 2 reads them and keeps
     #: nothing: both passes may run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the scope from ``self``; what it keeps there is a memo,
+    #: computed again in each worker with the same answer. Pass 2 may run in
+    #: forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def fresh_pass1_state(self) -> _NimScope:
         """An empty scope, put on ``self`` for a forked worker."""
@@ -1361,10 +1365,6 @@ class NimAnalyzer(TreeSitterAnalyzer):
         self._scope.types.merge(state.types)
         self._scope.generics.update(state.generics)
 
-    def pass2_facts(self) -> tuple[()]:
-        """Pass 2 reads the scope from ``self``; what it keeps there is a
-        memo, computed again in each worker with the same answer."""
-        return ()
 
     def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
         """Keep field/variable symbols OUT of the call-resolution registry (WI-jusus).

@@ -4746,6 +4746,9 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
     #: of a file reads the run's tables and leaves its import table as its
     #: effect, so both passes may run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
     #: Each analysed file's package, for this run only (WI-tipoh). Reset by
     #: :meth:`analyze`; ``None`` outside a run.
     _file_packages: "Optional[dict[str, _ScalaFile]]" = None

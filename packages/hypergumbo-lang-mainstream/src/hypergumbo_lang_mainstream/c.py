@@ -2194,6 +2194,9 @@ class CAnalyzer(TreeSitterAnalyzer):
     #: Pass 1 of a file only adds to the run's function facts and its set of
     #: ``static`` functions, so it may run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     #: Live only inside ``analyze()``: the repository root, each file's
     #: table for the linkers, the files' dispatch-table symbols (by file, in

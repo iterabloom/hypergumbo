@@ -367,6 +367,50 @@ def test_files_in_workers_gives_each_items_outcome_in_order(
     assert file_outcome(None, 0, 5, work, run) == 50
 
 
+def test_an_analyzer_that_forks_only_its_pass_2_is_checked() -> None:
+    """``opted_in`` reads the loop's own predicates, so an analyzer whose
+    Pass 2 alone forks, by declaring its facts or naming its file tables,
+    is checked; anything that is not an analyzer is not."""
+
+    class _Pass2Facts(_Stub):
+        declares_pass2_facts = True
+
+    class _Pass2Tables(_Stub):
+        pass2_file_tables: ClassVar[tuple[str, ...]] = ("scopes",)
+
+    for cls in (_Pass2Facts, _Pass2Tables):
+        assert cls.forks_pass2() and not cls.forks_pass1()
+        assert parallel_parity.opted_in(cls)
+    assert _Stateless.forks_pass1() and _Stateless.forks_pass2()
+    assert not _Stub.forks_pass1() and not _Stub.forks_pass2()
+    assert not parallel_parity.opted_in(int)
+
+
+#: The methods a forked pass calls, by the predicate that says the pass forks.
+_FORKED_PASS_METHODS = {
+    "forks_pass1": ("fresh_pass1_state", "merge_pass1_state"),
+    "forks_pass2": ("pass2_facts", "extract_file_edges", "merge_file_effects"),
+}
+
+
+def test_every_override_of_a_forked_pass_method_is_in_a_pass_that_forks() -> None:
+    """The base loop calls these methods only for a pass that forks; an
+    analyzer that overrides one in a pass that does not would have it
+    silently ignored."""
+    analyzers = parallel_parity.tree_sitter_analyzers()
+    names = {cls.__name__ for cls in analyzers}
+    assert {"CppAnalyzer", "ScalaAnalyzer", "OcamlAnalyzer"} <= names  # reach
+    unused = [
+        f"{cls.__name__}.{method}"
+        for cls in analyzers
+        for predicate, methods in _FORKED_PASS_METHODS.items()
+        for method in methods
+        if getattr(cls, method) is not getattr(TreeSitterAnalyzer, method)
+        and not getattr(cls, predicate)()
+    ]
+    assert unused == []
+
+
 def test_an_own_loop_that_forks_opts_in() -> None:
     class _OwnLoop(_Stub):
         own_loop_in_workers = True

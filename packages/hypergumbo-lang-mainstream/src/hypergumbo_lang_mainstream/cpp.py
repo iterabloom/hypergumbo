@@ -5282,6 +5282,9 @@ class CppAnalyzer(TreeSitterAnalyzer):
                 global_symbols[symbol.name] = symbol  # pragma: no cover
 
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def fresh_pass1_state(self) -> CppPass1State:
         """Empty Pass-1 state on ``self``, for a forked Pass-1 worker."""

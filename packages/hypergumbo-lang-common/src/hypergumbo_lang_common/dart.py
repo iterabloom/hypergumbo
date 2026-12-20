@@ -2567,6 +2567,9 @@ class DartAnalyzer(TreeSitterAnalyzer):
     #: tables; Pass 2 reads them and keeps nothing: both passes may run in
     #: forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run facts from ``self`` and writes nothing. Pass 2 may
+    #: run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     #: WI-lahub: heritage clauses recorded in Pass 1, resolved in
     #: ``post_process`` once every file's classes and mixins exist. A list only
@@ -2640,9 +2643,6 @@ class DartAnalyzer(TreeSitterAnalyzer):
             self._facts.symbols.update(facts.symbols)
             self._facts.import_scopes.update(facts.import_scopes)
 
-    def pass2_facts(self) -> tuple[()]:
-        """Pass 2 reads the run facts from ``self`` and writes nothing."""
-        return ()
 
     def post_process(
         self,

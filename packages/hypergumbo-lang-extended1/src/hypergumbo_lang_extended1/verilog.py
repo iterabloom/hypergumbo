@@ -547,6 +547,9 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
     #: Pass 1 only adds to the run record, and Pass 2 reads it and keeps
     #: nothing: both passes may run in forked workers.
     declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run record from ``self`` and writes nothing. Pass 2 may
+    #: run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def fresh_pass1_state(self) -> _RunRecord:
         """An empty run record, put on ``self`` for a forked worker. A worker
@@ -562,9 +565,6 @@ class VerilogAnalyzer(TreeSitterAnalyzer):
         for key, symbols in state.scoped_callables.items():
             record.scoped_callables.setdefault(key, []).extend(symbols)
 
-    def pass2_facts(self) -> tuple[()]:
-        """Pass 2 reads the run record from ``self`` and writes nothing."""
-        return ()
 
     def _run_record(self) -> _RunRecord:
         if self._record is None:  # pragma: no cover - analyze() sets it
