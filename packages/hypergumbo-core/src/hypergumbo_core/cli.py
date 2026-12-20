@@ -289,9 +289,8 @@ from .survey_io import (
 from .yaml_catalogs import CatalogueError
 from .catalog import get_default_catalog, is_available, suggest_passes_for_languages
 # finalize() is the single pre-serialization reconcile point (ADR-0043 §6).
-# _relativize_ir_paths belongs to finalize sub-step 1; it is re-exported here for
-# the Phase B call below and for tests/test_cli_relativize_paths.py (which imports
-# it from cli).
+# _relativize_ir_paths belongs to finalize sub-step 1; it is imported here for
+# run_survey's two calls (Phase B, and again after the linkers).
 from .finalize import FinalizeContext, _relativize_ir_paths, finalize
 from .linkers.registry import LinkerContext, run_all_linkers
 from .pass_metadata import build_pass_metadata
@@ -1148,10 +1147,10 @@ def _reject_unknown_choice(
 
     Returns ``None`` when ``value`` is a member of ``valid``; otherwise prints
     a clear error plus a difflib did-you-mean suggestion to stderr and returns
-    exit code 2. This is the shared embodiment of the INV-fabov fix-class
-    (silent acceptance of invalid filter values) — it mirrors the inline
-    ``config <language>`` validation (INV-gufod) so every "unknown <noun>"
-    rejection reads identically.
+    exit code 2. It is the shared guard against silently accepting an
+    invalid filter value, and mirrors the inline ``config <language>``
+    validation (INV-gufod) so every "unknown <noun>" rejection reads
+    identically.
     """
     if value in valid:
         return None
@@ -1298,9 +1297,9 @@ def cmd_sketch(args: argparse.Namespace) -> int:
         # (not the map's node paths): its purpose is to detect source files
         # that changed OR were ADDED since the map was generated — a new file
         # is precisely a staleness signal and by definition is not yet in the
-        # map. The INV-jumim read-path scoping deliberately does NOT cover this
-        # check; the dominant --input bottleneck (the _analyze_test_files
-        # rglob) is addressed via the synthetic FileIndex in generate_sketch.
+        # map. So the rest of the --input path reads files through the
+        # synthetic FileIndex generate_sketch builds from the map's node
+        # paths, but this check deliberately does not (history: INV-jumim).
         results_mtime = input_file.stat().st_mtime
         newest_source_mtime = 0.0
         for ext in ["*.py", "*.js", "*.ts", "*.tsx", "*.go", "*.rs", "*.java"]:
@@ -1958,8 +1957,8 @@ def _apply_io_boundary_filter(
     """Filter ``result`` in place to edges reaching the named I/O boundary
     ``category``, computed ephemerally.
 
-    Per the io-boundary REFRAME (WI-fakuv / WI-puvun), io-boundary is not a
-    persisted field — ``compute_boundary_map`` derives it on demand and stamps
+    io-boundary is not a persisted field (WI-fakuv / WI-puvun):
+    ``compute_boundary_map`` derives it on demand and stamps
     ``meta['io_boundary']`` onto the slice's edges *in memory*. We keep only the
     edges that reach ``category`` -- by :func:`io_boundary.boundaries_of`, the
     same reading ``io-boundaries`` makes, so a call true for two boundaries is
@@ -6097,10 +6096,9 @@ def _resolve_io_catalogs(
     """THE ONE place a view assembles its I/O catalogues (WI-tobit).
 
     io-boundaries, verify-claims, ``slice --io-boundary`` and the self-claims
-    coverage guard each used to load ``load_catalog`` in a loop of their own,
-    and they drifted apart: slice read no overlay at all, the guard read only
-    the claims file's, and the two commands that did read them applied
-    different include rules. One function means one answer to "which rows
+    coverage guard all call it. A view that ran ``load_catalog`` in a loop of
+    its own would drift from the others in which overlays it reads and which
+    include rule it applies. One function means one answer to "which rows
     classify this run's calls":
 
     * the overlays: the user's ``io_primitives.d``, ``config.toml``, an
@@ -7208,9 +7206,10 @@ def _census_languages(
 
     WHY PRODUCTION-SCOPED and not the other direction: ``SECURITY.md``'s scope
     statement (WI-kozos) declares that the audit covers the INSTALLED CLI, so a
-    fixture is not part of what the claims describe. Parity with WI-bifob's
-    flow filter, and ``--include-non-production-sources`` widens BOTH so the
-    two cannot disagree in either direction.
+    fixture is not part of what the claims describe. This matches the
+    production-only flow filter in ``verify_claims`` (WI-bifob), and
+    ``--include-non-production-sources`` widens BOTH so the two cannot
+    disagree in either direction.
 
     SCOPED BY PRESENCE IN PRODUCTION SOURCE, NEVER BY HAVING PRODUCED EDGES.
     The narrower-looking version — keep only languages that emitted scoped call
@@ -7876,7 +7875,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # ``nodes_by_id`` is what lets ``compute_boundary_map`` build the
     # ``external_potential`` chains (a call into a named module no row
     # classifies), the bucket io-boundaries lists; without it a claim on
-    # that bucket counted nothing and read inconclusive (WI-tobit). Every
+    # that bucket counts nothing and reads inconclusive (WI-tobit). Every
     # node, not the census: the chains come from the EDGES, which are
     # already scoped to the artifact above, and the external stubs they
     # end on have no file of the artifact, so the census drops them all.
@@ -8330,11 +8329,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                         language=lang,
                         stmt_defuse=stmt_defuse,
                         forfeit_refutation=ddg_forfeits,
-                        # INV-lupav L4. Passed UNCONDITIONALLY, including when
-                        # it is empty: the walk reads a missing argument as "no
-                        # evidence of incompleteness", and letting that stand
-                        # in for "checked, none found" is the ABSENT-vs-EMPTY
-                        # confusion the clause is about.
+                        # Passed UNCONDITIONALLY, including when it is empty:
+                        # the walk reads a missing argument as "no evidence of
+                        # incompleteness", which must not stand in for
+                        # "checked, none found" -- absent is not empty
+                        # (INV-lupav L4).
                         unaccounted_names=ddg_unaccounted,
                         # ADR-0047 ruling 10 (WI-sofov). Collected ACROSS
                         # languages into one set: a terminated branch leaves no
@@ -8821,8 +8820,8 @@ def _maybe_offer_repo_tier_examples(args: argparse.Namespace) -> None:
     """ADR-0047 ruling 9's offer, wrapped so it can never break a run.
 
     Made by ``init-catalogs`` (text output), and by no other command
-    (WI-kipid): a prompt raised after any subcommand ended a long analysis
-    with a question unrelated to it. An offer is a courtesy. A courtesy that raises out of ``main`` and turns a
+    (WI-kipid): a prompt raised after any other subcommand would end a long
+    analysis with a question unrelated to it. An offer is a courtesy. A courtesy that raises out of ``main`` and turns a
     successful analysis into a traceback is strictly worse than no offer, so
     every failure here is swallowed — the user simply is not asked, which is
     never wrong. The command's ``path``, when
@@ -9980,7 +9979,7 @@ def _bfs_reachable(
 # -- repeat-finder: structural-clone / refactoring-lead detection (WI-vogij) ---
 
 # The kinds compared whether or not they carry a complexity figure (owner
-# rulings 1 and 3, 2026-12-13, WI-gifak): a class (only Python's analyzer
+# rulings 1 and 3 on WI-gifak): a class (only Python's analyzer
 # gives one a figure) and a function or method (an unmeasured one goes to the
 # unknown-complexity bucket, below). Any other node is compared exactly when
 # it carries a complexity figure: constructor, getter, setter, subscript,
@@ -10865,10 +10864,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 if n["id"] not in cross_lang_demoted_ids
             ]
 
-    # WI-jatob (owner 2026-12-04): what only withheld code reaches goes with
-    # it. A candidate the walk from the withheld callables reaches (a
+    # What only withheld code reaches goes with it (owner ruling on WI-jatob).
+    # A candidate the walk from the withheld callables reaches (a
     # cross-language demotion, an override of a reached method, a group with
-    # no call evidence) has no way in but through them: their reasoning
+    # no call evidence, a callable a runtime calls) has no way in but through
+    # them: their reasoning
     # covers it, as the second walk's does for code below an unresolved
     # call. Listed apart with the reasons it hangs from, never dropped.
     withheld_by_reason = {
@@ -10912,8 +10912,8 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     withheld_unresolved_call = [n for n in dead_candidates if n["id"] in may_reach]
     dead_candidates = [n for n in dead_candidates if n["id"] not in may_reach]
 
-    # WI-jatob (owner 2026-12-04): the list stays whole and is shown most
-    # confident first (dead_code_structure). Ties fall to the signals of a
+    # The list stays whole and is shown most confident first
+    # (dead_code_structure; owner ruling on WI-jatob). Ties fall to the signals of a
     # missed cross-language edge, fewest first, then the larger function.
     hangs_off = candidate_roots(call_graph, {n["id"] for n in dead_candidates})
     mentions = name_mentions(dead_candidates, nodes, repo_root)
@@ -14130,8 +14130,9 @@ def _emit_handler_slices(
     return written
 
 
-# _relativize_ir_paths lives in finalize.py (it is finalize sub-step 1's logic, run once at
-# Phase B below and again as an idempotent backstop inside finalize()). Imported at the top.
+# _relativize_ir_paths lives in finalize.py (it is finalize sub-step 1's logic, run at
+# Phase B below, again after the linkers, and as an idempotent backstop inside
+# finalize()). Imported at the top.
 
 
 # RCT-pinned surface — see tests/test_rct_public_api_pinned.py before changing parameter names or defaults.
@@ -15073,7 +15074,7 @@ def run_survey(
     # format_compact_behavior_map preserves finalize's validation_report (and analysis_runs)
     # through the projection — it strips only the heavy usage_contexts / sketch_precomputed
     # / request_ingress blocks (WI-judun), so the quality signal survives compact. The shrink-only ratchet gate
-    # is tests/test_validation_report_empty.py.
+    # is packages/hypergumbo-core/tests/test_validation_report_empty.py.
     from .spec_validator import emit_stderr_summary
     emit_stderr_summary(_fin_ctx.violations)
 
@@ -15474,8 +15475,8 @@ def _unresolvable_path(named: str) -> Optional[str]:
     ``Path.resolve`` differs by version: up to 3.12 non-strict ``resolve``
     raises on a loop, from 3.13 it returns a path. ``os.stat`` fails with
     ``ELOOP`` on every version. Any other failure (``ENOENT`` for a path
-    that does not exist, ``ENOTDIR``) is not this refusal: the command says
-    what it says about such a path, as before. ``_main`` keeps a guard for
+    that does not exist, ``ENOTDIR``) is not this refusal: it returns None and
+    the command reports such a path itself. ``_main`` keeps a guard for
     ``resolve`` raising as well.
     """
     try:
@@ -15540,9 +15541,9 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
     try:
         result = args.func(args)
         # ADR-0047 ruling 9's offer is NOT made here (WI-kipid): a prompt
-        # after every subcommand blocked the end of a long analysis the user
-        # may have walked away from, and asked about something unrelated to
-        # the command. init-catalogs, the catalogue command, makes it.
+        # after every subcommand would block the end of a long analysis the
+        # user may have walked away from, and ask about something unrelated
+        # to the command. init-catalogs, the catalogue command, makes it.
         # ``main`` flushes both streams after this returns, while a closed
         # downstream pipe can still be answered with 141 (INV-vopuh).
         return result
@@ -15569,7 +15570,7 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
         # The machine ran out of memory (the guard's MemoryPressureError, or
         # an allocation that failed). Not a bug, so not the safety net's 70,
         # and not contained anywhere on the run's path: a partial map written
-        # at exit 0 read as a repository with no calls. One message naming
+        # at exit 0 would read as a repository with no calls. One message naming
         # where and how much, and a code of its own.
         print(_out_of_memory_message(exc), file=sys.stderr)
         return EXIT_OUT_OF_MEMORY
