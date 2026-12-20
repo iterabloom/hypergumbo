@@ -1181,9 +1181,34 @@ def _validate_require_sections(require_sections: "list[str] | None") -> int | No
     return None
 
 
+def _in_shared_map_reads(fn: _CommandFn) -> _CommandFn:
+    """Run ``fn`` inside :func:`sketch.shared_map_reads`.
+
+    A decorator, not a ``with`` block around a helper, so the command's body
+    stays in the ``cmd_*`` function the source scans read: the consent check
+    (``test_backend_consent_cli``) and the declaration pairing
+    (``test_declared_test_inputs``).
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        from .sketch import shared_map_reads
+
+        with shared_map_reads():
+            return fn(*args, **kwargs)
+
+    return cast(_CommandFn, wrapper)
+
+
+@_in_shared_map_reads
 @_restores_declaration
 def cmd_sketch(args: argparse.Namespace) -> int:
-    """Generate token-budgeted Markdown sketch to stdout."""
+    """Generate token-budgeted Markdown sketch to stdout.
+
+    The sketch and its 4x and 16x comparison sketches are built from one
+    survey, so they share its read and the budget-independent work done on it
+    (:func:`sketch.shared_map_reads`, applied by :func:`_in_shared_map_reads`).
+    """
     repo_root = Path(args.path).resolve()
 
     if not repo_root.exists():
@@ -14977,7 +15002,10 @@ def run_survey(
         else:
             budget_base = str(out_path)
 
-        # Generate each budget file from full behavior map
+        # Generate each budget file from full behavior map. The tiers share
+        # what they derive from the symbols and edges alone.
+        from .compact import TierInputs
+        tier_inputs = TierInputs(all_symbols, all_edges)
         for budget_spec in budget_specs:
             try:
                 target_tokens = parse_tier_spec(budget_spec)
@@ -14985,7 +15013,8 @@ def run_survey(
                 if gzip_output:
                     budget_path = Path(str(budget_path) + ".gz")
                 tiered_map = format_tiered_behavior_map(
-                    behavior_map, all_symbols, all_edges, target_tokens
+                    behavior_map, all_symbols, all_edges, target_tokens,
+                    inputs=tier_inputs,
                 )
                 if tiered_map["tier_tokens_used"] > target_tokens:
                     # One node is left and the file is still over: what does
@@ -15018,6 +15047,9 @@ def run_survey(
             except ValueError:
                 # Skip invalid tier specs silently
                 pass
+        # The shared inputs hold the symbols and edges and their
+        # centralities; let them go with the tiers.
+        del tier_inputs
 
     # Apply compact mode if requested (modifies main output only)
     if compact:

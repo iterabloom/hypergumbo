@@ -128,7 +128,6 @@ What this pattern does NOT do:
 """
 from __future__ import annotations
 
-import json
 import os
 import secrets
 import shutil
@@ -460,9 +459,10 @@ def user_out_open_json_dump(path: Path, obj: Any) -> None:
     cache is trusted by its existence alone.
     """
     _safety_zone_barrier()
+    from .json_chunks import iter_indented_json
     with _publish_when_complete(path, keep_mode=True) as scratch:
         with open(scratch, "x") as f:
-            json.dump(obj, f, indent=2, sort_keys=True)
+            f.writelines(iter_indented_json(obj))
 
 
 def user_out_open_json_dump_gzip(
@@ -486,15 +486,16 @@ def user_out_open_json_dump_gzip(
     _safety_zone_barrier()
     import gzip
     import io
+    from .json_chunks import iter_indented_json
     with _publish_when_complete(path, keep_mode=True) as scratch:
         if reproducible:
             with open(scratch, "xb") as raw, gzip.GzipFile(
                 filename="", mode="wb", fileobj=raw, mtime=0,
             ) as packed, io.TextIOWrapper(packed, encoding="utf-8") as f:
-                json.dump(obj, f, indent=2, sort_keys=True)
+                f.writelines(iter_indented_json(obj))
         else:
             with gzip.open(scratch, "xt") as f:
-                json.dump(obj, f, indent=2, sort_keys=True)
+                f.writelines(iter_indented_json(obj))
 
 
 def user_out_mkdir(path: Path, *, parents: bool = False, exist_ok: bool = False) -> None:

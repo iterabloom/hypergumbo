@@ -387,6 +387,12 @@ EXEMPT: dict[str, str] = {
         _per_run("a FileIndex is installed per run by set_file_index"),
     _CORE + "discovery.py::set_active_trace_deps": _SETTER,
     _CORE + "discovery.py::set_file_index": _SETTER,
+    _CORE + "compact.py::TierInputs.eligible_symbols":
+        _per_run("a TierInputs is made per call of format_tiered_behavior_map or per survey's tier writes"),
+    _CORE + "compact.py::TierInputs.selection_centrality":
+        _per_run("a TierInputs is made per call of format_tiered_behavior_map or per survey's tier writes"),
+    _CORE + "compact.py::TierInputs.victim_centrality":
+        _per_run("a TierInputs is made per call of format_tiered_behavior_map or per survey's tier writes"),
     _CORE + "discovery.py::set_global_on_file_skipped": _SETTER,
     _CORE + "discovery.py::set_locale_excludes": _SETTER,
     _CORE + "discovery.py::set_max_file_bytes": _SETTER,

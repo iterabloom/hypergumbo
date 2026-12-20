@@ -254,6 +254,10 @@ _DOC_COMMENT_TYPES = frozenset({
 
 _PYTHON_BLOCK_PARENTS = frozenset({"module", "block"})
 
+# The ``bytes.translate`` table that blanks a masked range: every byte to a
+# space but the newline, so line numbers stay where they were.
+_BLANK_BUT_NEWLINE = bytes(b if b == 0x0A else 0x20 for b in range(256))
+
 
 @lru_cache(maxsize=64)
 def _get_parser(language: str):
@@ -278,47 +282,56 @@ def _get_parser(language: str):
 def _collect_mask_ranges(
     root, language: str, mask_string_literals_too: bool
 ) -> list[tuple[int, int]]:
+    """The byte ranges to blank under ``root``: every comment, a Python
+    docstring, and every string when ``mask_string_literals_too``.
+
+    A range's node is not descended into. The walk is a tree cursor, in
+    document order: a cursor moves without building the per-node ``children``
+    list, and never indexes a child (``child(i)`` walks the siblings from the
+    start, O(k^2) in a node's child count, which on a binary file parsed as
+    JavaScript, whose ERROR nodes are wide, effectively never ends; history:
+    WI-kakov). The ranges blank as a set, so their order is not part of the
+    result.
+    """
     ranges: list[tuple[int, int]] = []
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if node is None:  # pragma: no cover - defensive
-            continue
-        ntype = node.type
-        if ntype in _DOC_COMMENT_TYPES:
+    cursor = root.walk()
+    while True:
+        node = cursor.node
+        if not _masks(node, language, mask_string_literals_too):
+            if cursor.goto_first_child():
+                continue
+        else:
             ranges.append((node.start_byte, node.end_byte))
-            continue
-        if language == "python" and ntype == "string":
-            parent = node.parent
-            if parent is not None and parent.type in _PYTHON_BLOCK_PARENTS:
-                # Tree-sitter Python lists comments as named children,
-                # so a leading SPDX/license header (the convention in this
-                # repo) would otherwise displace the docstring out of the
-                # "first named child" slot. Skip leading comments when
-                # locating the docstring position.
-                matched = False
-                for i in range(parent.named_child_count):
-                    sibling = parent.named_child(i)
-                    if sibling is None:  # pragma: no cover - defensive
-                        continue
-                    if sibling.type in _DOC_COMMENT_TYPES:
-                        continue
-                    if sibling.id == node.id:
-                        ranges.append((node.start_byte, node.end_byte))
-                        matched = True
-                    break
-                if matched:
+        while not cursor.goto_next_sibling():
+            if not cursor.goto_parent():
+                return ranges
+
+
+def _masks(node: Any, language: str, mask_string_literals_too: bool) -> bool:
+    """Whether ``node``'s whole range is blanked (and its subtree skipped)."""
+    ntype = node.type
+    if ntype in _DOC_COMMENT_TYPES:
+        return True
+    if ntype != "string":
+        return False
+    if language == "python":
+        parent = node.parent
+        if parent is not None and parent.type in _PYTHON_BLOCK_PARENTS:
+            # Tree-sitter Python lists comments as named children,
+            # so a leading SPDX/license header (the convention in this
+            # repo) would otherwise displace the docstring out of the
+            # "first named child" slot. Skip leading comments when
+            # locating the docstring position.
+            for i in range(parent.named_child_count):
+                sibling = parent.named_child(i)
+                if sibling is None:  # pragma: no cover - defensive
                     continue
-        if mask_string_literals_too and ntype == "string":
-            ranges.append((node.start_byte, node.end_byte))
-            continue
-        # One ``children`` call per node, never ``child(i)`` in a loop.
-        # tree-sitter's child(i) walks the siblings from the start, so the
-        # indexed loop is O(k^2) in a node's child count, and a binary file
-        # parsed as JavaScript has ERROR nodes wide enough that such a walk
-        # effectively never finishes. (history: WI-kakov)
-        stack.extend(node.children)
-    return ranges
+                if sibling.type in _DOC_COMMENT_TYPES:
+                    continue
+                if sibling.id == node.id:
+                    return True
+                break
+    return mask_string_literals_too
 
 
 def mask_doc_regions(
@@ -378,13 +391,10 @@ def mask_doc_regions(
         return content
 
     buf = bytearray(source_bytes)
-    space = ord(b" ")
-    newline = ord(b"\n")
+    # Every byte of a range but a newline becomes a space, one ``translate``
+    # per range rather than a Python step per byte.
     for start, end in zip(ranges[::2], ranges[1::2], strict=True):
-        end = min(end, len(buf))
-        for i in range(start, end):
-            if buf[i] != newline:
-                buf[i] = space
+        buf[start:end] = buf[start:end].translate(_BLANK_BUT_NEWLINE)
     return buf.decode("utf-8", errors="replace")
 
 
@@ -395,6 +405,7 @@ def read_masked_source(
     errors: str = "replace",
     language: Optional[str] = None,
     mask_string_literals_too: bool = False,
+    needles: Optional[tuple[str, ...]] = None,
 ) -> str:
     """Read ``file_path`` and return its content with doc regions masked.
 
@@ -404,9 +415,18 @@ def read_masked_source(
     available, keyed by ``(str(file_path), language)``. ``mask_string_literals_too``
     blanks every string as well, for a linker whose pattern is never
     inside one (:func:`mask_doc_regions`).
+
+    ``needles``: literal strings at least one of which every pattern the
+    caller will search for contains. When the file's text holds none of
+    them, the result is ``""`` and the file is not parsed: masking only
+    turns text into spaces, so text the file lacks cannot appear in the
+    masked text, and the caller's patterns would find nothing in it either
+    way. The file is still read and counted.
     """
     note_source_read(file_path)
     content = file_path.read_text(encoding=encoding, errors=errors)
+    if needles is not None and not any(needle in content for needle in needles):
+        return ""
     if language is None:
         language = language_from_path(file_path)
     cache_key = (str(file_path), language) if language else None

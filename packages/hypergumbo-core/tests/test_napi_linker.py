@@ -1336,3 +1336,28 @@ class TestNapiNameRegisteredTwice:
         assert [(e.dst, e.confidence) for e in result.edges] == [
             ("c:c.c:1-3:impl_c:function", 0.85),
         ]
+
+
+def test_every_scan_pattern_needs_one_of_the_scan_needles():
+    """A file holding no ``_SCAN_NEEDLES`` entry is not parsed for masking,
+    so every pattern the scan runs must contain one of them literally."""
+    from hypergumbo_core.linkers import napi
+
+    scan = napi._scan_c_cpp_file_for_napi_exports
+    patterns = [
+        getattr(napi, name) for name in scan.__code__.co_names
+        if name.endswith("_RE")
+    ]
+    assert len(patterns) == 8
+    for pattern in patterns:
+        assert any(needle in pattern.pattern for needle in napi._SCAN_NEEDLES), (
+            pattern.pattern
+        )
+
+
+def test_file_without_a_needle_scans_to_nothing(tmp_path: Path):
+    from hypergumbo_core.linkers.napi import _scan_c_cpp_file_for_napi_exports
+
+    f = tmp_path / "plain.cc"
+    f.write_text('void Init(Env env) { exports.Set("x", Fn); }\n')
+    assert _scan_c_cpp_file_for_napi_exports(f) == []

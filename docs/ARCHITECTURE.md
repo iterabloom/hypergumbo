@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **473** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 185 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **82253** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20401, of which 11595 are functions, methods or classes
-- **334659** edges, test code included, by type:
-  - calls: 186085
-  - contains: 76494
-  - imports: 30630
-  - references: 19654
-  - instantiates: 15907
-  - module_attr_ref: 3339
-  - other: 2550
+- **474** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 186 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **82367** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20432, of which 11616 are functions, methods or classes
+- **335184** edges, test code included, by type:
+  - calls: 186356
+  - contains: 76596
+  - imports: 30697
+  - references: 19715
+  - instantiates: 15926
+  - module_attr_ref: 3340
+  - other: 2554
 
 ## Package Architecture
 
@@ -713,6 +713,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.jank.report`**: Build the ``jank`` report: cells per package row and period, file t...
 - **`hypergumbo_core.jank.space`**: Replay the history to know every file's size and package at every c...
 - **`hypergumbo_core.js_package_entry`**: The file a bare npm specifier names inside an in-tree package: Node...
+- **`hypergumbo_core.json_chunks`**: The text of ``json.dump(obj, f, indent=2, sort_keys=True)``, in chu...
 - **`hypergumbo_core.jvm_proxy`**: The user's proxy, said the way a JVM takes it.
 - **`hypergumbo_core.kept_work`**: Work a function keeps for later calls, shown to the test recorder.
 - **`hypergumbo_core.kept_work_guard`**: The guard over work kept by hand: every function of the repository ...
@@ -1125,8 +1126,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 1cae70dfcb6a
-  commit_count: 11862
+  commit: 72a158e646d3
+  commit_count: 11879
   hypergumbo: 11.3.0
   python: 3.12.3
 -->
