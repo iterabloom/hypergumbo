@@ -147,6 +147,12 @@ _COV_CONTEXTS = "_cov_contexts"
 #: ``hypergumbo_core.selection_index.shared_context`` spells the same name.
 SHARED_CONTEXT = "|shared|"
 
+#: What follows the name of shared work done inside a test: the test's
+#: file. ``hypergumbo_core.selection_index.FILLED_BY`` spells the same. Which
+#: lines a fill runs can depend on what the filling test set up, and the pass
+#: cache lends them only for a skipped file that filled them.
+FILLED_BY = "|filled-by|"
+
 
 def pytest_addoption(parser: Any) -> None:
     parser.addoption(
@@ -550,13 +556,20 @@ class SourceReads:
             self.nested.setdefault(self.building[-1], set()).add(name)
         self.building.append(name)
         self.scopes.append(bucket)
-        self._label(SHARED_CONTEXT + name)
+        self._label(self._shared_label(name))
         try:
             yield
         finally:
             self.scopes.pop()
             self.building.pop()
-            self._label(SHARED_CONTEXT + self.building[-1] if self.building else self.phase)
+            self._label(self._shared_label(self.building[-1]) if self.building else self.phase)
+
+    def _shared_label(self, name: str) -> str:
+        """The coverage context of shared work ``name``: with the running
+        test's file after FILLED_BY when the work is done inside a test."""
+        if self.nodeid is None:
+            return SHARED_CONTEXT + name
+        return SHARED_CONTEXT + name + FILLED_BY + self.nodeid.split("::", 1)[0]
 
     def _as_shared_work(self, key: str, bucket: _Bucket,
                         finalizer: Callable[[], object]) -> Callable[[], object]:
