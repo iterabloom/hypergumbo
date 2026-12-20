@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ADR-0068: Shared Catalogue Knowledge Is Organized Around Assertions and Their Evidence
 
-Status: Proposed — a draft for the owner's review (2026-12-20); nothing in it is built
+Status: Proposed — a draft for the owner's review (2026-12-20), with proposed answers to its open questions; nothing in it is built
 Related: [ADR-0047](0047-catalogue-scope-and-user-visible-homes.md), [ADR-0061](0061-catalogue-tiers-for-every-family.md), `packages/hypergumbo-social/` (the envelope format in `envelope.py`)
 
 ## Context
@@ -41,9 +41,13 @@ reader could find, check or dispute them.
 ### 1. The unit is the assertion, addressed by content
 
 An **assertion** is one catalogue overlay plus the domain it claims to hold
-in. Its identity is its `payload_sha256`, as the envelope's storage path
-already is. Authors stay in the record (the signature needs them), but nothing
-about an assertion's standing depends on who its author is.
+in. Its identity is the sha256 of the canonical JSON of its payload and its
+`applies_to` together (the storage path uses it in place of today's
+`payload_sha256`), so two envelopes that state the same rows for different
+domains are two assertions and never collide at one path. Authors stay in the
+record (the signature needs them). Whether an assertion is true does not depend
+on its author; trusting an author is one input to a reader's own policy
+(section 5), not a property of the assertion.
 
 The existing `catalogue-overlay` envelope *is* the assertion record. It gains
 one field, below. Nothing else about it changes.
@@ -73,11 +77,11 @@ they belong in that organisation's own channel, not on a public relay.
 ### 3. Evidence is a separate signed record, about one assertion
 
 A second envelope kind, `evidence`, signed like the first and stored at
-`evidence/<subject payload_sha256>/<own sha256>.json` in the same mirrors. It
+`evidence/<subject assertion hash>/<own sha256>.json` in the same mirrors. It
 never changes the assertion it is about. Its fields, versioned by an
 `evidence_v` number of their own:
 
-- **subject**: the assertion's `payload_sha256`.
+- **subject**: the assertion's hash (section 1).
 - **method**: what was run, from a short list that grows with use. The first is
   `dead-code-before-after`: one command, with and without the assertion
   installed.
@@ -130,10 +134,12 @@ installs. Its inputs:
 - **evidence keys**: whose evidence counts. Evidence from unknown keys is shown
   but counts for nothing by default, because keys are free to make (section 8).
 
-Everything installed is still stamped `provenance: community` (ADR-0061): an
-assertion can add findings and never make a verdict cleaner, however much
-evidence it has. The policy decides what enters the community tier, not
-whether something is vouched for; only the user vouches, by editing the file.
+Everything installed is still stamped `provenance: community` (ADR-0061),
+however much evidence it has. The policy decides what enters the community
+tier, not whether something is vouched for; only the user vouches, by editing
+the file. A community framework file can remove `dead-code-maybe` candidates
+(it marks functions as entrypoints), which ADR-0061's withholding was not
+measured against; see "Found while answering" below.
 
 ### 6. Following becomes one policy input, not the model
 
@@ -211,20 +217,115 @@ freezes it.
   Disclosure levels let a contributor share less, and section 5 lets readers
   weigh less-disclosed evidence lower.
 
-## Open questions for the owner
+## Open questions, with proposed answers
 
-1. **Default policy.** Keep "trusted keys only" as the default, or install by
-   evidence rules out of the box?
-2. **Version ranges.** Use each ecosystem's own range syntax (PEP 440, semver,
-   Maven), or one syntax for all?
-3. **Retraction.** How an author withdraws or replaces their own assertion:
-   a `supersedes` field naming an earlier hash of theirs, honoured only for the
-   same key, or something stronger?
-4. **Counts and privacy.** Should `quantitative` evidence round its counts
-   (for example to buckets), so that exact numbers cannot identify a private
-   repository?
-5. **Matching `applies_to` to a repository.** The profile detects dependency
-   names for some ecosystems and versions for fewer. Is a name-only match
-   enough for `suggest`, labelled as such, until versions are read?
-6. **Relay limits for evidence.** Should evidence share the per-author daily
-   cap with assertions, or have its own?
+Each answer below is a recommendation for the owner's review, not a decision.
+They were researched against ADR-0047, ADR-0061, the spec and the code on this
+branch (2026-12-20). The owner's first reading, on 2026-12-20, was yes to 4 and
+5 and undecided on the rest.
+
+1. **Default policy. Proposed: keep "trusted keys only" as the default.**
+   Evidence rules are lines a user adds to `policy.toml`; `suggest` and `adopt`
+   are the way to use an assertion without following its author. Reason: with
+   evidence from unknown keys counting for nothing (section 5), an evidence
+   rule on by default either installs nothing or counts keys anyone can mint;
+   and ADR-0061 refused a default that would be "a standing grant to every
+   repository the operator ever clones", which an evidence default would be
+   for unknown authors. Cost: slow spread at first, and `adopt` needs its own
+   list of adopted hashes, because today's `pull` removes every pulled file
+   whose author is not followed. Against: nobody who never runs `suggest`
+   gains anything.
+
+2. **Version ranges. Proposed: each ecosystem's own syntax, kept as an opaque,
+   optional string beside `ecosystem`** (absent means any version), not
+   evaluated in rollout step 1. Reason: authors copy ranges straight from
+   manifests, which are already in that syntax; a common syntax would still
+   need each ecosystem's own version ordering (pre-releases, Maven qualifiers,
+   Go pseudo-versions); and the profile reads no versions to compare against
+   yet. Cost: nothing in step 1; later, one standard-library comparator per
+   ecosystem (pypi and npm first), and `social share` checks the syntax for the
+   ecosystems it knows. Catch: manifests hold ranges, not installed versions,
+   and nothing reads lockfiles' versions today, so a later check compares two
+   ranges for overlap rather than a version against a range. Against: once
+   version 1 is frozen, a malformed range stays in the record for good.
+
+3. **Retraction. Proposed: a third signed envelope kind, `retraction`, whose
+   payload names the withdrawn hashes, with an optional `replaced_by` and a
+   short reason.** A reader honours it only when it is signed by the key that
+   signed the target; it withdraws evidence records too; it is final, so
+   restoring the content means publishing it again. `pull` does not install a
+   withdrawn hash and removes an installed one, reporting it as withdrawn by
+   its author. Evidence about the withdrawn assertion does not count toward
+   its replacement. Reason: storage is content-addressed and relays keep the
+   first envelope at a path, so a `supersedes` field cannot withdraw without a
+   replacement; `parents` records derivation, and another author's fork names
+   the same parent; deletion on a relay looks the same as a mirror going
+   quiet, and mirrors refuse rewritten history anyway. A thief with a stolen
+   key who withdraws good assertions does less harm than one who publishes bad
+   ones: withdrawal falls back toward the shipped catalogue, and anyone can
+   republish the content under a new key. A lost key can never withdraw its
+   assertions; key revocation is out of scope. Cost: a new kind in
+   `verify_envelope`, a withdrawal pass in `pull`, and retractions count
+   against the relay's cap. Proposed timing: define the kind before version 1
+   is frozen, build it when someone first needs to withdraw something.
+
+4. **Rounding counts. Proposed: yes, in the client before signing, and on by
+   default.** Use 1-2-5 buckets with zero kept on its own (0, 1-2, 3-5, 6-10,
+   11-20, 21-50, ... up to above 10000), signed as `[low, high]` with a marker
+   naming the scheme. Bucket every count at `minimal`, `quantitative` and
+   `contextual`; keep exact counts at `sanitized` (made-up code) and `full`
+   (repository already named). Catches: a signed exact number on an
+   append-only relay can never be taken back, so rounding has to happen before
+   signing; rounding hides small deltas (the bakeoff's 19 and 102 would read
+   11-20 and 101-200); records from one key still link to each other, so a
+   separate key per private repository is the only way to keep them apart;
+   and the larger leak is `contextual`'s dependency versions, so `contextual`
+   should report only the packages its assertion's `applies_to` names. The
+   policy test "no true findings lost" still works, because zero stays exact.
+   The ADR also needs a table of which fields each disclosure level carries.
+
+5. **Matching by dependency name. Proposed: yes, matching on (ecosystem,
+   normalized name)**, each suggestion labelled with its basis: declared,
+   declared and imported, or development only. The label is kept on the
+   evidence totals `suggest` shows and on the `adopt` record, so name-only
+   adoptions can be checked again once versions are read. Reason: `suggest`
+   installs nothing, so a wrong match costs one line the reader ignores, and
+   the profile already tells imported frameworks from development-only ones.
+   Catch: a name-only match across a major-version split (pydantic 1 against
+   2) suggests an assertion written for the other version, and evidence summed
+   across both versions reads as support in the wrong one. Cost: the profile
+   builds dependency-name sets and discards them; `RepoProfile` would keep
+   them, with per-ecosystem name folding (PEP 503, npm's case sensitivity,
+   Maven `group:artifact`, Go `/vN`). Transitive dependencies and renamed
+   packages are missed, which only loses suggestions; in a monorepo one
+   subproject's dependency matches the whole repository.
+
+6. **Relay limits for evidence. Proposed: evidence gets its own daily count, a
+   much smaller size cap than an assertion's 64 KiB, and a cap per author and
+   subject.** Reason: the cap stands in for proof-of-work and limits keys, not
+   people, so what it really bounds is mirror size, which every reader
+   downloads whole. Evidence records are small but frequent (the first bakeoff
+   alone produced several runs per assertion), and a shared cap of 20 a day
+   would let a contributor's evidence crowd out their assertions. Cost: a
+   second counter and size check in the relay, and the relay's batch and
+   `pull` learning the `evidence/` path; counts are still kept in memory and
+   reset on restart. Against: a second budget doubles what each throwaway key
+   can add; since keys are free, the numbers matter little either way.
+
+## Found while answering
+
+These need an owner ruling before rollout step 1; none is decided here.
+
+- **The spec lists "No accounts, ratings, or social features" as a non-goal**
+  (`docs/hypergumbo-spec.md` section 2). The social package, and section 7's
+  evidence totals, sit against it. Either the non-goal is narrowed (for
+  example to core, with optional packages excepted) or the package's scope is.
+- **Framework rows remove dead-code findings.** ADR-0061 left `frameworks`
+  rows "disclosed, not withheld" on a measurement of verify-claims verdicts,
+  flows and caveats, and says "a family later shown to remove a finding gets
+  the withholding". The bakeoff shows framework rows removing `dead-code-maybe`
+  candidates, and every shipped framework file is community tier, so applying
+  that sentence literally would affect the shipped files, not only pulled
+  ones. The question is whether a dead-code candidate is a "finding" in
+  ADR-0061's sense, and if so whether community entrypoints are withheld from
+  `dead-code-maybe` or only disclosed there.
