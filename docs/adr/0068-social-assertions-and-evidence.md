@@ -352,6 +352,12 @@ These need an owner ruling before rollout step 1; none is decided here.
     in the JSON, one line per file in the text view). A wrong or hostile row
     that hides real dead code is then visible and easy to undo by deleting the
     file.
+  - **The files together** (owner ruling, same day): two files that mark the
+    same callable each keep nothing on their own, so per-file lists alone
+    would let them hide dead code between them. The run is also repeated
+    without all community framework files at once, and what only that run
+    loses is listed as kept reachable by them together
+    (`community_frameworks_together`; the summary's total counts this list).
 
   How it squares with ADR-0061: that ADR's rule is "takes effect, disclosed"
   for rows that add, and "withheld" for rows that remove, with `frameworks`

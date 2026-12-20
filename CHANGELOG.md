@@ -24,7 +24,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Changed
 
-- **`dead-code-maybe` names what each community framework file you installed keeps alive.** For every file in `frameworks.d` that declares `provenance: community`, the output lists the callables reached only because that file is installed (`community_frameworks` in the JSON, schema 0.8.0; one line per file in the text view), so a wrong row that hides real dead code is easy to spot and remove.
+- **`dead-code-maybe` names what each community framework file you installed keeps alive.** For every file in `frameworks.d` that declares `provenance: community`, the output lists the callables reached only because that file is installed (`community_frameworks` in the JSON, schema 0.8.0; one line per file in the text view), and what those files keep alive together, which two files marking the same function would otherwise hide between them (`community_frameworks_together`). A wrong row that hides real dead code is easy to spot and remove.
 
 ### Development tools and CI
 
