@@ -336,6 +336,38 @@ modules:
       primitive: importlib.reload
       family: dynamic_import
       count: 2
+  hypergumbo_core.forked_workers:
+    zone: in_process
+    commands:
+    - <analysis>
+    sites:
+    - function: _child
+      primitive: os.write
+      family: fs_write
+      count: 1
+      purpose: a forked worker writes its pickled result to the write end of the pipe its parent made
+        before the fork (os.pipe); no file is opened or written
+    - function: _result
+      primitive: pickle.loads
+      family: deserialize
+      count: 1
+      purpose: unpickle what a worker forked by this process wrote to its pipe, its share of a pass's
+        results; never bytes from a file, the network or the analysed repo
+    - function: _shared_table
+      primitive: importlib.import_module[dynamic]
+      family: dynamic_import
+      count: 1
+      purpose: import the module of a table registered with share_back (module.path:attribute, a
+        first-party constant such as hypergumbo_core.module_sets:_SETS) when a worker added to it
+        before this process imported it; never a name from the analysed repo
+    - function: fork_map
+      primitive: os.fork
+      family: process
+      count: 1
+      target: a fork of this interpreter, no exec; each child runs its share of an analyzer pass
+        and exits (Linux by default, HYPERGUMBO_ANALYZER_WORKERS sets the count, 0 or 1 forks none)
+      purpose: run an analyzer pass's files in several processes and merge their results in file
+        order, as one process would
   hypergumbo_core.gitleaks:
     zone: install
     target: github.com release asset of the pinned gitleaks version (GITLEAKS_VERSION, 8.30.0)
@@ -350,6 +382,74 @@ modules:
       purpose: download the pinned gitleaks release archive; refused unless its SHA-256 matches
         the one that release published (GITLEAKS_ARCHIVE_SHA256), then extracted/installed via
         tmp_artifact_* and install_artifact_* wrappers
+  hypergumbo_core.parallel_parity:
+    zone: in_process
+    commands:
+    - python -m hypergumbo_core.parallel_parity
+    sites:
+    - function: _in_child
+      primitive: os.fork
+      family: process
+      count: 1
+      target: a fork of this interpreter, no exec; the child runs one analyzer once and exits
+      purpose: run each check in its own process, so no run sees what an earlier one left in
+        module memos
+    - function: _in_child
+      primitive: os.write
+      family: fs_write
+      count: 1
+      purpose: the child writes its pickled outcome to the write end of a pipe its parent made
+        before the fork; no file is opened or written
+    - function: _in_child
+      primitive: pickle.loads
+      family: deserialize
+      count: 1
+      purpose: unpickle what the child this process forked wrote to its pipe; never bytes from a
+        file, the network or the analysed repo
+    - function: _run.work
+      primitive: os.environ.__setitem__
+      family: env_write
+      count: 1
+      purpose: set HYPERGUMBO_ANALYZER_WORKERS to the worker count of one run, inside the forked
+        child that makes that run only
+    - function: harvest
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      purpose: make the directory of one test function's files, under the run's temporary
+        directory (main's TemporaryDirectory)
+    - function: harvest
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      purpose: write a file an analyzer's unit test writes with constant text, under the run's
+        temporary directory, as that analyzer's input
+    - function: load
+      primitive: importlib.import_module[dynamic]
+      family: dynamic_import
+      count: 1
+      purpose: import the analyzer module the developer names on the command line
+        (module.path:ClassName)
+    - function: main
+      primitive: tempfile.TemporaryDirectory
+      family: fs_write
+      count: 1
+      zone: tmp_artifact
+      purpose: the temporary directory the harvested inputs are written to, removed when the
+        command ends
+    - function: tree_sitter_analyzers
+      primitive: importlib.import_module[dynamic]
+      family: dynamic_import
+      count: 1
+      purpose: import each analyzer module an installed language package lists under its
+        hypergumbo.analyzers entry point, to find the analyzers to check
+    - function: tree_sitter_analyzers
+      primitive: importlib.metadata.entry_points
+      family: dynamic_import
+      count: 1
+      purpose: read the hypergumbo.analyzers entry points of the installed language packages
   hypergumbo_core.pass_metadata:
     zone: in_process
     commands:
