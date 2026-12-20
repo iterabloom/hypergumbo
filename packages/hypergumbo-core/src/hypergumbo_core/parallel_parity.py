@@ -64,7 +64,7 @@ import importlib.metadata
 import inspect
 import json
 import os
-import pickle
+import pickle  # nosec B403 - unpickles only our own forked children's output
 import sys
 import tempfile
 import textwrap
@@ -242,7 +242,7 @@ def _in_child(fn: Callable[[], Any]) -> tuple[bool, Any]:
     _, status = os.waitpid(pid, 0)
     if not data:
         return False, f"the child died (exit status {os.waitstatus_to_exitcode(status)})"
-    return pickle.loads(data)  # noqa: S301 - written by our own child
+    return pickle.loads(data)  # noqa: S301 - written by our own child  # nosec B301
 
 
 def _run(make: Callable[[], Any], root: Path, workers: int, trial: bool) -> Run:
