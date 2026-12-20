@@ -844,6 +844,27 @@ def _get_enclosing_method(
     return None  # pragma: no cover - defensive
 
 
+def _call_anchor(
+    node: "tree_sitter.Node",
+    source: bytes,
+    decl_index: SymbolsAt,
+    file_anchor: Symbol,
+) -> Symbol:
+    """The symbol a call or method reference at ``node`` is made from: the
+    method whose ``def`` holds it, else the class or module whose body holds
+    it, else the file, as python and php anchor module-level code. Top-level
+    code is the norm in Ruby scripts, Rakefiles and ``config/*.rb``
+    (INV-bamij). Every arm that emits from a call site takes its anchor here,
+    so a call is never dropped for being outside a method. A bare ``super``
+    is the exception: outside a method it has no method to call the parent's
+    version of, and Ruby raises."""
+    return (
+        _get_enclosing_method(node, source, decl_index)
+        or enclosing_declared_symbol(node, decl_index, _SCOPE_BODY_NODES)
+        or file_anchor
+    )
+
+
 def _is_nested_in_method(node: "tree_sitter.Node") -> bool:
     """Return True if ``node`` is lexically inside another method definition.
 
@@ -3730,14 +3751,9 @@ def _extract_edges_from_file(
                             ref_name = node_text(sym_node, source).lstrip(":")
                             # A reference in no method (a constant at top
                             # level or in a class body) is anchored as a call
-                            # there is: the class or module whose body holds
-                            # it, else the file (META-mino, INV-bamij).
-                            current_method: Optional[Symbol] = (
-                                _get_enclosing_method(node, source, decl_index)
-                                or enclosing_declared_symbol(
-                                    node, decl_index, _SCOPE_BODY_NODES,
-                                )
-                                or file_anchor
+                            # there is (META-mino).
+                            current_method: Optional[Symbol] = _call_anchor(
+                                node, source, decl_index, file_anchor,
                             )
                             if current_method is not None:
                                 # Class-qualified lookup: App#transform, by
@@ -3780,14 +3796,8 @@ def _extract_edges_from_file(
 
                 # Handle regular method calls
                 else:
-                    # A call in no method is anchored on the class or module
-                    # whose body holds it, else on the FILE, as python and php
-                    # anchor module-level code. Top-level code is the norm in
-                    # Ruby scripts, Rakefiles and config/*.rb (INV-bamij).
-                    current_method = (
-                        _get_enclosing_method(node, source, decl_index)
-                        or enclosing_declared_symbol(node, decl_index, _SCOPE_BODY_NODES)
-                        or file_anchor
+                    current_method = _call_anchor(
+                        node, source, decl_index, file_anchor,
                     )
                     if current_method is not None:
                         receiver_node = node.child_by_field_name("receiver")
@@ -3881,13 +3891,11 @@ def _extract_edges_from_file(
                 or parent.type in ("method", "singleton_method", "alias", "undef")
             ):
                 continue
-            current_method = _get_enclosing_method(node, source, decl_index)
+            current_method = _call_anchor(node, source, decl_index, file_anchor)
             # A LOCAL (a parameter, block parameter, rescue variable or an
             # earlier assignment in the scope) is a read, not a send, so it
             # never binds a same-named method (WI-misir).
-            if current_method is not None and not _is_ruby_local(
-                node, source, local_scope_cache,
-            ):
+            if not _is_ruby_local(node, source, local_scope_cache):
                 _bare_send(
                     node_text(node, source), current_method, local_symbols,
                     node.start_point[0] + 1, edges, run_id, bare=True,
@@ -3916,10 +3924,10 @@ def _extract_edges_from_file(
                     if lookup_result.found and lookup_result.symbol is not None:
                         target = lookup_result.symbol
                 if target is not None and target.kind == "method":
-                    current_method = _get_enclosing_method(
-                        node, source, decl_index,
+                    current_method = _call_anchor(
+                        node, source, decl_index, file_anchor,
                     )
-                    if current_method is not None and target.id != current_method.id:
+                    if target.id != current_method.id:
                         edges.append(Edge.create(
                             src=current_method.id,
                             dst=target.id,
