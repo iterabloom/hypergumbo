@@ -58,7 +58,7 @@ def _run(repo: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> str:
 
 def test_with_no_community_file_the_list_is_empty(repo, capsys) -> None:
     out = json.loads(_run(repo, capsys, "--format", "json"))
-    assert out["community_frameworks"] == []
+    assert out["community_frameworks"] == [] and out["community_frameworks_together"] == []
     assert out["summary"]["kept_reachable_by_community_frameworks"] == 0
     assert {c["name"] for c in out["dead_candidates"]} >= {"hook", "_helper"}
 
@@ -72,6 +72,8 @@ def test_a_community_file_takes_effect_and_says_what_it_keeps(repo, tmp_path, ca
     assert entry["framework"] == "flask"
     assert sorted(k["name"] for k in entry["kept_reachable"]) == ["_helper", "hook"]
     assert out["summary"]["kept_reachable_by_community_frameworks"] == 2
+    assert sorted(k["name"] for k in out["community_frameworks_together"]) == [
+        "_helper", "hook"]
     text = _run(repo, capsys)
     assert "kept reachable by community file frameworks.d/00-social--aaaaaaaa--bbbbbbbb.yaml" in text
     assert "hook  app.py" in text
@@ -86,6 +88,7 @@ def test_a_file_that_repeats_a_shipped_row_keeps_nothing(repo, tmp_path, capsys)
     out = json.loads(_run(repo, capsys, "--format", "json"))
     assert out["community_frameworks"] == [
         {"file": "dup.yaml", "framework": "flask", "kept_reachable": []}]
+    assert out["community_frameworks_together"] == []
 
 
 def test_files_that_match_nothing_or_name_no_framework_are_listed_empty(
@@ -117,7 +120,7 @@ def test_the_function_answers_nothing_without_channel_files(tmp_path, monkeypatc
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert kept_reachable_by_community_files(
         [], [], detect_seeds=lambda s, e: set(), other_seeds=set(),
-        walk=lambda seeds: seeds, reachable=set(), production=[]) == []
+        walk=lambda seeds: seeds, reachable=set(), production=[]) == ([], [])
 
 
 def test_two_files_that_both_mark_a_callable_each_keep_nothing_alone(
@@ -130,3 +133,9 @@ def test_two_files_that_both_mark_a_callable_each_keep_nothing_alone(
     out = json.loads(_run(repo, capsys, "--format", "json"))
     assert not {"hook", "_helper"} & {c["name"] for c in out["dead_candidates"]}
     assert [f["kept_reachable"] for f in out["community_frameworks"]] == [[], []]
+    # Together they keep both alive, and the output says so.
+    assert sorted(k["name"] for k in out["community_frameworks_together"]) == [
+        "_helper", "hook"]
+    assert out["summary"]["kept_reachable_by_community_frameworks"] == 2
+    text = _run(repo, capsys)
+    assert "kept reachable by community framework files together: 2" in text

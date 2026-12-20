@@ -24,8 +24,14 @@ LIMIT. Only definition-based patterns (decorators, bases, annotations, names)
 are taken back. A file's ``usage:`` rows act through recorded call sites in a
 later phase and are not attributed here; their effect is not listed.
 
+TOGETHER. Two files that mark the same callable each keep nothing on their
+own, since removing either leaves the other's row. So the run is also
+repeated without all of them at once, and the callables only that run loses
+are listed as kept reachable by the community files together. Owner ruling,
+2026-12-20: two bad files must not be able to hide dead code between them.
+
 COST. Nothing when the channel holds no community framework file. Otherwise
-one entrypoint detection and one walk per file.
+one entrypoint detection and one walk per file, and one more for all of them.
 """
 
 from __future__ import annotations
@@ -49,28 +55,36 @@ def _covers(match: "dict[str, Any]", concept: "dict[str, Any]") -> bool:
     return all(concept.get(k) == v for k, v in match.items())
 
 
-def _without_file(
-    symbols: "list[Symbol]", file_def: FrameworkPatternDef,
+def _without_files(
+    symbols: "list[Symbol]", file_defs: "list[FrameworkPatternDef]",
 ) -> "tuple[list[Symbol], bool]":
-    """``symbols`` with the concepts only ``file_def`` produces taken off."""
-    merged = load_framework_patterns(file_def.id)
-    others = FrameworkPatternDef(
-        id=file_def.id, language=file_def.language,
-        patterns=[p for p in (merged.patterns if merged else [])
-                  if p not in file_def.patterns],
-    )
+    """``symbols`` with the concepts only ``file_defs`` produce taken off.
+
+    A concept stays when a pattern loaded for the same framework id that is
+    not one of ``file_defs`` (shipped, the user's own, or another community
+    file) produces it too.
+    """
+    others: "list[FrameworkPatternDef]" = []
+    for fid in sorted({d.id for d in file_defs}):
+        merged = load_framework_patterns(fid)
+        theirs = [d for d in file_defs if d.id == fid]
+        others.append(FrameworkPatternDef(
+            id=fid, language=theirs[0].language,
+            patterns=[p for p in (merged.patterns if merged else [])
+                      if not any(p in d.patterns for d in theirs)],
+        ))
     out: "list[Symbol]" = []
     changed = False
     for sym in symbols:
         concepts = (sym.meta or {}).get("concepts")
-        mine = match_patterns(sym, [file_def]) if isinstance(concepts, list) else []
+        mine = match_patterns(sym, file_defs) if isinstance(concepts, list) else []
         if not mine or not isinstance(concepts, list):
             out.append(sym)
             continue
-        theirs = match_patterns(sym, [others])
+        kept_by_others = match_patterns(sym, others)
         kept = [c for c in concepts
                 if not (isinstance(c, dict) and any(_covers(m, c) for m in mine)
-                        and not any(_covers(m, c) for m in theirs))]
+                        and not any(_covers(m, c) for m in kept_by_others))]
         if len(kept) == len(concepts):
             out.append(sym)
             continue
@@ -90,10 +104,16 @@ def kept_reachable_by_community_files(
     walk: "Callable[[set[str]], set[str]]",
     reachable: "set[str]",
     production: "Iterable[str]",
-) -> "list[dict[str, Any]]":
-    """One entry per community framework file in the user's channel:
-    ``{"file", "framework", "kept_reachable"}``, the last the sorted ids of the
-    production callables reached only because the file is installed.
+) -> "tuple[list[dict[str, Any]], list[str]]":
+    """What the community framework files in the user's channel keep reachable.
+
+    Returns ``(per_file, together)``. ``per_file`` has one entry per file,
+    ``{"file", "framework", "kept_reachable"}``: the production callables
+    reached only because that one file is installed. ``together`` is the
+    production callables reached only because the community files as a whole
+    are installed. It is the list that cannot be emptied by two files marking
+    the same callable, which each file's own list misses because removing
+    either one alone changes nothing.
 
     ``detect_seeds`` returns the entrypoint seed ids for a symbol list,
     ``other_seeds`` are the seeds that do not come from entrypoints, and
@@ -101,18 +121,20 @@ def kept_reachable_by_community_files(
     """
     files = community_channel_framework_files()
     if not files:
-        return []
+        return [], []
     production_ids = set(production)
-    report: "list[dict[str, Any]]" = []
-    for path, file_def in files:
-        reduced, changed = _without_file(symbols, file_def)
-        kept: "set[str]" = set()
-        if changed:
-            without = walk(detect_seeds(reduced, edges) | other_seeds)
-            kept = (reachable - without) & production_ids
-        report.append({
-            "file": Path(path).name,
-            "framework": file_def.id,
-            "kept_reachable": sorted(kept),
-        })
-    return report
+
+    def _kept(defs: "list[FrameworkPatternDef]") -> "list[str]":
+        reduced, changed = _without_files(symbols, defs)
+        if not changed:
+            return []
+        without = walk(detect_seeds(reduced, edges) | other_seeds)
+        return sorted((reachable - without) & production_ids)
+
+    per_file = [
+        {"file": Path(path).name, "framework": file_def.id,
+         "kept_reachable": _kept([file_def])}
+        for path, file_def in files
+    ]
+    together = _kept([d for _, d in files])
+    return per_file, together

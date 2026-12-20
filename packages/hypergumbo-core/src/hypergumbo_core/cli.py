@@ -10511,10 +10511,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # user's channel takes effect, and this lists, per file, the callables
     # reached only because it is installed, so a wrong row is easy to see.
     community_frameworks: "list[dict[str, Any]]" = []
+    community_together: "list[str]" = []
     if ir_nodes is not None:
         from .community_framework_effects import kept_reachable_by_community_files
 
-        community_frameworks = kept_reachable_by_community_files(
+        community_frameworks, community_together = kept_reachable_by_community_files(
             ir_nodes, ir_edges, detect_seeds=_entry_seeds,
             other_seeds=non_entry_seed_ids,
             walk=lambda seeds: _bfs_reachable(seeds, call_graph),
@@ -10947,8 +10948,9 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 "withheld_reached_from_withheld": len(withheld_from_withheld),
                 # ADR-0068: callables reached only because a community
                 # framework file in the user's channel is installed.
-                "kept_reachable_by_community_frameworks": len(
-                    {i for f in community_frameworks for i in f["kept_reachable"]}),
+                # Together, not summed per file: two files marking the same
+                # callable each keep nothing alone.
+                "kept_reachable_by_community_frameworks": len(community_together),
             },
             "dead_candidates": [
                 {
@@ -11056,6 +11058,14 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for f in community_frameworks
             ],
+            # ADR-0068. ALWAYS PRESENT: what the community framework files
+            # keep reachable as a whole, including what two of them keep
+            # alive between them and neither keeps alone.
+            "community_frameworks_together": [
+                {"id": i, "name": production_symbols[i].get("name", ""),
+                 "path": production_symbols[i].get("path", "")}
+                for i in community_together
+            ],
         }
         print(json.dumps(
             add_schema_envelope(
@@ -11103,10 +11113,15 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         )
         # ADR-0068: shown whenever such a file is installed, so a wrong row
         # in a file someone else wrote is easy to spot and remove.
-        for f in community_frameworks:
-            kept = f["kept_reachable"]
-            print(f"  kept reachable by community file frameworks.d/{f['file']} "
-                  f"({f['framework']}): {len(kept)}")
+        groups = [
+            (f"community file frameworks.d/{f['file']} ({f['framework']})",
+             f["kept_reachable"])
+            for f in community_frameworks
+        ]
+        if community_frameworks:
+            groups.append(("community framework files together", community_together))
+        for label, kept in groups:
+            print(f"  kept reachable by {label}: {len(kept)}")
             for i in kept[:10]:
                 node = production_symbols[i]
                 print(f"    {node.get('name', '')}  {node.get('path', '')}")
