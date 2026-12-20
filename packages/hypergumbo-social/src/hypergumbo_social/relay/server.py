@@ -25,9 +25,18 @@ at once but committed only by :meth:`RelayStore.flush`, which the server runs on
 a timer (hourly by default) and once at shutdown. One commit per batch, never
 one per upload, so the mirror's commit times do not reveal when anyone uploaded.
 Commits use a fixed author ("hypergumbo-social-relay") so the repository holds
-nothing about the operator's machine either. After each commit the repository
-is pushed to the configured mirror remote; a failed push is logged and retried
-at the next batch.
+nothing about the operator's machine either.
+
+THE BATCH IS WHAT GIT SEES, not a list kept in memory. ``flush`` stages
+everything under ``feeds/`` and commits what is staged, so an envelope accepted
+before a failed commit, a crash or a restart is in the next batch: nothing
+accepted is left on disk uncommitted. Each envelope is written to a temporary
+file inside ``.git`` and renamed into place, so a crash mid-write leaves no
+half-written envelope to commit.
+
+PUSHING. After a commit, and at every later flush until a push succeeds, the
+repository is pushed to the configured mirror remote; a failed push is logged
+and tried again at the next flush, whether or not new envelopes arrived.
 
 NO CLIENT ADDRESSES. Behind Tor a relay sees only its own tor daemon, but the
 code must not record what it is given: the request handler's ``log_message``
@@ -79,7 +88,7 @@ class RelayStore:
         self._lock = threading.Lock()
         self._day = ""
         self._counts: Dict[str, int] = {}
-        self._pending: List[str] = []
+        self._unpushed = False
         self._families = frozenset(accepted_families())
         self._init_repo()
 
@@ -133,28 +142,38 @@ class RelayStore:
             if self._counts.get(author, 0) >= self.daily_cap:
                 return 429, f"daily cap of {self.daily_cap} envelopes reached for this author"
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(serialize(envelope))
+            tmp = self.repo / ".git" / f"incoming-{os.getpid()}-{threading.get_ident()}"
+            tmp.write_bytes(serialize(envelope))
+            os.replace(tmp, target)
             self._counts[author] = self._counts.get(author, 0) + 1
-            self._pending.append(rel)
         return 202, "accepted"
 
     # -- batching -------------------------------------------------------------
 
     def flush(self) -> int:
-        """Commit (and push) everything accepted since the last flush; the count."""
+        """Commit every envelope not yet committed, then push; the count committed.
+
+        Raises OSError when git fails to stage or commit; whatever was not
+        committed stays on disk and goes into the next flush.
+        """
+        count = 0
         with self._lock:
-            pending, self._pending = self._pending, []
-            if not pending:
-                return 0
-            self._git("add", "--", *pending)
-            self._git("commit", "--quiet", "-m", f"batch: {len(pending)} envelope(s)")
-        self._log(f"committed a batch of {len(pending)}")
-        if self.mirror_remote:
+            if (self.repo / "feeds").is_dir():
+                self._git("add", "--", "feeds")
+                staged = self._git("diff", "--cached", "--name-only", "--", "feeds").split()
+                if staged:
+                    self._git("commit", "--quiet", "-m", f"batch: {len(staged)} envelope(s)")
+                    count, self._unpushed = len(staged), True
+        if count:
+            self._log(f"committed a batch of {count}")
+        if self.mirror_remote and self._unpushed:
             try:
                 self._git("push", "--quiet", self.mirror_remote, "HEAD")
             except OSError as exc:
                 self._log(f"push to {self.mirror_remote} failed, will retry next batch: {exc}")
-        return len(pending)
+            else:
+                self._unpushed = False
+        return count
 
 
 class _Handler(BaseHTTPRequestHandler):
