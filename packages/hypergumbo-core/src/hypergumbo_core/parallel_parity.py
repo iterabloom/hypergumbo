@@ -76,6 +76,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Optional, Sequence, TypeGuard
 
 from . import forked_workers
+from .safety_zones import worker_pipe_write
 
 #: The lists of an analyzer's output that a forked run must reproduce.
 PARTS = ("symbols", "edges", "usage_contexts", "import_scopes", "failed_files",
@@ -233,7 +234,7 @@ def _in_child(fn: Callable[[], Any]) -> tuple[bool, Any]:
         try:
             view = memoryview(payload)
             while view:
-                view = view[os.write(write_end, view):]
+                view = view[worker_pipe_write(write_end, view):]
             os.close(write_end)
         finally:
             os._exit(code)

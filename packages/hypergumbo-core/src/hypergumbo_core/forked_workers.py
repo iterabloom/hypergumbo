@@ -75,6 +75,8 @@ import sys
 import warnings
 from typing import Any, Callable, Optional
 
+from .safety_zones import worker_pipe_write
+
 # Python warns at every fork of a process that runs other threads, since a
 # lock one of them held stays held in the child. The module docstring says
 # which locks the work takes and how each is made new in the child; the
@@ -227,7 +229,7 @@ def _child(work: Callable[[int], Any], index: int, write_end: int) -> None:  # p
     try:
         view = memoryview(payload)
         while view:
-            view = view[os.write(write_end, view):]
+            view = view[worker_pipe_write(write_end, view):]
         os.close(write_end)
     finally:
         os._exit(code)
