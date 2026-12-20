@@ -3437,6 +3437,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| Unreleased | — | Analysis in parallel worker processes with the same output (`HYPERGUMBO_ANALYZER_WORKERS`): C++ on Firefox `dom/media` 88 s to 27 s; faster `sketch`, survey writing, linkers and budget tiers; Ruby bare calls outside methods get call edges |
 | 11.3.0 | 2026-12-18 | Gecko (Firefox) C++: IPDL, WebIDL, XPIDL, Rust and Objective-C++ calls linked, templates and smart pointers resolved, an opt-in IPC taint overlay; exit 75 when memory runs out; one bad file skips that file; same tree, same map; framework labels need an import |
 | 11.2.0 | 2026-12-17 | With no terminal (CI, cron), a run stops with exit 2 when rust-analyzer or scip-java would run the repository's code; `--backend tree-sitter` or `--backend <name>` answers in advance. Installed backends are used, scip-python included; `hypergumbo install-backend` installs one with the Node.js, JDK or Rust it needs |
 | 11.1.0 | 2026-12-15 | `repeat-finder` in 75 languages, with its own `schema_version` 0.2.0; I/O on library objects classified under the scip-python backend; catalogue grants cover a module's classes (`types_read:`); install commands safe in an untrusted directory; the Python pass faster again |
