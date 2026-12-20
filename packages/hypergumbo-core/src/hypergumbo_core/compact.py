@@ -733,79 +733,20 @@ def _build_adjacency_list(
     return outgoing, incoming
 
 
-def _compute_connectivity_score(
-    node_id: str,
-    selected_ids: set[str],
-    uf: UnionFind,
-    outgoing: Dict[str, set[str]],
-    incoming: Dict[str, set[str]],
-    centrality: Dict[str, float],
-) -> Tuple[int, int, float]:
-    """Compute score for adding a node to the selected set.
-
-    Score prioritizes:
-    1. Largest component growth (bridges disconnected components)
-    2. Edge count added (densifies the graph)
-    3. Centrality (importance fallback)
-
-    Args:
-        node_id: Node to score.
-        selected_ids: Currently selected node IDs.
-        uf: Union-Find tracking components of selected nodes.
-        outgoing: Outgoing adjacency list.
-        incoming: Incoming adjacency list.
-        centrality: Centrality scores.
-
-    Returns:
-        Tuple of (component_growth, edges_added, centrality) for sorting.
-        Higher is better for all three.
-    """
-    # Find neighbors in the selected set
-    neighbors_in_selected = set()
-    for dst in outgoing.get(node_id, set()):
-        if dst in selected_ids:
-            neighbors_in_selected.add(dst)
-    for src in incoming.get(node_id, set()):
-        if src in selected_ids:
-            neighbors_in_selected.add(src)
-
-    edges_added = len(neighbors_in_selected)
-
-    if edges_added == 0:  # pragma: no cover
-        # No connection to selected set - would be isolated
-        # (Defensive: frontier nodes are by definition adjacent to selected set)
-        return (0, 0, centrality.get(node_id, 0))
-
-    # Compute component growth if we add this node
-    # Find which components the neighbors belong to
-    component_roots = set()
-    for neighbor in neighbors_in_selected:
-        component_roots.add(uf.find(neighbor))
-
-    if len(component_roots) == 1:
-        # All neighbors in same component - just adds 1 to that component
-        component_growth = 1
-    else:
-        # Bridges multiple components - compute merged size
-        total_size = 1  # The new node itself
-        for root in component_roots:
-            total_size += uf._size[root]
-        # Growth is the new largest vs current largest
-        current_largest = uf.largest_component_size()
-        new_largest = max(current_largest, total_size)
-        component_growth = new_largest - current_largest + 1  # +1 for adding node
-
-    return (component_growth, edges_added, centrality.get(node_id, 0))
-
-
 def _connectivity_score_of(
     node_id: str,
     neighbours_in_selected: "set[str] | tuple[()]",
     uf: UnionFind,
     centrality: Dict[str, float],
 ) -> Tuple[int, int, float]:
-    """:func:`_compute_connectivity_score`, given the node's neighbours in the
-    selected set rather than the adjacency to find them in."""
+    """The score of adding ``node_id`` to the selected set, given its
+    neighbours there: higher is better, compared as a tuple.
+
+    1. Component growth: how much the largest component grows (bridging
+       disconnected components counts their merged size).
+    2. Edges added: the number of selected neighbours.
+    3. Centrality, the fallback.
+    """
     edges_added = len(neighbours_in_selected)
     if edges_added == 0:  # pragma: no cover - frontier nodes touch the selected set
         return (0, 0, centrality.get(node_id, 0))
@@ -950,7 +891,7 @@ def select_by_connectivity(
                 frontier.add(src)
         frontier.discard(node_id)
         # Every unselected neighbour now has node_id among its selected
-        # neighbours (what _compute_connectivity_score would collect by
+        # neighbours (what a scan of the adjacency would collect by
         # scanning that neighbour's whole adjacency); a frontier neighbour is
         # filed again by its new count, after this admission's unions.
         touched = []

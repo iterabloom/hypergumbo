@@ -3,7 +3,7 @@
 """The greedy frontier pick of ``select_by_connectivity`` is the scan's pick.
 
 ``select_by_connectivity`` used to score every frontier node at every step
-with ``_compute_connectivity_score`` and take the best in sorted id order
+with the scorer ``_reference_score`` below and take the best in sorted id order
 with a strict ``>``. It now keeps each node's selected neighbours as nodes
 are admitted, holds the nodes whose neighbours sit in one component in a
 heap, and scores only the nodes that bridge components afresh. The
@@ -21,7 +21,6 @@ import pytest
 from hypergumbo_core.compact import (
     UnionFind,
     _build_adjacency_list,
-    _compute_connectivity_score,
     select_by_connectivity,
 )
 from hypergumbo_core.ir import Edge, Span, Symbol
@@ -37,6 +36,21 @@ def _symbol(i: int) -> Symbol:
 def _edge(n: int, src: Symbol, dst: Symbol) -> Edge:
     return Edge(id=f"e{n}", src=src.id, dst=dst.id, edge_type="calls", line=n,
                 confidence=0.9, origin="test", origin_run_id="test")
+
+
+def _reference_score(node_id, selected_ids, uf, outgoing, incoming, centrality):
+    """The scan's score of adding ``node_id``, from the adjacency: (component
+    growth, edges added, centrality), higher is better. The production
+    scorer (``_connectivity_score_of``) is handed the neighbours instead."""
+    neighbours = ({d for d in outgoing.get(node_id, set()) if d in selected_ids}
+                  | {s for s in incoming.get(node_id, set()) if s in selected_ids})
+    roots = {uf.find(n) for n in neighbours}
+    if len(roots) == 1:
+        growth = 1
+    else:
+        largest = uf.largest_component_size()
+        growth = max(largest, 1 + sum(uf._size[r] for r in roots)) - largest + 1
+    return (growth, len(neighbours), centrality.get(node_id, 0))
 
 
 def _reference(symbols, edges, seed_ids, max_additional, centrality, interleave,
@@ -64,7 +78,7 @@ def _reference(symbols, edges, seed_ids, max_additional, centrality, interleave,
     def best(candidates=None):
         best_node, best_score = None, (-1, -1, -1.0)
         for node in sorted(frontier if candidates is None else candidates):
-            score = _compute_connectivity_score(
+            score = _reference_score(
                 node, selected, uf, outgoing, incoming, centrality)
             if score > best_score:
                 best_node, best_score = node, score
