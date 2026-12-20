@@ -69,15 +69,14 @@ vouched for by you, so `pull` never writes one. If you have read an installed
 overlay and vouch for it, delete its provenance line yourself.
 
 Installed files are named `00-social--<author8>--<sha8>.yaml` inside the
-family's existing `<family>.d/` directory, so they sort before your own files
-and your own rows win a clash. `unfollow` followed by `pull` removes the files
-of authors you no longer follow.
-
-**Known limit:** the `frameworks`, `dataflow_patterns` and
-`library_signatures` loaders select a user file by its file name (a framework
-id or a language name). A pulled file's `00-social--...` name matches none, so
-those loaders do not read pulled files of those families today; see the test
-`test_stem_keyed_families_do_not_read_pulled_files`.
+family's existing `<family>.d/` directory. Every loader reads every file in
+its channel: a file says what it is for by its `id:` (frameworks) or its
+`language:` (dataflow patterns, library signatures), which `publish` therefore
+requires. Because each pulled file declares `provenance: community`, it only
+adds: a pulled framework file adds patterns to the definition and never
+replaces it, and a pulled row never displaces a shipped row or your own.
+`unfollow` followed by `pull` removes the files of authors you no longer
+follow.
 
 ## Commands
 

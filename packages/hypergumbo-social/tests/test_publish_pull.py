@@ -221,19 +221,55 @@ def test_users_own_summary_wins_a_clash_with_a_pulled_one(xdg, tmp_path):
     clear_summary_cache()
 
 
-def test_stem_keyed_families_do_not_read_pulled_files(xdg, tmp_path):
-    """KNOWN GAP, pinned so it cannot change silently: the frameworks loader
-    picks a user file by its stem (the framework id), and a pulled file's
-    ``00-social--...`` stem names no framework, so a pulled framework file is
-    installed but not read as the definition of any framework. The same holds
-    for dataflow_patterns and library_signatures (stem = language). Owner
-    decision needed: see the package README."""
+def test_pulled_files_of_every_family_named_by_key_are_read(xdg, tmp_path):
+    """frameworks, dataflow_patterns and library_signatures name a file's
+    target by its ``id:`` or ``language:``, so a pulled ``00-social--...``
+    file is read, and as a community file it only adds."""
     from hypergumbo_core import framework_patterns
+    from hypergumbo_core.dataflow import _config_cache, get_dataflow_config
+    from hypergumbo_core.library_signatures import load_library_signatures
+
+    framework_patterns.clear_pattern_cache()
+    _config_cache.clear()
+    load_library_signatures.cache_clear()
+    shipped_flask = framework_patterns.load_framework_patterns("flask")
+    shipped_rows = len(get_dataflow_config("python").library_patterns)
+    framework_patterns.clear_pattern_cache()
+    _config_cache.clear()
 
     ident = new_identity()
-    text = sample_overlay("frameworks").replace("id: flask", "id: zzsocialfw")
-    write_to_dir(_publish(tmp_path, ident, "frameworks", text), tmp_path / "m")
+    overlays = [
+        ("frameworks", sample_overlay("frameworks").replace("id: flask", "id: zzsocialfw")),
+        ("frameworks", "id: flask\nlanguage: python\npatterns:\n"
+                       "  - concept: zz_pulled\n    decorator: '^zz$'\n"),
+        ("dataflow_patterns", "language: python\nlibrary_patterns:\n"
+                              "  - pattern: 'zz_social'\n    access_mode: mutate\n"),
+        ("library_signatures", "language: go\nsignatures:\n  zz.Social: zz.T\n"),
+    ]
+    for i, (family, text) in enumerate(overlays):
+        env = _publish(tmp_path, ident, family, text, name=f"o{i}.yaml")
+        write_to_dir(env, tmp_path / "m")
     _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
-    framework_patterns._PATTERN_CACHE.clear()
-    assert framework_patterns.load_framework_patterns("zzsocialfw") is None
-    framework_patterns._PATTERN_CACHE.clear()
+    try:
+        assert framework_patterns.load_framework_patterns("zzsocialfw") is not None
+        flask = framework_patterns.load_framework_patterns("flask")
+        assert flask is not None and shipped_flask is not None
+        assert [p.concept for p in flask.patterns] == [
+            *(p.concept for p in shipped_flask.patterns), "zz_pulled"]
+        rows = get_dataflow_config("python").library_patterns
+        assert len(rows) == shipped_rows + 1 and rows[-1]["pattern"] == "zz_social"
+        assert load_library_signatures("go")["zz.Social"] == "zz.T"
+    finally:
+        framework_patterns.clear_pattern_cache()
+        _config_cache.clear()
+        load_library_signatures.cache_clear()
+
+
+@pytest.mark.parametrize("family,text,key", [
+    ("frameworks", "language: python\npatterns: []\n", "id"),
+    ("dataflow_patterns", "library_patterns: []\n", "language"),
+    ("library_signatures", "signatures:\n  a.b: c.D\n", "language"),
+])
+def test_publish_refuses_a_file_that_does_not_say_what_it_is_for(tmp_path, family, text, key):
+    with pytest.raises(OverlayError, match=f"'{key}:'"):
+        _publish(tmp_path, new_identity(), family, text)

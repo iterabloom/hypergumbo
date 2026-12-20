@@ -34,7 +34,7 @@ def test_each_family_refuses_a_malformed_overlay(family):
 
 def test_dataflow_rows_must_be_mappings():
     with pytest.raises(OverlayError, match="list of mappings"):
-        validate_overlay("dataflow_patterns", "library_patterns: [1, 2]\n")
+        validate_overlay("dataflow_patterns", "language: python\nlibrary_patterns: [1, 2]\n")
 
 
 def test_non_extensible_family_is_refused():

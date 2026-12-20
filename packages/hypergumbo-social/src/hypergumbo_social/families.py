@@ -79,11 +79,22 @@ def shipped_state_sha256(family: str) -> str:
     return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
 
 
+def _names_its_target(data: Dict[str, object], key: str, path: Path) -> None:
+    """A pulled file is installed under a name of its own, so the loader can
+    only tell what it is for from ``key`` (``id:`` or ``language:``)."""
+    from hypergumbo_core.yaml_catalogs import CatalogueError
+
+    if not isinstance(data.get(key), str) or not data[key]:
+        raise CatalogueError(
+            f"{path}: a shared file must say what it is for with a '{key}:' line.")
+
+
 def _frameworks(path: Path) -> None:
     from hypergumbo_core.framework_patterns import FrameworkPatternDef
     from hypergumbo_core.yaml_catalogs import read_catalogue_yaml
 
     data = read_catalogue_yaml(path, what="framework pattern file")
+    _names_its_target(data, "id", path)
     FrameworkPatternDef.from_dict(data)
 
 
@@ -94,6 +105,7 @@ def _dataflow_patterns(path: Path) -> None:
     # (dataflow._with_user_library_patterns) and refuses it unless it is a
     # list of mappings; the same check, the same refusal.
     data = read_catalogue_yaml(path, what="dataflow pattern file")
+    _names_its_target(data, "language", path)
     rows = data.get("library_patterns") or []
     if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
         raise CatalogueError(
@@ -132,7 +144,10 @@ def _function_summaries(path: Path) -> None:
 
 def _library_signatures(path: Path) -> None:
     from hypergumbo_core.library_signatures import _rows_from
+    from hypergumbo_core.yaml_catalogs import read_catalogue_yaml
 
+    _names_its_target(read_catalogue_yaml(path, what="library signature file"),
+                      "language", path)
     for section in ("signatures", "package_variables", "tuple_returns", "member_types"):
         _rows_from(path, section)
 
