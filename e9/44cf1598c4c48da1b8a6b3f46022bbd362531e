@@ -1,0 +1,14 @@
+Original commit body from 3d07698c149b2bfc537f3044d0bd1b73f626963b:
+
+The 23-branch speedup stack, merged through its top branch: analyzer passes run in forked worker processes (Linux by default; HYPERGUMBO_ANALYZER_WORKERS sets the count), with output identical to a serial run. Every tree-sitter analyzer declares or replays its per-run state; `python -m hypergumbo_core.parallel_parity` checks serial-versus-forked equality per analyzer. Tree walks use a tree-sitter cursor.
+
+Fixes made while bringing it up to date with dev:
+- the tree walk yields the root node as itself (identity checks broke Scala's own_namespace)
+- four ID-construction endpoints made traceable (scss, cmake records; the checker accepts private classes)
+- mypy strict regressions, bandit pickle markers, line citations repinned
+- io allowlist entries for forked_workers and parallel_parity; selectors catalogued in-process
+- kept-work exemptions and the rust meta acknowledgement for the new module state
+- a forked worker writes its result through safety_zones.worker_pipe_write (pipe-only, raises otherwise), declared as the worker_pipe zone, so the host-fs self-claims stay confirmed_with_caveats
+- per-package coverage tests for the fork hooks and pass-1 state
+
+Pre-PR: PREPR_FINAL=1 with the pass cache off: 53,401 passed; typed self-map PASS (25 claims unchanged); every package alone at 100%.
