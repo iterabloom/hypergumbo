@@ -111,6 +111,9 @@ class PrismaAnalyzer(TreeSitterAnalyzer):
 
     lang = "prisma"
     file_patterns: ClassVar[list[str]] = ["*.prisma"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "prisma"
 
     def extract_symbols_from_file(

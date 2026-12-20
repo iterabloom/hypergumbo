@@ -735,6 +735,23 @@ class _NimTypes:
                 self._conflicted.add(name)
             self.nominal.add(name)
 
+    def merge(self, other: "_NimTypes") -> None:
+        """Add another table's declarations, recorded after this one's (a
+        forked worker's run of files), as :meth:`record` of each would have:
+        a name is conflicted when either table says so, when the two give it
+        different alias texts, or when one has it nominal and the other an
+        alias. (A table whose own alias texts differ has the name conflicted
+        already, so its last text stands for all of them.)"""
+        for name, text in other.aliases.items():
+            if self.aliases.get(name, text) != text or name in self.nominal:
+                self._conflicted.add(name)
+        for name in other.nominal:
+            if name in self.aliases:
+                self._conflicted.add(name)
+        self._conflicted |= other._conflicted
+        self.aliases.update(other.aliases)
+        self.nominal |= other.nominal
+
     def _expand(self, text: str, unknown: frozenset[str]) -> str:
         """Follow aliases from the head of ``text`` (bounded: a cycle stops).
         A name in ``unknown`` (a generic parameter) is never expanded."""
@@ -1325,6 +1342,29 @@ class NimAnalyzer(TreeSitterAnalyzer):
                     analysis.symbol_by_name[sym.name] = sym
 
         return analysis
+
+    #: Pass 1 only adds to the run's module tables, type declarations and
+    #: generics (:class:`_NimScope`), and Pass 2 reads them and keeps
+    #: nothing: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> _NimScope:
+        """An empty scope, put on ``self`` for a forked worker."""
+        self._scope = _NimScope()
+        return self._scope
+
+    def merge_pass1_state(self, state: _NimScope) -> None:
+        """Add a worker's module tables, type declarations and generics to
+        the run's, in file order."""
+        assert self._scope is not None
+        self._scope.modules.update(state.modules)
+        self._scope.types.merge(state.types)
+        self._scope.generics.update(state.generics)
+
+    def pass2_facts(self) -> tuple[()]:
+        """Pass 2 reads the scope from ``self``; what it keeps there is a
+        memo, computed again in each worker with the same answer."""
+        return ()
 
     def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
         """Keep field/variable symbols OUT of the call-resolution registry (WI-jusus).

@@ -927,6 +927,9 @@ class DAnalyzer(TreeSitterAnalyzer):
 
     lang = "d"
     file_patterns: ClassVar[list[str]] = ["*.d", "*.di"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "d"
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:

@@ -1197,7 +1197,8 @@ class TestAnEndpointReadFromAnAttribute:
     @pytest.mark.parametrize("write", [
         "self.current = f\"{path}:file\"",
         "return Emission(current=f\"{path}:file\")",
-    ])
+        "return _Emission(current=f\"{path}:file\")",
+    ], ids=["assigned", "a-class-keyword", "a-private-class-keyword"])
     def test_its_writes_are_judged(self, tmp_path: Path, write: str) -> None:
         root = _write(tmp_path, f'''
             class A:

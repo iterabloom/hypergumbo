@@ -182,6 +182,8 @@ from hypergumbo_lang_mainstream.objcxx import (
 )
 from hypergumbo_lang_mainstream import cpp as _cpp
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     record_partial_parse,
     skipping_failed_file,
     AnalysisResult,
@@ -2006,6 +2008,8 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
 
     lang = "objc"
     file_patterns: ClassVar[list[str]] = ["*.m", "*.mm", "*.h"]
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_objc"
 
     def parse_source(
@@ -2082,15 +2086,16 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 _cxx_callers[objc_file] = _objcxx_cpp_callers(objc_file, rel, run, run_foreign)
             if objc_file not in _cxx_callers:
                 failed.add(objc_file)
-        for objc_file in all_files:
-            if objc_file in failed:
-                continue
+        def symbols_of(objc_file: Path) -> tuple[FileAnalysis, list[tuple[Symbol, Symbol]]] | None:
+            """Pass 1 of one file: its analysis and its merged class parts
+            (``None`` when the reading raised)."""
             # Repo-relative path for the file-identity anchor (WI-bokab).
             # ``find_objc_files`` yields absolute paths, so we derive the
             # repo-relative form here (where ``repo_root`` is in scope) and
             # thread it down — folding an absolute path would make stable_ids
             # location-dependent.
             repo_rel_path = str(objc_file.relative_to(repo_root))
+            found: tuple[FileAnalysis, list[tuple[Symbol, Symbol]]] | None = None
             # One file that raises (a nesting too deep for a recursive
             # reading, a shape no reader expected) is that file's failure,
             # not the end of every file's ObjC.
@@ -2101,9 +2106,23 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                     if objc_file in _cxx_callers else None,
                 )
                 # One class in one file is one symbol (WI-juzit, decision C3).
-                merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
-                file_analyses[objc_file] = analysis
-                all_symbols.extend(analysis.symbols)
+                found = (analysis, _objc_merge_class_parts(analysis.symbols))
+            return found
+
+        # Each file's Pass 1 reads only the file (and its Objective-C++
+        # reading, made above in this process, where the run keeps it for the
+        # C++ analyzer), so forked workers may share the files out
+        # (``files_in_workers``); they are taken in file order. A file's
+        # analysis and its merged parts come back together, one object.
+        symbol_files = [f for f in all_files if f not in failed]
+        symbol_outcomes = files_in_workers(symbol_files, symbols_of, run)
+        for index, objc_file in enumerate(symbol_files):
+            found = file_outcome(symbol_outcomes, index, objc_file, symbols_of, run)
+            if found is None:
+                continue
+            analysis, merged_parts[objc_file] = found
+            file_analyses[objc_file] = analysis
+            all_symbols.extend(analysis.symbols)
         # A file the C++ reading or pass 1 dropped is skipped, not "analysed,
         # nothing found".
         run.files_analyzed = len(file_analyses)
@@ -2160,7 +2179,11 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
             for _key, _ptype in analysis.ivar_types.items():
                 _ivar_types.setdefault(_key, _ptype)
         _cxx_index = _objcxx_index(_cxx_callers.values())
-        for objc_file, analysis in file_analyses.items():
+
+        def edges_of(item: tuple[Path, FileAnalysis]) -> list[Edge] | None:
+            """Pass 2 of one file: its edges (``None`` when they raised)."""
+            objc_file, analysis = item
+            found: list[Edge] | None = None
             # The same for its edges: its symbols stay, its edges go.
             with skipping_failed_file(run, str(objc_file.relative_to(repo_root)), "edges"):
                 edges = _extract_edges_from_file(
@@ -2176,6 +2199,17 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 edges.extend(_objc_merged_part_contains(
                     analysis.symbols, merged_parts[objc_file], run,
                 ))
+                found = edges
+            return found
+
+        # Pass 2 of a file reads the run-wide tables (made before the workers
+        # fork) and changes nothing but its own edges, so forked workers may
+        # share the files out; the edges are added in file order.
+        edge_items = list(file_analyses.items())
+        edge_outcomes = files_in_workers(edge_items, edges_of, run)
+        for index, item in enumerate(edge_items):
+            edges = file_outcome(edge_outcomes, index, item, edges_of, run)
+            if edges is not None:
                 all_edges.extend(edges)
 
         return AnalysisResult(

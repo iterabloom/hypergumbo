@@ -4724,12 +4724,28 @@ def _extract_edges_from_file(
     return edges
 
 
+class _ScalaPass1State(NamedTuple):
+    """What Pass 1 of a run of files adds to the run (forked workers): each
+    file's package, the element types (first writer kept), the callables by
+    symbol id, and the declaring file's type context of each registry entry
+    (first writer kept)."""
+
+    file_packages: "dict[str, _ScalaFile]"
+    element_types: dict[str, str]
+    callables: "dict[str, _ScalaCallable]"
+    type_contexts: "dict[tuple[str, str], _TypeContext]"
+
+
 class ScalaAnalyzer(TreeSitterAnalyzer):
     """Scala language analyzer using tree-sitter-scala."""
 
     lang = "scala"
     file_patterns: ClassVar[list[str]] = ["*.scala"]
     grammar_module = "tree_sitter_scala"
+    #: Pass 1 only adds to the tables of :class:`_ScalaPass1State`; Pass 2
+    #: of a file reads the run's tables and leaves its import table as its
+    #: effect, so both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
     #: Each analysed file's package, for this run only (WI-tipoh). Reset by
     #: :meth:`analyze`; ``None`` outside a run.
     _file_packages: "Optional[dict[str, _ScalaFile]]" = None
@@ -4826,6 +4842,58 @@ class ScalaAnalyzer(TreeSitterAnalyzer):
             import_scopes=self._import_scopes,
             declared_names=self._declared_names or frozenset(),
         )
+
+    def fresh_pass1_state(self) -> _ScalaPass1State:
+        """Empty Pass-1 tables, put on ``self`` for a forked worker."""
+        state = _ScalaPass1State({}, {}, {}, {})
+        (self._file_packages, self._element_types, self._callables,
+         self._type_contexts) = state
+        return state
+
+    def merge_pass1_state(self, state: _ScalaPass1State) -> None:
+        """Add a worker's Pass-1 tables to the run's, in file order: an
+        element type or a type context already known keeps its first
+        writer, as Pass 1 here would have."""
+        assert self._file_packages is not None and self._element_types is not None
+        assert self._callables is not None and self._type_contexts is not None
+        self._file_packages.update(state.file_packages)
+        for key, element in state.element_types.items():
+            self._element_types.setdefault(key, element)
+        self._callables.update(state.callables)
+        for context_key, context in state.type_contexts.items():
+            self._type_contexts.setdefault(context_key, context)
+
+    def pass2_facts(self) -> tuple[()]:
+        """Pass 2 reads the run's tables from ``self``. Two steps that the
+        first file of Pass 2 would take run here instead, in this process:
+        the registries are qualified (they change the run's tables, which a
+        worker's copy would keep to itself) and the project's package
+        readings are built."""
+        self._qualify_registries()
+        self._project_package_readings()
+        return ()
+
+    def extract_file_edges(
+        self, facts: tuple[()], tree: "tree_sitter.Tree", source: bytes,
+        file_path: Path, rel_path: str,
+        local_symbols: dict[str, Symbol], global_symbols: dict,
+        run: "AnalysisRun", import_aliases: dict[str, str],
+        resolver: "NameResolver",
+    ) -> "tuple[list[Edge], tuple[str, Optional[ImportScope]]]":
+        """Pass 2 of one file; its effect is its import table."""
+        edges = self.extract_edges_from_file(
+            tree, source, file_path, rel_path, local_symbols, global_symbols,
+            run, import_aliases, resolver,
+        )
+        return edges, (rel_path, (self._import_scopes or {}).get(rel_path))
+
+    def merge_file_effects(
+        self, facts: tuple[()], effects: "tuple[str, Optional[ImportScope]]",
+    ) -> None:
+        """Add a file's import table to the run's."""
+        rel_path, scope = effects
+        if scope is not None and self._import_scopes is not None:
+            self._import_scopes[rel_path] = scope
 
     def _qualify_registries(self) -> None:
         """Once every declaration is known (the first file of Pass 2): each

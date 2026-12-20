@@ -119,7 +119,11 @@ from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, PASS_VERSION, Spa
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
-    skipping_failed_file,
+    StepOutcome,
+    add_step,
+    file_outcome,
+    file_step,
+    files_in_workers,
     distinguish_same_line_ids,
     find_matching_paren,
     record_partial_parse,
@@ -2240,6 +2244,8 @@ class PHPAnalyzer(TreeSitterAnalyzer):
     """
 
     lang = "php"
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers = True
     file_patterns: ClassVar[list[str]] = ["*.php"]
     grammar_module = "tree_sitter_php"
 
@@ -2279,52 +2285,88 @@ class PHPAnalyzer(TreeSitterAnalyzer):
             )
 
         # Pass 1: Parse all files and extract symbols
-        parsed_files: list[_ParsedFile] = []
         all_symbols: list[Symbol] = []
         files_analyzed = 0
         files_skipped = 0
 
-        for file_path in find_php_files(repo_root):
+        def per_file(file_path: Path) -> list[StepOutcome] | None:
+            """Every step of one file: symbols, edges, Laravel routes. They
+            read only the file, so forked workers may share the files out
+            (``files_in_workers``); each step's outcome comes back apart
+            (``file_step``). ``None`` for a file that could not be read."""
             rel_path = str(file_path.relative_to(repo_root))
             try:
                 source = file_path.read_bytes()
             except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
-                files_skipped += 1
                 run.record_failed_file(rel_path, f"{type(e).__name__}: {e}")
-                continue
-            # A file whose reading raises adds nothing and is skipped.
-            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                return None
+            parsed: list[_ParsedFile] = []
+
+            def symbols() -> tuple[_PhpUses, list[Symbol]]:
                 tree = parser.parse(source)
                 record_partial_parse(run, rel_path, tree)  # WI-bulaz
                 uses = _php_uses(tree, source)
-                symbols = _extract_symbols(
+                found = _extract_symbols(
                     tree, source, file_path, run, repo_root=repo_root, use_aliases=uses.aliases,
                 )
-                parsed_files.append(_ParsedFile(
-                    path=file_path, tree=tree, source=source, uses=uses, symbols=symbols,
+                parsed.append(_ParsedFile(
+                    path=file_path, tree=tree, source=source, uses=uses, symbols=found,
                 ))
-                all_symbols.extend(symbols)
-            if failure.failed:
-                files_skipped += 1
-            else:
-                files_analyzed += 1
+                return uses, found
 
-        # Pass 2: Extract edges, each file with its own declarations and imports
-        all_edges: list[Edge] = []
-        for pf in parsed_files:
-            # A file whose edges raise keeps its symbols and adds no edge.
-            with skipping_failed_file(run, str(pf.path.relative_to(repo_root)), "edges"):
-                edges = _extract_edges(pf.tree, pf.source, pf.path, run, pf.symbols, pf.uses.aliases)
-                # ADR-0015 Tier 1: automatic dataflow annotation
+            outcomes = [file_step(run, rel_path, "symbols", symbols)]
+            if not parsed:
+                return outcomes
+            pf = parsed[0]
+
+            def edges() -> list[Edge]:
+                found = _extract_edges(pf.tree, pf.source, pf.path, run, pf.symbols, pf.uses.aliases)
                 if _df_config is not None:
-                    annotate_dataflow(edges, pf.tree, pf.source, _df_config)
+                    annotate_dataflow(found, pf.tree, pf.source, _df_config)
+                return found
+
+            outcomes.append(file_step(run, rel_path, "edges", edges))
+            outcomes.append(file_step(
+                run, rel_path, "usage contexts",
+                lambda: _extract_laravel_routes(pf.tree, pf.source, pf.path, run),
+            ))
+            return outcomes
+
+        # Each step's results, failed-file records and warnings are added
+        # step after step, each in file order, as a loop per step added them.
+        php_files = list(find_php_files(repo_root))
+        file_outcomes = files_in_workers(php_files, per_file, run)
+        steps = [
+            file_outcome(file_outcomes, index, file_path, per_file, run)
+            for index, file_path in enumerate(php_files)
+        ]
+        import_scopes: dict[str, ImportScope] = {}
+        read: list[list[StepOutcome]] = []
+        for file_path, outcomes in zip(php_files, steps, strict=True):
+            if outcomes is None:  # pragma: no cover - IO errors hard to trigger in tests
+                files_skipped += 1
+                continue
+            found = add_step(run, outcomes[0])
+            if found is None:
+                files_skipped += 1
+                continue
+            files_analyzed += 1
+            uses, symbols = found
+            all_symbols.extend(symbols)
+            import_scopes[str(file_path)] = uses.scope
+            read.append(outcomes)
+
+        all_edges: list[Edge] = []
+        for outcomes in read:
+            edges = add_step(run, outcomes[1])
+            if edges is not None:
                 all_edges.extend(edges)
 
-        # Pass 3: Extract UsageContexts and route symbols for framework pattern matching
         all_usage_contexts: list[UsageContext] = []
-        for pf in parsed_files:
-            with skipping_failed_file(run, str(pf.path.relative_to(repo_root)), "usage contexts"):
-                contexts, route_symbols = _extract_laravel_routes(pf.tree, pf.source, pf.path, run)
+        for outcomes in read:
+            routes = add_step(run, outcomes[2])
+            if routes is not None:
+                contexts, route_symbols = routes
                 all_usage_contexts.extend(contexts)
                 all_symbols.extend(route_symbols)
 
@@ -2338,7 +2380,7 @@ class PHPAnalyzer(TreeSitterAnalyzer):
             usage_contexts=all_usage_contexts,
             run=run,
             # ADR-0064: each file's import table, keyed like ``Symbol.path``.
-            import_scopes={str(pf.path): pf.uses.scope for pf in parsed_files},
+            import_scopes=import_scopes,
         )
 
 

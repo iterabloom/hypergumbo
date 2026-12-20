@@ -66,6 +66,8 @@ from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.paths import to_relative_path
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    file_outcome,
+    files_in_workers,
     skipping_failed_file,
     TreeSitterAnalyzer,
     find_child_by_type,
@@ -651,6 +653,8 @@ class AnsibleAnalyzer(TreeSitterAnalyzer):
 
     lang = "yaml_ansible"
     file_patterns: ClassVar[list[str]] = ["*.yml", "*.yaml"]
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
     grammar_module = "tree_sitter_yaml"
 
     def analyze(
@@ -721,16 +725,30 @@ class AnsibleAnalyzer(TreeSitterAnalyzer):
                 origin_run_id=run.execution_id,
             ))
 
-        for ansible_file in all_files:
+        def file_of(ansible_file: Path) -> Optional[tuple[list[Symbol], list[Edge]]]:
+            """One file's symbols and edges; ``None`` for a file whose
+            reading raised."""
+            # A file whose reading raises loses its tasks and edges; its file
+            # node (above) stays, and the record says why it holds nothing.
+            found: Optional[tuple[list[Symbol], list[Edge]]] = None
+            with skipping_failed_file(run, str(ansible_file), "symbols"):
+                found = _extract_symbols_from_file(ansible_file, parser, run, repo_root)
+            return found
+
+        # A file's symbols and edges read only the file; the edges' targets
+        # are resolved below, here, once every file is read. So forked
+        # workers may share the files out (``files_in_workers``); they are
+        # added in file order. With max_files the loop stops early, and runs
+        # serially.
+        outcomes = files_in_workers(all_files, file_of, run) if max_files is None else None
+        for index, ansible_file in enumerate(all_files):
             if max_files is not None and len(all_symbols) >= max_files:
                 break  # pragma: no cover
 
-            # A file whose reading raises loses its tasks and edges; its file
-            # node (above) stays, and the record says why it holds nothing.
-            with skipping_failed_file(run, str(ansible_file), "symbols"):
-                symbols, edges = _extract_symbols_from_file(ansible_file, parser, run, repo_root)
-                all_symbols.extend(symbols)
-                all_edges.extend(edges)
+            found = file_outcome(outcomes, index, ansible_file, file_of, run)
+            if found is not None:
+                all_symbols.extend(found[0])
+                all_edges.extend(found[1])
 
         # Resolve edge destinations: convert raw filenames to file node IDs.
         # include_tasks/import_tasks use relative filenames; try to match

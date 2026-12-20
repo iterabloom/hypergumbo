@@ -786,6 +786,52 @@ class CppTemplates:
         self._templates: Optional[dict[str, _Template]] = None
         self._forwarders: frozenset[str] = frozenset()
 
+    # -- the run's declarations, across processes -------------------------
+
+    #: The tables ``read_declarations`` fills: the declarations of the files
+    #: read so far. Reading only adds to them, and never consults them, so the
+    #: tables of two runs of files, merged in file order
+    #: (``merge_declarations``), are those of one run over both. Every other
+    #: attribute is a memo of answers, built once the run's files are all
+    #: read, or the scratch of the file being asked about.
+    _DECLARATION_SETS: tuple[str, ...] = ("_types", "_alias_templates", "_specialized")
+    _DECLARATION_LISTS: tuple[str, ...] = (
+        "_aliases", "_wildcards", "_classes", "_parameters", "_file_functions", "_functions",
+    )
+
+    def _init_args(self) -> tuple[object, ...]:
+        return (self._scope_of, self._name_of)
+
+    def _declaration_names(self) -> tuple[str, ...]:
+        return (
+            *self._DECLARATION_SETS, *self._DECLARATION_LISTS,
+            "_usings", "_member_specializations",
+        )
+
+    def __getstate__(self) -> tuple[tuple[object, ...], dict[str, object]]:
+        """The declarations alone (a forked Pass-1 worker sends them back):
+        the memos are answers for this process's questions, and the scratch
+        holds tree nodes, which do not leave the process."""
+        return self._init_args(), {n: getattr(self, n) for n in self._declaration_names()}
+
+    def __setstate__(self, state: tuple[tuple[object, ...], dict[str, object]]) -> None:
+        args, tables = state
+        self.__init__(*args)  # type: ignore[misc]
+        for name, table in tables.items():
+            setattr(self, name, table)
+
+    def merge_declarations(self, other: "CppTemplates") -> None:
+        """Add ``other``'s declarations, read from files after this one's."""
+        for name in self._DECLARATION_SETS:
+            getattr(self, name).update(getattr(other, name))
+        for name in self._DECLARATION_LISTS:
+            mine = getattr(self, name)
+            for key, values in getattr(other, name).items():
+                mine.setdefault(key, []).extend(values)
+        for path, names in other._usings.items():
+            self._usings.setdefault(path, {}).update(names)
+        self._member_specializations.extend(other._member_specializations)
+
     # -- reading ---------------------------------------------------------
 
     def read_declarations(self, node: "tree_sitter.Node", source: bytes, path: str) -> None:

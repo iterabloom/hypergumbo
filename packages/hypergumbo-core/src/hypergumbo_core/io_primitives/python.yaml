@@ -2501,6 +2501,21 @@ module_completeness:
       Typed numeric arrays in memory. tofile/fromfile take a file object the
       caller opened, whose open is rowed where it happens; nothing here opens
       a file, socket or process.
+  - module: selectors
+    completeness: complete
+    retrieved: "2026-12-20"
+    notes: >-
+      The module's names (DefaultSelector, EVENT_READ) wait on file
+      descriptors the caller already holds; registering one and select()
+      open no file, socket or process. forked_workers waits on the read
+      ends of the pipes it made before forking.
+  - module: selectors.DefaultSelector
+    completeness: complete
+    retrieved: "2026-12-20"
+    notes: >-
+      register, unregister, select and close on descriptors the caller
+      holds (epoll/poll/select under it); exact matching means the
+      selectors grant does not cover this slot.
   - module: itertools.chain
     completeness: complete
     retrieved: "2026-12-18"

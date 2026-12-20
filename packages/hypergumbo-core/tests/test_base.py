@@ -117,6 +117,118 @@ class TestIterTree:
         assert types == ["root", "a", "a1", "a2", "b", "b1"]
 
 
+_CURSOR_WALK_SOURCE = b"""\
+#include <stdio.h>
+struct point { int x; int y; };
+static int add(int a, int b) { return a + b; }
+int main(void) {
+    struct point p = {1, 2};
+    if (p.x) { printf("%d", add(p.x, p.y)); } else { return 1 }
+    return 0;
+}
+"""
+
+
+def _children_walk(root: Any) -> list[Any]:
+    """The reference walk: a stack of ``children`` lists, leftmost first."""
+    out, stack = [], [root]
+    while stack:
+        node = stack.pop()
+        out.append(node)
+        stack.extend(reversed(node.children))
+    return out
+
+
+def _children_walk_with_context(root: Any, types: set[str]) -> list[Any]:
+    out, stack = [], [(root, None)]
+    while stack:
+        node, context = stack.pop()
+        out.append((node, context))
+        inner = node if node.type in types else context
+        stack.extend((child, inner) for child in reversed(node.children))
+    return out
+
+
+def _where(node: Any) -> tuple[int, int, str]:
+    return (node.start_byte, node.end_byte, node.type)
+
+
+class TestIterTreeCursorWalk:
+    """On a real tree, the cursor walk visits what a ``children`` walk does,
+    in the same order, and stays inside a subtree it starts from."""
+
+    @staticmethod
+    def _tree() -> Any:
+        import tree_sitter_language_pack as tlp
+
+        return tlp.get_parser("c").parse(_CURSOR_WALK_SOURCE)
+
+    def test_matches_children_walk_on_whole_tree(self) -> None:
+        tree = self._tree()
+        root = tree.root_node
+        assert root.has_error  # the missing ';' makes ERROR/MISSING nodes too
+        walked = [_where(n) for n in iter_tree(root)]
+        assert walked == [_where(n) for n in _children_walk(root)]
+        assert walked[0] == _where(root)
+
+    def test_subtree_walk_stays_inside_the_subtree(self) -> None:
+        root = self._tree().root_node
+        for sub in root.children:
+            walked = [_where(n) for n in iter_tree(sub)]
+            assert walked == [_where(n) for n in _children_walk(sub)]
+            assert all(
+                sub.start_byte <= start and end <= sub.end_byte
+                for start, end, _ in walked
+            )
+
+    def test_leaf_walk_yields_only_the_leaf(self) -> None:
+        leaf = self._tree().root_node
+        while leaf.children:
+            leaf = leaf.children[0]
+        assert [_where(n) for n in iter_tree(leaf)] == [_where(leaf)]
+
+    def test_the_node_a_walk_starts_from_is_the_first_node_it_yields(self) -> None:
+        """The walk yields the node it was given, the same object, as the
+        ``children`` walk did: a caller may skip it by identity
+        (``n is not root``), and a fresh ``Node`` for it is never ``root``.
+        Scala's package-form reading skipped a braced package that way, and
+        read every braced ``package p.q { }`` as nested in itself."""
+        root = self._tree().root_node
+        for start in (root, *root.children):
+            assert next(iter_tree(start)) is start
+            assert next(iter_tree_with_context(start, {"function_definition"}))[0] is start
+        main = [c for c in root.children if c.type == "function_definition"][-1]
+        contexts = {id(c) for n, c in iter_tree_with_context(main, {"function_definition"}) if c}
+        assert contexts == {id(main)}
+
+    def test_walk_with_context_matches_children_walk(self) -> None:
+        root = self._tree().root_node
+        types = {"function_definition", "compound_statement"}
+        walked = [
+            (_where(n), None if c is None else _where(c))
+            for n, c in iter_tree_with_context(root, types)
+        ]
+        expected = [
+            (_where(n), None if c is None else _where(c))
+            for n, c in _children_walk_with_context(root, types)
+        ]
+        assert walked == expected
+        # A call inside main's if-body has the innermost block as context.
+        call = next(w for w in walked if w[0][2] == "call_expression")
+        assert call[1] is not None and call[1][2] == "compound_statement"
+
+    def test_walk_with_context_of_a_subtree(self) -> None:
+        root = self._tree().root_node
+        main = [c for c in root.children if c.type == "function_definition"][-1]
+        walked = [
+            (_where(n), None if c is None else _where(c))
+            for n, c in iter_tree_with_context(main, {"function_definition"})
+        ]
+        assert walked[0] == (_where(main), None)
+        assert all(c == _where(main) for _, c in walked[1:])
+        assert len(walked) == len(_children_walk(main))
+
+
 class TestAncestorLabels:
     """``ancestor_labels``: the enclosing scopes a producer hashes (WI-tusad)."""
 

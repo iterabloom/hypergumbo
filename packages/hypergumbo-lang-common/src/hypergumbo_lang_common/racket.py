@@ -68,6 +68,8 @@ from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, StableId, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
     skipping_failed_file,
+    file_outcome,
+    files_in_workers,
     AnalysisResult,
     FileAnalysis,
     TreeSitterAnalyzer,
@@ -302,7 +304,9 @@ class _RacketExtractor:
         # ``add_symbol`` gives a second same-name declaration on one line its
         # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
         # off a symbol, and the shared shape step hashes what it was handed.
-        for path in racket_files:
+        # Each file's symbols read only the file, so forked workers may share
+        # the files out (``files_in_workers``); they are added in file order.
+        def symbols_of(path: Path) -> list[Symbol]:
             self._file = FileAnalysis(
                 shape_keywords=_RACKET_SHAPE_KEYWORDS,
                 shape_keyword_heads=SCHEME_SHAPE_KEYWORD_HEADS,
@@ -313,20 +317,42 @@ class _RacketExtractor:
                 self._extract_symbols(tree.root_node, path)
                 stamp_shape_ids(self._file)
                 populate_docstrings_from_tree(tree.root_node, content, self._file.symbols)
-            self.symbols.extend(self._file.symbols)
+            # A file whose walk raised part-way keeps the symbols made before
+            # the error.
+            return self._file.symbols
+
+        symbol_outcomes = files_in_workers(racket_files, symbols_of, run)
+        for index, path in enumerate(racket_files):
+            self.symbols.extend(file_outcome(symbol_outcomes, index, path, symbols_of, run))
 
         # Build symbol registry
         for sym in self.symbols:
             self._symbol_registry[sym.name] = sym
+        # Each file's symbols, in the order of ``symbols``: what
+        # ``symbols_at(self.symbols, rel_path)`` reads, gathered in one sweep.
+        symbols_by_path: dict[str, list[Symbol]] = {}
+        for sym in self.symbols:
+            symbols_by_path.setdefault(sym.path, []).append(sym)
 
-        # Pass 2: Extract edges
-        for path in racket_files:
+        # Pass 2: Extract edges. Each file's edges read the file and the
+        # tables Pass 1 built and change nothing else, so forked workers may
+        # share the files out: a file starts from empty ``edges`` and returns
+        # them (those made before an error included), added in file order.
+        def edges_of(path: Path) -> list[Edge]:
+            self.edges = []
             with skipping_failed_file(run, str(path.relative_to(self.repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 self._rel_path = str(path.relative_to(self.repo_root))
-                self._functions_at = symbols_at(self.symbols, self._rel_path)
+                self._functions_at = symbols_at(symbols_by_path.get(self._rel_path, []))
                 self._extract_edges(tree.root_node, path)
+            return self.edges
+
+        edges: list[Edge] = []
+        edge_outcomes = files_in_workers(racket_files, edges_of, run)
+        for index, path in enumerate(racket_files):
+            edges.extend(file_outcome(edge_outcomes, index, path, edges_of, run))
+        self.edges = edges
 
         elapsed = time.time() - start_time
 
@@ -553,6 +579,8 @@ class RacketAnalyzer(TreeSitterAnalyzer):
     lang = "racket"
     file_patterns: ClassVar[list[str]] = ["**/*.rkt", "**/*.rktl", "**/*.rktd"]
     language_pack_name = "racket"
+    # Both passes of analyze() run per file in forked workers (files_in_workers).
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
         """Run Racket analysis with cross-file symbol registry."""

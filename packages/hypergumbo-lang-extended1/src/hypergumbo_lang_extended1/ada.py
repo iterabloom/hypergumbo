@@ -430,6 +430,10 @@ class AdaAnalyzer(TreeSitterAnalyzer):
     #: names. Built on first use in Pass 2 and live only inside ``analyze()``.
     _package_index: Optional[dict[str, str]] = None
     language_pack_name = "ada"
+    #: Pass 1 keeps nothing between files; Pass 2 keeps only the package
+    #: index, built from the run's registry, which each worker builds again
+    #: with the same answer.
+    keeps_no_pass_state: ClassVar[bool] = True
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,

@@ -55,6 +55,8 @@ from typing import Any, ClassVar, Iterator, Optional, Sequence, TYPE_CHECKING
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     skipping_failed_file,
     AnalysisResult,
     FileAnalysis,
@@ -441,6 +443,8 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
     lang = "scheme"
     file_patterns: ClassVar[list[str]] = ["*.scm", "*.ss", "*.sld", "*.sls"]
     language_pack_name = "scheme"
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """Override analyze for Scheme's recursive tree walking."""
@@ -480,7 +484,9 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
         # ``add_symbol`` gives a second same-name declaration on one line its
         # ``@<column>`` (ADR-0036 Ruling 1) before the edge pass reads an id
         # off a symbol, and the shared shape step hashes what it was handed.
-        for path in scheme_files:
+        def symbols_of(path: Path) -> list[Symbol]:
+            """The file's symbols, as far as its reading got (a file that
+            raises keeps the symbols it had found)."""
             analysis = FileAnalysis(
                 shape_keywords=SCHEME_SHAPE_KEYWORDS,
                 shape_keyword_heads=SCHEME_SHAPE_KEYWORD_HEADS,
@@ -491,7 +497,15 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
                 _extract_scheme_symbols(tree.root_node, path, repo_root, analysis, self)
                 stamp_shape_ids(analysis)
                 populate_docstrings_from_tree(tree.root_node, content, analysis.symbols)
-            symbols.extend(analysis.symbols)
+            return analysis.symbols
+
+        # Each pass of a file reads only the file and what Pass 1 of every
+        # file built: forked workers may share the files out
+        # (``files_in_workers``), and the results are added here in file
+        # order, as a serial loop adds them.
+        outcomes = files_in_workers(scheme_files, symbols_of, run)
+        for index, path in enumerate(scheme_files):
+            symbols.extend(file_outcome(outcomes, index, path, symbols_of, run))
 
         # Build symbol registry
         for sym in symbols:
@@ -499,16 +513,23 @@ class SchemeAnalyzer(TreeSitterAnalyzer):
         resolver = NameResolver(symbol_registry)
 
         # Pass 2: Extract edges
-        for path in scheme_files:
+        def edges_of(path: Path) -> list[Edge]:
+            """The file's edges, as far as its reading got."""
+            file_edges: list[Edge] = []
             with skipping_failed_file(run, str(path.relative_to(repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 _extract_scheme_edges(
                     tree.root_node, path, repo_root,
-                    resolver, run.execution_id, edges, self,
+                    resolver, run.execution_id, file_edges, self,
                     # Callers by declaration POSITION (:func:`symbols_at`).
                     symbols_at(symbols, str(path.relative_to(repo_root))),
                 )
+            return file_edges
+
+        outcomes = files_in_workers(scheme_files, edges_of, run)
+        for index, path in enumerate(scheme_files):
+            edges.extend(file_outcome(outcomes, index, path, edges_of, run))
 
         run.duration_ms = int((_time.time() - start_time) * 1000)
 

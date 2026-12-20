@@ -43,6 +43,7 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
+    file_outcome, files_in_workers,
     skipping_failed_file,
     AnalysisResult, TreeSitterAnalyzer, ancestor_labels, make_module_import_dst,
     make_symbol_id,
@@ -410,6 +411,8 @@ class MesonAnalyzer(TreeSitterAnalyzer):
     lang = "meson"
     file_patterns: ClassVar[list[str]] = ["meson.build", "meson_options.txt", "meson.options"]
     language_pack_name = "meson"
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files=None) -> AnalysisResult:
         """Analyze all Meson files in the repository."""
@@ -448,24 +451,46 @@ class MesonAnalyzer(TreeSitterAnalyzer):
             toolchain=_get_python_toolchain(),
         )
         # Pass 1: Collect all symbols
-        for path in meson_files:
+        def symbols_of(path: Path) -> tuple[list[Symbol], dict[str, str]]:
+            """The file's symbols and the target variables it assigns, as far
+            as its reading got (a file that raises keeps what it had read)."""
+            file_symbols: list[Symbol] = []
+            file_targets: dict[str, str] = {}
             with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
-                before = len(symbols)
                 _extract_symbols_recursive(
-                    tree.root_node, path, repo_root, symbols, target_registry, run_id, self
+                    tree.root_node, path, repo_root, file_symbols, file_targets, run_id, self
                 )
-                populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
+                populate_docstrings_from_tree(tree.root_node, content, file_symbols)
+            return file_symbols, file_targets
+
+        # Each pass of a file reads only the file and what the passes before
+        # it built: forked workers may share the files out
+        # (``files_in_workers``), and the results are added here in file
+        # order, as a serial loop adds them (a later file's assignment of a
+        # target variable replaces an earlier one's).
+        outcomes = files_in_workers(meson_files, symbols_of, run)
+        for index, path in enumerate(meson_files):
+            file_symbols, file_targets = file_outcome(outcomes, index, path, symbols_of, run)
+            symbols.extend(file_symbols)
+            target_registry.update(file_targets)
 
         # Pass 2: Extract edges (dependencies between targets)
-        for path in meson_files:
+        def edges_of(path: Path) -> list[Edge]:
+            """The file's edges, as far as its reading got."""
+            file_edges: list[Edge] = []
             with skipping_failed_file(run, str(path.relative_to(repo_root)), "edges"):
                 content = path.read_bytes()
                 tree = parser.parse(content)
                 _extract_edges_recursive(
-                    tree.root_node, path, repo_root, edges, symbols, target_registry, run_id
+                    tree.root_node, path, repo_root, file_edges, symbols, target_registry, run_id
                 )
+            return file_edges
+
+        outcomes = files_in_workers(meson_files, edges_of, run)
+        for index, path in enumerate(meson_files):
+            edges.extend(file_outcome(outcomes, index, path, edges_of, run))
 
         elapsed = time.time() - start_time
 

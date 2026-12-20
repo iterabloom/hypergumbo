@@ -304,3 +304,14 @@ def test_validate_registry_refuses_a_gate_without_a_channel(tmp_path: Path):
 def test_live_registry_has_no_channel_findings():
     """The shipped registry passes the gate it just gained."""
     assert validate_registry() == []
+
+
+def test_a_forked_child_gets_a_new_parsed_yaml_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What ``os.register_at_fork`` runs in a child: another thread may have
+    held the cache's lock at the fork and is not there to release it."""
+    import hypergumbo_core.yaml_catalogs as yaml_catalogs
+
+    held = yaml_catalogs._PARSED_YAML_LOCK
+    monkeypatch.setattr(yaml_catalogs, "_PARSED_YAML_LOCK", held)
+    yaml_catalogs._parsed_yaml_after_fork()
+    assert yaml_catalogs._PARSED_YAML_LOCK is not held

@@ -349,6 +349,9 @@ class TclAnalyzer(TreeSitterAnalyzer):
 
     lang = "tcl"
     file_patterns: ClassVar[list[str]] = ["*.tcl", "*.tk"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "tcl"
 
     def register_symbol(self, symbol: Symbol, global_symbols: dict[str, Symbol]) -> None:
