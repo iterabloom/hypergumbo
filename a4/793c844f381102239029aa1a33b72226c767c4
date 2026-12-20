@@ -1,0 +1,11 @@
+Original commit body from ea744138f20127b3f844aa62772c77fada998b8d:
+
+smart-test's coverage gate failed a run over lines its tests did cover: dataflow.py 325-339/342 run only when the test filling get_dataflow_config's cache wrote a user pattern file (test_user_catalogue_channels.py). The pass cache skipped that file while other users of the function ran again, and a shared context's lines were lent only when every user was skipped.
+
+The recorder named a fill after its function alone, so every entry and every filling test shared one pool. A sweep of the 31 kept_work.filling sites found 26 whose fill runs lines that depend on the entry or on what the filling test set up.
+
+- The recorder appends the filling test's file: |shared|cache|<key>|filled-by|<test file>.
+- pass_cache lends a fill's lines when the file that filled them is skipped; work named with no filler keeps the all-users rule.
+- selection_index groups the suffixed contexts back under their work, so selection is unchanged.
+
+Tests: lending cases in test_pass_cache.py (red with the logic reverted), the selection fold, the plugin's names for cache and fixture work. Live: this PR's pre-PR run skipped 1085 of 1095 test files through the pass cache and the coverage gate passed.
