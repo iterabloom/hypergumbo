@@ -6379,6 +6379,129 @@ def unmatched_user_rows_dict(
     }
 
 
+#: How many evidence rows the text view prints per verdict. JSON carries up
+#: to ``_MAX_EVIDENCE_ROWS``; five routes fit a screen and name the pattern.
+TEXT_EVIDENCE_ROWS = 5
+
+#: The icon the text view prints per verdict. ``confirmed_with_caveats`` has
+#: its own on purpose (INV-pojib): sharing ✓ with ``confirmed`` would present
+#: a verdict a user-supplied entry is holding up as a clean one, and sharing ?
+#: with ``inconclusive`` would say the analysis could not look, which is
+#: false. Any other value is ``inconclusive``.
+_VERDICT_ICONS = {
+    "confirmed": "✓", "confirmed_with_caveats": "!", "violated": "✗",
+}
+
+#: The seam between what a taint verdict found and why it is withheld. The
+#: reason after it is the same text on every claim one blind spot withholds.
+_WITHHELD_SEAM = " NOT CONFIRMED: "
+
+
+def _where(symbol_id: str) -> str:
+    """A symbol id as a reader locates it: ``name (path:line)``.
+
+    A symbol outside the analysed code has the span ``0-0`` and no line worth
+    printing; it is shown as ``module.name`` (``subprocess.run``), or the bare
+    name when the module slot is the ``external`` placeholder. An id that does
+    not parse is returned whole.
+    """
+    path, name = symbol_path_slot(symbol_id), symbol_name_slot(symbol_id)
+    if not name:
+        return symbol_id
+    language = symbol_id.split(":", 1)[0]
+    start = symbol_id[len(language) + len(path) + 2:].split("-", 1)[0]
+    if not start.isdigit() or start == "0":
+        return f"{path}.{name}" if path and path != "external" else name
+    return f"{name} ({path}:{start})"
+
+
+def render_evidence_text(
+    verdict: "ClaimVerdict", *, limit: int = TEXT_EVIDENCE_ROWS,
+) -> list[str]:
+    """The route of each flow behind a taint verdict, for the text view.
+
+    The same facts ``--format json`` carries per evidence row: the two ends,
+    the functions between them (``path``) and the functions the sink is called
+    in (``sink_call_sites``). ``details`` names only the ends, and a reader
+    deciding whether a finding is real needs the functions that carry the
+    value. Rows past ``limit`` are counted in the heading, never dropped
+    silently. Empty for a verdict with no evidence rows.
+    """
+    if not verdict.evidence:
+        return []
+    shown = verdict.evidence[:limit]
+    lines = [
+        f"    Evidence ({len(shown)} of {verdict.evidence_count} flow(s); "
+        f"--format json has every field):"
+    ]
+    for row in shown:
+        source = ", ".join(row.get("source_primitives") or ()) or "?"
+        sink = ", ".join(row.get("sink_primitives") or ()) or "?"
+        how = ", ".join(
+            str(row[key]) for key in ("analysis_method", "confidence")
+            if row.get(key))
+        lines.append(f"      {source} -> {sink}" + (f"  [{how}]" if how else ""))
+        if row.get("path"):
+            lines.append(
+                "        path: " + " -> ".join(_where(s) for s in row["path"]))
+        callers = list(dict.fromkeys(
+            _where(site[0]) for site in row.get("sink_call_sites") or ()))
+        if callers:
+            lines.append(f"        sink called in: {', '.join(callers)}")
+    return lines
+
+
+def render_verdicts_text(
+    verdicts: Sequence["ClaimVerdict"], *, brief: bool = False,
+) -> list[str]:
+    """Every verdict as the text view prints it.
+
+    Per verdict: the claim, the verdict, its explanation, the routes behind it
+    (:func:`render_evidence_text`) and its caveats. ``brief`` says a repeated
+    explanation once: a withholding reason or a caveat already printed for an
+    earlier claim is replaced by a pointer to that claim. One blind spot
+    withholds every claim it touches with the same paragraph, and on a claims
+    file of any size the repeats bury the verdicts.
+    """
+    lines: list[str] = []
+    said: dict[str, str] = {}
+
+    def once(text: str, claim_id: str) -> "str | None":
+        """``None`` the first time ``text`` is printed, else who printed it."""
+        if not brief:
+            return None
+        if text in said:
+            return said[text]
+        said[text] = claim_id
+        return None
+
+    for verdict in verdicts:
+        icon = _VERDICT_ICONS.get(verdict.verdict, "?")
+        lines.append(f"  {icon} [{verdict.claim_id}] {verdict.claim_text}")
+        lines.append(f"    Verdict: {verdict.verdict}")
+        if verdict.details:
+            found, seam, reason = verdict.details.partition(_WITHHELD_SEAM)
+            earlier = once(reason, verdict.claim_id) if seam else None
+            lines.append(
+                f"    {found}{seam}same reason as [{earlier}]." if earlier
+                else f"    {verdict.details}")
+        lines.extend(render_evidence_text(verdict))
+        for caveat in verdict.caveats:
+            earlier = once(caveat["detail"], verdict.claim_id)
+            lines.append(
+                f"    CAVEAT ({caveat['kind']}): "
+                + (f"same as for [{earlier}]." if earlier else caveat["detail"]))
+    return lines
+
+
+#: What ``--brief`` prints in place of the notes it leaves out, so their
+#: absence is never read as there being none.
+BRIEF_OMISSION_LINE = (
+    "(--brief left out the data-flow coverage and catalogue notes; run "
+    "without it, or with --format json, to read them.)"
+)
+
+
 def render_unmatched_user_rows_text(
     rows: Sequence[Any], languages_not_analysed: Mapping[str, int],
 ) -> list[str]:
