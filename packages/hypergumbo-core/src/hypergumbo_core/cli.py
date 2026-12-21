@@ -1142,6 +1142,7 @@ def _reject_unknown_choice(
     *,
     subcommand: str,
     noun: str,
+    list_valid: bool = False,
 ) -> int | None:
     """Reject a CLI filter value not in an enumerable set (INV-fabov family).
 
@@ -1150,7 +1151,8 @@ def _reject_unknown_choice(
     exit code 2. It is the shared guard against silently accepting an
     invalid filter value, and mirrors the inline ``config <language>``
     validation (INV-gufod) so every "unknown <noun>" rejection reads
-    identically.
+    identically. ``list_valid`` adds the whole set, for one short enough to
+    read (the I/O boundary types); a set of hundreds gets the suggestion only.
     """
     if value in valid:
         return None
@@ -1162,6 +1164,8 @@ def _reject_unknown_choice(
     )
     if close:
         print(f"  Did you mean: {', '.join(close)}?", file=sys.stderr)
+    if list_valid:
+        print(f"  Valid: {', '.join(sorted(valid))}", file=sys.stderr)
     return 2
 
 
@@ -6547,8 +6551,27 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
     different taint label (INV-tutar). Attribute-style primitives
     (``os.environ``, ``sys.argv``) are included via ``module_attr_ref``
     edges. Loads a cached behavior map or auto-runs analysis if needed.
+
+    A ``--boundary`` or ``--primitive`` value that names nothing exits 2: an
+    empty map with exit 0 reads as "this repository does no such I/O", which
+    a misspelling cannot establish. A boundary type is checked before any
+    analysis; a primitive is checked against the rows of the catalogues
+    loaded for this repository's languages and the calls in its map (an
+    ``external_potential`` call is named by no row).
     """
     repo_root = Path(args.path).resolve()
+
+    boundary_filter = getattr(args, "boundary", None)
+    if boundary_filter is not None:
+        from .io_boundary import KNOWN_IO_BOUNDARIES
+
+        rejected = _reject_unknown_choice(
+            boundary_filter, KNOWN_IO_BOUNDARIES,
+            subcommand="io-boundaries", noun="I/O boundary type (--boundary)",
+            list_valid=True,
+        )
+        if rejected is not None:
+            return rejected
 
     input_path, was_cached, generated_files = _get_or_run_analysis(
         repo_root,
@@ -6611,8 +6634,22 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
     )
 
     # Apply boundary/primitive/exclude-tests filters
-    boundary_filter = getattr(args, "boundary", None)
     primitive_filter = getattr(args, "primitive", None)
+    if primitive_filter:
+        rejected = _reject_unknown_choice(
+            primitive_filter,
+            frozenset(
+                p.qualified_name
+                for catalog in catalogs.values() for p in catalog.primitives
+            ) | frozenset(
+                c.primitive for e in bmap.entries.values() for c in e.chains
+            ),
+            subcommand="io-boundaries",
+            noun="I/O primitive (--primitive) in the catalogues loaded for "
+                 "this repository or among its calls",
+        )
+        if rejected is not None:
+            return rejected
     # Production-only is the default (WI-sifif). Tests can opt in to showing
     # everything by overriding exclude_tests=False; CLI users do the same via
     # --include-tests.
