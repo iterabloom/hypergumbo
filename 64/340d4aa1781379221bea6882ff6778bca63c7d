@@ -1,0 +1,13 @@
+Original commit body from 9c4c3bfea4808f57e4183792ec2373f18ca7bdb6:
+
+Three items the owner ruled on and queued on 2026-12-21, one commit each plus tests.
+
+WI-joliz (owner: yes). A start_at: callee source row mints at the function's declaration when no call or dispatch edge reaches it, so a handler only a framework calls is followed. INV-zuhig's boundary stands and stays pinned: a bare references edge is not a taint edge and nothing is minted at it; the row is the user's statement, the edge is not. The test that asserted "no finding" for a referenced, declared handler is split into those two halves.
+
+WI-tubaz. hypergumbo's own catalogue had two kinds of row that could match no call. Six dev_zone sink rows named hypergumbo_tracker.sync functions that no longer exist; they are replaced by the functions that reach the remote today. Five FileIndex source rows were bare method names, which match no call, typed receiver or not; they are now Class.method. tests/test_self_catalog_rows_name_defined_functions.py fails on a row whose function is not defined in the module it names, and on a bare method name.
+
+WI-lagim (owner: option 3). A clean taint verdict over a label or zone that an unmatched row declares is confirmed_with_caveats / unmatched_user_row (exit 3) when a flag or the claims file named the row and its name cannot be verified: calls of that name are recorded under another module, or nothing in the analysed code calls or declares it. Not raised when the function is declared and never called, when the row's calls are all on receivers of unknown type that unknown_receiver_scope already names on the verdict, for a row from the user's own taint_*.d/, or for a sanitizer. Every unmatched row is listed with its standing. VERIFY_CLAIMS_SCHEMA_VERSION 3.2 to 3.3.
+
+Measured on hypergumbo itself: unmatched rows 12 before, 2 after (FileIndex.match_pattern: its one call is on an untyped receiver; safety_zones.cache_write_bytes: declared, no caller), neither qualifying. check-self-claims: 25 claims unchanged on the tree-sitter map and on the scip-python map.
+
+Checks: prepr DONE with PREPR_FINAL=1 PREPR_SELF_CLAIMS=1: 53,528 passed, changed files at 100%, typed self-map PASS, every package at 100% alone.
