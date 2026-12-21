@@ -7704,7 +7704,6 @@ def _verify_claims_boundary_vocabulary_help() -> str:
     )
 
 
-@_restores_declaration
 def _show_security_topic(topic: "str | None") -> "int | None":
     """``verify-claims --show [TOPIC]``: print a shipped document, or decline.
 
@@ -7716,7 +7715,8 @@ def _show_security_topic(topic: "str | None") -> "int | None":
     """
     if topic is None:
         return None
-    from .security_help import SHOW_TOPIC_SUMMARY, SHOW_TOPICS
+    from .security_help import SHOW_TOPIC_SUMMARY
+    from .security_show import SHOW_TOPICS
 
     if topic == "":
         width = max(len(name) for name in SHOW_TOPICS)
@@ -7736,6 +7736,7 @@ def _show_security_topic(topic: "str | None") -> "int | None":
     return 0
 
 
+@_restores_declaration
 def cmd_verify_claims(args: argparse.Namespace) -> int:
     """Verify security claims against I/O boundary map and taint flow.
 
@@ -9135,7 +9136,7 @@ def cmd_config(args: argparse.Namespace) -> int:
 
     # What security analysis runs for the language: not a YAML file of its
     # own, but the question the three sections above leave open.
-    from .security_help import language_security_facts, language_security_text
+    from .security_show import language_security_facts, language_security_text
 
     security_facts = language_security_facts(lang)
     merged["security_analysis"] = security_facts
