@@ -82,7 +82,7 @@ codes and a configuration key differ from 10.x.
 
 ---
 
-## Unreleased
+## 11.5.0 — 2026-12-21
 
 > No behavior map `SCHEMA_VERSION`, `confidence_model` or
 > `stable_id_scheme` change. `verify-claims` JSON is
