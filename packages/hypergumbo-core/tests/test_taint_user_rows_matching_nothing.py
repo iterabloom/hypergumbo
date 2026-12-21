@@ -348,3 +348,20 @@ def test_a_run_with_no_user_rows_says_nothing(
     assert json.loads(capsys.readouterr().out)["unmatched_user_rows"] == {
         "rows": [], "languages_not_analysed": {},
     }
+
+
+def test_the_text_note_says_where_the_functions_calls_were_recorded() -> None:
+    """The repair for a wrong ``module:`` is printed under the row."""
+    from hypergumbo_core.taint import UnmatchedUserRow
+    from hypergumbo_core.verify_claims import render_unmatched_user_rows_text
+
+    row = UnmatchedUserRow(
+        "source", "python", "crm.klient.fetch_record", "customer_data", True,
+        same_name_calls_recorded_under=("crm.client",))
+    lines = render_unmatched_user_rows_text([row], {"go": 2})
+    assert "  source     python  crm.klient.fetch_record  (customer_data)" in lines
+    assert (
+        "      calls named fetch_record are recorded under module: crm.client"
+        in lines)
+    assert any("asked nothing: go (2)." in line for line in lines)
+    assert render_unmatched_user_rows_text([], {}) == []

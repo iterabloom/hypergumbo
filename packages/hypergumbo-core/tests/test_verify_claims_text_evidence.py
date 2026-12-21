@@ -186,3 +186,9 @@ def test_brief_does_not_change_the_json_view(tmp_path, monkeypatch, capsys) -> N
     _code, plain = _run(tmp_path, monkeypatch, capsys, "--format", "json")
     _code, brief = _run(tmp_path, monkeypatch, capsys, "--format", "json", "--brief")
     assert plain == brief
+
+
+def test_an_id_that_does_not_parse_is_printed_whole() -> None:
+    row = dict(_ROW, path=["not-a-symbol-id"], sink_call_sites=[])
+    assert render_evidence_text(_verdict([row], 1))[2] == (
+        "        path: not-a-symbol-id")
