@@ -1,0 +1,3 @@
+Original commit body from cc2eb274c94d1ab36cf68488f32003fa168203c6:
+
+Changelog audit, reader-friendly, about 10 words per commit: 171 words for the 18 commits since v11.4.0. Adds a Fixed line for the two self-catalogue commits, which had none; rewords the help and entry-point lines to say what a reader gets. The tracker changelog has no commit since 0.13.0 and is unchanged. prepr DONE.
