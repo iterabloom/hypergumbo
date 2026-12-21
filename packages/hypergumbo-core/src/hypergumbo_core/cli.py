@@ -8744,37 +8744,19 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         )
         print(json.dumps(output, indent=2, sort_keys=True))
     else:
-        violated = 0
-        inconclusive = 0
-        caveated = 0
-        for v in verdicts:
-            # The "inconclusive" verdict is for claims that couldn't be
-            # machine-checked (ADR-0033 Phase 3).
-            if v.verdict == "confirmed":
-                icon = "✓"
-            elif v.verdict == "confirmed_with_caveats":
-                # Distinct from BOTH neighbours on purpose (INV-pojib). Sharing
-                # ✓ with `confirmed` would restate the defect — a clean-looking
-                # verdict a repo-supplied entry is holding up — and sharing ?
-                # with `inconclusive` would say the analysis could not look,
-                # which is false: it looked, and names what it did not check.
-                icon = "!"
-            elif v.verdict == "violated":
-                icon = "✗"
-            else:  # inconclusive
-                icon = "?"
-            print(f"  {icon} [{v.claim_id}] {v.claim_text}")
-            print(f"    Verdict: {v.verdict}")
-            if v.details:
-                print(f"    {v.details}")
-            for caveat in v.caveats:
-                print(f"    CAVEAT ({caveat['kind']}): {caveat['detail']}")
-            if v.verdict == "violated":
-                violated += 1
-            elif v.verdict == "inconclusive":
-                inconclusive += 1
-            elif v.verdict == "confirmed_with_caveats":
-                caveated += 1
+        from .verify_claims import (
+            BRIEF_OMISSION_LINE,
+            render_verdicts_text,
+        )
+
+        brief = bool(getattr(args, "brief", False))
+        for line in render_verdicts_text(verdicts, brief=brief):
+            print(line)
+        # Any verdict value outside the three below is ``inconclusive``: a
+        # claim that could not be machine-checked (ADR-0033 Phase 3).
+        violated = sum(v.verdict == "violated" for v in verdicts)
+        inconclusive = sum(v.verdict == "inconclusive" for v in verdicts)
+        caveated = sum(v.verdict == "confirmed_with_caveats" for v in verdicts)
         print()
         summary_parts = []
         if violated:
@@ -8797,8 +8779,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # reader of a violated claim would never learn that flows had been
         # set aside (WI-bifob's exclusion bucket). Renders to nothing when no
         # taint-capable language was analyzed.
+        # ``--brief`` leaves out this block and the provenance block below,
+        # and says so in one line: both are the same on every run over one
+        # repository, and JSON carries them whatever the flag.
         from .dataflow_scope import render_dataflow_scope_text
-        for line in render_dataflow_scope_text(
+        for line in () if brief else render_dataflow_scope_text(
             dataflow_rows, findings_by_method, sanitizer_scope,
             flows_removed_by_walk=len(refuted_flows),
             flows_withheld_by_walk=len(withheld_flows),
@@ -8815,8 +8800,10 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # reason the block above exists. A stderr disclosure alone is weaker
         # than json-only: a redirect discards it and it is not attached to the
         # verdict it qualifies.
-        for line in render_catalog_provenance_text(_provenance):
+        for line in () if brief else render_catalog_provenance_text(_provenance):
             print(line)
+        if brief:
+            print(f"\n{BRIEF_OMISSION_LINE}")
 
     # Warn to stderr (INV-javam) when taint claims were evaluated against a
     # repo whose languages have no taint catalog coverage. Even a "all
@@ -13479,6 +13466,17 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "A taint sanitizer YAML file or directory for this run. "
             "Repeatable. User sanitizers concatenate onto the built-in "
             "list."
+        ),
+    )
+    p_vc.add_argument(
+        "--brief",
+        action="store_true",
+        help=(
+            "Shorter text output: verdicts, the route of each flow and any "
+            "catalogue row of yours that matched nothing. Leaves out the "
+            "data-flow coverage and catalogue notes (one line says so) and "
+            "prints a reason or caveat shared by several claims once. No "
+            "effect on --format json or on the exit code."
         ),
     )
     p_vc.add_argument(
