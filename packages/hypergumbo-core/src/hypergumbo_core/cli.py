@@ -11663,7 +11663,9 @@ Token budget guidelines (for sketch):
 For more help on a command: hypergumbo <command> --help
 For help on ALL commands:   hypergumbo --help --all"""
 
-    p = argparse.ArgumentParser(
+    # Typed as the base class: _SubParsersAction is invariant in its parser
+    # type, and the subcommand helpers take ArgumentParser's.
+    p: argparse.ArgumentParser = _HypergumboParser(
         prog="hypergumbo",
         description=main_description,
         epilog=main_epilog,
@@ -15451,6 +15453,33 @@ def print_all_help(parser: argparse.ArgumentParser) -> None:
         print(f"  hypergumbo {name}")
         print("─" * 78)
         subparser.print_help()
+
+
+class _HypergumboParser(argparse.ArgumentParser):
+    """An ArgumentParser whose help and usage writes let a broken pipe out.
+
+    argparse writes help, usage and errors through ``_print_message``, which
+    on Python 3.11+ swallows any ``OSError`` from the write. A text that
+    fits the stream's buffer is still answered: the write lands in the
+    buffer and ``main``'s flush meets the dead pipe. A text larger than the
+    buffer (``hypergumbo --help`` past 8 KiB, every long subcommand help) is
+    written through at once, the ``BrokenPipeError`` is swallowed, the
+    buffer is left empty, and the run exited 0 into a pipe nobody read.
+    Letting ``BrokenPipeError`` out sends every size to ``main``'s
+    broken-pipe arm, as Python 3.10's argparse already did; any other write
+    error is still swallowed as argparse intends. Subcommand parsers are
+    built from the parent's class, so one override covers the whole CLI.
+    """
+
+    def _print_message(self, message: str, file: Any = None) -> None:
+        if not message:
+            return
+        try:
+            (file or sys.stderr).write(message)
+        except BrokenPipeError:
+            raise
+        except (AttributeError, OSError):
+            pass
 
 
 def _silence_broken_std_streams() -> bool:
