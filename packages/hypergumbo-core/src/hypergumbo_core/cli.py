@@ -7977,6 +7977,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # Without this, taint-flow trivially passes every claim on unsupported
     # languages and the verify-claims output lies by omission.
     unsupported_taint_languages: list[str] = []
+    # The user's catalogue rows that matched no call (taint.py,
+    # ``user_rows_matching_no_call``): counted per language beside that
+    # language's propagation, on the edges it ran on.
+    unmatched_user_rows: list[Any] = []
+    taint_analysed_languages: list[str] = []
     has_taint_claims = any(c.constraint_taint_flow is not None for c in claims)
     taint_catalog = None
     # The published data-flow scope (INV-karud a3). Empty for a run with no
@@ -8250,6 +8255,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 find_unfollowed_escapes,
                 io_primitive_names,
                 propagate_taint_ddg,
+                user_rows_matching_no_call,
             )
             from .taint_refine import refine_external_edges
             # Only languages the taint catalog actually covers for this
@@ -8324,6 +8330,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 # ambiguous callee (str.replace, dict.get) with no module hint
                 # is not falsely matched to a sink/source (WI-razol).
                 lang_ambiguous = taint_catalog.ambiguous_names_for_language(lang)
+                taint_analysed_languages.append(lang)
+                unmatched_user_rows.extend(user_rows_matching_no_call(
+                    taint_catalog, lang, lang_edges, lang_ambiguous))
                 # The DDG arm below is not gated on a literal language
                 # (ADR-0017 §3a): the walk decides inclusion, and
                 # `propagate_taint_ddg` labels a finding "precise" only where
@@ -8608,6 +8617,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # recover them.
         displaced_sinks=getattr(taint_catalog, "_displaced_sinks", None),
         displaced_sources=getattr(taint_catalog, "_displaced_sources", None),
+        unmatched_user_rows=unmatched_user_rows,
         # The user's OWN terminating summaries that actually closed a branch
         # this run (WI-sofov). Empty unless they wrote one, so an installation
         # with no user summaries is unaffected.
@@ -8687,6 +8697,17 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
        omitted_taint=omitted_taint)
 
     # Output
+    from .verify_claims import (
+        render_unmatched_user_rows_text,
+        unmatched_user_rows_dict,
+    )
+    languages_not_analysed: dict[str, int] = {}
+    if taint_catalog is not None:
+        from .taint import user_rows_in_unanalysed_languages
+
+        languages_not_analysed = user_rows_in_unanalysed_languages(
+            taint_catalog, taint_analysed_languages)
+
     if _read_view_wants_json(args):
         # A versioned top-level envelope, so metadata is extensible without
         # breaking consumers (WI-nulot, INV-gatog). The taint-coverage signal
@@ -8697,6 +8718,8 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         output = add_schema_envelope(
             {
                 "verdicts": [v.to_dict() for v in verdicts],
+                "unmatched_user_rows": unmatched_user_rows_dict(
+                    unmatched_user_rows, languages_not_analysed),
                 "unsupported_taint_languages": (
                     unsupported_taint_languages if has_taint_claims else []
                 ),
@@ -8763,6 +8786,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         if not violated and not inconclusive and not caveated:
             summary_parts.append(f"all {len(verdicts)} CONFIRMED")
         print(f"{', '.join(summary_parts)} (of {len(verdicts)} claim(s))")
+        # The user's rows that matched no call, right under the summary: it
+        # is the likeliest reason a claim about their own label found nothing.
+        for line in render_unmatched_user_rows_text(
+                unmatched_user_rows, languages_not_analysed):
+            print(line)
 
         # The data-flow scope (INV-karud a3) on the TEXT surface too. A
         # disclosure that exists only under --json is half shipped: a text
