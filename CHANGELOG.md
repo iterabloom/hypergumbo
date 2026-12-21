@@ -12,6 +12,12 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Fixed
+
+- **`verify-claims --help` explains every caveat behind exit 3**, including the commonest, `unknown_receiver_scope`.
+- Help, `--show` documents and the catalogue guide no longer cite internal design records.
+- A request handler's parameter source reads "the request (handler parameter `self`, http.server)"; JSON adds `source_parameters`.
+
 ## [11.5.0] - 2026-12-21
 
 ### Summary

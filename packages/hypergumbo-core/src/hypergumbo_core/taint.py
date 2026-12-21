@@ -878,6 +878,14 @@ class TaintFlowFinding:
     #: A set, not a route: a collapsed row unions its members' sets, and one
     #: chain's order would claim a single route the group does not have.
     source_returned_by: tuple[str, ...] = ()
+    #: The members of ``source_primitives`` that are a request handler's own
+    #: request PARAMETER (:func:`parameter_seeds`), not a call the code made:
+    #: ``http.server.self`` is the ``self`` of an ``http.server`` handler
+    #: method, ``express.req`` an Express handler's ``req``. The primitive is
+    #: spelled ``<framework module>.<parameter>`` like any other, and nothing
+    #: in that spelling says no call named it, so a reader is told here and
+    #: the text view names it "the request" (WI-surur). Unioned on collapse.
+    source_parameters: tuple[str, ...] = ()
     #: The value's own route, for a flow that was followed value by value
     #: (``cxx_value_flow``): where it was read, each call it was passed at, and
     #: the position it is used in, each with ``path:line`` and the expression.
@@ -986,6 +994,7 @@ class TaintFlowFinding:
             "collapsed_flow_count": self.collapsed_flow_count,
             # The value reached ``source_symbol`` by return (INV-komoj).
             "source_returned_by": list(self.source_returned_by),
+            "source_parameters": list(self.source_parameters),
             "value_route": list(self.value_route),
         }
 
@@ -1149,6 +1158,9 @@ def collapse_unadjudicated_flows(
             # function the value came back through nameable.
             source_returned_by=tuple(sorted(
                 {fn for m in grp for fn in m.source_returned_by}
+            )),
+            source_parameters=tuple(sorted(
+                {p for m in grp for p in m.source_parameters}
             )),
         )
     return [s for s in slots if s is not None]
@@ -7653,6 +7665,10 @@ def propagate_taint_ddg(
                 ),
                 path=path,
                 source_returned_by=returned_by,
+                source_parameters=(
+                    (_qualify(taint_source.module, taint_source.name),)
+                    if param_seed is not None else ()
+                ),
             ))
 
     # INV-karud. This arm emits all three methods, and the collapse is
