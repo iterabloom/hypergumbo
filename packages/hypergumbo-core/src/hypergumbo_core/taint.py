@@ -2926,6 +2926,9 @@ class UnmatchedUserRow(NamedTuple):
     ``declared_but_never_called`` is the one case where the name is right: a
     ``start_at: callee`` source whose function is declared in the repository
     and that no call reaches (:func:`_is_declared_but_never_called`).
+    ``same_name_calls_recorded_under`` is the repair for the commonest
+    mistake: the modules under which calls of the row's own NAME were
+    recorded in this run (:func:`_modules_of_calls_named`).
     """
 
     role: str
@@ -2934,9 +2937,36 @@ class UnmatchedUserRow(NamedTuple):
     declares: str
     named_for_this_run: bool
     declared_but_never_called: bool = False
+    same_name_calls_recorded_under: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return self._asdict()
+        return {
+            **self._asdict(),
+            "same_name_calls_recorded_under": list(
+                self.same_name_calls_recorded_under),
+        }
+
+
+def _modules_of_calls_named(
+    name: str, calls: Sequence[dict[str, Any]], language: str,
+) -> tuple[str, ...]:
+    """The module of each ``language`` call whose callee is named ``name``.
+
+    WHAT ``module:`` MUST SAY IS WHAT THE ANALYZER RECORDED, and no command
+    prints that: ``explain`` shows such a callee as ``<external>``. For Python
+    it is the import path, which a user guesses; for a C++ function declared
+    in a header and defined nowhere in the repository it is not the header's
+    name. So a row that matched nothing is answered with the modules its own
+    function name was seen under, which is the value the row should have
+    carried. The ``external`` placeholder (no module recorded) is reported as
+    it is: a row then matches by name with no ``module:`` at all.
+    """
+    return tuple(sorted({
+        _extract_callee_module(edge["dst"], edge.get("dst_ref"))
+        for edge in calls
+        if _extract_callee_language(edge["dst"]) == language
+        and _extract_callee_name(edge["dst"]) == name
+    }))
 
 
 def user_rows_matching_no_call(
@@ -2981,6 +3011,7 @@ def user_rows_matching_no_call(
             declared_but_never_called=(
                 isinstance(row, TaintSource) and _is_declared_but_never_called(
                     row, calls, ambiguous_names, language)),
+            recorded_under=_modules_of_calls_named(row.name, calls, language),
         ))
     for sanitizer in catalog._user_sanitizers.get(language, ()):
         callers: dict[str, dict[str, list[TaintSanitizer]]] = defaultdict(dict)
@@ -2989,17 +3020,23 @@ def user_rows_matching_no_call(
         if not callers:
             unmatched.append(_unmatched(
                 catalog, "sanitizer", language, sanitizer.qualified_name,
-                sanitizer.input_taint))
+                sanitizer.input_taint,
+                recorded_under=_modules_of_calls_named(
+                    sanitizer.qualified_name.replace("::", ".").rsplit(".", 1)[-1],
+                    calls, language),
+            ))
     return unmatched
 
 
 def _unmatched(
     catalog: TaintCatalog, role: str, language: str, qualified_name: str,
     declares: str, *, declared_but_never_called: bool = False,
+    recorded_under: tuple[str, ...] = (),
 ) -> UnmatchedUserRow:
     key = (role, language, qualified_name, declares)
     return UnmatchedUserRow(
-        *key, key in catalog._run_named_user_rows, declared_but_never_called)
+        *key, key in catalog._run_named_user_rows, declared_but_never_called,
+        recorded_under)
 
 
 def user_rows_in_unanalysed_languages(

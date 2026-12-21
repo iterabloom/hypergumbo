@@ -6512,20 +6512,27 @@ def render_unmatched_user_rows_text(
             "",
             f"NOTE: {len(rows)} catalogue row(s) of yours matched no call in "
             f"this repository, so they derived nothing:",
-            *(
+        ]
+        for row in rows:
+            lines.append(
                 f"  {row.role.ljust(9)}  {row.language}  {row.qualified_name}"
                 f"  ({row.declares})"
                 + ("  -- declared here, never called"
-                   if row.declared_but_never_called else "")
-                for row in rows
-            ),
+                   if row.declared_but_never_called else ""))
+            if row.same_name_calls_recorded_under:
+                leaf = row.qualified_name.replace("::", ".").rsplit(".", 1)[-1]
+                lines.append(
+                    f"      calls named {leaf} are recorded under module: "
+                    + ", ".join(row.same_name_calls_recorded_under))
+        lines += [
             "  A claim about one of those labels or zones found no flow from "
             "that row because",
             "  the row named nothing here, which is not evidence the code is "
-            "clean. Check the",
-            "  module and name against `hypergumbo explain NAME`; "
-            "`verify-claims --help` says",
-            "  what `module:` means in each language.",
+            "clean. `module:` must",
+            "  be the module the analyzer recorded for the call, shown above "
+            "where a call of the",
+            "  same name exists (`external` means none was recorded: leave "
+            "`module:` out).",
         ]
         if any(row.declared_but_never_called for row in rows):
             lines.append(f"  {UNCALLED_ENTRY_POINT_EXPLANATION}")

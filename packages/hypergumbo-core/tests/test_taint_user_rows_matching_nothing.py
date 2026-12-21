@@ -160,7 +160,23 @@ def test_a_row_serialises_for_the_json_view(tmp_path: Path) -> None:
         "qualified_name": "crm.klient.fetch_record_typo",
         "declares": "customer_data", "named_for_this_run": True,
         "declared_but_never_called": False,
+        "same_name_calls_recorded_under": [],
     }
+
+
+def test_a_wrong_module_is_answered_with_the_module_the_call_was_recorded_under(
+    tmp_path: Path,
+) -> None:
+    """The row has the function right and the module wrong; say the right one."""
+    wrong = tmp_path / "wrong.yaml"
+    wrong.write_text(
+        "taint_label: customer_data\nsources:\n  python:\n"
+        "    - module: crm.klient\n      functions: [fetch_record]\n",
+        encoding="utf-8")
+    catalog = load_full_taint_catalog(cli_source_paths=[wrong])
+    (row,) = user_rows_matching_no_call(catalog, "python", _EDGES, frozenset())
+    assert row.qualified_name == "crm.klient.fetch_record"
+    assert row.same_name_calls_recorded_under == ("crm.client",)
 
 
 # ---------------------------------------------------------------------------
@@ -267,6 +283,7 @@ def test_a_misspelled_row_named_for_the_run_cannot_confirm_unqualified(
             "role": "source", "language": "python",
             "qualified_name": "app.handlr", "declares": "customer_data",
             "named_for_this_run": True, "declared_but_never_called": False,
+            "same_name_calls_recorded_under": [],
         }],
         "languages_not_analysed": {},
     }
