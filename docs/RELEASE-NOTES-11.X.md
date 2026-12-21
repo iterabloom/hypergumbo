@@ -82,6 +82,75 @@ codes and a configuration key differ from 10.x.
 
 ---
 
+## Unreleased
+
+> No behavior map `SCHEMA_VERSION`, `confidence_model` or
+> `stable_id_scheme` change. `verify-claims` JSON is
+> `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3 (was 3.2 in 11.4.0). Output that differs
+> from 11.4.0: `verify-claims` text and JSON (below), and `io-boundaries`
+> given a filter value that names nothing.
+
+### At a glance
+
+- **The security commands teach their own use after a `pip install`.**
+  `verify-claims --help` lists every taint label, sink zone and catalogue
+  row key, and how far each language's flows are followed. `verify-claims
+  --show TOPIC` prints a document that ships with hypergumbo
+  (`example-claims`, `overlays`, `boundaries`, `vocabulary`, `scope`), so a
+  starter claims file is one command away. `catalog-inventory --guide`
+  prints the catalogue guide: which catalogues you may extend, and where
+  your files go. `config LANGUAGE` says what security analysis runs for
+  that language, and the top-level help shows the security workflow.
+- **Taint verdicts show each flow's route** in the text view, and `--brief`
+  keeps the verdicts and routes and drops the repeated coverage and
+  catalogue notes.
+- **A mistyped catalogue row no longer passes silently.** `verify-claims`
+  lists every row of yours that matched no call in the repository, with
+  the module its function's calls were recorded under when they exist
+  elsewhere. A clean verdict resting on a row whose name nothing confirms
+  is `confirmed_with_caveats`.
+- **A function you mark as an entry point is followed even when nothing in
+  the repository calls it**, such as a handler only a framework calls.
+
+### If you script hypergumbo
+
+- **`verify-claims` exit codes can change on the same inputs.**
+  - A source or sink row passed for the run (a flag or the claims file's
+    `extra_catalogs:`) that matches no call, and whose name can't be
+    verified (no call and no declaration of it, or calls of that name under
+    another module), turns a clean verdict over its label or zone into
+    `confirmed_with_caveats` with the caveat `unmatched_user_row`: exit 3
+    where it was 0. A row whose function is declared and never called, a
+    method row called only on receivers of unknown type (already named by
+    `unknown_receiver_scope`), a row in your own `taint_*.d/` and a
+    sanitizer are listed and change nothing.
+  - A `start_at: callee` source row now mints at the function's declaration
+    when no call reaches it, so a claim that read `confirmed` (exit 0) can
+    read `violated` (exit 1). A bare `references` edge at a registration
+    site still carries no taint.
+- **New JSON key `unmatched_user_rows`**, always present: `rows` (each with
+  `role`, `language`, `qualified_name`, `declares`, `named_for_this_run`,
+  `same_name_calls_recorded_under`, `declared_in_repository`, `standing`)
+  and `languages_not_analysed`. An empty `rows` means every row of yours
+  matched.
+- **`io-boundaries --boundary` and `--primitive` exit 2 on a value that
+  names nothing**, with the valid values, where they printed an empty
+  result.
+- **`--show` needs no `--claims`**; every other `verify-claims` run still
+  exits 2 without one.
+
+### Security
+
+No change to what hypergumbo reads from the analysed repository, writes,
+runs or downloads. `--show` and `--guide` print documents shipped inside
+the installed package. hypergumbo's own self-check catalogue
+(`docs/hypergumbo-self-catalog/`) named functions that no longer exist and
+wrote five method rows in a form that matches nothing; both are fixed, a
+test holds every row to a definition, and its 25 verdicts on itself are
+unchanged.
+
+---
+
 ## 11.4.0 — 2026-12-20
 
 > No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
