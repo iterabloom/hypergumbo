@@ -245,9 +245,11 @@ def test_every_boundary_type_is_described(capsys) -> None:
 
 def test_the_catalogue_guide_prints_from_the_installation(capsys) -> None:
     from hypergumbo_core.catalogues_doc import render_catalogues_markdown
+    from hypergumbo_core.security_help import for_reader
 
     assert main(["catalog-inventory", "--guide"]) == 0
-    assert capsys.readouterr().out == render_catalogues_markdown() + "\n"
+    assert capsys.readouterr().out == (
+        for_reader(render_catalogues_markdown()) + "\n")
 
 
 def test_the_shipped_documents_parse() -> None:

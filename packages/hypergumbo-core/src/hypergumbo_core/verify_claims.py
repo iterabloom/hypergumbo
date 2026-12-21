@@ -503,6 +503,10 @@ from .paths import classify_test_file, is_migration_file
 # now, so the meaning of an unqualified ``confirmed`` narrowed. The same
 # release mints a ``start_at: callee`` source at its declaration (WI-joliz),
 # which can turn such a ``confirmed`` into ``violated``.
+# The evidence row's ``source_parameters`` (which source primitives are a
+# request handler's own request parameter, WI-surur) joined 3.3 WITHOUT a
+# bump, by the same rule: always present, and no existing key reads
+# differently.
 VERIFY_CLAIMS_SCHEMA_VERSION = "3.3"
 
 #: The source boundary of argv's untrusted_input half (WI-zidam). A flow from
@@ -6025,6 +6029,23 @@ def _render_primitives(names: "tuple[str, ...]") -> str:
     return f"{shown} (+{len(names) - _MAX_RENDERED_PRIMITIVES} more)"
 
 
+def source_names(
+    primitives: Sequence[str], parameters: Collection[str],
+) -> tuple[str, ...]:
+    """The source primitives as a reader should see them.
+
+    A request handler's request parameter is spelled
+    ``<framework module>.<parameter>`` in the record (``http.server.self``),
+    which reads as a call nobody made; it is shown as what it is: "the request
+    (handler parameter `self`, http.server)". Every other name is unchanged.
+    """
+    return tuple(
+        f"the request (handler parameter `{name.rsplit('.', 1)[1]}`, "
+        f"{name.rsplit('.', 1)[0]})" if name in parameters else name
+        for name in primitives
+    )
+
+
 def _render_flow(v: "TaintFlowFinding") -> str:
     """Render one violating flow with its drill-down identity (WI-kikis):
     ``<source_primitives> [<source_symbol>] -> <sink_primitives> [<sink>]``
@@ -6038,7 +6059,8 @@ def _render_flow(v: "TaintFlowFinding") -> str:
     ``net/http.Client.Do`` is.
     """
     row = (
-        f"{_render_primitives(v.source_primitives)} [{v.source_symbol}] -> "
+        f"{_render_primitives(source_names(v.source_primitives, v.source_parameters))}"
+        f" [{v.source_symbol}] -> "
         f"{_render_primitives(v.sink_primitives)}"
     )
     if len(v.sink_symbols) == 1:
@@ -6156,6 +6178,7 @@ def _flow_evidence_dict(v: "TaintFlowFinding") -> dict[str, Any]:
         # ``source_symbol``'s own body, so a reader checking the row against
         # the code must look in these.
         "source_returned_by": list(v.source_returned_by),
+        "source_parameters": list(v.source_parameters),
         # The read, the calls it was passed at and the use, with their lines,
         # for a flow followed value by value; absent for every other flow.
         **({"value_route": list(v.value_route)} if v.value_route else {}),
@@ -6495,7 +6518,9 @@ def render_evidence_text(
         f"--format json has every field):"
     ]
     for row in shown:
-        source = ", ".join(row.get("source_primitives") or ()) or "?"
+        source = ", ".join(source_names(
+            row.get("source_primitives") or (),
+            row.get("source_parameters") or ())) or "?"
         sink = ", ".join(row.get("sink_primitives") or ()) or "?"
         how = ", ".join(
             str(row[key]) for key in ("analysis_method", "confidence")
