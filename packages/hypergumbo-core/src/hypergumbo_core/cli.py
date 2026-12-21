@@ -8664,7 +8664,6 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # recover them.
         displaced_sinks=getattr(taint_catalog, "_displaced_sinks", None),
         displaced_sources=getattr(taint_catalog, "_displaced_sources", None),
-        unmatched_user_rows=unmatched_user_rows,
         # The user's OWN terminating summaries that actually closed a branch
         # this run (WI-sofov). Empty unless they wrote one, so an installation
         # with no user summaries is unaffected.
@@ -13479,7 +13478,7 @@ of stdout went away).
 Exit 4 is not a pass: the claim was not checked.
 
 Exit 3 means every claim held, but at least one held on something you have to
-see for yourself. FIVE things raise it, in two families.
+see for yourself. FOUR things raise it, in two families.
 
 The claim rested on catalogue data that did not ship with hypergumbo -- a
 `--taint-*` flag, the claims file's `extra_catalogs:`, or your own channel
@@ -13487,10 +13486,7 @@ directories:
   - a sanitizer from there was credited with removing a flow the tool would
     otherwise have reported;
   - a row from there DISPLACED a shipped catalogue row that could have
-    produced evidence for this very claim;
-  - a source or sink row a flag or the claims file named, for this claim's
-    label or zone, matched no call in the repository (a misspelled module, or
-    a `start_at: callee` function nothing calls), so no flow from it was built.
+    produced evidence for this very claim.
 
 Or the analysis looked and could not adjudicate what it saw:
   - control leaves this process at named call sites, and hypergumbo cannot see

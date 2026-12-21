@@ -258,26 +258,24 @@ def test_the_correct_row_is_a_violation(tmp_path, monkeypatch, capsys) -> None:
     assert "matched no call" not in out
 
 
-def test_a_misspelled_row_named_for_the_run_cannot_confirm_unqualified(
+def test_a_misspelled_row_is_reported_and_the_verdict_is_what_it_was(
     tmp_path, monkeypatch, capsys,
 ) -> None:
-    """One wrong letter must not turn exit 1 into a plain exit 0.
+    """One wrong letter turns exit 1 into exit 0; the report is what says so.
 
-    The row was handed to this run about this repository, so its matching
-    nothing bears on the claim: the verdict is qualified (exit 3) and names
-    the row.
+    The row mints nothing, so the claim reads ``confirmed``. The census does
+    not move the verdict (whether it should qualify one is the owner's
+    ruling, since it would change exit codes); it puts the row in the
+    envelope, which a consumer can gate on.
     """
     import json
 
     code, out = _run(
         tmp_path, monkeypatch, capsys, "--format", "json", name="handlr")
     envelope = json.loads(out)
-    assert code == 3
+    assert code == 0
     (verdict,) = envelope["verdicts"]
-    assert verdict["verdict"] == "confirmed_with_caveats"
-    (caveat,) = [
-        c for c in verdict["caveats"] if c["kind"] == "unmatched_user_row"]
-    assert caveat["entries"] == ["python:app.handlr [source/customer_data]"]
+    assert verdict["verdict"] == "confirmed" and verdict["caveats"] == []
     assert envelope["unmatched_user_rows"] == {
         "rows": [{
             "role": "source", "language": "python",
@@ -289,42 +287,39 @@ def test_a_misspelled_row_named_for_the_run_cannot_confirm_unqualified(
     }
 
 
-def test_an_entry_point_nothing_calls_qualifies_the_verdict_and_says_why(
+def test_an_entry_point_nothing_calls_is_reported_as_that(
     tmp_path, monkeypatch, capsys,
 ) -> None:
     """``webhook`` is spelled right and nothing in the repository calls it.
 
-    The row mints nothing (INV-zuhig), so the claim is clean; the verdict is
-    qualified and both views say the function is declared and never called,
-    which is a different repair from a misspelling.
+    The row mints nothing (INV-zuhig); the note says the function is declared
+    and never called, which is a different repair from a misspelling.
     """
     code, out = _run(tmp_path, monkeypatch, capsys, name="webhook")
-    assert code == 3
-    assert "Declared here and never called: python:app.webhook" in out
+    assert code == 0
     assert "app.webhook  (customer_data)  -- declared here, never called" in out
     assert "takes effect only where a call" in out
 
 
 def test_the_text_view_names_the_row(tmp_path, monkeypatch, capsys) -> None:
-    code, out = _run(tmp_path, monkeypatch, capsys, name="handlr")
-    assert code == 3
-    assert "CAVEAT (unmatched_user_row)" in out
+    _code, out = _run(tmp_path, monkeypatch, capsys, name="handlr")
     assert "1 catalogue row(s) of yours matched no call" in out
     assert "source     python  app.handlr  (customer_data)" in out
+    assert "THE VERDICTS AND THE EXIT CODE DO NOT REFLECT THIS" in out
 
 
-def test_a_row_from_the_users_own_directory_is_noted_and_does_not_qualify(
+def test_a_row_from_the_users_own_directory_is_reported_too(
     tmp_path, monkeypatch, capsys,
 ) -> None:
-    """A persistent ``taint_sources.d/`` holds rows for many repositories.
+    """A persistent ``taint_sources.d/`` row is listed, and marked as such."""
+    import json
 
-    A row there that matches nothing here is reported, but it is not a
-    statement about this repository, so the verdict stays what it was.
-    """
-    code, out = _run(tmp_path, monkeypatch, capsys, name="handlr", channel=True)
-    assert code == 0
-    assert "CAVEAT (unmatched_user_row)" not in out
-    assert "1 catalogue row(s) of yours matched no call" in out
+    _code, out = _run(
+        tmp_path, monkeypatch, capsys, "--format", "json", name="handlr",
+        channel=True)
+    (row,) = json.loads(out)["unmatched_user_rows"]["rows"]
+    assert row["qualified_name"] == "app.handlr"
+    assert row["named_for_this_run"] is False
 
 
 def test_a_run_with_no_user_rows_says_nothing(

@@ -147,7 +147,7 @@ def test_the_help_lists_the_vocabulary_the_method_and_the_row_keys(
     assert ", ".join(methods.call_path) in verify_claims_help
     assert "Call path only" in verify_claims_help
     assert "--format json" in verify_claims_help
-    assert "FIVE things raise it" in verify_claims_help
+    assert "unmatched_user_rows" in verify_claims_help
 
 
 def test_the_help_names_no_file_a_pip_install_lacks() -> None:

@@ -26,7 +26,7 @@ The security commands can be learned from their own help on a `pip install`, and
 
 ### Changed
 
-- **A catalogue row of yours that matches no call is reported**, with the module the function's calls were recorded under. A clean taint verdict resting on such a row, named by flag or claims file, is `confirmed_with_caveats` (exit 3), not `confirmed`. `VERIFY_CLAIMS_SCHEMA_VERSION` 3.2 to 3.3.
+- **A catalogue row of yours that matches no call is reported**, in text and under `unmatched_user_rows` in JSON, with the module the function's calls were recorded under. Verdicts and exit codes are unchanged.
 - **`io-boundaries --boundary` and `--primitive` exit 2 for a value that names nothing**, where they printed an empty map and exited 0.
 - The help no longer cites pages under `docs/`, which a `pip install` does not carry.
 
