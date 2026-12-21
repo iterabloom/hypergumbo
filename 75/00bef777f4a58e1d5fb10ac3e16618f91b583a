@@ -1,0 +1,3 @@
+Original commit body from 8ac1be3f5a0f3413c7ac059a53103e423e0e354a:
+
+User-facing notes for 11.5.0 under '## Unreleased' in docs/RELEASE-NOTES-11.X.md, for prepare-release to promote: the security commands teach their own use, a mistyped catalogue row no longer passes silently, an entry point nothing calls is followed, and what changes for a script (exit codes, the unmatched_user_rows key, VERIFY_CLAIMS_SCHEMA_VERSION 3.3). prepr DONE.
