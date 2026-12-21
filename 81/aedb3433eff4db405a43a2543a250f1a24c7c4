@@ -1,0 +1,17 @@
+Original commit body from 69cdcf6001e7e3387d7f001ed858452578304931:
+
+The owner's security-docs audit (2026-12-20) found that a new user or agent cannot learn the security commands from their help, and that two commands answer a mistake with an empty result that reads as clean. Addresses WI-banig.
+
+What a pip install can now do with no repository checkout and no network:
+- verify-claims --help lists every taint label and sink zone with the boundaries each comes from, how far a flow is followed per language, and the format and every key of a source, sink and sanitizer row. Labels, zones and keys are generated from the maps and allow-lists the analysis reads; the per-language lists are a typed copy a test holds equal to the derived split, because deriving them loads the taint catalogue, which imports every analyzer plug-in, and the parser of every command reaches the help.
+- verify-claims --show TOPIC prints shipped documents: example-claims, overlays, boundaries, vocabulary, scope. catalog-inventory --guide prints the catalogue guide. The help cites these and no path under docs/.
+- The top-level help shows a security workflow; io-boundaries --help explains its tags; config LANGUAGE says what security analysis runs for the language.
+
+Behaviour:
+- io-boundaries --boundary / --primitive exit 2 for a value that names nothing (was: empty map, exit 0).
+- verify-claims reports each catalogue row of the user's that matched no call, in text and under unmatched_user_rows in JSON, with the module that calls of the same function name were recorded under; a start_at: callee row whose function is declared and never called is reported as that. No verdict or exit code moves (a verdict-level caveat was built and withdrawn on this branch: WI-lagim holds the question for the owner).
+- The text view prints each flow's route; --brief drops the notes that repeat on every run.
+
+Not changed: how a start_at: callee source mints (INV-zuhig; WI-joliz holds the question). Found by the new report on hypergumbo's own claims and filed, not fixed: WI-tubaz (stale self-catalogue rows).
+
+Checks: prepr DONE with PREPR_FINAL=1 PREPR_SELF_CLAIMS=1: 53,515 passed, changed files at 100%, self-claims unchanged (25), typed self-map PASS, every package at 100% alone.
