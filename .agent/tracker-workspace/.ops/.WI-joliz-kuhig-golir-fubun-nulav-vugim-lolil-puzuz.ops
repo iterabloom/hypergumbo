@@ -1,0 +1,59 @@
+- op: create  # 24f0
+  at: '2026-12-21T04:44:52Z'  # 24f0
+  by: agent  # 24f0
+  actor: jgstern_agent  # 24f0
+  clock: 1  # 24f0
+  nonce: 24f0  # 24f0
+  data:  # 24f0
+    kind: work_item  # 24f0
+    title: "Taint: a start_at: callee source row mints nothing for a function no call reaches (a framework handler); owner to rule whether a declared entry point needs a caller"  # 24f0
+    status: needs_human_review  # 24f0
+    priority: 2  # 24f0
+    parent:  # 24f0
+    tags:  # 24f0
+    - verify_claims  # 24f0
+    - taint  # 24f0
+    isbefore: []  # 24f0
+    duplicate_of: []  # 24f0
+    not_duplicate_of: []  # 24f0
+    pr_ref:  # 24f0
+    description: "FOUND WHILE DOING WI-banig. The owner's security-docs audit lists it as a capability gap: \"there is no way to mark a function's parameters as untrusted when nothing in the repo calls it\".\n\nREPRO. One-file Python repo: `def webhook(payload, path): save(payload, path)` plus `save` writing to a file; nothing calls webhook. Source row `module: app, functions: [webhook], start_at: callee`; claim customer_data must not reach host_fs. Result: confirmed, exit 0, and the note \"app.webhook (customer_data) -- declared here, never called\". Add `def main(): webhook(1, 2)` and the same row gives violated. Test: test_taint_user_rows_matching_nothing.py::test_an_entry_point_nothing_calls_is_reported_as_that.\n\nMECHANISM. taint.find_source_callers mints a source on a call-shaped EDGE into the row's function, a callee-seeded row included. An entry point the repository never calls itself (a framework handler no linker recognises, the target of generated code) has no such edge and mints nothing. ADR-0017 says of such a row \"the source is the callee\"; it does not say a caller is required.\n\nPRIOR DECISION. INV-zuhig named two candidate fixes: teach the dispatch linkers to emit a call-shaped edge (chosen, shipped), or \"let declared sources that are ENTRYPOINTS mint unconditionally\" (left undecided). test_taint_dispatches_to_edges.py::test_references_edge_does_not_mint pins that a bare `references` edge into a declared handler mints nothing: \"the reference recorded at the registration site is not evidence the handler runs\".\n\nWHAT WAS TRIED AND WITHDRAWN IN WI-banig: minting at the declaration when no edge had minted the (function, label) pair, matched through the same matcher (`_row_of` on a self-edge), over the functions that make a taint-carrying call. It fixed the repro on both propagation arms and turned the pinned test red, so it was removed.\n\nOPEN QUESTION FOR THE OWNER: does a user's `start_at: callee` row count as the evidence the handler runs (the user says it is an entry point), unlike a reference the analyzer found? If yes, the pinned test changes with it and hypergumbo's own self-claims need re-measuring, since their cmd_* rows are callee-seeded.\n\nCLOSE WHEN: the owner rules; if yes, the repro gives violated with no caller, on both arms."  # 24f0
+    fields: {}  # 24f0
+- op: update  # 84ca
+  at: '2026-12-21T05:34:09Z'  # 84ca
+  by: agent  # 84ca
+  actor: jgstern_agent  # 84ca
+  clock: 2  # 84ca
+  nonce: 84ca  # 84ca
+  set:  # 84ca
+    status: todo_hard  # 84ca
+- op: discuss  # acdb
+  at: '2026-12-21T05:34:09Z'  # acdb
+  by: agent  # acdb
+  actor: jgstern_agent  # acdb
+  clock: 3  # acdb
+  nonce: acdb  # acdb
+  message: "OWNER RULING 2026-12-21: YES. A user's start_at: callee row is the evidence that the function is an entry point: it is followed with or without a caller. The pinned test (a bare references edge mints nothing) changes with it: a reference the analyzer found is still not evidence, the user's row is. Re-measure hypergumbo's own self-claims. Queued with WI-tubaz and WI-lagim, in that order."  # acdb
+- op: update  # b4d6
+  at: '2026-12-21T10:15:50Z'  # b4d6
+  by: agent  # b4d6
+  actor: jgstern_agent  # b4d6
+  clock: 4  # b4d6
+  nonce: b4d6  # b4d6
+  set:  # b4d6
+    status: done  # b4d6
+- op: discuss  # cc56
+  at: '2026-12-21T10:15:50Z'  # cc56
+  by: agent  # cc56
+  actor: jgstern_agent  # cc56
+  clock: 5  # cc56
+  nonce: cc56  # cc56
+  message: "DONE in PR #2740 (dev 64340d4aa), commit dcf3b41ef.\n\nFIX: taint.find_source_callers also mints a callee-seeded row at the function's declaration (taint._uncalled_callee_seeds): each function that makes a taint-carrying call is matched against the callee-seeded rows as if called, once per (function, label), and only where no edge already minted that pair. Both propagation arms read find_source_callers.\n\nREPRO RE-RUN (wheels built from dev 64340d4aa, fresh venv, scratch directory outside the checkout). app.py: main -> handler -> save (writes a file); webhook -> save; nothing calls webhook. Source row `module: app, functions: [webhook], start_at: callee`; claim customer_data must not reach host_fs. Result: exit 1, verdict violated, source python:app.py:9-10:webhook:function, path [webhook, save]. Before: confirmed, exit 0.\n\nTHE PINNED BOUNDARY, per the ruling: test_taint_dispatches_to_edges.py now holds test_a_reference_mints_nothing_and_the_declared_row_does (nothing is minted at the references edge; the mint names the handler as its own caller) and test_a_reference_carries_no_taint (taint does not cross a bare references edge). test_references_still_excluded is unchanged.\n\nSELF-CLAIMS RE-MEASURED: scripts/check-self-claims, tree-sitter map and scip-python map: 25 claims unchanged (25 confirmed_with_caveats).\n\nNOT ASSERTED: a declared function that makes no call at all is not minted (it reaches no sink, so no flow is lost; the unmatched-row report lists it as declared_never_called). Languages other than Python were not run end to end; the mint is in the shared function.\nRESIDUAL: none."  # cc56
+- op: update  # 61e1
+  at: '2026-12-21T10:16:06Z'  # 61e1
+  by: agent  # 61e1
+  actor: jgstern_agent  # 61e1
+  clock: 6  # 61e1
+  nonce: '61e1'  # 61e1
+  set:  # 61e1
+    title: "Taint: a start_at: callee source row mints at the function's declaration when no call reaches it (a framework handler)"  # 61e1
