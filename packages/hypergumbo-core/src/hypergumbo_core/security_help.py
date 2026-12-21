@@ -1,49 +1,41 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What the security commands say about themselves, derived from the code.
+"""What the security commands say about themselves in ``--help``.
 
 ``io-boundaries`` and ``verify-claims`` can only be used by someone who knows
-the vocabulary a claim is written in (taint labels, sink zones, boundary
-types), the shape of a catalogue row, and how far a flow is followed in their
-language. Those facts lived in error messages, docstrings and pages under
-``docs/`` that a ``pip install`` does not carry. This module is their one
-home for the command line: every list here is built from the structure the
-analysis itself reads, so the help cannot name a label the validator refuses
-or leave out a row key the loader accepts.
-
-What is derived, and from where:
+the vocabulary a claim is written in (taint labels, sink zones), the shape of
+a catalogue row, and how far a flow is followed in their language. Those
+facts lived in error messages, docstrings and pages under ``docs/`` that a
+``pip install`` does not carry. This module builds the taint block of
+``verify-claims --help`` from the structures the analysis reads, so the help
+cannot name a label the validator refuses or omit a row key the loader
+accepts:
 
 * labels and zones: :data:`taint.AUTO_SOURCE_LABEL_MAP` and
   :data:`taint.AUTO_SINK_ZONE_MAP` (the boundaries each comes from), plus the
   shipped source and sink files for the ones no boundary derives;
-* the method per language: the shipped taint catalogue's languages, split by
-  :func:`dataflow_scope.compute_dataflow_scope` into those whose value walk is
-  wired and those matched by call path only;
 * row keys: the loader's own allow-lists (``taint._SOURCE_ENTRY_KEYS`` and its
   siblings). Their one-line meanings are written here, and
-  ``test_security_help.py`` fails when a key has none;
-* overlays: :func:`taint.shipped_taint_overlays` and the files it names;
-* boundary meanings: the io-boundary registry's descriptions.
+  ``test_security_help.py`` fails when a key has none.
 
-Two documents are shipped as files, because they are prose:
-``security_docs/generic-taint-claims.yaml`` (starter claims) and
-``security_docs/VERIFY-CLAIMS-SCOPE.md``. Each is the same bytes as its copy
-under ``docs/``; ``tests/test_security_docs_shipped.py`` holds them equal.
+THIS MODULE MUST NOT LOAD THE TAINT CATALOGUE, and nothing in it may name a
+function that does. ``cli.build_parser`` reaches it for every command, and a
+catalogue load imports every analyzer plug-in module; the static I/O gate
+(``scripts/check-allowlist-commands``) counts a module-level table of
+functions as reached by each function beside it. So everything that needs the
+catalogue lives in :mod:`security_show` (``--show`` topics, the derived method
+per language, ``config LANGUAGE``), and the one list here that the catalogue
+decides, :data:`HELP_TAINT_METHODS`, is typed and held equal by a test.
 
-WHY NOT IN THE PARSER. Everything here needs the taint catalogue or its
-modules, which no other command imports at start-up, so
-``cli.build_parser`` must not call it: the ``verify-claims`` help is filled
-in when help is printed (:func:`install_lazy_epilog`), and ``--show`` runs
-only when asked.
+The block is also not built when the parser is: importing ``taint`` costs
+every command about 60 ms, so the epilog carries a marker that
+:func:`install_lazy_epilog` fills in when help is printed.
 """
 
 from __future__ import annotations
 
 import textwrap
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
-from typing import Any, Final, NamedTuple
-
-_DOCS_DIR: Final[Path] = Path(__file__).parent / "security_docs"
+from typing import Any, Final
 
 #: The placeholder in the ``verify-claims`` epilog that
 #: :func:`install_lazy_epilog` replaces with :func:`taint_vocabulary_help`.
@@ -108,46 +100,58 @@ def sink_zones() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
-class TaintMethods(NamedTuple):
-    """The languages taint analysis runs for, by how far it follows a flow.
+#: The languages per method AS THE HELP PRINTS THEM. Typed here, where every
+#: other list in this module is derived, because the derivation
+#: (``security_show.taint_methods``) loads the taint catalogue, and that load
+#: imports every analyzer plug-in module: on the help path it would run for
+#: ``--help --all`` of any command. ``test_security_help.py`` fails when this
+#: differs from the derived split, so the two cannot drift unseen.
+HELP_TAINT_METHODS: Final[dict[str, tuple[str, ...]]] = {
+    "value": ("c", "go", "java", "javascript", "python", "rust", "typescript"),
+    "call_path": (
+        "bash", "cpp", "elixir", "erlang", "groovy", "haskell", "kotlin",
+        "objc", "scala", "swift",
+    ),
+}
 
-    ``value`` languages have the reaching-definition walk wired; ``call_path``
-    ones have sources and sinks and no walk, so a flow there is a source and a
-    sink joined by a chain of calls. A language in neither has no taint
-    catalogue and its claims are not checked.
+
+def taint_methods_text(
+    value: Sequence[str], call_path: Sequence[str],
+) -> str:
+    """The per-language paragraph, for whichever lists the caller holds."""
+    return "\n".join([
+        "How far a flow is followed depends on the language.",
+        "  Follows the value inside each function, then across calls:",
+        _wrapped(value, "    "),
+        "  Call path only -- a source and a sink joined by a chain of calls, so",
+        "  `violated` means some chain reaches both, not that the value flows:",
+        _wrapped(call_path, "    "),
+        "  Not checked: a language in neither list has no taint catalogue. The",
+        "  run names it on stderr, and a claim that touches it ends",
+        "  `inconclusive`.",
+        "  A language without the value walk cannot be given one from a file of",
+        "  your own. cpp has one shipped opt-in overlay that follows values for",
+        "  its own labels (`--show overlays`). `hypergumbo config LANGUAGE`",
+        "  says which applies to one language, with the rows loaded for it.",
+    ])
+
+
+def typed_taint_method(language: str) -> str:
+    """``value``, ``call_path`` or ``none`` for one language, from the typed lists.
+
+    For ``config LANGUAGE``, which must not derive it either: the derivation
+    imports the def/use modules, a site that command is not listed for.
     """
-
-    value: tuple[str, ...]
-    call_path: tuple[str, ...]
-
-    def of(self, language: str) -> str:
-        """``value``, ``call_path`` or ``none`` for one language."""
-        if language in self.value:
-            return "value"
-        return "call_path" if language in self.call_path else "none"
+    for method, languages in HELP_TAINT_METHODS.items():
+        if language in languages:
+            return method
+    return "none"
 
 
-def taint_methods() -> TaintMethods:
-    """Split the shipped taint catalogue's languages by method.
-
-    A language counts only with BOTH sources and sinks: one half of a
-    catalogue cannot produce a flow (the rule ``verify-claims`` applies before
-    it propagates, INV-potuf).
-    """
-    from .dataflow_scope import compute_dataflow_scope
-    from .taint import load_builtin_taint_catalog
-
-    catalog = load_builtin_taint_catalog()
-    languages = sorted(
-        language for language in set(catalog._sources) | set(catalog._sinks)
-        if catalog.sources_for_language(language)
-        and catalog.sinks_for_language(language)
-    )
-    rows = compute_dataflow_scope(catalog, languages)
-    return TaintMethods(
-        value=tuple(row.language for row in rows if row.dataflow_capable),
-        call_path=tuple(row.language for row in rows if not row.dataflow_capable),
-    )
+def help_taint_methods() -> str:
+    """The paragraph as ``verify-claims --help`` prints it."""
+    return taint_methods_text(
+        HELP_TAINT_METHODS["value"], HELP_TAINT_METHODS["call_path"])
 
 
 #: One sentence per method, used by the help, ``--show`` and ``config``.
@@ -165,99 +169,6 @@ METHOD_MEANING: Final[dict[str, str]] = {
         "checked"
     ),
 }
-
-
-def taint_methods_help(methods: "TaintMethods | None" = None) -> str:
-    """The per-language paragraph of the ``verify-claims`` help."""
-    methods = methods or taint_methods()
-    return "\n".join([
-        "How far a flow is followed depends on the language.",
-        "  Follows the value inside each function, then across calls:",
-        _wrapped(methods.value, "    "),
-        "  Call path only -- a source and a sink joined by a chain of calls, so",
-        "  `violated` means some chain reaches both, not that the value flows:",
-        _wrapped(methods.call_path, "    "),
-        "  Not checked: a language in neither list has no taint catalogue. The",
-        "  run names it on stderr, and a claim that touches it ends",
-        "  `inconclusive`.",
-        "  A language without the value walk cannot be given one from a file of",
-        "  your own. cpp has one shipped opt-in overlay that follows values for",
-        "  its own labels (`--show overlays`).",
-    ])
-
-
-def language_security_facts(language: str) -> dict[str, Any]:
-    """What security analysis runs for one language, for ``config LANG``.
-
-    The I/O catalogue's status (``unsupported`` when the language has none),
-    the community overlays that load beside it by default, the taint method,
-    and every shipped taint row grouped by the label or zone it derives. A
-    user's own rows are not here: this is what the installation brings.
-    """
-    from .io_boundary import default_overlays, load_catalog
-    from .taint import load_builtin_taint_catalog
-
-    catalog = load_builtin_taint_catalog()
-    method = taint_methods().of(language)
-    sources: dict[str, list[str]] = {}
-    for source in catalog.sources_for_language(language):
-        sources.setdefault(source.taint_label, []).append(source.qualified_name)
-    sinks: dict[str, list[str]] = {}
-    for sink in catalog.sinks_for_language(language):
-        sinks.setdefault(sink.zone, []).append(sink.qualified_name)
-    return {
-        "io_catalogue": load_catalog(language, include_defaults=False).status,
-        "io_overlays": sorted(
-            overlay.path.name for overlay in default_overlays(language)),
-        "taint_method": method,
-        "taint_method_meaning": METHOD_MEANING[method],
-        "taint_sources": {k: sorted(v) for k, v in sorted(sources.items())},
-        "taint_sinks": {k: sorted(v) for k, v in sorted(sinks.items())},
-        "taint_sanitizers": sorted({
-            sanitizer.qualified_name
-            for sanitizer in catalog.sanitizers_for_language(language)
-        }),
-    }
-
-
-#: How many row names ``config LANG`` prints per label or zone in text.
-_TEXT_ROW_NAMES: Final[int] = 6
-
-
-def language_security_text(facts: Mapping[str, Any]) -> list[str]:
-    """The ``security_analysis`` section of ``config LANG`` as text."""
-
-    def named(names: Sequence[str]) -> str:
-        shown = ", ".join(names[:_TEXT_ROW_NAMES])
-        rest = len(names) - _TEXT_ROW_NAMES
-        return shown + (f" (+{rest} more)" if rest > 0 else "")
-
-    overlays = facts["io_overlays"]
-    lines = [
-        "  I/O catalogue: " + facts["io_catalogue"] + (
-            f" (+ community overlays loaded by default: {', '.join(overlays)})"
-            if overlays else ""),
-        *textwrap.wrap(
-            f"taint method: {facts['taint_method']} -- "
-            f"{facts['taint_method_meaning']}",
-            width=_WIDTH, initial_indent="  ", subsequent_indent="    "),
-    ]
-    for title, key in (("sources", "taint_sources"), ("sinks", "taint_sinks")):
-        groups = facts[key]
-        lines.append(
-            f"  taint {title}: {sum(len(v) for v in groups.values())} row(s)")
-        lines += [
-            f"    {name} ({len(rows)}): {named(rows)}"
-            for name, rows in groups.items()
-        ]
-    sanitizers = facts["taint_sanitizers"]
-    lines.append(
-        f"  taint sanitizers: {len(sanitizers)} row(s)"
-        + (f": {named(sanitizers)}" if sanitizers else ""))
-    lines.append(
-        "  --format json lists every row; `verify-claims --help` says how to "
-        "add your own.")
-    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -355,8 +266,12 @@ def row_format_help() -> str:
     return "\n".join(lines)
 
 
-def taint_vocabulary_help() -> str:
-    """The taint block of ``verify-claims --help``: values, method, rows."""
+def taint_vocabulary_help(methods_paragraph: "str | None" = None) -> str:
+    """The taint block of ``verify-claims --help``: values, method, rows.
+
+    ``methods_paragraph`` replaces the per-language paragraph: ``--show
+    vocabulary`` passes the one derived from the catalogue.
+    """
     labels, zones = source_labels(), sink_zones()
     width = max(len(name) for name in (*labels, *zones))
 
@@ -378,7 +293,7 @@ def taint_vocabulary_help() -> str:
         "shipped overlay. Both lists are generated from the maps the analysis",
         "reads; a value outside them is refused with exit 2.",
         "",
-        taint_methods_help(),
+        methods_paragraph or help_taint_methods(),
         "",
         row_format_help(),
         "",
@@ -388,136 +303,11 @@ def taint_vocabulary_help() -> str:
         "notes that repeat on every run.",
         "",
         "Read offline with --show TOPIC:",
-        _wrapped(list(SHOW_TOPICS), "  "),
+        _wrapped(list(SHOW_TOPIC_SUMMARY), "  "),
         "  hypergumbo verify-claims --show example-claims > claims.yaml",
     ]
     return "\n".join(lines)
 
-
-# ---------------------------------------------------------------------------
-# --show topics
-# ---------------------------------------------------------------------------
-
-
-def _shipped_document(name: str) -> str:
-    return (_DOCS_DIR / name).read_text(encoding="utf-8")
-
-
-def show_example_claims() -> str:
-    """The starter claims file, ready to redirect into ``claims.yaml``."""
-    return _shipped_document("generic-taint-claims.yaml")
-
-
-def show_scope() -> str:
-    """What a verdict does and does not establish (VERIFY-CLAIMS-SCOPE.md)."""
-    return _shipped_document("VERIFY-CLAIMS-SCOPE.md")
-
-
-def overlay_descriptions() -> list[dict[str, Any]]:
-    """Every shipped opt-in taint overlay: its labels, zones and languages."""
-    from .cxx_value_flow import load_value_flow_rows
-    from .taint import shipped_taint_overlays
-    from .yaml_catalogs import read_catalogue_yaml
-
-    described: list[dict[str, Any]] = []
-    for name, (sources, sinks) in sorted(shipped_taint_overlays().items()):
-        source_docs = [read_catalogue_yaml(path) for path in sources]
-        sink_docs = [read_catalogue_yaml(path) for path in sinks]
-        value_rows = load_value_flow_rows([name])
-        zones = {str(doc.get("zone", "")) for doc in sink_docs}
-        for rows in value_rows:
-            zones |= rows.zones()
-        described.append({
-            "name": name,
-            "labels": sorted(
-                {str(doc.get("taint_label", "")) for doc in source_docs} - {""}),
-            "zones": sorted(zones - {""}),
-            "languages": sorted({
-                str(language)
-                for doc, key in (
-                    *((doc, "sources") for doc in source_docs),
-                    *((doc, "sinks") for doc in sink_docs),
-                )
-                for language in (doc.get(key) or {})
-            }),
-            "follows_values": bool(value_rows),
-            "descriptions": [
-                str(doc["description"])
-                for doc in (*source_docs, *sink_docs) if doc.get("description")
-            ],
-        })
-    return described
-
-
-def show_overlays() -> str:
-    """The shipped taint overlays, and that a user cannot add one."""
-    lines = [
-        "Shipped taint overlays. An overlay describes one code base's "
-        "conventions and is",
-        "loaded only when a run names it: verify-claims --taint-overlay NAME.",
-        "",
-    ]
-    for overlay in overlay_descriptions():
-        lines.append(f"{overlay['name']}  ({', '.join(overlay['languages'])})")
-        for description in overlay["descriptions"]:
-            lines.append(textwrap.fill(
-                description, width=_WIDTH, initial_indent="  ",
-                subsequent_indent="  "))
-        lines.append(f"  source_taint labels:        {', '.join(overlay['labels'])}")
-        lines.append(_wrapped(
-            overlay["zones"], "                              ").replace(
-                "                              ",
-                "  prohibited_sink_zone zones: ", 1))
-        lines.append(
-            "  follows the value from the read to its use: "
-            + ("yes" if overlay["follows_values"] else "no (call path only)"))
-        lines.append("")
-    lines += [
-        "A claim names an overlay's label and zone like any other. Without",
-        "the flag they are unknown values, and the claim is refused (exit 2)",
-        "with the overlay that declares them.",
-        "",
-        "You cannot add an overlay: each is a shipped set of files, and one",
-        "half of it says which calls CHECK a value, which a file of yours",
-        "could use to clear a real flow. Your own sources and sinks go in",
-        "--taint-sources / --taint-sinks (`verify-claims --help` has the row",
-        "format); they are matched by call path in a language with no value",
-        "walk.",
-    ]
-    return "\n".join(lines)
-
-
-def show_boundaries() -> str:
-    """Every I/O boundary type and what it means, from the registry."""
-    from .io_boundary_types import IO_BOUNDARY_TYPES
-
-    lines = [
-        "I/O boundary types: the values of a claim's `boundary:`, of",
-        "`io-boundaries --boundary` and of `slice --io-boundary`.",
-        "",
-    ]
-    for spec in sorted(IO_BOUNDARY_TYPES, key=lambda spec: spec.name):
-        lines.append(spec.name + ("" if spec.counts_in_headline else
-                                  "  (listed apart from the total)"))
-        lines.append(textwrap.fill(
-            spec.description, width=_WIDTH, initial_indent="  ",
-            subsequent_indent="  "))
-    return "\n".join(lines)
-
-
-def show_vocabulary() -> str:
-    """Labels, zones, methods and row format: the help's taint block alone."""
-    return taint_vocabulary_help()
-
-
-#: ``verify-claims --show TOPIC``: the topic, and what prints it.
-SHOW_TOPICS: Final[Mapping[str, Callable[[], str]]] = {
-    "example-claims": show_example_claims,
-    "overlays": show_overlays,
-    "boundaries": show_boundaries,
-    "vocabulary": show_vocabulary,
-    "scope": show_scope,
-}
 
 #: One line per topic, for the flag's help and for a bare ``--show``.
 SHOW_TOPIC_SUMMARY: Final[dict[str, str]] = {

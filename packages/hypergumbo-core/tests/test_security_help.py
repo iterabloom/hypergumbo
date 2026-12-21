@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
-from hypergumbo_core import security_help, taint
+from hypergumbo_core import security_help, security_show, taint
 from hypergumbo_core.cli import build_parser, main
 
 
@@ -82,7 +82,7 @@ def test_the_method_per_language_is_the_registry_and_the_catalogue() -> None:
     )
 
     ensure_def_use_extractors_registered()
-    methods = security_help.taint_methods()
+    methods = security_show.taint_methods()
     assert set(methods.value) <= set(registered_ddg_languages())
     assert not set(methods.value) & set(methods.call_path)
     assert methods.of("python") == "value"
@@ -92,6 +92,38 @@ def test_the_method_per_language_is_the_registry_and_the_catalogue() -> None:
     for language in (*methods.value, *methods.call_path):
         assert catalog.sources_for_language(language)
         assert catalog.sinks_for_language(language)
+
+
+def test_the_languages_typed_into_the_help_are_the_derived_ones() -> None:
+    """The help cannot load the catalogue, so it holds a copy; hold it equal."""
+    methods = security_show.taint_methods()
+    assert security_help.HELP_TAINT_METHODS == {
+        "value": methods.value, "call_path": methods.call_path,
+    }
+    assert security_show.show_vocabulary() == security_help.taint_vocabulary_help()
+    for language in ("python", "cpp", "php"):
+        assert security_help.typed_taint_method(language) == methods.of(language)
+
+
+def test_the_help_half_names_nothing_that_loads_the_catalogue() -> None:
+    """``security_help`` is reached by every command's parser.
+
+    A catalogue load imports every analyzer plug-in module, so no function of
+    this module may name one that does, a module-level table included.
+    """
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(security_help))
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    names |= {
+        alias.name for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) for alias in node.names
+    }
+    assert not names & {
+        "load_builtin_taint_catalog", "load_full_taint_catalog", "load_catalog",
+        "compute_dataflow_scope", "taint_methods", "SHOW_TOPICS",
+    }
 
 
 def test_the_parser_does_not_build_the_taint_block() -> None:
@@ -110,8 +142,9 @@ def test_the_help_lists_the_vocabulary_the_method_and_the_row_keys(
     for meanings in security_help.ROW_KEY_MEANING.values():
         for key in meanings:
             assert f"    {key}: " in verify_claims_help
-    methods = security_help.taint_methods()
+    methods = security_show.taint_methods()
     assert ", ".join(methods.value) in verify_claims_help
+    assert ", ".join(methods.call_path) in verify_claims_help
     assert "Call path only" in verify_claims_help
     assert "--format json" in verify_claims_help
     assert "FIVE things raise it" in verify_claims_help
@@ -137,18 +170,18 @@ def test_the_help_names_no_file_a_pip_install_lacks() -> None:
     assert offenders == []
 
 
-@pytest.mark.parametrize("topic", sorted(security_help.SHOW_TOPICS))
+@pytest.mark.parametrize("topic", sorted(security_show.SHOW_TOPICS))
 def test_each_topic_prints_and_needs_no_claims_file(topic: str, capsys) -> None:
     assert main(["verify-claims", "--show", topic]) == 0
     out = capsys.readouterr().out
     assert len(out.splitlines()) > 10
-    assert set(security_help.SHOW_TOPIC_SUMMARY) == set(security_help.SHOW_TOPICS)
+    assert set(security_help.SHOW_TOPIC_SUMMARY) == set(security_show.SHOW_TOPICS)
 
 
 def test_show_with_no_topic_lists_them(capsys) -> None:
     assert main(["verify-claims", "--show"]) == 0
     out = capsys.readouterr().out
-    for topic in security_help.SHOW_TOPICS:
+    for topic in security_show.SHOW_TOPICS:
         assert f"  {topic} " in out
 
 
@@ -173,7 +206,7 @@ def test_the_starter_claims_are_a_valid_claims_file(tmp_path, capsys) -> None:
 
     assert main(["verify-claims", "--show", "example-claims"]) == 0
     printed = capsys.readouterr().out
-    assert printed == security_help.show_example_claims()
+    assert printed == security_show.show_example_claims()
     path = tmp_path / "claims.yaml"
     path.write_text(printed, encoding="utf-8")
     claims = load_claims(path)
@@ -184,7 +217,7 @@ def test_the_starter_claims_are_a_valid_claims_file(tmp_path, capsys) -> None:
 
 
 def test_the_overlay_list_is_what_ships(capsys) -> None:
-    described = {o["name"]: o for o in security_help.overlay_descriptions()}
+    described = {o["name"]: o for o in security_show.overlay_descriptions()}
     assert set(described) == set(taint.shipped_taint_overlays())
     gecko = described["gecko_ipc"]
     assert gecko["labels"] == ["ipc_message"]
@@ -205,7 +238,7 @@ def test_an_unknown_overlay_points_at_the_list() -> None:
 def test_every_boundary_type_is_described(capsys) -> None:
     from hypergumbo_core.io_boundary_types import all_io_boundary_names
 
-    out = security_help.show_boundaries()
+    out = security_show.show_boundaries()
     for name in all_io_boundary_names():
         assert f"\n{name}" in out
 
@@ -218,8 +251,8 @@ def test_the_catalogue_guide_prints_from_the_installation(capsys) -> None:
 
 
 def test_the_shipped_documents_parse() -> None:
-    assert "claims" in yaml.safe_load(security_help.show_example_claims())
-    assert security_help.show_scope().lstrip().startswith(("#", "<!--"))
+    assert "claims" in yaml.safe_load(security_show.show_example_claims())
+    assert security_show.show_scope().lstrip().startswith(("#", "<!--"))
 
 
 def test_the_top_level_help_shows_a_security_workflow() -> None:
