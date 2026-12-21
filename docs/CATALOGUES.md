@@ -7,8 +7,9 @@
 hypergumbo's analyses run on **catalogues**: YAML rows that say which calls
 are I/O, which values are tainted, what makes them safe, what a library
 returns, how a framework dispatches. This page says whose word each row is,
-what that lets it do to a verdict, and how to add your own
-([ADR-0061](adr/0061-catalogue-tiers-for-every-family.md)).
+what that lets it do to a verdict, and how to add your own.
+
+<!-- The tiers are ruled in [ADR-0061](adr/0061-catalogue-tiers-for-every-family.md). -->
 
 ## The four tiers
 
@@ -25,7 +26,7 @@ an I/O row that makes a call count as examined, a library signature that
 types a receiver. A source, a sink, a framework pattern or an I/O detection
 only ever adds. A `module_completeness` grant names an owner path and vouches
 for that path and for the types defined at it, never for a child module or
-package: audit a module's classes before granting it (ADR-0016 §7).
+package: audit a module's classes before granting it.
 
 **What a community row may not do, exactly.** A community I/O row never makes
 a call count as examined, and its `module_completeness` grants and
@@ -36,7 +37,7 @@ a taint branch (`withheld_community_summary`); a community sink's
 `trust_level: trusted` is withheld (`withheld_community_trust`). Community `frameworks`,
 `dataflow_patterns` and `library_signatures` rows are disclosed rather than
 withheld: measured with every one of them removed, they made no verdict
-cleaner, only added structure and flows (ADR-0061 ruling 2).
+cleaner, only added structure and flows.
 
 **A file's tier is its own `provenance:` line**, never the directory it sits
 in or the flag that named it. A community file you copy into your config home,
@@ -55,7 +56,7 @@ line is how you vouch for it, and it is then yours.
 | `cfg_nodes` | 6 | 0 | none | Maps tree-sitter node types to control flow. Without them the CFG for that language is empty, and an empty CFG silently means an empty taint walk. |
 | `taint_sources` | 2 | 2 | `taint_sources.d/` | Declares which values arrive untrusted. Without them a flow has no beginning and nothing is reported, however far the value travels. |
 | `taint_sanitizers` | 1 | 1 | `taint_sanitizers.d/` | Declares what makes a tainted value safe. Without them real flows stay reported after they have been made harmless — noise, not risk. |
-| `taint_sinks` | 2 | 0 | `taint_sinks.d/` | Declares the sinks no I/O boundary can derive — evaluating data as code, writing it into a page as HTML. Without them a claim cannot forbid code or DOM injection at all (ADR-0060). |
+| `taint_sinks` | 2 | 0 | `taint_sinks.d/` | Declares the sinks no I/O boundary can derive — evaluating data as code, writing it into a page as HTML. Without them a claim cannot forbid code or DOM injection at all. |
 | `taint_value_flow` | 0 | 1 | none | Names the argument a C++ read fills and the argument positions that make its value dangerous, for an opt-in overlay. Without them that overlay knows only that one function calls both a read and a copy. |
 | `function_summaries` | 4 | 3 | `function_summaries.d/`, rides the user-supplied caveat | Describes callees whose source is not analysed. A wrong 'terminates' verdict closes a branch that is really open and DELETES a real finding, which is why a user-supplied one rides a caveat. |
 | `url_folding` | 2 | 0 | none | Folds a built URL back to a route pattern. Without them an interpolated URL never matches the route it calls. |

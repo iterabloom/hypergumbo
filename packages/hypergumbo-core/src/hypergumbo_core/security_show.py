@@ -172,7 +172,9 @@ def language_security_text(facts: Mapping[str, Any]) -> list[str]:
 
 
 def _shipped_document(name: str) -> str:
-    return (_DOCS_DIR / name).read_text(encoding="utf-8")
+    from .security_help import for_reader
+
+    return for_reader((_DOCS_DIR / name).read_text(encoding="utf-8"))
 
 
 def show_example_claims() -> str:
