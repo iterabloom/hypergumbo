@@ -1955,7 +1955,7 @@ _SANITIZER_ENTRY_KEYS: Final[frozenset[str]] = frozenset(
 _UNREAD_KEY_REASONS: Final[dict[str, str]] = {
     "attributes": (
         " Attribute sources (document.location, sys.argv) are derived from "
-        "the io_primitives catalogue's attributes: rows (WI-jojis); declare "
+        "the io_primitives catalogue's attributes: rows; declare "
         "the row in an --io-primitives overlay instead."
     ),
 }
@@ -3438,7 +3438,7 @@ TAINT_EDGE_VALUE: Final[dict[str, str]] = {
     ),
     "dispatches_to": (
         "the data a dispatcher hands its handler; not from a TYPE node "
-        "(_dispatch_edge_carries_a_value, INV-putug)"
+        "(_dispatch_edge_carries_a_value)"
     ),
     "module_attr_ref": "the attribute's value, to the code reading it",
 }

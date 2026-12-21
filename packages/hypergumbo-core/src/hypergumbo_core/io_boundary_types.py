@@ -638,5 +638,9 @@ def find_axis_drift(repo_root: Path) -> list[str]:
             "_READ_TARGET_KIND_BOUNDARY:keys",
             # WI-suhug: its write-direction twin, same shape, same rule.
             "_WRITE_TARGET_KIND_BOUNDARY:keys",
+            # ``security_help.BOUNDARY_GLOSS`` is keyed BY io-boundary names
+            # and valued by plain-English phrases: the keys stay checked, and
+            # only the phrases are off this axis.
+            "BOUNDARY_GLOSS:values",
         ),
     )

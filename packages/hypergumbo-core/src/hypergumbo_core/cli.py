@@ -3995,7 +3995,7 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
                 changed = revoking_names if len(revoking) == 1 else f"One of {revoking_names}"
             print(
                 f"  {changed} has changed since you granted this. The grant no "
-                "longer applies (ADR-0045 ruling 7) — review the change, then "
+                "longer applies — review the change, then "
                 "re-run this command to grant it again.",
             )
             return 0
@@ -6890,8 +6890,8 @@ def _print_untraced_disclosure(
         "--boundary external_potential)."
     )
     dependency_note = (
-        " Installed dependency source is not traced by default (ADR-0016 "
-        "§7); set trace_deps = [\"<pkg>\", ...] (or \"all\") in the "
+        " Installed dependency source is not traced by default; "
+        "set trace_deps = [\"<pkg>\", ...] (or \"all\") in the "
         "configuration to trace it, or classify these calls with an "
         "--io-primitives overlay."
         if groups[ECOSYSTEM_THIRD_PARTY] or groups[ECOSYSTEM_UNKNOWN] else ""
@@ -6919,7 +6919,7 @@ def _print_unsupported_languages_notice(
         f"\nNote: no I/O primitive catalog for language(s): {langs}. "
         "Zero boundaries reported for these languages does NOT mean "
         "the code is I/O-free — it means hypergumbo cannot detect I/O "
-        "for this language yet. (INV-javam)",
+        "for this language yet.",
         file=sys.stderr,
     )
 
@@ -8177,7 +8177,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     f"{len(named_community_taint)} of those taint catalogue "
                     f"file(s) declare provenance: community, so they loaded "
                     f"as community rows: they only add, and their sanitizers "
-                    f"never clear a flow (ADR-0061): "
+                    f"never clear a flow: "
                     f"{', '.join(str(p) for p, _, _ in named_community_taint)}.",
                     file=sys.stderr,
                 )
@@ -8869,7 +8869,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             f"\nNote: no taint-flow catalog for language(s): {langs}. "
             "Claims touching these languages are NOT actually verified — "
             "taint-flow has no sources/sinks to trace. Treat 'confirmed' "
-            "verdicts on these languages as inconclusive. (INV-javam)",
+            "verdicts on these languages as inconclusive.",
             file=sys.stderr,
         )
 
@@ -13231,7 +13231,8 @@ are excluded by default — pass --include-tests to see them.
 Reading the output:
   [tier-N NAME]  The supply-chain tier of the code the call lands in:
                  1 first_party, 2 internal_dep, 3 external_dep, 4 derived.
-                 `[tier-3 external_dep]` is a call into a dependency.
+                 `[tier-3 external_dep]` is a call into code outside the
+                 repository: a dependency or the standard library.
   [HIGH RISK]    The call launches another program (subprocess boundary
                  only). A mark for triage, not a finding.
   I/O unknown    The external_potential bucket: calls into code that was not
@@ -13264,7 +13265,7 @@ it could have been; an empty result therefore means no such call was found.
         "--format",
         choices=["text", "json"],
         default="text",
-        help="Output format (default: text). The canonical read-view spelling.",
+        help="Output format (default: text).",
     )
     p_io.add_argument(
         "--json",
@@ -13336,11 +13337,14 @@ it could have been; an empty result therefore means no such call was found.
     # hypergumbo verify-claims
     p_config = sub.add_parser(
         "config",
-        help="Show per-language configuration (dataflow, IO, function summaries)",
+        help="Show per-language configuration (dataflow, IO, taint, function summaries)",
         epilog=(
             "`config` prints the built-in per-language analysis configuration "
             "(dataflow patterns, I/O primitives, function summaries) that ships "
-            "with hypergumbo for the named LANGUAGE. It does not analyze a "
+            "with hypergumbo for the named LANGUAGE. Its security section says "
+            "how far verify-claims follows a value in that language (the value "
+            "walk, the call path only, or not at all) and lists the taint "
+            "sources, sinks and sanitizers loaded for it. It does not analyze a "
             "repository or read a behavior-map substrate, so it accepts neither "
             "a path nor `--input` (unlike the analysis subcommands)."
         ),
@@ -13451,13 +13455,21 @@ Claims file format (YAML):
       constraint:                 # one of two constraint shapes:
         # (a) boundary constraint:
         boundary: net_send        #   a value from the list below
-        must_not_exist: true
-        # max_chains: 5
+        must_not_exist: true      #   or max_chains: N
         # (b) taint-flow constraint:
         # taint_flow:
         #   source_taint: untrusted_input
         #   prohibited_sink_zone: host_fs
-        #   allowed_sanitizers: []
+
+A boundary constraint counts chains: a chain is one function's call to one
+I/O primitive of that type (`hypergumbo io-boundaries --boundary TYPE`
+counts them per primitive). `must_not_exist: true` holds when there are none; `max_chains:
+N` holds when there are N or fewer. Give one of the two: a claim with
+neither (or with `must_not_exist: false` alone) checks nothing and ends
+`inconclusive`. A taint-flow constraint holds when no value carrying
+`source_taint` reaches a call in `prohibited_sink_zone` without passing a
+sanitizer. Sanitizers come from catalogue files (below); the key
+`allowed_sanitizers:` is accepted for older claims files and not read.
 
 """ + _verify_claims_boundary_vocabulary_help() + """
 A top-level `extra_catalogs:` key may name extra catalogue files --
@@ -13485,15 +13497,30 @@ out of memory (the run stopped below HYPERGUMBO_MIN_MEMORY_MB of headroom,
 or an allocation failed; nothing was checked); 141 = broken pipe (the reader
 of stdout went away).
 
-Exit 4 is not a pass: the claim was not checked.
+Exit 4 is not a pass: the claim was not checked, so a clean result on it
+says nothing. The verdict says why after `NOT CONFIRMED:`, and the cause is
+one of these:
+  - the code calls into a library no catalogue row classifies (the commonest:
+    hypergumbo's own rows cover the standard library, so `boto3.client(...)`
+    is unexamined until a row says what it does). Declare its I/O in a file
+    under $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ (`hypergumbo
+    catalog-inventory --guide`, "Adding your own rows"); `hypergumbo
+    init-catalogs` copies the shipped community rows there, which count once
+    you delete a file's `provenance: community` line and so vouch for it;
+  - a language in the repository has no I/O or taint catalogue, or its
+    analyzer produced no calls (the run names it on stderr; `hypergumbo
+    catalog-inventory` lists the languages covered);
+  - the analysis found no calls at all (an empty path, or files no analyzer
+    read);
+  - the claim has no constraint it can check (see the claims file format).
 
 @@EXIT-3@@
 
 In every case the verdict names the entries or the sites, and the JSON envelope
 carries them under each verdict's `caveats`.
 
-A gate written `verify-claims ... || exit 1` therefore FAILS on exit 3 where it
-used to pass. That is deliberate and fail-closed. Read 3 as "held, but here is
+A gate written `verify-claims ... || exit 1` therefore fails on exit 3 as well
+as on 1 and 4. That is deliberate and fail-closed. Read 3 as "held, but here is
 what I could not check" -- and decide per repository whether that is acceptable.
 """
     from .security_help import exit3_help
@@ -13551,7 +13578,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
         "--format",
         choices=["text", "json"],
         default="text",
-        help="Output format (default: text). The canonical read-view spelling.",
+        help="Output format (default: text).",
     )
     p_vc.add_argument(
         "--json",
@@ -13638,8 +13665,8 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "Count taint flows whose SOURCE is test, fixture or migration "
             "code against taint claims. Off by default: a test "
             "that opens a listener is not a network-exposure finding about "
-            "the product, and because a claim verdict is a disjunction a "
-            "single such flow held whole claims at 'violated'. Excluded "
+            "the product, and one such flow is enough to make a whole claim "
+            "'violated'. Excluded "
             "flows are always disclosed per-verdict in 'excluded_flows', "
             "never silently dropped."
         ),
