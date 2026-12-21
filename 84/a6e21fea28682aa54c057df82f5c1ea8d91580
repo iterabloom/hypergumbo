@@ -1,0 +1,3 @@
+Original commit body from b0bceeb6c17d5b261281d28b2893ef538bbfb6b9:
+
+Changelog audit of [Unreleased], for the reader: 230 to 108 words for the 10 commits since v11.4.0. Nothing was missing against the path-filtered log. The summary claimed a mistyped catalogue row no longer reads as a clean result; the row is reported and the verdict is unchanged, and the section now says that. Bullets are merged by what a reader runs. The diff against v11.4.0 touches [Unreleased] only. The tracker changelog has no commit since 0.13.0 and is unchanged.
