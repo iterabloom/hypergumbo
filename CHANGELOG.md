@@ -25,6 +25,7 @@ The security commands teach their own use after a `pip install`, and mistyped fi
 
 ### Changed
 
+- **A `start_at: callee` source row counts even when nothing in the repository calls the function**, so a framework's handler is followed.
 - **`verify-claims` lists your catalogue rows that match no call**; verdicts are unchanged.
 - **`io-boundaries --boundary` and `--primitive` exit 2 on an unknown value.**
 

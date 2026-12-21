@@ -2924,9 +2924,6 @@ class UnmatchedUserRow(NamedTuple):
     row would have derived: a source's label, a sink's zone, a sanitizer's
     input label. ``named_for_this_run`` says a flag or the claims file named
     the row's file, as against the user's persistent ``taint_*.d/``.
-    ``declared_but_never_called`` is the one case where the name is right: a
-    ``start_at: callee`` source whose function is declared in the repository
-    and that no call reaches (:func:`_is_declared_but_never_called`).
     ``same_name_calls_recorded_under`` is the repair for the commonest
     mistake: the modules under which calls of the row's own NAME were
     recorded in this run (:func:`_modules_of_calls_named`).
@@ -2937,7 +2934,6 @@ class UnmatchedUserRow(NamedTuple):
     qualified_name: str
     declares: str
     named_for_this_run: bool
-    declared_but_never_called: bool = False
     same_name_calls_recorded_under: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
@@ -2989,8 +2985,8 @@ def user_rows_matching_no_call(
     "matched" means what it means there. Asking alone is slightly generous:
     where a shipped row of the same name would win the call, the user's row
     still counts as matched. The report is for rows that could match nothing,
-    which that never hides. A callee-seeded source whose function is declared
-    here and never called is reported as that, not as a wrong name.
+    which that never hides. A callee-seeded source is matched by its
+    declaration too, as it is minted (:func:`_uncalled_callee_seeds`).
 
     ``edges`` and ``ambiguous_names`` are the ones the language's propagation
     ran on, so a row is judged against what the run saw.
@@ -3007,11 +3003,11 @@ def user_rows_matching_no_call(
         index = _build_callee_index([row])
         if any(_row_of(index, edge, ambiguous_names, language) for edge in calls):
             continue
+        if isinstance(row, TaintSource) and _uncalled_callee_seeds(
+                calls, [row], (), ambiguous_names, language):
+            continue
         unmatched.append(_unmatched(
             catalog, role, language, row.qualified_name, declares,
-            declared_but_never_called=(
-                isinstance(row, TaintSource) and _is_declared_but_never_called(
-                    row, calls, ambiguous_names, language)),
             recorded_under=_modules_of_calls_named(row.name, calls, language),
         ))
     for sanitizer in catalog._user_sanitizers.get(language, ()):
@@ -3031,13 +3027,11 @@ def user_rows_matching_no_call(
 
 def _unmatched(
     catalog: TaintCatalog, role: str, language: str, qualified_name: str,
-    declares: str, *, declared_but_never_called: bool = False,
-    recorded_under: tuple[str, ...] = (),
+    declares: str, *, recorded_under: tuple[str, ...] = (),
 ) -> UnmatchedUserRow:
     key = (role, language, qualified_name, declares)
     return UnmatchedUserRow(
-        *key, key in catalog._run_named_user_rows, declared_but_never_called,
-        recorded_under)
+        *key, key in catalog._run_named_user_rows, recorded_under)
 
 
 def user_rows_in_unanalysed_languages(
@@ -4237,44 +4231,70 @@ def find_source_callers(
                     and _taints_a_value(sibling)):
                 callers.append((edge["src"], edge["dst"], sibling))
 
+    callers.extend(_uncalled_callee_seeds(
+        edges, sources, callers, ambiguous_names, language))
+
     # One expression, one flow (INV-sukoh). ``os.environ.get(...)`` emits an
     # attribute-reference edge AND a call edge, so the parent row and its own
     # slot-family row both match the single read.
     return subsume_slot_family_parents(callers)
 
 
-def _is_declared_but_never_called(
-    row: TaintSource,
-    calls: Sequence[dict[str, Any]],
+def _uncalled_callee_seeds(
+    edges: Sequence[dict[str, Any]],
+    sources: Sequence[TaintSource],
+    minted: Sequence[tuple[str, str, TaintSource]],
     ambiguous_names: frozenset[str],
     language: str,
-) -> bool:
-    """Is a callee-seeded ``row``'s function declared here with no call into it?
+) -> list[tuple[str, str, TaintSource]]:
+    """``(symbol, symbol, row)`` for each callee-seeded row no call edge minted.
 
-    A CALLEE-SEEDED ROW TAKES EFFECT ONLY WHERE A CALL REACHES IT (INV-zuhig).
-    :func:`find_source_callers` mints on call-shaped edges, a callee-seeded
-    row included, and a bare reference at a registration site is deliberately
-    not one: it is not evidence the handler runs. So an entry point the
-    repository never calls itself (a framework's handler no linker
-    recognises, the target of generated code) is a declared source that mints
-    nothing.
+    A CALLEE-SEEDED ROW NAMES A DECLARATION, NOT A CALL (ADR-0017 §2a,
+    ``start_at``; owner ruling, WI-joliz). Where a call-shaped edge reaches
+    the declared function, that edge mints it. An entry point the repository
+    never calls itself (a framework's handler no linker recognises, the target
+    of generated code) has no such edge, and keyed on the edge alone it was a
+    declared source that minted nothing: the claim read ``confirmed``.
 
-    That is a rule, and its cost is a claim that finds no flow and does not
-    say why. This predicate lets the census of unmatched rows
-    (:func:`user_rows_matching_no_call`) name the case apart from a misspelled
-    row: the name is right, and what is missing is the call. The function is
-    looked for among the symbols that MAKE a taint-carrying call, matched as
-    if called, through the same matcher: one that calls nothing reaches no
-    sink, so nothing is lost by not seeing it. Asked only of a row no edge
-    matched.
+    THE ROW IS THE EVIDENCE, NOT THE GRAPH. INV-zuhig's boundary stands: a
+    bare ``references`` edge at a registration site is not evidence the
+    handler runs, it is not a taint edge, and nothing is minted at it. What
+    differs here is who is speaking. A row with ``start_at: callee`` is the
+    user's statement that the function is an entry point, and no edge the
+    analyzer finds or fails to find bears on that.
+
+    So each function that makes a taint-carrying call is matched against the
+    callee-seeded rows as if called, through the same matcher and its gates.
+    A function that calls nothing reaches no sink and is not asked. The triple
+    names the function as its own caller: the seed and the finding's source
+    symbol are both the declaration. One mint per ``(function, label)``, and
+    none where an edge already minted that pair, so a called entry point's
+    findings are what they were.
     """
-    if _seeds_at_caller(row):
-        return False
-    index = _build_callee_index([row])
-    return any(
-        _row_of(index, {"src": symbol, "dst": symbol}, ambiguous_names, language)
-        for symbol in dict.fromkeys(edge["src"] for edge in calls)
-    )
+    by_label: dict[str, list[TaintSource]] = defaultdict(list)
+    for source in sources:
+        if not _seeds_at_caller(source):
+            by_label[source.taint_label].append(source)
+    if not by_label:
+        return []
+    seen = {
+        (callee, row.taint_label)
+        for _caller, callee, row in minted if not _seeds_at_caller(row)
+    }
+    symbols = list(dict.fromkeys(
+        edge["src"] for edge in edges if _is_taint_call_edge(edge)))
+    seeds: list[tuple[str, str, TaintSource]] = []
+    for label, rows in by_label.items():
+        index = _build_callee_index(rows)
+        for symbol in symbols:
+            if (symbol, label) in seen:
+                continue
+            row = _row_of(
+                index, {"src": symbol, "dst": symbol}, ambiguous_names, language)
+            if row is not None:
+                seen.add((symbol, label))
+                seeds.append((symbol, symbol, row))
+    return seeds
 
 
 def _taints_a_value(source: TaintSource) -> bool:

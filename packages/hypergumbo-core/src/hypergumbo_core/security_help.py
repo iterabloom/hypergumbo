@@ -194,8 +194,7 @@ ROW_KEY_MEANING: Final[dict[str, dict[str, str]]] = {
         "start_at": (
             "caller (default): taint starts where the function is called. "
             "callee: the function is an entry point and everything it calls "
-            "is reached; takes effect only where a call or a recognised "
-            "framework dispatch reaches the function"
+            "is reached, whether or not the repository calls it"
         ),
         "notes": "free text, not read",
     },

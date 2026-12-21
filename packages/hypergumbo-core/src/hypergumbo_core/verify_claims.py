@@ -6318,14 +6318,6 @@ def _displaced_shipped_entries(
     return sorted(set(hits))
 
 
-#: Said where a declared-but-never-called row is reported.
-UNCALLED_ENTRY_POINT_EXPLANATION = (
-    "A `start_at: callee` row takes effect only where a call or a recognised "
-    "framework dispatch reaches the function, so an entry point nothing in "
-    "the repository calls is not followed."
-)
-
-
 def unmatched_user_rows_dict(
     rows: Sequence[Any], languages_not_analysed: Mapping[str, int],
 ) -> dict[str, Any]:
@@ -6477,9 +6469,7 @@ def render_unmatched_user_rows_text(
         for row in rows:
             lines.append(
                 f"  {row.role.ljust(9)}  {row.language}  {row.qualified_name}"
-                f"  ({row.declares})"
-                + ("  -- declared here, never called"
-                   if row.declared_but_never_called else ""))
+                f"  ({row.declares})")
             if row.same_name_calls_recorded_under:
                 leaf = row.qualified_name.replace("::", ".").rsplit(".", 1)[-1]
                 lines.append(
@@ -6498,8 +6488,6 @@ def render_unmatched_user_rows_text(
             "can read confirmed",
             "  above while the row meant to feed it derived nothing.",
         ]
-        if any(row.declared_but_never_called for row in rows):
-            lines.append(f"  {UNCALLED_ENTRY_POINT_EXPLANATION}")
     if languages_not_analysed:
         shown = ", ".join(
             f"{language} ({count})"
