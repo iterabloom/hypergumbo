@@ -1069,13 +1069,44 @@ def test_filter_primitive(tmp_path: Path, capsys) -> None:
 
 
 def test_filter_primitive_no_match(tmp_path: Path, capsys) -> None:
-    """--primitive with non-matching name shows no results."""
+    """--primitive naming a catalogued primitive the repo never calls shows no results."""
     bmap = _make_behavior_map(**_SINGLE_FS_READ)
-    args = _make_args(tmp_path, bmap, primitive="nonexistent.func")
+    args = _make_args(tmp_path, bmap, primitive="subprocess.run")
 
-    cmd_io_boundaries(args)
+    assert cmd_io_boundaries(args) == 0
     out = capsys.readouterr().out
     assert "No I/O boundary calls detected" in out
+
+
+def test_misspelled_boundary_is_refused_with_the_valid_values(
+    tmp_path: Path, capsys,
+) -> None:
+    """A --boundary value that names no boundary type exits 2 and lists them.
+
+    An empty map with exit 0 would read as "this repository does no such
+    I/O", which a typo cannot establish.
+    """
+    bmap = _make_behavior_map(**_MULTI_BOUNDARY)
+    args = _make_args(tmp_path, bmap, boundary="subproces")
+
+    assert cmd_io_boundaries(args) == 2
+    captured = capsys.readouterr()
+    assert "No I/O boundary calls detected" not in captured.out
+    assert "'subproces' is not a known" in captured.err
+    assert "Did you mean: subprocess" in captured.err
+    assert "fs_write" in captured.err and "net_recv" in captured.err
+
+
+def test_misspelled_primitive_is_refused(tmp_path: Path, capsys) -> None:
+    """A --primitive no loaded catalogue row and no call in the map names exits 2."""
+    bmap = _make_behavior_map(**_MULTI_BOUNDARY)
+    args = _make_args(tmp_path, bmap, primitive="subprocess.rum")
+
+    assert cmd_io_boundaries(args) == 2
+    captured = capsys.readouterr()
+    assert "No I/O boundary calls detected" not in captured.out
+    assert "'subprocess.rum' is not a known" in captured.err
+    assert "subprocess.run" in captured.err
 
 
 def test_filter_primitive_json(tmp_path: Path, capsys) -> None:
