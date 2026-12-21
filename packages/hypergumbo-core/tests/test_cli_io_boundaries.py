@@ -1644,7 +1644,8 @@ def test_cmd_io_boundaries_emits_notice_for_unsupported_language(
     assert "brainfuck" in err
     assert "no I/O primitive catalog" in err
     assert "does NOT mean" in err  # the key "don't misread zero" framing
-    assert "INV-javam" in err
+    # A warning a user reads cites no tracker item (WI-surur).
+    assert "INV-" not in err
 
 
 def test_cmd_io_boundaries_json_output_exposes_unsupported_languages(

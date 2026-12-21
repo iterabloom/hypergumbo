@@ -509,7 +509,7 @@ def _validate_catalog_dict(
     if status == "complete":
         raise ValueError(
             f"Catalog for {language!r} declares status='complete', which "
-            f"asserted a coverage claim nothing ever checked (INV-titih). "
+            f"asserted a coverage claim nothing ever checked. "
             f"Use 'provenance_declared' — validated as exactly a citation "
             f"check (https URL on an allowlisted documentation host). "
             f"Per-module coverage is claimed via module_completeness.",
@@ -1357,7 +1357,7 @@ class IoBoundaryCatalog:
                 f"{declared} but not on {missing}. It is a property of the "
                 f"primitive, so every row for it must agree — a half-declared "
                 f"pair silently reintroduces the row-order dependence "
-                f"(INV-zumin) it exists to remove."
+                f"it exists to remove."
             )
         if not flags.pop():
             return set()
@@ -2508,7 +2508,7 @@ def validate_default_overlays(paths: "Sequence[Path]") -> None:
                 f"{path}: a shipped default overlay declares provenance "
                 f"{data.get('provenance')!r}; it must be "
                 f"'{PROVENANCE_COMMUNITY}', since hypergumbo ships these rows "
-                f"without maintaining them (ADR-0061 ruling 3)"
+                f"without maintaining them"
             )
         if not data.get("retrieved"):
             raise DefaultOverlayError(
@@ -3888,7 +3888,7 @@ def multi_boundary_reason(
             f"{qualified_name}: rows disagree about `boundary_ruling` "
             f"({declared}). It is a property of the primitive, so every row "
             f"for it must agree — a half-declared pair silently reintroduces "
-            f"the row-order dependence (INV-zumin/INV-vaduk) it exists to "
+            f"the row-order dependence it exists to "
             f"remove."
         )
     return rulings.pop()

@@ -55,6 +55,37 @@ def _wrapped(items: Sequence[str], indent: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+#: What each boundary a shipped label or zone derives from means, in a few
+#: words, so the label and zone lists read without a trip to ``--show
+#: boundaries``. Keyed by boundary name; ``test_security_help.py`` requires
+#: an entry for every boundary the source-label and sink-zone maps name, so a
+#: boundary added to either map fails until it is glossed here.
+BOUNDARY_GLOSS: Final[dict[str, str]] = {
+    "browser_storage_write": "write browser storage (localStorage)",
+    "command_line_read": "read the program's command line",
+    "db_read": "read a database",
+    "db_write": "write a database",
+    "env_read": "read environment variables or deployment config",
+    "env_write": "set environment variables",
+    "fs_write": "write a file",
+    "host_info_read": "read host details (hostname, user, clock)",
+    "ipc_recv": "receive from another process (stdin, a pipe)",
+    "ipc_send": "send to another process (a pipe, a local socket)",
+    "logging": "write stdout or stderr",
+    "navigation_read": "read the page URL or referrer",
+    "net_recv": "receive network data",
+    "net_send": "send network data",
+    "process_send": "message an actor or runtime process",
+    "subprocess": "launch a program",
+}
+
+
+def _calls_that(boundaries: Sequence[str]) -> str:
+    """``calls that read a database (db_read), ...`` for a label or zone."""
+    return "calls that " + ", ".join(
+        f"{BOUNDARY_GLOSS.get(b, b)} ({b})" for b in boundaries)
+
+
 def source_labels() -> dict[str, str]:
     """Each shipped ``source_taint`` label, and where it comes from.
 
@@ -69,7 +100,7 @@ def source_labels() -> dict[str, str]:
     for boundary, label in AUTO_SOURCE_LABEL_MAP.items():
         by_label.setdefault(label, []).append(boundary)
     origin = {
-        label: "calls classified " + ", ".join(boundaries)
+        label: _calls_that(boundaries)
         for label, boundaries in by_label.items()
     }
     for path in sorted(_TAINT_SOURCES_DIR.glob("*.yaml")):
@@ -87,7 +118,7 @@ def sink_zones() -> dict[str, str]:
     for boundary, (zone, _trust) in AUTO_SINK_ZONE_MAP.items():
         by_zone.setdefault(zone, []).append(boundary)
     origin = {
-        zone: "calls classified " + ", ".join(boundaries)
+        zone: _calls_that(boundaries)
         for zone, boundaries in by_zone.items()
     }
     for zone in shipped_non_boundary_sink_zones():

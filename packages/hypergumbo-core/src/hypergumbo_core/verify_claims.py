@@ -1025,7 +1025,7 @@ def _apply_sink_zone_gap(verdict: ClaimVerdict, gap: SinkZoneGap) -> ClaimVerdic
             reasons.append(
                 f"language(s) {langs} ha{'s' if len(gap.community_only_languages) == 1 else 've'} "
                 f"only community rows in the '{gap.zone}' zone, which may add "
-                f"findings but never make a verdict cleaner (ADR-0061 ruling 2)"
+                f"findings but never make a verdict cleaner"
             )
         return _require_coverage_to_confirm(verdict, "; ".join(reasons))
     if not gap.unreached_shapes:
@@ -1267,16 +1267,16 @@ def _withhold_for_unseeded_ingress(
             f"{len(handlers)} request handler(s) receive network data that no "
             f"net_recv crossing represents ({_render_capped_names(list(handlers))}): "
             f"the framework hands each its request as a parameter or a framework "
-            f"global, which the I/O boundary map records no crossing for (ADR-0049 "
-            f"ruling 3), so the arrival is disclosed here rather than counted"
+            f"global, which the I/O boundary map records no crossing for, "
+            f"so the arrival is disclosed here rather than counted"
         )
     else:
         reason = (
             f"{len(handlers)} request handler(s) receive network data that no "
             f"taint source represents ({_render_capped_names(list(handlers))}): "
             f"the framework hands each its request as a parameter or a framework "
-            f"global, which this analysis does not seed as a source (ADR-0049 "
-            f"ruling 3), so what the handler does with that data was never examined"
+            f"global, which this analysis does not seed as a source, "
+            f"so what the handler does with that data was never examined"
         )
     if verdict.verdict in CONFIRMING_VERDICTS:
         return _require_coverage_to_confirm(verdict, reason)
@@ -3079,7 +3079,7 @@ def render_catalog_provenance_text(provenance: dict[str, Any]) -> list[str]:
             "figure is a floor on",
         )
         lines.append(
-            "  scrutiny and not a measure of it (INV-nular).",
+            "  scrutiny and not a measure of it.",
         )
         lines.append(
             "  Enforced mechanically: a name whose DIRECTION contradicts its "
@@ -3186,7 +3186,7 @@ def render_catalog_provenance_text(provenance: dict[str, Any]) -> list[str]:
             "never clears a flow, a",
         )
         lines.append(
-            "  completeness grant never applies (ADR-0061). Delete the line to "
+            "  completeness grant never applies. Delete the line to "
             "vouch for a file:",
         )
         for entry in named_community:
@@ -3205,7 +3205,7 @@ def render_catalog_provenance_text(provenance: dict[str, Any]) -> list[str]:
             "so their completeness",
         )
         lines.append(
-            "  grants did not apply (ADR-0061); delete the line to vouch for "
+            "  grants did not apply; delete the line to vouch for "
             "a file:",
         )
         for grant in withheld:
@@ -3252,7 +3252,7 @@ def render_catalog_provenance_text(provenance: dict[str, Any]) -> list[str]:
         "  boundary claimed. Where a claims-file catalogue ships inside the "
         "analysed repo,",
     )
-    lines.append("  the repository is supplying its own criteria (INV-zosun).")
+    lines.append("  the repository is supplying its own criteria.")
 
     # INV-tabaf: the ONE line that needs naming by MODULE. Everything else a
     # user writes ADDS knowledge; a completeness grant converts the ABSENCE of
@@ -5554,7 +5554,9 @@ def _call_production_coverage(
     unclassified = _unclassified_modules_clause(
         adjudication.unknown, adjudication.unvouched_only, catalogs,
     )
-    untraced_clause = _untraced_dependency_clause(adjudication.untraced, catalogs)
+    untraced_clause = _untraced_dependency_clause(
+        adjudication.untraced, catalogs,
+    ) + _unclassified_remedy(adjudication.unknown, adjudication.unvouched_only)
     # Launches first, then evaluations: one channel, because both are total
     # opacity and every consumer of ``opaque_sites`` already handles it.
     opaque = launches + sorted(evaluations)
@@ -5656,6 +5658,35 @@ def _unclassified_modules_clause(
     return " and ".join(parts)
 
 
+def _unclassified_remedy(
+    unknown: "AbstractSet[str]", unvouched_only: "AbstractSet[str]",
+) -> str:
+    """What the reader can do about the modules the coverage reason names.
+
+    A module no row classifies needs rows of the reader's own, and one only
+    community rows classify needs the reader to vouch for those rows. The
+    sentence names the errand for each group present, and the command that
+    prints the catalogue guide where both are written up, so a withheld
+    verdict ends with a next step rather than only a cause.
+    """
+    errands = []
+    if set(unknown) - set(unvouched_only):
+        errands.append(
+            "declare what those calls do in an io_primitives.d/ file of your own"
+        )
+    if unvouched_only:
+        errands.append(
+            "vouch for a community file by copying it there and deleting its "
+            "`provenance: community` line"
+        )
+    if not errands:
+        return ""
+    return (
+        f". To have them examined, {' or '.join(errands)} "
+        f"(`hypergumbo catalog-inventory --guide`)"
+    )
+
+
 def _untraced_dependency_clause(
     untraced: "AbstractSet[str]", catalogs: dict[str, IoBoundaryCatalog],
 ) -> str:
@@ -5675,7 +5706,7 @@ def _untraced_dependency_clause(
     return (
         f"; {len(untraced)} of them are untraced dependency source ({names}): "
         f"the analysis did not read their code, so their I/O is unknown, not "
-        f"absent (ADR-0016 §7)"
+        f"absent"
     )
 
 
@@ -7293,7 +7324,7 @@ def _verify_taint_claim_uncredited(
             "detail": (
                 f"{_withheld_flows} of these flow(s) pass through a sanitizer "
                 f"from a COMMUNITY catalogue file, which hypergumbo ships "
-                f"without maintaining and does not credit (ADR-0061): "
+                f"without maintaining and does not credit: "
                 f"{', '.join(_withheld)}. Vouched for, it would have cleared "
                 f"them. To vouch for one, copy its file into "
                 f"$XDG_CONFIG_HOME/hypergumbo/taint_sanitizers.d/ and delete "
@@ -7310,7 +7341,7 @@ def _verify_taint_claim_uncredited(
                 f"catalogue file that would end a taint branch -- "
                 f"{', '.join(sorted(withheld_community_summaries))} -- and "
                 f"hypergumbo does not let an unmaintained row remove a "
-                f"finding (ADR-0061), so the walk kept those branches open. "
+                f"finding, so the walk kept those branches open. "
                 f"Run-scoped: it names every such summary the run's call "
                 f"graph reaches, which may include one no reported flow "
                 f"crossed. To vouch for one, copy its file into "
@@ -7328,7 +7359,7 @@ def _verify_taint_claim_uncredited(
             "detail": (
                 f"These flow(s) reach a sink a COMMUNITY catalogue file "
                 f"declares trust_level: trusted, which hypergumbo ships "
-                f"without maintaining and does not credit (ADR-0061): "
+                f"without maintaining and does not credit: "
                 f"{', '.join(_withheld_trust)}. Vouched for, it would have "
                 f"set them aside. To vouch for one, copy its file into "
                 f"$XDG_CONFIG_HOME/hypergumbo/taint_sinks.d/ and delete its "
@@ -7548,7 +7579,7 @@ def _disclose_scoped_blindness(
         f"claim: its source label '{label}' is declared only in "
         f"{', '.join(scoped.origin_languages) or 'no language'}, so a flow it "
         f"forbids cannot START there, and no call edge enters them from code a "
-        f"flow can be in (WI-rusil). A flow that crosses into them "
+        f"flow can be in. A flow that crosses into them "
         f"does so through a subprocess launch or a network or IPC call, which "
         f"the sink zones of those names judge."
     ))
@@ -7729,5 +7760,5 @@ def _disclose_untraced_vouch(
         f"{verdict.details} Rests on an overlay's module_completeness grant "
         f"for module(s) whose source this analysis did not read ({named}): "
         f"the dependency source was not traced -- the grant, not a trace, "
-        f"vouches for their I/O (ADR-0016 §7)."
+        f"vouches for their I/O."
     ))
