@@ -14,21 +14,19 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Summary
 
-The security commands can be learned from their own help on a `pip install`, and a mistyped filter or catalogue row no longer reads as a clean result.
+The security commands teach their own use after a `pip install`, and mistyped filters or catalogue rows are reported.
 
 ### Added
 
-- **`verify-claims --help` lists every taint label and sink zone, how far a flow is followed in each language, and the format and keys of a catalogue row**, generated from the code the analysis reads.
-- **`verify-claims --show TOPIC`** prints documents that ship in the package: starter claims, the taint overlays, what each boundary type means, and what a verdict establishes. `catalog-inventory --guide` prints the catalogue guide.
-- **The text view of a taint verdict shows each flow's route**; `--brief` drops the notes that repeat on every run.
-- `config LANGUAGE` says what security analysis runs for the language: the I/O catalogue's status, the taint method and the shipped rows.
-- The top-level help shows a security workflow, and `io-boundaries --help` explains its tags.
+- **`verify-claims --help` lists every taint label, sink zone and row key**, and each language's taint method.
+- **`verify-claims --show TOPIC` prints shipped documents** (starter claims, overlays, boundaries); `catalog-inventory --guide` prints the catalogue guide.
+- Taint verdicts show each flow's route; `--brief` drops repeated notes.
+- `config LANGUAGE` reports its security analysis; the top-level help shows a security workflow.
 
 ### Changed
 
-- **A catalogue row of yours that matches no call is reported**, in text and under `unmatched_user_rows` in JSON, with the module the function's calls were recorded under. Verdicts and exit codes are unchanged.
-- **`io-boundaries --boundary` and `--primitive` exit 2 for a value that names nothing**, where they printed an empty map and exited 0.
-- The help no longer cites pages under `docs/`, which a `pip install` does not carry.
+- **`verify-claims` lists your catalogue rows that match no call**; verdicts are unchanged.
+- **`io-boundaries --boundary` and `--primitive` exit 2 on an unknown value.**
 
 ## [11.4.0] - 2026-12-20
 
