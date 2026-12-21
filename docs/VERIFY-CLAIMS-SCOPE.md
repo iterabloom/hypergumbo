@@ -36,7 +36,15 @@ Bad input never combines with a verdict: the run stops before any claim is
 checked.
 
 **Exit 4 is not a pass: the claim was not checked.** It is the one most often
-mistaken for success in a shell pipeline.
+mistaken for success in a shell pipeline. The verdict says why after
+`NOT CONFIRMED:`. The commonest cause is a call into a library no catalogue
+row classifies (hypergumbo's own rows cover the standard library): declare
+what the library does in a file under `$XDG_CONFIG_HOME/hypergumbo/io_primitives.d/`
+(`hypergumbo catalog-inventory --guide`), or vouch for a community file
+`hypergumbo init-catalogs` copied there by deleting its `provenance: community`
+line. The other causes: a language with no I/O or taint catalogue, or whose
+analyzer produced no calls; an analysis that found no calls at all; a claim
+with no constraint it can check.
 
 **A gate written `verify-claims … || exit 1` fails on exit 3.** That is
 deliberate and fail-closed. If you want caveated verdicts to pass, accept `3`
