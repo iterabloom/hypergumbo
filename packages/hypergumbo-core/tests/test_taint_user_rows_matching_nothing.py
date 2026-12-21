@@ -534,3 +534,59 @@ def test_a_method_row_called_on_an_untyped_receiver_leans_on_the_scope_caveat(
     kinds = {caveat["kind"]: caveat for caveat in verdict["caveats"]}
     assert "unmatched_user_row" not in kinds
     assert "all_files" in kinds["unknown_receiver_scope"]["entries"]
+
+
+_CRM = '''\
+from crm import client
+
+
+def save(path):
+    record = client.fetch_record(1)
+    with open(path, "w") as handle:
+        handle.write(record)
+'''
+
+_WRONG_MODULE_ROW = """\
+taint_label: customer_data
+sources:
+  python:
+    - module: crm.klient
+      functions: [fetch_record]
+"""
+
+
+def test_a_row_with_the_wrong_module_qualifies_and_says_where_the_calls_are(
+    tmp_path, monkeypatch, capsys,
+) -> None:
+    """The function is called, under ``crm.client``; the row says ``crm.klient``.
+
+    Calls of the row's name exist and the row did not match them, so the name
+    is not verified. The caveat says that, and the row carries the module to
+    copy.
+    """
+    import json
+
+    from hypergumbo_core.cli import main
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(_CRM, encoding="utf-8")
+    claims = tmp_path / "claims.yaml"
+    claims.write_text(_CLAIM, encoding="utf-8")
+    row = tmp_path / "sources.yaml"
+    row.write_text(_WRONG_MODULE_ROW, encoding="utf-8")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    main(["verify-claims", str(repo), "--claims", str(claims),
+          "--taint-sources", str(row), "--json"])
+    envelope = json.loads(capsys.readouterr().out)
+    (unmatched,) = envelope["unmatched_user_rows"]["rows"]
+    assert unmatched["same_name_calls_recorded_under"] == ["crm.client"]
+    assert unmatched["standing"] == "qualifies"
+    (verdict,) = envelope["verdicts"]
+    (caveat,) = [
+        c for c in verdict["caveats"] if c["kind"] == "unmatched_user_row"]
+    assert caveat["entries"] == [
+        "python:crm.klient.fetch_record [source/customer_data]"]
+    assert "Calls of the same name exist" in caveat["detail"]
+    assert "No call and no declaration" not in caveat["detail"]
