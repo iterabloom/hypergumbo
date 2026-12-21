@@ -155,6 +155,7 @@ def test_a_row_serialises_for_the_json_view(tmp_path: Path) -> None:
         "qualified_name": "crm.klient.fetch_record_typo",
         "declares": "customer_data", "named_for_this_run": True,
         "same_name_calls_recorded_under": [],
+        "declared_in_repository": False,
     }
 
 
@@ -252,30 +253,35 @@ def test_the_correct_row_is_a_violation(tmp_path, monkeypatch, capsys) -> None:
     assert "matched no call" not in out
 
 
-def test_a_misspelled_row_is_reported_and_the_verdict_is_what_it_was(
+def test_a_misspelled_row_named_for_the_run_qualifies_the_verdict(
     tmp_path, monkeypatch, capsys,
 ) -> None:
-    """One wrong letter turns exit 1 into exit 0; the report is what says so.
+    """One wrong letter must not turn exit 1 into a plain exit 0 (WI-lagim).
 
-    The row mints nothing, so the claim reads ``confirmed``. The census does
-    not move the verdict (whether it should qualify one is the owner's
-    ruling, since it would change exit codes); it puts the row in the
-    envelope, which a consumer can gate on.
+    No call and no declaration is named ``handlr``, so the tool cannot tell
+    a misspelling from a function the repository does not use. The row was
+    handed to this run about this repository: the verdict is qualified
+    (exit 3) and names it.
     """
     import json
 
     code, out = _run(
         tmp_path, monkeypatch, capsys, "--format", "json", name="handlr")
     envelope = json.loads(out)
-    assert code == 0
+    assert code == 3
     (verdict,) = envelope["verdicts"]
-    assert verdict["verdict"] == "confirmed" and verdict["caveats"] == []
+    assert verdict["verdict"] == "confirmed_with_caveats"
+    (caveat,) = [
+        c for c in verdict["caveats"] if c["kind"] == "unmatched_user_row"]
+    assert caveat["entries"] == ["python:app.handlr [source/customer_data]"]
     assert envelope["unmatched_user_rows"] == {
         "rows": [{
             "role": "source", "language": "python",
             "qualified_name": "app.handlr", "declares": "customer_data",
             "named_for_this_run": True,
             "same_name_calls_recorded_under": [],
+            "declared_in_repository": False,
+            "standing": "qualifies",
         }],
         "languages_not_analysed": {},
     }
@@ -296,25 +302,85 @@ def test_an_entry_point_nothing_calls_is_followed(
     assert "path: webhook (app.py:" in out
 
 
-def test_the_text_view_names_the_row(tmp_path, monkeypatch, capsys) -> None:
-    _code, out = _run(tmp_path, monkeypatch, capsys, name="handlr")
-    assert "1 catalogue row(s) of yours matched no call" in out
-    assert "source     python  app.handlr  (customer_data)" in out
-    assert "THE VERDICTS AND THE EXIT CODE DO NOT REFLECT THIS" in out
-
-
-def test_a_row_from_the_users_own_directory_is_reported_too(
+def test_the_text_view_names_the_row_and_its_standing(
     tmp_path, monkeypatch, capsys,
 ) -> None:
-    """A persistent ``taint_sources.d/`` row is listed, and marked as such."""
-    import json
+    code, out = _run(tmp_path, monkeypatch, capsys, name="handlr")
+    assert code == 3
+    assert "CAVEAT (unmatched_user_row)" in out
+    assert "1 catalogue row(s) of yours matched no call" in out
+    assert (
+        "source     python  app.handlr  (customer_data)"
+        "  -- not verified: qualifies claims on customer_data") in out
 
-    _code, out = _run(
-        tmp_path, monkeypatch, capsys, "--format", "json", name="handlr",
-        channel=True)
-    (row,) = json.loads(out)["unmatched_user_rows"]["rows"]
-    assert row["qualified_name"] == "app.handlr"
-    assert row["named_for_this_run"] is False
+
+def test_a_row_from_the_users_own_directory_is_listed_and_qualifies_nothing(
+    tmp_path, monkeypatch, capsys,
+) -> None:
+    """A persistent ``taint_sources.d/`` holds rows for many repositories.
+
+    A row there that matches nothing here is reported, but it is not a
+    statement about this repository, so the verdict stays what it was.
+    """
+    code, out = _run(tmp_path, monkeypatch, capsys, name="handlr", channel=True)
+    assert code == 0
+    assert "CAVEAT (unmatched_user_row)" not in out
+    assert "app.handlr  (customer_data)  -- from your taint_*.d/: listed only" in out
+
+
+_SINK_ROW = """\
+zone: audit_log
+trust_level: untrusted
+sinks:
+  python:
+    - module: app
+      functions: [{name}]
+"""
+
+_SINK_CLAIM = _CLAIM.replace("host_fs", "audit_log").replace(
+    "customer_data", "host_secret")
+
+
+def _run_sink(tmp_path, monkeypatch, capsys, name: str) -> "tuple[int, str]":
+    """The same repo, a claim that no secret reaches a sink row naming ``name``."""
+    from hypergumbo_core.cli import main
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(_APP, encoding="utf-8")
+    claims = tmp_path / "claims.yaml"
+    claims.write_text(_SINK_CLAIM, encoding="utf-8")
+    sinks = tmp_path / "sinks.yaml"
+    sinks.write_text(_SINK_ROW.format(name=name), encoding="utf-8")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    code = main(["verify-claims", str(repo), "--claims", str(claims),
+                 "--taint-sinks", str(sinks)])
+    return code, capsys.readouterr().out
+
+
+def test_a_forbidden_sink_that_is_declared_and_never_called_is_a_plain_pass(
+    tmp_path, monkeypatch, capsys,
+) -> None:
+    """``webhook`` exists and nothing calls it: that is the claim holding.
+
+    The name is verified by the declaration, so "no call matched" is not a
+    possible misspelling and the verdict is not qualified.
+    """
+    code, out = _run_sink(tmp_path, monkeypatch, capsys, "webhook")
+    assert code == 0
+    assert "CAVEAT (unmatched_user_row)" not in out
+    assert "sink       python  app.webhook  (audit_log)  -- declared here, never called" in out
+
+
+def test_a_forbidden_sink_nothing_declares_qualifies_the_verdict(
+    tmp_path, monkeypatch, capsys,
+) -> None:
+    """The control for the test above: the same row with a name nothing has."""
+    code, out = _run_sink(tmp_path, monkeypatch, capsys, "webhok")
+    assert code == 3
+    assert "CAVEAT (unmatched_user_row)" in out
+    assert "python:app.webhok [sink/audit_log]" in out
 
 
 def test_a_run_with_no_user_rows_says_nothing(
@@ -340,6 +406,57 @@ def test_a_run_with_no_user_rows_says_nothing(
     }
 
 
+# ---------------------------------------------------------------------------
+# Which unmatched rows qualify a verdict
+# ---------------------------------------------------------------------------
+
+
+def _row(role="source", named=True, under=(), declared=False, name="m.f"):
+    from hypergumbo_core.taint import UnmatchedUserRow
+
+    return UnmatchedUserRow(
+        role, "python", name, "label", named,
+        same_name_calls_recorded_under=tuple(under),
+        declared_in_repository=declared)
+
+
+def test_the_standing_of_an_unmatched_row() -> None:
+    """Qualify only where the name cannot be verified (owner ruling, WI-lagim)."""
+    from hypergumbo_core.verify_claims import unmatched_row_standing as standing
+
+    # No call and no declaration: a typo cannot be told from an unused library.
+    assert standing(_row(), ()) == "qualifies"
+    # Calls of that name exist under another module: the row should have matched.
+    assert standing(_row(under=["crm.client"]), ()) == "qualifies"
+    assert standing(_row(under=["crm.client"], declared=True), ()) == "qualifies"
+    # Declared here, never called: the name is right.
+    assert standing(_row(declared=True), ()) == "declared_never_called"
+    assert standing(_row(role="sink", declared=True), ()) == "declared_never_called"
+    # Called only on receivers of unknown type, which the verdict already says.
+    assert standing(_row(under=["external"]), ("f",)) == "untyped_receiver_disclosed"
+    assert standing(_row(under=["external"]), ()) == "qualifies"
+    assert standing(_row(under=["external", "crm.client"]), ("f",)) == "qualifies"
+    # Never a statement about this repository, or never a clean verdict's reason.
+    assert standing(_row(named=False), ()) == "user_directory"
+    assert standing(_row(role="sanitizer"), ()) == "sanitizer"
+    assert standing(_row(role="sanitizer", named=False), ()) == "sanitizer"
+
+
+def test_a_declared_function_is_found_among_the_repositorys_symbols(
+    tmp_path: Path,
+) -> None:
+    catalog = _catalog(tmp_path)
+    symbols = ["python:audit.py:1-3:never_called:function"]
+    by_name = {
+        row.qualified_name: row
+        for row in user_rows_matching_no_call(
+            catalog, "python", _EDGES, frozenset(), symbols)
+    }
+    assert by_name["audit.never_called"].declared_in_repository
+    assert not by_name["crm.klient.fetch_record_typo"].declared_in_repository
+    assert not by_name["privacy.Redactor.never_called"].declared_in_repository
+
+
 def test_the_text_note_says_where_the_functions_calls_were_recorded() -> None:
     """The repair for a wrong ``module:`` is printed under the row."""
     from hypergumbo_core.taint import UnmatchedUserRow
@@ -349,9 +466,71 @@ def test_the_text_note_says_where_the_functions_calls_were_recorded() -> None:
         "source", "python", "crm.klient.fetch_record", "customer_data", True,
         same_name_calls_recorded_under=("crm.client",))
     lines = render_unmatched_user_rows_text([row], {"go": 2})
-    assert "  source     python  crm.klient.fetch_record  (customer_data)" in lines
+    assert (
+        "  source     python  crm.klient.fetch_record  (customer_data)"
+        "  -- not verified: qualifies claims on customer_data") in lines
     assert (
         "      calls named fetch_record are recorded under module: crm.client"
         in lines)
     assert any("asked nothing: go (2)." in line for line in lines)
     assert render_unmatched_user_rows_text([], {}) == []
+
+
+_UNTYPED = '''\
+import os
+
+
+def main(index):
+    for name in index.all_files():
+        report(name)
+    report(os.environ["TOKEN"])
+
+
+def report(text):
+    print(text)
+'''
+
+_METHOD_ROW = """\
+taint_label: repo_content
+sources:
+  python:
+    - module: lib.index
+      methods: [all_files]
+"""
+
+
+def test_a_method_row_called_on_an_untyped_receiver_leans_on_the_scope_caveat(
+    tmp_path, monkeypatch, capsys,
+) -> None:
+    """The row fails for the receiver's type, and the verdict already says so.
+
+    ``index`` is an unannotated parameter, so ``index.all_files()`` is
+    recorded under no module and the method row cannot match it. That is not
+    a misspelling, and ``unknown_receiver_scope`` names ``all_files`` on the
+    same verdict: this test holds the two together, since the row is spared
+    its own caveat only because that one is there.
+    """
+    import json
+
+    from hypergumbo_core.cli import main
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "app.py").write_text(_UNTYPED, encoding="utf-8")
+    claims = tmp_path / "claims.yaml"
+    claims.write_text(
+        _CLAIM.replace("customer_data", "repo_content"), encoding="utf-8")
+    row = tmp_path / "sources.yaml"
+    row.write_text(_METHOD_ROW, encoding="utf-8")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    main(["verify-claims", str(repo), "--claims", str(claims),
+          "--taint-sources", str(row), "--json"])
+    envelope = json.loads(capsys.readouterr().out)
+    (unmatched,) = envelope["unmatched_user_rows"]["rows"]
+    assert unmatched["same_name_calls_recorded_under"] == ["external"]
+    assert unmatched["standing"] == "untyped_receiver_disclosed"
+    (verdict,) = envelope["verdicts"]
+    kinds = {caveat["kind"]: caveat for caveat in verdict["caveats"]}
+    assert "unmatched_user_row" not in kinds
+    assert "all_files" in kinds["unknown_receiver_scope"]["entries"]

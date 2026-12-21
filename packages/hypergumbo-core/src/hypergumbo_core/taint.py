@@ -1648,7 +1648,7 @@ class TaintCatalog:
     # qualified name, what it declares)``. Such a row is a statement about the
     # repository being analysed; a row from the user's own ``taint_*.d/`` is
     # written for every repository they analyse. The census reports both and
-    # says which is which.
+    # only the first kind can qualify a verdict.
     _run_named_user_rows: frozenset[tuple[str, str, str, str]] = frozenset()
 
     # Lookup indices built from entries
@@ -2927,6 +2927,11 @@ class UnmatchedUserRow(NamedTuple):
     ``same_name_calls_recorded_under`` is the repair for the commonest
     mistake: the modules under which calls of the row's own NAME were
     recorded in this run (:func:`_modules_of_calls_named`).
+    ``declared_in_repository`` says a source or sink row's function is
+    declared in the analysed code, so its name is right and what is missing
+    is a caller (never set for a sanitizer).
+    Together they decide whether the row qualifies a verdict
+    (``verify_claims.unmatched_row_standing``).
     """
 
     role: str
@@ -2935,6 +2940,7 @@ class UnmatchedUserRow(NamedTuple):
     declares: str
     named_for_this_run: bool
     same_name_calls_recorded_under: tuple[str, ...] = ()
+    declared_in_repository: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -2962,8 +2968,13 @@ def _modules_of_calls_named(
         _extract_callee_module(edge["dst"], edge.get("dst_ref"))
         for edge in calls
         if _extract_callee_language(edge["dst"]) == language
-        and _extract_callee_name(edge["dst"]) == name
+        and _leaf(_extract_callee_name(edge["dst"])) == _leaf(name)
     }))
+
+
+def _leaf(name: str) -> str:
+    """The last component of a dotted or ``::`` name."""
+    return name.replace("::", ".").rsplit(".", 1)[-1]
 
 
 def user_rows_matching_no_call(
@@ -2971,6 +2982,7 @@ def user_rows_matching_no_call(
     language: str,
     edges: Sequence[dict[str, Any]],
     ambiguous_names: frozenset[str],
+    declared_symbols: Sequence[str] = (),
 ) -> list[UnmatchedUserRow]:
     """The user's ``language`` rows that match none of ``edges``.
 
@@ -2990,8 +3002,18 @@ def user_rows_matching_no_call(
 
     ``edges`` and ``ambiguous_names`` are the ones the language's propagation
     ran on, so a row is judged against what the run saw.
+
+    ``declared_symbols`` are the ids of the symbols the analysed code declares
+    in this language. An unmatched row is asked whether one of them is its
+    function, as if that symbol were called, through the same matcher: a row
+    whose function is declared and never called has its name right. Only the
+    symbols sharing the row's last name component are asked.
     """
     calls = [edge for edge in edges if _is_taint_call_edge(edge)]
+    declared_by_leaf: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for symbol in declared_symbols:
+        declared_by_leaf[_leaf(_extract_callee_name(symbol))].append(
+            {"src": symbol, "dst": symbol, "type": "calls", "is_resolved": True})
     unmatched: list[UnmatchedUserRow] = []
     entries: list[tuple[str, TaintEntry, str]] = [
         *(("source", row, row.taint_label)
@@ -3009,18 +3031,23 @@ def user_rows_matching_no_call(
         unmatched.append(_unmatched(
             catalog, role, language, row.qualified_name, declares,
             recorded_under=_modules_of_calls_named(row.name, calls, language),
+            declared=any(
+                _row_of(index, edge, ambiguous_names, language)
+                for edge in declared_by_leaf.get(_leaf(row.name), ())),
         ))
     for sanitizer in catalog._user_sanitizers.get(language, ()):
         callers: dict[str, dict[str, list[TaintSanitizer]]] = defaultdict(dict)
         _register_sanitizer_callers(
             calls, _build_sanitizer_index_multi([sanitizer]), callers)
         if not callers:
+            # No declaration is looked for: a sanitizer never qualifies a
+            # verdict, and its matcher binds a resolved callee by name alone,
+            # so "declared" would be said of any same-named function.
             unmatched.append(_unmatched(
                 catalog, "sanitizer", language, sanitizer.qualified_name,
                 sanitizer.input_taint,
                 recorded_under=_modules_of_calls_named(
-                    sanitizer.qualified_name.replace("::", ".").rsplit(".", 1)[-1],
-                    calls, language),
+                    sanitizer.qualified_name, calls, language),
             ))
     return unmatched
 
@@ -3028,10 +3055,11 @@ def user_rows_matching_no_call(
 def _unmatched(
     catalog: TaintCatalog, role: str, language: str, qualified_name: str,
     declares: str, *, recorded_under: tuple[str, ...] = (),
+    declared: bool = False,
 ) -> UnmatchedUserRow:
     key = (role, language, qualified_name, declares)
     return UnmatchedUserRow(
-        *key, key in catalog._run_named_user_rows, recorded_under)
+        *key, key in catalog._run_named_user_rows, recorded_under, declared)
 
 
 def user_rows_in_unanalysed_languages(

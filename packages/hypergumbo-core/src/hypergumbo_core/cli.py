@@ -8379,7 +8379,12 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 lang_ambiguous = taint_catalog.ambiguous_names_for_language(lang)
                 taint_analysed_languages.append(lang)
                 unmatched_user_rows.extend(user_rows_matching_no_call(
-                    taint_catalog, lang, lang_edges, lang_ambiguous))
+                    taint_catalog, lang, lang_edges, lang_ambiguous,
+                    # What the analysed code declares in this language: a
+                    # row whose function is among them has its name right.
+                    [node["id"] for node in behavior_map.get("nodes", [])
+                     if node.get("language") == lang],
+                ))
                 # The DDG arm below is not gated on a literal language
                 # (ADR-0017 §3a): the walk decides inclusion, and
                 # `propagate_taint_ddg` labels a finding "precise" only where
@@ -8664,6 +8669,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # recover them.
         displaced_sinks=getattr(taint_catalog, "_displaced_sinks", None),
         displaced_sources=getattr(taint_catalog, "_displaced_sources", None),
+        unmatched_user_rows=unmatched_user_rows,
         # The user's OWN terminating summaries that actually closed a branch
         # this run (WI-sofov). Empty unless they wrote one, so an installation
         # with no user summaries is unaffected.
@@ -8765,7 +8771,8 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             {
                 "verdicts": [v.to_dict() for v in verdicts],
                 "unmatched_user_rows": unmatched_user_rows_dict(
-                    unmatched_user_rows, languages_not_analysed),
+                    unmatched_user_rows, languages_not_analysed,
+                    coverage.unknown_receiver_scope[2]),
                 "unsupported_taint_languages": (
                     unsupported_taint_languages if has_taint_claims else []
                 ),
@@ -8817,7 +8824,8 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # The user's rows that matched no call, right under the summary: it
         # is the likeliest reason a claim about their own label found nothing.
         for line in render_unmatched_user_rows_text(
-                unmatched_user_rows, languages_not_analysed):
+                unmatched_user_rows, languages_not_analysed,
+                coverage.unknown_receiver_scope[2]):
             print(line)
 
         # The data-flow scope (INV-karud a3) on the TEXT surface too. A
@@ -13478,7 +13486,7 @@ of stdout went away).
 Exit 4 is not a pass: the claim was not checked.
 
 Exit 3 means every claim held, but at least one held on something you have to
-see for yourself. FOUR things raise it, in two families.
+see for yourself. FIVE things raise it, in two families.
 
 The claim rested on catalogue data that did not ship with hypergumbo -- a
 `--taint-*` flag, the claims file's `extra_catalogs:`, or your own channel
@@ -13486,7 +13494,11 @@ directories:
   - a sanitizer from there was credited with removing a flow the tool would
     otherwise have reported;
   - a row from there DISPLACED a shipped catalogue row that could have
-    produced evidence for this very claim.
+    produced evidence for this very claim;
+  - a source or sink row a flag or the claims file named, for this claim's
+    label or zone, matched no call and its name could not be verified: calls
+    of that name exist under another module, or nothing in the repository
+    calls or declares it (a misspelling looks the same).
 
 Or the analysis looked and could not adjudicate what it saw:
   - control leaves this process at named call sites, and hypergumbo cannot see
