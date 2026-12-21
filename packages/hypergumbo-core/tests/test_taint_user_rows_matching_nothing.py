@@ -89,27 +89,22 @@ def test_only_the_rows_no_call_matches_are_reported(tmp_path: Path) -> None:
         _catalog(tmp_path), "python", _EDGES, frozenset())
     assert [(row.role, row.qualified_name, row.declares) for row in unmatched] == [
         ("source", "crm.klient.fetch_record_typo", "customer_data"),
-        ("source", "app.handler", "customer_data"),
         ("sink", "audit.never_called", "audit_log"),
         ("sanitizer", "privacy.Redactor.never_called", "customer_data"),
     ]
     assert all(row.language == "python" for row in unmatched)
 
 
-def test_a_declared_entry_point_nothing_calls_is_named_as_that(
+def test_a_declared_entry_point_nothing_calls_is_matched(
     tmp_path: Path,
 ) -> None:
-    """``app.handler`` is declared and has no caller: the name is right.
+    """``app.handler`` has no caller here; a callee-seeded row names its declaration.
 
-    A callee-seeded row mints only where a call reaches it (INV-zuhig), so
-    the row derives nothing here, and the report says which kind of nothing.
+    The row mints at the declaration (WI-joliz), so it is not unmatched.
     """
     unmatched = user_rows_matching_no_call(
         _catalog(tmp_path), "python", _EDGES, frozenset())
-    (row,) = [r for r in unmatched if r.qualified_name == "app.handler"]
-    assert row.declared_but_never_called
-    assert not any(
-        r.declared_but_never_called for r in unmatched if r is not row)
+    assert "app.handler" not in {row.qualified_name for row in unmatched}
 
 
 def test_a_called_entry_point_is_matched(tmp_path: Path) -> None:
@@ -159,7 +154,6 @@ def test_a_row_serialises_for_the_json_view(tmp_path: Path) -> None:
         "role": "source", "language": "python",
         "qualified_name": "crm.klient.fetch_record_typo",
         "declares": "customer_data", "named_for_this_run": True,
-        "declared_but_never_called": False,
         "same_name_calls_recorded_under": [],
     }
 
@@ -280,25 +274,26 @@ def test_a_misspelled_row_is_reported_and_the_verdict_is_what_it_was(
         "rows": [{
             "role": "source", "language": "python",
             "qualified_name": "app.handlr", "declares": "customer_data",
-            "named_for_this_run": True, "declared_but_never_called": False,
+            "named_for_this_run": True,
             "same_name_calls_recorded_under": [],
         }],
         "languages_not_analysed": {},
     }
 
 
-def test_an_entry_point_nothing_calls_is_reported_as_that(
+def test_an_entry_point_nothing_calls_is_followed(
     tmp_path, monkeypatch, capsys,
 ) -> None:
-    """``webhook`` is spelled right and nothing in the repository calls it.
+    """``webhook`` is declared an entry point and nothing in the repository calls it.
 
-    The row mints nothing (INV-zuhig); the note says the function is declared
-    and never called, which is a different repair from a misspelling.
+    End to end, on the arm Python takes: the row mints at the declaration, so
+    what ``webhook`` passes to ``save`` reaches the file write. Before
+    WI-joliz this read ``confirmed`` at exit 0.
     """
     code, out = _run(tmp_path, monkeypatch, capsys, name="webhook")
-    assert code == 0
-    assert "app.webhook  (customer_data)  -- declared here, never called" in out
-    assert "takes effect only where a call" in out
+    assert code == 1
+    assert "matched no call" not in out
+    assert "path: webhook (app.py:" in out
 
 
 def test_the_text_view_names_the_row(tmp_path, monkeypatch, capsys) -> None:

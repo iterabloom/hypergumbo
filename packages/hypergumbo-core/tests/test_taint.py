@@ -3779,6 +3779,71 @@ class TestTaintSourceStartAt:
         assert "cmd_sketch" in findings[0].source_symbol
         assert findings[0].sink_zone == "network"
 
+    def test_callee_seed_mints_at_a_function_nothing_calls(self) -> None:
+        """A callee-seeded row names a declaration, so it needs no caller.
+
+        The row exists for entry points, and the entry point a repository
+        never calls itself (a framework's handler) is the common one. Keyed
+        on an incoming call edge alone, that declared source minted nothing
+        and the claim read confirmed (WI-joliz).
+        """
+        edges = [
+            _make_edge("py:cli.py:10-20:cmd_sketch:function",
+                       "py:external:0-0:net_send:unresolved"),
+        ]
+        sources = [TaintSource(
+            taint_label="runtime_cli_entry",
+            module="hypergumbo_core.cli",
+            name="cmd_sketch",
+            kind="function",
+            start_at="callee",
+        )]
+        sinks = [TaintSink(
+            zone="network", trust_level="untrusted",
+            module="external", name="net_send", kind="function",
+        )]
+        findings = propagate_taint_structural(edges, sources, sinks, [])
+        assert len(findings) == 1
+        assert "cmd_sketch" in findings[0].source_symbol
+        assert findings[0].sink_zone == "network"
+
+    def test_callee_seed_with_a_caller_mints_once(self) -> None:
+        """The declaration is minted only where no call edge already mints it."""
+        from hypergumbo_core.taint import find_source_callers
+        edges = [
+            _make_edge("py:cli.py:1-3:dispatcher:function",
+                       "py:cli.py:10-20:cmd_sketch:function"),
+            _make_edge("py:cli.py:10-20:cmd_sketch:function",
+                       "py:external:0-0:net_send:unresolved"),
+        ]
+        sources = [TaintSource(
+            taint_label="runtime_cli_entry",
+            module="hypergumbo_core.cli",
+            name="cmd_sketch",
+            kind="function",
+            start_at="callee",
+        )]
+        minted = find_source_callers(edges, sources, frozenset(), "")
+        assert [(caller, callee) for caller, callee, _row in minted] == [(
+            "py:cli.py:1-3:dispatcher:function",
+            "py:cli.py:10-20:cmd_sketch:function",
+        )]
+
+    def test_caller_seeded_row_is_not_minted_at_its_declaration(self) -> None:
+        """Only a callee-seeded row mints without a call: the default names a call."""
+        from hypergumbo_core.taint import find_source_callers
+        edges = [
+            _make_edge("py:cli.py:10-20:cmd_sketch:function",
+                       "py:external:0-0:net_send:unresolved"),
+        ]
+        sources = [TaintSource(
+            taint_label="runtime_cli_entry",
+            module="hypergumbo_core.cli",
+            name="cmd_sketch",
+            kind="function",
+        )]
+        assert find_source_callers(edges, sources, frozenset(), "") == []
+
     def test_caller_seed_preserves_legacy_overapproximation(self) -> None:
         """Sanity check: with default start_at=caller, BFS reaches
         everything from the dispatcher — including the sink reachable
