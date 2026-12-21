@@ -14,20 +14,24 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Summary
 
-The security commands teach their own use after a `pip install`, and mistyped filters or catalogue rows are reported.
+The security commands teach their own use after a `pip install`, and a mistyped filter or catalogue row no longer passes silently.
 
 ### Added
 
-- **`verify-claims --help` lists every taint label, sink zone and row key**, and each language's taint method.
-- **`verify-claims --show TOPIC` prints shipped documents** (starter claims, overlays, boundaries); `catalog-inventory --guide` prints the catalogue guide.
+- **`verify-claims --help` lists every taint label, sink zone and row key**, and how far each language's flows are followed.
+- **`verify-claims --show TOPIC` prints shipped documents** (starter claims, overlays, boundary meanings); `catalog-inventory --guide` prints the catalogue guide.
 - Taint verdicts show each flow's route; `--brief` drops repeated notes.
-- `config LANGUAGE` reports its security analysis; the top-level help shows a security workflow.
+- `config LANGUAGE` says what security analysis runs for it; the top-level help shows a security workflow.
 
 ### Changed
 
-- **A `start_at: callee` source row counts even when nothing calls the function**, so framework handlers are followed.
-- **`verify-claims` lists your catalogue rows that match no call**; a clean verdict resting on an unverifiable one becomes `confirmed_with_caveats` (exit 3, `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3).
-- **`io-boundaries --boundary` and `--primitive` exit 2 on an unknown value.**
+- **`verify-claims` lists your catalogue rows that match no call.** A clean verdict resting on one whose name can't be verified becomes `confirmed_with_caveats` (exit 3; `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3).
+- **A function marked as an entry point (`start_at: callee`) is followed even when nothing calls it.**
+- **`io-boundaries --boundary` and `--primitive` exit 2 on an unknown value**, not an empty result.
+
+### Fixed
+
+- Hypergumbo's own security self-check catalogue named functions that no longer exist; corrected, with a test.
 
 ## [11.4.0] - 2026-12-20
 
