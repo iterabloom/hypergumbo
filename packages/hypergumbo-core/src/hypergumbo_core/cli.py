@@ -6178,7 +6178,7 @@ def _add_io_catalogue_flags(
         help=no_default_overlays_help or (
             "Do not load the community I/O overlays that ship with "
             "hypergumbo. They are third-party rows hypergumbo distributes "
-            "and discloses but does not vouch for (ADR-0047); this omits "
+            "and discloses but does not vouch for; this omits "
             "them, and any overlay declaring provenance: community, leaving "
             "only the stdlib-scoped built-in catalog plus the overlays you "
             "vouch for."
@@ -6190,8 +6190,9 @@ def _add_io_catalogue_flags(
         help=(
             "Load the catalogue data this repository's own .hypergumbo.toml "
             "names (its io_primitives overlays) for this run. Catalogue data "
-            "inside the analysed repository is off unless you opt in "
-            "(ADR-0061); `hypergumbo trust-catalogues PATH` opts in for one "
+            "inside the analysed repository is off unless you opt in, so a "
+            "repository cannot change what is checked about it; "
+            "`hypergumbo trust-catalogues PATH` opts in for one "
             "repository instead of one run."
         ),
     )
@@ -6204,7 +6205,7 @@ def _add_io_catalogue_flags(
             "An I/O primitive overlay YAML for this run. Repeatable; a later "
             "path outranks an earlier one, and all outrank the built-in "
             "catalog on qualified-name match. The built-in catalog stays "
-            "stdlib-scoped by design (ADR-0016), so third-party libraries "
+            "to the standard library by design, so third-party libraries "
             "(requests, httpx, ...) are declared in an overlay. For a "
             "persistent one use $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ "
             "(`hypergumbo init-catalogs` seeds the community overlays there); "
@@ -6449,7 +6450,7 @@ def _opted_in_repo_overlays(
             f"NOTE: {repo_root / '.hypergumbo.toml'} names in-repo catalogue "
             f"data that was NOT loaded: {', '.join(str(p) for p in in_repo)}. "
             f"Catalogue data inside the analysed repository loads only when "
-            f"you opt in (ADR-0061): --in-repo-catalogues for this run, or "
+            f"you opt in: --in-repo-catalogues for this run, or "
             f"`hypergumbo trust-catalogues {repo_root}` for this repository "
             f"(add --revoke to record a refusal and silence this note).",
             file=sys.stderr,
@@ -7698,7 +7699,7 @@ def _verify_claims_boundary_vocabulary_help() -> str:
     return (
         "Boundary values -- `boundary:` must be one of:\n"
         f"{names}\n"
-        "This list is generated from the io-boundary registry (ADR-0050), the\n"
+        "This list is generated from the io-boundary registry, the\n"
         "set the validator checks; `verify-claims --show boundaries` gives\n"
         "each value's meaning.\n"
     )
@@ -8956,8 +8957,9 @@ def cmd_catalog_inventory(args: argparse.Namespace) -> int:
         # installed package: the help of several commands points here, and a
         # ``pip install`` carries no ``docs/``.
         from .catalogues_doc import render_catalogues_markdown
+        from .security_help import for_reader
 
-        print(render_catalogues_markdown())
+        print(for_reader(render_catalogues_markdown()))
         return 0
 
     inv = build_inventory(__version__)
@@ -12246,7 +12248,7 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
         "--dataflow",
         action="store_true",
         help="Only follow edges where a write/mutate at the source connects to "
-             "a read at the destination (ADR-0015). Produces tighter slices of "
+             "a read at the destination. Produces tighter slices of "
              "actual data dependencies. Edges without access_mode metadata are "
              "still followed.",
     )
@@ -12626,8 +12628,8 @@ The output begins with passes suggested for your current directory."""
         "backend-agreement",
         help=(
             "Measure how two backends agree on one language, from a survey "
-            "artifact's provenance slot (the only evidence that may change an "
-            "arbitration default, ADR-0057 §5)"
+            "artifact's provenance slot (the only evidence that may change "
+            "which backend wins by default)"
         ),
     )
     p_agree.add_argument("artifact", metavar="ARTIFACT", help="A survey artifact (JSON)")
@@ -12827,7 +12829,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         "test-coverage and\n"
         "dead-code-maybe) are the non-test function/method symbols, "
         "excluding\n"
-        "ADR-0031 synthetic linker stand-ins.  dead = production - reachable."
+        "the stand-in nodes linkers add for calls they cannot bind.  dead = production - reachable."
     )
     dead_code_epilog = production_fn_doc + (
         "\n\nAn unreached function is reported only where the run can see "
@@ -13224,7 +13226,7 @@ Examples:
 
 Identifies call edges that reach I/O primitives (filesystem, network,
 subprocess, environment) and groups them by boundary type. Test files
-are excluded by default — pass --include-tests to see them. See ADR-0016.
+are excluded by default — pass --include-tests to see them.
 
 Reading the output:
   [tier-N NAME]  The supply-chain tier of the code the call lands in:
@@ -13252,7 +13254,7 @@ it could have been; an empty result therefore means no such call was found.
 
     p_io = sub.add_parser(
         "io-boundaries",
-        help="Show I/O boundary map (ADR-0016)",
+        help="Show every call that reaches the filesystem, network, subprocesses, the environment or IPC",
         epilog=io_boundaries_epilog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -13447,11 +13449,11 @@ Claims file format (YAML):
     - id: SC-001                  # required: unique identifier
       text: No network sends      # required: human-readable description
       constraint:                 # one of two constraint shapes:
-        # (a) boundary constraint (ADR-0016):
+        # (a) boundary constraint:
         boundary: net_send        #   a value from the list below
         must_not_exist: true
         # max_chains: 5
-        # (b) taint-flow constraint (ADR-0017):
+        # (b) taint-flow constraint:
         # taint_flow:
         #   source_taint: untrusted_input
         #   prohibited_sink_zone: host_fs
@@ -13563,7 +13565,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "Do not load community catalogue rows: the community I/O "
             "overlays that ship with hypergumbo, any overlay declaring "
             "provenance: community, and the community taint and "
-            "function-summary files (ADR-0061). They are third-party rows "
+            "function-summary files. They are third-party rows "
             "hypergumbo distributes and discloses but does not vouch for; a "
             "verdict reached with them is disclosed as such."
         ),
