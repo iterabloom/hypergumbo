@@ -12,6 +12,24 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Summary
+
+The security commands can be learned from their own help on a `pip install`, and a mistyped filter or catalogue row no longer reads as a clean result.
+
+### Added
+
+- **`verify-claims --help` lists every taint label and sink zone, how far a flow is followed in each language, and the format and keys of a catalogue row**, generated from the code the analysis reads.
+- **`verify-claims --show TOPIC`** prints documents that ship in the package: starter claims, the taint overlays, what each boundary type means, and what a verdict establishes. `catalog-inventory --guide` prints the catalogue guide.
+- **The text view of a taint verdict shows each flow's route**; `--brief` drops the notes that repeat on every run.
+- `config LANGUAGE` says what security analysis runs for the language: the I/O catalogue's status, the taint method and the shipped rows.
+- The top-level help shows a security workflow, and `io-boundaries --help` explains its tags.
+
+### Changed
+
+- **A catalogue row of yours that matches no call is reported**, with the module the function's calls were recorded under. A clean taint verdict resting on such a row, named by flag or claims file, is `confirmed_with_caveats` (exit 3), not `confirmed`. `VERIFY_CLAIMS_SCHEMA_VERSION` 3.2 to 3.3.
+- **`io-boundaries --boundary` and `--primitive` exit 2 for a value that names nothing**, where they printed an empty map and exited 0.
+- The help no longer cites pages under `docs/`, which a `pip install` does not carry.
+
 ## [11.4.0] - 2026-12-20
 
 ### Summary
