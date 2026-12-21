@@ -490,7 +490,13 @@ from .paths import classify_test_file, is_migration_file
 # ``flows_removed_by_walk``. A §3a walk that relied on a definition another
 # name may reach no longer removes its flow; the flow is counted here and a
 # confirming verdict on its (source label, sink zone) reads ``inconclusive``.
-VERIFY_CLAIMS_SCHEMA_VERSION = "3.2"
+# 3.3 adds the top-level ``unmatched_user_rows`` (the user's catalogue rows
+# that matched no call) and the caveat kind ``unmatched_user_row``. The key is
+# always present and would not bump alone; the caveat does, on the carve-out:
+# a claim over a label or zone such a row declares, named for the run, read
+# ``confirmed`` in 3.2 and reads ``confirmed_with_caveats`` now, so the
+# meaning of an unqualified ``confirmed`` narrowed.
+VERIFY_CLAIMS_SCHEMA_VERSION = "3.3"
 
 #: The source boundary of argv's untrusted_input half (WI-zidam). A flow from
 #: it is set aside and counted in ``command_line_flows`` unless the claim sets

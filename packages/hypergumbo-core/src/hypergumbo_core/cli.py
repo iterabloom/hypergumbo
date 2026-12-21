@@ -6208,7 +6208,7 @@ def _add_io_catalogue_flags(
             "(requests, httpx, ...) are declared in an overlay. For a "
             "persistent one use $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ "
             "(`hypergumbo init-catalogs` seeds the community overlays there); "
-            "see docs/CATALOGUES.md."
+            "`hypergumbo catalog-inventory --guide` prints the catalogue guide."
         ),
     )
 
@@ -7679,8 +7679,9 @@ def _verify_claims_boundary_vocabulary_help() -> str:
     Built from the registry when the parser is constructed, so the help and the
     validator cannot name different sets. Sorted, the order the validator's
     "unknown boundary" error prints. Only the enumeration is derived; the
-    meaning of each value lives with the registry (``docs/concept-axes.md``
-    is generated from it), and the help points there instead of restating it.
+    meaning of each value lives with the registry, and the help points at
+    ``--show boundaries``, which prints the registry's own descriptions, and
+    not at ``docs/concept-axes.md``: a ``pip install`` carries no ``docs/``.
     """
     import textwrap
 
@@ -7698,12 +7699,43 @@ def _verify_claims_boundary_vocabulary_help() -> str:
         "Boundary values -- `boundary:` must be one of:\n"
         f"{names}\n"
         "This list is generated from the io-boundary registry (ADR-0050), the\n"
-        "set the validator checks; docs/concept-axes.md gives each value's\n"
-        "meaning.\n"
+        "set the validator checks; `verify-claims --show boundaries` gives\n"
+        "each value's meaning.\n"
     )
 
 
 @_restores_declaration
+def _show_security_topic(topic: "str | None") -> "int | None":
+    """``verify-claims --show [TOPIC]``: print a shipped document, or decline.
+
+    ``None`` when the flag was not given, so the command goes on. An empty
+    topic lists the topics (exit 0); an unknown one is refused like any other
+    enumerable value (exit 2). Nothing here reads the repository, the claims
+    file or the network: the documents ship inside the package, which is the
+    point, since the pages under ``docs/`` are not in a ``pip install``.
+    """
+    if topic is None:
+        return None
+    from .security_help import SHOW_TOPIC_SUMMARY, SHOW_TOPICS
+
+    if topic == "":
+        width = max(len(name) for name in SHOW_TOPICS)
+        print("verify-claims --show TOPIC prints one of:")
+        for name, summary in SHOW_TOPIC_SUMMARY.items():
+            print(f"  {name.ljust(width)}  {summary}")
+        return 0
+    rejected = _reject_unknown_choice(
+        topic, frozenset(SHOW_TOPICS), subcommand="verify-claims",
+        noun="--show topic", list_valid=True,
+    )
+    if rejected is not None:
+        return rejected
+    text = SHOW_TOPICS[topic]()
+    # A shipped file is printed byte for byte, so a redirect reproduces it.
+    print(text, end="" if text.endswith("\n") else "\n")
+    return 0
+
+
 def cmd_verify_claims(args: argparse.Namespace) -> int:
     """Verify security claims against I/O boundary map and taint flow.
 
@@ -7755,13 +7787,15 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     WI-lukoz), or adding
     a domain-specific taint source label.
     """
+    shown = _show_security_topic(getattr(args, "show", None))
+    if shown is not None:
+        return shown
     repo_root = Path(args.path).resolve()
     # The names this repo publishes itself under, read from its own
     # manifests (INV-vivok). Computed once here — the only layer holding ``repo_root`` —
     # and threaded to both coverage call sites, the way
     # ``higher_fidelity_available`` already is.
     first_party_packages = collect_first_party_package_names(repo_root)
-    claims_path = Path(args.claims)
 
     from .verify_claims import (
         EXIT_BAD_INPUT,
@@ -7777,6 +7811,18 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         untyped_receiver_sink_zones,
         verify_claims as _verify,
     )
+
+    # ``--claims`` is checked here and not by argparse, so that ``--show``
+    # needs no claims file. Same exit code argparse gave: 2.
+    if not getattr(args, "claims", None):
+        print(
+            "hypergumbo verify-claims: error: --claims FILE is required "
+            "(`verify-claims --show example-claims > claims.yaml` writes a "
+            "starter file).",
+            file=sys.stderr,
+        )
+        return EXIT_BAD_INPUT
+    claims_path = Path(args.claims)
 
     if not claims_path.exists():
         print(f"Error: Claims file not found: {claims_path}", file=sys.stderr)
@@ -8897,6 +8943,15 @@ def cmd_catalog_inventory(args: argparse.Namespace) -> int:
     what is loaded, what may I extend and where, does my language have a
     catalogue and is it finished, and why should I care.
     """
+    if getattr(args, "guide", False):
+        # The page ``docs/CATALOGUES.md`` is generated from, rendered from the
+        # installed package: the help of several commands points here, and a
+        # ``pip install`` carries no ``docs/``.
+        from .catalogues_doc import render_catalogues_markdown
+
+        print(render_catalogues_markdown())
+        return 0
+
     inv = build_inventory(__version__)
 
     if getattr(args, "format", "text") == "json":
@@ -9018,7 +9073,9 @@ def cmd_config(args: argparse.Namespace) -> int:
     merges all config sections for the requested language into a single
     document.  Each section is loaded from a ``<lang>.yaml`` file in the
     corresponding config directory; missing files produce ``null`` for
-    that section.
+    that section. A last section, ``security_analysis``, is computed and
+    not read from a file: the I/O catalogue's status, the taint method
+    (value walk, call path only, or none) and the shipped taint rows.
 
     WI-siran: discoverability for per-language config.
     """
@@ -9076,6 +9133,13 @@ def cmd_config(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
+    # What security analysis runs for the language: not a YAML file of its
+    # own, but the question the three sections above leave open.
+    from .security_help import language_security_facts, language_security_text
+
+    security_facts = language_security_facts(lang)
+    merged["security_analysis"] = security_facts
+
     if fmt == "json":
         print(json.dumps(
             add_schema_envelope(merged, view="config", schema_version=READ_VIEW_SCHEMA_VERSION),
@@ -9088,7 +9152,11 @@ def cmd_config(args: argparse.Namespace) -> int:
         print(f"Configuration for: {lang}")
         print("=" * 40)
         for section_name, content in merged.items():
-            if content is None:
+            if section_name == "security_analysis":
+                print(f"\n{section_name}:")
+                for line in language_security_text(security_facts):
+                    print(line)
+            elif content is None:
                 print(f"\n{section_name}: (not configured)")
             else:
                 print(f"\n{section_name}:")
@@ -11551,7 +11619,21 @@ Workflow:
   1. hypergumbo survey .    → creates survey.json
   2. hypergumbo search X    → find symbols matching "X"
   3. hypergumbo explain X   → show callers/callees of symbol "X"
-  4. hypergumbo slice       → extract subgraph from entry point"""
+  4. hypergumbo slice       → extract subgraph from entry point
+
+Security review (what the code does with the outside world):
+  hypergumbo io-boundaries .
+      Every call that reaches the filesystem, the network, a subprocess,
+      the environment or IPC, grouped by type
+  hypergumbo verify-claims --show example-claims > claims.yaml
+  hypergumbo verify-claims --claims claims.yaml .
+      Where untrusted input or a secret reaches a sink you forbid, with the
+      route of each flow (exit 1 = a claim is violated)
+  hypergumbo explain NAME
+      Who calls NAME and what it calls, with lines
+  hypergumbo verify-claims --help
+      The claim format, every label and zone, how to add your own sources
+      and sinks, and how far a flow is followed in each language"""
 
     main_epilog = """\
 Examples:
@@ -13134,7 +13216,31 @@ Examples:
 
 Identifies call edges that reach I/O primitives (filesystem, network,
 subprocess, environment) and groups them by boundary type. Test files
-are excluded by default — pass --include-tests to see them. See ADR-0016."""
+are excluded by default — pass --include-tests to see them. See ADR-0016.
+
+Reading the output:
+  [tier-N NAME]  The supply-chain tier of the code the call lands in:
+                 1 first_party, 2 internal_dep, 3 external_dep, 4 derived.
+                 `[tier-3 external_dep]` is a call into a dependency.
+  [HIGH RISK]    The call launches another program (subprocess boundary
+                 only). A mark for triage, not a finding.
+  I/O unknown    The external_potential bucket: calls into code that was not
+                 analysed and that no catalogue row classifies. Their I/O is
+                 unknown, not absent, so they are listed apart from the
+                 total; --show-external-potential lists each call.
+  The call shown is the one the catalogue classifies. A call on an object
+  whose type the analysis could not determine is not classified, so a server
+  may appear where its socket is set up (accept, createServer) and not at
+  each later read.
+
+A --boundary or --primitive value that names nothing exits 2 and says what
+it could have been; an empty result therefore means no such call was found.
+
+  hypergumbo verify-claims --show boundaries   What each boundary type means
+  hypergumbo catalog-inventory                 Which languages have an I/O
+                                               catalogue, and which are partial
+  hypergumbo explain NAME                      Who calls NAME (`slice` writes a
+                                               JSON subgraph for tools)"""
 
     p_io = sub.add_parser(
         "io-boundaries",
@@ -13313,6 +13419,17 @@ are excluded by default — pass --include-tests to see them. See ADR-0016."""
         default="text",
         help="Output format (default: text)",
     )
+    p_cat_inv.add_argument(
+        "--guide",
+        action="store_true",
+        help=(
+            "Print the catalogue guide and exit: every catalogue family, "
+            "which you may extend and where your files go, the tiers "
+            "(shipped, community, yours) and how to add a row. The same page "
+            "as docs/CATALOGUES.md in the repository, rendered from this "
+            "installation."
+        ),
+    )
     p_cat_inv.set_defaults(func=cmd_catalog_inventory)
 
     verify_claims_epilog = """\
@@ -13337,7 +13454,10 @@ A top-level `extra_catalogs:` key may name extra catalogue files --
 `io_primitives`, `sources`, `sinks`, `sanitizers` (see --io-primitives and
 --taint-sources/--taint-sinks/--taint-sanitizers). Your persistent
 taint model belongs in $XDG_CONFIG_HOME/hypergumbo/taint_sources.d/,
-taint_sinks.d/ and taint_sanitizers.d/; see docs/CATALOGUES.md.
+taint_sinks.d/ and taint_sanitizers.d/; `hypergumbo catalog-inventory
+--guide` prints the catalogue guide.
+
+@@TAINT-VOCABULARY@@
 
 The claims file is validated up front: a malformed YAML, an unexpected
 shape, an unknown field name, a field of the wrong type, or a boundary value
@@ -13358,7 +13478,7 @@ of stdout went away).
 Exit 4 is not a pass: the claim was not checked.
 
 Exit 3 means every claim held, but at least one held on something you have to
-see for yourself. FOUR things raise it, in two families.
+see for yourself. FIVE things raise it, in two families.
 
 The claim rested on catalogue data that did not ship with hypergumbo -- a
 `--taint-*` flag, the claims file's `extra_catalogs:`, or your own channel
@@ -13366,7 +13486,10 @@ directories:
   - a sanitizer from there was credited with removing a flow the tool would
     otherwise have reported;
   - a row from there DISPLACED a shipped catalogue row that could have
-    produced evidence for this very claim.
+    produced evidence for this very claim;
+  - a source or sink row a flag or the claims file named, for this claim's
+    label or zone, matched no call in the repository (a misspelled module, or
+    a `start_at: callee` function nothing calls), so no flow from it was built.
 
 Or the analysis looked and could not adjudicate what it saw:
   - control leaves this process at named call sites, and hypergumbo cannot see
@@ -13389,11 +13512,44 @@ what I could not check" -- and decide per repository whether that is acceptable.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=verify_claims_epilog,
     )
+    from .security_help import (
+        EPILOG_MARKER,
+        SHOW_TOPIC_SUMMARY,
+        install_lazy_epilog,
+    )
+
+    assert EPILOG_MARKER in verify_claims_epilog
+
+    def _taint_vocabulary_help() -> str:
+        from .security_help import taint_vocabulary_help
+
+        return taint_vocabulary_help()
+
+    # The taint block needs the taint catalogue, which nothing else loads at
+    # start-up: built when this help is printed, never when the parser is.
+    install_lazy_epilog(p_vc, _taint_vocabulary_help)
     p_vc.add_argument(
         "--claims",
-        required=True,
         metavar="FILE",
-        help="YAML file with security claims to verify",
+        help=(
+            "YAML file with security claims to verify. Required, except "
+            "with --show."
+        ),
+    )
+    p_vc.add_argument(
+        "--show",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="TOPIC",
+        help=(
+            "Print one of the documents that ship with hypergumbo and exit; "
+            "needs no claims file, repository or network. TOPIC is one of: "
+            + "; ".join(
+                f"{topic} ({summary})"
+                for topic, summary in SHOW_TOPIC_SUMMARY.items())
+            + ". With no TOPIC, lists them."
+        ),
     )
     _add_path_argument(p_vc)
     _add_input_argument(p_vc)
@@ -13431,8 +13587,10 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "loaded unless named: gecko_ipc treats a value read from a Gecko "
             "IPC message (ReadParam, ReadIPDLParam, ParamTraits<T>::Read) as "
             "an ipc_message source and a raw copy (memcpy, memmove, PodCopy) "
-            "as a raw_memory_copy sink. Its rows are community rows "
-            "(docs/CATALOGUES.md)."
+            "as a raw_memory_copy sink. `--show overlays` lists every "
+            "shipped overlay with all its labels and zones; you cannot add "
+            "one. Its rows are community rows (`hypergumbo catalog-inventory "
+            "--guide`)."
         ),
     )
     p_vc.add_argument(

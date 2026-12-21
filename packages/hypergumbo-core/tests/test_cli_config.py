@@ -209,3 +209,69 @@ class TestCmdConfig:
         data = json.loads(buf.getvalue())
         # The first section (dataflow_patterns) should be None due to error
         assert data["dataflow_patterns"] is None
+
+
+class TestConfigSaysWhatSecurityAnalysisRuns:
+    """``config LANG`` answers "what security analysis runs for this language".
+
+    The text view used to print rule counts for three YAML sections and say
+    nothing about taint: whether the language has sources and sinks, whether a
+    flow is followed by value or by call path, and which rows are loaded.
+    """
+
+    @staticmethod
+    def _run(language: str, fmt: str) -> str:
+        args = FakeArgs()
+        args.language = language
+        args.format = fmt
+        buf = StringIO()
+        with patch("sys.stdout", buf), patch("sys.stderr", StringIO()):
+            assert cmd_config(args) == 0
+        return buf.getvalue()
+
+    def test_json_carries_the_method_and_every_row(self) -> None:
+        from hypergumbo_core.taint import load_builtin_taint_catalog
+
+        facts = json.loads(self._run("python", "json"))["security_analysis"]
+        assert facts["taint_method"] == "value"
+        assert facts["io_catalogue"] == "provenance_declared"
+        catalog = load_builtin_taint_catalog()
+        assert sum(len(v) for v in facts["taint_sources"].values()) == len(
+            catalog.sources_for_language("python"))
+        assert sum(len(v) for v in facts["taint_sinks"].values()) == len(
+            catalog.sinks_for_language("python"))
+        assert "subprocess.run" in facts["taint_sinks"]["subprocess"]
+        assert facts["io_overlays"]
+
+    def test_a_call_path_language_says_so(self) -> None:
+        facts = json.loads(self._run("cpp", "json"))["security_analysis"]
+        assert facts["taint_method"] == "call_path"
+        assert "not that the value flows" in facts["taint_method_meaning"]
+        text = self._run("cpp", "text")
+        assert "taint method: call_path" in text
+        assert "means some chain reaches both" in " ".join(text.split())
+        assert "I/O catalogue: in_progress" in text
+
+    def test_a_language_with_no_catalogue_says_nothing_is_checked(self) -> None:
+        facts = json.loads(self._run("php", "json"))["security_analysis"]
+        assert facts["taint_method"] == "none"
+        assert facts["io_catalogue"] == "unsupported"
+        assert facts["taint_sources"] == {} and facts["taint_sinks"] == {}
+        text = self._run("php", "text")
+        assert "taint method: none" in text
+        assert "is not checked" in text
+
+    def test_text_names_rows_and_counts_the_rest(self) -> None:
+        text = self._run("python", "text")
+        assert "security_analysis:" in text
+        assert "taint method: value" in text
+        assert "  taint sources: " in text and "  taint sinks: " in text
+        line = next(ln for ln in text.splitlines() if ln.startswith("    subprocess ("))
+        assert "more)" in line and "subprocess." in line
+        assert "--format json lists every row" in text
+
+    def test_yaml_carries_the_section(self) -> None:
+        import yaml
+
+        data = yaml.safe_load(self._run("go", "yaml"))
+        assert data["security_analysis"]["taint_method"] == "value"

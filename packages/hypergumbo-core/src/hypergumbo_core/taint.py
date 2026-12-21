@@ -2670,7 +2670,8 @@ def shipped_taint_overlay_paths(
         if name not in available:
             raise TaintCatalogError(
                 f"unknown taint overlay {name!r}; shipped overlays: "
-                f"{', '.join(sorted(available)) or 'none'}"
+                f"{', '.join(sorted(available)) or 'none'} "
+                f"(`verify-claims --show overlays` describes each)"
             )
         sources.extend(available[name][0])
         sinks.extend(available[name][1])
