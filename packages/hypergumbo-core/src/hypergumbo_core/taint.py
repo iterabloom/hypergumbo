@@ -1648,7 +1648,7 @@ class TaintCatalog:
     # qualified name, what it declares)``. Such a row is a statement about the
     # repository being analysed; a row from the user's own ``taint_*.d/`` is
     # written for every repository they analyse. The census reports both and
-    # only the first kind qualifies a verdict.
+    # says which is which.
     _run_named_user_rows: frozenset[tuple[str, str, str, str]] = frozenset()
 
     # Lookup indices built from entries
