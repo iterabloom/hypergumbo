@@ -13485,28 +13485,7 @@ of stdout went away).
 
 Exit 4 is not a pass: the claim was not checked.
 
-Exit 3 means every claim held, but at least one held on something you have to
-see for yourself. FIVE things raise it, in two families.
-
-The claim rested on catalogue data that did not ship with hypergumbo -- a
-`--taint-*` flag, the claims file's `extra_catalogs:`, or your own channel
-directories:
-  - a sanitizer from there was credited with removing a flow the tool would
-    otherwise have reported;
-  - a row from there DISPLACED a shipped catalogue row that could have
-    produced evidence for this very claim;
-  - a source or sink row a flag or the claims file named, for this claim's
-    label or zone, matched no call and its name could not be verified: calls
-    of that name exist under another module, or nothing in the repository
-    calls or declares it (a misspelling looks the same).
-
-Or the analysis looked and could not adjudicate what it saw:
-  - control leaves this process at named call sites, and hypergumbo cannot see
-    inside a launched program (ADR-0016 s4);
-  - a method the catalogue declares FOR THE CLAIMED BOUNDARY is called on a
-    receiver whose type could not be determined -- `sock.sendall(payload)`
-    where `sock` is an unannotated parameter -- so those calls were never
-    decided either way.
+@@EXIT-3@@
 
 In every case the verdict names the entries or the sites, and the JSON envelope
 carries them under each verdict's `caveats`.
@@ -13515,6 +13494,10 @@ A gate written `verify-claims ... || exit 1` therefore FAILS on exit 3 where it
 used to pass. That is deliberate and fail-closed. Read 3 as "held, but here is
 what I could not check" -- and decide per repository whether that is acceptable.
 """
+    from .security_help import exit3_help
+
+    verify_claims_epilog = verify_claims_epilog.replace(
+        "@@EXIT-3@@", exit3_help())
     p_vc = sub.add_parser(
         "verify-claims",
         help="Verify security claims against I/O boundary map and taint flow",
