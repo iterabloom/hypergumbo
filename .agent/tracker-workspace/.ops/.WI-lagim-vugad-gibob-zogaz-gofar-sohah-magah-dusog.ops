@@ -1,0 +1,59 @@
+- op: create  # 78fe
+  at: '2026-12-21T04:44:38Z'  # 78fe
+  by: agent  # 78fe
+  actor: jgstern_agent  # 78fe
+  clock: 1  # 78fe
+  nonce: 78fe  # 78fe
+  data:  # 78fe
+    kind: work_item  # 78fe
+    title: "verify-claims: a user catalogue row that matches no call is reported but moves no verdict, so a one-letter typo turns violated (exit 1) into confirmed (exit 0); owner to rule whether it qualifies the verdict"  # 78fe
+    status: needs_human_review  # 78fe
+    priority: 2  # 78fe
+    parent:  # 78fe
+    tags:  # 78fe
+    - verify_claims  # 78fe
+    - taint  # 78fe
+    isbefore: []  # 78fe
+    duplicate_of: []  # 78fe
+    not_duplicate_of: []  # 78fe
+    pr_ref:  # 78fe
+    description: "FOUND WHILE DOING WI-banig (fix 3). verify-claims now REPORTS a catalogue row of the user's that matches no call (text note under the summary; `unmatched_user_rows` in JSON). It does not move a verdict. This item is the question of whether it should.\n\nREPRO (dev after the WI-banig PR). A one-file Python repo:\n    def main(argv): handler(argv[1], argv[2])\n    def handler(payload, path): save(payload, path)\n    def save(data, path):\n        with open(path, \"w\") as f: f.write(data)\nclaims: taint_flow source_taint customer_data, prohibited_sink_zone host_fs.\n--taint-sources row `module: app, functions: [handler], start_at: callee`  -> violated, exit 1.\nThe same row spelled `handlr`                                             -> confirmed, exit 0.\nThe note names the row; the exit code a CI gate reads is 0. Test:\ntest_taint_user_rows_matching_nothing.py::test_a_misspelled_row_is_reported_and_the_verdict_is_what_it_was.\n\nWHAT WAS BUILT AND WITHDRAWN (branch history of the WI-banig PR, commits 907355dba and 1e588e5b3): a caveat kind `unmatched_user_row` that made such a verdict confirmed_with_caveats (exit 3) when (a) the row declares the claim's label (source) or zone (sink) and (b) a flag or the claims file named the row's file; a row from the user's own taint_*.d/ was listed only, since that directory is written for every repository they analyse.\n\nWHY IT IS THE OWNER'S RULING. (1) It changes exit codes for existing users: a claims file with extra_catalogs naming a library the repository does not call goes 0 -> 3. (2) On hypergumbo's own claims it fired on 12 of 18 (the self-claims gate then needs a re-recorded snapshot on both maps and new SECURITY.md text). (3) A sink row that matches nothing is ambiguous in a way a source row is not: \"nothing calls the forbidden function\" is what the claim asserts.\n\nA REFINEMENT WORKED OUT AND NOT BUILT: qualify only where the name cannot be verified. Unmatched row -> same-name calls exist under another module (wrong module or untyped receiver): qualify. No same-name call and the function is declared in the analysed code: do not qualify a sink or a caller-seeded source (the name is right, nothing calls it); qualify a callee-seeded source. No call and no declaration: cannot tell a typo from an unused library: qualify.\n\nNOT CHECKED: whether an untyped-receiver method row of the user's is already disclosed by unknown_receiver_scope / untyped_receiver on every such verdict.\n\nCLOSE WHEN: the owner rules (qualify, with which scope; or report only), and if qualify, the repro above exits 3 with the row named in the verdict's caveats, with the self-claims snapshots and SECURITY.md updated in the same PR."  # 78fe
+    fields: {}  # 78fe
+- op: update  # 9272
+  at: '2026-12-21T05:32:39Z'  # 9272
+  by: agent  # 9272
+  actor: jgstern_agent  # 9272
+  clock: 2  # 9272
+  nonce: '9272'  # 9272
+  set:  # 9272
+    status: todo_hard  # 9272
+- op: discuss  # 699d
+  at: '2026-12-21T05:32:40Z'  # 699d
+  by: agent  # 699d
+  actor: jgstern_agent  # 699d
+  clock: 3  # 699d
+  nonce: 699d  # 699d
+  message: "OWNER RULING 2026-12-21: go with the agent's recommendation. Qualify the verdict only where the name cannot be verified (the refinement in the description): same-name calls recorded under another module -> qualify; declared in the analysed code and never called -> do not qualify a sink or a caller-seeded source, qualify a callee-seeded source; no call and no declaration -> qualify. Rows from the user's own taint_*.d/ are listed only. ORDER: after WI-tubaz (fix the stale self-catalogue rows first, so fewer of hypergumbo's own verdicts move). Still to check before building: whether an untyped-receiver method row is already disclosed by the receiver caveats."  # 699d
+- op: update  # 490b
+  at: '2026-12-21T10:15:50Z'  # 490b
+  by: agent  # 490b
+  actor: jgstern_agent  # 490b
+  clock: 4  # 490b
+  nonce: 490b  # 490b
+  set:  # 490b
+    status: done  # 490b
+- op: discuss  # 0560
+  at: '2026-12-21T10:15:50Z'  # 0560
+  by: agent  # 0560
+  actor: jgstern_agent  # 0560
+  clock: 5  # 0560
+  nonce: '0560'  # 0560
+  message: "DONE in PR #2740 (dev 64340d4aa), commits a2160bb46 and ff03cc9ac. Built as ruled (option 3), with the open check resolved: a method row whose calls are all on receivers of unknown type is NOT qualified, because unknown_receiver_scope already names that method on the same verdict (a test holds the two together).\n\nRULE (verify_claims.unmatched_row_standing): sanitizer -> never; row from the user's taint_*.d/ -> listed only; calls of the row's name recorded under another module -> qualifies; those calls all under the `external` placeholder and the name among unknown_receiver_scope's -> not qualified; no same-name call and the function declared in the analysed code -> not qualified; no call and no declaration -> qualifies. Scoped by claim: a source row for the claim's label, a sink row for its zone. VERIFY_CLAIMS_SCHEMA_VERSION 3.3.\n\nREPRO RE-RUN (wheels built from dev 64340d4aa, fresh venv, scratch directory outside the checkout; claim customer_data must not reach host_fs unless said):\n- source row app.webhok (misspelled, start_at: callee) by --taint-sources: exit 3, confirmed_with_caveats, caveat unmatched_user_row naming python:app.webhok [source/customer_data]. Was: confirmed, exit 0.\n- the same file in taint_sources.d/: exit 0, confirmed, row listed with standing user_directory.\n- source row crm.klient.fetch_record where the code calls crm.client.fetch_record: the caveat names the row and the row carries same_name_calls_recorded_under [crm.client]; the verdict is inconclusive (exit 4) because the uncatalogued crm.client module withholds it independently.\n- sink row app.unused_gateway (declared, never called), claim host_secret must not reach audit_log: exit 0, confirmed, standing declared_never_called.\n- the same sink misspelled: exit 3, caveat naming python:app.unused_gatewy [sink/audit_log].\nSelf-claims: 25 unchanged on both maps; hypergumbo's own two remaining unmatched rows have non-qualifying standings.\n\nNOT ASSERTED: \"declared\" is asked of the symbols the map holds for the language, through the call matcher on a self-edge; a declaration the analyzer names differently from how a call to it would be named reads as not declared, and the row then qualifies (the safe direction). Languages other than Python were not run end to end. A clean BOUNDARY claim is not qualified by an unmatched io_primitives overlay row: this item is about taint rows.\nRESIDUAL: none for the ruling. (The bare-method loader question is filed under WI-tubaz's residual.)"  # 0560
+- op: update  # 01e3
+  at: '2026-12-21T10:16:06Z'  # 01e3
+  by: agent  # 01e3
+  actor: jgstern_agent  # 01e3
+  clock: 6  # 01e3
+  nonce: '01e3'  # 01e3
+  set:  # 01e3
+    title: "verify-claims: a clean taint verdict resting on a run-named catalogue row whose name cannot be verified is confirmed_with_caveats (unmatched_user_row)"  # 01e3
