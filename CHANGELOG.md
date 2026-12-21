@@ -25,8 +25,8 @@ The security commands teach their own use after a `pip install`, and mistyped fi
 
 ### Changed
 
-- **A `start_at: callee` source row counts even when nothing in the repository calls the function**, so a framework's handler is followed.
-- **`verify-claims` lists your catalogue rows that match no call**; verdicts are unchanged.
+- **A `start_at: callee` source row counts even when nothing calls the function**, so framework handlers are followed.
+- **`verify-claims` lists your catalogue rows that match no call**; a clean verdict resting on an unverifiable one becomes `confirmed_with_caveats` (exit 3, `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3).
 - **`io-boundaries --boundary` and `--primitive` exit 2 on an unknown value.**
 
 ## [11.4.0] - 2026-12-20
