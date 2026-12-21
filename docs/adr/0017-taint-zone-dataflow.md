@@ -448,6 +448,8 @@ sources:
       return_tainted: true
 ```
 
+**A callee-seeded row needs no caller (owner ruling, 2026-12-21).** The row is the user's statement that the function is an entry point, so the source is minted at the function's declaration when no call or dispatch edge reaches it: a handler only a framework calls, with no linker for that framework, is followed. A bare `references` edge at a registration site is still not a taint edge and mints nothing; what counts is who is speaking, the user's row and not an edge the analyzer found.
+
 Default behavior (`start_at: caller`, applied when the key is omitted) preserves library-callee semantics for every existing catalog above. Setting `start_at: callee` makes reachability precisely scoped to that specific source-callee's descendants — required for per-entry-point claims like "this CLI subcommand has no path to host_fs writes outside the user_cache zone."
 
 #### 2b. Taint sink catalogs

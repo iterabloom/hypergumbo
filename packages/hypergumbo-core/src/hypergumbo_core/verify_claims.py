@@ -140,6 +140,9 @@ one unconstanted kind (``deferred_crossing``). Four are described here:
 - ``CAVEAT_DISPLACED_SHIPPED_ENTRY`` — a repo-supplied catalogue row
   replaced a shipped row, so the analysis ran against a catalogue the
   repository itself controls.
+- ``CAVEAT_UNMATCHED_USER_ROW`` — a source or sink row named for the run,
+  bearing on the claim, matched no call and its name could not be verified
+  (``unmatched_row_standing``).
 - ``CAVEAT_UNTYPED_RECEIVER`` — named call sites reaching a method the
   catalogue declares for *this* boundary, through a receiver whose type the
   analysis could not determine (INV-fibis). Boundary-scoped, and it does NOT
@@ -302,7 +305,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Collection, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, Collection, Final, NamedTuple, Optional
 
 if TYPE_CHECKING:
     from .cxx_value_flow import ZoneWording
@@ -490,7 +493,17 @@ from .paths import classify_test_file, is_migration_file
 # ``flows_removed_by_walk``. A §3a walk that relied on a definition another
 # name may reach no longer removes its flow; the flow is counted here and a
 # confirming verdict on its (source label, sink zone) reads ``inconclusive``.
-VERIFY_CLAIMS_SCHEMA_VERSION = "3.2"
+# The top-level ``unmatched_user_rows`` (the user's catalogue rows that
+# matched no call) joined at 3.2 WITHOUT a bump, by the catalog_provenance
+# rule above: always present, and no existing key read differently.
+# 3.3 adds the caveat kind ``unmatched_user_row`` (WI-lagim) and each row's
+# ``standing`` and ``declared_in_repository``. The caveat is the bump, on the
+# carve-out: a claim over a label or zone that a run-named row of unverifiable
+# name declares read ``confirmed`` in 3.2 and reads ``confirmed_with_caveats``
+# now, so the meaning of an unqualified ``confirmed`` narrowed. The same
+# release mints a ``start_at: callee`` source at its declaration (WI-joliz),
+# which can turn such a ``confirmed`` into ``violated``.
+VERIFY_CLAIMS_SCHEMA_VERSION = "3.3"
 
 #: The source boundary of argv's untrusted_input half (WI-zidam). A flow from
 #: it is set aside and counted in ``command_line_flows`` unless the claim sets
@@ -638,6 +651,32 @@ CAVEAT_OPAQUE_BOUNDARY = "opaque_boundary"
 #: claim", and without this caveat the VERDICT — the machine surface a consumer
 #: branches on — would be byte-identical to an honest confirm.
 CAVEAT_DISPLACED_SHIPPED_ENTRY = "displaced_shipped_entry"
+
+#: Caveat kind: the claim held, and a source row for its label or a sink row
+#: for its zone, in a catalogue file a flag or the claims file named for this
+#: run, matched no call, and its name could not be verified (WI-lagim).
+#:
+#: The fixture is one letter. A source row naming ``app.handler`` as an entry
+#: point gives ``violated``; the same row spelled ``app.handlr`` mints no
+#: taint, no flow is built, and without this caveat the claim reads a bare
+#: ``confirmed`` at exit 0. The tool cannot tell a misspelling from a function
+#: the repository does not use, so it does not withhold the verdict; it names
+#: the row in the verdict value a gate reads.
+#:
+#: RAISED ONLY WHERE THE NAME CANNOT BE VERIFIED (:func:`unmatched_row_standing`,
+#: owner ruling). A row whose function is declared in the analysed code and
+#: simply never called has its name right, and for a forbidden sink "nothing
+#: calls it" is the claim holding. A row called only on receivers of unknown
+#: type is already named by :data:`CAVEAT_UNKNOWN_RECEIVER_SCOPE` on the same
+#: verdict. A row in the user's own ``taint_*.d/`` is written for every
+#: repository they analyse, most of which lack most of its libraries. An
+#: unmatched SANITIZER removed no flow. None of those qualifies; all are
+#: listed in the run's note and JSON with their standing.
+#:
+#: SCOPED BY CLAIM, as :data:`CAVEAT_DISPLACED_SHIPPED_ENTRY` is: only a source
+#: row declaring the claim's label or a sink row declaring its zone could have
+#: produced evidence for it.
+CAVEAT_UNMATCHED_USER_ROW = "unmatched_user_row"
 
 #: Caveat kind: the claim held everywhere the analysis could see, and one or
 #: more NAMED call sites reach a method the catalogue declares for THIS
@@ -6314,6 +6353,267 @@ def _displaced_shipped_entries(
     return sorted(set(hits))
 
 
+#: What an unmatched row's ``standing`` says in the text note.
+_STANDING_TEXT: Final[dict[str, str]] = {
+    "qualifies": "not verified: qualifies claims on {declares}",
+    "declared_never_called": "declared here, never called",
+    "untyped_receiver_disclosed": (
+        "called only on receivers of unknown type "
+        "(see unknown_receiver_scope)"
+    ),
+    "user_directory": "from your taint_*.d/: listed only",
+    "sanitizer": "a sanitizer: it removed no flow",
+}
+
+
+def unmatched_row_standing(row: Any, disclosed_methods: Sequence[str]) -> str:
+    """Whether an unmatched row qualifies a verdict, and if not, why not.
+
+    One of the keys of :data:`_STANDING_TEXT`. ``qualifies`` is the residue:
+    the row was named for this run, and either calls of its name exist that it
+    did not match (a wrong module), or neither a call nor a declaration of
+    that name was found (a misspelling, or a function the repository does not
+    use; the two cannot be told apart). See :data:`CAVEAT_UNMATCHED_USER_ROW`.
+
+    ``disclosed_methods`` are the method names ``unknown_receiver_scope``
+    lists for the run. A row whose same-name calls are all recorded under the
+    ``external`` placeholder, and whose name is among them, failed to match
+    for the receiver's type and nothing else, and that caveat already says so
+    on every clean taint verdict of the run.
+    """
+    if row.role == "sanitizer":
+        return "sanitizer"
+    if not row.named_for_this_run:
+        return "user_directory"
+    recorded = set(row.same_name_calls_recorded_under)
+    if recorded:
+        leaf = row.qualified_name.replace("::", ".").rsplit(".", 1)[-1]
+        if recorded == {"external"} and leaf in disclosed_methods:
+            return "untyped_receiver_disclosed"
+        return "qualifies"
+    return "declared_never_called" if row.declared_in_repository else "qualifies"
+
+
+def _unmatched_rows_bearing_on(
+    tf: "TaintFlowConstraint",
+    unmatched_user_rows: Sequence[Any],
+    disclosed_methods: Sequence[str],
+) -> "tuple[list[str], list[str]]":
+    """The qualifying unmatched rows that could have decided THIS claim.
+
+    A source row for the claim's label or a sink row for its zone, whose
+    standing is ``qualifies``. Two lists: the rows whose same-name calls were
+    recorded elsewhere, and the rows nothing in the repository names.
+    """
+    wanted = {("source", tf.source_taint), ("sink", tf.prohibited_sink_zone)}
+    elsewhere: set[str] = set()
+    nowhere: set[str] = set()
+    for row in unmatched_user_rows:
+        if (row.role, row.declares) not in wanted:
+            continue
+        if unmatched_row_standing(row, disclosed_methods) != "qualifies":
+            continue
+        (elsewhere if row.same_name_calls_recorded_under else nowhere).add(
+            f"{row.language}:{row.qualified_name} [{row.role}/{row.declares}]")
+    return sorted(elsewhere), sorted(nowhere)
+
+
+def unmatched_user_rows_dict(
+    rows: Sequence[Any],
+    languages_not_analysed: Mapping[str, int],
+    disclosed_methods: Sequence[str] = (),
+) -> dict[str, Any]:
+    """The JSON view of the user's rows that matched no call.
+
+    Always both keys, so a consumer reads an empty list as "every row of
+    yours matched" and never as "this run did not look". Each row carries its
+    ``standing`` (:func:`unmatched_row_standing`).
+    """
+    return {
+        "rows": [
+            {**row.to_dict(),
+             "standing": unmatched_row_standing(row, disclosed_methods)}
+            for row in rows
+        ],
+        "languages_not_analysed": dict(languages_not_analysed),
+    }
+
+
+#: How many evidence rows the text view prints per verdict. JSON carries up
+#: to ``_MAX_EVIDENCE_ROWS``; five routes fit a screen and name the pattern.
+TEXT_EVIDENCE_ROWS = 5
+
+#: The icon the text view prints per verdict. ``confirmed_with_caveats`` has
+#: its own on purpose (INV-pojib): sharing ✓ with ``confirmed`` would present
+#: a verdict a user-supplied entry is holding up as a clean one, and sharing ?
+#: with ``inconclusive`` would say the analysis could not look, which is
+#: false. Any other value is ``inconclusive``.
+_VERDICT_ICONS = {
+    "confirmed": "✓", "confirmed_with_caveats": "!", "violated": "✗",
+}
+
+#: The seam between what a taint verdict found and why it is withheld. The
+#: reason after it is the same text on every claim one blind spot withholds.
+_WITHHELD_SEAM = " NOT CONFIRMED: "
+
+
+def _where(symbol_id: str) -> str:
+    """A symbol id as a reader locates it: ``name (path:line)``.
+
+    A symbol outside the analysed code has the span ``0-0`` and no line worth
+    printing; it is shown as ``module.name`` (``subprocess.run``), or the bare
+    name when the module slot is the ``external`` placeholder. An id that does
+    not parse is returned whole.
+    """
+    path, name = symbol_path_slot(symbol_id), symbol_name_slot(symbol_id)
+    if not name:
+        return symbol_id
+    language = symbol_id.split(":", 1)[0]
+    start = symbol_id[len(language) + len(path) + 2:].split("-", 1)[0]
+    if not start.isdigit() or start == "0":
+        return f"{path}.{name}" if path and path != "external" else name
+    return f"{name} ({path}:{start})"
+
+
+def render_evidence_text(
+    verdict: "ClaimVerdict", *, limit: int = TEXT_EVIDENCE_ROWS,
+) -> list[str]:
+    """The route of each flow behind a taint verdict, for the text view.
+
+    The same facts ``--format json`` carries per evidence row: the two ends,
+    the functions between them (``path``) and the functions the sink is called
+    in (``sink_call_sites``). ``details`` names only the ends, and a reader
+    deciding whether a finding is real needs the functions that carry the
+    value. Rows past ``limit`` are counted in the heading, never dropped
+    silently. Empty for a verdict with no evidence rows.
+    """
+    if not verdict.evidence:
+        return []
+    shown = verdict.evidence[:limit]
+    lines = [
+        f"    Evidence ({len(shown)} of {verdict.evidence_count} flow(s); "
+        f"--format json has every field):"
+    ]
+    for row in shown:
+        source = ", ".join(row.get("source_primitives") or ()) or "?"
+        sink = ", ".join(row.get("sink_primitives") or ()) or "?"
+        how = ", ".join(
+            str(row[key]) for key in ("analysis_method", "confidence")
+            if row.get(key))
+        lines.append(f"      {source} -> {sink}" + (f"  [{how}]" if how else ""))
+        if row.get("path"):
+            lines.append(
+                "        path: " + " -> ".join(_where(s) for s in row["path"]))
+        callers = list(dict.fromkeys(
+            _where(site[0]) for site in row.get("sink_call_sites") or ()))
+        if callers:
+            lines.append(f"        sink called in: {', '.join(callers)}")
+    return lines
+
+
+def render_verdicts_text(
+    verdicts: Sequence["ClaimVerdict"], *, brief: bool = False,
+) -> list[str]:
+    """Every verdict as the text view prints it.
+
+    Per verdict: the claim, the verdict, its explanation, the routes behind it
+    (:func:`render_evidence_text`) and its caveats. ``brief`` says a repeated
+    explanation once: a withholding reason or a caveat already printed for an
+    earlier claim is replaced by a pointer to that claim. One blind spot
+    withholds every claim it touches with the same paragraph, and on a claims
+    file of any size the repeats bury the verdicts.
+    """
+    lines: list[str] = []
+    said: dict[str, str] = {}
+
+    def once(text: str, claim_id: str) -> "str | None":
+        """``None`` the first time ``text`` is printed, else who printed it."""
+        if not brief:
+            return None
+        if text in said:
+            return said[text]
+        said[text] = claim_id
+        return None
+
+    for verdict in verdicts:
+        icon = _VERDICT_ICONS.get(verdict.verdict, "?")
+        lines.append(f"  {icon} [{verdict.claim_id}] {verdict.claim_text}")
+        lines.append(f"    Verdict: {verdict.verdict}")
+        if verdict.details:
+            found, seam, reason = verdict.details.partition(_WITHHELD_SEAM)
+            earlier = once(reason, verdict.claim_id) if seam else None
+            lines.append(
+                f"    {found}{seam}same reason as [{earlier}]." if earlier
+                else f"    {verdict.details}")
+        lines.extend(render_evidence_text(verdict))
+        for caveat in verdict.caveats:
+            earlier = once(caveat["detail"], verdict.claim_id)
+            lines.append(
+                f"    CAVEAT ({caveat['kind']}): "
+                + (f"same as for [{earlier}]." if earlier else caveat["detail"]))
+    return lines
+
+
+#: What ``--brief`` prints in place of the notes it leaves out, so their
+#: absence is never read as there being none.
+BRIEF_OMISSION_LINE = (
+    "(--brief left out the data-flow coverage and catalogue notes; run "
+    "without it, or with --format json, to read them.)"
+)
+
+
+def render_unmatched_user_rows_text(
+    rows: Sequence[Any],
+    languages_not_analysed: Mapping[str, int],
+    disclosed_methods: Sequence[str] = (),
+) -> list[str]:
+    """The same report for the text view; empty when there is nothing to say."""
+    lines: list[str] = []
+    if rows:
+        lines += [
+            "",
+            f"NOTE: {len(rows)} catalogue row(s) of yours matched no call in "
+            f"this repository, so they derived nothing:",
+        ]
+        for row in rows:
+            standing = _STANDING_TEXT[
+                unmatched_row_standing(row, disclosed_methods)
+            ].format(declares=row.declares)
+            lines.append(
+                f"  {row.role.ljust(9)}  {row.language}  {row.qualified_name}"
+                f"  ({row.declares})  -- {standing}")
+            if row.same_name_calls_recorded_under:
+                leaf = row.qualified_name.replace("::", ".").rsplit(".", 1)[-1]
+                lines.append(
+                    f"      calls named {leaf} are recorded under module: "
+                    + ", ".join(row.same_name_calls_recorded_under))
+        lines += [
+            "  A claim about one of those labels or zones found no flow from "
+            "that row because",
+            "  the row named nothing here, which is not evidence the code is "
+            "clean. `module:` must",
+            "  be the module the analyzer recorded for the call, shown above "
+            "where a call of the",
+            "  same name exists (`external` means none was recorded: leave "
+            "`module:` out).",
+            "  A row marked `not verified` has a name nothing here confirms: "
+            "a clean verdict over",
+            "  its label or zone is confirmed_with_caveats (exit 3) and "
+            "names the row.",
+        ]
+    if languages_not_analysed:
+        shown = ", ".join(
+            f"{language} ({count})"
+            for language, count in languages_not_analysed.items())
+        lines += [
+            "",
+            "NOTE: catalogue rows of yours are filed under language(s) taint "
+            "analysis did not run",
+            f"  for in this repository, so they were asked nothing: {shown}.",
+        ]
+    return lines
+
+
 def verify_taint_claim(
     claim: Claim,
     findings: list[Any],
@@ -6326,6 +6626,7 @@ def verify_taint_claim(
     withheld_community_summaries: "Sequence[str]" = (),
     withheld_community_trust: "Sequence[str]" = (),
     followed_wording: "Mapping[tuple[str, str], ZoneWording] | None" = None,
+    unmatched_user_rows: Sequence[Any] = (),
 ) -> ClaimVerdict:
     """Verify a taint claim and stamp the fidelity behind the answer.
 
@@ -6341,6 +6642,7 @@ def verify_taint_claim(
         withheld_community_summaries=withheld_community_summaries,
         withheld_community_trust=withheld_community_trust,
         followed_wording=followed_wording,
+        unmatched_user_rows=unmatched_user_rows,
     )
     if coverage is not None:
         verdict.analysis_fidelity = dict(coverage.analysis_fidelity)
@@ -6359,6 +6661,7 @@ def _verify_taint_claim_uncredited(
     withheld_community_summaries: "Sequence[str]" = (),
     withheld_community_trust: "Sequence[str]" = (),
     followed_wording: "Mapping[tuple[str, str], ZoneWording] | None" = None,
+    unmatched_user_rows: Sequence[Any] = (),
 ) -> ClaimVerdict:
     """Verify a single taint-flow claim against propagation findings.
 
@@ -6612,6 +6915,35 @@ def _verify_taint_claim_uncredited(
                     f"sanitized or excluded flow. The tool cannot check that "
                     f"the repository's replacement is equivalent."
                 ),
+            })
+        elsewhere, nowhere = _unmatched_rows_bearing_on(
+            tf, unmatched_user_rows,
+            coverage.unknown_receiver_scope[2] if coverage is not None else (),
+        )
+        if elsewhere or nowhere:
+            unmatched_detail = [
+                f"This verdict is clean, but {len(elsewhere) + len(nowhere)} "
+                f"catalogue row(s) named for this run that bear on this "
+                f"claim matched no call in the repository, so no flow from "
+                f"them was ever built."
+            ]
+            if elsewhere:
+                unmatched_detail.append(
+                    f"Calls of the same name exist and the row did not match "
+                    f"them (its `module:` differs from the one recorded): "
+                    f"{', '.join(elsewhere)}."
+                )
+            if nowhere:
+                unmatched_detail.append(
+                    f"No call and no declaration of that name was found: "
+                    f"{', '.join(nowhere)}. The tool cannot tell a misspelled "
+                    f"module or name from a function this repository does "
+                    f"not use."
+                )
+            caveats = _merge_caveat(caveats, {
+                "kind": CAVEAT_UNMATCHED_USER_ROW,
+                "entries": sorted([*elsewhere, *nowhere]),
+                "detail": " ".join(unmatched_detail),
             })
         if credited_user_summaries:
             # ADR-0047 ruling 10 (WI-sofov). A user-supplied TERMINATING
@@ -7213,6 +7545,7 @@ def verify_claims(
     blind_by_source_taint: Mapping[str, ScopedBlindness] | None = None,
     sink_zone_gaps: Mapping[tuple[str, str], SinkZoneGap] | None = None,
     followed_wording: "Mapping[tuple[str, str], ZoneWording] | None" = None,
+    unmatched_user_rows: Sequence[Any] = (),
     unfollowed_escapes: Sequence[Any] = (),
     unseeded_ingress: Sequence[str] = (),
     unseeded_ingress_boundary: Sequence[str] | None = None,
@@ -7287,6 +7620,7 @@ def verify_claims(
                 withheld_community_summaries=withheld_community_summaries,
                 withheld_community_trust=withheld_community_trust,
                 followed_wording=followed_wording,
+                unmatched_user_rows=unmatched_user_rows,
             )
         else:
             verdict = verify_claim(claim, boundary_map, coverage=coverage)

@@ -104,26 +104,61 @@ class TestDispatchesToMintsCalleeSources:
         assert "cmd_sketch" in findings[0].source_symbol
         assert findings[0].sink_zone == "network"
 
-    def test_references_edge_does_not_mint(self) -> None:
-        # Same graph with the analyzer's raw ``references`` edge instead
-        # of the linker's ``dispatches_to``: no minting. This pins the
-        # boundary INV-zuhig documents — the reference recorded at the
-        # registration site is not evidence the handler runs.
+    def test_a_reference_mints_nothing_and_the_declared_row_does(self) -> None:
+        # Same graph with the analyzer's raw ``references`` edge instead of
+        # the linker's ``dispatches_to``. The reference recorded at the
+        # registration site is still not evidence the handler runs: nothing
+        # is minted AT it, which would name ``build_parser`` as the caller.
+        # What mints is the row. A callee-seeded row is the user's statement
+        # that ``cmd_sketch`` is an entry point (owner ruling, WI-joliz), so
+        # it is a source at its own declaration, with or without a caller.
+        from hypergumbo_core.taint import find_source_callers
+
+        handler = "py:cli.py:10-20:cmd_sketch:function"
         edges = [
             _make_edge(
-                "py:cli.py:1-5:build_parser:function",
-                "py:cli.py:10-20:cmd_sketch:function",
+                "py:cli.py:1-5:build_parser:function", handler,
                 edge_type="references",
             ),
-            _make_edge(
-                "py:cli.py:10-20:cmd_sketch:function",
-                "py:external:0-0:net_send:unresolved",
-            ),
+            _make_edge(handler, "py:external:0-0:net_send:unresolved"),
         ]
+        assert [
+            (caller, callee)
+            for caller, callee, _row in find_source_callers(
+                edges, self._SOURCES, frozenset(), "")
+        ] == [(handler, handler)]
         findings = propagate_taint_structural(
             edges, self._SOURCES, self._SINKS, [],
         )
-        assert findings == []
+        assert len(findings) == 1
+        assert "cmd_sketch" in findings[0].source_symbol
+
+    def test_a_reference_carries_no_taint(self) -> None:
+        # The boundary INV-zuhig documents, on the walk: taint minted in
+        # ``main`` does not cross a bare ``references`` edge into a function
+        # that reaches a sink. Only a call-shaped edge is followed.
+        sources = [TaintSource(
+            taint_label="untrusted_input",
+            module="external",
+            name="read_input",
+            kind="function",
+        )]
+        edges = [
+            _make_edge(
+                "py:app.py:1-5:main:function",
+                "py:external:0-0:read_input:unresolved",
+            ),
+            _make_edge(
+                "py:app.py:1-5:main:function",
+                "py:app.py:10-20:handler:function",
+                edge_type="references",
+            ),
+            _make_edge(
+                "py:app.py:10-20:handler:function",
+                "py:external:0-0:net_send:unresolved",
+            ),
+        ]
+        assert propagate_taint_structural(edges, sources, self._SINKS, []) == []
 
     def test_bfs_traverses_dispatch_edge_mid_path(self) -> None:
         # Source mints on a plain call edge; the path to the sink crosses

@@ -1,0 +1,37 @@
+- op: create  # 2bff
+  at: '2026-12-21T10:15:42Z'  # 2bff
+  by: agent  # 2bff
+  actor: jgstern_agent  # 2bff
+  clock: 1  # 2bff
+  nonce: 2bff  # 2bff
+  data:  # 2bff
+    kind: work_item  # 2bff
+    title: "Taint catalogues: a methods: entry with no class (a bare method name) loads and can match no call; refuse it at load or leave it to the unmatched-row report"  # 2bff
+    status: needs_human_review  # 2bff
+    priority: 3  # 2bff
+    parent:  # 2bff
+    tags:  # 2bff
+    - taint  # 2bff
+    - verify_claims  # 2bff
+    isbefore: []  # 2bff
+    duplicate_of: []  # 2bff
+    not_duplicate_of: []  # 2bff
+    pr_ref:  # 2bff
+    description: "FOUND IN WI-tubaz. A source or sink row's `methods:` entry written as a bare method name (`all_files`) is accepted by the taint catalogue loader and can match no call: neither a call on a typed receiver (the callee is named `FileIndex.all_files`) nor one on an untyped receiver (recorded under the `external` placeholder, which a method row does not match). Only `Class.method` matches.\n\nREPRO (dev 64340d4aa). pkg/discovery.py: `class FileIndex: def all_files(self): ...`; pkg/use.py: `def typed(index: FileIndex): return index.all_files()` and `def untyped(index): return index.all_files()`. Source row `module: pkg.discovery, methods: [all_files]`: `taint._row_of` matches neither call edge. The same row with `methods: [FileIndex.all_files]` matches the typed call. Five rows of hypergumbo's own repo_content_sources.yaml were in this state until PR #2740.\n\nWHAT ALREADY CATCHES IT: verify-claims lists such a row under unmatched_user_rows, and a clean verdict resting on it is confirmed_with_caveats when the row was named for the run (WI-lagim). The help says \"methods as Class.method\". Nothing refuses the row at load.\n\nNOT CHECKED: languages other than Python (whether a bare method name can match in a language whose analyzer names methods without their owner, such as Go or C); sink rows (same loader path, not measured).\n\nCLOSE WHEN: the owner rules whether the loader refuses a `methods:` entry with no owner (exit 2, like an unknown key) for the languages where it can match nothing, or the report stays the only signal; if refuse, the repro's bare row exits 2 naming the row."  # 2bff
+    fields: {}  # 2bff
+- op: update  # bb77
+  at: '2026-12-21T16:58:42Z'  # bb77
+  by: agent  # bb77
+  actor: jgstern_agent  # bb77
+  clock: 2  # bb77
+  nonce: bb77  # bb77
+  set:  # bb77
+    status: todo_hard  # bb77
+    title: "Taint catalogues: warn at load on a methods: entry with no class (a bare method name can match no call), and say so in the unmatched-row note"  # bb77
+- op: discuss  # 6744
+  at: '2026-12-21T16:58:42Z'  # 6744
+  by: agent  # 6744
+  actor: jgstern_agent  # 6744
+  clock: 3  # 6744
+  nonce: '6744'  # 6744
+  message: "OWNER RULING 2026-12-21: the middle path. Do NOT refuse the row. (1) Warn at load when a source or sink row's methods: entry has no owner (a bare method name), naming the row and saying it must be written Class.method; the catalogue still loads and the exit code is unchanged. (2) The unmatched-row note (and the row's JSON entry) says the same for such a row: 'this is a bare method name; write Class.method'. Limit both to languages where a bare name is confirmed unable to match (Python measured; check each other language before including it). NOT TO BE IMPLEMENTED YET: decision recorded only; the owner will queue it. CLOSE WHEN: on the filed repro, loading the bare row prints the warning naming it and exits as before, and the unmatched-row note for that row says to write Class.method; a Class.method row prints neither."  # 6744

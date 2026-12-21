@@ -1,0 +1,50 @@
+- op: create  # 1f83
+  at: '2026-12-21T04:44:45Z'  # 1f83
+  by: agent  # 1f83
+  actor: jgstern_agent  # 1f83
+  clock: 1  # 1f83
+  nonce: 1f83  # 1f83
+  data:  # 1f83
+    kind: work_item  # 1f83
+    title: "Self-catalogue: 6 dev_zone sink rows name hypergumbo_tracker.sync functions that no longer exist, and 5 FileIndex source rows match no call on the tree-sitter map"  # 1f83
+    status: todo_hard  # 1f83
+    priority: 2  # 1f83
+    parent:  # 1f83
+    tags:  # 1f83
+    - verify_claims  # 1f83
+    - self_claims  # 1f83
+    isbefore: []  # 1f83
+    duplicate_of: []  # 1f83
+    not_duplicate_of: []  # 1f83
+    pr_ref:  # 1f83
+    description: "FOUND BY THE NEW UNMATCHED-ROW REPORT (WI-banig) ON HYPERGUMBO'S OWN CLAIMS.\n\nREPRO: python -m hypergumbo_core verify-claims . --claims docs/hypergumbo.claims.yaml --json --minimal ; read `unmatched_user_rows.rows`. On the WI-banig branch (tree-sitter map) it lists 12 rows.\n\nMECHANISM AND EXTENT (every row listed; 12 of 12 read against the source):\n(A) STALE SINK ROWS, 6. docs/hypergumbo-self-catalog/dev_zone_sinks.yaml, module hypergumbo_tracker.sync: functions sync_pending_ops, push_ops_branch, resolve_remote, create_or_update_pr and methods SyncRunner.sync, SyncRunner.push. None is defined anywhere under packages/*/src (grep `def NAME` / `class SyncRunner`: no hit). sync.py today defines preflight_check (the one row of that block that still names something) and do_sync, which no row names. So the eight *-no-dev-zone claims check a dev zone whose tracker-sync gateway list names one live function of seven.\n(B) SOURCE ROWS THAT MATCH NO CALL ON THE TREE-SITTER MAP, 5. repo_content_sources.yaml, module hypergumbo_core.discovery, methods all_files, by_extension, by_name, by_glob, match_pattern (FileIndex). The calls exist (20 call sites by grep) and are recorded under the `external` placeholder: untyped receivers. The file's own comment says method rows match only where the receiver is typed and that the untyped_receiver caveat discloses it. Not verified here: how many of these match on the scip-python map.\n(C) A SINK DECLARED AND NEVER CALLED, 1. user_cache_sinks.yaml: hypergumbo_core.safety_zones.cache_write_bytes is defined (safety_zones.py:249) and has no caller. Either dead code or a dead row; no claim forbids user_cache, so no verdict rests on it.\n\nNOT CHECKED: the scip-python map; whether do_sync is reachable from any cmd_* handler (hypergumbo_core does not import the tracker); the other 15 self-catalogue files beyond the rows the report listed (the report covers every row of every file loaded, so a file with no listed row had every row match at least one call).\n\nCLOSE WHEN: the repro's `unmatched_user_rows.rows` is empty on the tree-sitter map, or each remaining row has a comment in its file saying why it matches nothing here; for (A) the dev_zone tracker rows name functions that exist; scripts/check-self-claims passes with the snapshots and SECURITY.md re-recorded if a verdict or caveat moved."  # 1f83
+    fields: {}  # 1f83
+- op: discuss  # fa95
+  at: '2026-12-21T05:34:09Z'  # fa95
+  by: agent  # fa95
+  actor: jgstern_agent  # fa95
+  clock: 2  # fa95
+  nonce: fa95  # fa95
+  message: "OWNER 2026-12-21: queued, after WI-joliz and before WI-lagim."  # fa95
+- op: update  # e5f6
+  at: '2026-12-21T10:15:50Z'  # e5f6
+  by: agent  # e5f6
+  actor: jgstern_agent  # e5f6
+  clock: 3  # e5f6
+  nonce: e5f6  # e5f6
+  set:  # e5f6
+    status: done  # e5f6
+- op: discuss  # c58e
+  at: '2026-12-21T10:15:50Z'  # c58e
+  by: agent  # c58e
+  actor: jgstern_agent  # c58e
+  clock: 4  # c58e
+  nonce: c58e  # c58e
+  message: "DONE in PR #2740 (dev 64340d4aa), commits cdbeb565f and c60e419a6.\n\n(A) dev_zone_sinks.yaml: the six stale hypergumbo_tracker.sync rows are replaced by functions sync.py defines that reach the remote: do_sync, preflight_check, prune_superseded_sync_branches, _create_pr, _merge_pr, _close_pr, _delete_remote_branch.\n(B) WORSE THAN FILED. The five FileIndex rows of repo_content_sources.yaml were bare method names under methods:, and a bare method name matches no call at all, typed receiver or not (measured on a two-file sample; residual item below). They had never minted a source on either map. Now FileIndex.all_files, .by_extension, .by_name, .by_glob, .match_pattern.\n(C) user_cache_sinks.yaml: cache_write_bytes is defined, tested, and has no caller; the row stays, with a comment saying so.\nGUARD: tests/test_self_catalog_rows_name_defined_functions.py reads each named module's source and fails on a row whose function is not defined there, and on a methods: entry that is not Class.method. Run against the old dev_zone file it names exactly the six stale rows.\n\nREPRO RE-RUN: python -m hypergumbo_core verify-claims . --claims docs/hypergumbo.claims.yaml --json --minimal, at c60e419a6 (its catalogue and source files are those of dev 64340d4aa; the commit after it is the test manifest). unmatched_user_rows.rows: 2, was 12. The two: FileIndex.match_pattern, standing untyped_receiver_disclosed (its one call site is on an untyped receiver; the file's comment says method rows match where the receiver is typed) and safety_zones.cache_write_bytes, standing declared_never_called (commented in its file). scripts/check-self-claims: 25 claims unchanged on the tree-sitter map and on the scip-python map (typed-self-map PASS), so no snapshot and no SECURITY.md text moved.\n\nNOT ASSERTED: that the seven dev_zone rows are the complete set of tracker functions that reach the remote (they are the public entry points and the functions that change it, read from sync.py's definitions; _git and _api_call, the two primitives, are not listed). How many FileIndex call sites now mint a source on each map was not counted; the verdicts and caveat kinds did not change.\nRESIDUAL: the loader accepts a bare method name that can match nothing (filed, owner's ruling)."  # c58e
+- op: discuss  # 3501
+  at: '2026-12-21T10:15:50Z'  # 3501
+  by: agent  # 3501
+  actor: jgstern_agent  # 3501
+  clock: 5  # 3501
+  nonce: '3501'  # 3501
+  message: "Residual item: WI-nubaf-pikin-bosub-minus-juvaj-durap-dohas-pikuh"  # 3501
