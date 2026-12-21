@@ -313,6 +313,110 @@ def taint_vocabulary_help(methods_paragraph: "str | None" = None) -> str:
 
 
 #: One line per topic, for the flag's help and for a bare ``--show``.
+#: Every caveat kind that can turn a clean verdict into
+#: ``confirmed_with_caveats`` (exit 3), grouped as the help prints them:
+#: ``(family heading, ((kind, what it tells the reader), ...))``. The kinds are
+#: the ``CAVEAT_*`` constants of ``verify_claims``; that module is not imported
+#: here because the help must not load the analysis
+#: (``tests/test_check_allowlist_commands.py``), so the two are held equal by
+#: ``test_every_caveat_kind_is_explained_in_the_help``. A new kind fails that
+#: test until it is added here or to :data:`VIOLATED_ONLY_CAVEATS`.
+EXIT3_CAVEATS: Final[tuple[tuple[str, tuple[tuple[str, str], ...]], ...]] = (
+    ("The claim rested on catalogue data that did not ship with hypergumbo (a "
+     "`--taint-*` flag, the claims file's `extra_catalogs:`, or your own "
+     "taint_*.d/ directories):", (
+        ("user_supplied_sanitizer",
+         "a sanitizer from there was credited with removing a flow the tool "
+         "would otherwise have reported"),
+        ("displaced_shipped_entry",
+         "a row from there replaced a shipped catalogue row that could have "
+         "produced evidence for this claim"),
+        ("unmatched_user_row",
+         "a source or sink row a flag or the claims file named, for this "
+         "claim's label or zone, matched no call and its name could not be "
+         "verified: calls of that name exist under another module, or nothing "
+         "in the repository calls or declares it (a misspelling looks the "
+         "same)"),
+    )),
+    ("The analysis looked and could not decide what it saw:", (
+        ("unknown_receiver_scope",
+         "some method calls are on receivers whose type could not be "
+         "determined, so a clean verdict covers only the receivers that were "
+         "typed; it gives the count and the method names. The commonest "
+         "cause: one untyped receiver anywhere (an unannotated parameter) "
+         "raises it on every clean verdict of the run"),
+        ("untyped_receiver",
+         "a method the catalogue declares for the claimed boundary is called "
+         "on a receiver whose type could not be determined "
+         "(`sock.sendall(payload)` where `sock` is an unannotated parameter), "
+         "so those calls were decided neither way"),
+        ("accessor_name_receiver",
+         "a receiver's type was inferred from a declared accessor name "
+         "rather than from a typed object, so those calls rest on the name"),
+        ("opaque_boundary",
+         "control leaves this process at named call sites (a launched "
+         "program, `eval`, `document.write`), and hypergumbo cannot see what "
+         "runs there"),
+        ("sink_before_source_only",
+         "every flow found has its sink called on an earlier line than its "
+         "source in the same function, so the value walk could not run; the "
+         "flows are listed and do not by themselves make the claim violated"),
+    )),
+    ("The analyzer for a language in the repository is declared blind to "
+     "something, or a better one is installed:", (
+        ("analyzer_method_call_blind",
+         "the language's analyzer cannot see calls to methods of external "
+         "objects at all"),
+        ("analyzer_suppressed_methods",
+         "the language's analyzer deliberately does not resolve some method "
+         "names, and the catalogue declares some of those names as sinks"),
+        ("analyzer_construct_blind",
+         "the catalogue declares sources reached by something that is not a "
+         "call (`ws.onmessage = handler`), which the analyzer does not "
+         "record"),
+        ("unreached_sink_shapes",
+         "the claim's sink zone has forms no call reaches (`new Function(s)`, "
+         "an `innerHTML` assignment), so the verdict covers only the sinks "
+         "that are calls"),
+        ("higher_fidelity_available",
+         "a more precise analyzer for a language here is installed and was "
+         "not used; the caveat names it, and enabling it lets receivers be "
+         "typed"),
+    )),
+)
+
+#: Caveat kinds that qualify a REPORTED finding on a ``violated`` verdict,
+#: never a clean one, so they never raise exit 3 (the scope page lists them).
+VIOLATED_ONLY_CAVEATS: Final[tuple[str, ...]] = (
+    "choice_shaped_source",
+    "withheld_community_sanitizer",
+    "withheld_community_summary",
+    "withheld_community_trust",
+)
+
+
+def exit3_help() -> str:
+    """The help's explanation of exit 3, one line per caveat kind.
+
+    No count is printed: a number in the prose is what went stale when the
+    kinds grew past it.
+    """
+    wrap = textwrap.TextWrapper(
+        width=78, initial_indent="  - ", subsequent_indent="    ")
+    lines = [
+        "Exit 3 means every claim held, but at least one held on something "
+        "you have to",
+        "see for yourself. The verdict names it under `caveats`, one entry "
+        "per kind:",
+    ]
+    for heading, kinds in EXIT3_CAVEATS:
+        lines += ["", *textwrap.wrap(heading, width=78)]
+        for kind, meaning in kinds:
+            lines += wrap.wrap(f"{kind}: {meaning};")
+        lines[-1] = lines[-1][:-1] + "."
+    return "\n".join(lines)
+
+
 SHOW_TOPIC_SUMMARY: Final[dict[str, str]] = {
     "example-claims": "starter claims for any repository (redirect to a file)",
     "overlays": "the shipped opt-in taint overlays, their labels and zones",
