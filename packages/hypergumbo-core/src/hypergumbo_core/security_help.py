@@ -416,8 +416,6 @@ def exit3_help() -> str:
     No count is printed: a number in the prose is what went stale when the
     kinds grew past it.
     """
-    wrap = textwrap.TextWrapper(
-        width=78, initial_indent="  - ", subsequent_indent="    ")
     lines = [
         "Exit 3 means every claim held, but at least one held on something "
         "you have to",
@@ -427,7 +425,9 @@ def exit3_help() -> str:
     for heading, kinds in EXIT3_CAVEATS:
         lines += ["", *textwrap.wrap(heading, width=78)]
         for kind, meaning in kinds:
-            lines += wrap.wrap(f"{kind}: {meaning};")
+            lines += textwrap.wrap(
+                f"{kind}: {meaning};", width=78,
+                initial_indent="  - ", subsequent_indent="    ")
         lines[-1] = lines[-1][:-1] + "."
     return "\n".join(lines)
 
