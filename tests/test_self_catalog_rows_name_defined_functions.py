@@ -11,6 +11,11 @@ state (``sync_pending_ops``, ``push_ops_branch``, ``resolve_remote``,
 ``verify-claims``' report of rows that match no call. That report says a row
 matched nothing; this test says why, before a run: the name is not defined.
 
+A ``methods:`` entry must be ``Class.method``. A bare method name matches no
+call at all, typed receiver or not, so it is held to the same check: the five
+``FileIndex`` rows of ``repo_content_sources.yaml`` were written bare and had
+never matched.
+
 Checked by reading the module's source, so a function nothing calls
 (``safety_zones.cache_write_bytes``) passes: it exists, and a row for it is
 right.
@@ -36,22 +41,21 @@ def _module_file(module: str) -> Path | None:
     return None
 
 
-def _defined(module_file: Path) -> tuple[set[str], set[str], set[str]]:
-    """(top-level functions, ``Class.method`` names, bare method names)."""
+def _defined(module_file: Path) -> tuple[set[str], set[str]]:
+    """(top-level functions, ``Class.method`` names)."""
     tree = ast.parse(module_file.read_text(encoding="utf-8"))
     functions: set[str] = set()
-    qualified: set[str] = set()
-    bare: set[str] = set()
+    methods: set[str] = set()
     defs = (ast.FunctionDef, ast.AsyncFunctionDef)
     for node in tree.body:
         if isinstance(node, defs):
             functions.add(node.name)
         elif isinstance(node, ast.ClassDef):
-            for member in node.body:
-                if isinstance(member, defs):
-                    qualified.add(f"{node.name}.{member.name}")
-                    bare.add(member.name)
-    return functions, qualified, bare
+            methods |= {
+                f"{node.name}.{member.name}"
+                for member in node.body if isinstance(member, defs)
+            }
+    return functions, methods
 
 
 def undefined_rows(catalog_dir: Path) -> list[str]:
@@ -73,10 +77,8 @@ def undefined_rows(catalog_dir: Path) -> list[str]:
             if module_file is None:
                 missing.append(f"{path.name}: {module} (no such module)")
                 continue
-            functions, qualified, bare = _defined(module_file)
-            found = name in functions if kind == "function" else (
-                name in qualified or name in bare)
-            if not found:
+            functions, methods = _defined(module_file)
+            if name not in (functions if kind == "function" else methods):
                 missing.append(f"{path.name}: {module}.{name}")
     return missing
 
@@ -90,9 +92,8 @@ def test_the_check_reads_every_catalogue_file() -> None:
     files = sorted(_CATALOG.glob("*.yaml"))
     assert len(files) >= 20
     assert _module_file("hypergumbo_tracker.sync") is not None
-    functions, qualified, bare = _defined(_module_file("hypergumbo_core.discovery"))
-    assert "find_files" in functions and "all_files" in bare
-    assert any(name.endswith(".all_files") for name in qualified)
+    functions, methods = _defined(_module_file("hypergumbo_core.discovery"))
+    assert "find_files" in functions and "FileIndex.all_files" in methods
 
 
 def test_a_row_naming_a_removed_function_is_found(tmp_path: Path) -> None:
@@ -102,11 +103,14 @@ def test_a_row_naming_a_removed_function_is_found(tmp_path: Path) -> None:
         "    - module: hypergumbo_tracker.sync\n"
         "      functions: [sync_pending_ops, preflight_check]\n"
         "      methods: [SyncRunner.sync]\n"
+        "    - module: hypergumbo_core.discovery\n"
+        "      methods: [all_files, FileIndex.by_name]\n"
         "    - module: hypergumbo_tracker.no_such_module\n"
         "      functions: [anything]\n",
         encoding="utf-8")
     assert undefined_rows(tmp_path) == [
         "dev_zone_sinks.yaml: hypergumbo_tracker.sync.sync_pending_ops",
         "dev_zone_sinks.yaml: hypergumbo_tracker.sync.SyncRunner.sync",
+        "dev_zone_sinks.yaml: hypergumbo_core.discovery.all_files",
         "dev_zone_sinks.yaml: hypergumbo_tracker.no_such_module (no such module)",
     ]
