@@ -354,15 +354,25 @@ modules:
       purpose: import the module of a table registered with share_back (module.path:attribute,
         a first-party constant such as hypergumbo_core.module_sets:_SETS) when a worker added
         to it before this process imported it; never a name from the analysed repo
-    - function: fork_map
+    - function: _import_safe_fork
       primitive: os.fork
       family: process
       count: 1
       target: a fork of this interpreter, no exec; each child runs its share of an analyzer
         pass and exits (Linux by default, HYPERGUMBO_ANALYZER_WORKERS sets the count, 0 or
-        1 forks none)
+        1 forks none). Made while no other thread holds a module import lock, so a child
+        never inherits one held
       purpose: run an analyzer pass's files in several processes and merge their results in
         file order, as one process would
+    - function: _read_all
+      primitive: os.kill
+      family: process
+      count: 1
+      target: a worker this process forked (fork_map) whose CPU time stood still for
+        HYPERGUMBO_WORKER_STALL_SECONDS (default 120; 0 turns the watch off); SIGKILL, never
+        any other process
+      purpose: stop a worker that can no longer make progress, so the caller runs its share
+        in the main process instead of waiting forever
   hypergumbo_core.gitleaks:
     zone: install
     target: github.com release asset of the pinned gitleaks version (GITLEAKS_VERSION, 8.30.0)

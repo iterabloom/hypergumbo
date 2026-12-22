@@ -50,11 +50,38 @@ Forking a process that runs other threads
 -----------------------------------------
 The analyzers of one run share a thread pool, so the fork happens while
 other threads run. A child has only the forking thread, and a lock another
-thread held at the fork stays held in the child forever. The two locks the
-analyzers' code takes on its way (the YAML parse memo of ``yaml_catalogs``
-and the run-status line of ``run_status``) are made new in the child by
-``os.register_at_fork`` hooks in their own modules; logging does the same
-for its handlers, and CPython for the import lock.
+thread held at the fork stays held in the child forever. The locks a child
+can meet, and how each is handled:
+
+- the YAML parse memo of ``yaml_catalogs`` and the run-status line of
+  ``run_status``: made new in the child by ``os.register_at_fork`` hooks in
+  their own modules; logging does the same for its handlers;
+- CPython's global import lock: CPython makes it new in the child;
+- the lock of each module being imported (``importlib._bootstrap``'s
+  ``_ModuleLock``): CPython does NOT make these new. A thread part-way
+  through importing a module at the fork leaves that module's lock held in
+  the child, and the child's first import of the module blocks forever.
+  Analyzer code imports inside functions (``Edge.create`` imports
+  ``confidence``; tree-sitter bindings load on first use), so this is not a
+  corner case. :func:`_import_safe_fork` therefore forks only while no other
+  thread holds a module lock: it holds the global import lock, which a
+  thread needs to take a module lock, so no import can start between the
+  check and the fork. It reads CPython private names; where they are
+  missing it forks plainly. It waits at most :data:`_IMPORT_WAIT_SECONDS`,
+  since an import that waits on something the forking thread holds would
+  otherwise never end.
+
+A worker that stops making progress
+-----------------------------------
+Whatever a child blocks on, the parent must not wait for it forever.
+:func:`_read_all` watches each child's CPU time (``/proc/<pid>/stat``)
+while it waits; a child whose CPU time has not moved for
+``HYPERGUMBO_WORKER_STALL_SECONDS`` (default :data:`DEFAULT_STALL_SECONDS`;
+``0`` turns the watch off) and that has sent nothing in that time is killed.
+Its slot is ``None``, so the caller runs its share itself, as for a child
+that died. CPU time standing still, not elapsed time, is the signal: a slow
+worker that computes is never stopped. Where ``/proc`` does not exist the
+watch cannot read CPU time and stops no one.
 
 Where it is used
 ----------------
@@ -71,9 +98,25 @@ import itertools
 import os
 import pickle  # nosec B403 - unpickles only our own forked children's output
 import selectors
+import signal
 import sys
+import threading
+import time
 import warnings
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Mapping, Optional
+
+try:
+    import _imp
+    from importlib import _bootstrap as _importlib_bootstrap
+
+    #: CPython's table of per-module import locks (name -> weak reference);
+    #: ``None`` where this Python has none, and :func:`_import_safe_fork`
+    #: then forks plainly.
+    _MODULE_LOCKS: Optional[Mapping[str, Callable[[], Any]]] = vars(
+        _importlib_bootstrap)["_module_locks"]
+except (ImportError, KeyError):  # pragma: no cover - not CPython
+    _imp = None  # type: ignore[assignment]
+    _MODULE_LOCKS = None
 
 from .safety_zones import worker_pipe_write
 
@@ -103,6 +146,16 @@ _SHARED_BACK: dict[str, dict[Any, Any]] = {}
 #: itself). A run whose output matches a serial run's proves little if no
 #: worker ran or one fell back, so ``parallel_parity`` reads these.
 stats: dict[str, int] = {"workers": 0, "failed": 0}
+
+#: The longest :func:`_import_safe_fork` waits for other threads' imports
+#: to end before it forks anyway (the stall watch then answers a child that
+#: blocks).
+_IMPORT_WAIT_SECONDS = 30.0
+
+#: How long a child's CPU time may stand still, with nothing sent, before
+#: :func:`_read_all` stops it, when ``HYPERGUMBO_WORKER_STALL_SECONDS`` does
+#: not say.
+DEFAULT_STALL_SECONDS = 120.0
 
 #: What :func:`fork_map` calls before it forks (:func:`before_fork`).
 _BEFORE_FORK: list[Callable[[], Any]] = []
@@ -183,6 +236,9 @@ def fork_map(work: Callable[[int], Any], n: int) -> list[Optional[Any]]:
     parent could not unpickle; ``work``'s own results must not be ``None``
     for the two to be told apart.
     """
+    # Read before any fork: a bad value must refuse the run, not strand
+    # children already started.
+    stall = _stall_seconds()
     for fill in _BEFORE_FORK:
         fill()
     readers: list[int] = []
@@ -191,7 +247,7 @@ def fork_map(work: Callable[[int], Any], n: int) -> list[Optional[Any]]:
     try:
         for index in range(n):
             read_end, write_end = os.pipe()
-            pid = os.fork()
+            pid = _import_safe_fork()
             if pid == 0:  # pragma: no cover - the child; its lines run in a fork
                 os.close(read_end)
                 _child(work, index, write_end)
@@ -200,7 +256,7 @@ def fork_map(work: Callable[[int], Any], n: int) -> list[Optional[Any]]:
             pids.append(pid)
     finally:
         gc.unfreeze()
-    data = _read_all(readers)
+    data = _read_all(readers, pids, stall)
     results: list[Optional[Any]] = []
     for pid, raw in zip(pids, data, strict=True):
         _, status = os.waitpid(pid, 0)
@@ -235,22 +291,127 @@ def _child(work: Callable[[int], Any], index: int, write_end: int) -> None:  # p
         os._exit(code)
 
 
-def _read_all(readers: list[int]) -> list[bytes]:
-    """Every pipe in ``readers`` read to its end, in the order given."""
+def _other_thread_importing(
+    locks: Optional[Mapping[str, Callable[[], Any]]] = None,
+) -> bool:
+    """Whether a thread other than this one holds a module import lock.
+
+    ``locks`` is CPython's table of them (name -> weak reference), read from
+    ``importlib._bootstrap`` when not given; ``False`` where there is none.
+    """
+    if locks is None:
+        locks = _MODULE_LOCKS
+    if locks is None:
+        return False
+    me = threading.get_ident()
+    for ref in list(locks.values()):
+        lock = ref()
+        if lock is not None and getattr(lock, "owner", None) not in (None, me):
+            return True
+    return False
+
+
+def _import_safe_fork() -> int:
+    """``os.fork()``, made while no other thread is part-way through an import.
+
+    Taking a module lock needs CPython's global import lock first, so while
+    this thread holds that lock no import can start; the check and the fork
+    happen under it, and ``os.fork`` makes the global lock new in the child.
+    An import in flight is waited for, at most :data:`_IMPORT_WAIT_SECONDS`.
+    """
+    deadline = time.monotonic() + _IMPORT_WAIT_SECONDS
+    while True:
+        if _imp is not None:
+            _imp.acquire_lock()
+        try:
+            if not _other_thread_importing() or time.monotonic() >= deadline:
+                return os.fork()
+        finally:
+            if _imp is not None:
+                _imp.release_lock()
+        time.sleep(0.005)
+
+
+def _stall_seconds() -> Optional[float]:
+    """How long a child's CPU time may stand still before it is stopped;
+    ``None`` when ``HYPERGUMBO_WORKER_STALL_SECONDS`` is ``0`` (no watch).
+    A value that is not a number is refused rather than read as a default."""
+    raw = os.environ.get("HYPERGUMBO_WORKER_STALL_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_STALL_SECONDS
+    try:
+        seconds = float(raw)
+    except ValueError:
+        raise ValueError(
+            f"HYPERGUMBO_WORKER_STALL_SECONDS={raw!r}: give a number of "
+            f"seconds (0 turns the watch off)."
+        ) from None
+    return seconds if seconds > 0 else None
+
+
+def _cpu_ticks(pid: int) -> Optional[int]:
+    """User plus system CPU time of process ``pid`` in clock ticks, from
+    ``/proc``; ``None`` where it cannot be read (no such process, no
+    ``/proc``)."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            fields = handle.read().rpartition(b")")[2].split()
+        return int(fields[11]) + int(fields[12])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _read_all(
+    readers: list[int], pids: Optional[list[int]] = None,
+    stall: Optional[float] = None,
+) -> list[bytes]:
+    """Every pipe in ``readers`` read to its end, in the order given.
+
+    With ``pids`` (the child writing each pipe) and a ``stall`` limit in
+    seconds, a child whose CPU time stands still that long while it sends
+    nothing is killed, its pipe closed and its bytes dropped, so its slot
+    reads as a failed worker.
+    """
     chunks: dict[int, list[bytes]] = {fd: [] for fd in readers}
+    if not pids:
+        stall = None
+    pid_of = dict(zip(readers, pids or [], strict=False))
+    # fd -> (the CPU ticks last seen, when they last moved or data came)
+    progress = {fd: (_cpu_ticks(pid), time.monotonic()) for fd, pid in pid_of.items()}
+    poll = None if stall is None else min(1.0, stall / 4)
     with selectors.DefaultSelector() as selector:
         for fd in readers:
             selector.register(fd, selectors.EVENT_READ)
-        open_fds = len(readers)
+        open_fds = set(readers)
         while open_fds:
-            for key, _ in selector.select():
+            for key, _ in selector.select(poll):
                 block = os.read(key.fd, 1 << 20)
                 if block:
                     chunks[key.fd].append(block)
+                    if key.fd in progress:
+                        progress[key.fd] = (progress[key.fd][0], time.monotonic())
                 else:
                     selector.unregister(key.fd)
                     os.close(key.fd)
-                    open_fds -= 1
+                    open_fds.discard(key.fd)
+            if stall is None:
+                continue
+            now = time.monotonic()
+            for fd in sorted(open_fds):
+                ticks = _cpu_ticks(pid_of[fd])
+                seen, since = progress[fd]
+                if ticks is None or ticks != seen:
+                    progress[fd] = (ticks, now)
+                elif now - since >= stall:
+                    sys.stderr.write(
+                        f"hypergumbo: worker {readers.index(fd)} made no progress "
+                        f"for {stall:g} s (its CPU time stood still); stopped, its "
+                        f"share runs in the main process\n")
+                    os.kill(pid_of[fd], signal.SIGKILL)
+                    selector.unregister(fd)
+                    os.close(fd)
+                    open_fds.discard(fd)
+                    chunks[fd] = []
     return [b"".join(chunks[fd]) for fd in readers]
 
 
