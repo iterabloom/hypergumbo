@@ -36,7 +36,15 @@ Bad input never combines with a verdict: the run stops before any claim is
 checked.
 
 **Exit 4 is not a pass: the claim was not checked.** It is the one most often
-mistaken for success in a shell pipeline.
+mistaken for success in a shell pipeline. The verdict says why after
+`NOT CONFIRMED:`. The commonest cause is a call into a library no catalogue
+row classifies (hypergumbo's own rows cover the standard library): declare
+what the library does in a file under `$XDG_CONFIG_HOME/hypergumbo/io_primitives.d/`
+(`hypergumbo catalog-inventory --guide`), or vouch for a community file
+`hypergumbo init-catalogs` copied there by deleting its `provenance: community`
+line. The other causes: a language with no I/O or taint catalogue, or whose
+analyzer produced no calls; an analysis that found no calls at all; a claim
+with no constraint it can check.
 
 **A gate written `verify-claims … || exit 1` fails on exit 3.** That is
 deliberate and fail-closed. If you want caveated verdicts to pass, accept `3`
@@ -65,11 +73,12 @@ each with a `kind`. These are the kinds the tool can emit:
 | `displaced_shipped_entry` | A catalogue entry hypergumbo ships was **replaced** by one the repository supplied, and the replaced entry is the kind that could have produced evidence for *this* claim. |
 | `unmatched_user_row` | A source row for this claim's label or a sink row for its zone, in a catalogue file **a flag or the claims file named for this run**, matched no call, and its name could not be verified: either calls of that name exist under another module, or nothing in the repository calls or declares it. A misspelling and a function the repository does not use look the same, so the verdict names the row. Not raised for a row whose function is declared and never called, for a method row called only on receivers of unknown type (`unknown_receiver_scope` names it), for a row in your own `taint_*.d/`, or for a sanitizer; `unmatched_user_rows` in the envelope lists every unmatched row with its `standing`. |
 | `opaque_boundary` | The claim held everywhere the analysis could see, and at named call sites control passes to something the analysis cannot follow: a **launched program** not in the edge set, or a call to a sink hypergumbo ships for evaluating data as code or writing it into the page as markup (`eval`, `window.eval`, `document.write`, `document.writeln` in JavaScript/TypeScript), whose evaluated code or written markup — a `fetch`, an `<img src>` request — is in no edge. Beside a module the I/O catalog could not classify, the verdict stays `inconclusive` instead. |
-| `untyped_receiver` | Named call sites reach a method the catalogue declares **for this boundary** through a receiver whose type could not be determined — e.g. `sock.sendall(payload)` where `sock` is an unannotated parameter. The flow could be neither constructed nor ruled out. Sites whose method name the catalogue lists in `ambiguous_names` (a known collision with a common non-I/O method: `str.replace`, `dict.get`) are still disclosed, but listed last, named in a clause of their own and carried in `known_collisions` (WI-jiful). |
+| `untyped_receiver` | Named call sites reach a method the catalogue declares **for this boundary** through a receiver whose type could not be determined — e.g. `sock.sendall(payload)` where `sock` is an unannotated parameter. The flow could be neither constructed nor ruled out. Sites whose method name the catalogue lists in `ambiguous_names` (a known collision with a common non-I/O method: `str.replace`, `dict.get`) are still disclosed, but listed last, named in a clause of their own and carried in `known_collisions`. |
+| `accessor_name_receiver` | A receiver's type was inferred from a declared relation-accessor **name** (an ORM relation such as `user.orders`) rather than from a typed object, so the calls on it are typed but rest on the name. Without this the sites would silently leave the `untyped_receiver` count. |
 | `unknown_receiver_scope` | The scope statement for the whole verdict: a clean result is **closed-world over the receivers the analysis could type**, reported with a count, a denominator and the distinct method names. Unlike the row above it is not boundary-scoped, because matching a method *name* against a catalogue is exactly what an untyped receiver makes meaningless. |
 | `analyzer_method_call_blind` | The verdict rests on a language whose analyzer **cannot see external instance-method calls at all**. Declared, not inferred. |
 | `analyzer_suppressed_methods` | The verdict rests on a language whose analyzer deliberately declines to model some method names, and the catalogue declares some of those names as I/O sinks. |
-| `analyzer_construct_blind` | The verdict rests on a language whose catalogue declares rows that source reaches by a construct which is **not a call**, so the analyzer emits no edge for them at all. Declared and dated, and derived against the shipped catalogue at render time, so the rows named are the ones your catalogue actually carries. **No language declares one as of 2026-09-10** — the only entry there has ever been was javascript's handler assignment (`ws.onmessage = handler`), retired by WI-dosuh when the analyzer learned to emit the registration edge — so this caveat cannot currently appear on any verdict. It is documented because the shape recurs: the next analyzer to meet a catalogued row reached only by a construct it does not model declares it here rather than leaving the verdict silently closed-world. |
+| `analyzer_construct_blind` | The verdict rests on a language whose catalogue declares rows that source reaches by a construct which is **not a call**, so the analyzer emits no edge for them at all. Declared and dated, and derived against the shipped catalogue at render time, so the rows named are the ones your catalogue actually carries. **No language declares one as of 2026-09-10** — the only entry there has ever been was javascript's handler assignment (`ws.onmessage = handler`), retired when the analyzer learned to emit the registration edge — so this caveat cannot currently appear on any verdict. It is documented because the shape recurs: the next analyzer to meet a catalogued row reached only by a construct it does not model declares it here rather than leaving the verdict silently closed-world. |
 | `unreached_sink_shapes` | The claim's sink zone is `code_execution` or `dom_injection`, and in a language present in the repository some shapes of that zone emit no call edge — `new Function(s)`, a string `setTimeout`, an `innerHTML` assignment. The verdict holds for the sinks the analysis could see and names each shape it could not. (A language with **no** sink in the zone withholds the verdict instead: `inconclusive`.) |
 | `sink_before_source_only` | Every flow found for the claim has each sink call on an earlier line than its source in the same function, so the walk did not run and the flows are reported without carrying the verdict. See "A sink written before its source is ordered by its line, unless it runs later". |
 | `higher_fidelity_available` | A higher-fidelity analyzer for a language in this repository is **installed on this machine and was not used** (e.g. rust-analyzer without `--backend rust-analyzer`). |
@@ -91,7 +100,7 @@ never saw the call. Eight community overlays ship in the wheel and load by
 default — Python HTTP clients and web/ORM, Go web frameworks and x/sys+gRPC,
 Elixir web and DB, Haskell network and extras, SwiftNIO and logging — and every
 run that uses them says so on stderr, because hypergumbo does **not** vouch for
-those rows (ADR-0061; see [CATALOGUES.md](CATALOGUES.md)). They make third-party egress *visible*; they never
+those rows (see [CATALOGUES.md](CATALOGUES.md), or `hypergumbo catalog-inventory --guide`). They make third-party egress *visible*; they never
 license a clean verdict, so a call they classify still counts as unexamined and
 no claim is confirmed on their strength. For anything they do not cover, supply
 your own overlay in `$XDG_CONFIG_HOME/hypergumbo/io_primitives.d/` or via
@@ -111,7 +120,7 @@ verdict that means almost nothing.
 Such a language also **withholds** a clean verdict from every taint claim over
 built-in labels (`untrusted_input`, `host_secret`, …), since any language can
 produce that data. A label **your own source catalogue declares** is scoped
-instead (WI-rusil): a no-catalogue language counts against it only if the
+instead: a no-catalogue language counts against it only if the
 label is declared there, or code the flow can be in calls into it directly. A
 verdict that set a language aside names it in its details. The scoping trusts
 your catalogue's list of languages: a label declared only in python says the
@@ -157,8 +166,7 @@ module's own name alone. Add the line when you have read the module's classes,
 not before.
 
 How the gate tells a type from a child module is decided per language from
-facts the tool already holds (ADR-0016 §7, "What a completeness grant vouches
-for"). Read today: the producer's statement (scip-python marks a call on a
+facts the tool already holds. Read today: the producer's statement (scip-python marks a call on a
 type with the module the type is defined at) and Go's spelling (`os.File` is a
 member of `os`, `os/exec` a package). Not read yet: a statement from the
 tree-sitter Python arm, and Python's standard-library list, which names
@@ -176,7 +184,7 @@ overlay, so it stays short; the full audit list, with dates, is the
 catalogue's `module_completeness` block.
 
 A grant in your overlay for a **dependency whose source was not analysed**
-(installed dependency source is not parsed by default — ADR-0016 §7) still
+(installed dependency source is not parsed by default) still
 confirms: it is your dated vouch. The verdict says so. Its `details` end with
 "Rests on an overlay's module_completeness grant for module(s) whose source this
 analysis did not read (…): the dependency source was not traced", and the
@@ -186,7 +194,7 @@ and the reason names it as untraced dependency source.
 
 ### A source outside any walked function is never data-flow adjudicated
 
-The ADR-0017 §3a walk is **intraprocedural**. Its guard is "is the source's
+The value walk that adjudicates a flow inside one function is **intraprocedural**. Its guard is "is the source's
 enclosing symbol a function we built a CFG for", and a value read at **module
 top level** has no enclosing function — its source anchor is the file itself.
 Such a flow comes out `analysis_method: structural` no matter how good the
@@ -216,7 +224,7 @@ sites. The scope is the label, not the claim's zone: where the value went is
 exactly what is unknown. A non-production source counts only under
 `--include-non-production-sources`, as a flow from it would.
 
-C stamps four (INV-nohob): a call to a project function that writes through a
+C stamps four: a call to a project function that writes through a
 pointer parameter (`set_pass(p, &g_conf)`), a copy into memory the function
 does not own (`snprintf(config->user, ...)`, `strcpy(g_buf, p)`), a call to a
 function-like macro the file can see (`DBG(...)`), and arguments in a project
@@ -440,11 +448,11 @@ not change, gain a caveat or lose its exit code because a file it depends on
 parsed only partly. If your claim rests on particular files, check the list
 yourself.
 
-A caveat was considered (WI-vufur) and has not been added, because no rule we
+A caveat was considered and has not been added, because no rule we
 measured tells a verdict that could be affected from one that could not:
 
 - **In C and C++ a partial parse is common.** crun: 65 of 127 C files. sherpa-onnx:
-  132 partially parsed files of all languages, even after WI-somod removed the
+  132 partially parsed files of all languages, even after removing the
   rows that came from the wrong grammar reading a header. A caveat on "any partially parsed file" would sit on almost
   every verdict there.
 - **Restricting it to the files a taint walk passes through does not narrow it
@@ -518,7 +526,7 @@ they qualify a reported finding:
 | `kind` | what it tells you |
 |---|---|
 | `choice_shaped_source` | Some evidence rows are rooted at a source whose value the far side *chose* from a constrained set rather than authored, so the finding can only be a selection, never an injected payload. |
-| `withheld_community_sanitizer` | Some reported flows pass through a sanitizer from a **community** catalogue file — third-party rows hypergumbo ships without maintaining (ADR-0061) — which was not credited. Vouched for, it would have cleared them; the evidence rows name it under `withheld_sanitizers`. To vouch for one, copy its file into `$XDG_CONFIG_HOME/hypergumbo/taint_sanitizers.d/` and delete its `provenance: community` line: the flow is then cleared under `user_supplied_sanitizer`. |
+| `withheld_community_sanitizer` | Some reported flows pass through a sanitizer from a **community** catalogue file — third-party rows hypergumbo ships without maintaining — which was not credited. Vouched for, it would have cleared them; the evidence rows name it under `withheld_sanitizers`. To vouch for one, copy its file into `$XDG_CONFIG_HOME/hypergumbo/taint_sanitizers.d/` and delete its `provenance: community` line: the flow is then cleared under `user_supplied_sanitizer`. |
 | `withheld_community_trust` | A reported flow reaches a sink that a **community** file declares `trust_level: trusted`, and the trust was not credited: trust only removes flows from the evidence, which an unmaintained row may not do. To vouch for one, copy its file into `$XDG_CONFIG_HOME/hypergumbo/taint_sinks.d/` and delete its `provenance: community` line. |
 | `withheld_community_summary` | This run's call graph calls function summaries from a **community** file that would *end* a taint branch (e.g. testify's `require.*`), and they were not allowed to: an unmaintained row may not remove a finding. Run-scoped, so it may name a summary no reported flow crossed. To vouch for one, copy its file into `$XDG_CONFIG_HOME/hypergumbo/function_summaries.d/` and delete its `provenance: community` line. |
 

@@ -242,8 +242,8 @@ YAML_CATALOGS: tuple[CatalogSpec, ...] = (
         user_channel=None,
         no_channel_reason="A file here is one half of a shipped overlay a run "
         "names with --taint-overlay, and says which calls CHECK a value: a "
-        "user file could clear a flow by naming a call, which ADR-0061 gives "
-        "to taint_sanitizers.d alone.",
+        "user file could clear a flow by naming a call, which only "
+        "taint_sanitizers.d may do.",
     ),
     CatalogSpec(
         directory="function_summaries",

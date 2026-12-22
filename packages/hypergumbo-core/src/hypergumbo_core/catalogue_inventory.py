@@ -112,7 +112,7 @@ FAMILY_CONSEQUENCE: "dict[str, str]" = {
     "taint_sinks": (
         "Declares the sinks no I/O boundary can derive — evaluating data as "
         "code, writing it into a page as HTML. Without them a claim cannot "
-        "forbid code or DOM injection at all (ADR-0060)."
+        "forbid code or DOM injection at all."
     ),
     "taint_value_flow": (
         "Names the argument a C++ read fills and the argument positions that "

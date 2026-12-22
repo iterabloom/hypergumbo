@@ -178,7 +178,7 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
         description=(
             "Read data from the local filesystem. Deliberately QUIET as a "
             "taint source -- sensitivity depends on what is stored, so it "
-            "mints nothing (ADR-0016 risk-classification note)."
+            "mints nothing."
         ),
     ),
     IoBoundarySpec(
@@ -210,7 +210,7 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
             "Receive data from the network. Shadowed by net_listen: a "
             "deferred-crossing site qualifies a clean net_recv verdict and a "
             "clean taint verdict over untrusted_input, the label net_recv "
-            "derives, and nothing else (ADR-0049 ruling 2, INV-fogum)."
+            "derives, and nothing else."
         ),
     ),
     IoBoundarySpec(
@@ -234,7 +234,7 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
             "Send data to another process over a channel the program set up "
             "or addressed -- a pipe, a child's stdin, a local socket, an IPC "
             "message channel, a signal. NOT the process's own standard output, "
-            "which is `logging` (audit-findings 0021)."
+            "which is `logging`."
         ),
     ),
     IoBoundarySpec(
@@ -247,12 +247,11 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
             "Read the process ENVIRONMENT -- environment variables and the "
             "ambient configuration a deployment supplies (application config, "
             "system properties) -- whose content may carry a credential. Both "
-            "readings hold (ADR-0050 section 1): as a primary boundary it names "
+            "readings hold: as a primary boundary it names "
             "that medium, and as a simultaneous second boundary it records only "
             "the credential reading (the page URL, beside navigation_read). "
             "Mints a host_secret taint source. Host description and user "
-            "identity come from the host, not the environment: host_info_read "
-            "(INV-tutar)."
+            "identity come from the host, not the environment: host_info_read."
         ),
     ),
     IoBoundarySpec(
@@ -263,8 +262,8 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
         counts_in_headline=True,
         description=(
             "Read the HOST's own state -- its description, the user identity, "
-            "the clock (WI-pavob) -- a medium the environment did not fill, "
-            "and not a secret (split from env_read by INV-tutar). "
+            "the clock -- a medium the environment did not fill, "
+            "and not a secret (kept apart from env_read for that reason). "
             "Fires almost universally, so its discriminating power is "
             "deliberately low and that was accepted on the record."
         ),
@@ -294,7 +293,7 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
             "subprocess.run(['curl', '-o', '/etc/cron.d/pwned', ...]) returned "
             "confirmed rc 0 for both fs_write and net_send must_not_exist "
             "claims. The one boundary carrying the display-only high_risk "
-            "marker (ADR-0016)."
+            "marker."
         ),
     ),
     IoBoundarySpec(
@@ -343,7 +342,7 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
             "directly (sys.stderr, os.Stdout, System.out, std::cerr) or through "
             "a print or logging facility whose default destination it is "
             "(print, fmt.Println, java.util.logging.Logger, Prelude.putStrLn). "
-            "A medium, like every data_crossing value (audit-findings 0021)."
+            "A medium, like every data_crossing value."
         ),
     ),
     IoBoundarySpec(
@@ -355,7 +354,7 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
         description=(
             "Write to browser-local storage (localStorage and peers). "
             "Structurally distinct from the host filesystem -- reachable via "
-            "XSS, not via local-user FS access (WI-lokuv)."
+            "XSS, not via local-user FS access."
         ),
     ),
     IoBoundarySpec(
@@ -383,8 +382,8 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
         description=(
             "Bind or accept: the call ARRANGES inbound network data to arrive "
             "somewhere it does not name, and returns no such data itself. "
-            "DISCLOSED, NEVER MINTED (ADR-0049). Its shadow over net_recv is "
-            "required, not optional -- since INV-buzab a classified call is "
+            "DISCLOSED, NEVER MINTED. Its shadow over net_recv is "
+            "required, not optional -- a classified call is "
             "what `examined` means, so a tag that mints nothing would still "
             "count as an examined negative and hand verify-claims a green tick "
             "over live ingress."
@@ -398,10 +397,10 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
         counts_in_headline=False,
         description=(
             "Compose a query that has run nothing -- Django's QuerySet "
-            "combinators (filter / exclude / order_by / ...), ADR-0049 ruling "
-            "4's Lazy row. The read happens when the query is EVALUATED "
+            "combinators (filter / exclude / order_by / ...). The read happens "
+            "when the query is EVALUATED "
             "(iterated, indexed, materialised), and the python analyzer emits "
-            "that evaluation as its own db_read call site (WI-fasap); where the "
+            "that evaluation as its own db_read call site; where the "
             "evaluation is in a scope this call does not name (a QuerySet "
             "returned, handed to a form or a paginator) the read is invisible, "
             "which is what the shadow over db_read discloses. DISCLOSED, NEVER "
@@ -444,8 +443,8 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
             "Bind or serve a LOCAL IPC listener -- a Unix-domain socket "
             "server: the call ARRANGES inbound data from another local "
             "process to arrive somewhere it does not name, and returns no "
-            "such data itself. net_listen's local-IPC twin, split by MEDIUM "
-            "(ADR-0050 section 1; owner ruling 2026-10-26): a Unix socket is "
+            "such data itself. net_listen's local-IPC twin, split by MEDIUM: "
+            "a Unix socket is "
             "not network ingress. DISCLOSED, NEVER MINTED, and it shadows "
             "ipc_recv for net_listen's reason. A call that may bind either "
             "medium (socket.socket.bind, Go net.Listen with a network "
@@ -505,9 +504,9 @@ IO_BOUNDARY_TYPES: Final[tuple[IoBoundarySpec, ...]] = (
         counts_in_headline=False,
         description=(
             "The same question as subprocess -- did control leave this "
-            "process? -- asked of the producer-stamped channel (INV-larol). "
+            "process? -- asked of the channel the analyzer stamps itself. "
             "bash.py stamps it directly because bash's catalogue covers only "
-            "the shell's own redirections, and per ADR-0016 external commands "
+            "the shell's own redirections, and by design external commands "
             "will not be catalogued: cataloguing curl as net_send would "
             "attribute curl's network activity to the shell script. Definite "
             "but uncurated, so disclosed and excluded from the headline."
@@ -639,5 +638,9 @@ def find_axis_drift(repo_root: Path) -> list[str]:
             "_READ_TARGET_KIND_BOUNDARY:keys",
             # WI-suhug: its write-direction twin, same shape, same rule.
             "_WRITE_TARGET_KIND_BOUNDARY:keys",
+            # ``security_help.BOUNDARY_GLOSS`` is keyed BY io-boundary names
+            # and valued by plain-English phrases: the keys stay checked, and
+            # only the phrases are off this axis.
+            "BOUNDARY_GLOSS:values",
         ),
     )

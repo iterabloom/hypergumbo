@@ -3995,7 +3995,7 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
                 changed = revoking_names if len(revoking) == 1 else f"One of {revoking_names}"
             print(
                 f"  {changed} has changed since you granted this. The grant no "
-                "longer applies (ADR-0045 ruling 7) — review the change, then "
+                "longer applies — review the change, then "
                 "re-run this command to grant it again.",
             )
             return 0
@@ -6178,7 +6178,7 @@ def _add_io_catalogue_flags(
         help=no_default_overlays_help or (
             "Do not load the community I/O overlays that ship with "
             "hypergumbo. They are third-party rows hypergumbo distributes "
-            "and discloses but does not vouch for (ADR-0047); this omits "
+            "and discloses but does not vouch for; this omits "
             "them, and any overlay declaring provenance: community, leaving "
             "only the stdlib-scoped built-in catalog plus the overlays you "
             "vouch for."
@@ -6190,8 +6190,9 @@ def _add_io_catalogue_flags(
         help=(
             "Load the catalogue data this repository's own .hypergumbo.toml "
             "names (its io_primitives overlays) for this run. Catalogue data "
-            "inside the analysed repository is off unless you opt in "
-            "(ADR-0061); `hypergumbo trust-catalogues PATH` opts in for one "
+            "inside the analysed repository is off unless you opt in, so a "
+            "repository cannot change what is checked about it; "
+            "`hypergumbo trust-catalogues PATH` opts in for one "
             "repository instead of one run."
         ),
     )
@@ -6204,7 +6205,7 @@ def _add_io_catalogue_flags(
             "An I/O primitive overlay YAML for this run. Repeatable; a later "
             "path outranks an earlier one, and all outrank the built-in "
             "catalog on qualified-name match. The built-in catalog stays "
-            "stdlib-scoped by design (ADR-0016), so third-party libraries "
+            "to the standard library by design, so third-party libraries "
             "(requests, httpx, ...) are declared in an overlay. For a "
             "persistent one use $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ "
             "(`hypergumbo init-catalogs` seeds the community overlays there); "
@@ -6449,7 +6450,7 @@ def _opted_in_repo_overlays(
             f"NOTE: {repo_root / '.hypergumbo.toml'} names in-repo catalogue "
             f"data that was NOT loaded: {', '.join(str(p) for p in in_repo)}. "
             f"Catalogue data inside the analysed repository loads only when "
-            f"you opt in (ADR-0061): --in-repo-catalogues for this run, or "
+            f"you opt in: --in-repo-catalogues for this run, or "
             f"`hypergumbo trust-catalogues {repo_root}` for this repository "
             f"(add --revoke to record a refusal and silence this note).",
             file=sys.stderr,
@@ -6889,8 +6890,8 @@ def _print_untraced_disclosure(
         "--boundary external_potential)."
     )
     dependency_note = (
-        " Installed dependency source is not traced by default (ADR-0016 "
-        "§7); set trace_deps = [\"<pkg>\", ...] (or \"all\") in the "
+        " Installed dependency source is not traced by default; "
+        "set trace_deps = [\"<pkg>\", ...] (or \"all\") in the "
         "configuration to trace it, or classify these calls with an "
         "--io-primitives overlay."
         if groups[ECOSYSTEM_THIRD_PARTY] or groups[ECOSYSTEM_UNKNOWN] else ""
@@ -6918,7 +6919,7 @@ def _print_unsupported_languages_notice(
         f"\nNote: no I/O primitive catalog for language(s): {langs}. "
         "Zero boundaries reported for these languages does NOT mean "
         "the code is I/O-free — it means hypergumbo cannot detect I/O "
-        "for this language yet. (INV-javam)",
+        "for this language yet.",
         file=sys.stderr,
     )
 
@@ -7698,7 +7699,7 @@ def _verify_claims_boundary_vocabulary_help() -> str:
     return (
         "Boundary values -- `boundary:` must be one of:\n"
         f"{names}\n"
-        "This list is generated from the io-boundary registry (ADR-0050), the\n"
+        "This list is generated from the io-boundary registry, the\n"
         "set the validator checks; `verify-claims --show boundaries` gives\n"
         "each value's meaning.\n"
     )
@@ -8176,7 +8177,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     f"{len(named_community_taint)} of those taint catalogue "
                     f"file(s) declare provenance: community, so they loaded "
                     f"as community rows: they only add, and their sanitizers "
-                    f"never clear a flow (ADR-0061): "
+                    f"never clear a flow: "
                     f"{', '.join(str(p) for p, _, _ in named_community_taint)}.",
                     file=sys.stderr,
                 )
@@ -8868,7 +8869,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             f"\nNote: no taint-flow catalog for language(s): {langs}. "
             "Claims touching these languages are NOT actually verified — "
             "taint-flow has no sources/sinks to trace. Treat 'confirmed' "
-            "verdicts on these languages as inconclusive. (INV-javam)",
+            "verdicts on these languages as inconclusive.",
             file=sys.stderr,
         )
 
@@ -8956,8 +8957,9 @@ def cmd_catalog_inventory(args: argparse.Namespace) -> int:
         # installed package: the help of several commands points here, and a
         # ``pip install`` carries no ``docs/``.
         from .catalogues_doc import render_catalogues_markdown
+        from .security_help import for_reader
 
-        print(render_catalogues_markdown())
+        print(for_reader(render_catalogues_markdown()))
         return 0
 
     inv = build_inventory(__version__)
@@ -11661,7 +11663,9 @@ Token budget guidelines (for sketch):
 For more help on a command: hypergumbo <command> --help
 For help on ALL commands:   hypergumbo --help --all"""
 
-    p = argparse.ArgumentParser(
+    # Typed as the base class: _SubParsersAction is invariant in its parser
+    # type, and the subcommand helpers take ArgumentParser's.
+    p: argparse.ArgumentParser = _HypergumboParser(
         prog="hypergumbo",
         description=main_description,
         epilog=main_epilog,
@@ -12246,7 +12250,7 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
         "--dataflow",
         action="store_true",
         help="Only follow edges where a write/mutate at the source connects to "
-             "a read at the destination (ADR-0015). Produces tighter slices of "
+             "a read at the destination. Produces tighter slices of "
              "actual data dependencies. Edges without access_mode metadata are "
              "still followed.",
     )
@@ -12626,8 +12630,8 @@ The output begins with passes suggested for your current directory."""
         "backend-agreement",
         help=(
             "Measure how two backends agree on one language, from a survey "
-            "artifact's provenance slot (the only evidence that may change an "
-            "arbitration default, ADR-0057 §5)"
+            "artifact's provenance slot (the only evidence that may change "
+            "which backend wins by default)"
         ),
     )
     p_agree.add_argument("artifact", metavar="ARTIFACT", help="A survey artifact (JSON)")
@@ -12827,7 +12831,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         "test-coverage and\n"
         "dead-code-maybe) are the non-test function/method symbols, "
         "excluding\n"
-        "ADR-0031 synthetic linker stand-ins.  dead = production - reachable."
+        "the stand-in nodes linkers add for calls they cannot bind.  dead = production - reachable."
     )
     dead_code_epilog = production_fn_doc + (
         "\n\nAn unreached function is reported only where the run can see "
@@ -13224,12 +13228,13 @@ Examples:
 
 Identifies call edges that reach I/O primitives (filesystem, network,
 subprocess, environment) and groups them by boundary type. Test files
-are excluded by default — pass --include-tests to see them. See ADR-0016.
+are excluded by default — pass --include-tests to see them.
 
 Reading the output:
   [tier-N NAME]  The supply-chain tier of the code the call lands in:
                  1 first_party, 2 internal_dep, 3 external_dep, 4 derived.
-                 `[tier-3 external_dep]` is a call into a dependency.
+                 `[tier-3 external_dep]` is a call into code outside the
+                 repository: a dependency or the standard library.
   [HIGH RISK]    The call launches another program (subprocess boundary
                  only). A mark for triage, not a finding.
   I/O unknown    The external_potential bucket: calls into code that was not
@@ -13252,7 +13257,7 @@ it could have been; an empty result therefore means no such call was found.
 
     p_io = sub.add_parser(
         "io-boundaries",
-        help="Show I/O boundary map (ADR-0016)",
+        help="Show every call that reaches the filesystem, network, subprocesses, the environment or IPC",
         epilog=io_boundaries_epilog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -13262,7 +13267,7 @@ it could have been; an empty result therefore means no such call was found.
         "--format",
         choices=["text", "json"],
         default="text",
-        help="Output format (default: text). The canonical read-view spelling.",
+        help="Output format (default: text).",
     )
     p_io.add_argument(
         "--json",
@@ -13334,11 +13339,14 @@ it could have been; an empty result therefore means no such call was found.
     # hypergumbo verify-claims
     p_config = sub.add_parser(
         "config",
-        help="Show per-language configuration (dataflow, IO, function summaries)",
+        help="Show per-language configuration (dataflow, IO, taint, function summaries)",
         epilog=(
             "`config` prints the built-in per-language analysis configuration "
             "(dataflow patterns, I/O primitives, function summaries) that ships "
-            "with hypergumbo for the named LANGUAGE. It does not analyze a "
+            "with hypergumbo for the named LANGUAGE. Its security section says "
+            "how far verify-claims follows a value in that language (the value "
+            "walk, the call path only, or not at all) and lists the taint "
+            "sources, sinks and sanitizers loaded for it. It does not analyze a "
             "repository or read a behavior-map substrate, so it accepts neither "
             "a path nor `--input` (unlike the analysis subcommands)."
         ),
@@ -13447,15 +13455,23 @@ Claims file format (YAML):
     - id: SC-001                  # required: unique identifier
       text: No network sends      # required: human-readable description
       constraint:                 # one of two constraint shapes:
-        # (a) boundary constraint (ADR-0016):
+        # (a) boundary constraint:
         boundary: net_send        #   a value from the list below
-        must_not_exist: true
-        # max_chains: 5
-        # (b) taint-flow constraint (ADR-0017):
+        must_not_exist: true      #   or max_chains: N
+        # (b) taint-flow constraint:
         # taint_flow:
         #   source_taint: untrusted_input
         #   prohibited_sink_zone: host_fs
-        #   allowed_sanitizers: []
+
+A boundary constraint counts chains: a chain is one function's call to one
+I/O primitive of that type (`hypergumbo io-boundaries --boundary TYPE`
+counts them per primitive). `must_not_exist: true` holds when there are none; `max_chains:
+N` holds when there are N or fewer. Give one of the two: a claim with
+neither (or with `must_not_exist: false` alone) checks nothing and ends
+`inconclusive`. A taint-flow constraint holds when no value carrying
+`source_taint` reaches a call in `prohibited_sink_zone` without passing a
+sanitizer. Sanitizers come from catalogue files (below); the key
+`allowed_sanitizers:` is accepted for older claims files and not read.
 
 """ + _verify_claims_boundary_vocabulary_help() + """
 A top-level `extra_catalogs:` key may name extra catalogue files --
@@ -13483,38 +13499,36 @@ out of memory (the run stopped below HYPERGUMBO_MIN_MEMORY_MB of headroom,
 or an allocation failed; nothing was checked); 141 = broken pipe (the reader
 of stdout went away).
 
-Exit 4 is not a pass: the claim was not checked.
+Exit 4 is not a pass: the claim was not checked, so a clean result on it
+says nothing. The verdict says why after `NOT CONFIRMED:`, and the cause is
+one of these:
+  - the code calls into a library no catalogue row classifies (the commonest:
+    hypergumbo's own rows cover the standard library, so `boto3.client(...)`
+    is unexamined until a row says what it does). Declare its I/O in a file
+    under $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ (`hypergumbo
+    catalog-inventory --guide`, "Adding your own rows"); `hypergumbo
+    init-catalogs` copies the shipped community rows there, which count once
+    you delete a file's `provenance: community` line and so vouch for it;
+  - a language in the repository has no I/O or taint catalogue, or its
+    analyzer produced no calls (the run names it on stderr; `hypergumbo
+    catalog-inventory` lists the languages covered);
+  - the analysis found no calls at all (an empty path, or files no analyzer
+    read);
+  - the claim has no constraint it can check (see the claims file format).
 
-Exit 3 means every claim held, but at least one held on something you have to
-see for yourself. FIVE things raise it, in two families.
-
-The claim rested on catalogue data that did not ship with hypergumbo -- a
-`--taint-*` flag, the claims file's `extra_catalogs:`, or your own channel
-directories:
-  - a sanitizer from there was credited with removing a flow the tool would
-    otherwise have reported;
-  - a row from there DISPLACED a shipped catalogue row that could have
-    produced evidence for this very claim;
-  - a source or sink row a flag or the claims file named, for this claim's
-    label or zone, matched no call and its name could not be verified: calls
-    of that name exist under another module, or nothing in the repository
-    calls or declares it (a misspelling looks the same).
-
-Or the analysis looked and could not adjudicate what it saw:
-  - control leaves this process at named call sites, and hypergumbo cannot see
-    inside a launched program (ADR-0016 s4);
-  - a method the catalogue declares FOR THE CLAIMED BOUNDARY is called on a
-    receiver whose type could not be determined -- `sock.sendall(payload)`
-    where `sock` is an unannotated parameter -- so those calls were never
-    decided either way.
+@@EXIT-3@@
 
 In every case the verdict names the entries or the sites, and the JSON envelope
 carries them under each verdict's `caveats`.
 
-A gate written `verify-claims ... || exit 1` therefore FAILS on exit 3 where it
-used to pass. That is deliberate and fail-closed. Read 3 as "held, but here is
+A gate written `verify-claims ... || exit 1` therefore fails on exit 3 as well
+as on 1 and 4. That is deliberate and fail-closed. Read 3 as "held, but here is
 what I could not check" -- and decide per repository whether that is acceptable.
 """
+    from .security_help import exit3_help
+
+    verify_claims_epilog = verify_claims_epilog.replace(
+        "@@EXIT-3@@", exit3_help())
     p_vc = sub.add_parser(
         "verify-claims",
         help="Verify security claims against I/O boundary map and taint flow",
@@ -13566,7 +13580,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
         "--format",
         choices=["text", "json"],
         default="text",
-        help="Output format (default: text). The canonical read-view spelling.",
+        help="Output format (default: text).",
     )
     p_vc.add_argument(
         "--json",
@@ -13580,7 +13594,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "Do not load community catalogue rows: the community I/O "
             "overlays that ship with hypergumbo, any overlay declaring "
             "provenance: community, and the community taint and "
-            "function-summary files (ADR-0061). They are third-party rows "
+            "function-summary files. They are third-party rows "
             "hypergumbo distributes and discloses but does not vouch for; a "
             "verdict reached with them is disclosed as such."
         ),
@@ -13653,8 +13667,8 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "Count taint flows whose SOURCE is test, fixture or migration "
             "code against taint claims. Off by default: a test "
             "that opens a listener is not a network-exposure finding about "
-            "the product, and because a claim verdict is a disjunction a "
-            "single such flow held whole claims at 'violated'. Excluded "
+            "the product, and one such flow is enough to make a whole claim "
+            "'violated'. Excluded "
             "flows are always disclosed per-verdict in 'excluded_flows', "
             "never silently dropped."
         ),
@@ -15439,6 +15453,33 @@ def print_all_help(parser: argparse.ArgumentParser) -> None:
         print(f"  hypergumbo {name}")
         print("─" * 78)
         subparser.print_help()
+
+
+class _HypergumboParser(argparse.ArgumentParser):
+    """An ArgumentParser whose help and usage writes let a broken pipe out.
+
+    argparse writes help, usage and errors through ``_print_message``, which
+    on Python 3.11+ swallows any ``OSError`` from the write. A text that
+    fits the stream's buffer is still answered: the write lands in the
+    buffer and ``main``'s flush meets the dead pipe. A text larger than the
+    buffer (``hypergumbo --help`` past 8 KiB, every long subcommand help) is
+    written through at once, the ``BrokenPipeError`` is swallowed, the
+    buffer is left empty, and the run exited 0 into a pipe nobody read.
+    Letting ``BrokenPipeError`` out sends every size to ``main``'s
+    broken-pipe arm, as Python 3.10's argparse already did; any other write
+    error is still swallowed as argparse intends. Subcommand parsers are
+    built from the parent's class, so one override covers the whole CLI.
+    """
+
+    def _print_message(self, message: str, file: Any = None) -> None:
+        if not message:
+            return
+        try:
+            (file or sys.stderr).write(message)
+        except BrokenPipeError:
+            raise
+        except (AttributeError, OSError):
+            pass
 
 
 def _silence_broken_std_streams() -> bool:
