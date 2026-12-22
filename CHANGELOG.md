@@ -12,6 +12,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Fixed
+
+- **A forked analyzer worker no longer hangs** on an import another thread had in flight.
+- A worker whose CPU time stands still is stopped; its share runs in the main process.
+
 ## [11.5.1] - 2026-12-21
 
 ### Summary
