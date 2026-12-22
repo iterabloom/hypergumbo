@@ -1,0 +1,20 @@
+Original commit body from 1b47aeceecd5ac8e137b1b19528e2f0c9699e4f2:
+
+Fixes INV-lahis (P1), from the lab notebook's hang_report_dec21_2026.txt: on Linux, where forked analyzer workers are on by default (11.4.0 to 11.5.1), a run can hang forever at 0% CPU.
+
+MECHANISM. fork_map called os.fork() while the analyzer thread pool ran. A thread part-way through importing a module holds that module's import lock; the child inherits it held by a thread that does not exist there, its first import of the module blocks forever, and the parent waits on its pipe with no timeout. Seen on a Firefox slice: a Rust worker stuck importing hypergumbo_core.confidence from Edge.create. CPython renews only the global import lock in a child; the forked_workers docstring said otherwise.
+
+FIX.
+- _import_safe_fork holds the global import lock (which a thread needs to take a module lock) and forks only when no other thread holds one; it waits at most 30 s, and forks plainly where CPython's private table is missing.
+- _read_all watches each child's CPU time in /proc: a child whose CPU time stands still for HYPERGUMBO_WORKER_STALL_SECONDS (default 120; 0 off) while it sends nothing is killed and its slot is None, so the caller runs its share itself, as for a child that died. The setting is read before any fork.
+- The docstring names each lock a child can inherit and how it is handled. The spec's environment table gains HYPERGUMBO_ANALYZER_WORKERS and HYPERGUMBO_WORKER_STALL_SECONDS.
+- Catalogue: _imp gets a completeness grant in the stdlib catalogue, with create_dynamic rowed as fs_read (check-claims-coverage refused the uncatalogued module); the scope gate's stdlib line admits _imp (it is in sys.stdlib_module_names) and the typeshed declarer table is regenerated. The I/O allowlist moves the fork from fork_map to _import_safe_fork and adds the kill.
+
+EVIDENCE.
+- The report's repro, reproduced here: the first import of confidence slowed to 2 s, HYPERGUMBO_ANALYZER_WORKERS=8, 400 Rust files beside small Python and Go. dev hangs 2 of 2 runs (killed at 90 s); this branch finishes 2 of 2 in 4 s with identical output, its first fork exactly 2.0 s after the slow import began.
+- Tests: a thread mid-import at the fork with children importing the same module (they return); the same with a plain fork (the watch stops the child, slot None); a busy worker is not stopped; a bad setting refuses before any fork.
+- Python 3.10.22, 3.11.18, 3.12.3, 3.13.18 and 3.14.11 (throwaway conda-forge environments): a plain fork mid-import hangs on all five; the guarded fork_map returns, the watch stops a stuck child, and a busy worker survives on all five. Not tested: free-threaded builds, macOS.
+
+Checks: prepr DONE with PREPR_FINAL=1 PREPR_SELF_CLAIMS=1: self-selected 53,564 passed, check-self-claims 25 unchanged, typed self-map PASS, every package at 100% alone, tests/ 3,729 passed, check-io-allowlist and check-claims-coverage OK.
+
+NOT COVERED: a microseconds-wide window while another thread is inside a module lock's own internal lock (the stall watch is the backstop); the report's audit of 54 modules first imported on analyzer threads was not re-run.
