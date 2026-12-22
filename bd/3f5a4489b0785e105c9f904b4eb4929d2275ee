@@ -1,0 +1,3 @@
+Original commit body from 8a5ee88667cd1c46af0066f1aeed9f6e4fbb7734:
+
+Prerequisites for prepare-release 11.5.1 (owner request 2026-12-22): a '## Unreleased' section in docs/RELEASE-NOTES-11.X.md and an 'Unreleased' Version History row. The notes say which messages still cite internal records (catalogue load errors, the embeddings fallback note; filed as WI-gunil) rather than claiming none do, and the changelog line is narrowed to match.
