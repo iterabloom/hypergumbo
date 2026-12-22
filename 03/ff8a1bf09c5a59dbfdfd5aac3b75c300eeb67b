@@ -1,0 +1,3 @@
+Original commit body from 94de3d169e37f6754758f4bcd3892aaa11d4482a:
+
+Changelog audit at the owner's request, ~10 words per commit with a one-sentence summary. Phase 0: no tracker-only commits since 11.5.0 to relocate; the tracker changelog's [Unreleased] stays empty. Phase 1: the closed-pipe exit 141 fix (c7e3ad9d1) was missing; added. Phase 2: seven lines that grew per PR folded into six, one per user-facing change, 8-13 words each.
