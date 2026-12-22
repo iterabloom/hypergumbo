@@ -108,9 +108,14 @@ codes and a configuration key differ from 10.x.
 ### If you script hypergumbo
 
 - **New setting `HYPERGUMBO_WORKER_STALL_SECONDS`** (default `120`; `0`
-  turns the watch off). A value that is not a number is refused before
-  any worker starts. The CPU time is read from `/proc`; where there is
-  none, no worker is stopped.
+  turns the watch off). The CPU time is read from `/proc`; where there is
+  none, no worker is stopped. *Corrected after release:* these notes first
+  said a value that is not a number is refused before any worker starts.
+  In 11.5.2 it is not: every pass big enough to fork crashes, the run
+  finishes without those languages, and it exits 0, with only
+  `pass_crashed=N` on stderr. `HYPERGUMBO_ANALYZER_WORKERS` has done the
+  same since 11.4.0. Give both settings a number; the next release stops
+  the command with exit 2 instead.
 - **The stdlib I/O catalogue covers `_imp`**: `_imp.create_dynamic`, which
   loads an extension module from disk, is a file read. Code that calls it
   directly shows one more `fs_read` boundary.
