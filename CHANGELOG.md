@@ -12,6 +12,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Fixed
+
+- **A non-numeric worker setting now stops the command** with exit 2, naming it; it used to drop languages silently.
+
 ## [11.5.2] - 2026-12-22
 
 ### Fixed

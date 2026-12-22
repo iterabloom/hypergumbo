@@ -89,6 +89,12 @@ Only on Linux by default, where ``fork`` is the platform's own way to start
 a process; elsewhere (macOS forbids much in a forked child of a threaded
 process, Windows has no fork) the work runs serially unless
 ``HYPERGUMBO_ANALYZER_WORKERS`` asks for workers. See :func:`worker_count`.
+
+Both settings are read when an analyzer pass forks, and that read raises on
+a value that is not a number; inside a pass the error would only crash that
+pass, and the run would finish at exit 0 without it. So the CLI calls
+:func:`check_settings` before a command analyses anything, and a bad value
+stops the command with exit 2.
 """
 from __future__ import annotations
 
@@ -213,20 +219,41 @@ def worker_count(items: int) -> int:
     """
     if not hasattr(os, "fork"):  # pragma: no cover - Windows
         return 1
-    raw = os.environ.get("HYPERGUMBO_ANALYZER_WORKERS", "").strip()
-    if raw:
-        try:
-            wanted = int(raw)
-        except ValueError:
-            raise ValueError(
-                f"HYPERGUMBO_ANALYZER_WORKERS={raw!r}: give a whole number "
-                f"of workers (0 or 1 to run serially)."
-            ) from None
+    requested = _requested_workers()
+    if requested is not None:
+        wanted = requested
     elif sys.platform.startswith("linux"):
         wanted = min(available_cpus(), DEFAULT_MAX_WORKERS)
     else:  # pragma: no cover - the suite runs on Linux
         wanted = 1
     return max(1, min(wanted, items // MIN_ITEMS_PER_WORKER))
+
+
+def _requested_workers() -> Optional[int]:
+    """``HYPERGUMBO_ANALYZER_WORKERS`` as a number, ``None`` when unset. A
+    value that is not a whole number is refused (``ValueError``)."""
+    raw = os.environ.get("HYPERGUMBO_ANALYZER_WORKERS", "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(
+            f"HYPERGUMBO_ANALYZER_WORKERS={raw!r}: give a whole number "
+            f"of workers (0 or 1 to run serially)."
+        ) from None
+
+
+def check_settings() -> None:
+    """Read both worker settings now; ``ValueError`` names a bad one.
+
+    The CLI calls this before a command analyses anything. Read only inside
+    a pass, a bad value raised where the per-pass crash handling caught it:
+    the pass was recorded as crashed and the run finished without it, exit
+    0, every language big enough to fork missing.
+    """
+    _requested_workers()
+    _stall_seconds()
 
 
 def fork_map(work: Callable[[int], Any], n: int) -> list[Optional[Any]]:

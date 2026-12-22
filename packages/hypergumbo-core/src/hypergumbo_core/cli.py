@@ -15787,6 +15787,18 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
     # A backend that runs the repository's code needs an answer before the
     # command looks for a cached survey: which backends run is part of that
     # cache's key. With --input nothing is analysed, so nothing is asked.
+    # The worker settings are read before anything is analysed: read first
+    # inside a pass, a bad value only crashed that pass, and the run
+    # finished at exit 0 without the languages that fork (WI-jakih).
+    if args.func in _commands_that_analyse():
+        from .forked_workers import check_settings
+
+        try:
+            check_settings()
+        except ValueError as exc:
+            print(f"hypergumbo: error: {exc}", file=sys.stderr)
+            return 2
+
     if args.func in _commands_that_analyse() and not getattr(args, "input", None):
         from .backend_consent import BackendConsentNeeded, settle_code_running_backends
 
