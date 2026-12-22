@@ -1,0 +1,22 @@
+- op: create  # 26f1
+  at: '2026-12-22T07:26:04Z'  # 26f1
+  by: agent  # 26f1
+  actor: jgstern_agent  # 26f1
+  clock: 1  # 26f1
+  nonce: 26f1  # 26f1
+  data:  # 26f1
+    kind: work_item  # 26f1
+    title: "A non-numeric HYPERGUMBO_ANALYZER_WORKERS or HYPERGUMBO_WORKER_STALL_SECONDS silently drops languages and exits 0"  # 26f1
+    status: todo_hard  # 26f1
+    priority: 2  # 26f1
+    parent:  # 26f1
+    tags:  # 26f1
+    - reliability  # 26f1
+    - parallelism  # 26f1
+    - ux  # 26f1
+    isbefore: []  # 26f1
+    duplicate_of: []  # 26f1
+    not_duplicate_of: []  # 26f1
+    pr_ref:  # 26f1
+    description: "FOUND verifying 11.5.2 from PyPI (2026-12-22), against a claim in the 11.5.2 release notes (\"A value that is not a number is refused before any worker starts\"), which is false as the user meets it.\n\nREPRO (hypergumbo 11.5.2 from PyPI, fresh venv, fresh XDG_CACHE_HOME; TREE = 400 Rust files beside 6 Python and 6 Go files):\n- `HYPERGUMBO_WORKER_STALL_SECONDS=soon hypergumbo survey TREE --out s.json` exits 0; the Rust pass is recorded as crashed (limits.skipped_passes: rust, \"crashed: ValueError: HYPERGUMBO_WORKER_STALL_SECONDS='soon': ...\"), stderr says only \"1 of 169 did not run: pass_crashed=1\", and the survey has 36 nodes where a good run has 1,236.\n- `HYPERGUMBO_ANALYZER_WORKERS=lots hypergumbo survey TREE` exits 0 with pass_crashed=26 and 18 nodes. Present since 11.4.0 (worker_count raises the same way).\n\nMECHANISM: both settings are parsed lazily, inside an analyzer pass (forked_workers.worker_count, and _stall_seconds at the top of fork_map). Their ValueError is caught by the per-pass crash handling, which records the pass as crashed and lets the run finish: a mistyped setting silently drops every language big enough to fork, and the run exits 0. Extent checked: these two settings. Not checked: other HYPERGUMBO_* settings read inside passes.\n\nCLOSE WHEN: a value of either setting that is not a number makes every command that analyses exit 2 before any analysis, naming the setting (a test per setting through main()); and the 11.5.2 release-notes sentence is corrected or the owner rules it stays."  # 26f1
+    fields: {}  # 26f1
