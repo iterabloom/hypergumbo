@@ -208,6 +208,12 @@ fs_read:
   # strings the 08-24 scope audit found uncatalogued, then read at the
   # flagged member. Reads from a CALLER-OPENED object are not rowed (the
   # open is the caller's I/O, tomllib's rule); a path argument is.
+  - module: _imp
+    functions: [create_dynamic]
+    notes: >-
+      Loads an extension module from the shared library the spec names
+      (a path on disk). The rest of _imp is the import lock and in-process
+      bookkeeping; see its module_completeness entry.
   - module: glob
     functions: [glob, iglob]
     notes: "Walks directories (os.scandir) for the pattern; escape() is pure and unrowed."
@@ -2509,6 +2515,15 @@ module_completeness:
       descriptors the caller already holds; registering one and select()
       open no file, socket or process. forked_workers waits on the read
       ends of the pipes it made before forking.
+  - module: _imp
+    completeness: complete
+    retrieved: "2026-12-22"
+    notes: >-
+      CPython's import machinery in C. acquire_lock and release_lock take
+      and drop the process's global import lock, a lock of this process;
+      forked_workers holds it across the check and the fork so no import
+      can start between them. create_dynamic, which loads a shared library
+      from disk, is rowed under fs_read; the other names are in-process.
   - module: selectors.DefaultSelector
     completeness: complete
     retrieved: "2026-12-20"
