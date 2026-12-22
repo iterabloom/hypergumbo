@@ -21,7 +21,7 @@ The security help now explains each exit code a new user meets, in plain words, 
 - **`verify-claims --help` explains every caveat behind exit 3 and cause of exit 4.**
 - Inconclusive verdicts name the file that makes an uncatalogued library checkable.
 - The claims format explains its keys; labels and zones read plainly.
-- Help, shipped documents and messages no longer cite internal design records.
+- Help, shipped documents and verdicts no longer cite internal design records.
 - A handler's request parameter is named as the request; JSON adds `source_parameters`.
 - Help piped into a closed reader exits 141.
 
@@ -3475,7 +3475,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
-| Unreleased | — | `verify-claims --help` explains every exit code a new user meets; internal references gone from what users read; help into a closed pipe exits 141 |
+| Unreleased | — | `verify-claims --help` explains every exit code a new user meets; no internal references in help or verdicts; help into a closed pipe exits 141 |
 | 11.5.0 | 2026-12-21 | The security commands teach their own use after a `pip install` (`verify-claims --help` vocabulary, `--show TOPIC`, `--brief`, flow routes, `catalog-inventory --guide`, `config` security section); a catalogue row matching no call is listed, and a clean verdict resting on an unverifiable one is `confirmed_with_caveats` (verify-claims schema 3.3); an entry point nothing calls is followed; `io-boundaries` exits 2 on an unknown filter value |
 | 11.4.0 | 2026-12-20 | Analysis in parallel worker processes with the same output (`HYPERGUMBO_ANALYZER_WORKERS`): C++ on Firefox `dom/media` 88 s to 27 s; faster `sketch`, survey writing, linkers and budget tiers; Ruby bare calls outside methods get call edges |
 | 11.3.0 | 2026-12-18 | Gecko (Firefox) C++: IPDL, WebIDL, XPIDL, Rust and Objective-C++ calls linked, templates and smart pointers resolved, an opt-in IPC taint overlay; exit 75 when memory runs out; one bad file skips that file; same tree, same map; framework labels need an import |

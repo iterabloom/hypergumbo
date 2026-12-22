@@ -103,9 +103,11 @@ codes and a configuration key differ from 10.x.
   what `must_not_exist` and `max_chains` assert, and that
   `allowed_sanitizers` is accepted and never read. Taint labels and zones
   read in plain words ("calls that read environment variables").
-- **What a user reads no longer cites hypergumbo's internal design records
-  or tracker items**: help, `--show` documents, the catalogue guide, and
-  the verdicts and warnings of `verify-claims` and `io-boundaries`.
+- **Help, `--show` documents, the catalogue guide, and the verdicts and
+  warnings `verify-claims` and `io-boundaries` print no longer cite
+  hypergumbo's internal design records or tracker items.** Some messages
+  from elsewhere still do, among them catalogue load errors and the note
+  printed when the optional embeddings package is missing.
 - **A request handler's own request parameter is named as the request**:
   "the request (handler parameter `self`, http.server)" where 11.5.0
   printed `http.server.self`.
