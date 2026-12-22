@@ -1,0 +1,49 @@
+- op: create  # 2fb5
+  at: '2026-12-20T06:12:54Z'  # 2fb5
+  by: agent  # 2fb5
+  actor: jgstern_agent  # 2fb5
+  clock: 1  # 2fb5
+  nonce: 2fb5  # 2fb5
+  data:  # 2fb5
+    kind: work_item  # 2fb5
+    title: "pass cache: a cached function's fill lines are not lent when the one test driving that fill path is skipped and another user of the entry runs again"  # 2fb5
+    status: todo_hard  # 2fb5
+    priority: 2  # 2fb5
+    parent:  # 2fb5
+    tags: []  # 2fb5
+    isbefore: []  # 2fb5
+    duplicate_of: []  # 2fb5
+    not_duplicate_of: []  # 2fb5
+    pr_ref:  # 2fb5
+    description: "The pass cache's coverage gate fails a run over lines no test failed to cover. When a cached function's fill runs a path only one test sets up, and that test's file is skipped while another user of the same cache entry runs again, the run fails the gate.\n\nREPRO (2026-12-20, branch jgstern-agent/feat/speedup-parallel-warm-catalog, a9758f64b): `PREPR_FINAL=1 scripts/prepr <dir>` right after a run that passed with dataflow.py at 100%. The pass cache skipped 1923 of 2162 test files, among them packages/hypergumbo-core/tests/test_user_catalogue_channels.py. The gate then failed: \"dataflow.py 97% 325-339, 342\". .ci/pass-cache-plan.json lent dataflow.py lines 320-324 and 340-341 of that region, not 325-339 or 342. All 7812 tests that ran passed.\n\nMECHANISM: dataflow.get_dataflow_config fills its per-language cache inside `kept_work.filling(get_dataflow_config, language)`, so the fill's lines are recorded under one shared context per (function, entry), with every test file that used the entry as its users. pass_cache.carried lends a shared context's lines only when ALL its recorded users were skipped (_lendable), on the premise that a user that runs again refills the same lines. That premise is false when the fill's path depends on the state the filling test set up. test_user_catalogue_channels writes a user dataflow_patterns file and clears the cache, so its fill runs _with_user_library_patterns' loop body (325-339) and its replace (342). The analyzer tests that fill 'python' again in this run have no user file and skip that loop. The record keeps no note of which test filled which lines, so the lines only the skipped test's fill ran are neither lent nor run.\n\nEXTENT: checked only this one case, dataflow.get_dataflow_config with user channel files. Not swept: every other kept_work.filling site whose fill branches on test-set state (environment variables, user catalogue channels, monkeypatched module globals). The other user-channel loaders (catalogue_home.user_channel_files callers) are the likeliest members. The pooled shared context is the mechanism; one per fill site is not.\n\nWORKAROUND used: PREPR_SMART_FLAGS=--no-pass-cache (the whole selection runs, about 32 minutes).\n\nCLOSE WHEN: the repro's shape passes the gate without --no-pass-cache: a record whose skipped files include the only test that drives a fill path, and a run in which another user of the same entry runs again. Shown by a test in the pass-cache tests that builds such a record (two users of one shared context, fills with different lines, one user skipped) and asserts the skipped filler's lines are lent, or that the plan declines to skip that filler."  # 2fb5
+    fields: {}  # 2fb5
+- op: discuss  # 310e
+  at: '2026-12-20T06:19:33Z'  # 310e
+  by: agent  # 310e
+  actor: jgstern_agent  # 310e
+  clock: 2  # 310e
+  nonce: 310e  # 310e
+  message: "SWEEP (2026-12-20), every `kept_work.filling(` site under packages/*/src: 31 sites in 23 files (read by a sub-agent; the dataflow, framework_patterns and dataflow_scope findings spot-checked by hand).\n\nWider than filed: the recorder names a fill's coverage context after the FUNCTION only (`|shared|cache|<file>::<qualname>`, pytest_source_reads.cache_body). Every entry of a function and every test that fills it share one pool, and the users are every test file that called the function with any entry. So a fill's lines differ by ENTRY as well as by test-set STATE, and both fail the gate the same way.\n\n- 26 of 31 sites run lines that depend on the entry or on state: 10 ENTRY only, 9 STATE only, 7 both. 5 FIXED (value_flow.flow_for, module_sets.expand_module_slot, sketch._warn_embedding_fallback_once, sketch_embeddings._warn_embeddings_unavailable, c._c_ambiguous_names).\n- STATE through user catalogue channels (XDG_CONFIG_HOME/HOME): dataflow.get_dataflow_config (the filed instance), framework_patterns.load_framework_patterns (a user file replaces the shipped one), function_summaries.load_function_summaries.\n- STATE through environment, installed packages or monkeypatched globals: scip_typescript_install.scip_typescript_unavailable_reason (the binary on PATH), sketch_embeddings._load_embedding_model (HF_HUB_OFFLINE, NO_PROXY, HF cache), sketch_embeddings._shipped_probe_embeddings, analyzer_identity.compute_analyzer_identity_hash (installed dists), analyze/registry.ensure_discovered (entry points), memory_headroom.check_memory_pressure (monkeypatched reader, HYPERGUMBO_MIN_MEMORY_MB), installed_env.kept_per_environment, cfg.load_cfg_mapping (the dir), discovery.refresh_vcs_ignored (tmp git repos).\n- STATE through what an earlier test in the process left: symbol_resolution._registry_indexes (eviction past 4), dataflow_scope.ensure_def_use_extractors_registered (two fill blocks, chosen by a module global), graceful_degrade.try_analyze_with_rust_analyzer (_LOGGED_FALLBACK).\n- ENTRY: symbol_resolution._registry_indexes (4 fill blocks under one context), io_boundary.declared_by_an_included_header (cpp merges its parent c), yaml_catalogs.parse_yaml_once (caller-supplied parser), discovery.FileIndex.memo (caller-supplied compute), c_family.c_family_open_guards, subprocess_cli._scan_python_cli_facts, elixir._file_alias_hints, graceful_degrade (exception kind).\n- Fixtures share the mechanism: a module/session fixture's build runs under `|shared|fixture|<key>`, filled by whichever test sets it up first.\n\nFIX TAKEN (keyed on the mechanism, so it covers every site): the recorder appends the running test's file to the context of shared work done inside a test (`...|filled-by|<test file>`). pass_cache lends a fill's lines when the file that filled them is skipped, the same claim it makes for a skipped file's own lines. Work named with no filler keeps the all-users rule. selection_index groups the suffixed contexts back under their shared work, so selection is unchanged. Lines a fill ran because of what an earlier test left are lent as the filler's, as a test's own lines are; the pass_cache docstring says so."  # 310e
+- op: update  # 9efe
+  at: '2026-12-20T06:19:34Z'  # 9efe
+  by: agent  # 9efe
+  actor: jgstern_agent  # 9efe
+  clock: 3  # 9efe
+  nonce: 9efe  # 9efe
+  set:  # 9efe
+    status: in_progress  # 9efe
+- op: update  # 12b0
+  at: '2026-12-20T10:43:12Z'  # 12b0
+  by: agent  # 12b0
+  actor: jgstern_agent  # 12b0
+  clock: 4  # 12b0
+  nonce: 12b0  # 12b0
+  set:  # 12b0
+    status: done  # 12b0
+- op: discuss  # 6fc2
+  at: '2026-12-20T10:43:12Z'  # 6fc2
+  by: agent  # 6fc2
+  actor: jgstern_agent  # 6fc2
+  clock: 5  # 6fc2
+  nonce: 6fc2  # 6fc2
+  message: "Fixed in the PR merged as a4793c844 (branch jgstern-agent/fix/pass-cache-filler-lines). Mechanism-keyed: the recorder names shared work done inside a test with that test's file (|shared|<kind>|<key>|filled-by|<test file>); pass_cache lends a fill's lines when the file that filled it is skipped; selection_index groups the names back under their work, so selection is unchanged. It covers every one of the 31 fill sites swept, and fixture work too.\n\nEVIDENCE (behavior, not proxy):\n- CLOSE WHEN's test: test_pass_cache.py TestFilledBy::test_a_skipped_filler_s_lines_are_lent_while_another_user_runs builds the filed shape (two users of one function, fills with different lines, the filler of the extra line skipped while the other user runs) and asserts the skipped filler's lines are lent. It and three siblings fail with the lending logic reverted and pass with it.\n- Live: the fix's own pre-PR run (scripts/prepr, 2026-12-20 10:24Z, the recorded run made with the new recorder) had the pass cache skip 1085 of 1095 test files, run 266 tests, and the changed-file coverage gate passed (pass_cache.py, selection_index.py at 100% with lent lines). Before the fix, the same flow failed the gate on dataflow.py 325-339/342 with every test passing.\n- The plugin's names are checked by subprocess pytest runs with and without xdist (tests/test_shared_cache_contexts.py, test_shared_fixture_contexts.py).\n\nNOT ASSERTED: that the filed dataflow.py run itself was re-run; its tree (the stack's top branch before the merge) is gone, so the shape is shown by the unit test and the live trial. Lines a fill ran only because of what an earlier test in the same process left are lent as the filler's, as a test's own lines are (pass_cache docstring).\nRESIDUAL: none filed. Work run outside any test (a body run at collection) still gets the all-users rule and the existing NOT COVERED note in pass_cache."  # 6fc2

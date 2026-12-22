@@ -48,11 +48,20 @@ the cautious answer:
   import does not run it;
 - lines run inside a shared fixture or a cached function (the ``|shared|``
   contexts) belong to every test the recorder saw use it
-  (:func:`users_by_context`), and are carried only when every one of those
-  tests is in a skipped file. One context serves every argument of a cached
-  function and every caller of a fixture, so a user that runs again may
-  have filled lines no skipped file would; its run shows what it fills now.
-  A context nobody is recorded using is not kept at all.
+  (:func:`users_by_context`). Work done inside a test is named with that
+  test's file (``|filled-by|<file>``), one context per file that filled it,
+  and its lines are carried when THAT file is skipped: they are lines the
+  file's own run ran, in a tree whose sources have not changed, the claim
+  made for the lines its tests ran. Which lines a fill runs can depend on
+  the entry and on what the filling test set up (a user catalogue file it
+  wrote, an environment variable), so the lines one filler ran are not
+  ones another user that runs again will run. Work named with no filler is
+  carried only when every user is in a skipped file; its run shows what a
+  user that runs again fills now. A context whose work nobody is recorded
+  using is not kept at all. A fill can also run lines because of what an
+  earlier test in the same process left (an eviction once a cache is full,
+  a flag set once): those are lent as the filler's, as a test's own lines
+  are whatever ran before it.
 
 A FILE THE GATE READS MUST NOT DROP OUT OF ITS REPORT. A coverage report
 leaves out a file it has no data for, and a report of nothing passes. So a
@@ -67,8 +76,8 @@ are what keeps it from being green where a whole run would be red: a carried
 line was run by a file whose inputs have not changed, runs when a module
 such a file imports is imported, or ran in shared work only such files used.
 NOT COVERED, so red after a skip: a body a skipped file ran while it was
-being collected (no record says which file), and shared work a file that
-runs now also used and no longer does.
+being collected (no record says which file), and shared work named with no
+filler that a file that runs now also used and no longer does.
 """
 from __future__ import annotations
 
@@ -83,6 +92,10 @@ MANIFEST = ".ci/affected-tests.txt"
 
 #: Coverage contexts that name a shared fixture or a cached function, not a test.
 SHARED_CONTEXT = "|shared|"
+
+#: What follows the shared work's name when it was done inside a test: that
+#: test's file. ``selection_index.FILLED_BY`` spells the same.
+FILLED_BY = "|filled-by|"
 
 Difference = tuple[Optional[str], Optional[str]]
 
@@ -259,7 +272,7 @@ def keep(
             continue
         measured.add(source)
         if context.startswith(SHARED_CONTEXT):
-            if (users or {}).get(context):
+            if (users or {}).get(context.partition(FILLED_BY)[0]):
                 shared.setdefault(source, {}).setdefault(context, set()).update(lines)
             continue
         if context == "":
@@ -271,7 +284,8 @@ def keep(
         _frozen(by_test),
         {source: frozenset(lines) for source, lines in at_import.items()},
         frozenset(gated), frozenset(measured), _frozen(shared),
-        {context: frozenset((users or {})[context]) for context in kept_contexts},
+        {context: frozenset((users or {})[context.partition(FILLED_BY)[0]])
+         for context in kept_contexts},
     )
 
 
@@ -328,9 +342,14 @@ def _ran_by(kept: KeptLines, source: str, skipped: Collection[str]) -> frozenset
 
 
 def _lendable(kept: KeptLines, context: str, skipped: Collection[str]) -> bool:
-    """Whether every test file recorded using a shared context is skipped."""
+    """Whether a shared context's lines may be lent: the test file that
+    filled them is skipped, or, for work named with no filler, every test
+    file recorded using it is."""
     users = kept.users.get(context, frozenset())
-    return bool(users) and users <= frozenset(skipped)
+    if not users:
+        return False
+    filler = context.partition(FILLED_BY)[2]
+    return filler in skipped if filler else users <= frozenset(skipped)
 
 
 def to_import(

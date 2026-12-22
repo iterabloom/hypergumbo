@@ -628,3 +628,26 @@ class TestComponentTags:
         assert [(s.id, s.stable_id) for s in first.symbols] == [
             (s.id, s.stable_id) for s in second.symbols]
         assert len(first.symbols) == 3
+
+
+def test_one_template_that_raises_is_skipped_alone(tmp_path: Path, monkeypatch) -> None:
+    """A template whose reading raises is recorded in ``failed_files`` with an
+    ``analysis_error`` reason, and the other templates are read: the pass
+    goes on. What the template added before the raise is kept."""
+    from hypergumbo_lang_extended1 import blade
+
+    for name in ("bad", "ok"):
+        (tmp_path / f"{name}.blade.php").write_text(f"@section('{name}')\n<x-alert/>\n@endsection\n")
+    real = blade._component_dst
+
+    def raising(name: str, blade_file: Path, rel_path: str) -> tuple[str, bool]:
+        if blade_file.name.startswith("bad"):
+            raise RecursionError("maximum recursion depth exceeded")
+        return real(name, blade_file, rel_path)
+
+    monkeypatch.setattr(blade, "_component_dst", raising)
+    result = blade.analyze_blade(tmp_path)
+    reasons = {Path(f["path"]).name: f["reason"] for f in result.run.failed_files}
+    assert reasons["bad.blade.php"].startswith("analysis_error: symbols: RecursionError: ")
+    assert "ok.blade.php" not in reasons
+    assert any(Path(e.meta.get("source_path", "")).name == "ok.blade.php" for e in result.edges)

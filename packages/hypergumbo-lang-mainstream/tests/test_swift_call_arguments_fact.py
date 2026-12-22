@@ -221,3 +221,51 @@ class TestAClosureStatesItsParameterCount:
             [{"label": "f", **PAREN, "arity": 2}, {"label": "g", **PAREN}],
             [{"label": "f", **PAREN, "arity": 0}, {**TRAIL, "arity": 1}],
         ]
+
+
+class TestALabelTheParserInventedStatesNoLabel:
+    """Error recovery can give a call a label of zero width: a MISSING
+    identifier before a ``:`` with no name in front of it, in the
+    parentheses or between trailing closures. Such a label spells nothing,
+    so the entry states none, and the closure after it is still a closure
+    (``shape: lambda``, its ``arity`` when it writes ``in``, not the
+    unlabelled trailing one). The contract refuses an empty label
+    (``arguments.argument_entry``), and the refusal ended the whole Swift
+    pass on one file."""
+
+    def test_a_trailing_closure_after_a_nameless_label(self, tmp_path: Path) -> None:
+        stubs = _stubs(tmp_path / "s", "    k.m { } : T { _ in }\n", "m")
+        assert [(e.meta or {})["arguments"] for e in stubs] == [
+            [TRAIL, {**PAREN, "arity": 1}],
+        ]
+
+    @pytest.mark.parametrize(("source", "expected"), [
+        ("$0 [ : T", [{}]),
+        ("\\.a [ : _", [{}]),
+        ("self ( : { a in a }", [{**PAREN, "arity": 1}]),
+    ])
+    def test_a_nameless_label_in_the_brackets(
+        self, source: str, expected: list[dict[str, object]],
+    ) -> None:
+        import tree_sitter
+        import tree_sitter_swift
+
+        from hypergumbo_lang_mainstream.swift import _swift_call_arguments
+
+        parser = tree_sitter.Parser(tree_sitter.Language(tree_sitter_swift.language()))
+        text = source.encode()
+        call = parser.parse(text).root_node.children[0]
+        assert call.type == "call_expression"
+        assert _swift_call_arguments(call, text)[0] == expected
+
+
+class TestATryOrAwaitWithNoOperand:
+    """``await = } { }``: error recovery leaves an ``await`` with no operand
+    in front of a trailing closure, so the head of a split call
+    (``_swift_split_call_head``) is no call."""
+
+    def test_the_file_is_analysed(self, tmp_path: Path) -> None:
+        tmp_path.mkdir(exist_ok=True)
+        (tmp_path / "a.swift").write_text("await = } { }\nfunc ok() { }\n")
+        result = analyze_swift(tmp_path)
+        assert "ok" in {s.name for s in result.symbols}

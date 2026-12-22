@@ -164,14 +164,17 @@ _FUNCTION_LIKE_MACRO = re.compile(
     rb"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\(", re.MULTILINE,
 )
 
+#: ``#import`` is Objective-C's ``#include`` (once only), and an
+#: Objective-C++ file's C++ sees what it imports.
 _DIRECTIVE = re.compile(
-    rb'^[ \t]*#[ \t]*include(?:_next)?[ \t]*(<[^>\r\n]+>|"[^"\r\n]+")',
+    rb'^[ \t]*#[ \t]*(?:include(?:_next)?|import)[ \t]*(<[^>\r\n]+>|"[^"\r\n]+")',
     re.MULTILINE,
 )
 
 
 def include_directives(source: bytes) -> list[tuple[str, bool]]:
-    """``(header, quoted)`` for every ``#include`` line, in source order.
+    """``(header, quoted)`` for every ``#include`` (or ``#import``) line, in
+    source order.
 
     ``header`` is the text between the delimiters, stripped. A directive
     naming nothing (``#include MACRO``) yields nothing; see the module

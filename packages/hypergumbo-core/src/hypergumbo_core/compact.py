@@ -136,6 +136,7 @@ This gives LLMs enough context to decide whether to request expansion.
 """
 from __future__ import annotations
 
+import heapq
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -158,6 +159,7 @@ from .selection.filters import (
 )
 from .paths import is_test_node as _is_test_node
 from .metrics import view_metrics
+from .record_dicts import select_dicts
 from .selection.language_proportional import (
     allocate_language_budget,
     find_underrepresented_language_seeds,
@@ -731,68 +733,30 @@ def _build_adjacency_list(
     return outgoing, incoming
 
 
-def _compute_connectivity_score(
+def _connectivity_score_of(
     node_id: str,
-    selected_ids: set[str],
+    neighbours_in_selected: "set[str] | tuple[()]",
     uf: UnionFind,
-    outgoing: Dict[str, set[str]],
-    incoming: Dict[str, set[str]],
     centrality: Dict[str, float],
 ) -> Tuple[int, int, float]:
-    """Compute score for adding a node to the selected set.
+    """The score of adding ``node_id`` to the selected set, given its
+    neighbours there: higher is better, compared as a tuple.
 
-    Score prioritizes:
-    1. Largest component growth (bridges disconnected components)
-    2. Edge count added (densifies the graph)
-    3. Centrality (importance fallback)
-
-    Args:
-        node_id: Node to score.
-        selected_ids: Currently selected node IDs.
-        uf: Union-Find tracking components of selected nodes.
-        outgoing: Outgoing adjacency list.
-        incoming: Incoming adjacency list.
-        centrality: Centrality scores.
-
-    Returns:
-        Tuple of (component_growth, edges_added, centrality) for sorting.
-        Higher is better for all three.
+    1. Component growth: how much the largest component grows (bridging
+       disconnected components counts their merged size).
+    2. Edges added: the number of selected neighbours.
+    3. Centrality, the fallback.
     """
-    # Find neighbors in the selected set
-    neighbors_in_selected = set()
-    for dst in outgoing.get(node_id, set()):
-        if dst in selected_ids:
-            neighbors_in_selected.add(dst)
-    for src in incoming.get(node_id, set()):
-        if src in selected_ids:
-            neighbors_in_selected.add(src)
-
-    edges_added = len(neighbors_in_selected)
-
-    if edges_added == 0:  # pragma: no cover
-        # No connection to selected set - would be isolated
-        # (Defensive: frontier nodes are by definition adjacent to selected set)
+    edges_added = len(neighbours_in_selected)
+    if edges_added == 0:  # pragma: no cover - frontier nodes touch the selected set
         return (0, 0, centrality.get(node_id, 0))
-
-    # Compute component growth if we add this node
-    # Find which components the neighbors belong to
-    component_roots = set()
-    for neighbor in neighbors_in_selected:
-        component_roots.add(uf.find(neighbor))
-
+    component_roots = {uf.find(neighbour) for neighbour in neighbours_in_selected}
     if len(component_roots) == 1:
-        # All neighbors in same component - just adds 1 to that component
         component_growth = 1
     else:
-        # Bridges multiple components - compute merged size
-        total_size = 1  # The new node itself
-        for root in component_roots:
-            total_size += uf._size[root]
-        # Growth is the new largest vs current largest
+        total_size = 1 + sum(uf._size[root] for root in component_roots)
         current_largest = uf.largest_component_size()
-        new_largest = max(current_largest, total_size)
-        component_growth = new_largest - current_largest + 1  # +1 for adding node
-
+        component_growth = max(current_largest, total_size) - current_largest + 1
     return (component_growth, edges_added, centrality.get(node_id, 0))
 
 
@@ -900,6 +864,10 @@ def select_by_connectivity(
 
     uf = UnionFind([])
     frontier: set[str] = set()
+    # Each node's neighbours among the selected, kept up to date by _admit,
+    # so a frontier node is scored from those few rather than by scanning its
+    # whole adjacency at every step.
+    selected_neighbours: Dict[str, set[str]] = {}
 
     def _admit(node_id: str) -> None:
         """Select *node_id*, union it into its components, extend the frontier.
@@ -922,25 +890,91 @@ def select_by_connectivity(
             elif src in symbol_by_id:
                 frontier.add(src)
         frontier.discard(node_id)
+        # Every unselected neighbour now has node_id among its selected
+        # neighbours (what a scan of the adjacency would collect by
+        # scanning that neighbour's whole adjacency); a frontier neighbour is
+        # filed again by its new count, after this admission's unions.
+        touched = []
+        for neighbour in outgoing.get(node_id, ()):
+            if neighbour not in selected_ids:
+                selected_neighbours.setdefault(neighbour, set()).add(node_id)
+                touched.append(neighbour)
+        for neighbour in incoming.get(node_id, ()):
+            if neighbour not in selected_ids:
+                selected_neighbours.setdefault(neighbour, set()).add(node_id)
+                touched.append(neighbour)
+        for neighbour in touched:
+            if neighbour in frontier:
+                _file(neighbour)
+
+    # How the whole-frontier argmax avoids scoring every frontier node at every
+    # step. A node whose selected neighbours all sit in one component scores
+    # (1, its count of selected neighbours, its centrality), and only a new
+    # selected neighbour changes that, since unions only merge components:
+    # such nodes wait in a heap ordered as the scan would order them (more
+    # neighbours, then more centrality, then the smaller id), an entry going
+    # stale when its node is selected, leaves for ``bridging`` or gains a
+    # neighbour (which files a fresh entry). A node touching two or more
+    # components (``bridging``) scores by component sizes that any union can
+    # change, so those few are scored afresh at each step, and one whose
+    # components have merged moves to the heap.
+    single_heap: List[Tuple[int, float, str, int]] = []
+    bridging: set[str] = set()
+
+    def _file(node_id: str) -> None:
+        neighbours = selected_neighbours[node_id]
+        roots = {uf.find(n) for n in neighbours}
+        if len(roots) == 1:
+            bridging.discard(node_id)
+            heapq.heappush(single_heap, (
+                -len(neighbours), -centrality.get(node_id, 0), node_id, len(neighbours),
+            ))
+        else:
+            bridging.add(node_id)
 
     def _best_frontier_node(candidates: "set[str] | None" = None) -> str | None:
         """Argmax over *candidates* (default: the whole frontier) by
         (component_growth, edges_added, centrality).
 
-        Candidates are iterated in SORTED order with a strict ``>``, so a score
-        tie resolves to the lexicographically-smallest id rather than to
-        whatever PYTHONHASHSEED put first. Both halves of that pair are
-        load-bearing — keep them together (WI-nivuj).
+        A score tie resolves to the lexicographically-smallest id rather than
+        to whatever PYTHONHASHSEED put first, as a SORTED scan with a strict
+        ``>`` resolves it (WI-nivuj); the whole-frontier argmax reaches the
+        same pick through the heap and ``bridging`` described above.
         """
-        best_node = None
+        best_node: str | None = None
         best_score = (-1, -1, -1.0)
-        for node_id in sorted(frontier if candidates is None else candidates):
-            score = _compute_connectivity_score(
-                node_id, selected_ids, uf, outgoing, incoming, centrality
-            )
-            if score > best_score:
+
+        def consider(node_id: str, score: Tuple[int, int, float]) -> None:
+            nonlocal best_node, best_score
+            if score > best_score or (
+                score == best_score and best_node is not None and node_id < best_node
+            ):
                 best_score = score
                 best_node = node_id
+
+        if candidates is not None:
+            for node_id in candidates:
+                consider(node_id, _connectivity_score_of(
+                    node_id, selected_neighbours[node_id], uf, centrality,
+                ))
+            return best_node
+        for node_id in list(bridging):
+            score = _connectivity_score_of(
+                node_id, selected_neighbours[node_id], uf, centrality,
+            )
+            if len({uf.find(n) for n in selected_neighbours[node_id]}) == 1:
+                _file(node_id)
+            else:
+                consider(node_id, score)
+        while single_heap:
+            _neg_count, _neg_centrality, node_id, count = single_heap[0]
+            if (
+                node_id in frontier and node_id not in bridging
+                and len(selected_neighbours[node_id]) == count
+            ):
+                consider(node_id, (1, count, centrality.get(node_id, 0)))
+                break
+            heapq.heappop(single_heap)
         return best_node
 
     # Symbols no seed reaches, best first. A graph is rarely one component
@@ -1899,12 +1933,60 @@ def _stamp_tier_tokens_used(tiered_map: dict[str, Any]) -> int:
         tiered_map["tier_tokens_used"] = used
 
 
+class TierInputs:
+    """What :func:`format_tiered_behavior_map` derives from the symbols and
+    edges alone, whatever the tier: the eligible symbols, the selection
+    centrality and the victim-removal centrality.
+
+    One survey writes several tiers from the same symbols and edges; handing
+    each call the same ``TierInputs`` computes these once. Each is built on
+    first use, and every call gets its own copy, so a tier that changes what
+    it was given cannot reach the next.
+    """
+
+    def __init__(self, symbols: List[Symbol], edges: List[Edge]) -> None:
+        self.symbols = symbols
+        self.edges = edges
+        self._eligible: List[Symbol] | None = None
+        self._selection: Dict[str, float] | None = None
+        self._victim: Dict[str, float] | None = None
+
+    def eligible_symbols(self) -> List[Symbol]:
+        # is_excluded_kind: see the comment on the eligible_symbols filter in
+        # select_by_tokens.
+        if self._eligible is None:
+            self._eligible = [
+                s for s in self.symbols
+                if not is_excluded_kind(s.kind, s.meta, language=s.language)
+                and not _is_test_node(s.path, s.meta)
+                and not _is_example_path(s.path)
+                and not is_external_boundary(s)
+            ]
+        return list(self._eligible)
+
+    def selection_centrality(self) -> Dict[str, float]:
+        if self._selection is None:
+            self._selection = compute_dampened_centrality(
+                self.eligible_symbols(), self.edges,
+            )
+        return dict(self._selection)
+
+    def victim_centrality(self) -> Dict[str, float]:
+        if self._victim is None:
+            self._victim = compute_dampened_centrality(
+                self.symbols, self.edges,
+                exclude_dampeners=_VICTIM_REMOVAL_EXCLUDE_DAMPENERS,
+            )
+        return dict(self._victim)
+
+
 def format_tiered_behavior_map(
     behavior_map: dict[str, Any],
     symbols: List[Symbol],
     edges: List[Edge],
     target_tokens: int,
     force_include_entrypoints: bool = True,
+    inputs: TierInputs | None = None,
 ) -> dict[str, Any]:
     """Format a behavior map for a specific token tier.
 
@@ -1916,6 +1998,8 @@ def format_tiered_behavior_map(
         force_include_entrypoints: If True, always include entrypoint symbols
             in the selection. This ensures semantic anchors are preserved.
             Default True.
+        inputs: The :class:`TierInputs` of ``symbols`` and ``edges``, shared
+            by the tiers of one survey; built here when not given.
 
     Returns:
         Behavior map formatted for the token tier.
@@ -1979,15 +2063,9 @@ def format_tiered_behavior_map(
     # (slice / verify-claims / test-coverage) to reason about external
     # edges, but the tiered compact view hides them because they have no
     # source code.
-    # is_excluded_kind: see the comment on the eligible_symbols filter in
-    # select_by_tokens.
-    eligible_symbols = [
-        s for s in symbols
-        if not is_excluded_kind(s.kind, s.meta, language=s.language)
-        and not _is_test_node(s.path, s.meta)
-        and not _is_example_path(s.path)
-        and not is_external_boundary(s)
-    ]
+    if inputs is None:
+        inputs = TierInputs(symbols, edges)
+    eligible_symbols = inputs.eligible_symbols()
 
     # Language-proportional seeding: inject seeds for dominant languages
     # whose entrypoints have no outgoing edges (e.g., C main() dispatching
@@ -2004,7 +2082,7 @@ def format_tiered_behavior_map(
     # reflect the identical centrality and we don't pay for it twice. This is the FULL
     # canonical dampener stack — distinct from the victim-removal centrality computed
     # below, which excludes selection-time dampeners and only orders victims.
-    selection_centrality = compute_dampened_centrality(eligible_symbols, edges)
+    selection_centrality = inputs.selection_centrality()
     conn_result = select_by_connectivity(
         eligible_symbols, edges, force_include_ids, max_additional,
         centrality=selection_centrality,
@@ -2028,12 +2106,10 @@ def format_tiered_behavior_map(
     included_ids = {s.id for s in included_symbols}
 
     # Induced edges: both endpoints in included set, no self-loops
-    all_bmap_edges = behavior_map.get("edges", [])
-    induced_edges = [
-        e for e in all_bmap_edges
-        if e.get("src") in included_ids and e.get("dst") in included_ids
-        and e.get("src") != e.get("dst")
-    ]
+    induced_edges: list[Any] = select_dicts(
+        behavior_map.get("edges", []), ("src", "dst"),
+        lambda src, dst: src in included_ids and dst in included_ids and src != dst,
+    )
 
     # Filtered entrypoints
     all_bmap_eps = behavior_map.get("entrypoints", [])
@@ -2093,10 +2169,7 @@ def format_tiered_behavior_map(
             # connectivity selection. Only tier weighting is applied here:
             # non-tier dampeners are excluded so selection-time signals don't
             # propagate into post-budget pruning.
-            victim_centrality.update(compute_dampened_centrality(
-                symbols, edges,
-                exclude_dampeners=_VICTIM_REMOVAL_EXCLUDE_DAMPENERS,
-            ))
+            victim_centrality.update(inputs.victim_centrality())
         local_degree: dict[str, int] = {}
         for e in remaining_edges:
             src, dst = e.get("src"), e.get("dst")

@@ -3405,11 +3405,12 @@ done
 TIMINGS_PATH="$HOME/hypergumbo_lab_notebook/test_timings.json"
 if [[ -f "$TIMINGS_PATH" ]]; then
     # Sum mean durations of slow tests (>100ms) in affected files, divide by CPU count
+    # The list goes in on stdin: one argument holds 128 KiB at most, about 2,100 files.
     ETA=$(python3 -c "
 import json, os, sys
 try:
     timings = json.load(open('$TIMINGS_PATH'))
-    affected = set('''$AFFECTED_TESTS'''.split())
+    affected = set(sys.stdin.read().split())
     total = 0.0
     for tid, info in timings.items():
         # Extract test file path from pytest node ID (path::Class::method)
@@ -3429,7 +3430,7 @@ try:
         print(f'~{wall:.0f}s @ {cpus} CPUs')
 except Exception:
     pass
-" 2>/dev/null)
+" 2>/dev/null <<< "$AFFECTED_TESTS")
     if [[ -n "$ETA" ]]; then
         echo "  (estimated wall time: $ETA)"
     fi

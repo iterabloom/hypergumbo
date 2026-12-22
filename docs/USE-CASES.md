@@ -218,7 +218,8 @@ hypergumbo io-boundaries --boundary net_send
 
 # Enforce it in CI
 hypergumbo verify-claims --claims security-claims.yaml --json
-echo $?  # 0 = all claims confirmed, 1 = violations found
+echo $?  # 0 = all confirmed, 1 = a claim violated, 2 = bad input,
+         # 3 = held with a caveat you must read, 4 = could not be checked
 ```
 
 ### Polyglot Repo

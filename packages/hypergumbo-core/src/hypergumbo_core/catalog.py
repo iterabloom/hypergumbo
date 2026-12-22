@@ -42,7 +42,10 @@ Beyond the build, the module provides:
   differs from its registration name (e.g. ``view-template-linker``), plus
   pipeline passes that emit runs without being registered
   (``_BUILTIN_PIPELINE_PASS_IDS``, ``_SYNTHETIC_PASS_IDS``); and the
-  registered languages plus the taxonomy's. ``all_linker_pass_ids`` returns
+  registered languages plus the taxonomy's. Each registers the linkers
+  first (they register when the CLI imports their modules), so its answer is
+  the same on the first call of a process as on any later one.
+  ``all_linker_pass_ids`` returns
   only the pass ids registered linkers stamp on ``Edge.origin``, so the spec
   validator can judge a linker edge by the linker range rather than an
   analyzer pathway band (ADR-0039 ruling 7).
@@ -462,6 +465,24 @@ _PASS_METADATA: Dict[str, Dict[str, Any]] = {
         "languages": ["gnuplot"],
         "backend": "pattern",
     },
+    "ipdl": {
+        "description": "IPDL protocols, messages, structs (Gecko IPC)",
+        "availability": "core",
+        "languages": ["ipdl"],
+        "backend": "pattern",
+    },
+    "webidl": {
+        "description": "WebIDL interfaces, members, dictionaries",
+        "availability": "core",
+        "languages": ["webidl"],
+        "backend": "pattern",
+    },
+    "xpidl": {
+        "description": "XPIDL interfaces (Gecko XPCOM)",
+        "availability": "core",
+        "languages": ["xpidl"],
+        "backend": "pattern",
+    },
     "handlebars": {
         "description": "Handlebars partials and block helpers",
         "availability": "core",
@@ -748,6 +769,7 @@ def all_known_pass_ids() -> frozenset[str]:
     from .pass_metadata import _resolve_linker_pass_id
 
     ensure_discovered()
+    _register_linkers()
     # A linker's EMITTED pass_id is its module-level ``PASS_ID``, which
     # can diverge from its registration ``name`` — the view_template family
     # registers under ``view_template`` / ``view_template_phoenix`` / … but all
@@ -772,6 +794,18 @@ def all_known_pass_ids() -> frozenset[str]:
     )
 
 
+def _register_linkers() -> None:
+    """Register every linker, as running the CLI does.
+
+    Linkers register when ``hypergumbo_core.cli`` imports their modules, and
+    nothing else imports them. A catalogue that reads the linker registry
+    without this sees only the analyzers in a process that has not imported
+    the CLI, so its answer would change on the first call that does: the
+    spec validator judged every linker pass id unknown on its first call in a
+    fresh process and not on its second."""
+    import hypergumbo_core.cli  # noqa: F401 - registers the linkers (import side effect)
+
+
 def all_linker_pass_ids() -> frozenset[str]:
     """Return every pass id a registered linker stamps on ``Edge.origin``.
 
@@ -780,12 +814,12 @@ def all_linker_pass_ids() -> frozenset[str]:
     ADR-0039 ruling 7 reads it to tell a linker edge, judged by the spec §12
     linker range, from an analyzer edge, judged by its pathway band.
 
-    Linkers register when ``hypergumbo_core.cli`` imports their modules, so
-    this imports it: a validator run outside the CLI (a script reading a saved
-    behavior map) would otherwise see a near-empty registry and judge every
-    linker edge by the analyzer band.
+    The linkers are registered first (:func:`_register_linkers`): a
+    validator run outside the CLI (a script reading a saved behavior map)
+    would otherwise see a near-empty registry and judge every linker edge by
+    the analyzer band.
     """
-    import hypergumbo_core.cli  # noqa: F401 - registers the linkers (import side effect)
+    _register_linkers()
 
     from .linkers.registry import _LINKER_REGISTRY
     from .pass_metadata import _resolve_linker_pass_id
@@ -814,6 +848,7 @@ def all_known_languages() -> frozenset[str]:
     from .taxonomy import LANGUAGES
 
     ensure_discovered()
+    _register_linkers()
     langs: set[str] = set()
     for analyzer in _ANALYZER_REGISTRY.values():
         langs.update(analyzer.languages)

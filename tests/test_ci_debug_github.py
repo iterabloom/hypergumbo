@@ -218,7 +218,7 @@ class TestLogPipelineSelection:
 
         Defaulting to the first status would make `ci-debug logs` with no
         argument return the GREEN pipeline's transcript while a different
-        gate is red. This mirrors the step-level rule already in the file.
+        gate is red. The same rule picks the FAILED step inside a pipeline.
         """
         r = self._run(tmp_path, ("logs",))
         assert "pipeline/200" in r.stderr, r.stderr
@@ -513,14 +513,14 @@ class TestAStepOnASiblingGateIsFetchedByName:
 
 
 
-# (INV-libib). A Woodpecker MATRIX is ONE pipeline holding one workflow per
-# leg; each leg publishes its own context (``.../nightly/<n>``) whose
-# target_url ends in that workflow's index (its ``pid``). The shape below is a
-# real one (pipeline 7790, 2026-12-16): four ``nightly`` workflows, each with
-# its own ``environ``, the same step names in each, and only leg 4 red. The
-# fetcher used to read the index off the URL and throw it away, then pick
-# from every leg's steps flattened into one list -- so every leg name, and the
-# step name, returned LEG 1's log, a green 3.10 transcript for a red 3.13 leg.
+# A Woodpecker MATRIX is ONE pipeline holding one workflow per leg; each leg
+# publishes its own context (``.../nightly/<n>``) whose target_url ends in that
+# workflow's index (its ``pid``). The fixture below has the shape of a real
+# nightly matrix: four ``nightly`` workflows, each with its own ``environ``, the
+# same step names in each, and only leg 4 red. A fetcher that drops the index
+# from the URL and picks from every leg's steps flattened into one list returns
+# LEG 1's log for every leg name and for the step name -- a green 3.10
+# transcript for a red 3.13 leg. (history: INV-libib)
 _STATUS_MATRIX = json.dumps({
     "state": "failure",
     "statuses": [
@@ -575,7 +575,7 @@ class TestAMatrixLegIsFetchedByItsOwnName:
                 if "/logs/300/" in u]
 
     def test_every_leg_name_returns_a_different_log(self, tmp_path):
-        """The item's own evidence was four byte-identical logs."""
+        """Four leg names fetch four different logs, never one log four times."""
         seen = {}
         for leg in (1, 2, 3, 4):
             (tmp_path / str(leg)).mkdir()
@@ -778,7 +778,7 @@ class TestPrBody:
         assert "BEGIN PR BODY" not in combined, combined
 
     def test_an_http_200_with_an_empty_body_is_unreadable(self, tmp_path):
-        """A real failure shape, not a hypothetical one (WI-holik).
+        """An empty HTTP 200 is a real failure shape (history: WI-holik).
 
         A 200 carrying zero bytes passes the shape check (it only rejects a
         NON-empty non-JSON first character) and passes the status check, so

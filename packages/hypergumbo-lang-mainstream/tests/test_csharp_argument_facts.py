@@ -362,3 +362,21 @@ def test_end_to_end_the_stated_types_choose_the_overload(tmp_path: Path) -> None
     assert stub["meta"]["arguments_values"] == [
         [{"type": "byte[]"}], [{"type": "object"}], [{"type": "string"}]]
     assert [len(c) for c in stub["meta"]["candidates_values"] if c] == [3]
+
+
+# ------------------------------------------- a name error recovery invented
+
+def test_a_label_the_parser_invented_states_no_label(tmp_path: Path) -> None:
+    """``N( : is )`` does not parse: tree-sitter's recovery gives the
+    argument a zero-width ``name``. The source writes no label there, so the
+    entry states none (an empty label is no label the contract accepts, and
+    stating it ended the file's edge pass); the call is still read."""
+    result = analyze_csharp(_write(tmp_path, {
+        "Main.cs": "class Main { void Run() { N( : is ); } void N(int a) {} }\n",
+    }))
+    assert [f["reason"] for f in result.run.failed_files
+            if f["reason"].startswith("analysis_error")] == []
+    calls = [e for e in result.edges if e.edge_type == "calls"]
+    assert calls, result.edges
+    for edge in calls:
+        assert all("label" not in entry for entry in (edge.meta or {}).get("arguments", []))

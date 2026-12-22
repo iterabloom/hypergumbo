@@ -6016,6 +6016,28 @@ class TestCollectImportantFiles:
         assert "<external>" not in result
         assert "src/app.py" in result
 
+    def test_excludes_unflagged_symbols_without_a_source_file(self, tmp_path: Path) -> None:
+        """A node whose path names no source file stays out of the tree even
+        without ``meta.external_boundary``: a linker's placeholder node can
+        carry the ``<external>`` path alone."""
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / "app.py").write_text("def main(): pass")
+        real_symbol = Symbol(
+            id="src:app:main", name="main", kind="function", language="python",
+            path="src/app.py", span=Span(1, 1, 1, 10),
+        )
+        placeholder = Symbol(
+            id="external:App", name="App", kind="external_symbol",
+            language="typescript", path="<external>", span=Span(0, 0, 0, 0),
+        )
+        result = _collect_important_files(
+            repo_root=tmp_path, source_files=[], entrypoints=[], datamodels=[],
+            symbols=[real_symbol, placeholder],
+            centrality={"src:app:main": 0.5, "external:App": 0.9},
+        )
+        assert "<external>" not in result
+        assert "src/app.py" in result
+
     def test_collects_additional_files_from_subdirectories(self, tmp_path: Path) -> None:
         """Collects additional files (CONFIG/DOCUMENTATION) from unrepresented directories."""
         # Create directories with only documentation files (no source code)

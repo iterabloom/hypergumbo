@@ -153,7 +153,10 @@ def test_the_repro_is_violated_through_its_request_parameter(
     taint = verdicts["untrusted-no-fs"]
     assert taint["verdict"] == "violated", taint
     assert (
-        "net/http.r [go:main.go:10-12:app.ServeHTTP:method] -> os.WriteFile"
+        # The request parameter is named as the request (WI-surur); the JSON
+        # source_primitives still spells it net/http.r.
+        "the request (handler parameter `r`, net/http) "
+        "[go:main.go:10-12:app.ServeHTTP:method] -> os.WriteFile"
         in taint["details"]
     ), taint["details"]
     assert "[untrusted_input confidence: precise]" in taint["details"], taint["details"]

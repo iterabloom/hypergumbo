@@ -22,6 +22,12 @@ provenance: community
 retrieved: 2026-06-18
 id: quarkus
 language: java
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "io.quarkus"
+  - "io.smallrye"
+  - "org.eclipse.microprofile"
 
 patterns:
   # ==================== PANACHE ORM ====================

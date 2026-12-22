@@ -29,6 +29,14 @@ respecting exclude patterns. Also provides:
   bare name, and both match a pure ``*.ext`` pattern case-insensitively
   (INV-kalaj).
 
+- **Run-wide facts and the memory guard:** ``run_memo(path, key, compute)``
+  keeps a fact about a file or root (which analyzer owns a ``.h``) on the
+  installed ``FileIndex`` (``FileIndex.memo``), so the analyzers of one run
+  compute it once; with no index covering the path (``run_memo_active`` is
+  false, a direct analyzer call) it is computed for each call.
+  ``find_files`` calls the memory guard
+  (``memory_headroom.check_memory_pressure``) before each file it yields.
+
 - **Per-analyzer file budget (WI-fomid):** ``run_all_analyzers`` opens
   ``analyzer_file_budget(limit)`` (a ``ContextVar``, so it binds only that
   worker thread; linkers are never charged) around each analyzer run, and
@@ -196,7 +204,11 @@ respecting exclude patterns. Also provides:
   ``walks_into`` reuse the answer a run already has; and a walk that is
   neither asks ``vcs_ignored``. NO ANSWER, NO EXCLUSION: outside a git work
   tree, with git missing or failing, or when the analysed directory is
-  itself ignored (the user named it), nothing is left out. Installed
+  itself ignored (the user named it), nothing is left out. When there is a
+  work tree and git cannot be started or fails in it, ``FileIndex.build``
+  keeps git's reason (``vcs_unanswered``) and
+  ``format_vcs_unanswered_disclosure`` turns it into a stderr line saying
+  the ignore rules were not applied. Installed
   dependency source keeps its own rules: an ignored ``node_modules/`` under
   ``--trace-deps`` is analysed.
 """
@@ -211,9 +223,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator, TypeVar, cast
 
 from . import kept_work
+from .memory_headroom import check_memory_pressure
+from .run_status import current_pass
 from .paths import is_test_file
 
 # Global file size limit. Set via set_max_file_bytes() before running
@@ -2672,10 +2686,18 @@ def within_file_budget(path: Path) -> bool:
     For a finder that cannot go through :func:`find_files` -- a shebang scan
     of extensionless files, an unconditional root ``.gitignore``. Call it once
     the path is known to be the analyzer's, so a rejected candidate is not
-    charged.
+    charged. Such a finder's files pass the memory guard here, as
+    :func:`find_files`'s do.
     """
+    check_memory_pressure(current_pass(), "finding files", path)
     budget = _analyzer_budget.get()
     return budget is None or budget.admit(path)
+
+
+def file_budget_active() -> bool:
+    """Whether the running analyzer finds its files under a budget (a
+    ``max_files`` cap): what it finds is then not the whole tree's set."""
+    return _analyzer_budget.get() is not None
 
 
 @contextmanager
@@ -2719,6 +2741,32 @@ def get_file_index() -> "FileIndex | None":
     return _global_file_index
 
 
+_Fact = TypeVar("_Fact")
+
+
+def run_memo(path: Path, key: Any, compute: Callable[[], _Fact]) -> _Fact:
+    """A fact about ``path`` computed once per analysis run.
+
+    The run's FileIndex (installed by every survey for the run, dropped after
+    it) keeps ``compute()`` under ``key`` when it covers ``path``, so the
+    analyzers of one run share it (which analyzer owns a ``.h``: the C, C++
+    and ObjC finders each ask of every header) and nothing outlives the run.
+    With no index covering ``path`` (a direct analyzer call) it is computed
+    for each call. ``key`` names the fact and the file or root it is about;
+    the value must not depend on which analyzer asks (no file budget)."""
+    if not run_memo_active(path):
+        return compute()
+    assert _global_file_index is not None  # run_memo_active says so
+    return cast(_Fact, _global_file_index.memo(key, compute))
+
+
+def run_memo_active(path: Path) -> bool:
+    """Whether :func:`run_memo` keeps facts about ``path`` (an installed
+    FileIndex covers it): a fact only worth computing to share."""
+    index = _global_file_index
+    return index is not None and path.is_relative_to(index.repo_root)
+
+
 class FileIndex:
     """Pre-computed index of all non-excluded files in a repository.
 
@@ -2738,7 +2786,7 @@ class FileIndex:
 
     __slots__ = (
         "_all_files", "_by_ext", "_by_name", "_children",
-        "_generated_output_roots", "_installed_dep_roots", "_repo_root",
+        "_generated_output_roots", "_installed_dep_roots", "_memo", "_repo_root",
         "_vcs_ignored_skipped", "_vcs_unanswered",
     )
 
@@ -2762,6 +2810,7 @@ class FileIndex:
         self._vcs_ignored_skipped = vcs_ignored_skipped or []
         self._vcs_unanswered = vcs_unanswered
         self._children: "dict[Path, dict[str, bool]] | None" = None
+        self._memo: dict[Any, Any] = {}
 
     def children(self, dir_path: Path) -> "dict[str, bool] | None":
         """Immediate children of ``dir_path`` as ``{name: is_dir}``, or
@@ -2989,6 +3038,18 @@ class FileIndex:
         """The repository root this index was built from."""
         return self._repo_root
 
+    def memo(self, key: Any, compute: Callable[[], Any]) -> Any:
+        """``compute()`` for ``key``, kept for the rest of this index's run
+        (:func:`run_memo`). Analyzers run in threads: two that ask at once may
+        both compute, and the first value stored is the one every caller
+        gets after."""
+        kept_work.used(FileIndex.memo, key)
+        if key not in self._memo:
+            with kept_work.filling(FileIndex.memo, key):
+                value = compute()
+            self._memo.setdefault(key, value)
+        return self._memo[key]
+
     def by_extension(self, *extensions: str) -> Iterator[Path]:
         """Yield files matching any of the given extensions.
 
@@ -3107,6 +3168,12 @@ def find_files(
     compared (WI-duhih).
     Falls back to rglob() when no index is installed for this root.
 
+    Before each file it yields, it calls the memory guard
+    (``memory_headroom.check_memory_pressure``, rate-limited), named by the
+    calling thread's pass: every analyzer and content-scanning linker finds
+    its files here, so a loop that takes files from it as it goes is guarded
+    per file, and one that lists them first is guarded while it lists.
+
     Exclude patterns are classified once per call into exact names
     (frozenset lookup) and glob patterns (fnmatch). This avoids
     per-file pattern classification overhead.
@@ -3165,6 +3232,7 @@ def find_files(
                         continue
                 if budget is not None and not budget.admit(path):
                     continue
+                check_memory_pressure(current_pass(), "finding files", path)
                 yield path
                 count += 1
         return
@@ -3214,6 +3282,7 @@ def find_files(
                     continue
             if budget is not None and not budget.admit(path):
                 continue
+            check_memory_pressure(current_pass(), "finding files", path)
             yield path
             count += 1
 

@@ -1079,6 +1079,7 @@ class TestViolatedFlowEvidence:
                 # the source symbol. Empty here: the fixture's source symbol
                 # reads the source itself.
                 "source_returned_by": [],
+                "source_parameters": [],
             }
         ]
 

@@ -44,3 +44,26 @@ def test_a_tree_flagged_with_no_error_node_still_counts() -> None:
     run = AnalysisRun.create(pass_id="t", version="0")
     assert record_partial_parse(run, "t.md", tree) >= 1
     assert "0 damaged" not in run.failed_files[0]["reason"]
+
+
+def test_a_parsed_file_is_counted_for_the_run_status(monkeypatch) -> None:
+    """The per-file call every analyzer with its own loop makes counts the file
+    (an implicit stage), so js_ts and its kind are not blind on the heartbeat."""
+    import io
+
+    from hypergumbo_core import run_status
+
+    monkeypatch.setenv("HG_HEARTBEAT", "0")
+    status = run_status.RunStatus(io.StringIO())
+    monkeypatch.setattr(run_status, "STATUS", status)
+    run = AnalysisRun.create(pass_id="t", version="0")
+    record_partial_parse(run, "a.py", _tree(b"x = 1\n"))  # no run yet: not counted
+    assert status._counts == {}
+    status.begin(True)
+    status.phase("Running analyzers")
+    record_partial_parse(run, "a.py", _tree(b"x = 1\n"))
+    record_partial_parse(run, "b.py", _tree(b"def f(:\n"))
+    (count,) = status._counts.values()
+    assert (count.stage, count.explicit, count.done, count.bytes_done, count.path) == (
+        "parsed", False, 2, 6 + 8, "b.py")
+    status.end(True)

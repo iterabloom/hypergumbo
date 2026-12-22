@@ -85,6 +85,18 @@ def test_in_tree_file_id_misses_outside_absent_and_languageless(tmp_path: Path) 
     assert in_tree_file_id(importer, "a.fish", misses) is None
 
 
+def test_in_tree_file_id_misses_a_name_no_file_system_holds(tmp_path: Path) -> None:
+    """A written path whose name is longer than the file system's
+    ``NAME_MAX`` makes ``stat`` raise ``ENAMETOOLONG``: it names no file of
+    the repository, so it is a miss and the next candidate is tried, where
+    the error ended the file's analysis."""
+    importer = _importer(tmp_path, "a.fish")
+    _importer(tmp_path, "env.sh")
+    assert in_tree_file_id(importer, "a.fish", ["a" * 300 + ".fish", "env.sh"]) == (
+        make_file_id("bash", "env.sh")
+    )
+
+
 def test_in_tree_file_id_gives_the_callers_own_files_its_language(tmp_path: Path) -> None:
     """A file the taxonomy names no language for is still a node when the
     calling analyzer reads files of its suffix: ``own_lang`` names it."""

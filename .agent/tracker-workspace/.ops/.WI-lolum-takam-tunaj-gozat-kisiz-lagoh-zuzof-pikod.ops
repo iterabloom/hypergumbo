@@ -1,0 +1,19 @@
+- op: create  # 0389
+  at: '2026-12-18T03:13:40Z'  # 0389
+  by: agent  # 0389
+  actor: jgstern_agent  # 0389
+  clock: 1  # 0389
+  nonce: '0389'  # 0389
+  data:  # 0389
+    kind: work_item  # 0389
+    title: "run_all_analyzers leaves the file-skipped hook installed when a catalogue error is raised"  # 0389
+    status: todo_hard  # 0389
+    priority: 3  # 0389
+    parent:  # 0389
+    tags: []  # 0389
+    isbefore: []  # 0389
+    duplicate_of: []  # 0389
+    not_duplicate_of: []  # 0389
+    pr_ref:  # 0389
+    description: "run_all_analyzers installs discovery._global_on_file_skipped (analyze/all_analyzers.py:512 at f7d781afd) and clears it only at :705. The CatalogueError re-raise at :538 leaves the hook installed, so a later analysis in the same process reports skipped files to a dead run.\n\nREPRO: run packages/hypergumbo-core/tests/test_orchestrator_fail_open.py::test_a_broken_catalogue_file_is_not_contained, then read discovery._global_on_file_skipped: it is still set.\n\nMECHANISM: install/clear pairs without try/finally. Swept: this one pair. Not checked: the other module-level hooks installed by the orchestrator.\n\nCLOSE WHEN: the hook is cleared on every exit from run_all_analyzers (try/finally), with a test that raises CatalogueError and then reads the hook."  # 0389
+    fields: {}  # 0389

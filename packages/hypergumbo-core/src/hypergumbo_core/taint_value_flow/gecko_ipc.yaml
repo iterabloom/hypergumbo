@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Value-flow rows for C++, the third half of the Gecko IPC overlay.
+#
+# NOT LOADED BY DEFAULT: read only by `verify-claims --taint-overlay gecko_ipc`,
+# beside taint_sources/overlays/ and taint_sinks/overlays/ of the same name.
+# cxx_value_flow.py is the reader, and its docstring says what the rows mean.
+#
+# Those two files say WHICH calls read and copy; the engine behind them knows
+# only that one function calls both. These rows add what a value needs: the
+# argument a read FILLS, and the argument position that makes a use dangerous.
+#
+# EVERY ROW IS A CONVENTION OF THE WHOLE TREE: a read API, or a standard or
+# widely used copy or allocation function. A class or function of one file does
+# not belong here, whatever it does with a length.
+#
+# A POSITION IS A ROW ONLY WHERE THE CALL USES EXACTLY THAT MUCH. An argument that
+# is a MAXIMUM is not one: read(fd, buf, max) and its kind return how much they
+# did, so an unchecked maximum sizes nothing.
+provenance: community
+retrieved: 2026-12-17
+description: "A value read from an IPC message, by the argument it is written through"
+language: cpp
+taint_label: ipc_message
+
+sources:
+  # The deserialization entry point every IPC type goes through, its IPDL twin,
+  # and a direct call to a type's own ParamTraits specialisation.
+  - functions: [ReadParam, ReadIPDLParam, "ParamTraits::Read"]
+    out_argument: -1        # the last one: ReadIPDLParam also takes an actor
+    module: chrome/common/ipc_message_utils
+  # The primitive reads of the message itself, one per fundamental type: the
+  # Pickle interface Chromium's IPC is built on, and the reader that wraps it.
+  # (the list is the reader's forwarding macro, and ReadScalar).
+  - methods: [ReadBool, ReadInt16, ReadUInt16, ReadShort, ReadInt, ReadLong, ReadULong,
+              ReadInt32, ReadUInt32, ReadInt64, ReadUInt64, ReadDouble, ReadIntPtr,
+              ReadUnsignedChar, ReadString, ReadWString, ReadLength, ReadScalar]
+    receiver_types: [MessageReader, Message, Pickle]
+    out_argument: -1
+    module: chrome/common/ipc_message_utils
+
+# A use is a sink only in these positions, and only where nothing bounded the
+# value on the way. `constructs` are the uses that are not calls; raw_index and
+# pointer_arithmetic need a base DECLARED as a raw array or pointer in the
+# function, its parameters or the file (an nsTArray, Span or std::array index
+# is bounds-checked, and a base of unknown type is not reported).
+# `destination` is the argument written to: where it is an array of declared
+# extent, a length whose type cannot pass that extent is not reported.
+sinks:
+  # ISO C.
+  - zone: raw_memory_copy
+    functions: [memcpy, memmove]
+    arguments: {0: destination pointer, 1: source pointer, 2: length}
+    destination: 0
+    module: string
+  # MFBT's typed memcpy / memmove, counted in elements.
+  - zone: raw_memory_copy
+    functions: [PodCopy, PodMove]
+    arguments: {0: destination pointer, 1: source pointer, 2: element count}
+    destination: 0
+    length_in: elements
+    module: mozilla/PodOperations
+  # The reader's raw read: copies exactly `length` bytes of the message into
+  # the caller's buffer, or fails.
+  - zone: raw_memory_copy
+    methods: [ReadBytesInto]
+    receiver_types: [MessageReader]
+    arguments: {1: length}
+    destination: 0
+    module: chrome/common/ipc_message_utils
+  # ISO C and POSIX, and their infallible (moz_x*) and SpiderMonkey (js_*)
+  # spellings, which the tree uses in their place.
+  - zone: allocation_size
+    functions: [malloc, moz_xmalloc, alloca, js_malloc]
+    arguments: {0: size}
+    module: stdlib
+  - zone: allocation_size
+    functions: [calloc, moz_xcalloc]
+    arguments: {0: element count, 1: element size}
+    module: stdlib
+  - zone: allocation_size
+    functions: [realloc, moz_xrealloc]
+    arguments: {1: size}
+    module: stdlib
+
+constructs:
+  array_new: allocation_size
+  raw_index: raw_index
+  pointer_arithmetic: pointer_arithmetic
+
+# How a verdict on these rows is worded: "a <value> is used as <noun>".
+value_phrase: value read from an IPC message
+zone_nouns:
+  raw_memory_copy: the length or a pointer of a raw copy
+  allocation_size: an allocation size
+  raw_index: an index into a raw array or pointer
+  pointer_arithmetic: an offset added to a raw pointer
+zone_asides:
+  allocation_size: whether a failed allocation is handled is not judged
+
+# Macros and functions that decide a condition or end the path: MFBT's
+# assertions, XPCOM's early returns, Chromium's CHECK.
+asserts: [MOZ_RELEASE_ASSERT, CHECK]
+returning_asserts: [NS_ENSURE_TRUE, NS_ENSURE_TRUE_VOID]
+# Absent from a release build, so neither a check nor a use
+# (MOZ_DIAGNOSTIC_ASSERT is compiled into Nightly and early Beta only).
+debug_only_name: "^(?:MOZ_ASSERT(?:_IF|_UNREACHABLE|_DEBUG_OR_FUZZING)?|MOZ_DIAGNOSTIC_ASSERT(?:_IF)?|NS_ASSERTION|DCHECK(?:_[A-Z]+)?|MOZ_LOG)$"
+condition_wrappers: [NS_WARN_IF, MOZ_LIKELY, MOZ_UNLIKELY]
+no_return: [MOZ_CRASH, MOZ_CRASH_UNSAFE, MOZ_CRASH_UNSAFE_PRINTF, NS_ABORT_OOM,
+            mozalloc_handle_oom, mozalloc_abort, abort, exit, _exit]
+# min-like: the result is bounded by whichever argument is trusted.
+bounding: [min, clamp, PR_MIN, XPCOM_MIN]
+# A call whose name says it sizes storage. The value handed to it is not checked,
+# but what is later copied into or indexed may have been sized by that very value.
+sizing_name: "(?i)alloc|resize|reserve|setlength|setcapacity|ensurecapacity|appendelements|insertelements|makeunique|make_unique|growby"
+# A statement-level call whose name says it validates ends the value's unchecked life.
+checking_name: "(?i)valid|check|verify|ensure|enforce|assert|legal|clamp|issafe"
+
+# Type and function names beyond the C++ standard's, which the engine knows.
+integral_types: [PRInt8, PRUint8, PRInt16, PRUint16, PRInt32, PRUint32, PRInt64, PRUint64,
+                 PRSize, DWORD, UINT, SIZE_T, ULONG]
+# A value of these is neither a length nor an index.
+flag_types: [nsresult]
+# An integer type that carries its own overflow check.
+checked_type: "\\bChecked(?:Int|U?[Ii]nt)"
+casts: [AssertedCast]
+# Accessors of the Maybe / Result a read may return.
+unwraps: [ref, unwrap, extract, TakeMaybe]

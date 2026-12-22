@@ -139,8 +139,9 @@ _INTRO = """\
 hypergumbo's analyses run on **catalogues**: YAML rows that say which calls
 are I/O, which values are tainted, what makes them safe, what a library
 returns, how a framework dispatches. This page says whose word each row is,
-what that lets it do to a verdict, and how to add your own
-([ADR-0061](adr/0061-catalogue-tiers-for-every-family.md)).
+what that lets it do to a verdict, and how to add your own.
+
+<!-- The tiers are ruled in [ADR-0061](adr/0061-catalogue-tiers-for-every-family.md). -->
 
 ## The four tiers
 
@@ -157,7 +158,7 @@ an I/O row that makes a call count as examined, a library signature that
 types a receiver. A source, a sink, a framework pattern or an I/O detection
 only ever adds. A `module_completeness` grant names an owner path and vouches
 for that path and for the types defined at it, never for a child module or
-package: audit a module's classes before granting it (ADR-0016 §7).
+package: audit a module's classes before granting it.
 
 **What a community row may not do, exactly.** A community I/O row never makes
 a call count as examined, and its `module_completeness` grants and
@@ -168,7 +169,7 @@ a taint branch (`withheld_community_summary`); a community sink's
 `trust_level: trusted` is withheld (`withheld_community_trust`). Community `frameworks`,
 `dataflow_patterns` and `library_signatures` rows are disclosed rather than
 withheld: measured with every one of them removed, they made no verdict
-cleaner, only added structure and flows (ADR-0061 ruling 2).
+cleaner, only added structure and flows.
 
 **A file's tier is its own `provenance:` line**, never the directory it sits
 in or the flag that named it. A community file you copy into your config home,
@@ -192,6 +193,42 @@ only when you opt in:
 A file you name on the command line (`--claims`, `--io-primitives`,
 `--taint-*`) is opted in by naming it. Until you decide, a run that skips
 in-repo catalogue data says which files it did not load.
+
+## Opt-in taint overlays
+
+Some taint rows describe one code base's conventions and mean nothing
+elsewhere. They ship under `taint_sources/overlays/`,
+`taint_sinks/overlays/` and `taint_value_flow/`, are never loaded by default, and a
+run names them: `verify-claims --taint-overlay NAME` (repeatable). They are community rows
+and are disclosed as named community files.
+
+- `gecko_ipc` (mozilla-central): a value read from an IPC message
+  (`ReadParam`, `ReadIPDLParam`, `ParamTraits<T>::Read`) is an `ipc_message`
+  source. Inside each function that reads one, the value is followed from the
+  argument the read fills to the position it is used in, through resolved
+  callees' parameters, and reported when nothing bounds it on the way: as the
+  length or a pointer of a raw copy (`raw_memory_copy`), the size of an
+  allocation (`allocation_size`), the index of a raw array or pointer
+  (`raw_index`), or an operand of pointer arithmetic (`pointer_arithmetic`).
+  Such a flow is `followed` and names the lines of the read and of the use; it
+  claims that no check was found between them, not that none exists. Where that
+  walk cannot decide (a parse error, a `goto`, a call it could not follow) the
+  function is listed as not walked or as reaching a sink by call path only, and
+  the zone's verdict is withheld, not violated. A value not declared as an
+  integer (a struct's field, an enum class) is not reported. Handler parameters (`Recv*`) and values read back from a
+  member by another function are not seen.
+
+```yaml
+claims:
+  - id: GECKO-IPC-1
+    text: No unchecked value read from an IPC message is the length of a raw copy
+    constraint:
+      taint_flow: {source_taint: ipc_message, prohibited_sink_zone: raw_memory_copy}
+  - id: GECKO-IPC-2
+    text: No unchecked value read from an IPC message sizes an allocation
+    constraint:
+      taint_flow: {source_taint: ipc_message, prohibited_sink_zone: allocation_size}
+```
 
 ## Turning community rows off
 

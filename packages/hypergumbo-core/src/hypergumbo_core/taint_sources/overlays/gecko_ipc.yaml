@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Opt-in overlay: Gecko (mozilla-central) IPC as a trust boundary.
+#
+# NOT LOADED BY DEFAULT. The default loader reads only the *.yaml files directly
+# under taint_sources/, so this file changes nothing until a run asks for it:
+# `hypergumbo verify-claims --taint-overlay gecko_ipc` (docs/CATALOGUES.md).
+# Its sink half is taint_sinks/overlays/gecko_ipc.yaml.
+#
+# A COMMUNITY file (ADR-0061): rows for a third-party code base, written from
+# Gecko's IPC conventions in general, not maintained against any revision. They
+# only add findings; the file declares no sanitizer.
+#
+# What a row here can and cannot see. These rows feed the structural, call-graph
+# arm: a function that calls one of these reads is tainted, with everything it
+# calls. Which argument a read fills is in taint_value_flow/gecko_ipc.yaml, whose walk
+# (cxx_value_flow.py) follows the value itself and removes the flows it
+# contradicts (argument_tainted here is recorded, not modelled). Reads written as
+# method calls on a reader, which that file does row,
+# (aReader->ReadUInt32(&v), iter.ReadBytesInto(...)) are not matched: an
+# untyped method call never matches a catalogue row, and the receiver's type
+# hint is read by no catalogue consumer. ReadParam, the idiom Gecko code writes,
+# is a free function and is matched.
+#
+# Unresolved calls are matched through the file's #include closure, so each row
+# names the headers that declare the read. A call in a file whose closure
+# reaches none of them (inside the declaring header itself, for one) is missed.
+provenance: community
+retrieved: 2026-12-17
+description: "A value read from an IPC message: Gecko treats the other process as untrusted"
+taint_label: ipc_message
+
+sources:
+  cpp:
+    # IPC::ReadParam(MessageReader*, T* out) and its IPDL twin; the value lands in
+    # the out-parameter.
+    - module: chrome/common/ipc_message_utils
+      functions: [ReadParam, "IPC::ReadParam"]
+      argument_tainted: [1]
+    - module: ipc/IPCMessageUtils
+      functions: [ReadParam, "IPC::ReadParam"]
+      argument_tainted: [1]
+    - module: ipc/IPCMessageUtilsSpecializations
+      functions: [ReadParam, "IPC::ReadParam"]
+      argument_tainted: [1]
+    - module: mozilla/ipc/IPDLParamTraits
+      functions: [ReadIPDLParam, "mozilla::ipc::ReadIPDLParam"]
+      argument_tainted: [2]
+    # ParamTraits<T>::Read(MessageReader*, T* out), called directly. Matched by
+    # name whatever T is: ParamTraits<nsresult>::Read and ParamTraits::Read
+    # are one row (taint.py, _cxx_callee_spelling). No module: the
+    # specialisations are defined all over the tree, so a module would
+    # refuse every resolved call to one of them.
+    - functions: ["ParamTraits::Read", "IPC::ParamTraits::Read"]
+      argument_tainted: [1]

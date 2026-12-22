@@ -1,17 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Generic taint-flow claims that apply to almost any application repository.
+# Generic taint-flow claims that apply to almost any application repository:
+# a starting point for `hypergumbo verify-claims`, written so the ordinary
+# questions ("does user input reach a shell?") need no vocabulary of your own.
+# Keep the claims you care about and add your own.
 #
-# WHY THIS FILE EXISTS. `hypergumbo verify-claims` needs a claims file, and
-# until now the only one in the tree was `docs/hypergumbo.claims.yaml` — which
-# is about hypergumbo's OWN safety zones and is meaningless pointed at anything
-# else. A reader who wanted to ask the ordinary questions ("does user input
-# reach a shell?") had to invent the vocabulary themselves. These six claims
-# are that starting point, and they are also the measurement frame for the
-# taint-precision adjudication (WI-sivuz): a precision number is only
-# interpretable against claims someone would actually write.
-#
-# THE SIX ARE NOT ARBITRARY. Each pairs an auto-derived taint LABEL with an
+# THE SEVEN ARE NOT ARBITRARY. Each pairs an auto-derived taint LABEL with an
 # auto-derived sink ZONE, so every claim here is expressible without any
 # catalogue of your own:
 #
@@ -20,12 +14,12 @@
 #                               referrer and window.name), command_line_read
 #                               (argv; set aside and counted in
 #                               command_line_flows unless a claim sets
-#                               include_command_line: true -- WI-zidam)
+#                               include_command_line: true)
 #                               (AUTO_SOURCE_LABEL_MAP)
 #   label `host_secret`      <- io_primitives boundary   env_read
 #   label `host_description` <- io_primitives boundary   host_info_read
 #
-# `env_read` and `host_info_read` were ONE boundary until INV-tutar. `env_read`
+# `env_read` and `host_info_read` are two boundaries on purpose. `env_read`
 # is an ambient CONFIGURATION read — environment variables, system properties,
 # argv — where a credential can live. `host_info_read` is a host DESCRIPTION or
 # identity read — runtime.GOOS, os.uname, navigator.platform, pwd.getpwnam —
@@ -48,7 +42,7 @@
 # CONFIRMED IS THE VERDICT TO DISTRUST, NOT VIOLATED. A `confirmed` verdict is
 # a claim about ABSENCE, and absence is only as sound as the analysis is
 # complete. `verify-claims` refuses to confirm a claim for a language it could
-# not analyse (WI-kajil / INV-bitig) — it returns `inconclusive` instead — but
+# not analyse — it returns `inconclusive` instead — but
 # within an analysed language a recall gap still reads as clean. The
 # `dataflow_coverage` block in `--json` output is what tells you how much the
 # run could see.
@@ -129,7 +123,7 @@ claims:
   # the OS name or the machine's hostname is not a credential leak; SENDING it
   # somewhere is a fingerprinting and telemetry question, which a reader may
   # care about a great deal or not at all. Keeping it separate is the whole
-  # point of INV-tutar's split: a claim that conflates them cannot be answered
+  # point of keeping the two boundaries apart: a claim that conflates them cannot be answered
   # truthfully in either direction.
   # =======================================================================
   - id: host-description-no-network

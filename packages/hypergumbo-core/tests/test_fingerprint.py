@@ -641,3 +641,35 @@ def test_node_has_error_true_for_error_typed_node() -> None:
         type = "ERROR"
 
     assert _node_has_error(_ErrorNode()) is True
+
+
+def test_stamping_counts_files_for_the_run_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stage counts the files it reads, one that cannot be read too, and
+    is over when the last one is done."""
+    import io
+
+    from hypergumbo_core import run_status
+
+    (tmp_path / "a.py").write_text("def f():\n    return 1\n")
+    span = Span(start_line=1, start_col=0, end_line=2, end_col=0)
+    symbols = [
+        Symbol(id="python:a.py:1-2:f:function", name="f", kind="function",
+               language="python", path="a.py", span=span),
+        Symbol(id="python:a.py:1-2:g:function", name="g", kind="function",
+               language="python", path="", span=span),  # no path: belongs to no file
+        Symbol(id="python:gone.py:1-2:h:function", name="h", kind="function",
+               language="python", path="gone.py", span=span),
+    ]
+    monkeypatch.setenv("HG_HEARTBEAT", "0")
+    status = run_status.RunStatus(io.StringIO())
+    monkeypatch.setattr(run_status, "STATUS", status)
+    status.begin(True)
+    status.phase("Stamping fingerprints")
+    stamp_symbol_fingerprints(symbols, tmp_path)
+    (count,) = status._counts.values()
+    size = (tmp_path / "a.py").stat().st_size
+    assert (count.done, count.expected, count.ended) == (2, 2, True)
+    assert (count.bytes_done, count.bytes_total) == (size, size)
+    status.end(True)

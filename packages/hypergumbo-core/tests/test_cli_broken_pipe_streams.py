@@ -308,6 +308,35 @@ def test_help_into_a_dead_stdout_exits_141(tmp_path: Path) -> None:
     assert other == ""
 
 
+def test_a_help_larger_than_the_buffer_into_a_dead_stdout_exits_141(
+    tmp_path: Path,
+) -> None:
+    # verify-claims --help is many times the 8 KiB buffer, so argparse's
+    # write goes through at once; 3.11+ argparse swallowed its broken pipe and
+    # the run exited 0. _HypergumboParser lets the error out to main.
+    rc, other = _run_with_dead_pipe(["verify-claims", "--help"], "stdout", tmp_path)
+    assert rc == cli.EXIT_BROKEN_PIPE, other[-2000:]
+    assert other == ""
+
+
+class _RaisesOnWrite:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def write(self, _text: str) -> None:
+        raise self.error
+
+
+def test_the_parser_lets_only_a_broken_pipe_out_of_its_writes() -> None:
+    parser = cli.build_parser()
+    with pytest.raises(BrokenPipeError):
+        parser._print_message("help", _RaisesOnWrite(BrokenPipeError()))
+    # Any other write failure is swallowed, as argparse intends.
+    parser._print_message("help", _RaisesOnWrite(OSError("disk")))
+    parser._print_message("help", object())  # no write(): AttributeError
+    parser._print_message("", _RaisesOnWrite(BrokenPipeError()))  # nothing to write
+
+
 def test_a_usage_error_into_a_dead_stderr_exits_141_in_a_real_process(
     tmp_path: Path,
 ) -> None:

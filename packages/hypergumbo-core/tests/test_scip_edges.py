@@ -67,6 +67,11 @@ INTERFACE = scip_pb2.SymbolInformation.Kind.Value("Interface")
 CLASS = scip_pb2.SymbolInformation.Kind.Value("Class")
 
 
+def _definition(symbol: str, line: int = 0) -> scip_pb2.Occurrence:
+    """The Definition a record is placed at: an edge is on its line."""
+    return scip_pb2.Occurrence(symbol=symbol, range=[line, 0, 1], symbol_roles=1)
+
+
 def _idx_with_relationship(
     *, src_symbol: str, rel_symbol: str, rel_kind: int = 0, **flags,
 ) -> scip_pb2.Index:
@@ -75,6 +80,7 @@ def _idx_with_relationship(
     doc = scip_pb2.Document(
         language="python",
         relative_path="mod.py",
+        occurrences=[_definition(src_symbol)],
         symbols=[
             scip_pb2.SymbolInformation(
                 symbol=src_symbol,
@@ -208,11 +214,13 @@ class TestATypeImplementationIsExtendsUnlessTheTargetIsAnInterface:
 
     def _type_of(self, *, src_kind: int = 0, dst_kind: int = 0) -> str:
         src, dst = _type("A"), _type("B")
-        doc = scip_pb2.Document(language="typescript", relative_path="mod.ts", symbols=[
+        doc = scip_pb2.Document(
+            language="typescript", relative_path="mod.ts", occurrences=[_definition(src)],
+            symbols=[
             scip_pb2.SymbolInformation(symbol=src, kind=src_kind, relationships=[
                 scip_pb2.Relationship(symbol=dst, is_implementation=True)]),
             scip_pb2.SymbolInformation(symbol=dst, kind=dst_kind),
-        ])
+            ])
         [edge] = scip_index_to_edges(
             scip_pb2.Index(documents=[doc]), resolve_symbol=_raw, run_id="t")
         return edge.edge_type
@@ -261,7 +269,7 @@ def test_flags_sharing_an_edge_type_emit_it_once() -> None:
 def test_multiple_relationships_each_emit_edges() -> None:
     src = _sym("Multi")
     doc = scip_pb2.Document(
-        language="python", relative_path="mod.py",
+        language="python", relative_path="mod.py", occurrences=[_definition(src)],
         symbols=[scip_pb2.SymbolInformation(
             symbol=src,
             relationships=[
@@ -292,14 +300,14 @@ def test_self_reference_relationship_is_dropped() -> None:
 
 def test_multiple_documents_each_contribute() -> None:
     d1 = scip_pb2.Document(
-        language="python", relative_path="a.py",
+        language="python", relative_path="a.py", occurrences=[_definition(_type("A"))],
         symbols=[scip_pb2.SymbolInformation(
             symbol=_type("A"),
             relationships=[scip_pb2.Relationship(symbol=_type("B"), is_implementation=True)],
         )],
     )
     d2 = scip_pb2.Document(
-        language="python", relative_path="b.py",
+        language="python", relative_path="b.py", occurrences=[_definition(_sym("C"))],
         symbols=[scip_pb2.SymbolInformation(
             symbol=_sym("C"),
             relationships=[scip_pb2.Relationship(symbol=_sym("D"), is_type_definition=True)],
@@ -409,6 +417,87 @@ def test_relationship_touching_a_local_binding_emits_no_edge() -> None:
         src_symbol="local 3", rel_symbol=_sym("f"), is_reference=True,
     )
     assert scip_index_to_edges(from_local, resolve_symbol=_raw, run_id="test") == []
+
+
+# ---------------------------------------------------------------------------
+# An edge is on the line its relationship is written: the source's Definition
+# ---------------------------------------------------------------------------
+
+
+def _method(name: str) -> str:
+    return f"scip-typescript npm pkg 1.0.0 src/`main.ts`/{name}()."
+
+
+def test_a_relationship_edge_is_on_the_line_of_its_sources_definition() -> None:
+    """``run()`` of ``MyService`` (named on 0-indexed line 25) implementing
+    ``IService.run``: the ``overrides`` edge is on line 26, the line the
+    method is declared on, never 0 (docs/schema.json: an edge's ``line`` is at
+    least 1), and its id is minted from that line."""
+    src, dst = _method("MyService#run"), _method("IService#run")
+    doc = scip_pb2.Document(
+        language="typescript", relative_path="src/main.ts",
+        occurrences=[scip_pb2.Occurrence(
+            symbol=src, range=[25, 2, 5], enclosing_range=[25, 2, 27, 3], symbol_roles=1)],
+        symbols=[scip_pb2.SymbolInformation(symbol=src, relationships=[
+            scip_pb2.Relationship(symbol=dst, is_implementation=True, is_reference=True)])],
+    )
+    [edge] = scip_index_to_edges(
+        scip_pb2.Index(documents=[doc]), resolve_symbol=_raw, run_id="test")
+    assert (edge.edge_type, edge.line) == ("overrides", 26)
+    assert edge.id == mint_edge_id(src, dst, "overrides", 26)
+
+
+def test_each_record_of_a_moniker_defined_twice_is_on_its_own_definitions_line() -> None:
+    """Two records under one moniker (WI-pukar): each record's edge starts at
+    the node placed at its own Definition, and is on that Definition's line."""
+    src, first, second = _type("Twice"), _type("A"), _type("B")
+    doc = scip_pb2.Document(
+        language="python", relative_path="mod.py",
+        occurrences=[
+            scip_pb2.Occurrence(symbol=src, range=[2, 6, 11], symbol_roles=1),
+            scip_pb2.Occurrence(symbol=src, range=[9, 6, 11], symbol_roles=1),
+        ],
+        symbols=[
+            scip_pb2.SymbolInformation(symbol=src, relationships=[
+                scip_pb2.Relationship(symbol=first, is_implementation=True)]),
+            scip_pb2.SymbolInformation(symbol=src, relationships=[
+                scip_pb2.Relationship(symbol=second, is_implementation=True)]),
+        ],
+    )
+    def resolve(symbol: str, _document: str, *, defined_at: "tuple[int, int] | None" = None) -> str:
+        return symbol if defined_at is None else f"{symbol}@{defined_at[0]}"
+
+    edges = scip_index_to_edges(
+        scip_pb2.Index(documents=[doc]), resolve_symbol=resolve, run_id="test")
+    assert {(e.src, e.dst, e.line) for e in edges} == {
+        (f"{src}@3", first, 3), (f"{src}@10", second, 10)}
+
+
+def test_a_record_with_no_definition_of_its_own_writes_no_relationship_edge() -> None:
+    """A record the Document gives no Definition is placed nowhere: no node is
+    minted from it (:mod:`.index`), and its relationship has no line to be on.
+    It is written as no edge, not as an edge on line 0."""
+    src, dst = _method("Other#run"), _method("IService#run")
+    doc = scip_pb2.Document(
+        language="typescript", relative_path="src/main.ts",
+        symbols=[scip_pb2.SymbolInformation(symbol=src, relationships=[
+            scip_pb2.Relationship(symbol=dst, is_implementation=True)])],
+    )
+    assert scip_index_to_edges(
+        scip_pb2.Index(documents=[doc]), resolve_symbol=_raw, run_id="test") == []
+
+
+def test_a_definition_with_a_malformed_range_places_no_edge() -> None:
+    """A Definition whose ``range`` is neither 3 nor 4 integers names no line."""
+    src, dst = _method("Bad#run"), _method("IService#run")
+    doc = scip_pb2.Document(
+        language="typescript", relative_path="src/main.ts",
+        occurrences=[scip_pb2.Occurrence(symbol=src, range=[4, 2], symbol_roles=1)],
+        symbols=[scip_pb2.SymbolInformation(symbol=src, relationships=[
+            scip_pb2.Relationship(symbol=dst, is_implementation=True)])],
+    )
+    assert scip_index_to_edges(
+        scip_pb2.Index(documents=[doc]), resolve_symbol=_raw, run_id="test") == []
 
 
 # ---------------------------------------------------------------------------
@@ -545,8 +634,8 @@ def _short(edges: list[Edge]) -> list[tuple[str, str, str, int]]:
 def test_the_heritage_token_and_the_relationship_are_one_implements_edge() -> None:
     index = _heritage_index()
     before = _short(_both(index))
-    # Reach: the shims report the heritage token twice, once with no line.
-    assert ("Impl#", "implements", "Iface#", 0) in before
+    # Reach: the shims report the heritage token twice, both on its line.
+    assert ("Impl#", "implements", "Iface#", 4) in before
     assert ("Impl#", "references", "Iface#", 4) in before
     after = absorb_heritage_references(index, _both(index))
     assert _short(after) == sorted([
@@ -557,8 +646,7 @@ def test_the_heritage_token_and_the_relationship_are_one_implements_edge() -> No
         # The field's type sits after the first member: the class's own
         # reference, not its heritage (a field has no extent of its own).
         ("Impl#", "references", "Iface#", 5),
-        # A relationship no token states keeps line 0.
-        ("Other#", "implements", "Iface#", 0),
+        # ``Other#`` has no Definition here: placed nowhere, it is no edge.
         # A member naming the interface is another relationship.
         ("Impl#run().", "references", "Iface#", 7),
     ])

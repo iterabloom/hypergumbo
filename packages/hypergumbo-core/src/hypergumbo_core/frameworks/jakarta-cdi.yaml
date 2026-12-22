@@ -13,6 +13,15 @@
 provenance: builtin
 id: jakarta-cdi
 language: java
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "jakarta.enterprise"
+  - "javax.enterprise"
+  - "jakarta.inject"
+  - "javax.inject"
+  - "jakarta.interceptor"
+  - "javax.interceptor"
 
 patterns:
   # ==================== SCOPING ANNOTATIONS ====================

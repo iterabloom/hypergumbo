@@ -58,9 +58,16 @@ Limitations
   symbol's `virtual_members`, or a pure virtual's own `virtual` modifier), or
   the child declares it `override` / `final`. So `new` and plain name-hiding
   methods get no edge, and a concrete base's virtual/override pair does. A
-  `static` method never dispatches in C#, Java, C++, Swift or Dart
-  (`STATIC_BOUND_LANGUAGES`, plus the C++ class's `static_members`). Not
-  checked: overloads of one name with different signatures, which still pair
+  `static` method never dispatches in C#, Java, C++, Swift, Dart or WebIDL
+  (`STATIC_BOUND_LANGUAGES`, plus the C++ class's `static_members`). A C++
+  destructor pairs `~Base` with `~Derived`, the one override whose name
+  differs, when a destructor is virtual in the parent or an ancestor. Where
+  a C++ name is overloaded in the parent or the child, a parent overload pairs
+  with the child's overload of the same parameter types (spelling normalized:
+  qualifiers, top-level const), else with the one of the same count that no
+  other parent overload claims, else with none (`_overloads_matched`). Not
+  checked in Java, C#, Kotlin, Swift or Scala: overloads of one name with
+  different signatures, which still pair
 """
 
 from __future__ import annotations
@@ -68,7 +75,7 @@ from __future__ import annotations
 import math
 from collections import defaultdict
 from dataclasses import dataclass
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Collection
 
 from ..edge_types import (
@@ -77,12 +84,14 @@ from ..edge_types import (
     is_inheritance_edge_record,
 )
 from ..construction import world_of
-from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
+from ..ir import PASS_VERSION, AnalysisRun, Edge, NodeId, Symbol, make_pass_id
 from ..paths import is_test_node
 from ..protocol_defaults import default_implementations, is_protocol, is_requirement
 from ..member_names import member_owner, member_short_name
+from ..overload_arity import parameter_types
 from ..symbol_kinds import is_abstract_type, type_like_kind_names
 from ..type_visibility import dotted, module_keys
+from ._generated_classes import generated_class_first
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -139,6 +148,12 @@ NO_VIRTUAL_EXTENDS_LANGUAGES: frozenset[str] = frozenset({
 # is static on either side.
 DECLARED_VIRTUAL_LANGUAGES: frozenset[str] = frozenset({"cpp"})
 
+#: Languages whose override of an OVERLOADED name is the one with the
+#: parent's parameter types (:func:`_overloads_matched`), not every method of
+#: the name. Java, C#, Kotlin, Swift and Scala overload too and record
+#: parameter types, but are not in it.
+OVERLOAD_MATCHED_LANGUAGES: frozenset[str] = frozenset({"cpp"})
+
 # WI-digaj: languages whose analyzer records ``override`` on every overriding
 # method. Through a CLASS parent (not an interface / trait / protocol, whose
 # members are implemented without the keyword) a pair dispatches only when the
@@ -155,7 +170,7 @@ OVERRIDE_KEYWORD_LANGUAGES: frozenset[str] = frozenset({"csharp"})
 # where the producer records ``static`` (C#, Java) and inert where it does not
 # (C++ member functions record none yet).
 STATIC_BOUND_LANGUAGES: frozenset[str] = frozenset({
-    "csharp", "java", "cpp", "swift", "dart",
+    "csharp", "java", "cpp", "swift", "dart", "webidl",
 })
 
 
@@ -165,6 +180,17 @@ def _meta_names(symbol: Symbol | None, key: str) -> list[str]:
         return []
     names = symbol.meta.get(key)
     return names if isinstance(names, list) else []
+
+
+def _destructor_name(owner: Symbol) -> str:
+    """The short name of ``owner``'s destructor: ``~Owner``."""
+    return "~" + _get_method_short_name(owner.name.partition("<")[0])
+
+
+def _is_destructor_of(method: Symbol, owner: Symbol) -> bool:
+    """Whether ``method`` is ``~Owner``. A parse that lost a class's end puts
+    another class's destructor in it."""
+    return _get_method_short_name(method.name) == _destructor_name(owner)
 
 
 def _method_pair_dispatches(
@@ -190,6 +216,10 @@ def _method_pair_dispatches(
         return False
     if language in DECLARED_VIRTUAL_LANGUAGES:
         name = _get_method_short_name(parent_method.name)
+        if name.startswith("~"):
+            # ``~Derived() override`` overrides SOME base's destructor, which
+            # need not be this one: only the parent's own side decides.
+            return virtual_in_ancestry is not None and virtual_in_ancestry(parent_class.id, name)
         if name in _meta_names(parent_class, "static_members") or name in _meta_names(
             override_class, "static_members",
         ):
@@ -207,6 +237,66 @@ def _method_pair_dispatches(
     ):
         return "override" in (override.modifiers or ())
     return True
+
+
+def _overloads_matched(
+    parent_method: Symbol,
+    parent_id: str,
+    overrides: list[Symbol],
+    class_of_method: Mapping[NodeId, str],
+    named_methods: Callable[[str], dict[str, list[Symbol]] | None],
+    types_of: Callable[[Symbol], tuple[str, ...] | None],
+) -> list[Symbol]:
+    """The ``overrides`` of ``parent_method`` that override THIS overload.
+
+    Where the parent class and an override's class each have one parameter
+    list for the name, the pair stands as found. Where either has more (an
+    overloaded virtual, ``Trace(JS::Heap<JSObject*>*)`` beside
+    ``Trace(JS::Heap<JS::Value>*)``), an override in a class is the one whose
+    parameter types are the parent's (``parameter_types``, normalized); with
+    none, the one method of that class with the parent's parameter count that
+    no overload of the parent claims by type, when the parent has no other
+    unclaimed overload of that count; else none of them.
+
+    ``named_methods(class_id)``: the class's methods grouped by short name
+    (``None`` for a class with none), and ``types_of``: a method's normalized
+    parameter types, both kept by the caller for the whole run, so one call
+    reads only the methods of the name: a class of P methods costs P, not
+    P x P, and a pair costs the overloads of the name, not the child's
+    methods.
+    """
+    name = _get_method_short_name(parent_method.name)
+    parent_lists = {types_of(m) for m in (named_methods(parent_id) or {}).get(name, ())}
+    wanted = types_of(parent_method)
+    by_class: dict[str, list[Symbol]] = defaultdict(list)
+    for override in overrides:
+        by_class[class_of_method.get(override.id, "")].append(override)
+    kept: set[str] = set()
+    for class_id, found in by_class.items():
+        named = named_methods(class_id)
+        siblings = (found if named is None else named.get(name, [])) or found
+        typed = {m.id: types_of(m) for m in siblings}
+        if len(parent_lists) <= 1 and len(set(typed.values())) <= 1:
+            kept.update(o.id for o in found)
+            continue
+        if wanted is None:
+            continue
+        same = [o.id for o in found if typed.get(o.id) == wanted]
+        if not same:
+            # Unclaimed by type on both sides, one of the count each.
+            claimed = set(typed.values())
+            counted = [
+                m.id for m in siblings
+                if typed[m.id] is not None and len(typed[m.id] or ()) == len(wanted)
+                and typed[m.id] not in parent_lists
+            ]
+            rivals = [
+                t for t in parent_lists
+                if t is not None and len(t) == len(wanted) and t not in claimed
+            ]
+            same = counted if len(counted) == 1 and len(rivals) == 1 else []
+        kept.update(same)
+    return [o for o in overrides if o.id in kept]
 
 
 def _extends_admits_dispatch(
@@ -339,26 +429,31 @@ def admitted_inheritance_edges(
             yield edge, False
 
 
-def inheritance_path_edge_ids(
+def inheritance_paths_from(
     ancestor_id: str,
-    descendant_id: str,
     one_hop: dict[str, list[str]],
     hop_edge: dict[tuple[str, str], str],
-) -> list[str]:
-    """The inheritance edge ids joining ``descendant_id`` up to ``ancestor_id``.
+) -> Callable[[str], list[str]]:
+    """The inheritance edge ids joining each descendant up to ``ancestor_id``,
+    as a function of the descendant.
 
-    Breadth-first over the one-hop ``parent -> [children]`` map, so the path is
+    Breadth-first over the one-hop ``parent -> [children]`` map, so a path is
     a SHORTEST one; under a diamond it is one justification among several, not
     all of them. Ordered from the descendant's own edge upward — the order a
     reader follows ("C implements I2, I2 extends I1, ...").
     ``hop_edge[(parent, child)]`` is the first admitted edge seen for that hop.
-    Returns ``[]`` when the descendant is unreachable, which the transitive
-    closure the linker iterates rules out.
+
+    The walk does not depend on the descendant: a class's predecessor is the
+    parent that first reaches it, in an order fixed by the map alone, so one
+    walk from the ancestor answers every descendant, and the linker makes it
+    once per ancestor rather than once per dispatch edge. A descendant the
+    walk does not reach (which the transitive closure the linker iterates
+    rules out) has the path ``[]``.
     """
     predecessor: dict[str, str] = {}
     frontier = [ancestor_id]
     seen = {ancestor_id}
-    while frontier and descendant_id not in predecessor:
+    while frontier:
         next_frontier: list[str] = []
         for parent in frontier:
             for child in one_hop.get(parent, ()):
@@ -368,15 +463,19 @@ def inheritance_path_edge_ids(
                 predecessor[child] = parent
                 next_frontier.append(child)
         frontier = next_frontier
-    if descendant_id not in predecessor:  # pragma: no cover - closure guarantees reach
-        return []
-    path: list[str] = []
-    node = descendant_id
-    while node != ancestor_id:
-        parent = predecessor[node]
-        path.append(hop_edge[(parent, node)])
-        node = parent
-    return path
+
+    def path_to(descendant_id: str) -> list[str]:
+        if descendant_id not in predecessor:
+            return []
+        path: list[str] = []
+        node = descendant_id
+        while node != ancestor_id:
+            parent = predecessor[node]
+            path.append(hop_edge[(parent, node)])
+            node = parent
+        return path
+
+    return path_to
 
 
 def close_parent_to_children_transitively(
@@ -399,23 +498,27 @@ def close_parent_to_children_transitively(
     gap. The fix lives at construction time so the iteration loop in
     ``link_type_hierarchy`` stays simple — get descendants, find methods,
     emit edges.
+
+    The queue is read by index and is itself the result: every class
+    dequeued is a descendant, in dequeue order, and ``pop(0)`` would move
+    the rest of the queue at each step (quadratic in a wide hierarchy).
     """
     closed: dict[str, list[str]] = {}
     for source in parent_to_children:
-        descendants: list[str] = []
         visited: set[str] = {source}
         queue: list[str] = list(parent_to_children.get(source, []))
         for first_hop in queue:
             visited.add(first_hop)
-        while queue:
-            current = queue.pop(0)
-            descendants.append(current)
+        position = 0
+        while position < len(queue):
+            current = queue[position]
+            position += 1
             for grand in parent_to_children.get(current, ()):
                 if grand in visited:
                     continue
                 visited.add(grand)
                 queue.append(grand)
-        closed[source] = descendants
+        closed[source] = queue
     return closed
 
 
@@ -518,6 +621,13 @@ def _resolve_method_class_id(
     if enclosing:
         # The TIGHTEST encloser: a nested namesake owns its own members.
         return min(enclosing, key=lambda pair: pair[1].end_line - pair[1].start_line)[0]
+    # Written inside no class of that name: a class an interface definition
+    # generates stands for its forward declarations, one in this file included.
+    candidate_ids = [c.id for c in generated_class_first(
+        [class_symbols[cid] for cid in candidate_ids if cid in class_symbols],
+        method_sym.path,
+    )] or candidate_ids
+    same_file = [cid for cid in same_file if cid in candidate_ids]
     if same_file:
         return same_file[0]
     # A method written outside its type's file (Go: any file of the package;
@@ -553,7 +663,7 @@ class _TypeHierarchyIndex:
     """Pre-built indexes for fast type hierarchy resolution.
 
     Built once in link_type_hierarchy and shared across all
-    find_implementing_methods calls. Avoids rebuilding symbol_by_id
+    override lookups. Avoids rebuilding symbol_by_id
     and scanning all_symbols on every invocation.
 
     Methods are indexed by their resolved class ID (not name), so that
@@ -623,46 +733,6 @@ def build_method_index(
     )
 
 
-def find_implementing_methods(
-    parent_method: Symbol,
-    parent_class: Symbol,
-    parent_to_children: dict[str, list[str]],
-    all_symbols: list[Symbol],
-    index: _TypeHierarchyIndex | None = None,
-) -> list[Symbol]:
-    """Find methods in child classes that override a parent method.
-
-    Args:
-        parent_method: Method to find overrides for
-        parent_class: Class containing the method
-        parent_to_children: Map of class_id -> [child_class_ids]
-        all_symbols: All symbols to search through
-        index: Pre-built index for fast resolution. When provided,
-            avoids O(N) linear scans and per-call dict rebuilds.
-
-    Returns:
-        List of method symbols that override the parent method
-    """
-    # Get short method name
-    method_short_name = _get_method_short_name(parent_method.name)
-
-    # Get child class IDs
-    child_class_ids = parent_to_children.get(parent_class.id, [])
-    if not child_class_ids:
-        return []
-
-    # Use pre-built index when available
-    if index is not None:
-        return _find_implementing_methods_indexed(
-            method_short_name, child_class_ids, index
-        )
-
-    # Legacy fallback for direct callers without index
-    return _find_implementing_methods_scan(  # pragma: no cover
-        method_short_name, child_class_ids, all_symbols
-    )
-
-
 def _find_implementing_methods_indexed(
     method_short_name: str,
     child_class_ids: list[str],
@@ -678,33 +748,6 @@ def _find_implementing_methods_indexed(
     candidates = index.methods_by_short_name.get(method_short_name, [])
     return [sym for class_id, sym in candidates
             if class_id in child_id_set]
-
-
-def _find_implementing_methods_scan(
-    method_short_name: str,
-    child_class_ids: list[str],
-    all_symbols: list[Symbol],
-) -> list[Symbol]:  # pragma: no cover
-    """Legacy linear-scan fallback for finding implementing methods."""
-    symbol_by_id: dict[str, Symbol] = {s.id: s for s in all_symbols}
-
-    child_class_names = set()
-    for child_id in child_class_ids:
-        child_sym = symbol_by_id.get(child_id)
-        if child_sym:
-            child_class_names.add(child_sym.name)
-
-    overrides = []
-    for sym in all_symbols:
-        if sym.kind != "method":
-            continue
-        sym_short_name = _get_method_short_name(sym.name)
-        if sym_short_name != method_short_name:
-            continue
-        sym_class_name = _get_class_name_from_method(sym)
-        if sym_class_name and sym_class_name in child_class_names:
-            overrides.append(sym)
-    return overrides
 
 
 def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
@@ -814,7 +857,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
         if class_id is not None:
             methods_by_class[class_id].append(sym)
 
-    # Build shared index once for find_implementing_methods
+    # Build the shared index once for the override lookups
     hierarchy_index = _TypeHierarchyIndex.build(
         ctx.symbols, class_ids_by_name, class_symbols,
     )
@@ -825,45 +868,121 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
     }
 
     # WI-digaj: C++'s implicit virtual. A member is virtual in a class when
-    # that class or any ancestor declares it so; walk the one-hop parents.
-    child_to_parents: dict[str, list[str]] = defaultdict(list)
-    for parent, children in one_hop_parents_to_children.items():
-        for child in children:
-            child_to_parents[child].append(parent)
+    # that class or any ancestor declares it so: the classes a name is
+    # virtual in are those that declare it and all their descendants, found
+    # once per name from the declaring classes down the one-hop map (every
+    # pair of the run asks it of a parent class, and a walk up the ancestry
+    # per pair cost a deep chain its depth per pair). A destructor is
+    # virtual when any destructor is declared so, so all of them share the
+    # name ``~``.
+    def virtual_key(name: str) -> str:
+        return "~" if name.startswith("~") else name
+
+    declared_virtual: dict[str, list[str]] = defaultdict(list)
+    for class_id, class_symbol in class_symbols.items():
+        for key in dict.fromkeys(
+            virtual_key(n) for n in _meta_names(class_symbol, "virtual_members")
+            if isinstance(n, str)
+        ):
+            declared_virtual[key].append(class_id)
+    virtual_in: dict[str, set[str]] = {}
 
     def virtual_in_ancestry(class_id: str, name: str) -> bool:
-        seen: set[str] = set()
-        stack = [class_id]
-        while stack:
-            current = stack.pop()
-            if current in seen:
-                continue
-            seen.add(current)
-            if name in _meta_names(class_symbols.get(current), "virtual_members"):
-                return True
-            stack.extend(child_to_parents.get(current, ()))
-        return False
+        key = virtual_key(name)
+        reached = virtual_in.get(key)
+        if reached is None:
+            reached = virtual_in[key] = set()
+            stack = list(declared_virtual.get(key, ()))
+            while stack:
+                current = stack.pop()
+                if current in reached:
+                    continue
+                reached.add(current)
+                stack.extend(one_hop_parents_to_children.get(current, ()))
+        return class_id in reached
+
+    # Each class's methods by short name, and each method's normalized
+    # parameter types: read once for the run, as the overload matching and
+    # the destructor pairing ask them for every parent method.
+    by_name_of_class: dict[str, dict[str, list[Symbol]]] = {}
+    types_by_method: dict[int, tuple[str, ...] | None] = {}
+
+    def named_methods(class_id: str) -> dict[str, list[Symbol]] | None:
+        found = by_name_of_class.get(class_id)
+        if found is None:
+            if class_id not in methods_by_class:
+                return None
+            found = by_name_of_class[class_id] = {}
+            for method in methods_by_class[class_id]:
+                found.setdefault(_get_method_short_name(method.name), []).append(method)
+        return found
+
+    def types_of(method: Symbol) -> tuple[str, ...] | None:
+        # Keyed by the object: two input symbols may share an id.
+        key = id(method)
+        if key not in types_by_method:
+            types_by_method[key] = parameter_types(method, normalized=True)
+        return types_by_method[key]
+
+    # A parent method's overrides are the holders of its short name whose
+    # class is a descendant, in the order the index holds them
+    # (``_find_implementing_methods_indexed``). A common name has holders
+    # all over the run, so reading every holder for every parent method is
+    # (parents) x (holders): each name's holders are grouped by class, with
+    # their position, once, and a parent with fewer descendants than holders
+    # gathers its descendants' and sorts them back into holder order.
+    held_by_class: dict[str, dict[str, list[tuple[int, Symbol]]]] = {}
+
+    def implementing(name: str, descendants: list[str], among: set[str]) -> list[Symbol]:
+        holders = hierarchy_index.methods_by_short_name.get(name, [])
+        if len(descendants) >= len(holders):
+            return _find_implementing_methods_indexed(name, descendants, hierarchy_index)
+        by_class = held_by_class.get(name)
+        if by_class is None:
+            by_class = held_by_class[name] = {}
+            for position, (class_id, sym) in enumerate(holders):
+                by_class.setdefault(class_id, []).append((position, sym))
+        found = [held for class_id in among for held in by_class.get(class_id, ())]
+        found.sort(key=lambda held: held[0])
+        return [sym for _, sym in found]
 
     # Create dispatches_to edges
     new_edges: list[Edge] = []
     seen_pairs: set[tuple[str, str]] = set()
 
-    for parent_id, _child_ids in all_parents_to_children.items():
+    for parent_id, child_ids in all_parents_to_children.items():
         parent_class = class_symbols.get(parent_id)
         if not parent_class:  # pragma: no cover - defensive for malformed inheritance
             continue
+        # The paths to this parent's descendants, walked at its first edge.
+        paths_to: Callable[[str], list[str]] | None = None
 
         # Get methods on this parent class
         parent_methods = methods_by_class.get(parent_id, [])
+        descendant_set = set(child_ids)
 
         for parent_method in parent_methods:
-            overrides = find_implementing_methods(
-                parent_method,
-                parent_class,
-                all_parents_to_children,
-                ctx.symbols,
-                index=hierarchy_index,
-            )
+            # _find_implementing_methods_indexed, read per name.
+            overrides = implementing(
+                _get_method_short_name(parent_method.name), child_ids, descendant_set,
+            ) if child_ids else []
+            if (
+                parent_class.language in DECLARED_VIRTUAL_LANGUAGES
+                and _get_method_short_name(parent_method.name).startswith("~")
+            ):
+                # ``delete`` of a ``Base*`` runs ``~Derived`` through a virtual
+                # ``~Base``: the two names differ.
+                overrides = [
+                    m for child in child_ids if child in class_symbols
+                    for m in (named_methods(child) or {}).get(
+                        _destructor_name(class_symbols[child]), (),
+                    )
+                ] if _is_destructor_of(parent_method, parent_class) else []
+            elif parent_class.language in OVERLOAD_MATCHED_LANGUAGES:
+                overrides = _overloads_matched(
+                    parent_method, parent_id, overrides, class_of_method, named_methods,
+                    types_of,
+                )
 
             # ADR-0039 ruling 3 (WI-botif): the 1/sqrt(N) fan-out dampener
             # (WI-kabom) is a RANKING adjustment, not detection reliability —
@@ -904,6 +1023,10 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                 # relocates to ``rank_score`` alongside the fan-out dampener,
                 # leaving detection confidence at the derived in-band base.
                 rank = _dispatch_rank(override, num_overrides)
+                if paths_to is None:
+                    paths_to = inheritance_paths_from(
+                        parent_id, one_hop_parents_to_children, hop_edge,
+                    )
 
                 edge = Edge.create(
                     src=parent_method.id,
@@ -919,10 +1042,7 @@ def link_type_hierarchy(ctx: LinkerContext) -> LinkerResult:
                     evidence_type="type_hierarchy",
                     derived_from=[
                         parent_method.id, override.id,
-                        *inheritance_path_edge_ids(
-                            parent_id, class_of_method[override.id],
-                            one_hop_parents_to_children, hop_edge,
-                        ),
+                        *paths_to(class_of_method[override.id]),
                     ],
                 )
                 new_edges.append(edge)
@@ -1026,6 +1146,7 @@ def _requirement_default_edges(ctx: LinkerContext, run: AnalysisRun) -> list[Edg
             "inheritance-linker", "blade", "dart", "elixir", "haskell", "java",
             "javascript", "kotlin", "python", "ruby", "rust", "rust_analyzer",
             "scip_java", "scip_python", "scip_typescript", "twig", "vhdl",
+            "webidl",
         ],
     ],
 )

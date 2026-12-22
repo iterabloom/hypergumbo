@@ -103,6 +103,9 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
+    file_outcome,
+    files_in_workers,
+    skipping_failed_file,
     TreeSitterAnalyzer,
     is_table_kind,
     iter_tree,
@@ -463,6 +466,8 @@ class TomlAnalyzer(TreeSitterAnalyzer):
 
     lang = "toml"
     file_patterns: ClassVar[list[str]] = ["*.toml"]
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
     grammar_module = "tree_sitter_toml"
 
     def analyze(
@@ -505,32 +510,54 @@ class TomlAnalyzer(TreeSitterAnalyzer):
         files_skipped = 0
         warnings_list: list[str] = []
 
-        toml_files = list(set(find_toml_files(repo_root)))
+        # De-duplicated in discovery's order: a set's order follows the
+        # process's string hashing, so the symbols' order (and, under
+        # max_files, which files are read) would change from run to run.
+        toml_files = list(dict.fromkeys(find_toml_files(repo_root)))
 
-        for toml_file in toml_files:
-            if max_files is not None and files_analyzed >= max_files:
-                break  # pragma: no cover
-
+        def file_of(toml_file: Path) -> Optional[tuple[list[Symbol], list[Edge]]]:
+            """One file's symbols and edges; ``None`` for a file skipped
+            (unreadable, or its reading raised)."""
             try:
                 content = toml_file.read_text(encoding="utf-8", errors="replace")
-                tree = parser.parse(bytes(content, "utf-8"))
-                files_analyzed += 1
+            except (OSError, IOError) as e:  # pragma: no cover
+                run.record_failed_file(str(toml_file.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
+                return None  # pragma: no cover
 
-                rel_path = str(toml_file.relative_to(repo_root))
+            rel_path = str(toml_file.relative_to(repo_root))
+            # A file whose reading raises adds nothing: its symbols and edges
+            # are gathered on their own and returned last.
+            found: Optional[tuple[list[Symbol], list[Edge]]] = None
+            with skipping_failed_file(run, rel_path, "symbols"):
+                tree = parser.parse(bytes(content, "utf-8"))
                 is_cargo = toml_file.name == "Cargo.toml"
                 is_pyproject = toml_file.name == "pyproject.toml"
-
+                file_symbols: list[Symbol] = []
+                file_edges: list[Edge] = []
                 _process_toml_tree(
-                    tree.root_node, symbols, edges, rel_path, content,
+                    tree.root_node, file_symbols, file_edges, rel_path, content,
                     is_cargo, is_pyproject,
 
                     run_id=run.execution_id,
                 )
+                found = (file_symbols, file_edges)
+            return found
 
-            except (OSError, IOError) as e:  # pragma: no cover
-                files_skipped += 1  # pragma: no cover
-                run.record_failed_file(str(toml_file.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
-                continue  # pragma: no cover
+        # A file's symbols and edges read only the file, so forked workers
+        # may share the files out (``files_in_workers``); they are added in
+        # file order. With max_files the loop stops early, and runs serially.
+        outcomes = files_in_workers(toml_files, file_of, run) if max_files is None else None
+        for index, toml_file in enumerate(toml_files):
+            if max_files is not None and files_analyzed >= max_files:
+                break  # pragma: no cover
+
+            found = file_outcome(outcomes, index, toml_file, file_of, run)
+            if found is None:
+                files_skipped += 1
+                continue
+            symbols.extend(found[0])
+            edges.extend(found[1])
+            files_analyzed += 1
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped

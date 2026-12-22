@@ -34,6 +34,7 @@ from hypergumbo_core.selection_index import (
     is_shared_context,
     open_index,
     shared_context,
+    shared_work_of,
     statement_records,
     update_from_run,
 )
@@ -196,7 +197,7 @@ def _run(tmp_path: Path, workers: str, *, marks_first: bool = False,
             "WHERE f.path LIKE '%work.py'"):
         names = {by_line[n] for n in _numbits(numbits) if n in by_line}
         if names:
-            ran.setdefault(context, set()).update(names)
+            ran.setdefault(shared_work_of(context), set()).update(names)
     conn.close()
     tests: dict[str, Any] = {}
     for part in sorted(reads.glob("*.json")):

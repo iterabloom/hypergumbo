@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Fail-open containment at the analyzer + linker orchestrators (§17 / WI-madal L3).
+"""Fail-open containment at the analyzer + linker orchestrators (§17).
 
 §17 of the spec guarantees that ``hypergumbo run`` emits valid (if partial)
-JSON even when analysis is incomplete: a single failing pass must never abort
-the whole run. WI-madal's L1/L2 fixes covered per-file read errors and the
-fingerprint pre-pass; the subjects here are **L3** — the two orchestrator
-``future.result()`` sites that previously let ANY exception escaping a pass
-kill the entire run:
+JSON even when analysis is incomplete: a single failing pass must not abort
+the whole run. The subjects here are the two orchestrators, where an
+exception escaping a whole pass surfaces from ``future.result()`` or the
+direct call and, uncontained, would kill the entire run (history: WI-madal
+L3):
 
 * ``analyze/all_analyzers.run_all_analyzers`` — the threaded analyzer
-  dispatcher (the production path used by ``cli.run_behavior_map``), and
+  dispatcher (the production path used by ``cli.run_survey``), and
 * ``linkers/registry.run_all_linkers`` — the linker dispatcher, in BOTH its
   serial (single-linker priority group) and parallel (multi-linker group)
   branches.
@@ -18,7 +18,12 @@ A crashed pass is recorded *pass-level* (it is not tied to one file) via
 ``Limits.record_crashed_pass`` -> ``skipped_passes`` with a ``crashed:``
 reason, distinct from the deliberate "no files matched" / "grammar not
 available" skips, and ``partial_results_reason`` is set so the top-level
-honesty signal fires. No new output-schema field is introduced.
+honesty signal fires. The crash travels on these existing channels; there is
+no crash-specific output field.
+
+Two exceptions are not contained and reach the CLI: a ``CatalogueError``
+raised by an analyzer, and memory exhaustion in any pass
+(``TestMemoryExhaustionIsNotContained``).
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ import pytest
 
 from hypergumbo_core.analyze import all_analyzers as _all_analyzers
 from hypergumbo_core.analyze import registry as _analyzer_registry_mod
-from hypergumbo_core.analyze.base import AnalysisResult
+from hypergumbo_core.analyze.base import AnalysisResult, MemoryPressureError
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.ir import AnalysisRun
 from hypergumbo_core.limits import Limits
@@ -139,7 +144,7 @@ class TestAnalyzerOrchestratorFailOpen:
     def test_a_broken_catalogue_file_is_not_contained(self, tmp_path: Path) -> None:
         """The exception to fail-open: a CatalogueError (a user's
         library_signatures.d file that does not parse) would crash the pass
-        identically on every run, and containing it emitted a map with the
+        identically on every run, and containing it would emit a map with the
         language missing at exit 0. It reaches the CLI, which exits 2."""
         from hypergumbo_core.yaml_catalogs import CatalogueError
 
@@ -236,3 +241,123 @@ class TestLinkerOrchestratorFailOpen:
         assert len(crashed) == 1
         assert crashed[0]["reason"].startswith("crashed: RuntimeError")
         assert "enclosure boom" in crashed[0]["reason"]
+
+
+class TestMemoryExhaustionIsNotContained:
+    """The other exception to fail-open: memory. A ``MemoryPressureError``
+    (the guard between files found less headroom than
+    ``HYPERGUMBO_MIN_MEMORY_MB``) or a ``MemoryError`` is a condition of the
+    machine, which every later pass meets too. Contained as one crashed pass,
+    the run would go on and write a partial map at exit 0 that reads as a
+    repository with no calls. It reaches the CLI, which stops the run."""
+
+    @staticmethod
+    def _ctx() -> LinkerContext:
+        return LinkerContext(repo_root=Path("/test"))
+
+    @pytest.mark.parametrize("exc", [
+        MemoryPressureError("Available memory (10 MB) below 512 MB"),
+        MemoryError(),
+    ])
+    def test_an_analyzer_out_of_memory_stops_the_run(
+        self, tmp_path: Path, exc: BaseException,
+    ) -> None:
+        @register_analyzer("oom-an", priority=10, language_state="no_language")
+        def _oom(root, **kwargs):
+            raise exc
+
+        @register_analyzer("after-an", priority=20, language_state="no_language")
+        def _after(root, **kwargs):
+            return _healthy_analysis_result("after-an")
+
+        _analyzer_registry_mod._discovered = True
+        with pytest.raises(type(exc)):
+            _all_analyzers.run_all_analyzers(tmp_path)
+
+    def test_a_queued_analyzer_does_not_start_after_the_stop(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """With one worker the second analyzer is still queued when the first
+        runs out of memory: it is cancelled, not run into the same shortage."""
+        started: list[str] = []
+
+        @register_analyzer("oom-first", priority=10, language_state="no_language")
+        def _oom(root, **kwargs):
+            started.append("oom-first")
+            raise MemoryPressureError("low")
+
+        @register_analyzer("queued", priority=20, language_state="no_language")
+        def _queued(root, **kwargs):
+            started.append("queued")
+            return _healthy_analysis_result("queued")
+
+        _analyzer_registry_mod._discovered = True
+        monkeypatch.setattr(_all_analyzers.os, "cpu_count", lambda: 1)
+        with pytest.raises(MemoryPressureError):
+            _all_analyzers.run_all_analyzers(tmp_path)
+        assert started == ["oom-first"]
+
+    def test_the_stop_does_not_wait_for_the_main_thread(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The worker that runs out of memory stops the queue itself. The main
+        thread learns of it only when it collects that result, and a free worker
+        does not wait for that, so a stop made from the main thread alone can
+        come after the worker has taken the next analyzer. The test holds the
+        main thread back to open that window every time."""
+        import concurrent.futures
+        import time
+
+        started: list[str] = []
+        result = concurrent.futures.Future.result
+
+        def _late(future, timeout=None):
+            try:
+                return result(future, timeout)
+            except MemoryError:
+                time.sleep(0.2)
+                raise
+
+        @register_analyzer("oom-first", priority=10, language_state="no_language")
+        def _oom(root, **kwargs):
+            started.append("oom-first")
+            raise MemoryPressureError("low")
+
+        @register_analyzer("queued", priority=20, language_state="no_language")
+        def _queued(root, **kwargs):
+            started.append("queued")
+            return _healthy_analysis_result("queued")
+
+        _analyzer_registry_mod._discovered = True
+        monkeypatch.setattr(_all_analyzers.os, "cpu_count", lambda: 1)
+        monkeypatch.setattr(concurrent.futures.Future, "result", _late)
+        with pytest.raises(MemoryPressureError):
+            _all_analyzers.run_all_analyzers(tmp_path)
+        assert started == ["oom-first"]
+
+    @pytest.mark.parametrize("priorities", [(10, 20), (30, 30)], ids=["serial", "parallel"])
+    def test_a_linker_out_of_memory_stops_the_run(self, priorities) -> None:
+        @register_linker("oom-ln", priority=priorities[0])
+        def _oom(ctx: LinkerContext) -> LinkerResult:
+            raise MemoryPressureError("low")
+
+        @register_linker("other-ln", priority=priorities[1])
+        def _other(ctx: LinkerContext) -> LinkerResult:
+            return LinkerResult()
+
+        limits = Limits()
+        with pytest.raises(MemoryPressureError):
+            run_all_linkers(self._ctx(), limits=limits)
+        assert not [s for s in limits.skipped_passes if s["pass"] == "oom-ln"]
+
+    def test_the_enclosure_pass_out_of_memory_stops_the_run(self, monkeypatch) -> None:
+        def _oom(*args, **kwargs):
+            raise MemoryError()
+
+        monkeypatch.setattr(
+            _linker_registry_mod, "_connect_synthetic_to_enclosing", _oom
+        )
+        limits = Limits()
+        with pytest.raises(MemoryError):
+            run_all_linkers(self._ctx(), limits=limits)
+        assert limits.skipped_passes == []

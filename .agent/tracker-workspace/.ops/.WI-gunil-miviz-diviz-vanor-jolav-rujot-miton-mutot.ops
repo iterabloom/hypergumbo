@@ -1,0 +1,29 @@
+- op: create  # 60b0
+  at: '2026-12-22T00:04:16Z'  # 60b0
+  by: agent  # 60b0
+  actor: jgstern_agent  # 60b0
+  clock: 1  # 60b0
+  nonce: 60b0  # 60b0
+  data:  # 60b0
+    kind: work_item  # 60b0
+    title: "Security help gaps a new user meets: trust-* sections, init-catalogs epilog, one overlong line, a dangling 'therefore'"  # 60b0
+    status: todo_hard  # 60b0
+    priority: 3  # 60b0
+    parent:  # 60b0
+    tags:  # 60b0
+    - docs  # 60b0
+    - ux  # 60b0
+    - security  # 60b0
+    isbefore: []  # 60b0
+    duplicate_of: []  # 60b0
+    not_duplicate_of: []  # 60b0
+    pr_ref:  # 60b0
+    description: "FOUND reading `hypergumbo --help --all` from the editable install on branch jgstern-agent/fix/security-help-new-user-gaps (head ad5e0a053), asking whether a new user gets good info on the security features. Owner filed it to take up later (2026-12-22).\n\nREPRO: `hypergumbo --help --all > all.txt` and read the sections named below.\n\n1. trust-catalogues and trust-backend have no description in their own sections: usage and three flags only. The command list says what trust-catalogues records, but nowhere in its section says why it matters: catalogue data inside the analysed repository is ignored unless opted in, so a repository cannot change what is checked about it (said only in the --in-repo-catalogues flag text of io-boundaries and verify-claims). trust-backend has the same gap.\n2. The init-catalogs epilog can mislead a user just sent there by the exit-4 text. (a) \"You do NOT need this to get the community overlays: they already load from the wheel by default\" omits that community rows never make a verdict cleaner until vouched for (delete the file's `provenance: community` line), which is the remedy the exit-4 help names. (b) A paragraph about \"a machine with a ~/hypergumbo checkout\" and \"EXAMPLE repo-tier overlay files in ~/hypergumbo/.hypergumbo-examples\" concerns only maintainers. (c) \"SEED, NEVER COPY.\" is shouted.\n3. In verify-claims --help, the claims-format paragraph has a line past 78 columns (\"counts them per primitive). `must_not_exist: true` holds when there are none; `max_chains:\"): the hand-wrapped text was edited without being rewrapped.\n4. In verify-claims --help, \"A gate written `verify-claims ... || exit 1` therefore fails on exit 3 as well as on 1 and 4\" follows the 13-kind caveat list, so its \"therefore\" has no nearby antecedent.\n\nMECHANISM: help text written for maintainers or edited in place; no test reads these sections as a newcomer would. Extent checked: the security-related sections of --help --all only (top block, io-boundaries, verify-claims, config, trust-catalogues, trust-backend, init-catalogs, catalog-inventory). Not checked: the other commands' help for the same voice (e.g. backend-agreement's \"the committed docs/audits/ form\").\n\nCLOSE WHEN: in `hypergumbo --help --all` from a clean install, (1) the trust-catalogues and trust-backend sections each say what the decision does and why it is off by default; (2) the init-catalogs epilog says community rows do not make a verdict cleaner until vouched for and how to vouch, with no maintainer-only paragraph and no shouted heading; (3) no line of the verify-claims epilog's hand-wrapped prose exceeds 78 columns, held by a test; (4) the gate sentence stands on its own."  # 60b0
+    fields: {}  # 60b0
+- op: discuss  # d8c9
+  at: '2026-12-22T00:31:25Z'  # d8c9
+  by: agent  # d8c9
+  actor: jgstern_agent  # d8c9
+  clock: 2  # d8c9
+  nonce: d8c9  # d8c9
+  message: "ADDED 2026-12-22, from the clean-install check of PR #2748 (wheels from dev 162f3508a): 5. Printed strings outside the six modules the PR's scan covers (verify_claims, cli, io_boundary, taint, security_help, security_show) still cite tracker items or design records. Observed: every verify-claims run on a pip install without sentence-transformers prints on stderr \"...falling back to heuristic mode... Install with: pip install hypergumbo-core[embeddings] (WI-fumap)\" (sketch.py). The same AST scan as tests/test_help_new_user_security.py::_ids_in_runtime_strings, run over every core module, counts non-docstring string literals carrying an id: yaml_catalogs.py 12 (catalogue load errors, which users read), catalogue_home.py 2, repo_tier_offer.py 1, discovery.py 2, sketch.py 1, backend_agreement.py 2, analyzer_disclosure.py 2, among 38 modules in all; the largest counts (axis_meta_keys 105, symbol_kinds 93, spec_validator 47) are registry descriptions and validator messages, which may or may not reach a user: not sorted here. Language packages not scanned.\nCLOSE WHEN (adds to the above): (5) the scan's module list covers every module whose strings a command prints, or the scan runs over all of core with an explicit exclusion list for strings no command prints, and it is clean."  # d8c9

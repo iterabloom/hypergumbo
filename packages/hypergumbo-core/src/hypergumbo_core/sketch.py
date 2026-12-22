@@ -122,7 +122,9 @@ discovery and the Structure tree summarize the map's files instead of
 re-walking the working tree. The cold-cache survey runs in the wrapper, not
 in ``_generate_sketch_impl``, so a cold sketch gets the same map-scoped index
 as a warm one instead of re-walking the tree with no index. A
-``CatalogueError`` propagates; other discovery errors fall back to direct
+``CatalogueError`` propagates, and so does memory exhaustion (a
+``MemoryError``, the guard's ``MemoryPressureError`` among them), which the
+fallback would meet too; other discovery errors fall back to direct
 profile detection and analysis. Profile, symbols and edges come from the map,
 and its ``sketch_precomputed`` block, when present, supplies the README
 description, config info and additional-file centrality scores.
@@ -170,11 +172,13 @@ context space effectively while remaining coherent.
 """
 from __future__ import annotations
 
+import contextvars
 import os
 from collections import Counter
+from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
-from typing import TYPE_CHECKING, AbstractSet, Any, Callable, Iterable, Iterator, List, Optional
+from typing import TYPE_CHECKING, AbstractSet, Any, Callable, Iterable, Iterator, List, Optional, TypeVar
 
 if TYPE_CHECKING:
     from .declared_test_inputs import Declaration
@@ -3563,8 +3567,13 @@ def _collect_important_files(
     # which Path().parts treats as a real single-part component, slipping past
     # the root-level-file guard and rendering as ├── <external> in the tree.
     # Filter before centrality aggregation so the placeholder never accrues
-    # a score that could displace a real root-level file.
-    symbols = [s for s in symbols if not is_external_boundary(s)]
+    # a score that could displace a real root-level file. A node that names
+    # no source file is left out by its path as well as by its flag: a
+    # linker's placeholder node can carry the sentinel path without the flag.
+    symbols = [
+        s for s in symbols
+        if not is_external_boundary(s) and not names_no_source_file(s.path)
+    ]
 
     important_files: list[str] = []
     seen_root_dirs: set[str] = set()  # Directories only
@@ -5852,6 +5861,8 @@ LANGUAGE_ANALYZERS: list[tuple[frozenset[str], str, str, str]] = [
     (frozenset({"proto"}), "proto", "analyze_proto", "Proto"),
     (frozenset({"thrift"}), "thrift", "analyze_thrift", "Thrift"),
     (frozenset({"capnp"}), "capnp", "analyze_capnp", "Cap'n Proto"),
+    (frozenset({"ipdl"}), "ipdl", "analyze_ipdl", "IPDL"),
+    (frozenset({"webidl"}), "webidl", "analyze_webidl", "WebIDL"),
     (frozenset({"powershell"}), "powershell", "analyze_powershell", "PowerShell"),
     (frozenset({"gdscript"}), "gdscript", "analyze_gdscript", "GDScript"),
     (frozenset({"starlark"}), "starlark", "analyze_starlark", "Starlark"),
@@ -5926,6 +5937,8 @@ def _run_analysis(
             result = analyze_func(repo_root)
             all_symbols.extend(result.symbols)
             all_edges.extend(result.edges)
+        except MemoryError:
+            raise  # the machine's, not the analyzer's: the run stops (cli: exit 75)
         except Exception:  # pragma: no cover
             pass  # Analysis failed or tree-sitter not available
 
@@ -6965,6 +6978,132 @@ def _file_index_from_map(
     return FileIndex.from_paths(repo_root, paths)
 
 
+# One ``sketch`` command builds up to three sketches of one map: its own
+# budget and the 4x and 16x comparison budgets (``cli.cmd_sketch``). Inside
+# :func:`shared_map_reads` the work that does not depend on the budget is done
+# once and handed to every one of them: the survey read and parse
+# (:func:`_peek_cached_results`), the map-scoped file index
+# (:func:`_generate_sketch_scoped`) and the Symbols, Edges and rankings built
+# from the map (:func:`_map_analysis`). Outside it, every call does its own,
+# as before. Each entry is keyed by the object it was built from (compared by
+# identity) and the arguments that shape it, and a store holds one entry of
+# each kind, so nothing outlives the command.
+_shared_reads: contextvars.ContextVar[Optional[dict[str, tuple[Any, Any, Any]]]] = (
+    contextvars.ContextVar("_sketch_shared_reads", default=None)
+)
+
+_T = TypeVar("_T")
+
+
+@contextmanager
+def shared_map_reads() -> Iterator[None]:
+    """Share the budget-independent work of the sketches built inside."""
+    token = _shared_reads.set({})
+    try:
+        yield
+    finally:
+        _shared_reads.reset(token)
+
+
+def _shared(kind: str, anchor: Any, key: Any, make: Callable[[], _T]) -> _T:
+    """``make()``, or what it returned for the same ``anchor`` and ``key``
+    earlier inside the current :func:`shared_map_reads`."""
+    store = _shared_reads.get()
+    if store is None:
+        return make()
+    slot = store.get(kind)
+    if slot is not None and slot[0] is anchor and slot[1] == key:
+        return slot[2]  # type: ignore[no-any-return]
+    value = make()
+    store[kind] = (anchor, key, value)
+    return value
+
+
+def _density_scores(
+    symbols: list[Symbol], edges: list[Edge], repo_root: Path,
+) -> tuple[dict[str, int], dict[str, float]]:
+    """Raw in-degree per symbol, and each file's density score keyed by its
+    path relative to ``repo_root``; both empty without symbols and edges.
+
+    Density orders the source files (``rank_files``: edge filtering, hub
+    saturation, full dampening); the in-degree feeds the stats and the
+    Structure tree.
+    """
+    raw_in_degree: dict[str, int] = {}
+    density_scores: dict[str, float] = {}
+    if symbols and edges:
+        raw_in_degree = compute_raw_in_degree(symbols, edges)
+        ranked_files = rank_files(symbols, edges)
+        # Normalize paths to relative for consistent lookup by
+        # _format_source_files (which uses str(f.relative_to(repo_root)))
+        for rf in ranked_files:
+            p = Path(rf.path)
+            try:
+                key = str(p.relative_to(repo_root)) if p.is_absolute() else rf.path
+            except ValueError:  # pragma: no cover
+                key = rf.path
+            density_scores[key] = rf.density_score
+    return raw_in_degree, density_scores
+
+
+def _in_degree_of_files(
+    symbols: list[Symbol], raw_in_degree: dict[str, int], repo_root: Path,
+    files: AbstractSet[str],
+) -> int:
+    """The summed raw in-degree of the symbols whose file, as
+    ``str(repo_root / path)``, is in ``files``; each distinct path is joined
+    once rather than once per symbol."""
+    absolute: dict[str, str] = {}
+    total = 0
+    for s in symbols:
+        if not s.path:
+            continue
+        path = absolute.get(s.path)
+        if path is None:
+            path = absolute[s.path] = str(repo_root / s.path)
+        if path in files:
+            total += raw_in_degree.get(s.id, 0)
+    return total
+
+
+def _map_analysis(
+    cached_results: dict[str, Any], repo_root: Path,
+    held_back: AbstractSet[str], exclude_tests: bool,
+) -> tuple[
+    list[Symbol], list[Edge], tuple[int, int, float] | None,
+    dict[str, int], dict[str, float],
+]:
+    """The map's Symbols and Edges, test coverage, raw in-degree and file
+    density scores, as the sketch's analysis phase uses them.
+
+    Nothing here depends on the token budget. The returned lists and dicts are
+    shared by the sketches of one :func:`shared_map_reads`, so a caller copies
+    them before changing them; the Symbols and Edges are read, never changed,
+    after this.
+    """
+    symbols = [Symbol.from_dict(n) for n in cached_results.get("nodes", [])]
+    edges = [Edge.from_dict(e) for e in cached_results.get("edges", [])]
+    _drop_held_back_docstrings(symbols, repo_root, held_back)
+
+    # Compute coverage stats from cached symbols/edges BEFORE filtering
+    # (coverage needs test symbols to compute transitively tested functions)
+    coverage_stats = _estimate_test_coverage(symbols, edges)
+
+    # Apply exclude_tests filter if requested
+    if exclude_tests:
+        # Filter out test symbols
+        symbols = [s for s in symbols if not is_test_node(s.path, s.meta)]
+        # Get IDs of remaining symbols for edge filtering
+        remaining_ids = {s.id for s in symbols}
+        # Filter edges to only include those between remaining symbols
+        edges = [
+            e for e in edges
+            if e.src in remaining_ids and e.dst in remaining_ids
+        ]
+    raw_in_degree, density_scores = _density_scores(symbols, edges, repo_root)
+    return symbols, edges, coverage_stats, raw_in_degree, density_scores
+
+
 def _peek_cached_results(
     repo_root: Path, extra_excludes: Optional[List[str]] = None,
 ) -> Optional[dict[str, Any]]:
@@ -6986,7 +7125,14 @@ def _peek_cached_results(
         cached_path = find_survey_in_dir(cache_dir)
         if cached_path is not None:
             import json
-            return json.loads(cached_path.read_text())
+            # A survey is published by rename (safety_zones), so a rewritten
+            # one has a new inode and is read again.
+            st = cached_path.stat()
+            return _shared(
+                "survey", None,
+                (str(cached_path), st.st_ino, st.st_size, st.st_mtime_ns),
+                lambda: json.loads(cached_path.read_text()),
+            )
     except Exception:  # pragma: no cover - cache discovery errors shouldn't block
         pass
     return None
@@ -7005,8 +7151,11 @@ def _discover_or_survey(
     A ``CatalogueError`` from the survey propagates: the analysis met a
     catalogue file that does not parse (a user's frameworks.d, say), and
     swallowing it would build the sketch from no analysis at all and exit 0;
-    the CLI reports the file with exit 2 instead. Any other failure returns None,
-    and ``_generate_sketch_impl`` falls back to direct analysis.
+    the CLI reports the file with exit 2 instead. Memory exhaustion
+    (``MemoryError``, the guard's ``MemoryPressureError`` among them)
+    propagates too: direct analysis would meet the same shortage, and the CLI
+    stops the run with exit 75. Any other failure returns None, and
+    ``_generate_sketch_impl`` falls back to direct analysis.
     """
     cached = _peek_cached_results(repo_root, extra_excludes)
     if cached is not None:
@@ -7016,7 +7165,7 @@ def _discover_or_survey(
     from .cli import run_behavior_map
     try:
         run_behavior_map(repo_root, progress=progress, extra_excludes=extra_excludes)
-    except CatalogueError:
+    except (CatalogueError, MemoryError):
         raise
     except Exception:  # pragma: no cover - a failed auto-run falls back to direct analysis
         return None
@@ -7110,7 +7259,13 @@ def _generate_sketch_scoped(
     file index around :func:`_generate_sketch_impl`."""
     from .discovery import get_file_index, set_file_index
 
-    map_index = _file_index_from_map(repo_root, cached_results)
+    map_index = (
+        _shared(
+            "file_index", cached_results, repo_root,
+            lambda: _file_index_from_map(repo_root, cached_results),
+        )
+        if cached_results is not None else None
+    )
     if map_index is None:
         return _generate_sketch_impl(repo_root, **kwargs)
     prev_index = get_file_index()
@@ -7468,50 +7623,22 @@ def _generate_sketch_impl(
             assert cached_results is not None
             # Use cached symbols and edges from behavior map
             _log("Using cached analysis results...")
-            symbols = [Symbol.from_dict(n) for n in cached_results.get("nodes", [])]
-            edges = [Edge.from_dict(e) for e in cached_results.get("edges", [])]
-            _drop_held_back_docstrings(symbols, repo_root, held_back)
-
-            # Compute coverage stats from cached symbols/edges BEFORE filtering
-            # (coverage needs test symbols to compute transitively tested functions)
-            coverage_stats = _estimate_test_coverage(symbols, edges)
-
-            # Apply exclude_tests filter if requested
-            if exclude_tests:
-                # Filter out test symbols
-                symbols = [s for s in symbols if not is_test_node(s.path, s.meta)]
-                # Get IDs of remaining symbols for edge filtering
-                remaining_ids = {s.id for s in symbols}
-                # Filter edges to only include those between remaining symbols
-                edges = [
-                    e for e in edges
-                    if e.src in remaining_ids and e.dst in remaining_ids
-                ]
+            # Budget-independent, so inside one ``sketch`` command
+            # (shared_map_reads) the comparison sketches reuse what the main
+            # sketch built from the same map.
+            symbols, edges, coverage_stats, raw_in_degree, density_scores = _shared(
+                "map_analysis", cached_results, (repo_root, exclude_tests, held_back),
+                lambda: _map_analysis(cached_results, repo_root, held_back, exclude_tests),
+            )
+            symbols, edges = list(symbols), list(edges)
+            raw_in_degree, density_scores = dict(raw_in_degree), dict(density_scores)
         else:  # pragma: no cover - fallback when auto-discovery/auto-run fails
             symbols, edges, coverage_stats = _run_analysis(
                 repo_root, profile, exclude_tests=exclude_tests,
                 progress_callback=analysis_progress_with_budget
             )
             _drop_held_back_docstrings(symbols, repo_root, held_back)
-
-        # Compute density scores for source file ordering using rank_files()
-        # (canonical pipeline: edge filtering, hub saturation, full dampening).
-        # Also compute raw in-degree for stats tracking.
-        # Additionally compute per-symbol weighted centrality for truncation elbow.
-        raw_in_degree = {}  # Initialize for structure tree update
-        if symbols and edges:
-            raw_in_degree = compute_raw_in_degree(symbols, edges)
-            ranked_files = rank_files(symbols, edges)
-            # Normalize paths to relative for consistent lookup by
-            # _format_source_files (which uses str(f.relative_to(repo_root)))
-            density_scores = {}
-            for rf in ranked_files:
-                p = Path(rf.path)
-                try:
-                    key = str(p.relative_to(repo_root)) if p.is_absolute() else rf.path
-                except ValueError:  # pragma: no cover
-                    key = rf.path
-                density_scores[key] = rf.density_score
+            raw_in_degree, density_scores = _density_scores(symbols, edges, repo_root)
 
     prog.complete_phase("analysis")
 
@@ -7704,9 +7831,8 @@ def _generate_sketch_impl(
                         file_docstrings, None, budget_for_files)
                     selected_files = {str(f) for f in listed}
                     # Sum in-degree for symbols in selected files
-                    stats_out.source_files_in_degree = sum(
-                        raw_in_degree.get(s.id, 0)
-                        for s in symbols if s.path and str(repo_root / s.path) in selected_files
+                    stats_out.source_files_in_degree = _in_degree_of_files(
+                        symbols, raw_in_degree, repo_root, selected_files,
                     )
 
         # Recalculate remaining budget
@@ -7918,9 +8044,8 @@ def _generate_sketch_impl(
                     stats_out.has_source_files_content = True
                     if raw_in_degree and source_content_files_added:
                         content_files = {str(f) for f in source_content_files_added}
-                        stats_out.source_files_content_in_degree = sum(
-                            raw_in_degree.get(s.id, 0)
-                            for s in symbols if s.path and str(repo_root / s.path) in content_files
+                        stats_out.source_files_content_in_degree = _in_degree_of_files(
+                            symbols, raw_in_degree, repo_root, content_files,
                         )
 
     # Section 13: Additional Files Content (if with_source and we have additional files)

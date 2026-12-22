@@ -61,8 +61,9 @@ from hypergumbo_core.discovery import classify_dot_m_file, find_files
 from hypergumbo_core.ir import new_execution_id
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, _get_python_toolchain, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult, FileAnalysis, SymbolsAt, TreeSitterAnalyzer, ancestor_labels,
-    make_symbol_id, enclosing_declared_symbol,
+    make_symbol_id, enclosing_declared_symbol, file_outcome, files_in_workers,
     populate_docstrings_from_tree, stamp_shape_ids, symbols_at,
 )
 
@@ -321,6 +322,8 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
     lang = "matlab"
     file_patterns: ClassVar[list[str]] = ["*.m"]
     language_pack_name = "matlab"
+    # Both passes of analyze() run per file in forked workers (files_in_workers).
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files=None) -> AnalysisResult:
         """Analyze all MATLAB files in the repository."""
@@ -351,50 +354,69 @@ class MatlabAnalyzer(TreeSitterAnalyzer):
         # tie the lookup sees rather than the one collected last (ADR-0064).
         symbol_registry: dict[str, Symbol] = HolderRegistry()
 
-        # Pass 1: Collect all symbols
-        for path in matlab_files:
-            analysis = FileAnalysis()
-            try:
-                content = path.read_bytes()
-                tree = parser.parse(content)
-                _extract_symbols_recursive(tree.root_node, path, repo_root, analysis, run_id, self)
-                # This analyze() replaces the base loop: run its shape step here.
-                stamp_shape_ids(analysis)
-                populate_docstrings_from_tree(tree.root_node, content, analysis.symbols)
-            except Exception:
-                pass
-            # Outside the ``try``: a file whose walk raised part-way keeps the
-            # symbols made before the error.
-            symbols.extend(analysis.symbols)
-
-        # Build symbol registry
-        for sym in symbols:
-            symbol_registry[sym.name] = sym
-        resolver = NameResolver(symbol_registry)
-
-        # Pass 2: Extract edges
-        for path in matlab_files:
-            try:
-                content = path.read_bytes()
-                tree = parser.parse(content)
-                rel_path = str(path.relative_to(repo_root))
-                _extract_edges_recursive(
-                    tree.root_node, symbols_at(symbols, rel_path),
-                    edges, resolver, rel_path, run_id,
-                )
-            except Exception:  # pragma: no cover
-                pass
-
-        elapsed = time.time() - start_time
-
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it (``skipping_failed_file``).
         run = AnalysisRun(
             execution_id=run_id,
             run_signature="",
             pass_id=PASS_ID,
             version=PASS_VERSION,
             toolchain=_get_python_toolchain(),
-            duration_ms=int(elapsed * 1000),
         )
+        # Pass 1: Collect all symbols. Each file's symbols read only the file,
+        # so forked workers may share the files out (``files_in_workers``);
+        # what each file gives is added here in file order.
+        def symbols_of(path: Path) -> list[Symbol]:
+            analysis = FileAnalysis()
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols"):
+                content = path.read_bytes()
+                tree = parser.parse(content)
+                _extract_symbols_recursive(tree.root_node, path, repo_root, analysis, run_id, self)
+                # This analyze() replaces the base loop: run its shape step here.
+                stamp_shape_ids(analysis)
+                populate_docstrings_from_tree(tree.root_node, content, analysis.symbols)
+            # Outside the guard: a file whose walk raised part-way keeps the
+            # symbols made before the error.
+            return analysis.symbols
+
+        symbol_outcomes = files_in_workers(matlab_files, symbols_of, run)
+        for index, path in enumerate(matlab_files):
+            symbols.extend(file_outcome(symbol_outcomes, index, path, symbols_of, run))
+
+        # Build symbol registry
+        for sym in symbols:
+            symbol_registry[sym.name] = sym
+        resolver = NameResolver(symbol_registry)
+        # Each file's symbols, in the order of ``symbols``: what
+        # ``symbols_at(symbols, rel_path)`` reads, gathered in one sweep.
+        symbols_by_path: dict[str, list[Symbol]] = {}
+        for sym in symbols:
+            symbols_by_path.setdefault(sym.path, []).append(sym)
+
+        # Pass 2: Extract edges. Each file's edges read the file and the
+        # run's registry and change nothing else, so forked workers may share
+        # the files out; the edges are added in file order.
+        def edges_of(path: Path) -> list[Edge]:
+            file_edges: list[Edge] = []
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "edges"):
+                content = path.read_bytes()
+                tree = parser.parse(content)
+                rel_path = str(path.relative_to(repo_root))
+                _extract_edges_recursive(
+                    tree.root_node, symbols_at(symbols_by_path.get(rel_path, [])),
+                    file_edges, resolver, rel_path, run_id,
+                )
+            # A file whose walk raised part-way keeps the edges made before
+            # the error.
+            return file_edges
+
+        edge_outcomes = files_in_workers(matlab_files, edges_of, run)
+        for index, path in enumerate(matlab_files):
+            edges.extend(file_outcome(edge_outcomes, index, path, edges_of, run))
+
+        elapsed = time.time() - start_time
+
+        run.duration_ms = int(elapsed * 1000)
 
         return AnalysisResult(
             symbols=symbols,

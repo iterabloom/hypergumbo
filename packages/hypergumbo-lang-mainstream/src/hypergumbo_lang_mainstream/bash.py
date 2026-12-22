@@ -991,6 +991,31 @@ class BashAnalyzer(TreeSitterAnalyzer):
     lang = "bash"
     file_patterns: ClassVar[list[str]] = ["*.sh", "*.bash"]
     grammar_module = "tree_sitter_bash"
+    #: Pass 1 keeps nothing between files; Pass 2 keeps only the repository
+    #: index (:meth:`_repo_index`), read from disk, which :meth:`pass2_facts`
+    #: builds before Pass 2 so forked workers share it.
+    keeps_no_pass_state: ClassVar[bool] = True
+    #: The tree of the run in progress (:meth:`analyze`); ``None`` outside one.
+    _run_root: Optional[Path] = None
+
+    def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
+        """The base two-pass analysis, with the tree kept for
+        :meth:`pass2_facts`."""
+        self._run_root = repo_root
+        try:
+            return super().analyze(repo_root, max_files)
+        finally:
+            self._run_root = None
+
+    def pass2_facts(self) -> tuple[()]:
+        """No facts; the repository index is built here, in this process,
+        once, rather than by every forked worker of Pass 2 (the first file
+        whose Pass 2 asks for it would build it; this builds the same one)."""
+        if self._run_root is not None:
+            # ``_repo_index`` takes the root from a file's path and its
+            # relative path; any name under the root gives the root.
+            self._repo_index(self._run_root / "_", "_")
+        return ()
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:
         """Yield bash source files, including extensionless shebang scripts."""

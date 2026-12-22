@@ -323,8 +323,44 @@ class _IndexedChildForbidden:
     def child(self, i: int):  # pragma: no cover - reaching it is the failure
         raise AssertionError("O(i) indexed child access in the mask walk")
 
+    def walk(self) -> "_StandInCursor":
+        return _StandInCursor(self)
 
-def test_mask_walk_takes_children_in_one_call_not_by_index():
+
+class _StandInCursor:
+    """The few ``TreeCursor`` moves the mask walk makes, over stand-in nodes."""
+
+    def __init__(self, root: _IndexedChildForbidden) -> None:
+        self._path: list[tuple[_IndexedChildForbidden, int]] = [(root, 0)]
+
+    @property
+    def node(self) -> _IndexedChildForbidden:
+        return self._path[-1][0]
+
+    def goto_first_child(self) -> bool:
+        if not self.node.children:
+            return False
+        self._path.append((self.node.children[0], 0))
+        return True
+
+    def goto_next_sibling(self) -> bool:
+        if len(self._path) == 1:
+            return False
+        parent = self._path[-2][0]
+        index = self._path[-1][1] + 1
+        if index >= len(parent.children):
+            return False
+        self._path[-1] = (parent.children[index], index)
+        return True
+
+    def goto_parent(self) -> bool:
+        if len(self._path) == 1:
+            return False
+        self._path.pop()
+        return True
+
+
+def test_mask_walk_never_indexes_a_child():
     from hypergumbo_core.linkers._text_filters import _collect_mask_ranges
 
     root = _IndexedChildForbidden("program", 0, 40, [
@@ -341,3 +377,73 @@ def test_mask_walk_takes_children_in_one_call_not_by_index():
     assert sorted(_collect_mask_ranges(root, "javascript", True)) == [
         (0, 5), (10, 20), (31, 40),
     ]
+
+
+def test_mask_walk_matches_a_children_walk_on_real_trees():
+    """The cursor walk finds the ranges a plain recursive walk over
+    ``children`` finds, on trees with comments, strings and errors."""
+    from hypergumbo_core.linkers._text_filters import (
+        _DOC_COMMENT_TYPES,
+        _collect_mask_ranges,
+        _get_parser,
+    )
+
+    def by_children(node, strings: bool) -> list[tuple[int, int]]:
+        if node.type in _DOC_COMMENT_TYPES or (strings and node.type == "string"):
+            return [(node.start_byte, node.end_byte)]
+        return [r for child in node.children for r in by_children(child, strings)]
+
+    sources = {
+        "cpp": b"// a\n/* b */ int f(const char* s = \"x\") { return 1; /* c */ }\n#if 0\n@@ ]]\n",
+        "javascript": b"/** d */ const a = `t ${'s' /* e */}`; // f\n)))( '\\x00'",
+    }
+    for language, source in sources.items():
+        root = _get_parser(language).parse(source).root_node
+        for strings in (False, True):
+            assert sorted(_collect_mask_ranges(root, language, strings)) == sorted(
+                by_children(root, strings)
+            )
+
+
+def test_mask_blanks_every_byte_of_a_range_but_newlines():
+    src = "int x; /* é\r\n\tdone */ int y;\n"
+    out = mask_doc_regions(src, "c")
+    # "/* é\r" is 6 bytes and "\tdone */" is 8: every byte a space, the
+    # newline kept.
+    assert out == "int x; " + " " * 6 + "\n" + " " * 8 + " int y;\n"
+    assert len(out.encode()) == len(src.encode())
+
+
+def test_read_masked_source_without_a_needle_skips_the_parse(tmp_path, monkeypatch):
+    """A file holding none of ``needles`` reads as "" and is not parsed, and
+    the read is still counted for the linker's ``files_analyzed``."""
+    from hypergumbo_core.linkers._text_filters import (
+        read_masked_source,
+        reset_active_read_log,
+        set_active_read_log,
+    )
+
+    f = tmp_path / "a.c"
+    f.write_text("/* InstanceMethod */ int main(void) { return 0; }\n")
+    log: set[str] = set()
+    token = set_active_read_log(log)
+    try:
+        monkeypatch.setattr(_text_filters, "mask_doc_regions", _forbidden_mask)
+        assert read_masked_source(f, needles=("napi_create_function",)) == ""
+    finally:
+        reset_active_read_log(token)
+    assert log == {str(f)}
+
+
+def test_read_masked_source_with_a_needle_masks_as_before(tmp_path):
+    from hypergumbo_core.linkers._text_filters import read_masked_source
+
+    f = tmp_path / "a.c"
+    f.write_text("/* InstanceMethod */ int main(void) { return 0; }\n")
+    masked = read_masked_source(f, needles=("InstanceMethod", "StaticMethod"))
+    assert masked == read_masked_source(f)
+    assert "InstanceMethod" not in masked
+
+
+def _forbidden_mask(*args, **kwargs):  # pragma: no cover - reaching it is the failure
+    raise AssertionError("parsed a file that holds no needle")

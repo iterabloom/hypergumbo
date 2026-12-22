@@ -1094,6 +1094,10 @@ class GroovyAnalyzer(TreeSitterAnalyzer):
     lang = "groovy"
     file_patterns: ClassVar[list[str]] = ["*.groovy", "*.gradle"]
     grammar_module = "tree_sitter_groovy"
+    #: Pass 1 keeps nothing between files, and Pass 2 of a file only adds
+    #: its import table: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    pass2_file_tables: ClassVar[tuple[str, ...]] = ("_import_scopes",)
     #: Each file's import table, filled in Pass 2 and handed over by
     #: :meth:`analyze` (``AnalysisResult.import_scopes``).
     _import_scopes: "dict[str, ImportScope]"

@@ -498,6 +498,11 @@ def link_containment(ctx: LinkerContext) -> LinkerResult:
     # in the same file has a span that fully encloses it.
     containers_by_file: dict[str, list[Symbol]] = {}
     for sym in ctx.symbols:
+        # A class an interface definition generates (``PFooParent`` and
+        # ``PFooChild``, both at ``protocol PFoo``'s line) has its body in no
+        # file: its span says where it comes from and encloses nothing.
+        if "generated_from" in (sym.meta or {}):
+            continue
         if sym.kind in CONTAINER_KINDS and sym.span is not None:
             containers_by_file.setdefault(sym.path, []).append(sym)
     contained = {child for _, child in existing_contains}

@@ -48,6 +48,7 @@
   ],
   "catalog-inventory": [
     "--format",
+    "--guide",
     "--help",
     "-h"
   ],
@@ -58,6 +59,7 @@
   ],
   "catalogue-inventory": [
     "--format",
+    "--guide",
     "--help",
     "-h"
   ],
@@ -402,6 +404,7 @@
     "-h"
   ],
   "verify-claims": [
+    "--brief",
     "--claims",
     "--format",
     "--help",
@@ -414,6 +417,8 @@
     "--minimal",
     "--no-default-overlays",
     "--path",
+    "--show",
+    "--taint-overlay",
     "--taint-sanitizers",
     "--taint-sinks",
     "--taint-sources",

@@ -64,6 +64,7 @@ import sys
 from typing import Iterable, Mapping, Sequence
 
 from . import kept_work
+from .forked_workers import share_back
 
 #: Every handle starts with this. No catalogue module, header or package
 #: in any language is spelled this way.
@@ -71,7 +72,13 @@ MODULE_SET_PREFIX = "module-set-"
 
 _HEX_DIGITS = 16
 
+#: Handle -> comma-joined list. Shared back from forked workers
+#: (``forked_workers.share_back``): a C++ Pass 2 run in a worker makes
+#: handles there, and finalize, in the parent, writes their lists.
 _SETS: dict[str, str] = {}
+# Registered apart from the display, so the kept-work guard still sees
+# ``_SETS`` as module state (it reads a container bound to a display).
+share_back(_SETS, f"{__name__}:_SETS")
 _WARNED: set[str] = set()
 
 

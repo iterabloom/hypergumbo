@@ -133,9 +133,8 @@ void T::h() {
 
 def test_same_arity_overloads_are_an_ambiguous_record(tmp_path: Path) -> None:
     """``put(int)`` and ``put(double)`` both take one argument: arity cannot
-    decide. The call is reported with its count; the shared lookup takes the
-    overloads of one declared name as one and binds the first that takes it
-    (no ambiguity record: that was this analyzer's own choice)."""
+    decide. The call is reported with its count; the shared lookup, which
+    does not judge parameter types, leaves it unresolved among the two."""
     (tmp_path / "a.cpp").write_text("""\
 void put(int x) { }
 void put(double x) { }
@@ -145,7 +144,7 @@ void run() {
 }
 """)
     assert _stub_at(analyze_cpp(tmp_path), 5).meta["argument_count"] == 1
-    assert _linked_at(tmp_path, 5) == [("put", 1, "a.cpp")]
+    assert _linked_at(tmp_path, 5) == []
 
 
 def test_a_variadic_overload_admits_any_longer_call(tmp_path: Path) -> None:
@@ -375,9 +374,8 @@ class Base {
 
 def test_an_ambiguous_choice_through_the_resolver_says_so(tmp_path: Path) -> None:
     """Overloads defined in ANOTHER file are reached through the shared
-    lookup, which takes the overloads of one declared name as one: the first
-    that takes the count, with no ambiguity record (that was this analyzer's
-    own choice)."""
+    lookup. Both take one argument and their parameter types differ, which
+    the lookup does not judge: the call is left unresolved among them."""
     (tmp_path / "put.cpp").write_text("""\
 void put(int x) { }
 void put(double x) { }
@@ -387,4 +385,4 @@ void run() {
   put(1);
 }
 """)
-    assert _linked_at(tmp_path, 2) == [("put", 1, "put.cpp")]
+    assert _linked_at(tmp_path, 2) == []

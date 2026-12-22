@@ -274,7 +274,10 @@ from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.type_visibility import visible_declarations, without_type_arguments
 from hypergumbo_core.symbol_resolution import NameResolver
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     normalize_with_type_parameters,
+    skipping_failed_file,
     AnalysisResult,
     TreeSitterAnalyzer,
     ancestor_labels,
@@ -350,6 +353,8 @@ class JavaTreeSitterAnalyzer(TreeSitterAnalyzer):
 
     lang = "java"
     file_patterns: ClassVar[list[str]] = ["*.java"]
+    #: ``_analyze_java_impl`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_java"
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
@@ -5203,6 +5208,11 @@ def _extract_annotation_edges(
     return edges
 
 
+def _java_rel(path: Path, repo_root: Path) -> str:
+    """``path`` as the run records files: relative to ``repo_root`` when absolute."""
+    return str(path.relative_to(repo_root)) if path.is_absolute() else str(path)
+
+
 def _analyze_java_file(
     file_path: Path,
     run: AnalysisRun,
@@ -5264,6 +5274,23 @@ def analyze_java(repo_root: Path) -> JavaAnalysisResult:
     return _java_analyzer.analyze(repo_root)
 
 
+@dataclass
+class _JavaFileSymbols:
+    """What Pass 1 of one Java file found. Its tree goes only as far as the
+    process that parsed it: a forked worker sends the rest back, and the
+    file is parsed again where it arrives (``tree`` is then ``None``)."""
+
+    source: bytes
+    imports: dict[str, str]
+    static_imports: dict[str, str]
+    wildcard_imports: list[str]
+    symbols: list[Symbol]
+    tree: Optional["tree_sitter.Tree"] = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "tree": None}
+
+
 def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
     """Internal implementation of Java analysis.
 
@@ -5308,29 +5335,50 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
     files_analyzed = 0
     files_skipped = 0
 
-    for file_path in find_java_files(repo_root):
+    def symbols_of(file_path: Path) -> _JavaFileSymbols | None:
+        """Pass 1 of one file (``None`` for a file that is skipped)."""
         try:
             source = file_path.read_bytes()
+        except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
+            run.record_failed_file(
+                str(file_path.relative_to(repo_root)),
+                f"{type(e).__name__}: {e}",
+            )
+            return None
+        # A file that raises is skipped whole: its parsed file and its
+        # symbols are added together, last.
+        found: _JavaFileSymbols | None = None
+        with skipping_failed_file(run, str(file_path.relative_to(repo_root)), "symbols"):
             tree = parser.parse(source)
             record_partial_parse(run, str(file_path.relative_to(repo_root)), tree)  # WI-bulaz
             file_imports = _extract_imports(tree, source)
             file_static_imports = _extract_static_imports(tree, source)
             file_wildcard_imports = _extract_wildcard_imports(tree, source)
-            parsed_files.append(_ParsedFile(
-                path=file_path, tree=tree, source=source,
-                imports=file_imports, static_imports=file_static_imports,
-                wildcard_imports=file_wildcard_imports,
-            ))
             symbols = _extract_symbols(tree, source, file_path, run, repo_root=repo_root)
             populate_docstrings_from_tree(tree.root_node, source, symbols)
-            all_symbols.extend(symbols)
-            files_analyzed += 1
-        except (OSError, IOError) as e:  # pragma: no cover - IO errors hard to trigger in tests
-            files_skipped += 1
-            run.record_failed_file(
-                str(file_path.relative_to(repo_root)),
-                f"{type(e).__name__}: {e}",
+            found = _JavaFileSymbols(
+                source, file_imports, file_static_imports, file_wildcard_imports, symbols,
+                tree,
             )
+        return found
+
+    # Each file's Pass 1 reads only the file, so forked workers may share the
+    # files out (``files_in_workers``). A worker's file comes back without
+    # its tree, so it is parsed again here: the same bytes, the same tree.
+    java_files = list(find_java_files(repo_root))
+    symbol_outcomes = files_in_workers(java_files, symbols_of, run)
+    for index, file_path in enumerate(java_files):
+        found = file_outcome(symbol_outcomes, index, file_path, symbols_of, run)
+        if found is None:
+            files_skipped += 1
+            continue
+        parsed_files.append(_ParsedFile(
+            path=file_path, tree=found.tree or parser.parse(found.source), source=found.source,
+            imports=found.imports, static_imports=found.static_imports,
+            wildcard_imports=found.wildcard_imports,
+        ))
+        all_symbols.extend(found.symbols)
+        files_analyzed += 1
 
     # Build global symbol registries
     global_symbols: dict[str, Symbol] = {}
@@ -5530,93 +5578,104 @@ def _analyze_java_impl(repo_root: Path) -> JavaAnalysisResult:
     }
     reference_index = _java_reference_index(all_symbols)
     all_edges: list[Edge] = []
-    for pf in parsed_files:
-        edges = _extract_edges(
-            pf.tree, pf.source, pf.path, run,
-            global_symbols, class_symbols, pf.imports or {},
-            resolver=resolver,
-            symbol_by_position=symbol_by_position,
-            class_by_name=class_by_name,
-            sym_file_imports=sym_file_imports,
-            class_parents=global_class_parents,
-            class_fields=global_class_fields,
-            static_imports=pf.static_imports or {},
-            wildcard_imports=pf.wildcard_imports or [],
-            method_return_type_registry=method_return_type_registry,
-            project_class_names=project_class_names,
-            file_symbols=file_symbols_by_path.get(str(pf.path), []),
-            reference_index=reference_index,
-            import_scope=import_scopes[str(pf.path)],
-        )
-        # Emit module_attr_ref edges for field_access nodes whose base
-        # resolves to an imported class or to ``System`` (an implicit
-        # java.lang import; WI-lozug).  Pairs with the
-        # ``attributes:`` entries in io_primitives/java.yaml
-        # (System.out, System.err under logging;
-        # System.in under ipc_recv).
-        #
-        # Deliberate deviation from Go/JS: the callee-skip logic is
-        # disabled by passing node kinds that do not occur in Java.
-        # The io_boundary pipeline tags callee names against the
-        # primitives catalog, and ``println`` / ``print`` are not in
-        # the catalog.  If ``System.out`` were skipped when it is the
-        # receiver of a method_invocation (the dominant usage
-        # pattern), the ``attributes: [out]`` entry would never match.
-        # A ``calls`` edge for ``println`` and a ``module_attr_ref``
-        # edge for ``System.out`` target different catalog lookups,
-        # so no double-count occurs downstream.
-        java_imports = {
-            **(pf.imports or {}),
-            "System": "System",
-        }
-        file_caller = Symbol(
-            id=make_file_id("java", str(pf.path)),
-            name=pf.path.name,
-            kind="module",
-            language="java",
-            path=str(pf.path),
-            span=Span(start_line=0, end_line=0, start_col=0, end_col=0),
-            origin=PASS_ID,
-            origin_run_id=run.execution_id,
-            line_span=1,
-        )
-        emit_module_attribute_refs(
-            pf.tree.root_node,
-            pf.source,
-            java_imports,
-            file_caller,
-            "java",
-            edges,
-            node_kinds=("field_access",),
-            object_field_names=("object",),
-            property_field_names=("field",),
-            pass_id=PASS_ID,
-            run_id=run.execution_id,
-            call_node_kinds=("__never_match_java__",),
-            call_function_field_names=("__unused__",),
-            # Record the call a stream is handed to, or whose receiver it is
-            # (``System.out.println(x)``: the field_access is the
-            # method_invocation's ``object``; INV-hopib).
-            carrier_call_kinds=("method_invocation", "object_creation_expression"),
-            carrier_receiver_fields=("object",),
-            # Anchor each read to the callable that performs it (INV-fafol).
-            enclosing_symbols=symbols_for_path(
-                _symbols_by_path, str(pf.path),
-                str(pf.path.relative_to(repo_root))
-                if pf.path.is_absolute() else str(pf.path),
-            ),
-        )
-        # ADR-0015 Tier 1: annotate edges with dataflow access modes
-        _java_df = _get_dataflow_config("java")
-        if _java_df is not None:
-            edges = _annotate_dataflow(edges, pf.tree, pf.source, _java_df)
-        all_edges.extend(edges)
-        # Surface import declarations as `imports` edges (kept out of the
-        # dataflow pass above — imports carry no read/write access mode;
-        # INV-gojit).
-        all_edges.extend(
-            _extract_import_edges(pf.tree, pf.source, pf.path, run)
-        )
+
+    def edges_of(pf: _ParsedFile) -> list[Edge] | None:
+        # A file whose edges raise keeps its symbols and adds no edge.
+        found: list[Edge] | None = None
+        with skipping_failed_file(run, _java_rel(pf.path, repo_root), "edges"):
+            edges = _extract_edges(
+                pf.tree, pf.source, pf.path, run,
+                global_symbols, class_symbols, pf.imports or {},
+                resolver=resolver,
+                symbol_by_position=symbol_by_position,
+                class_by_name=class_by_name,
+                sym_file_imports=sym_file_imports,
+                class_parents=global_class_parents,
+                class_fields=global_class_fields,
+                static_imports=pf.static_imports or {},
+                wildcard_imports=pf.wildcard_imports or [],
+                method_return_type_registry=method_return_type_registry,
+                project_class_names=project_class_names,
+                file_symbols=file_symbols_by_path.get(str(pf.path), []),
+                reference_index=reference_index,
+                import_scope=import_scopes[str(pf.path)],
+            )
+            # Emit module_attr_ref edges for field_access nodes whose base
+            # resolves to an imported class or to ``System`` (an implicit
+            # java.lang import; WI-lozug).  Pairs with the
+            # ``attributes:`` entries in io_primitives/java.yaml
+            # (System.out, System.err under logging;
+            # System.in under ipc_recv).
+            #
+            # Deliberate deviation from Go/JS: the callee-skip logic is
+            # disabled by passing node kinds that do not occur in Java.
+            # The io_boundary pipeline tags callee names against the
+            # primitives catalog, and ``println`` / ``print`` are not in
+            # the catalog.  If ``System.out`` were skipped when it is the
+            # receiver of a method_invocation (the dominant usage
+            # pattern), the ``attributes: [out]`` entry would never match.
+            # A ``calls`` edge for ``println`` and a ``module_attr_ref``
+            # edge for ``System.out`` target different catalog lookups,
+            # so no double-count occurs downstream.
+            java_imports = {
+                **(pf.imports or {}),
+                "System": "System",
+            }
+            file_caller = Symbol(
+                id=make_file_id("java", str(pf.path)),
+                name=pf.path.name,
+                kind="module",
+                language="java",
+                path=str(pf.path),
+                span=Span(start_line=0, end_line=0, start_col=0, end_col=0),
+                origin=PASS_ID,
+                origin_run_id=run.execution_id,
+                line_span=1,
+            )
+            emit_module_attribute_refs(
+                pf.tree.root_node,
+                pf.source,
+                java_imports,
+                file_caller,
+                "java",
+                edges,
+                node_kinds=("field_access",),
+                object_field_names=("object",),
+                property_field_names=("field",),
+                pass_id=PASS_ID,
+                run_id=run.execution_id,
+                call_node_kinds=("__never_match_java__",),
+                call_function_field_names=("__unused__",),
+                # Record the call a stream is handed to, or whose receiver it is
+                # (``System.out.println(x)``: the field_access is the
+                # method_invocation's ``object``; INV-hopib).
+                carrier_call_kinds=("method_invocation", "object_creation_expression"),
+                carrier_receiver_fields=("object",),
+                # Anchor each read to the callable that performs it (INV-fafol).
+                enclosing_symbols=symbols_for_path(
+                    _symbols_by_path, str(pf.path),
+                    str(pf.path.relative_to(repo_root))
+                    if pf.path.is_absolute() else str(pf.path),
+                ),
+            )
+            # ADR-0015 Tier 1: annotate edges with dataflow access modes
+            _java_df = _get_dataflow_config("java")
+            if _java_df is not None:
+                edges = _annotate_dataflow(edges, pf.tree, pf.source, _java_df)
+            # Surface import declarations as `imports` edges (kept out of the
+            # dataflow pass above — imports carry no read/write access mode;
+            # INV-gojit).
+            edges.extend(_extract_import_edges(pf.tree, pf.source, pf.path, run))
+            found = edges
+        return found
+
+    # Each file's Pass 2 returns its edges, so forked workers may share the
+    # files out (``files_in_workers``); they are added here in file order.
+    edge_outcomes = files_in_workers(parsed_files, edges_of, run)
+    for index, pf in enumerate(parsed_files):
+        found = file_outcome(edge_outcomes, index, pf, edges_of, run)
+        if found is not None:
+            all_edges.extend(found)
 
     # Extract annotation edges (INV-012: decorators metadata -> decorated_by edges)
     annotation_edges = _extract_annotation_edges(

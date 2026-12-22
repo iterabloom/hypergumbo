@@ -48,6 +48,31 @@ two whole ``@implementation Foo`` under ``#ifdef A`` and its ``#else`` no
 longer tie; a declaration outside every branch, and every declaration of a
 header whose only conditional is its include guard, hashes what it did.
 
+Objective-C++ (a ``.mm``, or a header holding C++ too; ``objcxx.py``). The
+file is read by both analyzers, and each construct has one owner. Every
+function outside an ObjC container (``@interface`` / ``@implementation`` /
+``@protocol`` .. ``@end``) is C++'s, so this analyzer emits no symbol for it:
+the C++ analyzer names it as C++ does (``nsCocoaWindow::Show``, a method of
+its class, where this grammar saw a C function ``Show``). A message send in
+such a function is drawn from that C++ symbol: :func:`_objcxx_cpp_callers`
+runs the C++ analyzer's own symbol pass over the file's C++ view, so the id
+is the one the C++ analyzer emits. A send outside every container and
+function is drawn from the file.
+
+The other way, a C++ call in an ObjC method of an Objective-C++ file
+(``mGeckoChild->DispatchEvent(e)`` in ``[ChildView keyDown:]``) is bound here
+when the language gives its target in hand, among the C++ functions and
+methods of the run's Objective-C++ files (:func:`_objcxx_cpp_call`): a call on
+an instance variable, a ``self->`` one, a property's ``_name`` or a local whose
+declared class is ``C`` binds ``C::name``; a qualified call ``A::f(..)`` binds
+``A::f`` (the qualifier may be broken over lines); a bare call ``f(..)`` binds
+the free function ``f`` of the same file when it is global, in an anonymous
+namespace, or in a namespace a using-directive above the call opens
+(:func:`_objcxx_bare_visible`), never one of another named namespace.
+One definition (in a ``.mm`` or C++ source) of that name binds; else its one
+declaration; two (overloads) or none: no edge. Nothing else is emitted for a
+C++ call: an unresolved one is no edge, as before.
+
 Three-pass analysis:
 - Pass 1: Extract all symbols from all files; per file, the methods of each class
   by selector and side (``FileAnalysis.members``) and the declared classes of
@@ -134,20 +159,33 @@ nullability qualifier the grammar misreads as a type (``nonnull``;
 
 from __future__ import annotations
 
+import bisect
+import itertools
+import math
 import re
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Iterable, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterable, Optional, Sequence
 
 from hypergumbo_core.library_signatures import load_library_signatures
 from hypergumbo_core.discovery import classify_dot_m_file, find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.ir import (
+    AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, make_pass_id,
+)
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core import resolved_by
-from hypergumbo_lang_mainstream.header_owner import headers_owned_by
+from hypergumbo_lang_mainstream.header_owner import headers_owned_by, is_objcxx_header
+from hypergumbo_lang_mainstream.cpp_xpcom import mentions_table_macro, run_foreign_definitions
+from hypergumbo_lang_mainstream.objcxx import (
+    CxxFunction, cxx_functions, objcxx_scan, shared_cxx_functions,
+)
+from hypergumbo_lang_mainstream import cpp as _cpp
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     record_partial_parse,
+    skipping_failed_file,
     AnalysisResult,
     TreeSitterAnalyzer,
     enclosing_declared_symbol,
@@ -349,11 +387,17 @@ class FileAnalysis:
 
 
 def _extract_class_name(node: "tree_sitter.Node", source: bytes) -> str | None:
-    """Extract class name from class_interface or class_implementation node."""
-    # Find the identifier that follows @interface or @implementation
-    for child in node.children:
+    """Extract class name from class_interface or class_implementation node.
+
+    The identifier that follows ``@interface`` / ``@implementation``, met by
+    walking the children from the first and stopping there: ``node.children``
+    would build the list of every member of the class, and this runs for each
+    send and each C++ call in it."""
+    child = node.child(0)
+    while child is not None:
         if child.type == "identifier":
             return node_text(child, source)
+        child = child.next_sibling
     return None  # pragma: no cover
 
 
@@ -645,8 +689,13 @@ def _extract_symbols_from_file(
     parser: "tree_sitter.Parser",
     run: AnalysisRun,
     repo_rel_path: str,
+    objcxx_containers: list[tuple[int, int]] | None = None,
 ) -> FileAnalysis:
     """Extract symbols from a single Objective-C file.
+
+    ``objcxx_containers``: the file is Objective-C++, with these ObjC
+    containers (``objcxx_scan``); a function outside every one of them is the
+    C++ analyzer's (module docstring).
 
     Uses iterative traversal to avoid RecursionError on deeply nested code.
 
@@ -670,6 +719,7 @@ def _extract_symbols_from_file(
     except (OSError, IOError):  # pragma: no cover
         return analysis
 
+    containers = objcxx_containers
     source, tree, branch_tree = _objc_parse(parser, source)
     # The tree whose directives name the branches, when it is another one
     # (a member-branch reparse, WI-rivin part 2).
@@ -819,6 +869,8 @@ def _extract_symbols_from_file(
             # no function declarator, the tail of a method header).
             shape = c_family_declarator(node)
             leaf = shape.name if shape.function_declarator is not None else None
+            if containers is not None and not _objcxx_in_container(node.start_byte, containers):
+                leaf = None  # Objective-C++: the C++ analyzer's
             if leaf is not None and leaf.type == "identifier":
                 fn_name = node_text(leaf, source)
                 start_line = node.start_point[0] + 1
@@ -977,6 +1029,14 @@ def _extract_message_selector(node: "tree_sitter.Node", source: bytes) -> str | 
             continue
         # Check if NEXT sibling is ":"
         next_child = children[i + 1] if i + 1 < len(children) else None
+        if next_child is not None and next_child.type == ":" and (
+            source[next_child.end_byte:next_child.end_byte + 1] == b":"
+            or source[max(child.start_byte - 2, 0):child.start_byte] == b"::"
+        ):
+            # Objective-C++: a C++ name in an argument (``[d setObject:
+            # nsCocoaUtils::ToNSString(s) forKey:k]``) is read as keywords
+            # by a grammar with no ``::``; its parts are no keyword.
+            continue
         if next_child is not None and next_child.type == ":":
             # Keyword part: identifier before ":"
             parts.append(node_text(child, source) + ":")
@@ -1089,21 +1149,27 @@ def _objc_send_result_class(
     / ``new`` / ``init`` family returns the receiver's class
     (:data:`_OBJC_RELATED_RESULT_FAMILY`), so ``[[Foo alloc] initWithX:x]``
     is a ``Foo``.
+
+    The nested receivers are walked in a loop, innermost first: a send
+    nested a few hundred deep would exhaust Python's recursion limit.
     """
+    chain = [msg]
     receiver = _extract_message_receiver(msg, source)
-    if receiver is None:
-        inner = next((c for c in msg.children if c.type == "message_expression"), None)
-        owner = _objc_send_result_class(inner, source, types, registry) if inner is not None else None
-    elif receiver[:1].isupper():
-        owner = receiver
-    else:
-        owner = types.get(receiver)
-    selector = _extract_message_selector(msg, source)
-    if owner is None or not selector:
-        return None
-    registered = registry.get(f"{owner}.{selector}")
-    if registered is not None or not _OBJC_RELATED_RESULT_FAMILY.match(selector):
-        return registered
+    while receiver is None:
+        inner = next((c for c in chain[-1].children if c.type == "message_expression"), None)
+        if inner is None:
+            return None
+        chain.append(inner)
+        receiver = _extract_message_receiver(inner, source)
+    owner = receiver if receiver[:1].isupper() else types.get(receiver)
+    for send in reversed(chain):
+        selector = _extract_message_selector(send, source)
+        if owner is None or not selector:
+            return None
+        registered = registry.get(f"{owner}.{selector}")
+        if registered is None and _OBJC_RELATED_RESULT_FAMILY.match(selector):
+            registered = owner
+        owner = registered
     return owner
 
 
@@ -1323,8 +1389,13 @@ def _extract_edges_from_file(
     property_types: dict[str, str] | None = None,
     ivar_types: dict[str, str] | None = None,
     merged_parts: dict[tuple[int, int], Symbol] | None = None,
+    objcxx_callers: "_ObjCxxCallers | None" = None,
+    objcxx_index: "dict[str, list[CxxFunction]] | None" = None,
 ) -> list[Edge]:
     """The ``imports`` edges and one call edge per message send of a file.
+
+    ``objcxx_callers``: the file is Objective-C++; a send outside its ObjC
+    containers is drawn from the C++ function holding it, else the file.
 
     A send is bound only to the method the language gives in hand: ``[self
     sel]`` and ``[Foo sel]`` to the class's own method of that side declared
@@ -1386,6 +1457,16 @@ def _extract_edges_from_file(
                         origin_run_id=run.execution_id,
                     ))
             continue
+        if node.type == "call_expression" and objcxx_callers is not None and objcxx_index:
+            cxx_edge = _objcxx_cpp_call(
+                node, source, decl_index, objcxx_index, rel_path, run,
+                lambda name, owner, at: _receiver_declared_class(
+                    name, _objc_receiver_types_at(_recv_spans, at), owner, _ivars, _properties,
+                ),
+            )
+            if cxx_edge is not None:
+                edges.append(cxx_edge)
+            continue
         if node.type != "message_expression":
             continue
         selector = _extract_message_selector(node, source)
@@ -1394,6 +1475,11 @@ def _extract_edges_from_file(
         line = node.start_point[0] + 1
         caller = enclosing_declared_symbol(node, decl_index, _OBJC_CALLER_NODES)
         caller_id = caller.id if caller is not None else file_id
+        if objcxx_callers is not None and not _objcxx_in_container(
+            node.start_byte, objcxx_callers.containers,
+        ):
+            cxx_caller = objcxx_callers.caller_at(node)
+            caller_id = cxx_caller.id if cxx_caller is not None else file_id
         method_node = _enclosing_method_node(node)
         # The class the send is written in, by position. ``self``, ``super``
         # and an instance variable mean something only inside its methods.
@@ -1700,6 +1786,218 @@ def _objc_import_scope() -> ImportScope:
     return ImportScope(library_names_screened=False)
 
 
+def _is_objcxx(path: Path) -> bool:
+    """A ``.mm``, or a header holding ObjC and C++ (``header_owner``)."""
+    return path.suffix == ".mm" or (path.suffix == ".h" and is_objcxx_header(path))
+
+
+def _objcxx_in_container(byte: int, containers: list[tuple[int, int]]) -> bool:
+    """Whether ``byte`` sits in an ObjC container (``objcxx_scan``). The
+    spans come in file order and do not overlap: a binary search."""
+    i = bisect.bisect_right(containers, (byte, math.inf)) - 1
+    return i >= 0 and byte < containers[i][1]
+
+
+@dataclass
+class _ObjCxxCallers:
+    """An Objective-C++ file's ObjC containers, and its C++ functions and
+    methods as the C++ analyzer emits them."""
+
+    containers: list[tuple[int, int]]
+    functions: Sequence[CxxFunction]
+    _by_start: list[CxxFunction] = field(init=False, repr=False)
+    _starts: list[tuple[int, int]] = field(init=False, repr=False)
+    _ends: list[tuple[int, int]] = field(init=False, repr=False)
+    _reach: list[tuple[int, int]] = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """The functions by start, with each one's end and the furthest end
+        of it and every function before it (``caller_at``'s search)."""
+        order = sorted(
+            (i for i, f in enumerate(self.functions) if f.span is not None),
+            key=lambda i: (_span_start(self.functions[i]), -i),
+        )
+        self._by_start = [self.functions[i] for i in order]
+        self._starts = [_span_start(f) for f in self._by_start]
+        self._ends = [_span_end(f) for f in self._by_start]
+        self._reach = list(itertools.accumulate(self._ends, max))
+
+    def caller_at(self, node: "tree_sitter.Node") -> CxxFunction | None:
+        """The innermost C++ function holding ``node``: of those starting at
+        or before it, the latest that has not ended, searched back from the
+        last such start while any earlier function reaches past it."""
+        at = (node.start_point[0] + 1, node.start_point[1])
+        i = bisect.bisect_right(self._starts, at) - 1
+        while i >= 0 and self._reach[i] > at:
+            if self._ends[i] > at:
+                return self._by_start[i]
+            i -= 1
+        return None
+
+
+def _span_start(function: CxxFunction) -> tuple[int, int]:
+    """``function``'s first line and column."""
+    span = function.span
+    if span is None:  # pragma: no cover - filtered out by the caller
+        return (0, 0)
+    return (span.start_line, span.start_col)
+
+
+def _span_end(function: CxxFunction) -> tuple[int, int]:
+    """``function``'s last line and its end column."""
+    span = function.span
+    if span is None:  # pragma: no cover - filtered out by the caller
+        return (0, 0)
+    return (span.end_line, span.end_col)
+
+
+#: A qualifier chain ending right before a call's name: ``nsCocoaUtils::``,
+#: a line break around a ``::`` included.
+_OBJCXX_QUALIFIER = re.compile(rb"((?:[A-Za-z_]\w*\s*::\s*)+)$")
+
+#: C++ definition files: a definition there wins over a header's declaration.
+_OBJCXX_SOURCE_SUFFIXES = (".mm", ".cpp", ".cc", ".cxx")
+
+
+def _objcxx_index(callers: Iterable[_ObjCxxCallers]) -> dict[str, list[CxxFunction]]:
+    """The C++ functions and methods of the run's Objective-C++ files, by
+    their name and their qualified name."""
+    index: dict[str, list[CxxFunction]] = {}
+    for file_callers in callers:
+        for sym in file_callers.functions:
+            for key in {sym.name, sym.qualified_name or sym.name}:
+                index.setdefault(key, []).append(sym)
+    return index
+
+
+def _objcxx_target(candidates: list[CxxFunction]) -> CxxFunction | None:
+    """The one definition of a name, else its one declaration; else None."""
+    defined = [s for s in candidates if s.path.endswith(_OBJCXX_SOURCE_SUFFIXES)]
+    pool = defined or candidates
+    return pool[0] if len({s.id for s in pool}) == 1 else None
+
+
+def _objcxx_cpp_call(
+    node: "tree_sitter.Node",
+    source: bytes,
+    decl_index: Any,
+    index: dict[str, list[CxxFunction]],
+    rel_path: str,
+    run: AnalysisRun,
+    declared_class: Any,
+) -> Edge | None:
+    """The edge of a C++ call in an ObjC method of an Objective-C++ file, when
+    its target is given in hand (module docstring); else None."""
+    method_node = _enclosing_method_node(node)
+    owner = _get_enclosing_class_objc(node, source)
+    caller = enclosing_declared_symbol(node, decl_index, _OBJC_CALLER_NODES)
+    if method_node is None or owner is None or caller is None or caller.kind != "method":
+        return None
+    function = node.child_by_field_name("function")
+    if function is None:  # pragma: no cover - a call always has its function
+        return None
+    key: str | None = None
+    scope = ""
+    if function.type == "field_expression":
+        receiver = function.child_by_field_name("argument")
+        field_node = function.child_by_field_name("field")
+        if receiver is not None and receiver.type == "field_expression":
+            # ``self->mIvar->f()``: the ivar of the method's own class.
+            base = receiver.child_by_field_name("argument")
+            if base is None or node_text(base, source) != "self":
+                return None
+            receiver = receiver.child_by_field_name("field")
+        if receiver is None or field_node is None or receiver.type not in ("identifier", "field_identifier"):
+            return None
+        cls = declared_class(node_text(receiver, source), owner, node)
+        if cls is None:
+            return None
+        key, scope = f"{cls}::{node_text(field_node, source)}", resolved_by.RECEIVER_TYPE
+    elif function.type == "identifier":
+        name = node_text(function, source)
+        # The chain ends at the name: a bounded look back, not the file.
+        head = source[max(function.start_byte - 256, 0):function.start_byte]
+        qualifier = _OBJCXX_QUALIFIER.search(head) if head.rstrip().endswith(b"::") else None
+        if qualifier is not None:
+            chain = re.sub(rb"\s", b"", qualifier.group(1)).decode("ascii")
+            key, scope = (chain + name).lstrip(":"), resolved_by.QUALIFIED
+        else:
+            same_file = [
+                s for s in index.get(name, ())
+                if s.kind == "function" and s.path == rel_path
+                and _objcxx_bare_visible(s, source[:function.start_byte])
+            ]
+            target = _objcxx_target(same_file)
+            if target is None:
+                return None
+            return Edge.create(
+                src=caller.id, dst=target.id, edge_type="calls", line=node.start_point[0] + 1,
+                evidence_type="ast_call", origin=PASS_ID, origin_run_id=run.execution_id,
+                resolved_by=resolved_by.SAME_FILE,
+            )
+    if key is None:
+        return None
+    target = _objcxx_target(index.get(key, []))
+    if target is None:
+        return None
+    return Edge.create(
+        src=caller.id, dst=target.id, edge_type="calls", line=node.start_point[0] + 1,
+        evidence_type="ast_call", origin=PASS_ID, origin_run_id=run.execution_id,
+        resolved_by=scope,
+    )
+
+
+#: A using-directive: ``using namespace ui::detail;``.
+_OBJCXX_USING_NAMESPACE = re.compile(rb"\busing\s+namespace\s+((?:\w+\s*::\s*)*\w+)\s*;")
+
+
+def _objcxx_bare_visible(function: CxxFunction, before: bytes) -> bool:
+    """Whether a bare call can mean ``function``: it is global, in anonymous
+    namespaces only, or in a namespace a using-directive written in
+    ``before`` (the file up to the call) opens. A function of a named
+    namespace is not what an unqualified name in an ObjC method means."""
+    qualified = function.qualified_name or function.name
+    scope = qualified[: -len(function.name)].removesuffix("::")
+    if all(part.startswith("(anonymous") for part in scope.split("::") if part):
+        return True
+    opened = {
+        re.sub(rb"\s", b"", m.group(1)).decode("ascii", "replace")
+        for m in _OBJCXX_USING_NAMESPACE.finditer(before)
+    }
+    named = "::".join(part for part in scope.split("::") if not part.startswith("(anonymous"))
+    return named in opened
+
+
+def _objcxx_cpp_callers(
+    path: Path, rel_path: str, run: AnalysisRun, foreign: Callable[[], frozenset[str]],
+) -> _ObjCxxCallers:
+    """The C++ analyzer's functions and methods of ``path``, read by its own
+    parse and symbol pass over the file's C++ view, so each id is the one
+    it emits; under the run's FileIndex, the record the C++ analyzer's pass
+    kept (``objcxx.shared_cxx_functions``), so the run reads the file through
+    the C++ front end once. None when the C++ grammar is missing: sends are
+    then drawn from the file. ``foreign()``: the run's XPCOM table names the
+    tree defines itself (``cpp_xpcom.run_foreign_definitions``), asked only
+    of a file that names a table macro, the parse of no other depending on
+    it."""
+    try:
+        source = path.read_bytes()
+    except OSError:  # pragma: no cover - read moments ago by pass 1
+        return _ObjCxxCallers([], [])
+    regions = objcxx_scan(source)
+    if not _cpp._analyzer._check_grammar_available():  # pragma: no cover - cpp ships with objc
+        return _ObjCxxCallers(regions.containers, [])
+
+    def read() -> tuple[CxxFunction, ...]:
+        view, tree = _cpp._analyzer.parse_source(
+            _cpp._analyzer._create_parser(), regions.cpp_view,
+            foreign() if mentions_table_macro(source) else frozenset(),
+        )
+        return cxx_functions(_cpp._extract_symbols_from_tree(tree, view, path, rel_path, run).symbols)
+
+    return _ObjCxxCallers(regions.containers, shared_cxx_functions(path, read))
+
+
 class ObjCAnalyzer(TreeSitterAnalyzer):
     """Objective-C analyzer using tree-sitter-objc.
 
@@ -1710,6 +2008,8 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
 
     lang = "objc"
     file_patterns: ClassVar[list[str]] = ["*.m", "*.mm", "*.h"]
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_objc"
 
     def parse_source(
@@ -1762,20 +2062,71 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
         file_analyses: dict[Path, FileAnalysis] = {}
 
         merged_parts: dict[Path, list[tuple[Symbol, Symbol]]] = {}
+        # Objective-C++: each file's ObjC containers and C++ functions, read
+        # once: a function outside the containers is C++'s, a send in one is
+        # drawn from it, and a C++ call in an ObjC method can bind one.
+        foreign: list[frozenset[str]] = []
+
+        def run_foreign() -> frozenset[str]:
+            """The run's XPCOM foreign set, found on first need."""
+            if not foreign:
+                foreign.append(run_foreign_definitions(
+                    repo_root, lambda: _cpp.find_cpp_files(repo_root),
+                ))
+            return foreign[0]
+
+        # One file's exception records that file as failed and skips it.
+        _cxx_callers: dict[Path, _ObjCxxCallers] = {}
+        failed: set[Path] = set()
         for objc_file in all_files:
+            if not _is_objcxx(objc_file):
+                continue
+            rel = str(objc_file.relative_to(repo_root))
+            with skipping_failed_file(run, rel, "objective-c++ scan"):
+                _cxx_callers[objc_file] = _objcxx_cpp_callers(objc_file, rel, run, run_foreign)
+            if objc_file not in _cxx_callers:
+                failed.add(objc_file)
+        def symbols_of(objc_file: Path) -> tuple[FileAnalysis, list[tuple[Symbol, Symbol]]] | None:
+            """Pass 1 of one file: its analysis and its merged class parts
+            (``None`` when the reading raised)."""
             # Repo-relative path for the file-identity anchor (WI-bokab).
             # ``find_objc_files`` yields absolute paths, so we derive the
             # repo-relative form here (where ``repo_root`` is in scope) and
             # thread it down — folding an absolute path would make stable_ids
             # location-dependent.
             repo_rel_path = str(objc_file.relative_to(repo_root))
-            analysis = _extract_symbols_from_file(
-                objc_file, parser, run, repo_rel_path
-            )
-            # One class in one file is one symbol (WI-juzit, decision C3).
-            merged_parts[objc_file] = _objc_merge_class_parts(analysis.symbols)
+            found: tuple[FileAnalysis, list[tuple[Symbol, Symbol]]] | None = None
+            # One file that raises (a nesting too deep for a recursive
+            # reading, a shape no reader expected) is that file's failure,
+            # not the end of every file's ObjC.
+            with skipping_failed_file(run, repo_rel_path, "symbols"):
+                analysis = _extract_symbols_from_file(
+                    objc_file, parser, run, repo_rel_path,
+                    objcxx_containers=_cxx_callers[objc_file].containers
+                    if objc_file in _cxx_callers else None,
+                )
+                # One class in one file is one symbol (WI-juzit, decision C3).
+                found = (analysis, _objc_merge_class_parts(analysis.symbols))
+            return found
+
+        # Each file's Pass 1 reads only the file (and its Objective-C++
+        # reading, made above in this process, where the run keeps it for the
+        # C++ analyzer), so forked workers may share the files out
+        # (``files_in_workers``); they are taken in file order. A file's
+        # analysis and its merged parts come back together, one object.
+        symbol_files = [f for f in all_files if f not in failed]
+        symbol_outcomes = files_in_workers(symbol_files, symbols_of, run)
+        for index, objc_file in enumerate(symbol_files):
+            found = file_outcome(symbol_outcomes, index, objc_file, symbols_of, run)
+            if found is None:
+                continue
+            analysis, merged_parts[objc_file] = found
             file_analyses[objc_file] = analysis
             all_symbols.extend(analysis.symbols)
+        # A file the C++ reading or pass 1 dropped is skipped, not "analysed,
+        # nothing found".
+        run.files_analyzed = len(file_analyses)
+        run.files_skipped = len(all_files) - len(file_analyses)
 
         # Pass 1.5: Propagate parent_base_classes to methods
         # Class @interface (in .h) declares base_classes; methods in
@@ -1827,19 +2178,39 @@ class ObjCAnalyzer(TreeSitterAnalyzer):
                 _property_types.setdefault(_key, _ptype)
             for _key, _ptype in analysis.ivar_types.items():
                 _ivar_types.setdefault(_key, _ptype)
-        for objc_file, analysis in file_analyses.items():
-            edges = _extract_edges_from_file(
-                objc_file, parser, analysis, run,
-                project_classes=_project_classes,
-                method_return_types=_method_return_types,
-                property_types=_property_types,
-                ivar_types=_ivar_types,
-                merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
-            )
-            all_edges.extend(edges)
-            all_edges.extend(_objc_merged_part_contains(
-                analysis.symbols, merged_parts[objc_file], run,
-            ))
+        _cxx_index = _objcxx_index(_cxx_callers.values())
+
+        def edges_of(item: tuple[Path, FileAnalysis]) -> list[Edge] | None:
+            """Pass 2 of one file: its edges (``None`` when they raised)."""
+            objc_file, analysis = item
+            found: list[Edge] | None = None
+            # The same for its edges: its symbols stay, its edges go.
+            with skipping_failed_file(run, str(objc_file.relative_to(repo_root)), "edges"):
+                edges = _extract_edges_from_file(
+                    objc_file, parser, analysis, run,
+                    project_classes=_project_classes,
+                    method_return_types=_method_return_types,
+                    property_types=_property_types,
+                    ivar_types=_ivar_types,
+                    merged_parts=_objc_merged_part_positions(merged_parts[objc_file]),
+                    objcxx_callers=_cxx_callers.get(objc_file),
+                    objcxx_index=_cxx_index,
+                )
+                edges.extend(_objc_merged_part_contains(
+                    analysis.symbols, merged_parts[objc_file], run,
+                ))
+                found = edges
+            return found
+
+        # Pass 2 of a file reads the run-wide tables (made before the workers
+        # fork) and changes nothing but its own edges, so forked workers may
+        # share the files out; the edges are added in file order.
+        edge_items = list(file_analyses.items())
+        edge_outcomes = files_in_workers(edge_items, edges_of, run)
+        for index, item in enumerate(edge_items):
+            edges = file_outcome(edge_outcomes, index, item, edges_of, run)
+            if edges is not None:
+                all_edges.extend(edges)
 
         return AnalysisResult(
             symbols=all_symbols,

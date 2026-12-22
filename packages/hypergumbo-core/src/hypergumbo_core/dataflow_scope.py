@@ -93,6 +93,14 @@ from .taint import WALK_VERDICTS
 #: property of ADR-0017 §3a's adjudicating design, not a per-run measurement.
 INCLUSION_DECIDED_BY = "call_graph_reachability_minus_ddg_refutation"
 
+#: The same, for a run in which a C++ value walk ran beside the call-graph arm
+#: (``verify-claims --taint-overlay``): its findings are in no call-graph set the
+#: ADR-0017 walk subtracts from, so the plain value would be false of them.
+INCLUSION_DECIDED_BY_WITH_VALUE_FLOW = (
+    "call_graph_reachability_minus_ddg_refutation, except cxx_value_flow "
+    "findings: value_followed_from_read_to_use"
+)
+
 #: The granularity at which coverage is decided: ``function``. A capable
 #: language still holds functions the def/use extractor does not fully model,
 #: so the per-function coverage gate (wired to both walk arms) decides which
@@ -411,8 +419,13 @@ def dataflow_scope_dict(
     functions_walkable: int = 0,
     functions_forfeited: int = 0,
     flows_withheld_by_walk: int = 0,
+    cxx_value_flow: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """The machine-readable scope block.
+
+    ``cxx_value_flow`` are the records of ``cxx_value_flow.ValueFlowReport``:
+    emitted, and reflected in ``inclusion_decided_by``, only in a run where that
+    walk ran. Every other key is about the call-graph arm.
 
     ``findings_by_analysis_method`` counts every taint finding the propagators
     produced, BEFORE claim filtering. That denominator is deliberately
@@ -423,7 +436,11 @@ def dataflow_scope_dict(
     """
     counts = dict(findings_by_analysis_method)
     return {
-        "inclusion_decided_by": INCLUSION_DECIDED_BY,
+        "inclusion_decided_by": (
+            INCLUSION_DECIDED_BY_WITH_VALUE_FLOW if cxx_value_flow
+            else INCLUSION_DECIDED_BY),
+        **({"cxx_value_flow": [dict(run) for run in cxx_value_flow]}
+           if cxx_value_flow else {}),
         "coverage_granularity": COVERAGE_GRANULARITY,
         # What the per-function granularity above actually COSTS. A function
         # lands in the forfeited count when the CFG's recorded statement
@@ -476,6 +493,7 @@ def render_dataflow_scope_text(
     functions_walkable: int = 0,
     functions_forfeited: int = 0,
     flows_withheld_by_walk: int = 0,
+    cxx_value_flow: Sequence[Mapping[str, Any]] = (),
 ) -> list[str]:
     """The same scope, for the text view. Empty when nothing was analyzed.
 
@@ -498,6 +516,11 @@ def render_dataflow_scope_text(
             verdict = "yes"
         else:
             verdict = f"NO (missing: {', '.join(row.blockers)})"
+            if cxx_value_flow and row.language == "cpp":
+                labels = ", ".join(str(run["label"]) for run in cxx_value_flow)
+                verdict += (
+                    f" for the call-graph arm this block is about; {labels} values "
+                    f"are followed by the C++ value walk reported below it")
         lines.append(
             f"  {row.language.ljust(width)}  "
             f"sources {row.catalog_sources}, sinks {row.catalog_sinks}  "
@@ -507,22 +530,29 @@ def render_dataflow_scope_text(
         f"{count} {name}" for name, count in sorted(counts.items())
     ) or "none"
     lines.append(f"  Taint findings by analysis method ({total} total): {breakdown}.")
+    every = "every finding above"
+    walk = "the walk"
+    if cxx_value_flow:
+        every = (
+            f"every finding above but the {counts.get('cxx_value_flow', 0)} "
+            "cxx_value_flow one(s), which were added by following the value")
+        walk = "the §3a walk of the call-graph arm"
     lines.append(
-        "  Flow INCLUSION rests on call-graph reachability for every finding "
-        "above, so a 'ddg' label corroborates a flow rather than deciding it. "
+        f"  Flow INCLUSION rests on call-graph reachability for {every}, "
+        "so a 'ddg' label corroborates a flow rather than deciding it. "
         "The walk can now SUBTRACT (ADR-0017 §3a removal authority): a flow is "
         "dropped only where the walk exhausted every route inside one function "
         "and found no dependence. A walk that LOST the value removes nothing, "
-        "and no flow is ever added by the walk."
+        f"and no flow is ever added by {walk}."
     )
     lines.append(
-        f"  Flows REMOVED by the walk this run: {flows_removed_by_walk}. "
+        f"  Flows REMOVED by {walk} this run: {flows_removed_by_walk}. "
         "Counted separately from the total above, which counts survivors — a "
         "removal a reader cannot see is the failure mode this number exists "
         "to prevent."
     )
     lines.append(
-        f"  Flows WITHHELD by the walk this run: {flows_withheld_by_walk}. The "
+        f"  Flows WITHHELD by {walk} this run: {flows_withheld_by_walk}. The "
         "walk exhausted every route it could follow, but the value was written "
         "where another name may reach it (an in-place store, a definition that "
         "reads its own target, an address taken, a closure capture), so the "
@@ -533,7 +563,8 @@ def render_dataflow_scope_text(
         walk_verdicts if walk_verdicts is not None else count_walk_verdicts(())
     )
     lines.append(
-        "  §3a walk verdicts for those findings: "
+        "  §3a walk verdicts for those findings"
+        + (" (cxx_value_flow ones not counted)" if cxx_value_flow else "") + ": "
         + ", ".join(f"{name} {count}" for name, count in sorted(verdicts.items()))
         + "."
     )
