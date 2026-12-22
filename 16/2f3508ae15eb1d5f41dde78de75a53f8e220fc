@@ -1,0 +1,16 @@
+Original commit body from c51e3d01470736c6b475b3c489a32cc5fa80ecc4:
+
+The owner asked (2026-12-21) whether a new user reading `hypergumbo --help --all` gets good information on the security features; the gaps found were fixed together at the owner's direction ("just fix all of it at once").
+
+1. Exit 4. The help said only "the claim was not checked". It now lists the four causes, and the remedy for the commonest: a call into a library no catalogue row classifies is unexamined until a file under io_primitives.d/ declares its I/O, or a community file copied there by init-catalogs is vouched for. The withheld verdict's NOT CONFIRMED reason ends with the same errand (_unclassified_remedy). Repro, now a test: a 7-line file calling boto3 exits 4 on every claim; adding the overlay file makes it no longer inconclusive.
+2. Claim keys. The claims format now says what a chain is, what must_not_exist and max_chains assert, that a claim with neither checks nothing, and that allowed_sanitizers is accepted and never read (it is gone from the example).
+3. Labels and zones read in plain words (security_help.BOUNDARY_GLOSS; a test requires an entry for every boundary the label and zone maps name; the io_boundary axis check keeps the keys and excludes only the phrases).
+4. config's help names its security section; the io-boundaries tier line says tier 3 includes the standard library; "used to pass", "canonical read-view spelling" and "a claim verdict is a disjunction" rewritten.
+5. Run-time verdicts and warnings cited design records and tracker items in about twenty messages (verify_claims, cli, io_boundary, taint), e.g. "(ADR-0016 §7)" in every withheld verdict. Removed; a test scans the printed string literals of six modules. NOTE: test_cli_io_boundaries and test_cli_verify_claims required "INV-javam" in a warning; per WI-surur's close condition they now refuse it.
+6. Pre-existing bug found by the suite: help text longer than the 8 KiB stdout buffer, written into a closed pipe, exited 0 instead of 141. Python 3.11+ argparse swallows the write's OSError; a short help was still answered by main's flush, a long one was not. On dev `verify-claims --help` into a dead pipe exits 0; this change's one extra word in the top-level help took it from 8,188 to 8,195 bytes and an existing test caught it. _HypergumboParser lets BrokenPipeError out of _print_message, so every size reaches main's broken-pipe arm, as on 3.10. Two new tests.
+
+Also: the scope page (and its shipped copy) explains exit 4's causes; four changelog lines.
+
+Checks: prepr DONE with PREPR_FINAL=1 PREPR_SELF_CLAIMS=1: self-selected 53,555 passed, check-self-claims 25 unchanged, typed self-map PASS, every package at 100% alone, tests/ 3,729 passed, check-claims-coverage and check-io-allowlist OK.
+
+Remaining gaps found on a second read are filed, not fixed here (WI-gunil, at the owner's direction).
