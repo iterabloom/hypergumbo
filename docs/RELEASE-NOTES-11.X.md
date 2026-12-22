@@ -82,6 +82,53 @@ codes and a configuration key differ from 10.x.
 
 ---
 
+## Unreleased
+
+> A patch release: fixes only. No behavior map `SCHEMA_VERSION`,
+> `confidence_model` or `stable_id_scheme` change, and `verify-claims` JSON
+> stays `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3. Output that differs from 11.5.0:
+> help text, the wording of some `verify-claims` verdicts and warnings, one
+> new JSON key (below), and the exit code of help piped into a closed reader.
+
+### At a glance
+
+- **`verify-claims --help` explains every exit code a new user meets.** Exit
+  3 lists each caveat kind that can raise it, in three groups. The old text
+  said five things could; thirteen can, and the commonest, one untyped
+  receiver anywhere, was not among them. Exit 4 lists its causes, and what
+  to do about the commonest: a call into a library no catalogue row covers
+  stays unexamined until a file under `io_primitives.d/` says what it does.
+  An inconclusive verdict now ends with the same advice.
+- **The claims format explains its keys.** The help says what a chain is,
+  what `must_not_exist` and `max_chains` assert, and that
+  `allowed_sanitizers` is accepted and never read. Taint labels and zones
+  read in plain words ("calls that read environment variables").
+- **What a user reads no longer cites hypergumbo's internal design records
+  or tracker items**: help, `--show` documents, the catalogue guide, and
+  the verdicts and warnings of `verify-claims` and `io-boundaries`.
+- **A request handler's own request parameter is named as the request**:
+  "the request (handler parameter `self`, http.server)" where 11.5.0
+  printed `http.server.self`.
+
+### If you script hypergumbo
+
+- **New JSON key `source_parameters`** on each `verify-claims` evidence row,
+  always present: the sources that are a request handler's own parameter,
+  spelled as in `source_primitives` (which is unchanged). Empty when none.
+- **A verdict's `details` text changes** where a source is a handler's
+  request parameter, and where a withheld verdict names uncatalogued
+  modules (it gains a sentence). `details` is free text; match on the JSON
+  fields instead.
+- **Help piped into a closed reader exits 141**, as other output does. A
+  help text longer than 8 KiB (`verify-claims --help`, for one) exited 0.
+
+### Security
+
+No change to what hypergumbo reads from the analysed repository, writes,
+runs or downloads.
+
+---
+
 ## 11.5.0 — 2026-12-21
 
 > No behavior map `SCHEMA_VERSION`, `confidence_model` or
