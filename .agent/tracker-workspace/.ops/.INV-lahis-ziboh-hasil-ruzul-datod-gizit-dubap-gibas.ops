@@ -1,0 +1,53 @@
+- op: create  # 3025
+  at: '2026-12-22T02:32:20Z'  # 3025
+  by: agent  # 3025
+  actor: jgstern_agent  # 3025
+  clock: 1  # 3025
+  nonce: '3025'  # 3025
+  data:  # 3025
+    kind: invariant  # 3025
+    title: "A forked analyzer worker never hangs on a module import lock another thread held at the fork"  # 3025
+    status: violated  # 3025
+    priority: 1  # 3025
+    parent:  # 3025
+    tags:  # 3025
+    - performance  # 3025
+    - reliability  # 3025
+    - parallelism  # 3025
+    isbefore: []  # 3025
+    duplicate_of: []  # 3025
+    not_duplicate_of: []  # 3025
+    pr_ref:  # 3025
+    description: "SOURCE: lab notebook hang_report_dec21_2026.txt (owner asked for it to be studied and fixed, 2026-12-22).\n\nOBSERVED: `hypergumbo /srv/ff-slice` (16 CPUs, Python 3.13.18) sat at 0% CPU for over 10 minutes; seven of eight Rust Pass-2 workers had finished, the eighth never returned. py-spy on the stuck worker: _ModuleLock.acquire <- _lock_unlock_module <- Edge.create (ir.py, `from hypergumbo_core.confidence import derive_confidence`) <- rust _extract_edges_from_file <- forked_workers._child <- fork_map. The parent waits in _read_all on that worker's pipe with no timeout.\n\nMECHANISM: fork_map calls os.fork() while the analyzer thread pool runs. A thread part-way through importing a module holds that module's import lock (importlib._bootstrap._ModuleLock); the child inherits it held by a thread that does not exist there, and the child's first import of that module blocks forever. CPython renews only the global import lock in a child, not the per-module locks; the forked_workers docstring says otherwise. Any module first imported inside a function on any thread at the moment of a fork qualifies. The report's audit (not re-run here) saw 54 modules imported on analyzer threads while the pool ran on a 439-file C++/Python/TypeScript tree, among them hypergumbo_core.confidence, tree_sitter_javascript, tree_sitter_typescript, tree_sitter_language_pack bindings, ctypes, hypergumbo_lang_mainstream.npm_deps.\n\nREPRODUCED independently (no hypergumbo): a thread imports a module that sleeps 1 s, the main thread forks, the child imports the same module: the child hangs (killed at 5 s) on Python 3.12.3. With the report's import_safe_fork in place of os.fork the child finishes. Other Python versions not available on this machine.\n\nAFFECTED: 11.4.0, 11.5.0, 11.5.1 (fork_map is on by default on Linux, one worker per CPU up to 8). 11.3.0 has no fork_map.\n\nCLOSE WHEN: (1) fork_map forks only when no other thread holds a module import lock, held by a test in which a thread is mid-import at the fork and the child imports the same module and returns; (2) a worker whose CPU time stops advancing is killed and its share runs in the parent, held by a test with a child that blocks forever; (3) the forked_workers docstring says which locks a child inherits held and how each is handled; (4) the report's repro (the confidence import slowed to 2 s, HYPERGUMBO_ANALYZER_WORKERS=8) finishes, or an equivalent in-repo test does."  # 3025
+    fields:  # 3025
+      statement: "A worker forked by fork_map never blocks forever on a module import lock that another thread of the parent held at the fork, and a worker that stops making progress costs time, never the run."  # 3025
+      root_cause: "fork_map calls os.fork() while the analyzer thread pool runs; a module import lock held by another thread at the fork stays held in the child, whose first import of that module then blocks forever, and the parent reads the worker's pipe with no timeout."  # 3025
+- op: discuss  # 7a47
+  at: '2026-12-22T02:53:15Z'  # 7a47
+  by: agent  # 7a47
+  actor: jgstern_agent  # 7a47
+  clock: 2  # 7a47
+  nonce: 7a47  # 7a47
+  message: "OTHER PYTHONS (2026-12-22, branch jgstern-agent/fix/fork-import-lock-hang at 7bde12158). Throwaway CPython environments made with micromamba from conda-forge in /tmp (3.10.22, 3.11.18, 3.13.18, 3.14.11), plus the venv's 3.12.3. A harness ran the branch's own forked_workers.py (its one sibling import, safety_zones.worker_pipe_write, stubbed as os.write) with a thread mid-import of a module that sleeps 1 s:\n- a plain os.fork, child importing the same module: HANGS on all five versions (killed at 5 s), so the mechanism is present on every supported Python, 3.14 included;\n- CPython's private names the guard reads (_imp.acquire_lock, importlib._bootstrap._module_locks) exist on all five;\n- guarded fork_map with two children importing the module: [7, 7] in 1.0 s on all five (the fork waited for the import);\n- fork_map with the guard replaced by os.fork and HYPERGUMBO_WORKER_STALL_SECONDS=1: [None] in 1.0 s on all five (the watch stopped the stuck child);\n- a worker spinning 2.5 s under a 1 s stall limit: [1] on all five (not stopped).\nNot tested: free-threaded (no-GIL) builds of 3.13/3.14; macOS."  # 7a47
+- op: update  # 8b5d
+  at: '2026-12-22T05:32:31Z'  # 8b5d
+  by: agent  # 8b5d
+  actor: jgstern_agent  # 8b5d
+  clock: 3  # 8b5d
+  nonce: 8b5d  # 8b5d
+  set:  # 8b5d
+    status: satisfied  # 8b5d
+- op: discuss  # 7c8c
+  at: '2026-12-22T05:32:31Z'  # 7c8c
+  by: agent  # 7c8c
+  actor: jgstern_agent  # 7c8c
+  clock: 4  # 7c8c
+  nonce: 7c8c  # 7c8c
+  message: "SATISFIED by PR #2754 (CI passed; merged right after this note). Closed before the merge because the PR description named the item and the merge guard refuses an open one; the clean-install re-run follows the merge as a further note.\n\nCLOSE WHEN, each condition:\n(1) fork_map forks only when no other thread holds a module import lock: forked_workers._import_safe_fork. test_fork_import_lock.py::test_a_fork_waits_for_an_import_another_thread_has_in_flight: a thread is mid-import (1 s) at the fork, two children import the same module and return [7, 7].\n(2) a stalled worker is stopped and its share runs in the parent: _read_all's CPU-time watch (HYPERGUMBO_WORKER_STALL_SECONDS, default 120). test_a_worker_stuck_without_cpu_progress_is_killed_and_its_slot_is_none: with a plain fork mid-import the child blocks; fork_map returns [None] (the caller's share-in-parent path) and stderr says \"made no progress\". test_a_busy_worker_is_not_killed: a spinning worker under a 1 s limit returns.\n(3) the docstring names each lock a child can inherit held (yaml memo, run-status, logging, CPython's global import lock, per-module import locks) and how each is handled.\n(4) the report's repro, re-run: the first import of hypergumbo_core.confidence slowed to 2 s by a meta-path hook, HYPERGUMBO_ANALYZER_WORKERS=8, `survey` of a tree of 400 Rust files beside 6 Python and 6 Go files. dev (unfixed, worktree): 2 of 2 runs hung, killed at 90 s, no survey. Branch: 2 of 2 finished in 4 s, 1,236 nodes and 1,236 edges each; an instrumented run shows its first fork at exactly 2.0 s after the slow import began. Python versions: see the earlier note (3.10 to 3.14, all five pass).\n\nNOT ASSERTED: free-threaded builds and macOS; the window of microseconds while another thread holds a module lock's internal lock (the stall watch is the backstop there); that no other lock than those named can be inherited held (other C-level locks were not audited); the report's 54-module import audit was not re-run.\nRESIDUAL: none filed."  # 7c8c
+- op: discuss  # 22b2
+  at: '2026-12-22T05:33:32Z'  # 22b2
+  by: agent  # 22b2
+  actor: jgstern_agent  # 22b2
+  clock: 5  # 22b2
+  nonce: 22b2  # 22b2
+  message: "CLEAN-INSTALL RE-RUN after the merge (dev bf68c6327): wheels of hypergumbo-core, -lang-mainstream, -lang-common and -lang-extended1 built from dev, installed in a fresh venv (hypergumbo_core loaded from that venv, _import_safe_fork present). The report's repro (confidence import slowed to 2 s, HYPERGUMBO_ANALYZER_WORKERS=8, 400 Rust files beside small Python and Go): 3 of 3 runs finished, in 3, 4 and 3 s, each 1,236 nodes and 1,236 edges; no worker process left behind."  # 22b2
