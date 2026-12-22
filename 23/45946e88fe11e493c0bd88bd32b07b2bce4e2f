@@ -1,0 +1,20 @@
+Original commit body from 3f0efb9a212248aed763d02400d7419f1ae06cde:
+
+A non-numeric HYPERGUMBO_ANALYZER_WORKERS or HYPERGUMBO_WORKER_STALL_SECONDS now stops the command with exit 2 before any analysis, naming the setting. Found verifying 11.5.2 from PyPI.
+
+BEFORE (hypergumbo 11.5.2 from PyPI, fresh venv; a tree of 400 Rust, 6 Python and 6 Go files):
+- HYPERGUMBO_WORKER_STALL_SECONDS=soon hypergumbo survey TREE: exit 0, 36 nodes where a good run has 1,236 (the Rust pass recorded as crashed), stderr only "pass_crashed=1".
+- HYPERGUMBO_ANALYZER_WORKERS=lots: exit 0, pass_crashed=26, 18 nodes. Present since 11.4.0.
+
+MECHANISM. Both settings were read only inside an analyzer pass, the first time it forked; their ValueError reached the per-pass crash handling, which records the pass and goes on.
+
+FIX.
+- forked_workers.check_settings() reads both (worker_count's parse moved to _requested_workers so the two share it).
+- _dispatch calls it for every command in _commands_that_analyse() and returns 2 with "hypergumbo: error: <setting>=<value>: ...". Commands that do not analyse are not stopped.
+- Docs: the 11.5.2 release notes said the stall setting "is refused before any worker starts"; that published section now carries a marked correction saying what 11.5.2 does (drops the languages that fork, exit 0) and that the next release exits 2. The spec's environment table and the module docstring say a bad value exits 2. CHANGELOG [Unreleased] gains one Fixed line.
+
+TESTS (test_worker_settings_refused_up_front.py, red before the fix): main(["survey", ...]) with each bad setting returns 2, names the setting, writes no output; catalog-inventory is not stopped by either; good and unset values pass check_settings.
+
+Checks: prepr DONE: check-io-allowlist and check-claims-coverage OK; self-selected 50,508 passed.
+
+Closes-with-evidence: WI-jakih-dirof-mijun-zihog-bivav-busub-kinin-kurug (PR #N; repro: main(["survey", repo]) with HYPERGUMBO_ANALYZER_WORKERS=lots or HYPERGUMBO_WORKER_STALL_SECONDS=soon -> exit 2 naming the setting, no output written, in test_worker_settings_refused_up_front.py; the 11.5.2 release-notes sentence is corrected in the same PR)
