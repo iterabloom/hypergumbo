@@ -3,6 +3,7 @@
 _csv.Writer	nostub			
 _csv._writer	type	writerow	_csv._writer	writerow
 _csv._writer	type	writerows	_csv._writer	writerows
+_imp	module	create_dynamic	_imp	create_dynamic
 _socket	module	gethostbyaddr	_socket	gethostbyaddr
 _socket	module	gethostbyname	_socket	gethostbyname
 _socket	module	gethostbyname_ex	_socket	gethostbyname_ex
