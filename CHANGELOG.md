@@ -12,15 +12,18 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Summary
+
+The security help now explains each exit code a new user meets, in plain words, and what to do about it.
+
 ### Fixed
 
-- **`verify-claims --help` explains every caveat behind exit 3**, including the commonest, `unknown_receiver_scope`.
-- Help, `--show` documents and the catalogue guide no longer cite internal design records.
-- A request handler's parameter source reads "the request (handler parameter `self`, http.server)"; JSON adds `source_parameters`.
-- **`verify-claims --help` explains exit 4**: its causes, and the overlay file that makes an uncatalogued library checkable.
-- An inconclusive verdict over an uncatalogued library says which file to write.
-- The claims format explains `must_not_exist`, `max_chains` and the unread `allowed_sanitizers`.
-- Taint labels and zones are described in plain words; verdicts and warnings cite no internal records.
+- **`verify-claims --help` explains every caveat behind exit 3 and cause of exit 4.**
+- Inconclusive verdicts name the file that makes an uncatalogued library checkable.
+- The claims format explains its keys; labels and zones read plainly.
+- Help, shipped documents and messages no longer cite internal design records.
+- A handler's request parameter is named as the request; JSON adds `source_parameters`.
+- Help piped into a closed reader exits 141.
 
 ## [11.5.0] - 2026-12-21
 
