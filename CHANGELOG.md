@@ -3482,6 +3482,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| Unreleased | — | A forked analyzer worker no longer hangs on another thread's import; a stalled worker is stopped and its share runs in the main process |
 | 11.5.1 | 2026-12-21 | `verify-claims --help` explains every exit code a new user meets; no internal references in help or verdicts; help into a closed pipe exits 141 |
 | 11.5.0 | 2026-12-21 | The security commands teach their own use after a `pip install` (`verify-claims --help` vocabulary, `--show TOPIC`, `--brief`, flow routes, `catalog-inventory --guide`, `config` security section); a catalogue row matching no call is listed, and a clean verdict resting on an unverifiable one is `confirmed_with_caveats` (verify-claims schema 3.3); an entry point nothing calls is followed; `io-boundaries` exits 2 on an unknown filter value |
 | 11.4.0 | 2026-12-20 | Analysis in parallel worker processes with the same output (`HYPERGUMBO_ANALYZER_WORKERS`): C++ on Firefox `dom/media` 88 s to 27 s; faster `sketch`, survey writing, linkers and budget tiers; Ruby bare calls outside methods get call edges |

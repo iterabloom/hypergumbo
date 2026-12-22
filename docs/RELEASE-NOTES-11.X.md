@@ -82,6 +82,47 @@ codes and a configuration key differ from 10.x.
 
 ---
 
+## Unreleased
+
+> A patch release: one fix. No behavior map `SCHEMA_VERSION`,
+> `confidence_model` or `stable_id_scheme` change; `verify-claims` JSON
+> stays `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3. A run that finished under
+> 11.5.1 gives the same output.
+
+### At a glance
+
+- **A run on Linux can no longer hang forever in a forked analyzer
+  worker.** Since 11.4.0 an analyzer pass forks worker processes while
+  other analyzers run on threads. A thread part-way through importing a
+  module at the moment of a fork left that module's import lock held in
+  the child, and the child's first import of the module never returned:
+  the run sat at 0% CPU with no way out but killing it. hypergumbo now
+  forks only while no other thread is importing. 11.4.0, 11.5.0 and 11.5.1
+  are affected; set `HYPERGUMBO_ANALYZER_WORKERS=1` there to avoid it.
+- **A worker that stops making progress is stopped.** One whose CPU time
+  stands still for two minutes while it has sent nothing is ended, and its
+  share of the files is analysed in the main process, as already happened
+  for a worker that crashed. A slow worker that is still computing is
+  never stopped.
+
+### If you script hypergumbo
+
+- **New setting `HYPERGUMBO_WORKER_STALL_SECONDS`** (default `120`; `0`
+  turns the watch off). A value that is not a number is refused before
+  any worker starts. The CPU time is read from `/proc`; where there is
+  none, no worker is stopped.
+- **The stdlib I/O catalogue covers `_imp`**: `_imp.create_dynamic`, which
+  loads an extension module from disk, is a file read. Code that calls it
+  directly shows one more `fs_read` boundary.
+
+### Security
+
+No change to what hypergumbo reads from the analysed repository, writes,
+runs or downloads. The new stop sends `SIGKILL` only to a worker process
+hypergumbo itself forked.
+
+---
+
 ## 11.5.1 — 2026-12-21
 
 > A patch release: fixes only. No behavior map `SCHEMA_VERSION`,
