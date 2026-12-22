@@ -82,7 +82,7 @@ codes and a configuration key differ from 10.x.
 
 ---
 
-## Unreleased
+## 11.5.1 — 2026-12-21
 
 > A patch release: fixes only. No behavior map `SCHEMA_VERSION`,
 > `confidence_model` or `stable_id_scheme` change, and `verify-claims` JSON
