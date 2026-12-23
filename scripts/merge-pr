@@ -17,6 +17,11 @@ set -euo pipefail
 #   1 = failure (CI failed, merge rejected, auth error, refuse-to-close)
 #   2 = timeout (CI still pending after deadline)
 #
+# A pull request into a branch other than dev or main is not merged here
+# (exit 1): no CI builds that target, and this script's fast-forward or
+# rebase merge would flatten a merge commit. A human merges it in the web
+# UI; `auto-pr gov-cleanup <N>` then tidies the local branch.
+#
 # This script does NOT create PR_PENDING — it only cleans it up.
 # Idempotent: if PR is already merged, prints "already merged", exits 0.
 # ------------------------------------------------------------------
@@ -289,6 +294,24 @@ fi
 if [[ "$PR_STATE" != "open" ]]; then
 	echo ""
 	echo "❌ PR #$PR_NUM is not open (state: $PR_STATE)"
+	exit 1
+fi
+
+# ------------------------------------------------------------------
+# A target outside dev and main is merged by a human (lib/pr-target.sh)
+#
+# CI builds pull requests into dev and main only, so a pull request into
+# another branch never has the passing status the checks below require; and
+# the merge this script performs is a fast-forward or a rebase, which
+# flattens a branch whose content is a merge commit. Say so and stop, before
+# a CI wait that cannot end.
+# ------------------------------------------------------------------
+if ! pr_target_is_trunk "$BASE_BRANCH"; then
+	echo ""
+	echo "❌ PR #$PR_NUM goes into '$BASE_BRANCH', not dev or main: merge-pr does not merge it."
+	echo "   No CI builds that target, and merge-pr merges by fast-forward or rebase,"
+	echo "   which would flatten a merge commit. Merge it in the forge's web UI"
+	echo "   (\"Create a merge commit\"), then: ./scripts/auto-pr gov-cleanup $PR_NUM"
 	exit 1
 fi
 
