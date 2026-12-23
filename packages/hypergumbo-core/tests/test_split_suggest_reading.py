@@ -123,6 +123,21 @@ def test_a_function_is_never_opened_into_its_nested_functions() -> None:
     assert all(fu.unit_of[n["id"]] == nodes[0]["id"] for n in nodes)
 
 
+@pytest.mark.parametrize("name", ["_iife", "_cb_describe"])
+def test_a_wrapper_or_a_callback_that_is_the_whole_file_is_one_function(name: str) -> None:
+    """A file wrapped in an immediately-invoked function, and a test file's
+    outer ``describe`` callback: the survey records each as one anonymous
+    function, and neither is opened (ADR-0068 section 2)."""
+    whole = {**node(name, 1, 443, lang="javascript"), "meta": {"anonymous": True}}
+    inner = [node(f"f{i}", 2 + i * 44, 44 + i * 44, lang="javascript") for i in range(10)]
+    edges = [edge(a, b) for a, b in zip(inner, inner[1:] + inner[:1], strict=True)]
+    payload = report.build({"nodes": [whole, *inner], "edges": edges}, F)
+    assert payload["opened_types"] == [] and payload["summary"]["units"] == 1
+    assert payload["dominant_unit"]["name"] == name
+    assert payload["summary"]["verdict"] == "no_split"
+    assert f"One definition, {name} (function), holds 443 of the 443 lines" in text.render(payload)
+
+
 @pytest.mark.parametrize("kind", ["class", "struct", "interface", "trait", "enum", "object", "type"])
 def test_every_kind_that_holds_members_is_opened(kind: str) -> None:
     holder = node("Big", 1, 1000, kind=kind)
