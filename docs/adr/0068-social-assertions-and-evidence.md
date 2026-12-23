@@ -481,6 +481,57 @@ These need an owner ruling before rollout step 1; none is decided here.
   next `pull` removes the file. Adopting refuses an assertion that would not
   install (a family that cannot be shared) and records nothing.
 
+### After rollout step 3: rerunning without community files, and what a run read (2026-12-23)
+
+Asked for by the owner on 2026-12-23. Both live in this package; core is
+unchanged.
+
+- **`social dead-code REPO [--seeds VIEW] [--format json]`** runs
+  `dead-code-maybe` twice in child processes, on two copies of the catalogue
+  home (the `social/` directory left out of both): one without every file
+  that declares `provenance: community`, one with them. It lists the files
+  left out and the candidates they hide and add, and publishes nothing. The
+  tier is the file's own line, the test core's loaders and
+  `--no-default-overlays` apply, so a pulled file the user vouched for stays
+  in both runs. Why not a core flag: core's `--no-default-overlays` stops at
+  the analysis that builds the graph, and reaching into it means threading
+  an exclusion through every analysis-stage loader and the results cache key.
+  Two copies of the home differ by exactly the community files and need none
+  of that, the same way `social evidence dead-code` already differs by one.
+  It complements core's `community_frameworks_together`, which answers inside
+  one run for definition-based framework rows only; a second run also covers
+  `usage:` rows and community files in `dataflow_patterns.d` and
+  `library_signatures.d`. Shipped community-tier rows (such as the shipped
+  `flask.yaml`) load in both runs: they are not in the user's home.
+- **`catalogue`, a new evidence field** (format version 1, unreleased, so no
+  `evidence_v` bump): the files in the user's analysis channels
+  (`CHANNEL_STAGE_ANALYSIS`, the only ones the analysis reads) that the first
+  run of `evidence dead-code` read, each with its tier from core's
+  `verify_claims.catalogue_tiers`, the function behind `verify-claims`'s
+  `catalog_provenance.tiers`. The subject's own file is not listed: the
+  second run adds it to these. The shipped catalogue stays named by
+  `environment`'s version and state hash.
+
+  | level | `catalogue` |
+  | --- | --- |
+  | `minimal`, `quantitative` | null |
+  | `contextual` | `{"form": "counted", "files": [{"family", "tier", "count"}]}` |
+  | `sanitized`, `full` | `{"form": "named", "files": [{"family", "tier", "assertion" or "sha256"}]}` |
+
+  A named file is identified by the assertion it is when its bytes are
+  exactly what `pull` installs for an assertion in the local store, and by
+  the sha256 of its bytes otherwise; no level carries a file's name or path,
+  because a file name in a user's own channel can say what they work on.
+  `contextual` only counts, because the named list is a fingerprint: the
+  community files say whom the signer follows, and a hash of one of their
+  own files is the same under every key they use, which would link the
+  separate keys answer 4 recommends for separate private repositories.
+  `files: []` says the run read no channel file. A record names at most 30
+  files, which keeps it under the relays' 8 KiB evidence cap; a run that read
+  more is refused at `sanitized` and `full` with a pointer to `contextual`.
+  Readers reject a malformed or unsorted list, a duplicate, a tier other than
+  `community`, `yours` or `in_repo`, and any key besides the ones above.
+
 ### Rollout step 4
 
 Measuring (who contributes, how much evidence accumulates, how often it

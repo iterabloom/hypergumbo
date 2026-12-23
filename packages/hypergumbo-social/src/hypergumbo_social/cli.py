@@ -147,6 +147,15 @@ def _parser() -> argparse.ArgumentParser:
                     help="agree in advance to naming the repository (full disclosure)")
     _destination(dc)
 
+    dk = sub.add_parser(
+        "dead-code", help="run dead-code-maybe without and with the community files in "
+                          "your catalogue home, and list what they change (publishes nothing)")
+    dk.add_argument("repo", type=Path, help="the repository to run it on")
+    dk.add_argument("--seeds", default="entrypoints",
+                    choices=["production", "entrypoints", "tests", "exports", "all"],
+                    help="dead-code-maybe's seed view (default: entrypoints, the strict view)")
+    dk.add_argument("--format", choices=["text", "json"], default="text")
+
     sg = sub.add_parser("suggest", help="list stored assertions that apply to a repository, "
                                         "with their evidence (installs nothing)")
     sg.add_argument("repo", nargs="?", type=Path, default=Path("."))
@@ -432,7 +441,8 @@ def _cmd_evidence(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
          f"then with, the assertion...")
     outcome = experiment.before_after(
         subject, args.repo, paths.catalogue_home(), str(channel(subject["family"])),
-        installed_name(subject), args.seeds, runner=experiment.run_dead_code)
+        installed_name(subject), args.seeds, runner=experiment.run_dead_code,
+        known=_installed_texts())
     removed, added = outcome.removed, outcome.added
     _out(f"before {len(outcome.before)}, after {len(outcome.after)}: "
          f"{len(removed)} removed, {len(added)} added")
@@ -472,7 +482,8 @@ def _cmd_evidence(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         observed=[m.condition for m in match(subject["applies_to"], deps, languages)],
         reproduction=reproduction,
         repository=({"url": args.repository_url, "commit": args.commit}
-                    if level == "full" else None))
+                    if level == "full" else None),
+        catalogue=outcome.catalogue)
     record = prepare_evidence(load_identity(paths.identity_path()), body,
                               scan=_scanner(args), **_signing())
     _out(f"This exact record will be published, signed by {_describe_signer(record)}, to "
@@ -494,6 +505,65 @@ def _cmd_evidence(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         _err("not published")
         return EXIT_FAILED
     return _deliver(record, args, relays)
+
+
+def _installed_texts() -> Dict[str, str]:
+    """sha256 of the text ``pull`` installs for each stored assertion -> its hash,
+    so a run's catalogue files name the assertions they are."""
+    import hashlib
+
+    from .envelope import assertion_sha256
+    from .families import stamp_community
+
+    stored, _evidence = _stored()
+    known: Dict[str, str] = {}
+    for envelope in stored.values():
+        try:
+            text = stamp_community(envelope["payload"])
+        except OverlayError:  # pragma: no cover - a stored record verified
+            continue
+        known[hashlib.sha256(text.encode("utf-8")).hexdigest()] = assertion_sha256(envelope)
+    return known
+
+
+def _cmd_dead_code(args: argparse.Namespace) -> int:
+    import json
+
+    from . import experiment
+
+    if not args.repo.is_dir():
+        _err(f"{args.repo} is not a directory")
+        return EXIT_USAGE
+    home = paths.catalogue_home()
+    text = args.format == "text"
+    if text:
+        _out(f"running dead-code-maybe --seeds {args.seeds} on {args.repo} without, then "
+             f"with, the community files in {home}...")
+    outcome = experiment.without_community(args.repo, home, args.seeds,
+                                           runner=experiment.run_dead_code)
+    hidden, added = outcome.removed, outcome.added
+    if not text:
+        _out(json.dumps({
+            "seeds": args.seeds,
+            "left_out": outcome.left_out,
+            "without": [{"id": i, "label": label} for i, label in sorted(outcome.before.items())],
+            "hidden_by_them": [{"id": i, "label": label} for i, label in hidden],
+            "added_by_them": [{"id": i, "label": label} for i, label in added],
+        }, indent=2))
+        return EXIT_OK
+    if not outcome.left_out:
+        _out("no file in your catalogue home declares provenance: community; nothing ran")
+        return EXIT_OK
+    _out(f"left out of the first run ({len(outcome.left_out)}):")
+    for name in outcome.left_out:
+        _out(f"  {name}")
+    _out(f"without them {len(outcome.before)} candidates, with them {len(outcome.after)}: "
+         f"{len(hidden)} hidden by them, {len(added)} added by them")
+    for _id, label in hidden:
+        _out(f"  hidden   {label}")
+    for _id, label in added:
+        _out(f"  added    {label}")
+    return EXIT_OK
 
 
 def _stored() -> Tuple[Dict[Tuple[str, str], Dict[str, Any]], Dict[str, Dict[str, Any]]]:
@@ -692,6 +762,7 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
             "unfollow": _cmd_unfollow, "following": _cmd_following,
             "relays": _cmd_relays, "pull": _cmd_pull, "suggest": _cmd_suggest,
             "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
+            "dead-code": _cmd_dead_code,
         }[args.cmd]
         return handler(args)
     except (IdentityError, lists.ListError, OverlayError, ValueError) as exc:

@@ -133,6 +133,7 @@ hypergumbo social accept-delegation FILE
 hypergumbo social publish FILE --family F --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT] [--without-secret-scan]
 hypergumbo social pull (--from-dir DIR | --from-git)
 hypergumbo social evidence dead-code REPO --assertion HASH --disclosure LEVEL [--seeds VIEW] (--to-dir DIR | --via-tor) [...]
+hypergumbo social dead-code REPO [--seeds VIEW] [--format json]  # what your community files change
 hypergumbo social suggest [REPO]           # stored assertions that apply here, with evidence
 hypergumbo social adopt HASH [--repo REPO] # install one, whoever signed it
 hypergumbo social unadopt HASH
@@ -194,12 +195,33 @@ Disclosure levels, from least to most said:
 |---|---|---|
 | `minimal` | none | nothing else |
 | `quantitative` | rounded into buckets (0, 1-2, 3-5, 6-10, 11-20, ...) | nothing else |
-| `contextual` | rounded | hypergumbo version, catalogue state, the command, and which of the assertion's own conditions held |
-| `sanitized` | exact | as contextual, plus a made-up reproduction (`--reproduction FILE`) |
-| `full` | exact | as contextual, plus the repository's URL and commit (`--repository-url`, `--commit`), asked for separately before signing (`--confirm-full` answers in advance) |
+| `contextual` | rounded | hypergumbo version, catalogue state, the command, which of the assertion's own conditions held, and how many catalogue files of each family and tier the run read |
+| `sanitized` | exact | as contextual, but each catalogue file named, plus a made-up reproduction (`--reproduction FILE`) |
+| `full` | exact | as sanitized without the reproduction, plus the repository's URL and commit (`--repository-url`, `--commit`), asked for separately before signing (`--confirm-full` answers in advance) |
+
+The catalogue files are the ones in your analysis channels (`frameworks.d`,
+`dataflow_patterns.d`, `library_signatures.d`) the run read besides the
+assertion itself. A named file is the hash of the assertion it is, when it is
+exactly what `pull` installed, and otherwise the sha256 of its bytes; no level
+carries a file's name or path. Only counts go out at `contextual`, because the
+named list says whom you follow and a hash of one of your own files is the
+same under every key you sign with.
 
 `--limitations` is the one free-text field; the preview warns about anything in
 it shaped like an email address, a URL, an absolute path or a home directory.
+
+### Rerunning dead-code without community files
+
+`social dead-code REPO` runs `hypergumbo dead-code-maybe` twice, on two
+temporary copies of your catalogue home: once without every file that declares
+`provenance: community` (everything `pull` installed that you have not vouched
+for), and once as it is. It names the files it left out and lists the
+candidates they hide and the ones they add. It publishes nothing and writes
+nothing in your home. A pulled file whose provenance line you deleted is yours
+and stays in both runs. Core's `dead-code-maybe` already lists
+`community_frameworks_together` in one run, for framework rows that match a
+definition; this second run also covers `usage:` rows and community files in
+the other analysis channels. Shipped community rows load in both runs.
 
 ## Running a relay
 

@@ -18,20 +18,22 @@ reader weighs it with their own policy. Besides the common fields
     observed      the applies_to conditions that held where it ran, or null
     reproduction  a small made-up reproduction (text), or null
     repository    {"url", "commit"}, or null
+    catalogue     the catalogue files the run rested on: {"form", "files"},
+                  or null
 
 WHAT EACH DISCLOSURE LEVEL CARRIES (:data:`DISCLOSURE`). A field a level does
 not carry is null, and a level must carry the fields it lists, so the field
 set never varies and a reader can tell "not disclosed" from "absent":
 
-============  ======  ============  ===========  ============  ==========
-level         counts  environment   observed     reproduction  repository
-============  ======  ============  ===========  ============  ==========
-minimal       null    null          null         null          null
-quantitative  bucket  null          null         null          null
-contextual    bucket  yes           yes          null          null
-sanitized     exact   yes           yes          yes           null
-full          exact   yes           yes          null          yes
-============  ======  ============  ===========  ============  ==========
+============  ======  ============  ===========  ============  ==========  =========
+level         counts  environment   observed     reproduction  repository  catalogue
+============  ======  ============  ===========  ============  ==========  =========
+minimal       null    null          null         null          null        null
+quantitative  bucket  null          null         null          null        null
+contextual    bucket  yes           yes          null          null        counted
+sanitized     exact   yes           yes          yes           null        named
+full          exact   yes           yes          null          yes         named
+============  ======  ============  ===========  ============  ==========  =========
 
 COUNTS ARE ROUNDED BEFORE SIGNING (ADR-0068 answer 4). A signed exact number
 on an append-only relay can never be taken back, so at ``quantitative`` and
@@ -46,6 +48,22 @@ other dependencies.
 
 NOT A RATING (owner ruling, 2026-12-20). ``conclusion`` is a statement about
 one run. Nothing in this package counts, sums or ranks conclusions.
+
+WHAT THE RUN RESTED ON (``catalogue``). ``environment`` names the shipped
+catalogue by the hypergumbo version and the family's shipped state; the rest
+of what the analysis read is the files in the user's analysis channels
+(``experiment.catalogue_files``), each with its tier as core's
+``verify-claims`` gives it. ``named`` lists each one: a file ``pull`` wrote
+for a stored assertion by that assertion's hash, any other by the sha256 of
+its bytes, so a reader can see exactly which shared overlays the run had
+installed besides the subject. ``counted`` gives only how many files of each
+family and tier, because the named list is a fingerprint: the community
+files say whom the signer follows, and a hash of one of their own files is
+the same under every key they sign with, which would link the separate keys
+ADR-0068 answer 4 recommends for separate private repositories. No level
+carries a file's name or path. ``files: []`` says the run read no channel
+file, which ``null`` (not disclosed) does not. The subject's own file is
+not listed: the second run adds it to these.
 
 FREE TEXT. ``limitations`` (at most 500 characters) is the one place a signer
 writes prose, so :func:`privacy_warnings` names anything in it shaped like an
@@ -75,6 +93,7 @@ from .identity import Identity
 from .roles import signed_by
 
 __all__ = [
+    "CATALOGUE_FORM",
     "CONCLUSIONS",
     "COUNT_KEYS",
     "DISCLOSURE",
@@ -92,6 +111,7 @@ __all__ = [
 FIELDS = frozenset({
     "subject", "evidence_v", "method", "disclosure", "conclusion",
     "observations", "environment", "observed", "reproduction", "repository",
+    "catalogue",
 })
 EVIDENCE_VERSION = 1
 METHODS = ("dead-code-before-after",)
@@ -107,10 +127,25 @@ DISCLOSURE: Dict[str, Tuple[Optional[str], bool, bool, bool, bool]] = {
     "sanitized": ("exact", True, True, True, False),
     "full": ("exact", True, True, False, True),
 }
+#: level -> how much of the run's catalogue files it carries (see the module
+#: docstring): None, "counted" (per family and tier) or "named" (each file)
+CATALOGUE_FORM: Dict[str, Optional[str]] = {
+    "minimal": None,
+    "quantitative": None,
+    "contextual": "counted",
+    "sanitized": "named",
+    "full": "named",
+}
+#: the tiers a channel file can have; built-in files are named by the version
+CATALOGUE_FILE_TIERS = ("community", "yours", "in_repo")
+#: at most this many files are named, so a record stays under the relays'
+#: 8 KiB evidence cap; a run that read more is published at contextual
+MAX_CATALOGUE_FILES = 30
 MAX_LIMITATIONS = 500
 MAX_TEXT = 200
 MAX_REPRODUCTION = 4000
 
+_FAMILY_RE = re.compile(r"\A[a-z][a-z0-9_]{0,63}\Z")
 _EDGES = (0, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000)
 _PRIVATE = (
     ("an email address", re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")),
@@ -162,11 +197,14 @@ def evidence_body(
     observed: Optional[Sequence[Mapping[str, str]]] = None,
     reproduction: Optional[str] = None, repository: Optional[Mapping[str, str]] = None,
     method: str = METHODS[0],
+    catalogue: Optional[Sequence[Mapping[str, str]]] = None,
 ) -> Dict[str, Any]:
     """The unsigned fields of a record about the assertion ``subject``,
     carrying only what ``disclosure`` allows (see :data:`DISCLOSURE`). Counts
     are given exact and rounded here, before anything signs them, where the
-    level says so."""
+    level says so. ``catalogue`` is every file the run rested on, named
+    (``experiment.catalogue_files``); a level that carries it requires it, and
+    counts it or names it here (:data:`CATALOGUE_FORM`)."""
     if disclosure not in DISCLOSURE:
         raise EnvelopeError(f"disclosure must be one of {', '.join(DISCLOSURE)}")
     form, has_env, has_observed, has_repro, has_repo = DISCLOSURE[disclosure]
@@ -193,8 +231,39 @@ def evidence_body(
         "observed": kept_observed,
         "reproduction": reproduction if has_repro else None,
         "repository": dict(repository) if has_repo and repository is not None else None,
+        "catalogue": _catalogue(CATALOGUE_FORM[disclosure], catalogue),
     }
     return body
+
+
+def _catalogue(form: Optional[str],
+               files: Optional[Sequence[Mapping[str, str]]]) -> Optional[Dict[str, Any]]:
+    if form is None:
+        return None
+    if files is None:
+        raise EnvelopeError("this disclosure level says which catalogue files the run "
+                            "rested on; give them")
+    named = sorted((dict(f) for f in files), key=_file_key)
+    if form == "named":
+        # Two channel files with the same bytes are one entry: the record
+        # names what the run read, not how many copies of it there were.
+        named = list({_file_key(f): f for f in named}.values())
+        if len(named) > MAX_CATALOGUE_FILES:
+            raise EnvelopeError(
+                f"the run rested on {len(named)} catalogue files and a record names at "
+                f"most {MAX_CATALOGUE_FILES}; contextual disclosure counts them instead")
+        return {"form": form, "files": named}
+    counted: Dict[Tuple[str, str], int] = {}
+    for f in named:
+        key = (f["family"], f["tier"])
+        counted[key] = counted.get(key, 0) + 1
+    return {"form": form, "files": [{"family": fam, "tier": tier, "count": n}
+                                    for (fam, tier), n in sorted(counted.items())]}
+
+
+def _file_key(f: Mapping[str, Any]) -> Tuple[str, ...]:
+    return (str(f.get("family")), str(f.get("tier")),
+            str(f.get("assertion", "")), str(f.get("sha256", "")))
 
 
 def build_evidence(
@@ -240,6 +309,14 @@ def describe(record: Envelope) -> str:
                      f"true findings lost {_count(c['true_findings_lost'])} "
                      f"({_count(c['reviewed'])} of {_count(c['reviewed_of'])} reviewed, "
                      f"{obs['adjudication']['method']})")
+    cat = record["catalogue"]
+    if cat is not None:
+        per_tier: Dict[str, int] = {}
+        for f in cat["files"]:
+            per_tier[f["tier"]] = per_tier.get(f["tier"], 0) + f.get("count", 1)
+        parts.append("rested on " + (", ".join(
+            f"{n} {tier}" for tier, n in sorted(per_tier.items()))
+            or "no") + " catalogue file(s) besides the subject")
     parts.append(f"their reading: {record['conclusion']}")
     return "; ".join(parts)
 
@@ -331,3 +408,35 @@ def check_body(envelope: Envelope) -> None:
         _text(repo["commit"], "repository.commit", MAX_TEXT, False)
     elif repo is not None:
         raise EnvelopeError(f"a {level} record carries no repository")
+    _check_catalogue(envelope["catalogue"], level)
+
+
+def _check_catalogue(cat: Any, level: str) -> None:
+    form = CATALOGUE_FORM[level]
+    if form is None:
+        if cat is not None:
+            raise EnvelopeError(f"a {level} record carries no catalogue")
+        return
+    if (not isinstance(cat, dict) or set(cat) != {"form", "files"} or cat["form"] != form
+            or not isinstance(cat["files"], list)):
+        raise EnvelopeError(f"a {level} record's catalogue is {{form: {form!r}, files: [...]}}")
+    files = cat["files"]
+    if form == "named" and len(files) > MAX_CATALOGUE_FILES:
+        raise EnvelopeError(f"a record names at most {MAX_CATALOGUE_FILES} catalogue files")
+    for f in files:
+        if not isinstance(f, dict):
+            raise EnvelopeError("each catalogue file is an object")
+        ident = set(f) - {"family", "tier"}
+        if form == "counted":
+            ok = (ident == {"count"} and isinstance(f["count"], int)
+                  and not isinstance(f["count"], bool) and f["count"] >= 1)
+        else:
+            ok = len(ident) == 1 and ident <= {"assertion", "sha256"} and all(
+                is_sha256(f[k]) for k in ident)
+        if (not ok or not isinstance(f.get("family"), str)
+                or not _FAMILY_RE.match(f["family"])
+                or f.get("tier") not in CATALOGUE_FILE_TIERS):
+            raise EnvelopeError(f"catalogue file {f!r} is not a valid {form} entry")
+    keys = [(f["family"], f["tier"]) if form == "counted" else _file_key(f) for f in files]
+    if keys != sorted(set(keys)):
+        raise EnvelopeError("catalogue files must be sorted and listed once each")

@@ -38,7 +38,8 @@ def _record(subject, ident, level="contextual", conclusion="supports", executed=
         adjudication="human", adjudication_detail="read", limitations="",
         environment={"hypergumbo_version": "1", "catalogue_state": "cd" * 32,
                      "command": "dead-code-maybe"},
-        observed=[PYDANTIC], reproduction="x", repository={"url": "u", "commit": "c"})
+        observed=[PYDANTIC], reproduction="x", repository={"url": "u", "commit": "c"},
+        catalogue=[])
     return prepare_evidence(ident, body, scan=clean_scan)
 
 

@@ -171,7 +171,7 @@ def test_a_persons_agent_is_not_another_author_for_the_policy():
                          counts=counts, adjudication="agent", adjudication_detail="d",
                          environment={"hypergumbo_version": "1", "catalogue_state": "cd" * 32,
                                       "command": "c"},
-                         repository={"url": "u", "commit": "c"})
+                         repository={"url": "u", "commit": "c"}, catalogue=[])
     own = prepare_evidence(agent, body, scan=clean_scan, role="agent", delegation=chain)
     other = prepare_evidence(witness, body, scan=clean_scan)
     assert not passes(Rule(), own, subject)

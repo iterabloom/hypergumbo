@@ -26,6 +26,27 @@ WHAT COMES BACK is the candidate lists, not a judgement: which removed
 candidates were really dead is for the person or agent running it to decide,
 and :mod:`hypergumbo_social.cli` asks.
 
+WITHOUT THE COMMUNITY FILES (``social dead-code``). :func:`without_community`
+runs the same command twice on two copies of the catalogue home, one with
+every file that declares ``provenance: community`` left out of the channels
+and one as it is, so a user sees what everything they pulled and have not
+vouched for changes. The tier is the file's own line, the test core's loaders
+and ``--no-default-overlays`` apply, so a pulled file the user vouched for (by
+deleting that line) stays in both runs, as theirs. Core's own
+``community_frameworks_together`` answers part of this inside one run, for
+definition-based framework rows; a real second run also covers ``usage:``
+rows and the community files of the other analysis channels.
+
+WHAT THE RUN RESTED ON (:func:`catalogue_files`). Every file in the analysis
+channels of the copy the first run read, each with its tier as core's
+``verify-claims`` gives it (``verify_claims.catalogue_tiers``: ``community``
+by its own line, otherwise ``yours``), identified by the assertion it is when
+its bytes are exactly what ``pull`` installs for a stored assertion, and by
+its sha256 otherwise. Never by its name or path: a file name in a user's own
+channel can say what they work on. The second run adds the subject's file to
+exactly these. The evidence record decides how much of this it carries
+(``evidence.CATALOGUE_FORM``).
+
 RELEVANCE. :func:`repo_facts` reads the dependency names a repository's
 manifests declare (``hypergumbo_core.profile.declared_dependency_names``) and
 the languages the profile detects, for ``applies_to.match``: the conditions
@@ -35,6 +56,7 @@ that hold where the experiment ran are the record's ``observed`` field, and
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -43,7 +65,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Set, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from .applies_to import normalize_name
 from .envelope import Envelope
@@ -53,8 +75,11 @@ __all__ = [
     "ExperimentError",
     "Outcome",
     "before_after",
+    "catalogue_files",
+    "declares_community",
     "repo_facts",
     "run_dead_code",
+    "without_community",
 ]
 
 #: (repository, XDG_CONFIG_HOME for the run, seeds view) -> dead_candidates
@@ -69,6 +94,10 @@ class ExperimentError(RuntimeError):
 class Outcome:
     before: Dict[str, str] = field(default_factory=dict)   # candidate id -> label
     after: Dict[str, str] = field(default_factory=dict)
+    #: the analysis-channel files the first run read (:func:`catalogue_files`)
+    catalogue: List[Dict[str, str]] = field(default_factory=list)
+    #: channel-relative names of the files left out of the first run
+    left_out: List[str] = field(default_factory=list)
 
     @property
     def removed(self) -> List[Tuple[str, str]]:
@@ -102,40 +131,136 @@ def _labels(candidates: List[Mapping[str, Any]]) -> Dict[str, str]:
     return {str(c["id"]): f"{c.get('path', '?')}:{c.get('name', '?')}" for c in candidates}
 
 
-def _copy_catalogue(home: Path, dest: Path, skip: str) -> None:
+def declares_community(path: Path) -> bool:
+    """Whether the catalogue file at ``path`` declares ``provenance: community``.
+
+    A file that cannot be read or parsed counts as not community: it stays in
+    every run, where core's loader reports it.
+    """
+    import yaml
+    from hypergumbo_core.yaml_catalogs import declares_community as declares, safe_load_once
+
+    try:
+        return bool(declares(safe_load_once(path.read_text(encoding="utf-8"))))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return False
+
+
+def _copy_catalogue(home: Path, dest: Path,
+                    leave_out: Callable[[Path], bool]) -> List[str]:
+    """Copy ``home`` to ``dest`` without ``social/``, symlinks and every file
+    ``leave_out`` names; return the left-out files, relative to ``home``."""
     dest.mkdir(parents=True)
+    skipped: List[str] = []
     if not home.is_dir():
-        return
+        return skipped
+
+    def ignore(directory: str, names: List[str]) -> List[str]:
+        out = []
+        for name in names:
+            path = Path(directory) / name
+            if path.is_file() and not path.is_symlink() and leave_out(path):
+                skipped.append(path.relative_to(home).as_posix())
+                out.append(name)
+        return out
+
     for entry in sorted(home.iterdir()):
         if entry.name == "social" or entry.is_symlink():
             continue
         if entry.is_dir():
-            shutil.copytree(entry, dest / entry.name, symlinks=False,
-                            ignore=shutil.ignore_patterns(skip))
-        else:
+            shutil.copytree(entry, dest / entry.name, symlinks=False, ignore=ignore)
+        elif not leave_out(entry):
             shutil.copy2(entry, dest / entry.name)
+        else:
+            skipped.append(entry.name)
+    return sorted(skipped)
+
+
+def catalogue_files(
+    config: Path, known: Optional[Mapping[str, str]] = None,
+) -> List[Dict[str, str]]:
+    """The files in the analysis channels of the catalogue home under
+    ``config`` (an ``XDG_CONFIG_HOME``), by family and tier, sorted.
+
+    Each is ``{"family", "tier", "assertion"}`` when the sha256 of its bytes
+    is a key of ``known`` (file sha256 -> assertion hash: what ``pull`` writes
+    for each stored assertion), else ``{"family", "tier", "sha256"}``. The
+    channels are the ones core's results cache keys on
+    (``CHANNEL_STAGE_ANALYSIS``), the only ones ``dead-code-maybe`` reads.
+    """
+    from hypergumbo_core.catalogue_home import user_channel_files
+    from hypergumbo_core.verify_claims import LoadedCatalogueFile, catalogue_tiers
+    from hypergumbo_core.yaml_catalogs import CHANNEL_STAGE_ANALYSIS, YAML_CATALOGS
+
+    environ = {"XDG_CONFIG_HOME": str(config)}
+    loaded = [
+        LoadedCatalogueFile(spec.directory, path, shipped=False, stage="analysis")
+        for spec in YAML_CATALOGS if spec.channel_stage == CHANNEL_STAGE_ANALYSIS
+        for path in user_channel_files(spec.directory, environ)
+    ]
+    known = known or {}
+    out: List[Dict[str, str]] = []
+    for tier, entries in catalogue_tiers(loaded, None).items():
+        for entry in entries:
+            digest = hashlib.sha256(Path(entry["path"]).read_bytes()).hexdigest()
+            record = {"family": entry["family"], "tier": tier}
+            if digest in known:
+                record["assertion"] = known[digest]
+            else:
+                record["sha256"] = digest
+            out.append(record)
+    return sorted(out, key=lambda r: (r["family"], r["tier"],
+                                      r.get("assertion", ""), r.get("sha256", "")))
 
 
 def before_after(
     assertion: Envelope, repo: Path, home: Path, channel: str, file_name: str,
     seeds: str, runner: Runner = run_dead_code,
+    known: Optional[Mapping[str, str]] = None,
 ) -> Outcome:
     """Run dead-code-maybe on ``repo`` without, then with, ``assertion``.
 
     ``home`` is the user's catalogue home, ``channel`` the family's channel
     directory name in it and ``file_name`` the name ``pull`` installs the
-    assertion under.
+    assertion under. ``known`` names stored assertions by the sha256 of their
+    installed text, for :func:`catalogue_files`.
     """
     outcome = Outcome()
     with tempfile.TemporaryDirectory(prefix="hypergumbo-social-") as tmp:
         config = Path(tmp) / "config"
         catalogue = config / "hypergumbo"
-        _copy_catalogue(home, catalogue, file_name)
+        outcome.left_out = _copy_catalogue(home, catalogue,
+                                           lambda path: path.name == file_name)
+        outcome.catalogue = catalogue_files(config, known)
         outcome.before = _labels(runner(repo, config, seeds))
         target = catalogue / channel / file_name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(stamp_community(assertion["payload"]), encoding="utf-8")
         outcome.after = _labels(runner(repo, config, seeds))
+    return outcome
+
+
+def without_community(
+    repo: Path, home: Path, seeds: str, runner: Runner = run_dead_code,
+) -> Outcome:
+    """Run dead-code-maybe on ``repo`` without, then with, the community files.
+
+    ``before`` is the run on a copy of ``home`` with every file that declares
+    ``provenance: community`` left out (named in ``left_out``), ``after`` the
+    run on a copy with them. When ``home`` holds no community file nothing is
+    run and both are empty.
+    """
+    outcome = Outcome()
+    with tempfile.TemporaryDirectory(prefix="hypergumbo-social-") as tmp:
+        without = Path(tmp) / "without"
+        outcome.left_out = _copy_catalogue(home, without / "hypergumbo", declares_community)
+        if not outcome.left_out:
+            return outcome
+        with_them = Path(tmp) / "with"
+        _copy_catalogue(home, with_them / "hypergumbo", lambda path: False)
+        outcome.catalogue = catalogue_files(without)
+        outcome.before = _labels(runner(repo, without, seeds))
+        outcome.after = _labels(runner(repo, with_them, seeds))
     return outcome
 
 

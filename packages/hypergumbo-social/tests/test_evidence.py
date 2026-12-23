@@ -43,6 +43,10 @@ COUNTS = {"before": 120, "after": 101, "removed": 19, "added": 0,
           "true_findings_lost": 0, "reviewed": 19, "reviewed_of": 19}
 ENVIRONMENT = {"hypergumbo_version": "2.1.0", "catalogue_state": "cd" * 32,
                "command": "dead-code-maybe --strict"}
+#: what experiment.catalogue_files gives: two pulled files, one of the user's own
+CATALOGUE = [{"family": "frameworks", "tier": "yours", "sha256": "ee" * 32},
+             {"family": "frameworks", "tier": "community", "assertion": "aa" * 32},
+             {"family": "library_signatures", "tier": "community", "assertion": "bb" * 32}]
 
 
 def body(level="contextual", **over):
@@ -52,7 +56,7 @@ def body(level="contextual", **over):
         "limitations": "one repository", "environment": ENVIRONMENT,
         "observed": [PYDANTIC, {"kind": "runtime", "language": "python", "versions": "3.12"}],
         "reproduction": "class M(BaseModel): ...",
-        "repository": {"url": "u", "commit": "c"}}
+        "repository": {"url": "u", "commit": "c"}, "catalogue": CATALOGUE}
     kwargs.update(over)
     return evidence_body(SUBJECT, **kwargs)
 
