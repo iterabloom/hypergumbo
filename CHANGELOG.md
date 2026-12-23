@@ -15,12 +15,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Added
 
 - **`hypergumbo split-suggest FILE` proposes how to split one long source file into parts, for its reader** ([ADR-0068](docs/adr/0068-split-suggest.md)). It reads a survey and moves nothing.
-  - **Parts** come from the resolved edges between the file's own definitions alone, through a Louvain written in the standard library that gives the same parts on every run of one survey. Hubs go to a `facade` (what stays at the file's path) and a `base`; parts under 200 lines (`--min-part-lines`) merge into their closest neighbour.
-  - **Definitions with no link inside the file** are placed by the other files they share, and say so; the rest are listed as `unconnected`.
-  - **Cycles between parts** are listed with the links that close them, what a cycle costs in the file's language, and the cheapest places to break it; they are never merged.
-  - **What the links could not show is listed beside them, never used as a link:** unresolved calls that name a definition of the file, flagged when the definition would land in another part; definitions the file's text names with no link into them; and the language's known analyzer gaps.
-  - **Move costs** per definition: the other files and test files that use it, for Python the tests that patch it by its dotted name, and its decorators.
-  - A text report by default; `--format json` prints the document (`view: "split_suggest"`, schema 0.1.0).
+  - Parts come from the resolved links between the file's own definitions, the same on every run; cycles between parts are listed, never merged.
+  - Listed beside them: unresolved calls, uses the links miss, and what moving each definition costs. Text by default; `--format json` for the document.
 
 ### Fixed
 
