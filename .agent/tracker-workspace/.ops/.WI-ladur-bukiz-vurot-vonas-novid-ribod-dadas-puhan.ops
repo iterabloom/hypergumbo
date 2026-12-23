@@ -1,0 +1,20 @@
+- op: create  # 7f88
+  at: '2026-12-23T19:07:27Z'  # 7f88
+  by: agent  # 7f88
+  actor: jgstern_agent  # 7f88
+  clock: 1  # 7f88
+  nonce: 7f88  # 7f88
+  data:  # 7f88
+    kind: work_item  # 7f88
+    title: "split-suggest counts a node that marks a site (a route, an event subscriber, an HTTP call) as a definition of the file"  # 7f88
+    status: todo_hard  # 7f88
+    priority: 3  # 7f88
+    parent:  # 7f88
+    tags:  # 7f88
+    - refactoring_leads  # 7f88
+    isbefore: []  # 7f88
+    duplicate_of: []  # 7f88
+    not_duplicate_of: []  # 7f88
+    pr_ref:  # 7f88
+    description: "REPRO (dev ffcc7295e, tree-sitter surveys; everything in ~/hg_wt_scratch/split_uat_1223b/):\n- express lib/application.js (631 lines): \"23 definitions in 632 lines\", \"Opened into their members: ALL /.\" The unit `ALL /` is javascript:lib/application.js:1-632:ALL /:function, origin route-materializer, meta.materialized_from = the file node, and it carries the file node's span, one line past the file's end. A second unit is `event_subscriber:error` (origin event-sourcing-linker, line 603). The coverage sentence is absent, because the file's span counts as covered.\n- koel routes/api.base.php: \"(unknown language; one part is not known for this language)\", \"150 definitions in 165 lines\". Every unit is a route (`DELETE /favorites`; origin php, language null, meta.framework_role route).\n- mitmproxy mitmproxy/utils/emoji.py: one of its two units is `GET https://api.github.com/emojis` (origin http-linker, kind call_site).\n\nMECHANISM. split_suggest/units.py::file_units takes every node of the path that has a span and whose kind is not file, module, package or namespace. A survey also holds nodes that mark a SITE, not a definition: a route registration, an event subscriber or publisher, a message sender or handler, an HTTP or subprocess call. Inside a definition such a node rolls up into it and changes nothing. At the top level of the file, or with the file's own span, it becomes a unit: it is counted as a definition, it can be the dominant unit that gets opened, and its lines count as covered.\n\nEXTENT. Documents: 3 of 257 on the 15 outside repositories (the three above, all no_split). Nodes with a span that a linker or materializer made, in those 15 surveys: 1,057 (event-sourcing-linker 554, message-dispatch-linker 319, message-queue-linker 43, openapi-linker 40, grpc-linker 40, http-linker 29 call_site, subprocess-linker 28 call_site, view-template-linker 3, route-materializer 1), plus 167 route nodes the php analyzer makes in koel. NOT CHECKED: hypergumbo's own survey by origin; analyzers other than php that make route nodes; which meta.framework_role values also sit on real definitions (a handler function may carry one), so the role alone may not be the test.\n\nCLOSE WHEN: on the three files above no unit is a site marker (express lib/application.js names no `ALL /` and no unit past line 631), with a test on a built fixture for each origin listed above, and a test that a real handler function carrying a framework role is still a unit.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # 7f88
+    fields: {}  # 7f88
