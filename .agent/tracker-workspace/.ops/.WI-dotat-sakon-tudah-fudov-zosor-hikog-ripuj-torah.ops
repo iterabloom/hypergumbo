@@ -19,3 +19,18 @@
     pr_ref:  # aa50
     description: "MEASURED (2026-12-23, branch jgstern-agent/fix/split-suggest-uat at 8220205cd; hypergumbo's own repository surveyed with the default backends, tests included: survey.json 868 MB, 700 s, 12 GB to make):\n  hypergumbo split-suggest packages/hypergumbo-core/src/hypergumbo_core/cli.py   -> 40 s wall, 2.9 GB\n  ... analyze/base.py 36 s, py.py 37 s, sketch.py 26 s, forked_workers.py (460 lines) 11 s.\nAgainst tree-sitter surveys of 15 other repositories (45 files) every run took under 6 s.\n\nWHERE THE TIME GOES (cProfile of the cli.py run, 44.9 s under the profiler; ~/hg_wt_scratch/split_uat_1223/profile.txt):\n- 35.1 s in costs.patch_strings: one compiled pattern per definition name, searched in the text of every Python test file the survey names: 283 names, 720,202 calls of re.Pattern.search (34.8 s).\n- 6.0 s loading the survey (json.load of 868 MB).\n- Everything else (units, graph, Louvain, cycles, unseen): under 2 s.\n\nMECHANISM. The patch-string scan is names x test files. One pass per file with a single pattern for the module prefix (`[\"']pkg.mod.` followed by a name), then a lookup of the name found, makes it one search per file.\n\nNOT CHECKED: memory (2.9 GB is the loaded survey; whether the command needs all of it loaded); repositories larger than this one; whether the 6 s load can be avoided by reading only the file's nodes and edges.\n\nCLOSE WHEN: the patch-string scan makes one pass per test file, a test pins that its result is unchanged on a fixture with several names in one file, and the cli.py run above is re-timed with the figure recorded here."  # aa50
     fields: {}  # aa50
+- op: update  # 4042
+  at: '2026-12-23T11:30:23Z'  # 4042
+  by: agent  # 4042
+  actor: jgstern_agent  # 4042
+  clock: 2  # 4042
+  nonce: '4042'  # 4042
+  set:  # 4042
+    status: done  # 4042
+- op: discuss  # 5495
+  at: '2026-12-23T11:30:23Z'  # 5495
+  by: agent  # 5495
+  actor: jgstern_agent  # 5495
+  clock: 3  # 5495
+  nonce: '5495'  # 5495
+  message: "DONE in PR #2774 (dev d6b2bbbbe, 2026-12-23).\n\nCLOSE CONDITION, POINT BY POINT.\n- One pass per test file: costs.patch_strings compiles one pattern for the quoted module prefix and reads the names off the text after it; a name holding a character that is not a word character or a dot keeps its own pattern.\n- A test pins the result: test_patch_strings_one_pass_agrees_with_one_search_per_name holds it to the one-search-per-name rule over 1,500 generated inputs (dotted names, prefixes of other names, several names in one file); over 300 of them produce hits (asserted). Mutating the scan (dropping the dot from what may follow a name) turned it and test_patch_strings_find_the_quoted_dotted_name red. test_patch_strings_search_each_file_once_whatever_the_number_of_names failed before the change (50 patterns compiled for 50 names) and passes now (1).\n- Re-timed, same command, same survey (hypergumbo's own, 868 MB): `hypergumbo split-suggest packages/hypergumbo-core/src/hypergumbo_core/cli.py . --input <survey>` -> 9.25 s on merged dev (7.9 s on the branch); 40 s before. The patch-string results of the before and after runs are equal except `_discover_input_file`, which gained one file: a test added the same day patches it by name.\n\nNOT ASSERTED: anything about memory (2.9 GB, the loaded survey) or the 6 s the survey takes to load; repositories larger than this one.\nRESIDUAL: none filed. The load time and memory were listed as NOT CHECKED in this item and stay unexamined."  # 5495
