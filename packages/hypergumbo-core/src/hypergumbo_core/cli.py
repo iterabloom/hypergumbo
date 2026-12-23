@@ -9333,7 +9333,9 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
     report (``--format text``, the default) or the ``split_suggest`` document
     (``--format json``). ``--out`` also writes what was printed. The file's own
     text and the survey's test files are read from under the repository root
-    for the checks that are not edges (unrecorded uses, patch strings).
+    for the checks that are not edges (unrecorded uses, patch strings). A path
+    that resolves outside the root (``..``, a symlink) is not read: the survey
+    names those paths, and a survey can come from someone else.
     """
     from .split_suggest import report as split_report
     from .split_suggest import text as split_text
@@ -9357,8 +9359,10 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
 
     def read_text(relative: str) -> str | None:
         try:
-            return (repo_root / relative).read_text(encoding="utf-8", errors="replace")
-        except OSError:
+            inside = (repo_root / relative).resolve()
+            inside.relative_to(repo_root)
+            return inside.read_text(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
             return None
 
     try:

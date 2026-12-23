@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ADR-0068: `hypergumbo split-suggest` — Proposing How To Split One Long File, For The Reader
 
-Status: Proposed (2026-12-16; owner asked for the ADR first and for implementation)
+Status: Accepted (2026-12-23, owner approval; proposed 2026-12-16)
 Date: 2026-12-16
 Related: [ADR-0064](0064-shared-call-resolution.md) ("unresolved beats a guess"), [ADR-0065](0065-jank-churn-over-history.md) (a consumer subcommand's shape; joins never blended into one score), [ADR-0049](0049-deferred-crossings-are-disclosed-not-minted.md) (disclose, do not mint), [ADR-0037](0037-edge-resolution-semantics.md) (what `is_resolved` means), spec Appendix C (the read-view envelope)
 Implementation item: WI-rizur
@@ -113,6 +113,9 @@ dispatch, a table of callbacks) can hide a cycle.
 An unresolved call (`is_resolved: false`) whose callee name matches a
 definition of the file is listed with its caller, line and candidates, and
 flagged `may_cross` when a candidate sits in another part than the caller.
+A definition whose lines lie inside a function or method (a nested function, a
+class defined in a function) is no candidate, since no call from outside that
+function can reach it; a method of a top-level type is one.
 It never becomes a link: that would be the guess ADR-0064 rules out, and
 `unresolved_call_hops` says such pairs "join no emitted edge". An unresolved
 edge marked `superseded_by` (the twin a second resolver pass leaves beside a
@@ -149,6 +152,9 @@ re-export or a new import), for Python the test files that name it in a
 string (`"pkg.mod.name"`, the target of `mock.patch`, found by a text scan
 and labelled so), and the decorators it carries (registration order moves
 with the import order).
+The scan reads the test files the survey names, under the repository root
+only: a path that resolves outside it (`..`, a symlink) is not read, because
+a survey can come from someone else.
 
 ### 7. Languages: v1 is evaluated on nine
 

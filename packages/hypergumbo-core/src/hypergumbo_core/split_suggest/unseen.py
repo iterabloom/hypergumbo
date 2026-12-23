@@ -13,7 +13,11 @@ link: the analyzer declined to choose, and choosing here would be the guess
 ADR-0064 rules out (``super().x()`` and a method of the same name in a base
 class elsewhere look the same by name). A call is ``may_cross`` when a
 candidate sits in another part than the caller, which is the case a reader
-should check before moving either. An edge marked ``meta.superseded_by`` is
+should check before moving either. A node whose lines lie inside a function
+or method (a nested function, a class defined in a function and its methods)
+is no candidate: no call from outside that function can reach it, and a call
+elsewhere to another ``helper`` or ``read_text`` would name it by accident. A
+method of a top-level type stays one. An edge marked ``meta.superseded_by`` is
 the twin a second resolver pass leaves beside a resolved edge; it is skipped
 and counted.
 
@@ -35,8 +39,8 @@ import re
 from typing import Any, Mapping, Sequence
 
 from ..member_names import member_short_name
-from .graph import Link
-from .units import FileUnits
+from .graph import CALLABLE_KINDS, Link
+from .units import FileUnits, span_of, strictly_inside
 
 #: Edge types whose unresolved form names a callee.
 CALL_FAMILY: frozenset[str] = frozenset({"calls", "instantiates"})
@@ -80,16 +84,28 @@ def _callee(edge: Mapping[str, Any]) -> str:
     return name if isinstance(name, str) else ""
 
 
+def inside_a_callable(nodes: Sequence[Mapping[str, Any]], fu: FileUnits) -> set[str]:
+    """Ids of the file's nodes whose lines lie inside a function or method."""
+    spans = {
+        str(n.get("id")): (span, n.get("kind")) for n in nodes
+        if str(n.get("id")) in fu.unit_of and (span := span_of(n)) is not None
+    }
+    holders = [span for span, kind in spans.values() if kind in CALLABLE_KINDS]
+    return {node_id for node_id, (span, _) in spans.items()
+            if any(strictly_inside(span, holder) for holder in holders)}
+
+
 def unresolved_calls(
     nodes: Sequence[Mapping[str, Any]], edges: Sequence[Mapping[str, Any]],
     fu: FileUnits, part_of: Mapping[str, str],
 ) -> dict[str, Any]:
     """Kind 1: the file's unresolved calls, and those naming a definition here."""
     names: dict[str, set[str]] = {}
+    unreachable = inside_a_callable(nodes, fu)
     for n in nodes:
         unit = fu.unit_of.get(str(n.get("id")))
         name = n.get("name")
-        if unit is not None and isinstance(name, str):
+        if unit is not None and isinstance(name, str) and str(n.get("id")) not in unreachable:
             names.setdefault(short_name(name), set()).add(unit)
     total = superseded = 0
     calls: list[dict[str, Any]] = []
