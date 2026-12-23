@@ -17,11 +17,23 @@ WHAT EVERY PAYLOAD SAYS, whatever it found:
   ``verdict_at_other_floors``: the same two answers at a third of the floor
   and at three times it (:func:`other_floors`). The grouping does not depend
   on the floor, so it is made once and placed three times;
-* ``cut_links``: every same-file link the split turns into an import;
+* ``cut_links``: every same-file link the split turns into an import, and
+  in the summary whose they are: the facade's own (``cut_links_from_facade``:
+  the facade is the part that imports the others, by design), those that lead
+  into the base (``cut_links_into_base``) and the rest, between the other
+  parts (``cut_links_between_parts``). Read whole, the count of cut links
+  says how tangled the proposal is only where there is no facade and no base;
 * ``acyclic`` and ``acyclic_over``: a cycle is reported, never merged, and
   "acyclic" is a statement about the links that were seen;
 * ``opened_types``: types opened into their members (:mod:`.units`), so a
-  reader knows the proposal changes a type, not only a module;
+  reader knows the proposal changes a type, not only a module; each unit
+  that came out of one names it (``member_of``);
+* ``dominant_unit``: the one definition that holds most of the lines in
+  definitions and was not opened, or null. No part can be smaller than it;
+* ``types_apart``: types listed in another part than members of theirs, and
+  what that costs in the language (:mod:`.members`);
+* ``stand_in_nodes``: how many of the file's nodes mark a site and are no
+  definition (:mod:`.units`);
 * ``file_lines``, ``lines_in_definitions`` and ``lines_outside_definitions``:
   a proposal covers the definitions the survey records, not the file. Lines
   in no definition (module-level statements, or most of a file whose
@@ -41,8 +53,10 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Any, Mapping, Sequence
 
-from . import costs, cycles, graph, units, unseen
+from . import costs, cycles, graph, members, units, unseen
 from .partition import (
+    BASE,
+    FACADE,
     HUB_PARTS,
     MIN_PART_LINES,
     UNCONNECTED,
@@ -64,7 +78,16 @@ WEAK_MODULARITY = 0.3
 
 
 class SplitError(ValueError):
-    """The survey cannot answer for the file asked about."""
+    """The survey cannot answer for the file asked about.
+
+    ``stand_ins`` is how many nodes of the file mark a site and declare
+    nothing (:mod:`.units`): a file of route registrations has many of those
+    and no definition, and the refusal says so instead of guessing.
+    """
+
+    def __init__(self, message: str, stand_ins: int = 0) -> None:
+        super().__init__(message)
+        self.stand_ins = stand_ins
 
 
 def verdict(part_lines: Sequence[int], floor: int, modularity: float) -> str:
@@ -124,8 +147,7 @@ def build(
     fu = units.file_units(nodes, path)
     if not fu.units:
         raise SplitError(
-            f"the survey holds no definitions with a line span in {path!r}"
-        )
+            f"the survey holds no definitions with a line span in {path!r}", fu.stand_ins)
     fg = graph.build(nodes, edges, fu)
     grouping = group(fg)
     elsewhere = []
@@ -139,7 +161,15 @@ def build(
     proposal = place(fu, fg, grouping, min_part_lines)
     cut = cycles.cut_links(fg.links, proposal.part_of)
     lines_of = {p.id: p.lines for p in proposal.parts}
-    found = cycles.find(cut, proposal.part_of, fu.language, lines_of)
+    found = cycles.find(cut, proposal.part_of, fu.language, lines_of, fu.owner_of)
+    role_of = {p.id: p.role for p in proposal.parts}
+    from_facade = sum(1 for link in cut if role_of[proposal.part_of[link.src_unit]] == FACADE)
+    into_base = sum(1 for link in cut if role_of[proposal.part_of[link.dst_unit]] == BASE
+                    and role_of[proposal.part_of[link.src_unit]] != FACADE)
+    apart = members.apart(edges, fu, proposal.part_of)
+    by_unit = {u.id: u for u in fu.units}
+    dominant = by_unit.get(fu.dominant or "")
+    unit_lines = sum(u.lines for u in fu.units)
     calls = unseen.unresolved_calls(nodes, edges, fu, proposal.part_of)
     not_seen = unseen.mentioned_without_link(fu, fg.links, source)
     unit_costs = costs.unit_costs(nodes, edges, fu, read_text)
@@ -162,6 +192,8 @@ def build(
             "imported_by": sorted(imported_by.get(part.id, set())),
             "move_costs": costs.part_costs((u.id for u in part.units), unit_costs),
             "units": [{**u.as_dict(), "placed_by": proposal.placed_by[u.id],
+                       "member_of": (fu.owner_of.get(u.id)
+                                     if fu.owner_of.get(u.id) != u.id else None),
                        "costs": unit_costs[u.id]} for u in part.units],
         })
     file_lines = len(source.splitlines()) if source is not None else None
@@ -181,7 +213,7 @@ def build(
         },
         "summary": {
             "units": len(fu.units),
-            "unit_lines": sum(u.lines for u in fu.units),
+            "unit_lines": unit_lines,
             "file_lines": file_lines,
             "lines_in_definitions": in_definitions,
             "lines_outside_definitions": (
@@ -195,6 +227,9 @@ def build(
             "modularity": round(proposal.modularity, 4),
             "same_file_links": len(fg.links),
             "cut_links": len(cut),
+            "cut_links_from_facade": from_facade,
+            "cut_links_into_base": into_base,
+            "cut_links_between_parts": len(cut) - from_facade - into_base,
             "cycles": len(found),
             "acyclic": not found,
             "acyclic_over": "resolved_same_file_links",
@@ -203,12 +238,19 @@ def build(
             "placed_by_fingerprint": placed["fingerprint"],
             "placed_by_none": placed["none"],
             "nodes_without_span": fu.no_span,
+            "stand_in_nodes": fu.stand_ins,
+            "types_apart_from_members": len(apart),
             "unresolved_calls": calls["unresolved_calls"],
             "unresolved_naming_a_definition_here": calls["naming_a_definition_here"],
             "unresolved_may_cross": calls["may_cross"],
             "mentioned_without_link": len(not_seen["units"]) if not_seen["checked"] else None,
         },
         "opened_types": fu.opened_types,
+        "dominant_unit": None if dominant is None else {
+            "id": dominant.id, "name": dominant.name, "kind": dominant.kind,
+            "lines": dominant.lines, "share": round(dominant.lines / unit_lines, 4),
+        },
+        "types_apart": {"cost": members.cost(cycles.split_unit(fu.language)), "types": apart},
         "parts": parts,
         "cut_links": [link.as_dict() for link in cut],
         "cycles": found,

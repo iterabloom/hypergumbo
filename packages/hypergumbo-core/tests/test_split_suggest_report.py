@@ -277,7 +277,7 @@ def test_text_report_names_parts_cycles_calls_and_costs() -> None:
     out = text.render(_payload_with_everything())
     assert out.startswith("split-suggest: pkg/big.py (python; one part is a module)\n")
     assert "Nothing is moved." in out
-    assert "lazy_import_fixes; cheapest break" in out
+    assert "lazy_import_fixes; no cycle is left without part-" in out
     assert "10 calls from this file not bound to a definition; 10 name a definition here" in out
     assert "... and 2 more (see --format json)" in out
     assert "0 definitions without a link in" in out

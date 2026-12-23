@@ -54,7 +54,35 @@ measurement. The two objectives are never blended into one score.
 The units are the file's top-level definitions (members roll up to their
 type; a type covering 80% or more of the file's units is opened into its
 members, the one-class file of Java, C# and PHP; `file`, `module`, `package`
-and `namespace` nodes hold definitions and are not units). The links are the
+and `namespace` nodes hold definitions and are not units).
+
+Only a kind that holds members is opened (the symbol-kind registry's
+container kinds). A function is never opened, whatever it covers: a nested
+function reads its enclosing function's locals and cannot move to another
+module. On a planted file of one function holding twelve closures the
+command had read "split" over two parts of closures; on 12 of 257 files of
+the second trial it had opened a function (10 JavaScript and TypeScript test
+files through their outer `describe` callback). The same holds for a file
+wrapped whole in an immediately-invoked function: the survey records it as
+one anonymous function, as it records a callback, and telling the two apart
+would rest on the name an analyzer gives it. When one definition holds 80%
+or more of the lines in definitions and is not opened, the payload names it
+(`dominant_unit`) and the report says that no part can be smaller than it.
+
+A node that stands in for a SITE is not a unit: a route registration, an
+event subscriber or publisher, a message sender or handler, an HTTP or
+subprocess call (ADR-0031 Class B). The test is the node's truthy
+`protocol_origin`, the mark ADR-0031 gives such a node and the spec validator
+enforces both ways; `meta.framework_role` is not the test, since a real
+declaration can carry one (a proto `rpc`). Such a node is counted
+(`stand_in_nodes`), covers no line and gives no link. Before this rule a
+route materialized from a file node carried the file's span, became the
+dominant unit and was "opened" (express `lib/application.js`: "23 definitions
+in 632 lines" of a 631-line file), and a file of 150 route registrations read
+as 150 definitions; a file that holds only such nodes is now refused, with
+their count. Six same-file links on 276 trial files ran through such a node.
+
+The links are the
 resolved edges between two units of the file: `calls`, `instantiates`,
 `references`, `decorated_by`, `extends`, `inherits`, `implements`,
 `module_attr_ref`, `dispatches_to`, `wraps`, `uses`. `contains` and
@@ -125,7 +153,17 @@ with the links that close it, whether each binds at **load** time (a
 decorator, a base type, a use whose source is not a function or method) or
 at **call** time, its consequence in the file's language, and break
 candidates (each direction between two parts of the cycle, fewest links
-first). There is no merge flag. Merging undoes the objective: on `cli.py`
+first) and a break set: directions whose removal leaves the cycle's parts
+with no cycle, with the fewest links of any such set and, among those, the
+fewest at load time. Between two parts one direction is the break set. Among
+three or more, one direction seldom breaks anything: of 24 such cycles on the
+second trial's 309 files (this repository's `cli.py` among them) the
+direction with the fewest links left a cycle in 23, and in 5 of the 8 that
+were enumerated it was in no smallest breaking set. So the text names the
+break set and calls no single direction a break. The set is exact, from a
+table over the subsets of the cycle's parts, for cycles of up to 12 parts;
+above that it is null and the text names the direction with the fewest links
+as no more than that. There is no merge flag. Merging undoes the objective: on `cli.py`
 merging the cycles put 49% of the file back into one part. What a cycle costs
 depends on what a part is:
 
@@ -138,6 +176,14 @@ depends on what a part is:
 | `type_same_package` | Java, Kotlin, Scala, C# | `none` |
 | `header_source_pair` | C, C++ | `needs_complete_type` with a load-time link; else `needs_forward_declaration` |
 | `file_autoloaded` | PHP | `none` |
+
+A cycle whose closing links all run between units that came out of ONE
+opened type is `within_one_type`, wherever the table's answer would have been
+a cost: the parts are pieces of a type, its methods reach each other through
+the instance, and no piece imports another, whatever the pieces become (a
+mixin, a helper type). Each such unit names its type (`member_of`), and where
+a part is not already a type the report says that a part holding members of
+an opened type would be a new type, not a module.
 
 `acyclic` is said over what was seen (`acyclic_over:
 "resolved_same_file_links"`): an edge the analyzer never recorded (getattr
@@ -182,6 +228,19 @@ rule placed), `opened_types`, `parts` (each with its role, units and
 `imported_by`), `cut_links` and `cycles`. The text report and the move costs
 (section 6a) follow in the same release.
 
+The summary says whose the cut links are: `cut_links_from_facade` (the facade
+imports every part by design; a link from the facade into the base counts
+here), `cut_links_into_base` and `cut_links_between_parts`. The one count read
+whole misleads wherever there is a facade: on 33 of this repository's 37
+files that read `split`, 80% or more of the cut links were the facade's or
+led into the base (median 92%), and on `cli.py` 21 of 229 ran between the
+other parts.
+
+`types_apart` lists each type, not opened, that sits in another part than
+members of its own, with how many and where, and `cost`: what that costs in
+the language (section 7). It reads the survey's `contains` edges from a type
+to a unit; `contains` stays no link.
+
 The summary also says how much of the file the proposal covers:
 `file_lines`, `lines_in_definitions` (the union of the units' spans) and
 `lines_outside_definitions`, null when the file's text was not read. A
@@ -225,6 +284,18 @@ What each analyzer emits for this command (one small fixture per language,
 
 Outside Python, reads of a module-level variable were not edges on any
 fixture, so variables are placed by fingerprint or left `unconnected`.
+
+Where methods are units of their own (Rust, Go), the links alone place them,
+and a type can land apart from most of its methods: in all 18 Rust files of
+the second trial that read `split` or `weak_structure` (one struct in the
+facade, 43 of its 50 methods elsewhere). The partition is not changed for
+it: keeping a type with its methods would be a second objective, and would
+leave a one-type Rust file with nothing to cut, the case a Java class is
+opened for. It is reported (`types_apart`, section 6) with its cost by what a
+part is: `wider_field_visibility` for a module of the same crate (a method
+in a sibling module reaches a struct's private fields only if they are made
+`pub(super)` or wider), `none` for a file of the same package, `unknown`
+elsewhere.
 
 The command on one real long file per language (surveyed alone, pinned to a
 tag; units / parts / modularity / same-file links / cut links / cycles /
@@ -289,7 +360,10 @@ edges grouped by file).
 - Replay this repository's past splits of long files from the commit before
   each, scored by pairwise same-part agreement (symbols joined on
   `fingerprint`, since `stable_id` changes when a file moves).
-- The nine languages on more than one file each.
+- The nine languages on more than one file each. A second trial
+  (2026-12-23: 257 proposals on 15 repositories, 52 on this one) ran ten
+  languages without a failure; in C# and PHP every file read `no_split`
+  (none above 660 lines), so no split in either was read.
 
 ## Consequences
 

@@ -2,10 +2,15 @@
 """The ``split_suggest`` payload as a report a person reads in a terminal.
 
 The JSON is the record; this is the reading of it. It opens with what the
-proposal is (the objective, that nothing moves, how many parts and how many
-links become imports), how much of the file lies in no definition and how
-the definitions were placed, then one line per part, then what could make the
-split unsafe: cycles, unresolved calls that may cross, definitions the text
+proposal is (the objective, that nothing moves, how many parts, how many
+links become imports and whose they are: a facade imports every part by
+design, so its own imports are told apart from the links between the other
+parts), how much of the file lies in no definition and how the definitions
+were placed, the types that were opened and the one definition that is most
+of the file if there is one, then one line per part, then what could make
+the split unsafe: cycles (with the links to cut so that none is left, never
+a single direction called a break when it is not one), types listed apart
+from their members, unresolved calls that may cross, definitions the text
 names with no link into them, and the units most expensive to move. Every
 name that came from the survey or the file passes through
 :func:`~hypergumbo_core.terminal_text.visible`, since a name is the file's own
@@ -32,6 +37,15 @@ PART_IS: dict[str, str] = {
     "file_autoloaded": "a file the autoloader loads",
 }
 
+#: What a member in another part than its type costs, in words, by the
+#: payload's ``types_apart.cost`` identifier (:func:`..members.cost`).
+MEMBER_COST: dict[str, str] = {
+    "wider_field_visibility": "In Rust a method in another module reaches its type's private "
+                              "fields only if they are made pub(super) or wider.",
+    "none": "Files of one package share its names, so this costs nothing.",
+    "unknown": "What that costs in this language is not known to this command.",
+}
+
 
 def _word(count: int, word: str) -> str:
     """``file`` for one, ``files`` otherwise."""
@@ -47,6 +61,35 @@ def _names(units: list[Mapping[str, Any]], shown: int = 3) -> str:
     biggest = sorted(units, key=lambda u: (-u["lines"], u["start_line"]))[:shown]
     text = ", ".join(visible(u["name"]) for u in biggest)
     return text + (f" and {len(units) - shown} more" if len(units) > shown else "")
+
+
+def _whose(s: Mapping[str, Any]) -> str:
+    """How the cut links divide, when a facade or a base takes some of them."""
+    said = []
+    if own := s["cut_links_from_facade"]:
+        said.append(f"{own} {'is' if own == 1 else 'are'} the facade's own")
+    if base := s["cut_links_into_base"]:
+        said.append(f"{base} {'leads' if base == 1 else 'lead'} into the base")
+    if not said:
+        return "."
+    rest = s["cut_links_between_parts"]
+    said.append(f"{rest} {'runs' if rest == 1 else 'run'} between the other parts")
+    return ": " + ", ".join(said) + "."
+
+
+def _cycle(c: Mapping[str, Any]) -> str:
+    """One cycle: its parts, what it costs, and what would leave none."""
+    if c["break_set"] is None:
+        low = c["break_candidates"][0]
+        cut = (f"no set of links to cut was looked for among {len(c['parts'])} parts; the "
+               f"direction with the fewest links is {low['from_part']} -> {low['to_part']} "
+               f"({_n(low['links'], 'link')})")
+    else:
+        cut = "no cycle is left without " + ", ".join(
+            f"{b['from_part']} -> {b['to_part']} ({_n(b['links'], 'link')}, "
+            f"{b['load_links']} at load time)" for b in c["break_set"])
+    return (f"  {' <-> '.join(c['parts'])}: {c['consequence']}; {cut}; "
+            f"merged would be {c['merged_lines']:,} lines")
 
 
 def _more(total: int, shown: int) -> list[str]:
@@ -67,7 +110,7 @@ def render(payload: Mapping[str, Any]) -> str:
         f"{_n(s['units'], 'definition')} in {s['unit_lines']:,} "
         f"{_word(s['unit_lines'], 'line')} -> {_n(s['parts'], 'part')} "
         f"(modularity {s['modularity']}). {s['cut_links']} of {s['same_file_links']} "
-        "same-file links would become imports.",
+        f"same-file links would become imports{_whose(s)}",
     ]
     floor = payload["settings"]["min_part_lines"]
     if s["verdict"] == "no_split":
@@ -103,8 +146,18 @@ def render(payload: Mapping[str, Any]) -> str:
         out.append(f"{s['placed_by_below_floor']} more are in groups below {floor} lines that "
                    "link to no other part; they stay in the file (the facade).")
     if payload["opened_types"]:
-        out.append("Opened into their members: "
-                   + ", ".join(visible(t) for t in payload["opened_types"]) + ".")
+        a_part = PART_IS.get(payload["split_unit"])
+        out.append(
+            "Opened into their members: "
+            + ", ".join(visible(t) for t in payload["opened_types"]) + "."
+            + ("" if payload["split_unit"] == "type_same_package" else
+               " A part that holds members of an opened type would be a new type (a helper, "
+               "a mixin)" + (f", not {a_part}." if a_part else ".")))
+    if (big := payload["dominant_unit"]) is not None:
+        out.append(
+            f"One definition, {visible(big['name'])} ({big['kind']}), holds {big['lines']:,} of "
+            f"the {s['unit_lines']:,} lines in definitions: no part can be smaller than it, "
+            "and this command does not cut inside a definition.")
     out += ["", "Parts"]
     for p in payload["parts"]:
         extra = []
@@ -119,11 +172,19 @@ def render(payload: Mapping[str, Any]) -> str:
     out += ["", "Cycles between parts"]
     if not payload["cycles"]:
         out.append("  None among the links seen (resolved same-file links only).")
-    for c in payload["cycles"]:
-        best = c["break_candidates"][0]
-        out.append(f"  {' <-> '.join(c['parts'])}: {c['consequence']}; cheapest break "
-                   f"{best['from_part']} -> {best['to_part']} ({_n(best['links'], 'link')}, "
-                   f"{best['load_links']} at load time); merged would be {c['merged_lines']:,} lines")
+    out += [_cycle(c) for c in payload["cycles"]]
+
+    apart = payload["types_apart"]
+    if apart["types"]:
+        out += ["", "Types apart from their members",
+                f"  {_n(len(apart['types']), 'type')} "
+                f"{'has' if len(apart['types']) == 1 else 'have'} members in another part "
+                f"than the type. {MEMBER_COST[apart['cost']]}"]
+        for t in apart["types"][:SHOWN]:
+            where = ", ".join(f"{part} {count}" for part, count in t["elsewhere"].items())
+            out.append(f"  - {visible(t['name'])} ({t['part']}): {t['members_elsewhere']} of "
+                       f"{_n(t['members'], 'member')} elsewhere: {where}")
+        out += _more(len(apart["types"]), SHOWN)
 
     calls = payload["unresolved_calls"]
     out += ["", "Unresolved calls",

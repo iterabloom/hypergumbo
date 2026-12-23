@@ -9398,6 +9398,9 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
     except split_report.SplitError as exc:
         why = (f"no file {rel!r} under {repo_root}; FILE is relative to the repository root"
                if source is None else
+               f"{rel!r} is there, and the survey records {exc.stand_ins} route, event or "
+               "call-site markers in it, which declare nothing a split could move"
+               if exc.stand_ins else
                f"{rel!r} is there, but the survey records no definition in it "
                "(an empty file, a file the survey left out, or a survey older than the file)")
         print(f"hypergumbo split-suggest: {visible(str(exc))}: {visible(why)}", file=sys.stderr)
