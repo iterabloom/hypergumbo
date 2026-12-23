@@ -19,6 +19,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - Listed beside them: unresolved calls, uses the links miss, and what moving each definition costs. Text by default; `--format json` for the document.
   - It says when a file has no real split (and what a floor three times smaller or larger would say), how much of the file its definitions cover, and how each was placed.
   - It counts only definitions (not route or event markers), opens types but never a function, names the links to cut so that no cycle is left, and says whose the cut links are and which types sit apart from their methods.
+  - With no survey of the tree as it is now, it names the newest earlier one in the cache, for `--input`.
 
 ### Fixed
 

@@ -1474,6 +1474,40 @@ def _get_results_cache_dir(
     return cache_dir
 
 
+def surveys_of_other_states(repo_root: Path) -> list[Path]:
+    """Cached surveys of ``repo_root`` that a read command does not find, newest first.
+
+    A read command looks under one key: the state of the tree as it is now,
+    the run settings, and this build of the analyzers
+    (:func:`_get_results_cache_dir`). Any edit to any file changes the first,
+    and an upgrade changes the last, so a survey made a minute ago can be in
+    the cache and not be found. This lists those: every survey under the same
+    repository and the SAME run settings (the key's suffix after the state
+    hash: backends, traced dependencies, catalogue channels, config,
+    excludes), in another state's folder or under another build's. A survey
+    made with other settings is left out, since it answers a different
+    question. A command that refuses for want of a survey names the newest,
+    so the user can pass it to ``--input`` knowing what it is. An unreadable
+    cache gives an empty list: this only ever adds to a message.
+    """
+    from .survey_io import find_survey_in_dir
+
+    try:
+        current = _get_results_cache_dir(repo_root)
+        settings = current.parent.name[16:]
+        found: list[tuple[float, str, Path]] = []
+        for state_dir in current.parent.parent.iterdir():
+            if not state_dir.is_dir() or state_dir.name[16:] != settings:
+                continue
+            for build_dir in state_dir.iterdir():
+                survey = find_survey_in_dir(build_dir) if build_dir.is_dir() else None
+                if survey is not None and build_dir != current:
+                    found.append((survey.stat().st_mtime, str(survey), survey))
+    except OSError:
+        return []
+    return [survey for _, _, survey in sorted(found, key=lambda f: (-f[0], f[1]))]
+
+
 #: Every model a runtime command loads, in the order install fetches them.
 EMBEDDING_MODELS: tuple[str, ...] = (_EMBEDDING_MODEL,)
 

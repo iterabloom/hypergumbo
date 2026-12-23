@@ -9367,10 +9367,24 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
     repo_root = Path(args.path).resolve()
     survey = Path(args.input) if args.input else _discover_input_file(repo_root)
     if survey is None:
-        print(f"hypergumbo split-suggest: no survey found for {visible(str(repo_root))}; "
-              "run 'hypergumbo survey' there first (a survey is cached per repository "
-              "root and per set of backends, so with the same --backend flags), "
-              "or pass --input", file=sys.stderr)
+        from datetime import datetime
+
+        from .sketch_embeddings import surveys_of_other_states
+
+        earlier = surveys_of_other_states(repo_root)
+        if earlier:
+            made = datetime.fromtimestamp(earlier[0].stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+            print(f"hypergumbo split-suggest: no survey of {visible(str(repo_root))} as it is "
+                  f"now. The newest one in the cache was made {made}, and a file of the "
+                  "repository, or hypergumbo itself, has changed since:\n"
+                  f"  {visible(str(earlier[0]))}\n"
+                  "Pass it with --input to read the repository as it was then, or run "
+                  "'hypergumbo survey' again.", file=sys.stderr)
+        else:
+            print(f"hypergumbo split-suggest: no survey found for {visible(str(repo_root))}; "
+                  "run 'hypergumbo survey' there first (a survey is cached per repository "
+                  "root and per set of backends, so with the same --backend flags), "
+                  "or pass --input", file=sys.stderr)
         return 2
     behavior_map = _load_command_substrate(survey)
     target = Path(args.file)
