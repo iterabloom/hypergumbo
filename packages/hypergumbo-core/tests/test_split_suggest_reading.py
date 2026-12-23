@@ -5,7 +5,8 @@ A proposal can be sound as arithmetic and still mislead: a route counted as a
 definition, a function "opened" into closures that cannot move, a "break"
 that leaves the cycle, a count of cut links that hides that most are the
 facade's own, a type listed apart from its methods with no word on what that
-costs, and a class's two halves given the cost of two modules. Each test here
+costs, a class's two halves given the cost of two modules, and a refusal that
+says "no survey" when one of an earlier state is in the cache. Each test here
 builds the case by hand and checks what the document and the text say of it.
 The helpers are ``test_split_suggest.py``'s.
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import random
 from pathlib import Path
 from typing import Any
@@ -437,3 +439,96 @@ def test_a_type_opened_inside_an_opened_type_belongs_to_the_outer_one() -> None:
     fu = units.file_units([outer, inner, a, b, extra], F)
     assert fu.opened_types == ["Outer", "Outer.Inner"]
     assert {fu.owner_of[n["id"]] for n in (outer, inner, a, b)} == {outer["id"]}
+
+
+# ---------------------------------------------------------------- a survey of another state
+
+
+def _cache_a_survey(repo: Path, monkeypatch: pytest.MonkeyPatch, cache: Path,
+                    state: str, identity: str = "id0", when: float = 1_800_000_000.0) -> Path:
+    """Write a survey where one of another state of ``repo`` would be cached."""
+    from hypergumbo_core.sketch_embeddings import _get_results_cache_dir
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    current = _get_results_cache_dir(repo)
+    suffix = current.parent.name[16:]
+    home = current.parent.parent / (state + suffix) / identity
+    home.mkdir(parents=True, exist_ok=True)
+    survey = home / "survey.json"
+    nodes, edges = two_features()
+    survey.write_text(json.dumps({"nodes": nodes, "edges": edges}))
+    os.utime(survey, (when, when))
+    return survey
+
+
+def test_the_refusal_names_the_survey_of_an_earlier_state(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Any edit to any file changes the key the cached survey is found under.
+    The survey made before the edit is still in the cache: the message says
+    so and names it, the newest first, so ``--input`` can read it."""
+    repo = tmp_path / "repo"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "pkg" / "big.py").write_text("x = 1\n")
+    older = _cache_a_survey(repo, monkeypatch, tmp_path / "cache", "a" * 16, when=1_700_000_000.0)
+    newer = _cache_a_survey(repo, monkeypatch, tmp_path / "cache", "b" * 16)
+    monkeypatch.chdir(repo)
+    assert main(["split-suggest", F, str(repo)]) == 2
+    err = capsys.readouterr().err
+    assert f"no survey of {repo} as it is now" in err
+    assert str(newer) in err and str(older) not in err
+    assert "--input" in err and "2027-01-15" in err
+    assert main(["split-suggest", F, str(repo), "--input", str(newer)]) == 0
+    assert "6 definitions" in capsys.readouterr().out
+
+
+def test_a_repository_never_surveyed_keeps_the_plain_refusal(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("x = 1\n")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.chdir(repo)
+    assert main(["split-suggest", "a.py", str(repo)]) == 2
+    err = capsys.readouterr().err
+    assert f"no survey found for {repo}" in err and "as it is now" not in err
+
+
+def test_surveys_of_other_states_skip_other_run_settings_and_what_is_no_survey(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the same run settings (the key's suffix: backends, traced
+    dependencies, catalogues, config) count; a folder with no survey in it,
+    a stray file and the present state's own folder do not."""
+    from hypergumbo_core import sketch_embeddings
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("x = 1\n")
+    cache = tmp_path / "cache"
+    found = _cache_a_survey(repo, monkeypatch, cache, "c" * 16)
+    results = found.parent.parent.parent
+    current = sketch_embeddings._get_results_cache_dir(repo)
+    other_settings = results / (current.parent.name + "-scip_python") / "id0"
+    other_settings.mkdir(parents=True)
+    (other_settings / "survey.json").write_text("{}")
+    (results / ("d" * 16 + current.parent.name[16:]) / "empty").mkdir(parents=True)
+    (results / "stray.txt").write_text("x")
+    (results / ("e" * 16 + current.parent.name[16:])).mkdir()
+    ((results / ("e" * 16 + current.parent.name[16:])) / "file.txt").write_text("x")
+    assert sketch_embeddings.surveys_of_other_states(repo) == [found]
+    same_state_other_build = current.parent / "id-older"
+    same_state_other_build.mkdir()
+    (same_state_other_build / "survey.json").write_text("{}")
+    os.utime(same_state_other_build / "survey.json", (1_900_000_000.0, 1_900_000_000.0))
+    assert sketch_embeddings.surveys_of_other_states(repo) == [
+        same_state_other_build / "survey.json", found]
+
+
+def test_surveys_of_other_states_is_empty_when_the_cache_cannot_be_read(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from hypergumbo_core import sketch_embeddings
+
+    def refuse(_root: Path) -> Path:
+        raise OSError("no cache")
+
+    monkeypatch.setattr(sketch_embeddings, "_get_results_cache_dir", refuse)
+    assert sketch_embeddings.surveys_of_other_states(tmp_path) == []
