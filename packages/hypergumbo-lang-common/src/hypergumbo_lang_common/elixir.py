@@ -2499,8 +2499,15 @@ def _extract_behaviour_callbacks(
     global_symbols_multi: dict[str, list[Symbol]] | None = None,
     alias_hints: dict[str, str] | None = None,
     using_index: _UsingIndex | None = None,
+    adopted_out: "list[tuple[str, list[str]]] | None" = None,
 ) -> list[Edge]:
     """Extract the edges ``use X`` / ``@behaviour X`` imply.
+
+    The modules each module of the file adopts go on that module's symbol
+    (``meta["adopted_modules"]``), or, with ``adopted_out``, are added to it
+    as ``(symbol id, modules)`` for the caller to write
+    (:func:`_write_adopted`): the module may be another file's, whose symbol
+    a forked worker only has a copy of.
 
     Each directive is resolved ONCE -- ``@behaviour X`` names X after alias
     expansion; ``use X`` names what X's templates run and declare
@@ -2581,10 +2588,18 @@ def _extract_behaviour_callbacks(
     for module_sym, adopted in adopted_by_module.values():
         if not adopted:  # only ``@behaviour __MODULE__``-style self-adoption
             continue
-        if module_sym.meta is None:
-            module_sym.meta = {}
-        write_meta_key(module_sym.meta, ADOPTED_MODULES_KEY, adopted)
+        if adopted_out is not None:
+            adopted_out.append((module_sym.id, adopted))
+        else:
+            _write_adopted(module_sym, adopted)
     return edges
+
+
+def _write_adopted(module_sym: Symbol, adopted: list[str]) -> None:
+    """Put the modules ``module_sym`` adopts on its symbol."""
+    if module_sym.meta is None:
+        module_sym.meta = {}
+    write_meta_key(module_sym.meta, ADOPTED_MODULES_KEY, adopted)
 
 
 def _framework_callback_edges(
@@ -3720,8 +3735,77 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         self._protocols = set()
         self._public_names = {}
         self._import_scopes = {}
+        self._symbols_by_id = {}
     language_pack_name = "elixir"
     create_file_symbols = False
+    #: Pass 1 only adds to the using index and the protocols; Pass 2 of a
+    #: file only adds its import table, registration contexts and route
+    #: symbols: both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    pass2_file_tables: ClassVar[tuple[str, ...]] = (
+        "_import_scopes", "_pending_registration_contexts",
+    )
+    #: The route symbols of the file in Pass 2 (:meth:`extract_file_edges`),
+    #: sent back with its effects; ``None`` outside that path.
+    _file_route_symbols: Optional[list[Symbol]] = None
+    #: The modules adopted in the file in Pass 2, by module symbol id, sent
+    #: back with its effects; ``None`` outside that path.
+    _file_adopted: "Optional[list[tuple[str, list[str]]]]" = None
+    #: Every symbol of the run by id (``register_symbol``), for the adopted
+    #: modules a file's effects name.
+    _symbols_by_id: dict[str, Symbol]
+
+    def fresh_pass1_state(self) -> "tuple[_UsingIndex, set[str]]":
+        """An empty using index and protocol set, put on ``self`` for a
+        forked worker."""
+        self._using_index, self._protocols = {}, set()
+        return self._using_index, self._protocols
+
+    def merge_pass1_state(self, state: "tuple[_UsingIndex, set[str]]") -> None:
+        """Add a worker's using index and protocols to the run's, in file
+        order."""
+        using_index, protocols = state
+        self._using_index.update(using_index)
+        self._protocols.update(protocols)
+
+    def extract_file_edges(
+        self, facts: tuple[()], tree: "tree_sitter.Tree", source: bytes,
+        file_path: Path, rel_path: str,
+        local_symbols: dict[str, Symbol], global_symbols: dict[str, Any],
+        run: "AnalysisRun", import_aliases: dict[str, str],
+        resolver: "NameResolver",
+    ) -> "tuple[list[Edge], tuple[Any, list[tuple[str, list[str]]], list[Symbol]]]":
+        """Pass 2 of one file: its tables (:attr:`pass2_file_tables`), the
+        modules adopted in it by symbol id (written on their symbols in
+        :meth:`merge_file_effects`, since one may be another file's) and its
+        route symbols are its effects; the route symbols are added to the
+        list returned here by :meth:`extract_usage_contexts_from_file`, which
+        runs after this on the same file. The run id the routes carry is set
+        here, since Pass 1 may have run in other processes."""
+        self._current_run_id = run.execution_id
+        adopted: list[tuple[str, list[str]]] = []
+        self._file_adopted = adopted
+        try:
+            edges, tables = super().extract_file_edges(
+                facts, tree, source, file_path, rel_path, local_symbols,
+                global_symbols, run, import_aliases, resolver,
+            )
+        finally:
+            self._file_adopted = None
+        self._file_route_symbols = []
+        return edges, (tables, adopted, self._file_route_symbols)
+
+    def merge_file_effects(
+        self, facts: tuple[()],
+        effects: "tuple[Any, list[tuple[str, list[str]]], list[Symbol]]",
+    ) -> None:
+        """Add a file's tables and route symbols to the run's, and put the
+        modules it adopts on their symbols."""
+        tables, adopted, route_symbols = effects
+        super().merge_file_effects(facts, tables)
+        for symbol_id, modules in adopted:
+            _write_adopted(self._symbols_by_id[symbol_id], modules)
+        self._pending_route_symbols.extend(route_symbols)
 
     def register_symbol(
         self,
@@ -3755,6 +3839,7 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         the protocol's callback -- and, because a protocol function IS
         callable, also under its qualified name (never its short one).
         """
+        self._symbols_by_id[symbol.id] = symbol
         if symbol.kind == "field":
             return
         if (
@@ -3863,6 +3948,7 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
             global_symbols_multi=global_multi,
             alias_hints=import_aliases,
             using_index=self._using_index,
+            adopted_out=self._file_adopted,
         )
         edges.extend(callback_edges)
         # Protocols: implements + protocol-function dispatch (WI-forof).
@@ -3898,8 +3984,12 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
             run_id, PASS_ID,
             alias_hints=alias_hints,
         )
-        # Stash route symbols to be added in post_process
-        self._pending_route_symbols.extend(route_symbols)
+        # Stash route symbols to be added in post_process: through the
+        # file's effects in Pass 2 (extract_file_edges), else directly.
+        if self._file_route_symbols is not None:
+            self._file_route_symbols.extend(route_symbols)
+        else:
+            self._pending_route_symbols.extend(route_symbols)
         return usage_contexts
 
     def post_process(
@@ -3927,7 +4017,12 @@ class ElixirAnalyzer(TreeSitterAnalyzer):
         self._public_names = {}
         self._import_scopes = {}
         self._current_run_id = ""
-        result = super().analyze(repo_root, max_files=max_files)
+        self._symbols_by_id = {}
+        try:
+            result = super().analyze(repo_root, max_files=max_files)
+        finally:
+            self._file_route_symbols = None
+            self._symbols_by_id = {}
         result.import_scopes = self._import_scopes
         self._import_scopes = {}
         return result

@@ -85,7 +85,7 @@ def test_the_backend_on_survey_has_no_unadmitted_offender(
         (by_id[e["src"]]["name"], e["type"], by_id[e["dst"]]["name"], e.get("line"))
         for e in behavior_map["edges"] if e["src"] in by_id and e["dst"] in by_id
     }
-    assert ("MyService.run", "overrides", "IService.run", 0) in shapes
+    assert ("MyService.run", "overrides", "IService.run", 26) in shapes
     assert ("MyService", "implements", "IService", 23) in shapes
     assert not [s for s in shapes if s[0] == "MyService" and s[2] == "IService"
                 and s[1] != "implements"]
@@ -130,9 +130,11 @@ def test_the_heritage_recording_is_coherent_with_an_overriding_method_that_calls
         for e in behavior_map["edges"] if e["src"] in by_id and e["dst"] in by_id
         and by_id[e["src"]]["name"] in {"MyService", "IDerived"}
         and by_id[e["dst"]]["name"] in {"Base", "IBase"}
-        and e.get("line")
     }
-    assert between == {("MyService", "Base"): "extends", ("IDerived", "IBase"): "extends"}
+    # ``MyService`` -> ``IBase`` is the relationship the index states through
+    # ``IDerived`` (no token names it), on the class's name line.
+    assert between == {("MyService", "Base"): "extends", ("IDerived", "IBase"): "extends",
+                       ("MyService", "IBase"): "implements"}
     # Reach: the recording holds the two fields, each typed by an interface,
     # and the index has the type token after each field's name.
     source = (heritage_project_root() / "src" / "main.ts").read_text().splitlines()

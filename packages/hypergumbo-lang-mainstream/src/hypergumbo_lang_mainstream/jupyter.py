@@ -81,11 +81,11 @@ from pathlib import Path
 from typing import Iterator
 
 from hypergumbo_core import resolved_by
-from hypergumbo_core.analyze.base import AnalysisResult, make_file_stable_id, make_symbol_id
+from hypergumbo_core.analyze.base import AnalysisResult, make_file_stable_id, make_symbol_id, skipping_failed_file
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
-from hypergumbo_core.paths import normalize_path
+from hypergumbo_core.paths import normalize_path, to_relative_path
 # INV-loguk: notebook code cells are Python, so reuse py.py's language-agnostic
 # Python-AST complexity walkers (the tree-sitter `compute_cyclomatic_complexity`
 # dispatcher operates on tree-sitter nodes, not `ast.AST`). Same package.
@@ -444,9 +444,13 @@ def analyze_jupyter(
     all_edges: list[Edge] = []
 
     for nb_path in _find_notebook_files(repo_root, max_files=max_files):
-        symbols, edges = _analyze_notebook_file(nb_path, repo_root, run_id=run.execution_id)
-        all_symbols.extend(symbols)
-        all_edges.extend(edges)
+        # A notebook whose reading raises is skipped and recorded, not the pass.
+        with skipping_failed_file(run, to_relative_path(nb_path, repo_root), "symbols") as failure:
+            symbols, edges = _analyze_notebook_file(nb_path, repo_root, run_id=run.execution_id)
+            all_symbols.extend(symbols)
+            all_edges.extend(edges)
+        if failure.failed:
+            run.files_skipped += 1
 
     return AnalysisResult(
         symbols=all_symbols,

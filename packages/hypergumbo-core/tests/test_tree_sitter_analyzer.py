@@ -88,6 +88,10 @@ class StubAnalyzer(TreeSitterAnalyzer):
         mock_root.children = []
         mock_root.end_point = (0, 0)  # a real (row, col) so file-node spans compute (WI-sijug)
         mock_root.has_error = False  # a clean parse; a MagicMock attribute is truthy (WI-bulaz)
+        # No node at a symbol's position: the docstring walk climbs from the
+        # node it finds (``parent``, ``child_with_descendant`` until None),
+        # and a MagicMock answers each with a new mock, without end.
+        mock_root.named_descendant_for_point_range.return_value = None
         mock_tree.root_node = mock_root
         parser.parse.return_value = mock_tree
         return parser
@@ -545,6 +549,7 @@ class TestTreeSitterAnalyzerFileSymbols:
                 tree = MagicMock()
                 # 0-indexed end_point row 4 → a 5-line file
                 tree.root_node = MagicMock(children=[], end_point=(4, 0))
+                tree.root_node.named_descendant_for_point_range.return_value = None
                 parser.parse.return_value = tree
                 return parser
 
@@ -1013,6 +1018,38 @@ class TestShapeIdAutoComputation:
 
         # Should keep the preset value, not overwrite
         assert sym.shape_id == f"{SHAPE_ID_PREFIX}preset_value_abc"
+
+    def test_pass_two_holds_no_pass_one_nodes(self, tmp_path: Path) -> None:
+        """Pass 1's nodes are dropped once used: a node keeps its whole tree
+        alive, so holding them until Pass 2 held every file's tree at once."""
+        (tmp_path / "a.stub").write_text("content")
+        (tmp_path / "b.stub").write_text("content")
+        mock_node = MockNode(type="identifier")
+        kept: list[FileAnalysis] = []
+        seen_in_pass_two: list[tuple[int, int]] = []
+
+        class NodeKeepingAnalyzer(StubAnalyzer):
+            def extract_symbols_from_file(self, tree, source, file_path, rel_path, run):
+                analysis = super().extract_symbols_from_file(
+                    tree, source, file_path, rel_path, run)
+                sym = analysis.symbols[0]
+                analysis.node_for_symbol[sym.id] = mock_node
+                analysis.shape_from_for_symbol[sym.id] = mock_node
+                kept.append(analysis)
+                return analysis
+
+            def extract_edges_from_file(self, tree, source, file_path, rel_path,
+                                        local_symbols, global_symbols, run,
+                                        import_aliases, resolver):
+                seen_in_pass_two.extend(
+                    (len(a.node_for_symbol), len(a.shape_from_for_symbol))
+                    for a in kept)
+                return []
+
+        result = NodeKeepingAnalyzer().analyze(tmp_path)
+
+        assert all(s.shape_id for s in result.symbols)  # Pass 1 still used them
+        assert seen_in_pass_two and set(seen_in_pass_two) == {(0, 0)}
 
     def test_no_node_for_symbol_no_shape_id(self, tmp_path: Path) -> None:
         """Symbols without entries in node_for_symbol keep shape_id=None."""
@@ -2133,3 +2170,57 @@ class TestShapeKeywords:
         assert sym.shape_id == compute_shape_id(
             self._form(b"(if (> x 1) 1 2)"), frozenset({"if"}), frozenset({"list_lit"}))
         assert sym.shape_id != compute_shape_id(self._form(b"(if (> x 1) 1 2)"))
+
+
+class TestRunStatusCounts:
+    """Each pass over the files is its own counted stage (run_status, item 9)."""
+
+    @staticmethod
+    def _record(monkeypatch: pytest.MonkeyPatch) -> list:
+        from hypergumbo_core import run_status
+
+        monkeypatch.setenv("HG_HEARTBEAT", "0")
+        status = run_status.RunStatus(__import__("io").StringIO())
+        monkeypatch.setattr(run_status, "STATUS", status)
+        opened: list = []
+        real_open = status.open_stage
+
+        def recording_open(*args, **kwargs):
+            count = real_open(*args, **kwargs)
+            opened.append(count)
+            return count
+
+        monkeypatch.setattr(status, "open_stage", recording_open)
+        assert status.begin(True)
+        status.phase("Running analyzers")
+        return opened
+
+    def test_two_passes_counted_apart_and_ended(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        (tmp_path / "foo.stub").write_text("1234567")
+        (tmp_path / "bar.stub").write_text("123")
+        opened = self._record(monkeypatch)
+        StubAnalyzer().analyze(tmp_path)
+        assert [(c.stage, c.expected, c.done, c.bytes_total, c.bytes_done, c.ended)
+                for c in opened] == [
+            ("pass 1/2 symbols", 2, 2, 10, 10, True),
+            ("pass 2/2 edges", 2, 2, 10, 10, True),
+        ]
+
+    def test_under_max_files_the_total_is_not_claimed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        for name in ("a", "b", "c"):
+            (tmp_path / f"{name}.stub").write_text("x")
+        opened = self._record(monkeypatch)
+        StubAnalyzer().analyze(tmp_path, max_files=1)
+        assert (opened[0].stage, opened[0].expected, opened[0].done) == (
+            "pass 1/2 symbols", None, 1)
+
+    def test_nothing_counted_without_a_run(self, tmp_path: Path) -> None:
+        from hypergumbo_core import run_status
+
+        (tmp_path / "foo.stub").write_text("x")
+        StubAnalyzer().analyze(tmp_path)
+        assert run_status.STATUS._counts == {}

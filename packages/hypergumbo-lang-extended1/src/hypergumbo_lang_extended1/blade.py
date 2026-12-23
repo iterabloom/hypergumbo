@@ -118,7 +118,7 @@ from typing import Iterator
 
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
-from hypergumbo_core.analyze.base import AnalysisResult, make_file_id, make_symbol_id
+from hypergumbo_core.analyze.base import AnalysisResult, make_file_id, make_symbol_id, skipping_failed_file
 from hypergumbo_core.analyze.file_records import file_reference_dst
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import scoped_stable_id
@@ -465,124 +465,126 @@ def analyze_blade(
             content = blade_file.read_text(errors="ignore")
         except OSError:  # pragma: no cover
             continue
-        path_str = str(blade_file)
-        rel_path = to_relative_path(blade_file, repo_root)
-        # Line starts as str.splitlines counts lines, so lines number as before
-        lines = content.splitlines(keepends=True)
-        line_starts = [0]
-        for text in lines:
-            line_starts.append(line_starts[-1] + len(text))
+        # A file whose reading raises is recorded and skipped, not the pass.
+        with skipping_failed_file(run, to_relative_path(blade_file, repo_root), "symbols"):
+            path_str = str(blade_file)
+            rel_path = to_relative_path(blade_file, repo_root)
+            # Line starts as str.splitlines counts lines, so lines number as before
+            lines = content.splitlines(keepends=True)
+            line_starts = [0]
+            for text in lines:
+                line_starts.append(line_starts[-1] + len(text))
 
-        # Open block sections and components, outermost first: (kind, name);
-        # the name is None for one whose name is not a literal.
-        open_blocks: list[tuple[str, str | None]] = []
+            # Open block sections and components, outermost first: (kind, name);
+            # the name is None for one whose name is not a literal.
+            open_blocks: list[tuple[str, str | None]] = []
 
-        found = list(_directives(content))
-        last_at = {name: start for name, _, start, _ in found}
-        for directive, args, start, end in found:
-            if directive in _CLOSES:
-                close_block(open_blocks, (_CLOSES[directive],), barrier=_is_opaque)
-                continue
-            flow = _flow(directive, args)
-            if flow is not None:
-                # A control-flow block is labelled by its arm's keyword
-                # only, never its condition (decision C1's rule).
-                if flow[1]:
-                    close_block(open_blocks, (flow[0],), arm=f"@{directive}",
-                                barrier=_is_opaque)
-                else:
-                    open_blocks.append((flow[0], f"@{directive}"))
-                continue
-            opaque = _opaque_name(directive, start, last_at)
-            if opaque is not None:
-                open_blocks.append((_OPAQUE + opaque, None))
-                continue
-            if directive.startswith("end") and directive not in _KNOWN:
-                close_block(open_blocks, (_OPAQUE + directive[len("end"):],))
-                continue
-            index = bisect.bisect_right(line_starts, start) - 1
-            line_num = index + 1
-            if directive in _INCLUDES and args is not None:
-                # An include is no symbol and opens no scope: one edge per
-                # view it names, as Twig's ``include`` (WI-tadam).
-                for position in _INCLUDES[directive]:
-                    for view in _view_names(args[position]) if position < len(args) else []:
-                        edges.append(Edge.create(
-                            src=make_file_id("blade", path_str),
-                            dst=_view_dst(view, blade_file, rel_path),
-                            edge_type="includes",
-                            line=line_num,
-                            origin=PASS_ID,
-                            origin_run_id=run.execution_id,
-                            evidence_type="include",
-                            meta={"template": view, "ref_construct": "template"},
-                        ))
-                continue
-            if directive not in _NAMED or args is None:
-                continue
-            named = _NAME_ARG_RE.fullmatch(args[0])
-            name = named.group(1) if named else None
-            if directive == "section" and len(args) > 1:
-                continue  # @section('t', 'v') is inline: no symbol, no block
-            if name is None:
+            found = list(_directives(content))
+            last_at = {name: start for name, _, start, _ in found}
+            for directive, args, start, end in found:
+                if directive in _CLOSES:
+                    close_block(open_blocks, (_CLOSES[directive],), barrier=_is_opaque)
+                    continue
+                flow = _flow(directive, args)
+                if flow is not None:
+                    # A control-flow block is labelled by its arm's keyword
+                    # only, never its condition (decision C1's rule).
+                    if flow[1]:
+                        close_block(open_blocks, (flow[0],), arm=f"@{directive}",
+                                    barrier=_is_opaque)
+                    else:
+                        open_blocks.append((flow[0], f"@{directive}"))
+                    continue
+                opaque = _opaque_name(directive, start, last_at)
+                if opaque is not None:
+                    open_blocks.append((_OPAQUE + opaque, None))
+                    continue
+                if directive.startswith("end") and directive not in _KNOWN:
+                    close_block(open_blocks, (_OPAQUE + directive[len("end"):],))
+                    continue
+                index = bisect.bisect_right(line_starts, start) - 1
+                line_num = index + 1
+                if directive in _INCLUDES and args is not None:
+                    # An include is no symbol and opens no scope: one edge per
+                    # view it names, as Twig's ``include`` (WI-tadam).
+                    for position in _INCLUDES[directive]:
+                        for view in _view_names(args[position]) if position < len(args) else []:
+                            edges.append(Edge.create(
+                                src=make_file_id("blade", path_str),
+                                dst=_view_dst(view, blade_file, rel_path),
+                                edge_type="includes",
+                                line=line_num,
+                                origin=PASS_ID,
+                                origin_run_id=run.execution_id,
+                                evidence_type="include",
+                                meta={"template": view, "ref_construct": "template"},
+                            ))
+                    continue
+                if directive not in _NAMED or args is None:
+                    continue
+                named = _NAME_ARG_RE.fullmatch(args[0])
+                name = named.group(1) if named else None
+                if directive == "section" and len(args) > 1:
+                    continue  # @section('t', 'v') is inline: no symbol, no block
+                if name is None:
+                    if directive in ("section", "component"):
+                        open_blocks.append((directive, None))
+                    continue
+                if directive == "extends":
+                    # ADR-0027 Cluster E sub-case (b) shape 3 (audit-findings
+                    # 0010, WI-kunag): drop the per-extends Symbol and emit a
+                    # companion ``extends`` Edge so the layout-inheritance
+                    # relationship keeps representation. src is the blade file
+                    # id; dst is a 6-part dangling id (Blade @extends always
+                    # references an external template by name, no local
+                    # registry of layouts at this analyzer scope).
+                    edges.append(Edge.create(
+                        src=make_file_id("blade", path_str),
+                        dst=_template_stand_in(name),
+                        edge_type="extends",
+                        line=line_num,
+                        origin=PASS_ID,
+                        origin_run_id=run.execution_id,
+                        evidence_type="extends",
+                        meta={"template": name, "ref_construct": "template"},
+                    ))
+                    continue
+                line_end = line_starts[index] + len(lines[index].rstrip("\r\n"))
+                symbols.append(Symbol(
+                    id=_make_symbol_id(path_str, line_num, name, directive),
+                    stable_id=scoped_stable_id(
+                        kind=directive, lang="blade", path=rel_path, name=name,
+                        scope=[block for _, block in open_blocks if block is not None],
+                    ),
+                    name=name,
+                    kind=directive,
+                    language="blade",
+                    path=path_str,
+                    # A span stays on its directive's line (the node id names one)
+                    span=Span(start_line=line_num, end_line=line_num,
+                              start_col=start - line_starts[index],
+                              end_col=min(end, line_end) - line_starts[index]),
+                    origin=PASS_ID,
+                    origin_run_id="",
+                ))
                 if directive in ("section", "component"):
-                    open_blocks.append((directive, None))
-                continue
-            if directive == "extends":
-                # ADR-0027 Cluster E sub-case (b) shape 3 (audit-findings
-                # 0010, WI-kunag): drop the per-extends Symbol and emit a
-                # companion ``extends`` Edge so the layout-inheritance
-                # relationship keeps representation. src is the blade file
-                # id; dst is a 6-part dangling id (Blade @extends always
-                # references an external template by name, no local
-                # registry of layouts at this analyzer scope).
+                    open_blocks.append((directive, name))
+
+            # A component tag is no symbol and opens no scope: one ``imports``
+            # edge per tag, the shape of a Vue, Svelte or Astro component tag
+            # (WI-tadam).
+            for name, start in _component_tags(content):
+                dst, in_tree = _component_dst(name, blade_file, rel_path)
                 edges.append(Edge.create(
                     src=make_file_id("blade", path_str),
-                    dst=_template_stand_in(name),
-                    edge_type="extends",
-                    line=line_num,
+                    dst=dst,
+                    edge_type="imports",
+                    line=bisect.bisect_right(line_starts, start),
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
-                    evidence_type="extends",
-                    meta={"template": name, "ref_construct": "template"},
+                    evidence_type="import",
+                    is_resolved=in_tree,
+                    meta={"source_path": rel_path, "component_name": f"x-{name}"},
                 ))
-                continue
-            line_end = line_starts[index] + len(lines[index].rstrip("\r\n"))
-            symbols.append(Symbol(
-                id=_make_symbol_id(path_str, line_num, name, directive),
-                stable_id=scoped_stable_id(
-                    kind=directive, lang="blade", path=rel_path, name=name,
-                    scope=[block for _, block in open_blocks if block is not None],
-                ),
-                name=name,
-                kind=directive,
-                language="blade",
-                path=path_str,
-                # A span stays on its directive's line (the node id names one)
-                span=Span(start_line=line_num, end_line=line_num,
-                          start_col=start - line_starts[index],
-                          end_col=min(end, line_end) - line_starts[index]),
-                origin=PASS_ID,
-                origin_run_id="",
-            ))
-            if directive in ("section", "component"):
-                open_blocks.append((directive, name))
-
-        # A component tag is no symbol and opens no scope: one ``imports``
-        # edge per tag, the shape of a Vue, Svelte or Astro component tag
-        # (WI-tadam).
-        for name, start in _component_tags(content):
-            dst, in_tree = _component_dst(name, blade_file, rel_path)
-            edges.append(Edge.create(
-                src=make_file_id("blade", path_str),
-                dst=dst,
-                edge_type="imports",
-                line=bisect.bisect_right(line_starts, start),
-                origin=PASS_ID,
-                origin_run_id=run.execution_id,
-                evidence_type="import",
-                is_resolved=in_tree,
-                meta={"source_path": rel_path, "component_name": f"x-{name}"},
-            ))
 
     return AnalysisResult(symbols=symbols, edges=edges, usage_contexts=[], run=run)

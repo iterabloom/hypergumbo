@@ -110,7 +110,7 @@ Total concepts: **322** (live: 48, inert: 274, ghost: 0).
 | `event` | inert | adonisjs, fuelphp, laravel, masonite | _(none)_ |
 | `event_config` | inert | lit | _(none)_ |
 | `event_consumer` | inert | vertx | _(none)_ |
-| `event_handler` | live | aiohttp, celery, django, electron, guice, hapi, jakarta-cdi, laravel, micronaut, nestjs, openresty, pyramid, qt, quarkus, rails, sanic, spring-boot, symfony, yii | `entrypoints.py` |
+| `event_handler` | live | aiohttp, celery, django, electron, guice, hapi, jakarta-cdi, laravel, micronaut, nestjs, openresty, pydantic, pyramid, qt, quarkus, rails, sanic, spring-boot, symfony, yii | `entrypoints.py` |
 | `event_listener` | inert | cakephp, fuelphp, laminas, lumen | _(none)_ |
 | `event_publisher` | inert | quarkus, rails, vertx | _(none)_ |
 | `event_source` | inert | play | _(none)_ |
@@ -235,7 +235,7 @@ Total concepts: **322** (live: 48, inert: 274, ghost: 0).
 | `response` | inert | akka-http, cowboy, giraffe, openresty, pedestal, ring-compojure, roda, scotty, servant, slim | _(none)_ |
 | `response_type` | inert | aspnet | _(none)_ |
 | `rest_callback` | inert | cowboy | _(none)_ |
-| `route` | live | adonisjs, aiohttp, akka-http, aspnet, bottle, cakephp, codeigniter, controller_routes.py, django, express, fastapi, fastify, flask, flask-appbuilder, flask-restful, giraffe, go-web, grape, hapi, http4k, hummingbird, javalin, jax-rs, ktor, laravel, litestar, lumen, masonite, micronaut, nestjs, nextjs, node-http, nuxt, openresty, padrino, phoenix, play, plug, plumber, pyramid, quart, rails, restify, ring-compojure, roda, router_routes.py, rust-web, sanic, scalatra, scotty, servant, sinatra, slim, spring-boot, stapler, starlette, tornado, vapor, vertx, yesod, yii | `axis_meta_keys.py`, `cli.py`, `entrypoints.py`, `framework_patterns.py`, `linkers/controller_routes.py`, `linkers/http.py`, `linkers/openapi.py`, `linkers/router_routes.py`, `routes.py`, `spec_validator.py`, `tier_filter.py` |
+| `route` | live | adonisjs, aiohttp, akka-http, aspnet, bottle, cakephp, codeigniter, controller_routes.py, django, express, fastapi, fastify, flask, flask-appbuilder, flask-restful, giraffe, go-web, grape, hapi, http4k, hummingbird, javalin, jax-rs, ktor, laravel, litestar, lumen, masonite, micronaut, nestjs, nextjs, node-http, nuxt, openresty, padrino, phoenix, play, plug, plumber, pyramid, quart, rails, restify, ring-compojure, roda, router_routes.py, rust-web, sanic, scalatra, scotty, servant, sinatra, slim, spring-boot, stapler, starlette, tornado, vapor, vertx, yesod, yii | `axis_meta_keys.py`, `cli.py`, `entrypoints.py`, `framework_patterns.py`, `linkers/controller_routes.py`, `linkers/http.py`, `linkers/openapi.py`, `linkers/router_routes.py`, `route_evidence.py`, `routes.py`, `spec_validator.py`, `tier_filter.py` |
 | `route_config` | inert | remix, sveltekit | _(none)_ |
 | `route_definition` | inert | roda | _(none)_ |
 | `route_group` | inert | adonisjs, cakephp, codeigniter, giraffe, javalin, lumen, masonite, ring-compojure | _(none)_ |

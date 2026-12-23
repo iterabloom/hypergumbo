@@ -82,6 +82,268 @@ codes and a configuration key differ from 10.x.
 
 ---
 
+## 11.5.2 — 2026-12-22
+
+> A patch release: one fix. No behavior map `SCHEMA_VERSION`,
+> `confidence_model` or `stable_id_scheme` change; `verify-claims` JSON
+> stays `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3. A run that finished under
+> 11.5.1 gives the same output.
+
+### At a glance
+
+- **A run on Linux can no longer hang forever in a forked analyzer
+  worker.** Since 11.4.0 an analyzer pass forks worker processes while
+  other analyzers run on threads. A thread part-way through importing a
+  module at the moment of a fork left that module's import lock held in
+  the child, and the child's first import of the module never returned:
+  the run sat at 0% CPU with no way out but killing it. hypergumbo now
+  forks only while no other thread is importing. 11.4.0, 11.5.0 and 11.5.1
+  are affected; set `HYPERGUMBO_ANALYZER_WORKERS=1` there to avoid it.
+- **A worker that stops making progress is stopped.** One whose CPU time
+  stands still for two minutes while it has sent nothing is ended, and its
+  share of the files is analysed in the main process, as already happened
+  for a worker that crashed. A slow worker that is still computing is
+  never stopped.
+
+### If you script hypergumbo
+
+- **New setting `HYPERGUMBO_WORKER_STALL_SECONDS`** (default `120`; `0`
+  turns the watch off). The CPU time is read from `/proc`; where there is
+  none, no worker is stopped. *Corrected after release:* these notes first
+  said a value that is not a number is refused before any worker starts.
+  In 11.5.2 it is not: every pass big enough to fork crashes, the run
+  finishes without those languages, and it exits 0, with only
+  `pass_crashed=N` on stderr. `HYPERGUMBO_ANALYZER_WORKERS` has done the
+  same since 11.4.0. Give both settings a number; the next release stops
+  the command with exit 2 instead.
+- **The stdlib I/O catalogue covers `_imp`**: `_imp.create_dynamic`, which
+  loads an extension module from disk, is a file read. Code that calls it
+  directly shows one more `fs_read` boundary.
+
+### Security
+
+No change to what hypergumbo reads from the analysed repository, writes,
+runs or downloads. The new stop sends `SIGKILL` only to a worker process
+hypergumbo itself forked.
+
+---
+
+## 11.5.1 — 2026-12-21
+
+> A patch release: fixes only. No behavior map `SCHEMA_VERSION`,
+> `confidence_model` or `stable_id_scheme` change, and `verify-claims` JSON
+> stays `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3. Output that differs from 11.5.0:
+> help text, the wording of some `verify-claims` verdicts and warnings, one
+> new JSON key (below), and the exit code of help piped into a closed reader.
+
+### At a glance
+
+- **`verify-claims --help` explains every exit code a new user meets.** Exit
+  3 lists each caveat kind that can raise it, in three groups. The old text
+  said five things could; thirteen can, and the commonest, one untyped
+  receiver anywhere, was not among them. Exit 4 lists its causes, and what
+  to do about the commonest: a call into a library no catalogue row covers
+  stays unexamined until a file under `io_primitives.d/` says what it does.
+  An inconclusive verdict now ends with the same advice.
+- **The claims format explains its keys.** The help says what a chain is,
+  what `must_not_exist` and `max_chains` assert, and that
+  `allowed_sanitizers` is accepted and never read. Taint labels and zones
+  read in plain words ("calls that read environment variables").
+- **Help, `--show` documents, the catalogue guide, and the verdicts and
+  warnings `verify-claims` and `io-boundaries` print no longer cite
+  hypergumbo's internal design records or tracker items.** Some messages
+  from elsewhere still do, among them catalogue load errors and the note
+  printed when the optional embeddings package is missing.
+- **A request handler's own request parameter is named as the request**:
+  "the request (handler parameter `self`, http.server)" where 11.5.0
+  printed `http.server.self`.
+
+### If you script hypergumbo
+
+- **New JSON key `source_parameters`** on each `verify-claims` evidence row,
+  always present: the sources that are a request handler's own parameter,
+  spelled as in `source_primitives` (which is unchanged). Empty when none.
+- **A verdict's `details` text changes** where a source is a handler's
+  request parameter, and where a withheld verdict names uncatalogued
+  modules (it gains a sentence). `details` is free text; match on the JSON
+  fields instead.
+- **Help piped into a closed reader exits 141**, as other output does. A
+  help text longer than 8 KiB (`verify-claims --help`, for one) exited 0.
+
+### Security
+
+No change to what hypergumbo reads from the analysed repository, writes,
+runs or downloads.
+
+---
+
+## 11.5.0 — 2026-12-21
+
+> No behavior map `SCHEMA_VERSION`, `confidence_model` or
+> `stable_id_scheme` change. `verify-claims` JSON is
+> `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3 (was 3.2 in 11.4.0). Output that differs
+> from 11.4.0: `verify-claims` text and JSON (below), and `io-boundaries`
+> given a filter value that names nothing.
+
+### At a glance
+
+- **The security commands teach their own use after a `pip install`.**
+  `verify-claims --help` lists every taint label, sink zone and catalogue
+  row key, and how far each language's flows are followed. `verify-claims
+  --show TOPIC` prints a document that ships with hypergumbo
+  (`example-claims`, `overlays`, `boundaries`, `vocabulary`, `scope`), so a
+  starter claims file is one command away. `catalog-inventory --guide`
+  prints the catalogue guide: which catalogues you may extend, and where
+  your files go. `config LANGUAGE` says what security analysis runs for
+  that language, and the top-level help shows the security workflow.
+- **Taint verdicts show each flow's route** in the text view, and `--brief`
+  keeps the verdicts and routes and drops the repeated coverage and
+  catalogue notes.
+- **A mistyped catalogue row no longer passes silently.** `verify-claims`
+  lists every row of yours that matched no call in the repository, with
+  the module its function's calls were recorded under when they exist
+  elsewhere. A clean verdict resting on a row whose name nothing confirms
+  is `confirmed_with_caveats`.
+- **A function you mark as an entry point is followed even when nothing in
+  the repository calls it**, such as a handler only a framework calls.
+
+### If you script hypergumbo
+
+- **`verify-claims` exit codes can change on the same inputs.**
+  - A source or sink row passed for the run (a flag or the claims file's
+    `extra_catalogs:`) that matches no call, and whose name can't be
+    verified (no call and no declaration of it, or calls of that name under
+    another module), turns a clean verdict over its label or zone into
+    `confirmed_with_caveats` with the caveat `unmatched_user_row`: exit 3
+    where it was 0. A row whose function is declared and never called, a
+    method row called only on receivers of unknown type (already named by
+    `unknown_receiver_scope`), a row in your own `taint_*.d/` and a
+    sanitizer are listed and change nothing.
+  - A `start_at: callee` source row now mints at the function's declaration
+    when no call reaches it, so a claim that read `confirmed` (exit 0) can
+    read `violated` (exit 1). A bare `references` edge at a registration
+    site still carries no taint.
+- **New JSON key `unmatched_user_rows`**, always present: `rows` (each with
+  `role`, `language`, `qualified_name`, `declares`, `named_for_this_run`,
+  `same_name_calls_recorded_under`, `declared_in_repository`, `standing`)
+  and `languages_not_analysed`. An empty `rows` means every row of yours
+  matched.
+- **`io-boundaries --boundary` and `--primitive` exit 2 on a value that
+  names nothing**, with the valid values, where they printed an empty
+  result.
+- **`--show` needs no `--claims`**; every other `verify-claims` run still
+  exits 2 without one.
+
+### Security
+
+No change to what hypergumbo reads from the analysed repository, writes,
+runs or downloads. `--show` and `--guide` print documents shipped inside
+the installed package. hypergumbo's own self-check catalogue
+(`docs/hypergumbo-self-catalog/`) named functions that no longer exist and
+wrote five method rows in a form that matches nothing; both are fixed, a
+test holds every row to a definition, and its 25 verdicts on itself are
+unchanged.
+
+---
+
+## 11.4.0 — 2026-12-20
+
+> No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
+> `--json` envelope version changes. A run with workers gives the same map
+> as one without. Output that differs from 11.3.0: Ruby call edges (below),
+> the C analyzer's run record (it now carries `pass_version`, grammar
+> versions and the configuration fingerprint, as the others do), and Python
+> `selectors` calls, no longer counted as I/O.
+
+### At a glance
+
+- **Analysis runs in parallel worker processes, with the same output.** On
+  Linux each analyzer shares its files among forked workers, one per
+  available CPU up to 8. Times on 4 cores: C++ on Firefox `dom/media` 88 s
+  to 27 s, Go on Prometheus 63 s to 22 s, Java on Apache Commons Lang 25 s
+  to 13 s, Rust on tokio 22 s to 9.8 s, JS/TS on zod 20.5 s to 9.2 s. A whole
+  `survey` of Firefox `dom/media` takes 101 s instead of 191 s. Small trees
+  gain little.
+- **The steps after analysis are faster**: `sketch` reads its survey once
+  (55 s to 36 s on a 316 MB survey), survey files are written faster on
+  Python 3.13+ (5.8 s to 2.1 s), linkers 26 s to 17 s, budget tiers 26.2 s
+  to 9.4 s.
+- **Ruby: a bare call outside every method** (`helper` at the top of a
+  script, `setup` in a class body, a call in a Rails callback block) gets a
+  call edge, as `helper()` already did.
+
+### If you script hypergumbo
+
+- **`HYPERGUMBO_ANALYZER_WORKERS`** sets the number of workers; `0` or `1`
+  runs in one process, as 11.3.0 did. Use it if memory is tight: every
+  worker is a process of its own. On macOS and other platforms analysis
+  stays in one process unless this variable asks for workers.
+- **Ruby trees have more call edges.** Most of the new ones are a bare
+  `private` in a class body, marked as a core Ruby name as `private :x`
+  already was. In an RSpec file wrapped in a `module`, a helper such as a
+  `subject` or `let` name can bind to a method of that module with the same
+  name; this was already true of the same call written with parentheses.
+- **An analyzer you wrote yourself** stays in one process until it declares
+  what its passes keep (`docs/surveys/analyzer-pass-state.md`);
+  `python -m hypergumbo_core.parallel_parity` checks that its output is the
+  same with workers.
+
+### Security
+
+No change to what hypergumbo reads, writes, runs or downloads. Workers are
+forked copies of the run and send their results back over a pipe. The I/O
+catalogue records Python's `selectors` module as doing no I/O.
+
+---
+
+## 11.3.0 — 2026-12-18
+
+> No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other
+> `--json` envelope version changes. New optional node metadata keys
+> (`c_linkage`, `called_by_runtime`, `idl`, `access_attributes`, ...) carry
+> the C++ and IDL facts below.
+
+### At a glance
+
+- **Large C++ trees, Gecko (Firefox) first:** IPDL, WebIDL and XPIDL are
+  read and linked to the C++ behind them; C and C++ calls reach Rust
+  functions with C linkage; Objective-C++ gets C++ analysis; templates,
+  smart pointers, destructors and XPCOM macros resolve.
+- **`verify-claims --taint-overlay gecko_ipc`** (off by default) follows a
+  value read from an IPC message to an allocation size, a copy or an index.
+- **A run that runs out of memory stops with exit 75** and writes no map.
+  The heartbeat shows the memory left.
+- **One bad file skips that file, not the pass**, in every analyzer.
+- **The same tree gives the same map** across runs, machines and folders.
+- **Framework labels and routes need evidence**: the framework's language
+  and an import reaching the file.
+
+### If you script hypergumbo
+
+- **Exit 75** is new: the run ran short of memory (`HYPERGUMBO_MIN_MEMORY_MB`,
+  default 512, of headroom; a container's limit counts). Nothing was
+  written. Lower the threshold, or set it to 0 to turn the check off.
+  Until now such a run exited 0 with passes missing.
+- **Edge, usage-context and linker ids change once**: they no longer
+  contain the absolute path of the analysed folder. After this release
+  they are the same wherever the tree sits.
+- **Some framework labels and routes are gone** where the framework's own
+  import was missing: C++ classes labelled Celery, Pyramid or Flask, routes
+  in a Ruby or PHP tree with no web framework. Guice on a bare JSR-330
+  `@Inject` and FastAPI on a pydantic model alone are withheld by design.
+
+### Large trees
+
+Set `MALLOC_ARENA_MAX=2` in the environment of a run on a large tree: it
+cuts peak memory further. hypergumbo does not set it itself.
+
+### Security
+
+No change to what hypergumbo reads, writes, runs or downloads. The I/O
+catalogue records three more standard-library calls as doing no I/O.
+
+---
+
 ## 11.2.0 — 2026-12-17
 
 > No `SCHEMA_VERSION`, `confidence_model`, `stable_id_scheme` or other

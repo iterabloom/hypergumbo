@@ -32,10 +32,12 @@ import pytest
 
 from hypergumbo_core.prose_only import shared_work_used
 from hypergumbo_core.selection_index import (
+    FILLED_BY,
     blocks_run_at_import,
     is_shared_context,
     open_index,
     shared_context,
+    shared_work_of,
     statement_records,
     update_from_run,
 )
@@ -86,6 +88,8 @@ class Run:
     #: coverage context -> names of the functions of work.py a line of which ran under it
     ran: dict[str, set[str]]
     record: dict[str, Any]
+    #: every coverage context a line of work.py ran under, as the plugin named it
+    contexts: set[str]
 
 
 def _functions_by_line(source: str) -> dict[int, str]:
@@ -125,6 +129,7 @@ def _run(tmp_path: Path, workers: str, *, test_contexts: bool = True,
     assert done.returncode == 0, done.stdout + done.stderr
     by_line = _functions_by_line(_PROJECT["work.py"])
     ran: dict[str, set[str]] = {}
+    contexts: set[str] = set()
     if not db.exists():
         db.touch()  # coverage was off: an empty file reads as "no rows"
     conn = sqlite3.connect(db)
@@ -136,7 +141,8 @@ def _run(tmp_path: Path, workers: str, *, test_contexts: bool = True,
             "WHERE f.path LIKE '%work.py'") if has_rows else ():
         names = {by_line[n] for n in _numbits(numbits) if n in by_line}
         if names:
-            ran.setdefault(context, set()).update(names)
+            ran.setdefault(shared_work_of(context), set()).update(names)
+            contexts.add(context)
     conn.close()
     record: dict[str, Any] = {"tests": {}, "nested": {}}
     for part in sorted(reads.glob("*.json")):
@@ -144,7 +150,7 @@ def _run(tmp_path: Path, workers: str, *, test_contexts: bool = True,
         record["tests"].update(data["tests"])
         for key, inner in data["nested"].items():
             record["nested"].setdefault(key, set()).update(inner)
-    return Run(project, db, reads, ran, record)
+    return Run(project, db, reads, ran, record, contexts)
 
 
 @pytest.fixture(scope="module", params=["0", "2"])
@@ -251,3 +257,8 @@ def test_folded_every_user_is_paired_with_the_code_the_fixture_ran(
         "test_a.py::test_third", "test_a.py::test_fourth"}
     assert done.unused == ()
     assert blocks_run_at_import(conn, [work]) == frozenset()
+
+
+def test_a_fixtures_setup_is_named_with_the_file_of_the_test_it_ran_for(run: Run) -> None:
+    assert {c for c in run.contexts if shared_work_of(c) == SHARED} == {
+        SHARED + FILLED_BY + "test_a.py"}

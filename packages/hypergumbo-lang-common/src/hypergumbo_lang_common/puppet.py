@@ -573,6 +573,9 @@ class PuppetAnalyzer(TreeSitterAnalyzer):
 
     lang = "puppet"
     file_patterns: ClassVar[list[str]] = ["**/*.pp"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "puppet"
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:

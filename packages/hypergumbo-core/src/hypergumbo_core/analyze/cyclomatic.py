@@ -58,6 +58,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Optional
 
+from ..tree_walk import iter_tree
+
 if TYPE_CHECKING:  # pragma: no cover - import-time only
     import tree_sitter
 
@@ -935,9 +937,7 @@ def compute_cyclomatic_complexity(
     branch_types = BRANCH_NODE_TYPES[language]
     short_circuit_ops = SHORT_CIRCUIT_OPS.get(language, frozenset())
     complexity = 1
-    stack = [node]
-    while stack:
-        current = stack.pop()
+    for current in iter_tree(node):
         current_type = current.type
         # The ``is_named`` guard is essential: several grammars (notably
         # tree-sitter-ruby and tree-sitter-nim) emit BOTH a named construct
@@ -968,5 +968,4 @@ def compute_cyclomatic_complexity(
                     continue
                 if op_text in short_circuit_ops:
                     complexity += 1
-        stack.extend(current.children)
     return complexity

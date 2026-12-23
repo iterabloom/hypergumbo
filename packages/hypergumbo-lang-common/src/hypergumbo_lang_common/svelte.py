@@ -63,6 +63,9 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
+    skipping_failed_file,
     AnalysisResult,
     ancestor_labels,
     html_element_tag,
@@ -470,6 +473,8 @@ class SvelteAnalyzer(TreeSitterAnalyzer):
     lang = "svelte"
     file_patterns: ClassVar[list[str]] = ["*.svelte"]
     language_pack_name = "svelte"
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """Override analyze for Svelte's single-file component parsing."""
@@ -507,20 +512,43 @@ class SvelteAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         files_analyzed = 0
 
-        for path in files:
+        def read(path: Path) -> Optional[tuple[list[Symbol], list[Edge], bool]]:
+            """The file's symbols and edges and whether its reading raised
+            (then both are empty); ``None`` if it could not be read."""
             try:
                 content = path.read_bytes()
+            except OSError:  # pragma: no cover
+                return None
+            # A file whose reading raises is recorded, and what it added is
+            # dropped.
+            file_symbols: list[Symbol] = []
+            file_edges: list[Edge] = []
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols") as failure:
                 tree = parser.parse(content)
                 current_imports: dict[str, str] = {}
-                before = len(symbols)
                 _extract_svelte_symbols(
                     tree.root_node, path, repo_root, content,
-                    symbols, edges, run.execution_id, current_imports,
+                    file_symbols, file_edges, run.execution_id, current_imports,
                 )
-                populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
-                files_analyzed += 1
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
+                populate_docstrings_from_tree(tree.root_node, content, file_symbols)
+            if failure.failed:
+                return [], [], True
+            return file_symbols, file_edges, False
+
+        # A file's reading sees only the file: forked workers may share the
+        # files out (``files_in_workers``); the results are added in file order.
+        outcomes = files_in_workers(files, read, run)
+        for index, path in enumerate(files):
+            found = file_outcome(outcomes, index, path, read, run)
+            if found is None:  # pragma: no cover - the file could not be read
                 continue
+            file_symbols, file_edges, failed = found
+            if failed:
+                run.files_skipped += 1
+            else:
+                symbols.extend(file_symbols)
+                edges.extend(file_edges)
+                files_analyzed += 1
 
         run.duration_ms = int((_time.time() - start_time) * 1000)
         run.files_analyzed = files_analyzed

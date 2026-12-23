@@ -100,8 +100,8 @@ class TestTheHeritageOfATypeIsOneEdge:
         assert sorted(between[0].origin) == ["javascript", "scip"]
 
     def test_a_header_over_three_lines_is_one_site_after_the_merge(self) -> None:
-        """The two producers' edges are one site: no ``call_lines`` (the line-0
-        placeholder, or the token's line 27, would be a second)."""
+        """The two producers' edges are one site: no ``call_lines`` (the token's
+        line 27 would be a second)."""
         symbols, edges = _merged()
         by_id = {s.id: s for s in symbols}
         [edge] = [e for e in edges if e.edge_type == "implements"
@@ -120,14 +120,12 @@ class TestTheHeritageOfATypeIsOneEdge:
 class TestAMethodImplementingAMethodOverridesIt:
     def test_the_overrides(self) -> None:
         symbols, edges = _merged()
-        assert _named(symbols, edges, "overrides") == [
-            (src, dst, 0) for src, dst in HERITAGE_PROJECT_OVERRIDES
-        ]
+        assert _named(symbols, edges, "overrides") == HERITAGE_PROJECT_OVERRIDES
 
     def test_no_method_references_the_method_it_overrides(self) -> None:
         """The Relationship's ``is_reference`` is a Find-references hint."""
         symbols, edges = _merged()
-        overridden = set(HERITAGE_PROJECT_OVERRIDES)
+        overridden = {(src, dst) for src, dst, _line in HERITAGE_PROJECT_OVERRIDES}
         assert not [(s, d) for s, d, _l in _named(symbols, edges, "references")
                     if (s, d) in overridden]
 

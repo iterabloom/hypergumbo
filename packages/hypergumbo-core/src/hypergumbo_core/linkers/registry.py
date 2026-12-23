@@ -47,7 +47,10 @@ How It Works
 3. ``run_all_linkers()`` groups linkers by priority and dispatches
    each priority cohort to a ``ThreadPoolExecutor`` so independent
    linkers run in parallel. A shared ``parsed_trees`` cross-linker
-   parse cache (per-language) avoids re-parsing the same files.
+   parse cache (per-language) avoids re-parsing the same files (it keeps
+   the comment ranges a parse found, not the tree), and a
+   ``GroupIndexes`` per cohort lets its linkers build an index over the whole
+   map once and share it; it is dropped when the cohort is done.
    Because cohort members share a pool, a linker's wall-clock
    ``duration_ms`` overlaps its siblings' and inflates while they hold
    the GIL; ``_run_linker_with_cache`` therefore also stamps ``cpu_ms``,
@@ -66,7 +69,10 @@ How It Works
    analyzer chokepoint makes).
    A linker that raises is contained (§17 fail-open):
    ``_record_linker_crash`` records it via
-   ``limits.record_crashed_pass`` and dispatch continues.
+   ``limits.record_crashed_pass`` and dispatch continues. Memory
+   exhaustion (``MemoryError``, the guard's ``MemoryPressureError`` among
+   them) is not contained: it is the machine's, every later linker would
+   meet it, and it propagates so the CLI stops the run.
 5. A post-pass (``_connect_synthetic_to_enclosing``) wires synthetic
    nodes minted by linkers into their enclosing real symbols.
 
@@ -145,22 +151,61 @@ In cli.py:
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, TypeVar, cast
 
 from ..candidates import listed
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
-from ..run_status import worker_pass
+from ..run_status import item as status_item, worker_pass
 
 if TYPE_CHECKING:
     from ..import_scope import ImportScope
     from ..scip.sites import SiteTable
     from ..ir import AnalysisRun, Edge, Symbol
     from ..limits import Limits
+
+
+_Index = TypeVar("_Index")
+
+
+class GroupIndexes:
+    """Indexes the linkers of one priority group build once and share.
+
+    The linkers of a group run together in a thread pool, over the same
+    symbol and edge lists. An index several of them need over the whole map
+    (``_cpp_classes.CppClasses``: every C++ symbol and inheritance edge) costs
+    the same each time, and while they run every copy is alive at once. The
+    first linker that asks for a key builds it; one that asks meanwhile waits
+    on the lock for that build instead of making its own. :func:`run_all_linkers`
+    makes one per group and drops it when the group is done, so nothing is
+    kept past the group, and a later group, which sees the group's edges,
+    builds its own.
+
+    An index built here must not read what a linker of the group writes
+    while it runs (a symbol's ``meta``): which linker asked first decides
+    whether that write is in it.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._built: dict[str, object] = {}
+
+    def get(self, key: str, build: Callable[[], _Index]) -> _Index:
+        """The index ``key``, built by ``build`` when no linker has asked yet."""
+        with self._lock:
+            if key not in self._built:
+                self._built[key] = build()
+            return cast(_Index, self._built[key])
+
+    def close(self) -> None:
+        """Drop every index: the group is done."""
+        with self._lock:
+            self._built.clear()
 
 
 @dataclass
@@ -226,12 +271,18 @@ class LinkerContext:
     # (WI-dabup / ADR-0056 W3)
     skipped_pass_codes: dict[str, str] = field(default_factory=dict)
 
-    # Cross-linker tree-sitter parse cache. Populated lazily by the linker
+    # Cross-linker parse cache. Populated lazily by the linker
     # docstring/comment masker (linkers/_text_filters) so the second linker
-    # to scan a given file reuses the first linker's parse. Forward-compat
-    # entry point for the analyze pass to pre-populate trees.
-    # Key: (absolute_path_str, language). Value: tree_sitter.Tree.
+    # to scan a given file reuses the first linker's parse. It holds the mask
+    # ranges the parse found, never the tree (a tree is ~23x its file's bytes).
+    # Key: (absolute_path_str, language).
+    # Value: {mask_string_literals_too: array("q", [start, end, ...])}.
     parsed_trees: dict[tuple[str, str], Any] = field(default_factory=dict)
+
+    # The indexes the linkers of this priority group share (GroupIndexes);
+    # ``None`` in a context made outside run_all_linkers, which then builds
+    # its own.
+    group_indexes: GroupIndexes | None = None
 
     # Cached indexes, built lazily
     _symbol_by_id: dict[str, "Symbol"] | None = field(
@@ -880,7 +931,9 @@ def _run_linker_with_cache(
 
     Centralizes the contextvar plumbing so the masker in
     ``linkers/_text_filters`` can read/write ``ctx.parsed_trees`` without
-    every linker passing the cache explicitly.
+    every linker passing the cache explicitly. It first calls the memory
+    guard (``memory_headroom.check_memory_pressure``), so every linker, run
+    serially, in a pool or by name, starts only with headroom.
     """
     from ..analyze.edge_target import stamp_non_id_edge_endpoints
     from ..pass_silence import PREREQUISITE_ABSENT, derive_silence_reason
@@ -891,6 +944,10 @@ def _run_linker_with_cache(
         set_active_read_log,
     )
 
+    from ..memory_headroom import check_memory_pressure
+
+    # The memory guard per linker: a MemoryPressureError stops the run.
+    check_memory_pressure(getattr(ctx, "linker_pass_id", "") or "linker", "linker")
     read_log: set[str] = set()
     token = set_active_parse_cache(ctx.parsed_trees)
     read_token = set_active_read_log(read_log)
@@ -1150,14 +1207,43 @@ def run_all_linkers(
             if pass_id:
                 skipped_pass_codes[pass_id] = skip_record_code(entry)
 
+    # The run status's count for this phase: linkers finished (or crashed)
+    # out of the active ones, so a long linker phase is not blind.
+    linkers_done = 0
+
+    def _linker_done() -> None:
+        nonlocal linkers_done
+        linkers_done += 1
+        status_item("linkers done", linkers_done, len(active_linkers))
+
+    status_item("linkers done", 0, len(active_linkers))
+
+    def _merge(linker: RegisteredLinker, result: LinkerResult) -> None:
+        """Stamp a finished linker's result and add it to the accumulated state."""
+        _stamp_pass_version(result, linker)
+        _stamp_config_fingerprint(result, linker)
+        results.append((linker.name, result))
+        stamp_consumed(result, _pass_id_of(linker), accum_edges)
+        stamp_refused(result, accum_edges, stubs_with_stated_candidates)
+        all_linker_symbols.extend(result.symbols)
+        if result.edges:
+            accum_edges.extend(result.edges)
+        if result.symbols:
+            accum_symbols.extend(result.symbols)
+
     # Group by priority — linkers at the same priority are independent
     # and can run in parallel.  E.g., inheritance linker (priority 15)
     # creates implements edges that type_hierarchy (priority 60) needs,
     # but linkers *within* the same priority never depend on each other: a
     # linker named in another's depends_on sits in a strictly lower group
     # (enforced by test_catalog.TestLinkerDependenciesRunEarlier).
+    group_indexes = GroupIndexes()
     for _priority, group_iter in groupby(active_linkers, key=lambda lnk: lnk.priority):
         group = list(group_iter)
+        # Each group shares its own indexes (GroupIndexes); the last group's
+        # go here, the final group's after the loop.
+        group_indexes.close()
+        group_indexes = GroupIndexes()
 
         # Snapshot accumulated state for this priority group. The
         # parsed_trees dict is shared by reference across all per-linker
@@ -1173,6 +1259,7 @@ def run_all_linkers(
             detected_languages=ctx.detected_languages,
             parsed_trees=ctx.parsed_trees,
             skipped_pass_codes=skipped_pass_codes,
+            group_indexes=group_indexes,
         )
 
         if len(group) == 1:
@@ -1182,21 +1269,18 @@ def run_all_linkers(
             running_ctx.linker_pass_version = linker.pass_version
             try:
                 result = _run_linker_with_cache(linker.func, running_ctx)
+            except MemoryError:
+                # Not contained: the machine is out of memory, and every
+                # later pass would be too. The CLI stops the run.
+                raise
             except Exception as exc:
                 # §17 fail-open (WI-madal L3): contain a crashing linker and
                 # move on to the next priority group.
                 _record_linker_crash(limits, linker.name, exc)
                 continue
-            _stamp_pass_version(result, linker)
-            _stamp_config_fingerprint(result, linker)
-            results.append((linker.name, result))
-            stamp_consumed(result, _pass_id_of(linker), accum_edges)
-            stamp_refused(result, accum_edges, stubs_with_stated_candidates)
-            all_linker_symbols.extend(result.symbols)
-            if result.edges:
-                accum_edges.extend(result.edges)
-            if result.symbols:
-                accum_symbols.extend(result.symbols)
+            finally:
+                _linker_done()
+            _merge(linker, result)
         else:
             # Multiple linkers at same priority — run in parallel.
             # Each gets its own LinkerContext to avoid index-building
@@ -1220,6 +1304,7 @@ def run_all_linkers(
                         linker_pass_id=linker.name,
                         linker_pass_version=linker.pass_version,
                         skipped_pass_codes=skipped_pass_codes,
+                        group_indexes=group_indexes,
                     )
                     future_to_linker[
                         pool.submit(_run_linker_with_cache, linker.func, lctx)
@@ -1227,24 +1312,28 @@ def run_all_linkers(
                 # Collected in SUBMISSION order (the registry's), never in
                 # the order the threads finish: the accumulated lists are
                 # what later priority groups and the output read (WI-sadod).
+                done: list[tuple[RegisteredLinker, LinkerResult]] = []
                 for future, linker in future_to_linker.items():
                     try:
-                        result = future.result()
+                        done.append((linker, future.result()))
+                    except MemoryError:
+                        # Not contained (see the serial branch); the queued
+                        # linkers of the group are cancelled.
+                        pool.shutdown(wait=False, cancel_futures=True)
+                        raise
                     except Exception as exc:
                         # §17 fail-open (WI-madal L3): contain a crashing
                         # linker; the rest of the priority group still lands.
                         _record_linker_crash(limits, linker.name, exc)
-                        continue
-                    _stamp_pass_version(result, linker)
-                    _stamp_config_fingerprint(result, linker)
-                    results.append((linker.name, result))
-                    stamp_consumed(result, _pass_id_of(linker), accum_edges)
-                    stamp_refused(result, accum_edges, stubs_with_stated_candidates)
-                    all_linker_symbols.extend(result.symbols)
-                    if result.edges:
-                        accum_edges.extend(result.edges)
-                    if result.symbols:
-                        accum_symbols.extend(result.symbols)
+                    finally:
+                        _linker_done()
+            # Merged once every linker of the group has finished: they all
+            # read the shared accumulated lists, so a result merged while a
+            # sibling still ran reached that sibling or not by thread timing.
+            for linker, result in done:
+                _merge(linker, result)
+
+    group_indexes.close()
 
     # Post-process: connect synthetic nodes to enclosing functions
     enclosure_ctx = LinkerContext(
@@ -1277,6 +1366,8 @@ def run_all_linkers(
             pass_id=enclosure_pass_id,
             run_id=enclosure_run.execution_id,
         )
+    except MemoryError:
+        raise  # not contained: the run stops (see the priority-group loop)
     except Exception as exc:
         # §17 fail-open (WI-madal L3): the enclosure post-pass is itself a pass
         # (it mints its own AnalysisRun and is appended to results), so a crash

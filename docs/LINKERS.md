@@ -45,6 +45,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | inheritance | Infrastructure | `base_classes` analyzer metadata → `extends` / `implements` edges. Shared across all languages. |
 | inherited_calls | Infrastructure | Inheritance-aware call resolution: unresolved `field.method()` / `super().method()` / inherited-method call sites → the ancestor-defined target by walking the class's base chain (Java sites + Ruby `include`/`extend` mixins). |
 | ipc | Protocol | Electron `ipcRenderer` / `ipcMain`, Web Workers, `postMessage` patterns. Publisher → handler by channel name. |
+| ipdl_actor | Framework | Gecko IPDL: each message of an `.ipdl` protocol → the `Recv` (and, for a constructor, `Alloc`) method of the C++ class implementing the receiving side, via `dispatches_to`; `SendFoo(...)` call sites on the sending side → the message; a message → the `ParamTraits<T>::Read` / `Write` of each parameter type. |
 | jackson_dispatch | Framework | Jackson / JavaBean serialization dispatch: classes the Jackson / JAX-B / Spring-binding runtime reflects over → their bean-convention accessors (`getX` / `setX` / `isX`) via `dispatches_to` edges (Java, Kotlin, Scala). |
 | jni | Bridge | Java `native` method declarations ↔ C / C++ / Rust JNI function implementations (`Java_ClassName_methodName` naming convention). |
 | js_module | Infrastructure | JS / TS `import` path → resolved file. Creates `module_file` symbols and cross-file edge chains. |
@@ -65,6 +66,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | route_handler | Framework | Route symbols → handler functions using framework-specific resolution (Rails, Phoenix, Laravel, Express, Django). |
 | router_routes | Framework | Symbols tagged `concept: router` (module / combinator / route-table groupings per framework YAML) → the `concept: route` registration symbols whose spans nest within the router's span in the same file, via `registers_routes` edges (Phoenix, http4s, Nuxt/Remix filesystem routes, Yesod `parseRoutes`). |
 | ruby_ffi | Bridge | Ruby `FFI.attach_function` / `rb_define_method` C extension registrations ↔ C / C++ function implementations. |
+| rust_c_ffi | Bridge | C / C++ calls by bare name ↔ Rust `#[no_mangle]` / `#[export_name]` functions; Rust calls through `extern "C"` declarations ↔ C / C++ definitions with C linkage. |
 | rust_trait_dispatch | Framework | Rust trait-impl method dispatch: consumes the analyzer's `implements` edges (one per `impl Trait for Struct`) and emits `dispatches_to` edges from the trait to every concrete method, resolving static (generic-bound) and dynamic (`&dyn Trait`) dispatch targets. |
 | single_holder_name | Infrastructure | The last resort of the shared call resolution (ADR-0064): an unresolved call no earlier pass bound → the one method (a call on a receiver) or function (a bare call) of the caller's language that has its name, marked `resolved_by: name`; refused when several declarations hold the name or the call's own facts point elsewhere. Only for files whose analyzer hands over an import table and declares that it screens the names of the language's own library (JavaScript / TypeScript, Rust, Kotlin). |
 | site_resolution | Infrastructure | With the scip-typescript backend on: a call the JavaScript / TypeScript analyzer left unresolved → the one in-repository function or method the TypeScript index references at that call's callee token (line and byte column), keeping the analyzer's caller; no name inference. Granted stub demotion (audit 0032). |
@@ -81,10 +83,12 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | vue_component | Infrastructure | Vue `import` paths → `.vue` component files, establishing composition edges. |
 | vue_template_method | Framework | Vue template event-handler directives → script methods via `handler_expression` metadata matching within the same file. |
 | wasm_bindgen | Bridge | JavaScript / TypeScript imports from a wasm-pack `pkg/` directory ↔ Rust functions annotated with `#[wasm_bindgen]`. |
+| webidl_binding | Framework | Gecko WebIDL: each operation, attribute and constructor → the C++ method the generated binding calls (`Foo.open` → `Foo::Open`), on the class `Bindings.conf` names or `mozilla::dom::<Interface>`, via `dispatches_to`. |
 | websocket | Protocol | Socket.io, native WebSocket, Django Channels, FastAPI WebSocket — senders ↔ receivers by event name. |
+| xpidl_interface | Framework | Gecko XPCOM: each method and attribute of an `.idl` interface → the C++ methods (`GetFoo` / `SetFoo` for an attribute) of every class deriving from it, via `dispatches_to`. |
 | yjs_crdt | Framework | Yjs shared-type reactive data flow — writers → observers via `crdt_publishes` edges. |
 
-**Count:** 65 linkers — Protocol 11, Bridge 11, Framework 32, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
+**Count:** 69 linkers — Protocol 11, Bridge 12, Framework 35, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
 
 Subcategory assignments above are the initial baseline per ADR-3bbb Appendix B; borderline cases (e.g., `grpc` is framework-specific in protocol but cross-language in use) are documented in that ADR's appendix and will be refined as the subcategory vocabulary matures.
 

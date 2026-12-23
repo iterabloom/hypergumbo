@@ -75,15 +75,19 @@ Why This Design
 from __future__ import annotations
 
 import posixpath
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     FileAnalysis,
     ShapeSource,
     TreeSitterAnalyzer,
     ancestor_labels,
+    file_outcome,
+    files_in_workers,
     find_child_by_type,
     iter_tree,
     make_file_id,
@@ -606,12 +610,60 @@ def _extract_starlark_edges(ctx: _FileContext, root_node: "tree_sitter.Node",
                     ))
 
 
+@dataclass
+class _StarlarkFile:
+    """A file Pass 1 read: what Pass 2 reads of it. The tree is dropped when
+    the file leaves a forked worker (a tree-sitter ``Tree`` cannot be
+    pickled); Pass 2 then parses the source again."""
+
+    rel_path: str
+    source: bytes
+    load_aliases: dict[str, tuple[str, str]]
+    tree: Optional["tree_sitter.Tree"] = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "tree": None}
+
+
+class _RegistryWrites(dict[str, Symbol]):
+    """The run's function registry as one file's Pass 1 sees it: it keeps
+    each write, in order, so that the run's registry (a ``HolderRegistry``,
+    whose holders follow the order of the writes) is written the same way
+    where the file's symbols are added."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.writes: list[tuple[str, Symbol]] = []
+
+    def __setitem__(self, name: str, symbol: Symbol) -> None:
+        super().__setitem__(name, symbol)
+        self.writes.append((name, symbol))
+
+
+@dataclass
+class _StarlarkRead:
+    """What Pass 1 gives for one file: what it adds to the run's tables
+    (those made before an error included), its registry writes in order,
+    the file for Pass 2 (``None`` when it raised) and whether it raised."""
+
+    symbols: list[Symbol] = field(default_factory=list)
+    target_ids: dict[str, str] = field(default_factory=dict)
+    package_targets: dict[tuple[str, str], str] = field(default_factory=dict)
+    pending_deps: list[tuple[NodeId, str, int, str]] = field(default_factory=list)
+    pending_loads: list[tuple[str, str, int, str]] = field(default_factory=list)
+    registered: list[tuple[str, Symbol]] = field(default_factory=list)
+    file: Optional[_StarlarkFile] = None
+    failed: bool = False
+
+
 class StarlarkAnalyzer(TreeSitterAnalyzer):
     """Analyzer for Starlark files using TreeSitterAnalyzer base class."""
 
     lang = "starlark"
     file_patterns: ClassVar[list[str]] = STARLARK_PATTERNS
     language_pack_name = "starlark"
+    # Both passes of analyze() run per file in forked workers (files_in_workers).
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """Override analyze for Starlark's custom two-pass with load aliases."""
@@ -639,6 +691,9 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
         edges: list[Edge] = []
         files_analyzed = 0
         run_id = new_execution_id()
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it and the others are read.
+        run = AnalysisRun(execution_id=run_id, pass_id=PASS_ID, version=PASS_VERSION)
 
         # Track targets by name for dependency resolution
         target_ids: dict[str, str] = {}
@@ -650,82 +705,125 @@ class StarlarkAnalyzer(TreeSitterAnalyzer):
         # the lookup sees rather than the one read last (ADR-0064).
         global_symbol_registry: dict[str, Symbol] = HolderRegistry()
 
-        # Store parsed files for pass 2 (with load_aliases)
-        parsed_files: list[tuple[str, bytes, object, dict[str, tuple[str, str]]]] = []
-
-        # Pass 1: Extract symbols from all files
-        for file_path in find_starlark_files(repo_root):
+        # Pass 1: Extract symbols from all files. What a file adds to the
+        # run's tables (symbols, targets, pending deps and loads, registry
+        # writes) reads only the file, so forked workers may share the files
+        # out (``files_in_workers``): a file fills tables of its own, returned
+        # in a ``_StarlarkRead``, and they are added here in file order.
+        def symbols_of(file_path: Path) -> Optional[_StarlarkRead]:
             try:
                 source = file_path.read_bytes()
             except (OSError, IOError):  # pragma: no cover
-                continue
-
-            tree = parser.parse(source)
-            files_analyzed += 1
+                return None
 
             rel_path = str(file_path.relative_to(repo_root))
+            read = _StarlarkRead()
+            registry = _RegistryWrites()
+            # A file whose reading raises is recorded and skipped. What it
+            # added before the raise (symbols, targets, pending deps) is
+            # kept: the shared tables are filled as the walk goes, so the
+            # part read is kept, and the file is not read for calls.
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(source)
+                ctx = _FileContext(
+                    source=source,
+                    rel_path=rel_path,
+                    run_id=run_id,
+                    symbols=read.symbols,
+                    edges=[],  # Pass 1 adds no edge
+                    target_ids=read.target_ids,
+                    # WI-bokab (v7): repo-relative anchor, computed once per file and
+                    # reused across every symbol's compute_stable_id call below.
+                    file_anchor=self._file_anchor(rel_path),
+                    package_targets=read.package_targets,
+                    pending_deps=read.pending_deps,
+                    pending_loads=read.pending_loads,
+                )
 
-            ctx = _FileContext(
-                source=source,
-                rel_path=rel_path,
-                run_id=run_id,
-                symbols=symbols,
-                edges=edges,
-                target_ids=target_ids,
-                # WI-bokab (v7): repo-relative anchor, computed once per file and
-                # reused across every symbol's compute_stable_id call below.
-                file_anchor=self._file_anchor(rel_path),
-                package_targets=package_targets,
-                pending_deps=pending_deps,
-                pending_loads=pending_loads,
-            )
+                _extract_starlark_symbols(self, ctx, tree.root_node, registry)
+                # This analyze() replaces the base loop: run its shape step here.
+                stamp_shape_ids(FileAnalysis(
+                    symbols=ctx.symbols, shape_from_for_symbol=ctx.shape_from,
+                ))
+                populate_docstrings_from_tree(tree.root_node, source, ctx.symbols)
 
-            before = len(ctx.symbols)
-            _extract_starlark_symbols(self, ctx, tree.root_node, global_symbol_registry)
-            # This analyze() replaces the base loop: run its shape step here.
-            stamp_shape_ids(FileAnalysis(
-                symbols=ctx.symbols[before:], shape_from_for_symbol=ctx.shape_from,
-            ))
-            populate_docstrings_from_tree(tree.root_node, source, ctx.symbols[before:])
+                # Store for pass 2 (including load_aliases for path_hint resolution)
+                read.file = _StarlarkFile(rel_path, source, ctx.load_aliases, tree)
+            read.registered = registry.writes
+            read.failed = failure.failed
+            return read
 
-            # Store for pass 2 (including load_aliases for path_hint resolution)
-            parsed_files.append((rel_path, source, tree, ctx.load_aliases))
+        parsed_files: list[_StarlarkFile] = []
+        starlark_files = list(find_starlark_files(repo_root))
+        symbol_outcomes = files_in_workers(starlark_files, symbols_of, run)
+        for index, file_path in enumerate(starlark_files):
+            read = file_outcome(symbol_outcomes, index, file_path, symbols_of, run)
+            if read is None:  # pragma: no cover - the file could not be read
+                continue
+            symbols.extend(read.symbols)
+            target_ids.update(read.target_ids)
+            package_targets.update(read.package_targets)
+            pending_deps.extend(read.pending_deps)
+            pending_loads.extend(read.pending_loads)
+            for name, sym in read.registered:
+                global_symbol_registry[name] = sym
+            if read.file is not None:
+                parsed_files.append(read.file)
+            if read.failed:
+                run.files_skipped += 1
+            else:
+                files_analyzed += 1
 
-        run_files = {rel for rel, _, _, _ in parsed_files}
+        run_files = {parsed.rel_path for parsed in parsed_files}
         edges.extend(_resolve_load_edges(pending_loads, symbols, run_files, run_id))
         edges.extend(_resolve_dependency_edges(pending_deps, package_targets, run_id))
 
         # Create resolver from global registry
         resolver = NameResolver(global_symbol_registry)
+        # Each file's functions, in the order of ``symbols``: what the call
+        # pass maps by name, gathered in one sweep.
+        functions_by_path: dict[str, list[Symbol]] = {}
+        for sym in symbols:
+            if sym.kind == "function":
+                functions_by_path.setdefault(sym.path, []).append(sym)
 
-        # Pass 2: Extract call edges
-        for rel_path, source, tree, load_aliases in parsed_files:
+        # Pass 2: Extract call edges. Each file's calls read the file and the
+        # tables Pass 1 built and change nothing else, so forked workers may
+        # share the files out; its edges (those made before an error
+        # included) are added here in file order.
+        def edges_of(parsed: _StarlarkFile) -> list[Edge]:
             # Build local symbol map for this file (functions only)
-            local_symbols = {s.name: s for s in symbols if s.path == rel_path and s.kind == "function"}
+            local_symbols = {s.name: s for s in functions_by_path.get(parsed.rel_path, [])}
+            file_edges: list[Edge] = []
 
             ctx = _FileContext(
-                source=source,
-                rel_path=rel_path,
+                source=parsed.source,
+                rel_path=parsed.rel_path,
                 run_id=run_id,
                 symbols=[],  # Not adding symbols in pass 2
-                edges=edges,
+                edges=file_edges,
                 target_ids=target_ids,
-                load_aliases=load_aliases,
+                load_aliases=parsed.load_aliases,
             )
 
-            _extract_starlark_edges(ctx, tree.root_node, local_symbols, resolver, run_files)
+            # A file read in a forked worker comes without its tree.
+            tree = parsed.tree or parser.parse(parsed.source)
+            # A file whose calls raise keeps its symbols; its call edges up to
+            # the raise are kept, as Pass 1 keeps a partial file.
+            with skipping_failed_file(run, parsed.rel_path, "edges"):
+                _extract_starlark_edges(ctx, tree.root_node, local_symbols, resolver, run_files)
+            return file_edges
 
-        duration_ms = int((_time.time() - start_time) * 1000)
+        edge_outcomes = files_in_workers(parsed_files, edges_of, run)
+        for index, parsed in enumerate(parsed_files):
+            edges.extend(file_outcome(edge_outcomes, index, parsed, edges_of, run))
+
+        run.files_analyzed = files_analyzed
+        run.duration_ms = int((_time.time() - start_time) * 1000)
         return AnalysisResult(
             symbols=symbols,
             edges=edges,
-            run=AnalysisRun(
-                execution_id=run_id,
-                pass_id=PASS_ID,
-                version=PASS_VERSION,
-                files_analyzed=files_analyzed,
-                duration_ms=duration_ms,
-            ),
+            run=run,
         )
 
 

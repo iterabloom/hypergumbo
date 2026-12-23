@@ -16,6 +16,7 @@ import re
 import pytest
 
 from hypergumbo_core.analyze.base import (
+    FUNCTION_TYPE_REWRITE_DEPTH,
     drop_arrow_function_type_parameter_names,
     drop_function_type_parameter_names,
     drop_go_function_type_parameter_names,
@@ -158,3 +159,31 @@ def test_the_arrow_adapter_takes_more_lists() -> None:
     assert drop_arrow_function_type_parameter_names(text, arrow, _NAME) == text
     assert drop_arrow_function_type_parameter_names(
         text, arrow, _NAME, also=lambda t, open_at, _close: t[open_at - 1] == "m") == "{ m(Int): R }"
+
+
+def _nested(depth: int) -> str:
+    """``depth`` function types, each the only parameter of the next."""
+    text = "Int"
+    for _ in range(depth):
+        text = f"(x: {text}) -> Unit"
+    return text
+
+
+def test_a_nesting_the_bound_allows_is_rewritten_whole() -> None:
+    assert _arrow(_nested(20)) == "(" * 20 + "Int" + ") -> Unit" * 20
+
+
+def test_a_nesting_deeper_than_python_s_stack_is_kept_as_written_past_the_bound() -> None:
+    """Thousands of nested function types (generated code) exhausted the
+    stack, and the file was lost. The rewrite now goes ``FUNCTION_TYPE_
+    REWRITE_DEPTH`` groups deep and keeps what is deeper as written: the
+    outer function types still lose their names."""
+    import sys
+
+    depth = sys.getrecursionlimit() * 3
+    out = _arrow(_nested(depth))
+    assert out.startswith("(" * 10)
+    assert "(x: " in out
+    assert out.count("(x: ") < depth
+    assert out.endswith(") -> Unit")
+    assert FUNCTION_TYPE_REWRITE_DEPTH < sys.getrecursionlimit() // 4

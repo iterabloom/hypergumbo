@@ -15,7 +15,8 @@ The rule: a usage row of a file whose ``language:`` names languages matches a
 context only when the context's file is of one of them (the host languages
 ``reference_candidates`` reads off the file; JavaScript and TypeScript are
 one set). A file declared ``multi``, and a context whose file says nothing
-about its language, are not restricted.
+about its language, are not restricted. Each language a file names stands
+for its family, as for definition rows (``framework_evidence``).
 """
 
 from __future__ import annotations
@@ -105,8 +106,11 @@ class TestTheRule:
         assert not self._matched("ruby", frozenset({"r"}))
 
     def test_a_list_of_languages_admits_each(self) -> None:
+        """Each name with its family (``framework_evidence.language_family``):
+        Java and Kotlin are the JVM family, so Scala is in, Python is not."""
         assert self._matched(["java", "kotlin"], frozenset({"kotlin"}))
-        assert not self._matched(["java", "kotlin"], frozenset({"scala"}))
+        assert self._matched(["java", "kotlin"], frozenset({"scala"}))
+        assert not self._matched(["java", "kotlin"], frozenset({"python"}))
 
     def test_javascript_and_typescript_are_one_set(self) -> None:
         assert self._matched("javascript", frozenset({"typescript", "javascript"}))

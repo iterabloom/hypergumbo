@@ -135,9 +135,9 @@ template <class T> struct A {
 
 def test_free_functions_follow_the_same_rule(tmp_path: Path) -> None:
     """A free call is no longer chosen here: it is reported with its argument
-    count (ADR-0064) and the shared lookup binds the function its name means,
-    taking overloads of one declared name as one (the first by position: the
-    tie-breaker for a non-template is not the shared layer's)."""
+    count (ADR-0064), and the shared lookup, which does not judge parameter
+    types, leaves it unresolved: ``put(double)`` and ``put(T)`` both take
+    one argument (C++ would pick the template, an exact match)."""
     (tmp_path / "a.cpp").write_text("""\
 void put(double d) {}
 template <class T> void put(T t) {}
@@ -148,7 +148,7 @@ void use() { put(1); }
     assert (stub.is_resolved, stub.meta["callee_name"], stub.meta["argument_count"]) == (
         False, "put", 1,
     )
-    assert _linked_lines(tmp_path, "calls", 3) == [("function", 1)]
+    assert _linked_lines(tmp_path, "calls", 3) == []
 
 
 def test_an_ambiguous_constructor_choice_reaches_every_constructor(

@@ -85,9 +85,11 @@ def test_no_option_shows_an_internal_name() -> None:
 
 def test_the_help_names_no_tracker_item() -> None:
     """An item ID means something only inside this project's tracker. A
-    design record (``ADR-0016``) names a file under docs/adr and may stay."""
+    design record (``ADR-0016``) names a file under docs/adr, which no wheel
+    carries, so the help names neither (WI-surur;
+    ``test_user_text_speaks_to_users.py`` holds the printed documents too)."""
     text = _help_all()
     assert TRACKER_ID.findall(text) == []
-    assert "ADR-" in text
+    assert "ADR-" not in text
     assert TRACKER_ID.findall("slices (WI-sihok). dispatch:F7 (INV-fotav)") == [
         "WI-sihok", "dispatch:F7", "INV-fotav"]

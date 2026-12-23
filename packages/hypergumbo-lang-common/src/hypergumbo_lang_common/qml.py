@@ -135,6 +135,7 @@ from hypergumbo_core import resolved_by
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge, NodeId, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     compute_shape_id,
     make_symbol_id,
@@ -573,51 +574,59 @@ def analyze_qml(
             continue
         path_str = str(qml_file)
         rel_path = str(qml_file.relative_to(repo_root))
-        # (symbol, the elements enclosing it); ids are minted once the file is
-        # scanned, because an element's ``id:`` line may follow its members.
-        scoped: list[tuple[Symbol, tuple[_Element, ...]]] = []
-        open_elements: list[_Element] = []
-        depth = 0
+        # A file whose reading raises adds nothing: its symbols and edges are
+        # gathered on their own and added last.
+        with skipping_failed_file(run, rel_path, "symbols") as failure:
+            file_symbols: list[Symbol] = []
+            # (symbol, the elements enclosing it); ids are minted once the file is
+            # scanned, because an element's ``id:`` line may follow its members.
+            scoped: list[tuple[Symbol, tuple[_Element, ...]]] = []
+            open_elements: list[_Element] = []
+            depth = 0
 
-        for line_num, line in enumerate(content.splitlines(), 1):
-            match = _match_symbol(line)
-            if match is not None:
-                kind, name = match
-                if kind == "id" and open_elements:
-                    open_elements[-1].element_id = name
-                scoped.append((Symbol(
-                    id=_make_symbol_id(path_str, line_num, name, kind),
-                    name=name,
-                    kind=kind,
-                    language="qml",
-                    path=path_str,
-                    span=Span(start_line=line_num, end_line=line_num,
-                              start_col=0, end_col=len(line)),
-                    origin=PASS_ID,
-                    origin_run_id="",
-                ), tuple(open_elements)))
-            element = _ELEMENT_RE.match(line)
-            if element is not None:
-                open_elements.append(_Element(element.group(2), element.group(1), depth))
-            code = _NOT_CODE_RE.sub("", line)
-            depth += code.count("{") - code.count("}")
-            while open_elements and depth <= open_elements[-1].open_depth:
-                open_elements.pop()
+            for line_num, line in enumerate(content.splitlines(), 1):
+                match = _match_symbol(line)
+                if match is not None:
+                    kind, name = match
+                    if kind == "id" and open_elements:
+                        open_elements[-1].element_id = name
+                    scoped.append((Symbol(
+                        id=_make_symbol_id(path_str, line_num, name, kind),
+                        name=name,
+                        kind=kind,
+                        language="qml",
+                        path=path_str,
+                        span=Span(start_line=line_num, end_line=line_num,
+                                  start_col=0, end_col=len(line)),
+                        origin=PASS_ID,
+                        origin_run_id="",
+                    ), tuple(open_elements)))
+                element = _ELEMENT_RE.match(line)
+                if element is not None:
+                    open_elements.append(_Element(element.group(2), element.group(1), depth))
+                code = _NOT_CODE_RE.sub("", line)
+                depth += code.count("{") - code.count("}")
+                while open_elements and depth <= open_elements[-1].open_depth:
+                    open_elements.pop()
 
-        for sym, chain in scoped:
-            sym.stable_id = declared_arity_stable_id(
-                kind=sym.kind, lang="qml", path=rel_path, name=sym.name,
-                qualified_name=".".join((*(e.label for e in chain), sym.name)),
-                arity=None,
+            for sym, chain in scoped:
+                sym.stable_id = declared_arity_stable_id(
+                    kind=sym.kind, lang="qml", path=rel_path, name=sym.name,
+                    qualified_name=".".join((*(e.label for e in chain), sym.name)),
+                    arity=None,
+                )
+                file_symbols.append(sym)
+
+            source = content.encode("utf-8")
+            tree = parser.parse(source)
+            _stamp_function_shapes(tree.root_node, source, [sym for sym, _ in scoped])
+            file_edges = _read_calls(
+                tree, source, [sym for sym, _ in scoped],
+                _tree_types(qml_file, tree.root_node, source, components), run.execution_id,
             )
-            symbols.append(sym)
-
-        source = content.encode("utf-8")
-        tree = parser.parse(source)
-        _stamp_function_shapes(tree.root_node, source, [sym for sym, _ in scoped])
-        edges.extend(_read_calls(
-            tree, source, [sym for sym, _ in scoped],
-            _tree_types(qml_file, tree.root_node, source, components), run.execution_id,
-        ))
+            symbols.extend(file_symbols)
+            edges.extend(file_edges)
+        if failure.failed:
+            run.files_skipped += 1
 
     return AnalysisResult(symbols=symbols, edges=edges, usage_contexts=[], run=run)

@@ -17,16 +17,17 @@ How It Works
 1. Check if tree-sitter-dockerfile is available
 2. If not available, return skipped result (not an error)
 3. Single-pass analysis: parse each file once and, in the same AST
-   traversal, extract stages/ports/env/arg symbols and emit ``depends_on``
-   edges for FROM-another-stage (evidence_type ``dockerfile_from``) and
-   COPY --from (evidence_type ``dockerfile_copy_from``) using a stage
-   registry built during the traversal.
+   traversal, extract stages/ports/env/arg symbols and the stage links
+   that become ``depends_on`` edges for FROM-another-stage (evidence_type
+   ``dockerfile_from``) and COPY --from (evidence_type
+   ``dockerfile_copy_from``), drawn in file order on a stage registry
+   filled as the files are taken.
 
 Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
 - Uses tree-sitter-dockerfile package for grammar
-- The stage registry persists across files within the single pass, allowing COPY --from / base-image references to resolve to stages defined in other Dockerfiles.
+- The stage registry persists across files within the single pass, allowing COPY --from / base-image references to resolve to stages defined in other Dockerfiles. A file's symbols and links read only the file (forked workers may read them), and the links are drawn in the parent, in file order.
 - Container-specific: stages, ports, env vars are first-class symbols
 - Identity (ADR-0035, WI-tusad): every symbol mints
   ``overload_arity.scoped_stable_id`` with its build stage as the scope
@@ -46,8 +47,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
-from hypergumbo_core.analyze.base import AnalysisResult, TreeSitterAnalyzer, find_child_by_type, iter_tree, make_symbol_id, node_text
+from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
+from hypergumbo_core.analyze.base import (
+    AnalysisResult, TreeSitterAnalyzer, file_outcome, files_in_workers, find_child_by_type,
+    iter_tree, make_symbol_id, node_text,
+)
 from hypergumbo_core.analyze.registry import register_analyzer
 from hypergumbo_core.overload_arity import scoped_stable_id
 from hypergumbo_core.pass_silence import DEPENDENCY_UNAVAILABLE
@@ -142,18 +146,30 @@ def _extract_arg_name(arg_instruction: "tree_sitter.Node", source: bytes) -> Opt
     return None  # pragma: no cover
 
 
-def _process_dockerfile_tree(
+#: One step of the stage links a Dockerfile asks for, in the order of its
+#: instructions (:func:`_link_stages`): ``("stage", name, stage_id, line)``
+#: registers a stage under its lower-cased name, ``("from", image, stage_id,
+#: line)`` is a ``FROM`` of that stage naming an image, ``("copy", stage,
+#: stage_id, line)`` a ``COPY --from`` in that stage (none before the file's
+#: first stage: such a copy links nothing).
+_StageStep = tuple[str, str, NodeId, int]
+
+
+def _dockerfile_tree_symbols(
     root_node: "tree_sitter.Node",
     source: bytes,
     rel_path: str,
     symbols: list[Symbol],
-    edges: list[Edge],
-    stage_registry: dict[str, str],
+    steps: list[_StageStep],
     stage_counter: list[int],
-    *,
-    run_id: str,
 ) -> None:
-    """Process Dockerfile AST tree to extract symbols and edges.
+    """Process Dockerfile AST tree to extract symbols, and the stage links
+    it asks for (``steps``) that :func:`_link_stages` turns into edges.
+
+    The links are kept apart because a ``FROM`` or ``COPY --from`` may name a
+    stage of another Dockerfile, read before this one: the stage registry
+    is the run's, and filled in file order, while a file's symbols read only
+    the file (and so may be read in a forked worker).
 
     Uses iterative traversal to avoid RecursionError on deeply nested code.
 
@@ -162,8 +178,7 @@ def _process_dockerfile_tree(
         source: Source file bytes
         rel_path: Relative path to file
         symbols: List to append symbols to
-        edges: List to append edges to
-        stage_registry: Registry mapping stage names to symbol IDs
+        steps: List to append the stage-link steps to
         stage_counter: Counter for unnamed stages (wrapped in list for mutability)
     """
     # The build stage an instruction belongs to: the scope chain of its id.
@@ -210,22 +225,11 @@ def _process_dockerfile_tree(
                 meta={"base_image": image_name} if image_name else None,
             )
             symbols.append(sym)
-            stage_registry[stage_name.lower()] = symbol_id
+            steps.append(("stage", stage_name.lower(), symbol_id, start_line))
 
-            # Create a depends_on edge if this FROM references another stage
-            if image_name and image_name.lower() in stage_registry:
-                dst_id = stage_registry[image_name.lower()]
-                edge = Edge.create(
-                    src=symbol_id,
-                    dst=dst_id,
-                    edge_type="depends_on",
-                    line=start_line,
-                    origin=PASS_ID,
-                    evidence_type="dockerfile_from",
-                    origin_run_id=run_id,
-                    meta={"ref_construct": "dockerfile_stage"},
-                )
-                edges.append(edge)
+            # A depends_on edge if this FROM references another stage
+            if image_name:
+                steps.append(("from", image_name.lower(), symbol_id, start_line))
 
         elif node.type == "expose_instruction":
             # Extract exposed port
@@ -336,19 +340,55 @@ def _process_dockerfile_tree(
                         current_stage_id = sym.id
                         break
 
-                if current_stage_id and from_stage.lower() in stage_registry:
-                    src_stage_id = stage_registry[from_stage.lower()]
-                    start_line = node.start_point[0] + 1
-                    edge = Edge.create(
-                        src=current_stage_id,
-                        dst=src_stage_id,
-                        edge_type="depends_on",
-                        line=start_line,
-                        origin=PASS_ID,
-                        evidence_type="dockerfile_copy_from",
-                        origin_run_id=run_id,
-                    )
-                    edges.append(edge)
+                start_line = node.start_point[0] + 1
+                if current_stage_id:
+                    steps.append(("copy", from_stage.lower(), current_stage_id, start_line))
+
+
+def _link_stages(
+    steps: list[_StageStep],
+    stage_registry: dict[str, str],
+    edges: list[Edge],
+    *,
+    run_id: str,
+) -> None:
+    """The ``depends_on`` edges of one Dockerfile's stage links
+    (:func:`_dockerfile_tree_symbols`), on the registry of the stages of
+    every file before it and of this file so far, which it adds this
+    file's stages to: a ``FROM`` of a stage registered by then (``FROM base
+    AS app``, evidence ``dockerfile_from``), and a ``COPY --from`` of one
+    within a stage (evidence ``dockerfile_copy_from``)."""
+    for step, name, stage_id, line in steps:
+        if step == "stage":
+            stage_registry[name] = stage_id
+        elif step == "from":
+            if name in stage_registry:
+                edges.append(Edge.create(
+                    src=stage_id,
+                    dst=stage_registry[name],
+                    edge_type="depends_on",
+                    line=line,
+                    origin=PASS_ID,
+                    evidence_type="dockerfile_from",
+                    origin_run_id=run_id,
+                    meta={"ref_construct": "dockerfile_stage"},
+                ))
+        elif stage_id and name in stage_registry:
+            edges.append(Edge.create(
+                src=stage_id,
+                dst=stage_registry[name],
+                edge_type="depends_on",
+                line=line,
+                origin=PASS_ID,
+                evidence_type="dockerfile_copy_from",
+                origin_run_id=run_id,
+            ))
+
+
+#: What one Dockerfile gives (``DockerfileAnalyzer.analyze``): its symbols
+#: and stage links, whether it was parsed, and the warning of a file whose
+#: processing raised (``None`` otherwise).
+_DockerfileOutcome = tuple[list[Symbol], list[_StageStep], bool, Optional[str]]
 
 
 class DockerfileAnalyzer(TreeSitterAnalyzer):
@@ -365,6 +405,8 @@ class DockerfileAnalyzer(TreeSitterAnalyzer):
 
     lang = "dockerfile"
     file_patterns: ClassVar[list[str]] = ["Dockerfile", "Dockerfile.*", "*.dockerfile"]
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
     grammar_module = "tree_sitter_dockerfile"
 
     def analyze(
@@ -406,35 +448,53 @@ class DockerfileAnalyzer(TreeSitterAnalyzer):
 
         dockerfile_files = list(find_dockerfiles(repo_root))
 
-        for dockerfile_path in dockerfile_files:
-            if max_files is not None and files_analyzed >= max_files:
-                break  # pragma: no cover
-
+        def file_of(dockerfile_path: Path) -> _DockerfileOutcome:
+            """One file's symbols and stage links, whether it was parsed,
+            and the warning of a file whose processing raised. A file that
+            raised keeps what it found before, as the serial loop that added
+            to the run's lists in place kept it."""
+            file_symbols: list[Symbol] = []
+            steps: list[_StageStep] = []
+            analyzed = False
             try:
                 rel_path = str(dockerfile_path.relative_to(repo_root))
                 source = dockerfile_path.read_bytes()
                 tree = parser.parse(source)
-                files_analyzed += 1
+                analyzed = True
 
                 # Reset stage counter for each file
                 stage_counter = [0]
 
-                _process_dockerfile_tree(
-                    tree.root_node,
-                    source,
-                    rel_path,
-                    symbols,
-                    edges,
-                    stage_registry,
-                    stage_counter,
-
-                    run_id=run.execution_id,
+                _dockerfile_tree_symbols(
+                    tree.root_node, source, rel_path, file_symbols, steps, stage_counter,
                 )
 
+            except MemoryError:
+                raise  # the machine's, not the file's: the run stops (cli: exit 75)
             except Exception as e:  # pragma: no cover
-                files_skipped += 1  # pragma: no cover
-                warnings_list.append(f"Failed to parse {dockerfile_path}: {e}")  # pragma: no cover
                 run.record_failed_file(str(dockerfile_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
+                return file_symbols, steps, analyzed, f"Failed to parse {dockerfile_path}: {e}"  # pragma: no cover
+            return file_symbols, steps, analyzed, None
+
+        # A file's symbols read only the file, so forked workers may share
+        # the files out (``files_in_workers``); they are added in file order,
+        # and each file's stage links are drawn here, on the stages of the
+        # files before it, as the serial loop drew them. With max_files the
+        # loop stops early, and runs serially.
+        outcomes = files_in_workers(dockerfile_files, file_of, run) if max_files is None else None
+        for index, dockerfile_path in enumerate(dockerfile_files):
+            if max_files is not None and files_analyzed >= max_files:
+                break  # pragma: no cover
+
+            file_symbols, steps, analyzed, warning = file_outcome(
+                outcomes, index, dockerfile_path, file_of, run,
+            )
+            symbols.extend(file_symbols)
+            _link_stages(steps, stage_registry, edges, run_id=run.execution_id)
+            files_analyzed += analyzed
+            if warning is not None:  # pragma: no cover - a file whose processing raised
+                files_skipped += 1
+                warnings_list.append(warning)
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped

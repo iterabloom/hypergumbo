@@ -1,0 +1,36 @@
+- op: create  # 71f1
+  at: '2026-12-21T18:20:02Z'  # 71f1
+  by: agent  # 71f1
+  actor: jgstern_agent  # 71f1
+  clock: 1  # 71f1
+  nonce: 71f1  # 71f1
+  data:  # 71f1
+    kind: work_item  # 71f1
+    title: "verify-claims --help says FIVE things raise exit 3; unknown_receiver_scope and six more caveat kinds also raise it, and on a ten-line Python file it is the only one"  # 71f1
+    status: todo_hard  # 71f1
+    priority: 2  # 71f1
+    parent:  # 71f1
+    tags:  # 71f1
+    - verify_claims  # 71f1
+    - documentation  # 71f1
+    isbefore: []  # 71f1
+    duplicate_of: []  # 71f1
+    not_duplicate_of: []  # 71f1
+    pr_ref:  # 71f1
+    description: "REPRO (hypergumbo 11.5.0 from PyPI, fresh venv, scratch directory). app.py is ten lines: `def token(): return os.environ[\"API_TOKEN\"]` and `def tidy(items): items.sort(); return items`. `hypergumbo verify-claims --show example-claims > claims.yaml; hypergumbo verify-claims --claims claims.yaml .` exits 3: all seven claims are confirmed_with_caveats, and the only caveat on each is unknown_receiver_scope (one untyped receiver: `items`).\n\nWHAT THE HELP SAYS. `verify-claims --help` (also in `hypergumbo --help --all`): \"Exit 3 means every claim held, but at least one held on something you have to see for yourself. FIVE things raise it\", listing user_supplied_sanitizer, displaced_shipped_entry, unmatched_user_row, opaque_boundary and untyped_receiver. unknown_receiver_scope is not among them, and on this repro it is the only cause. The scope page (`verify-claims --show scope`, docs/VERIFY-CLAIMS-SCOPE.md) lists 12 caveat kinds a confirmed_with_caveats can carry: the five, plus unknown_receiver_scope, analyzer_method_call_blind, analyzer_suppressed_methods, analyzer_construct_blind, unreached_sink_shapes, sink_before_source_only, higher_fidelity_available. Not checked: which of the seven can arise alone on a clean verdict (unknown_receiver_scope can, shown above).\n\nMECHANISM. The exit-3 paragraph in cli.py (near \"FIVE things raise it\") is hand-written prose with a count, so each new caveat kind has to be added by hand; it was updated for unmatched_user_row this week and not for the others. The kinds are CAVEAT_* constants in verify_claims.py.\n\nEFFECT. A user reading the help expects exit 0 on a clean repository and exit 3 only for the five listed reasons. On a Python repository with any method call on an untyped receiver, every clean taint claim exits 3, for a reason the help does not name.\n\nOUT OF SCOPE HERE, FOR THE OWNER: whether unknown_receiver_scope alone should raise exit 3 at all (it is a scope statement on every verdict, not a finding at named sites). This item is the help's accuracy.\n\nCLOSE WHEN: the exit-3 text names every caveat kind a confirmed_with_caveats verdict can carry (or says where they are all listed, without a count), held by a test that fails when a CAVEAT_* kind is added and not named; and the repro's exit 3 is explained by a line of the help."  # 71f1
+    fields: {}  # 71f1
+- op: update  # 8954
+  at: '2026-12-21T20:53:49Z'  # 8954
+  by: agent  # 8954
+  actor: jgstern_agent  # 8954
+  clock: 2  # 8954
+  nonce: '8954'  # 8954
+  set:  # 8954
+    status: done  # 8954
+- op: discuss  # 7d42
+  at: '2026-12-21T20:53:49Z'  # 7d42
+  by: agent  # 7d42
+  actor: jgstern_agent  # 7d42
+  clock: 3  # 7d42
+  nonce: 7d42  # 7d42
+  message: "DONE in PR #2747 (dev 7a03a134f).\n\nFIX: the exit-3 paragraph of verify-claims --help is rendered from security_help.EXIT3_CAVEATS (13 kinds in three families: catalogue data that did not ship; the analysis could not decide what it saw; an analyzer declared blind or a better one installed), with no count. test_every_caveat_kind_is_explained_in_the_help holds that table plus VIOLATED_ONLY_CAVEATS (choice_shaped_source and the three withheld_community_* kinds, which qualify a reported finding) equal to the CAVEAT_* constants of verify_claims, so a new kind fails until the help explains it. The scope page gained its missing row (accessor_name_receiver) and a test requires every kind there; the spec's \"Two things raise it\" is corrected.\n\nREPRO RE-RUN (wheels built from dev 7a03a134f, fresh venv, scratch directory outside the checkout, `python -m hypergumbo_core`): app.py of ten lines (`os.environ[\"API_TOKEN\"]`, `items.sort()` on a parameter); starter claims from `verify-claims --show example-claims`. Exit 3; all 7 verdicts carry exactly one caveat kind, unknown_receiver_scope. `verify-claims --help`: \"FIVE things\" 0 occurrences; 13 kinds listed; the unknown_receiver_scope line reads \"...The commonest cause: one untyped receiver anywhere (an unannotated parameter) raises it on every clean verdict of the run\". The repro is also test_the_receiver_scope_caveat_alone_is_explained.\n\nNOT ASSERTED: that every kind in the table can arise ALONE on a clean verdict (unknown_receiver_scope can, shown above; the others were not each reproduced). Whether unknown_receiver_scope alone should raise exit 3 at all is the owner's question noted at filing, not answered here.\nRESIDUAL: none for this item."  # 7d42

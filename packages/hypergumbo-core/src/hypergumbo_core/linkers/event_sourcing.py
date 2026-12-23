@@ -4,12 +4,25 @@
 This linker detects event-driven patterns (EventEmitter, Django signals, Spring
 events) and links event publishers to their subscribers.
 
-``depends_on`` is EMPTY because this linker consumes no pass output (WI-zujan).
-``link_events(root, ...)`` finds its own files (``_find_source_files``) and MINTS
-BOTH ENDS of every edge it emits. Its one read of ``ctx.symbols`` is the
-tombstone ``_create_subscriber_to_method_edges`` (WI-vasik-jofiv), which
-computes an enclosing method and discards it, so it contributes nothing to the
-output.
+``depends_on`` is EMPTY because no edge of this linker needs a pass's output
+(WI-zujan). ``link_events(root, ...)`` finds its own files
+(``_find_source_files``) and MINTS BOTH ENDS of every edge it emits. It reads
+``ctx.symbols`` and ``ctx.edges`` for two things: the import graph, which
+withholds a site that names a framework (below) when the analyzers made none,
+and the tombstone ``_create_subscriber_to_method_edges`` (WI-vasik-jofiv),
+which computes an enclosing method and discards it.
+
+A site that names a framework (a Django signal's ``x.send(...)`` /
+``x.connect(...)`` / ``@receiver(x)``, Spring's ``publishEvent`` /
+``@EventListener``) matches names any code may use (``sock.send``,
+``sqlite3.connect``, a project's own ``@EventListener``). It keeps the
+framework's name only with the evidence a framework label needs
+(``framework_evidence``): the file is in the framework's language, and it
+imports the framework (:data:`FRAMEWORK_EVIDENCE` names the pattern file whose
+modules count) itself or, in Python, along the signal's own name from a
+module of the repository that does (``order_placed`` of
+``from .signals import order_placed``). The Django rows are also scanned only
+when the repository has Django at all (WI-pitit).
 
 Detected Patterns
 -----------------
@@ -26,7 +39,8 @@ JavaScript (EventEmitter, custom events):
 
 Python (Django signals, custom events). The three Django-signal rows are
 scanned only when ``django`` is in ``detected_frameworks`` (or when no
-framework set was supplied at all); the EventBus rows are unconditional:
+framework set was supplied at all), and a site found keeps the name only in
+a file that reaches Django (above); the EventBus rows are unconditional:
 - signal.send(sender, **kwargs) - Django signals (identifier-based)
 - signal.connect(receiver, sender)
 - @receiver(signal, sender=Sender)
@@ -37,7 +51,8 @@ framework set was supplied at all); the EventBus rows are unconditional:
 - @on_event / @event_handler / @listen / @subscribe('eventName' | EVENT_NAME)
   on handlers
 
-Java (Spring ApplicationEvent):
+Java (Spring ApplicationEvent; a site in a package that imports no Spring
+module is dropped):
 - applicationEventPublisher.publishEvent(event)
 - @EventListener on methods
 - @TransactionalEventListener
@@ -97,6 +112,8 @@ from typing import Iterator
 
 from ..analyze.base import make_protocol_stable_id, make_symbol_id
 from ..discovery import find_non_test_files
+from ..framework_evidence import ImportEvidence
+from ..framework_patterns import _evidence_modules, load_framework_patterns
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs, extension_suffixes
@@ -115,6 +132,10 @@ from ._name_args import (
 )
 
 PASS_ID = make_pass_id("event-sourcing-linker")
+
+#: The frameworks the scan names a site after -> the pattern file whose
+#: import modules are the evidence for them.
+FRAMEWORK_EVIDENCE: dict[str, str] = {"django": "django", "spring": "spring-boot"}
 
 
 @dataclass
@@ -747,8 +768,41 @@ def _create_event_symbol(pattern: EventPattern, root: Path) -> Symbol:
     )
 
 
+def _with_framework_evidence(
+    patterns: list[EventPattern], root: Path,
+    symbols: list[Symbol], edges: list[Edge],
+) -> list[EventPattern]:
+    """``patterns`` without the sites that name a framework their file does
+    not import (the module docstring)."""
+    if not any(p.framework in FRAMEWORK_EVIDENCE for p in patterns):
+        return patterns
+    evidence = ImportEvidence(symbols, edges)
+    modules: dict[str, frozenset[str]] = {}
+    for framework, pattern_file in FRAMEWORK_EVIDENCE.items():
+        pattern_def = load_framework_patterns(pattern_file)
+        modules[framework] = (
+            _evidence_modules(pattern_def) if pattern_def is not None
+            else frozenset()  # pragma: no cover - both files ship
+        )
+    kept: list[EventPattern] = []
+    for p in patterns:
+        if p.framework not in FRAMEWORK_EVIDENCE:
+            kept.append(p)
+            continue
+        # The scan's paths are under ``root``; the analysis' are relative.
+        rel = Path(p.file_path).relative_to(root).as_posix()
+        if evidence.holds(
+            rel, p.language, modules[p.framework],
+            (p.event_identifier or p.event_name,),
+        ):
+            kept.append(p)
+    return kept
+
+
 def link_events(
-    root: Path, detected_frameworks: set[str] | None = None
+    root: Path, detected_frameworks: set[str] | None = None,
+    analysis_symbols: list[Symbol] | None = None,
+    analysis_edges: list[Edge] | None = None,
 ) -> EventSourcingLinkResult:
     """Link event publishers to subscribers.
 
@@ -757,6 +811,10 @@ def link_events(
         detected_frameworks: frameworks detected for this repo. Threaded to the
             Python scan so the framework-blind Django-signal patterns only fire
             when Django is present (WI-pitit). ``None`` = permissive (no info).
+        analysis_symbols, analysis_edges: the analysis so far, whose import
+            graph decides whether a site that names a framework keeps it
+            (the module docstring). ``None`` (unit callers of the raw
+            patterns) asks nothing.
 
     Returns:
         EventSourcingLinkResult with edges linking publishers to subscribers.
@@ -776,6 +834,11 @@ def link_events(
             all_patterns.extend(patterns)
         except (OSError, IOError):  # pragma: no cover
             pass
+
+    if analysis_symbols is not None:
+        all_patterns = _with_framework_evidence(
+            all_patterns, root, analysis_symbols, analysis_edges or [],
+        )
 
     publishers = [p for p in all_patterns if p.pattern_type == "publish"]
     subscribers = [p for p in all_patterns if p.pattern_type == "subscribe"]
@@ -972,7 +1035,10 @@ def event_sourcing_linker(ctx: LinkerContext) -> LinkerResult:
     ``link_events()``. The helper call is kept as a documented no-op so
     the deprecation rationale stays adjacent to the code.
     """
-    result = link_events(ctx.repo_root, detected_frameworks=ctx.detected_frameworks)
+    result = link_events(
+        ctx.repo_root, detected_frameworks=ctx.detected_frameworks,
+        analysis_symbols=ctx.symbols, analysis_edges=ctx.edges,
+    )
 
     # Tombstone for the dropped subscriber → enclosing-method edge
     # (DEPRECATE-NO-FOLD per audit-findings 0001 / WI-vasik-jofiv;

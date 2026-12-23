@@ -34,6 +34,7 @@ def test_cmd_explain_shows_symbol_details(tmp_path: Path, capsys) -> None:
                     "tier_name": "first_party",
                     "reason": "matches ^src/",
                 },
+                "meta": {"access_attributes": ["ChromeOnly", "Exposed=Window"]},
             },
         ],
         "edges": [],
@@ -51,6 +52,7 @@ def test_cmd_explain_shows_symbol_details(tmp_path: Path, capsys) -> None:
     assert result == 0
 
     out, _ = capsys.readouterr()
+    assert "  Access: [ChromeOnly, Exposed=Window]\n" in out
     assert "foo" in out
     assert "function" in out
     assert "src/main.py" in out

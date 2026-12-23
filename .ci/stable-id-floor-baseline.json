@@ -14,6 +14,9 @@
       }
     },
     "cpp": {
+      "class": {
+        "no_shape": 12
+      },
       "method": {
         "no_shape": 2
       }
@@ -36,6 +39,11 @@
     "haskell": {
       "class": {
         "no_shape": 1
+      }
+    },
+    "ipdl": {
+      "method": {
+        "no_shape": 4
       }
     },
     "julia": {
@@ -76,6 +84,16 @@
     },
     "thrift": {
       "function": {
+        "no_shape": 4
+      }
+    },
+    "webidl": {
+      "method": {
+        "no_shape": 7
+      }
+    },
+    "xpidl": {
+      "method": {
         "no_shape": 4
       }
     }

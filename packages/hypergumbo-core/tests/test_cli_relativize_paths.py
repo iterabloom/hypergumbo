@@ -58,6 +58,16 @@ class TestRelativizeIRPaths:
         assert e.src == "python:src/a.py:1-2:f:function"
         assert e.dst == "python:src/b.py:3-4:g:function"
 
+    def test_the_symbols_an_analyzer_derived_an_edge_from_become_relative(self) -> None:
+        repo = Path("/repo/root")
+        absolute, other = "cpp:/repo/root/a.h:1-2:Get:function", "edge:sha256:0"
+        derived = _edge(src="x", dst="y")
+        derived.derived_from = [absolute, other]
+        plain = _edge(src="x", dst="z")
+        _relativize_ir_paths(repo, [], [derived, plain], [])
+        assert derived.derived_from == ["cpp:a.h:1-2:Get:function", other]
+        assert plain.derived_from is None
+
     def test_paths_outside_repo_root_left_untouched(self) -> None:
         """External-dependency symbols sit outside repo_root and must survive."""
         repo = Path("/repo/root")

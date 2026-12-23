@@ -121,17 +121,23 @@ from typing import TYPE_CHECKING, Any
 from hypergumbo_core.name_matcher import NameMatcher
 
 if TYPE_CHECKING:
-    from .ir import Symbol
+    from .ir import Edge, Symbol
 
 # Import UsageContext at runtime since it's used by matches_usage and extract_usage_value
 from . import kept_work
 from .axis_meta_keys import filter_meta_key, write_meta_key
+from .framework_evidence import (
+    NAMED_CHAIN_LANGUAGES,
+    ImportEvidence,
+    language_family,
+    unit_of,
+)
 from .ir import UsageContext
 from .member_names import member_short_name
+from .taxonomy import get_language
 from .reference_candidates import (
     CandidatePool,
     NameTiers,
-    candidate_languages,
     two_tier_name_table,
 )
 from .type_visibility import without_type_arguments
@@ -974,8 +980,11 @@ def _extract_from_metadata(metadata: dict[str, Any], path: str) -> str | None:
 #: WI-hapon: the keys :meth:`FrameworkPatternDef.from_dict` reads. ``provenance``
 #: and ``retrieved`` are read for the ADR-0061 tier and its disclosure.
 _FILE_KEYS: frozenset[str] = frozenset({
-    "id", "language", "patterns", "provenance", "retrieved",
+    "id", "language", "patterns", "provenance", "retrieved", "evidence", "imports",
 })
+
+#: The values of a pattern file's ``evidence:`` (:class:`FrameworkPatternDef`).
+_EVIDENCE_KINDS: frozenset[str] = frozenset({"import", "dependency"})
 _PATTERN_KEYS: frozenset[str] = frozenset({
     "concept", "decorator", "base_class", "adopts", "parent_base_class", "method_name",
     "symbol_name", "language", "annotation", "parameter_type", "symbol_kind",
@@ -992,8 +1001,22 @@ class FrameworkPatternDef:
 
     Attributes:
         id: Unique framework identifier (e.g., "fastapi", "spring")
-        language: Primary language for this framework
+        language: The framework's language, or a list of them; ``multi`` for
+            a convention file that applies to every language. Each name stands
+            for its family (``languages``, :func:`language_family`), and a row
+            matches only a symbol (a usage row only a call) written in one of
+            them.
         patterns: List of patterns to match
+        evidence: ``import`` (the default): in a language whose files import
+            the names they use, a symbol takes this file's labels only when an
+            import of one of the framework's modules reaches its file
+            (:mod:`framework_evidence`). ``dependency``: the framework works by
+            where a file is and what it exports, not by an import (Next.js,
+            Nuxt, Remix, SvelteKit), and its declared dependency is the
+            evidence.
+        imports: The module names (or prefixes) whose import is evidence of
+            the framework. Empty: the import names the profile knows for the
+            framework's detection ids (``profile._import_modules_for_framework``).
 
     There is no ``linkers`` field: a linker's activation is its
     ``LinkerActivation`` in code, so a YAML list of the linkers a framework
@@ -1004,6 +1027,19 @@ class FrameworkPatternDef:
     id: str
     language: str
     patterns: list[Pattern] = field(default_factory=list)
+    evidence: str = "import"
+    imports: list[str] = field(default_factory=list)
+    languages: frozenset[str] | None = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """The languages ``language`` admits (:func:`language_family`), read
+        once; a bad ``evidence:`` is refused."""
+        self.languages = language_family(self.language)
+        if self.evidence not in _EVIDENCE_KINDS:
+            raise ValueError(
+                f"framework pattern definition {self.id!r}: evidence must be one of "
+                f"{sorted(_EVIDENCE_KINDS)}, not {self.evidence!r}"
+            )
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FrameworkPatternDef:
@@ -1073,6 +1109,8 @@ class FrameworkPatternDef:
             id=data.get("id", "unknown"),
             language=data.get("language", "unknown"),
             patterns=patterns,
+            evidence=data.get("evidence", "import"),
+            imports=[str(m) for m in data.get("imports") or []],
         )
 
 
@@ -1254,6 +1292,10 @@ def match_patterns(
 ) -> list[dict[str, Any]]:
     """Match a symbol against framework patterns.
 
+    A pattern file whose ``language:`` names languages is skipped for a
+    symbol written in none of them (``FrameworkPatternDef.languages``): a C++
+    class deriving from its own ``Task`` is not a celery task.
+
     Args:
         symbol: Symbol to match
         pattern_defs: List of framework pattern definitions to try
@@ -1263,6 +1305,8 @@ def match_patterns(
     """
     results = []
     for pattern_def in pattern_defs:
+        if pattern_def.languages is not None and symbol.language not in pattern_def.languages:
+            continue
         for pattern in pattern_def.patterns:
             for match in pattern.matches_all(symbol):
                 match["framework"] = pattern_def.id
@@ -1271,20 +1315,14 @@ def match_patterns(
     return results
 
 
-#: ``language:`` values of a framework file that name no language.
-_NO_LANGUAGE: frozenset[str] = frozenset({"multi", "unknown"})
-
-
 def _usage_languages(pattern_def: FrameworkPatternDef) -> frozenset[str] | None:
     """The languages a framework file's usage rows are about, or ``None`` for any.
 
-    The file's ``language:`` (one name or a list), widened as a reference's
-    candidate languages are (JavaScript and TypeScript are one set). ``multi``
-    and a missing value name no language.
+    The file's ``language:`` (one name or a list), each name widened to its
+    family (``FrameworkPatternDef.languages``), as for its definition rows.
+    ``multi`` and a missing value name no language.
     """
-    raw: Any = pattern_def.language
-    names = [raw] if isinstance(raw, str) else list(raw or [])
-    return candidate_languages(n for n in names if n not in _NO_LANGUAGE)
+    return pattern_def.languages
 
 
 @functools.lru_cache(maxsize=None)
@@ -1873,6 +1911,156 @@ def _report_new_concepts(
             report[fw] += 1
 
 
+def _evidence_modules(pattern_def: FrameworkPatternDef) -> frozenset[str]:
+    """The modules whose import is evidence of ``pattern_def``'s framework:
+    its ``imports:``, else the import names the profile has for every
+    detection id that loads this file (its own and its aliases')."""
+    if pattern_def.imports:
+        return frozenset(m.lower() for m in pattern_def.imports)
+    from .profile import _import_modules_for_framework
+
+    ids = {pattern_def.id} | {
+        alias for alias, target in _FRAMEWORK_ALIASES.items() if target == pattern_def.id
+    }
+    return frozenset(m for fw in sorted(ids) for m in _import_modules_for_framework(fw))
+
+
+#: The match keys holding the text a row matched that may name a module.
+_QUALIFIABLE_MATCH_KEYS = (
+    "matched_decorator", "matched_annotation", "matched_base_class",
+    "matched_parent_base_class", "matched_parameter_type",
+)
+
+
+def _qualified_by(match: dict[str, Any], modules: frozenset[str]) -> bool:
+    """Whether the text a row matched is written qualified by one of
+    ``modules`` (``actix_web::get``, ``celery.Task``): the name then comes
+    from the framework without an import of it."""
+    from .profile import _module_match_kind
+
+    for key in _QUALIFIABLE_MATCH_KEYS:
+        text = match.get(key)
+        if isinstance(text, str) and any(
+            _module_match_kind(text, m) == "prefix" for m in modules
+        ):
+            return True
+    return False
+
+
+def _matched_name(match: dict[str, Any], called: str | None) -> str | None:
+    """The name a label rests on, as the file binds it: the root of the
+    callee a usage row matched, else of the decorator, base class,
+    annotation or parameter type a definition row matched (``celery`` of
+    ``celery.task``, ``Task`` of ``Task``); ``None`` for a row that matched
+    no name of the file (a symbol's own name, its kind)."""
+    texts = [called] if called else [match.get(k) for k in _QUALIFIABLE_MATCH_KEYS]
+    for text in texts:
+        if isinstance(text, str) and text:
+            return _NAME_ROOT.split(text, maxsplit=1)[0] or None
+    return None
+
+
+#: What ends the root of a dotted, ``::``-qualified or called name.
+_NAME_ROOT = re.compile(r"::|[.(\[]")
+
+
+class _LabelGate:
+    """Which framework labels the evidence of the symbol's file admits
+    (:mod:`framework_evidence`): the file-level half of the rule that a
+    framework label needs an import or a declared dependency.
+
+    Asked for every label :func:`enrich_symbols` would write. It admits a
+    label when no import graph was given (a caller with symbols only), when
+    the label's pattern file asks for no import (a convention file of
+    ``_CONVENTION_PATTERN_IDS``, ``evidence: dependency``, or a file whose
+    framework has no module the profile or the file names), when the
+    symbol's language takes names by convention (``unit_of`` is ``None``),
+    when the matched text is qualified by one of the framework's modules,
+    and otherwise only when an import of one of them reaches the file's unit:
+    the unit's own import, or in a language of ``NAMED_CHAIN_LANGUAGES`` an
+    import of the matched name from a file that has one
+    (:func:`_matched_name`, ``ImportEvidence.carries``), or in the others an
+    import of such a file.
+    Each framework's reach is computed on first use, then a label costs a
+    lookup.
+
+    THE PAGE GLOBAL. A file of the JavaScript family may call through an
+    object no import brings: ``window.<name>.ipcRenderer.on(...)`` in an
+    Electron renderer, where ``<name>`` is what a preload file of the
+    repository hands to the page (``contextBridge.exposeInMainWorld('<name>',
+    ...)``; the JS analyzer records the literal names in the exposure's
+    ``metadata["bridge_names"]``). Such a call reaches what the exposing
+    file's unit reaches itself (hop 0). The bare ``<name>.`` is a name of the
+    file's own (an import, a parameter, a local) and is not followed.
+    """
+
+    def __init__(
+        self, pattern_defs: list[FrameworkPatternDef], symbols: list[Symbol],
+        edges: list[Edge] | None, usage_contexts: list[UsageContext] | None = None,
+    ) -> None:
+        self._evidence = ImportEvidence(symbols, edges) if edges is not None else None
+        #: a name handed to the page's ``window`` -> the files that hand it
+        self._page_globals: dict[str, set[str]] = {}
+        for ctx in usage_contexts or ():
+            if ctx.context_name == "contextBridge.exposeInMainWorld":
+                for name in (ctx.metadata or {}).get("bridge_names") or ():
+                    self._page_globals.setdefault(name, set()).add(ctx.path)
+        self._needs_import: dict[str, tuple[frozenset[str], frozenset[str] | None]] = {}
+        for pattern_def in pattern_defs:
+            if (
+                pattern_def.id in _CONVENTION_PATTERN_IDS
+                or pattern_def.evidence == "dependency"
+            ):
+                continue
+            modules = _evidence_modules(pattern_def)
+            if modules:
+                self._needs_import[pattern_def.id] = (modules, pattern_def.languages)
+        self._reach: dict[str, dict[str, int]] = {}
+
+    def file_language(self, path: str) -> str | None:
+        """The language of the file ``path``: its symbols', else its extension's."""
+        language = self._evidence.language_of(path) if self._evidence else None
+        return language or get_language(Path(path))
+
+    def admits(
+        self, match: dict[str, Any], path: str, language: str | None,
+        called: str | None = None,
+    ) -> bool:
+        """Whether the label ``match`` may be written on a symbol of ``path``
+        (in ``language``); ``called`` is the callee a usage row matched."""
+        if self._evidence is None:
+            return True
+        framework = match.get("framework", "")
+        needs = self._needs_import.get(framework)
+        if needs is None:
+            return True
+        unit = unit_of(path, language)
+        if unit is None:
+            return True
+        modules, languages = needs
+        if _qualified_by(match, modules):
+            return True
+        reach = self._reach.get(framework)
+        if reach is None:
+            reach = self._reach[framework] = self._evidence.reach(modules, languages)
+        hops = reach.get(unit)
+        if hops is None:
+            return self._through_page_global(called, reach)
+        if hops == 0 or language not in NAMED_CHAIN_LANGUAGES:
+            return True
+        name = _matched_name(match, called)
+        return name is not None and self._evidence.carries(unit, name, reach)
+
+    def _through_page_global(self, called: str | None, reach: dict[str, int]) -> bool:
+        """Whether ``called`` goes through ``window.<name>.`` that a file
+        reaching the framework itself hands to the page (the class
+        docstring)."""
+        if not called or not called.startswith("window."):
+            return False
+        name = called.split(".", 2)[1]
+        return any(reach.get(path) == 0 for path in self._page_globals.get(name, ()))
+
+
 class _FallbackNames:
     """Phase 3's name fallback: the symbol a ``view_name`` names when the
     context's ``symbol_ref`` is unset.
@@ -1932,8 +2120,17 @@ def enrich_symbols(
     detected_frameworks: set[str],
     usage_contexts: list[UsageContext] | None = None,
     report: dict[str, int] | None = None,
+    edges: list[Edge] | None = None,
 ) -> list[Symbol]:
     """Enrich symbols with framework concept metadata.
+
+    A label is written only with its evidence (:mod:`framework_evidence`):
+    the symbol is in one of the pattern file's languages (``match_patterns``,
+    ``match_usage_patterns``), and, when ``edges`` (the analysis' edges, of
+    which the ``imports`` are read) are given, an import of the framework
+    reaches the symbol's file, or for a usage row the file the call is
+    written in (``_LabelGate``). The repository-level half, a declared
+    dependency or a production import, is ``detected_frameworks``'.
 
     Enrichment phases (the language-convention YAMLs in
     ``_CONVENTION_PATTERN_IDS`` are always loaded and merged into the
@@ -1952,6 +2149,8 @@ def enrich_symbols(
             a concept from it}`` for EVERY YAML loaded, zeros included, so a
             consumer can tell "loaded and matched nothing" (0) from "not loaded"
             (absent) (WI-tivif).
+        edges: The analysis' edges, for the file-level import evidence.
+            ``None`` (a caller with symbols only) asks for none.
 
     Returns:
         Same symbols, possibly with updated metadata.
@@ -2009,9 +2208,23 @@ def enrich_symbols(
             if pattern.prefix_from_parent:
                 patterns_with_prefix.append((pattern, pattern_def.id))
 
+    gate = _LabelGate(pattern_defs, symbols, edges, usage_contexts)
+    # The pattern files each language may match, so a symbol is tried
+    # against its own language's files only.
+    defs_by_language: dict[str | None, list[FrameworkPatternDef]] = {}
+
     # Phase 1: Definition-based matching (decorators, base classes, annotations)
     for symbol in symbols:
-        matches = match_patterns(symbol, pattern_defs)
+        language = symbol.language
+        language_defs = defs_by_language.get(language)
+        if language_defs is None:
+            language_defs = defs_by_language[language] = [
+                d for d in pattern_defs if d.languages is None or language in d.languages
+            ]
+        matches = [
+            m for m in match_patterns(symbol, language_defs)
+            if gate.admits(m, symbol.path, language)
+        ]
         if matches:
             # Add matched concepts to symbol metadata
             if symbol.meta is None:  # pragma: no cover - patterns require meta to match
@@ -2140,9 +2353,13 @@ def enrich_symbols(
                 continue
 
             # Match against usage patterns, of the context's own language.
-            matches = match_usage_patterns(
-                ctx, pattern_defs, fallback_names.host_languages(ctx.path),
-            )
+            ctx_language = gate.file_language(ctx.path)
+            matches = [
+                m for m in match_usage_patterns(
+                    ctx, pattern_defs, fallback_names.host_languages(ctx.path),
+                )
+                if gate.admits(m, ctx.path, ctx_language, ctx.context_name)
+            ]
             if matches:
                 if resolved_symbol.meta is None:
                     resolved_symbol.meta = {}

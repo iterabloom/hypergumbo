@@ -25,7 +25,6 @@ from hypergumbo_core.linkers.type_hierarchy import (
     link_type_hierarchy,
     build_inheritance_maps,
     close_parent_to_children_transitively,
-    find_implementing_methods,
     PASS_ID,
 )
 from hypergumbo_core.linkers.registry import LinkerContext
@@ -117,76 +116,6 @@ class TestBuildInheritanceMaps:
 
 class TestFindImplementingMethods:
     """Tests for finding method implementations across class hierarchy."""
-
-    def test_finds_override_in_child_class(self) -> None:
-        """Method in child class with same name is found as override."""
-        parent_class = Symbol(
-            id="java:/app/Parent.java:1-20:Parent:class",
-            name="Parent",
-            kind="class",
-            language="java",
-            path="/app/Parent.java",
-            span=Span(start_line=1, end_line=20, start_col=0, end_col=1),
-            origin="java",
-            origin_run_id="test",
-        )
-        parent_method = Symbol(
-            id="java:/app/Parent.java:5-10:Parent.process:method",
-            name="Parent.process",
-            kind="method",
-            language="java",
-            path="/app/Parent.java",
-            span=Span(start_line=5, end_line=10, start_col=4, end_col=5),
-            origin="java",
-            origin_run_id="test",
-        )
-        child_class = Symbol(
-            id="java:/app/Child.java:1-30:Child:class",
-            name="Child",
-            kind="class",
-            language="java",
-            path="/app/Child.java",
-            span=Span(start_line=1, end_line=30, start_col=0, end_col=1),
-            origin="java",
-            origin_run_id="test",
-        )
-        child_method = Symbol(
-            id="java:/app/Child.java:10-20:Child.process:method",
-            name="Child.process",
-            kind="method",
-            language="java",
-            path="/app/Child.java",
-            span=Span(start_line=10, end_line=20, start_col=4, end_col=5),
-            origin="java",
-            origin_run_id="test",
-        )
-
-        extends_edge = Edge.create(
-            src=child_class.id,
-            dst=parent_class.id,
-            edge_type="extends",
-            line=1,
-            origin="java",
-            evidence_type="ast_extends",
-
-            origin_run_id="test",
-        )
-
-        parent_to_children, _ = build_inheritance_maps(
-            [parent_class, child_class, parent_method, child_method],
-            [extends_edge],
-        )
-
-        overrides = find_implementing_methods(
-            parent_method,
-            parent_class,
-            parent_to_children,
-            [parent_class, child_class, parent_method, child_method],
-        )
-
-        assert len(overrides) == 1
-        assert overrides[0].id == child_method.id
-
 
 class TestLinkTypeHierarchy:
     """Tests for the full type hierarchy linking process."""
@@ -945,41 +874,6 @@ class TestEdgeCases:
 
         result = link_type_hierarchy(ctx)
         assert len(result.edges) == 0
-
-    def test_find_implementing_methods_no_children(self) -> None:
-        """Returns empty list when class has no children."""
-        parent_class = Symbol(
-            id="java:/app/Parent.java:1-20:Parent:class",
-            name="Parent",
-            kind="class",
-            language="java",
-            path="/app/Parent.java",
-            span=Span(start_line=1, end_line=20, start_col=0, end_col=1),
-            origin="java",
-            origin_run_id="test",
-        )
-        parent_method = Symbol(
-            id="java:/app/Parent.java:5-10:Parent.process:method",
-            name="Parent.process",
-            kind="method",
-            language="java",
-            path="/app/Parent.java",
-            span=Span(start_line=5, end_line=10, start_col=4, end_col=5),
-            origin="java",
-            origin_run_id="test",
-        )
-
-        # Empty parent_to_children - no children for this class
-        parent_to_children: dict[str, list[str]] = {}
-
-        overrides = find_implementing_methods(
-            parent_method,
-            parent_class,
-            parent_to_children,
-            [parent_class, parent_method],
-        )
-
-        assert overrides == []
 
     def test_linker_entry_point_called_via_registry(self) -> None:
         """Linker entry point is callable via registry."""
@@ -1865,6 +1759,23 @@ class TestAbstractBaseDispatchEndToEnd:
         assert ("Shape::Create", "Square::Create") not in pairs, "static never dispatches"
         assert ("Plain::g", "Mid::g") not in pairs
         assert ("Mid::g", "Leaf::g") not in pairs
+
+    def test_cpp_a_virtual_destructor_dispatches_to_the_derived_ones(self, tmp_path: Any) -> None:
+        """``delete base`` runs ``~Derived`` through a virtual ``~Base``: the
+        names differ, so the pair is made by what they are. Virtual by the
+        base's own keyword or by an ancestor's; a plain base's destructor
+        dispatches to nothing, also from a class that overrides another's."""
+        pairs = self._dispatch_names(
+            tmp_path, "d.cpp",
+            "struct Base { virtual ~Base(); virtual void f() {} };\nBase::~Base() {}\n"
+            "struct Mid : Base { ~Mid() {} };\nstruct Leaf : Mid { ~Leaf() {} void f() {} };\n"
+            "struct Plain { ~Plain() {} };\nstruct Kid : Plain, Base { ~Kid() override {} };\n",
+        )
+        assert pairs == {
+            ("Base::~Base", "Mid::~Mid"), ("Base::~Base", "Leaf::~Leaf"),
+            ("Mid::~Mid", "Leaf::~Leaf"), ("Base::~Base", "Kid::~Kid"),
+            ("Base::f", "Leaf::f"),
+        }
 
     def test_csharp_abstract_base(self, tmp_path: Any) -> None:
         pairs = self._dispatch_names(

@@ -10,7 +10,7 @@ Tests the shared infrastructure used by all tree-sitter analyzers:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock
 
 from hypergumbo_core.analyze.base import (
@@ -115,6 +115,118 @@ class TestIterTree:
 
         # Depth-first: root, a, a1, a2, b, b1
         assert types == ["root", "a", "a1", "a2", "b", "b1"]
+
+
+_CURSOR_WALK_SOURCE = b"""\
+#include <stdio.h>
+struct point { int x; int y; };
+static int add(int a, int b) { return a + b; }
+int main(void) {
+    struct point p = {1, 2};
+    if (p.x) { printf("%d", add(p.x, p.y)); } else { return 1 }
+    return 0;
+}
+"""
+
+
+def _children_walk(root: Any) -> list[Any]:
+    """The reference walk: a stack of ``children`` lists, leftmost first."""
+    out, stack = [], [root]
+    while stack:
+        node = stack.pop()
+        out.append(node)
+        stack.extend(reversed(node.children))
+    return out
+
+
+def _children_walk_with_context(root: Any, types: set[str]) -> list[Any]:
+    out, stack = [], [(root, None)]
+    while stack:
+        node, context = stack.pop()
+        out.append((node, context))
+        inner = node if node.type in types else context
+        stack.extend((child, inner) for child in reversed(node.children))
+    return out
+
+
+def _where(node: Any) -> tuple[int, int, str]:
+    return (node.start_byte, node.end_byte, node.type)
+
+
+class TestIterTreeCursorWalk:
+    """On a real tree, the cursor walk visits what a ``children`` walk does,
+    in the same order, and stays inside a subtree it starts from."""
+
+    @staticmethod
+    def _tree() -> Any:
+        import tree_sitter_language_pack as tlp
+
+        return tlp.get_parser("c").parse(_CURSOR_WALK_SOURCE)
+
+    def test_matches_children_walk_on_whole_tree(self) -> None:
+        tree = self._tree()
+        root = tree.root_node
+        assert root.has_error  # the missing ';' makes ERROR/MISSING nodes too
+        walked = [_where(n) for n in iter_tree(root)]
+        assert walked == [_where(n) for n in _children_walk(root)]
+        assert walked[0] == _where(root)
+
+    def test_subtree_walk_stays_inside_the_subtree(self) -> None:
+        root = self._tree().root_node
+        for sub in root.children:
+            walked = [_where(n) for n in iter_tree(sub)]
+            assert walked == [_where(n) for n in _children_walk(sub)]
+            assert all(
+                sub.start_byte <= start and end <= sub.end_byte
+                for start, end, _ in walked
+            )
+
+    def test_leaf_walk_yields_only_the_leaf(self) -> None:
+        leaf = self._tree().root_node
+        while leaf.children:
+            leaf = leaf.children[0]
+        assert [_where(n) for n in iter_tree(leaf)] == [_where(leaf)]
+
+    def test_the_node_a_walk_starts_from_is_the_first_node_it_yields(self) -> None:
+        """The walk yields the node it was given, the same object, as the
+        ``children`` walk did: a caller may skip it by identity
+        (``n is not root``), and a fresh ``Node`` for it is never ``root``.
+        Scala's package-form reading skipped a braced package that way, and
+        read every braced ``package p.q { }`` as nested in itself."""
+        root = self._tree().root_node
+        for start in (root, *root.children):
+            assert next(iter_tree(start)) is start
+            assert next(iter_tree_with_context(start, {"function_definition"}))[0] is start
+        main = [c for c in root.children if c.type == "function_definition"][-1]
+        contexts = {id(c) for n, c in iter_tree_with_context(main, {"function_definition"}) if c}
+        assert contexts == {id(main)}
+
+    def test_walk_with_context_matches_children_walk(self) -> None:
+        root = self._tree().root_node
+        types = {"function_definition", "compound_statement"}
+        walked = [
+            (_where(n), None if c is None else _where(c))
+            for n, c in iter_tree_with_context(root, types)
+        ]
+        expected = [
+            (_where(n), None if c is None else _where(c))
+            for n, c in _children_walk_with_context(root, types)
+        ]
+        assert walked == expected
+        # A call inside main's if-body has the innermost block as context.
+        call = next(w for w in walked if w[0][2] == "call_expression")
+        assert call[1] is not None and call[1][2] == "compound_statement"
+
+    def test_walk_with_context_of_a_subtree(self) -> None:
+        root = self._tree().root_node
+        main = [c for c in root.children if c.type == "function_definition"][-1]
+        walked = [
+            (_where(n), None if c is None else _where(c))
+            for n, c in iter_tree_with_context(main, {"function_definition"})
+        ]
+        assert walked[0] == (_where(main), None)
+        assert all(c == _where(main) for _, c in walked[1:])
+        assert len(walked) == len(_children_walk(main))
 
 
 class TestAncestorLabels:
@@ -1893,29 +2005,35 @@ class TestPopulateDocstringsFromTree:
             docstring=docstring,
         )
 
+    @staticmethod
+    def _tree(source: bytes) -> Any:
+        import tree_sitter_language_pack as tlp
+
+        return tlp.get_parser("javascript").parse(source).root_node
+
     def test_basic_extraction(self) -> None:
         """Populates docstring when a comment precedes the declaration node."""
-        source = b"// Computes the hash.\ndef func() {}"
-        # Comment on line 0, function on line 1 col 0
-        comment_node = _make_comment_node(
-            "// Computes the hash.",
-            node_type="comment",
-            start_byte=0,
-        )
-        comment_node.end_byte = 21
-        comment_node.prev_named_sibling = None
-
-        func_node = MagicMock()
-        func_node.prev_named_sibling = comment_node
-        func_node.start_point = (1, 0)
-        func_node.end_point = (1, 13)
-
-        root = MagicMock()
-        root.named_descendant_for_point_range.return_value = func_node
-
+        source = b"// Computes the hash.\nfunction func() {}"
         sym = self._make_sym(start_line=2, start_col=0)
-        populate_docstrings_from_tree(root, source, [sym])
+        populate_docstrings_from_tree(self._tree(source), source, [sym])
         assert sym.docstring == "Computes the hash."
+
+    def test_a_leaf_finds_the_comment_before_its_declaration(self) -> None:
+        """A span landing on a leaf walks up the line to the declaration the
+        comment precedes, and no further than the line."""
+        source = b"// Doc.\nconst f = () => 1;\n// Other.\nx;\n"
+        on_leaf = self._make_sym(start_line=2, start_col=10)
+        populate_docstrings_from_tree(self._tree(source), source, [on_leaf])
+        assert on_leaf.docstring == "Doc."
+
+    def test_skips_a_symbol_expanded_from_a_macro(self) -> None:
+        """A macro's member spans the call: the comment before it is not its."""
+        root = MagicMock()
+        sym = self._make_sym(start_line=2, start_col=0)
+        sym.meta = {"expanded_from_macro": "NS_IMPL_ISUPPORTS"}
+        populate_docstrings_from_tree(root, b"// Not its.\nNS_IMPL_ISUPPORTS(A)", [sym])
+        assert sym.docstring is None
+        root.named_descendant_for_point_range.assert_not_called()
 
     def test_skips_existing_docstring(self) -> None:
         """Does not overwrite a symbol that already has a docstring."""
@@ -1935,46 +2053,18 @@ class TestPopulateDocstringsFromTree:
 
     def test_no_comment_returns_none(self) -> None:
         """Symbol without preceding comment gets no docstring."""
-        func_node = MagicMock()
-        func_node.prev_named_sibling = None
-
-        root = MagicMock()
-        root.named_descendant_for_point_range.return_value = func_node
-
+        source = b"function func() {}"
         sym = self._make_sym(start_line=1, start_col=0)
-        populate_docstrings_from_tree(root, b"def func(): pass", [sym])
+        populate_docstrings_from_tree(self._tree(source), source, [sym])
         assert sym.docstring is None
 
     def test_multiple_symbols(self) -> None:
         """Multiple symbols: only those with doc comments get docstrings."""
-        source = b"// Documented.\ndef a() {}\ndef b() {}"
-        comment_node = _make_comment_node(
-            "// Documented.",
-            node_type="comment",
-            start_byte=0,
-        )
-        comment_node.end_byte = 14
-        comment_node.prev_named_sibling = None
-
-        node_a = MagicMock()
-        node_a.prev_named_sibling = comment_node
-        node_a.start_point = (1, 0)
-        node_a.end_point = (1, 10)
-
-        node_b = MagicMock()
-        node_b.prev_named_sibling = None
-        node_b.start_point = (2, 0)
-        node_b.end_point = (2, 10)
-
-        root = MagicMock()
-        root.named_descendant_for_point_range.side_effect = (
-            lambda s, e: node_a if s == (0, 0) else node_b
-        )
-
-        sym_a = self._make_sym(start_line=1, start_col=0)
-        sym_b = self._make_sym(start_line=2, start_col=0)
-        sym_b.id = "test:file:2-2:b:function"
-        populate_docstrings_from_tree(root, source, [sym_a, sym_b])
+        source = b"// Documented.\nfunction a() {}\nfunction b() {}"
+        sym_a = self._make_sym(start_line=2, start_col=0)
+        sym_b = self._make_sym(start_line=3, start_col=0)
+        sym_b.id = "test:file:3-3:b:function"
+        populate_docstrings_from_tree(self._tree(source), source, [sym_a, sym_b])
         assert sym_a.docstring == "Documented."
         assert sym_b.docstring is None
 

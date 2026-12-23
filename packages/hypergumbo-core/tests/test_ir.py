@@ -38,6 +38,31 @@ def test_symbol_has_required_fields() -> None:
     assert symbol.span.end_col == 10
 
 
+@pytest.mark.parametrize("cls", [Span, Symbol, Edge])
+def test_hot_records_keep_fields_in_slots(cls: type) -> None:
+    """Span, Symbol and Edge exist once per declaration or relationship, so
+    their per-instance size is what a large survey's memory is made of; a
+    per-instance ``__dict__`` makes a Symbol several times larger than slots
+    do. A field added later stays a slot; an attribute that is not a field is
+    refused rather than kept."""
+    assert "__slots__" in cls.__dict__
+    assert set(cls.__slots__) == {f.name for f in dataclasses.fields(cls)}
+    span = Span(start_line=1, end_line=2, start_col=0, end_col=1)
+    record = {
+        Span: lambda: span,
+        Symbol: lambda: Symbol(
+            id="python:t.py:1-2:f:function", name="f", kind="function",
+            language="python", path="t.py", span=span, origin="python",
+            origin_run_id="r"),
+        Edge: lambda: Edge.create(
+            src="python:t.py:1-2:f:function", dst="python:t.py:1-2:g:function",
+            edge_type="calls", line=1, origin="python", origin_run_id="r"),
+    }[cls]()
+    assert not hasattr(record, "__dict__")
+    with pytest.raises(AttributeError):
+        record.not_a_field = 1  # type: ignore[attr-defined]
+
+
 def test_symbol_line_properties_none_span() -> None:
     """A span-less Symbol reports line 0 through the compat properties —
     the codebase-wide line-0 convention, matching the 0 these properties
@@ -121,7 +146,7 @@ def test_symbol_id_format(tmp_path: Path) -> None:
     assert symbol.kind in symbol.id
 
 
-# ==================== NEW SPEC FIELDS TESTS ====================
+# ==================== SPEC FIELDS TESTS ====================
 
 
 def test_analysis_run_has_run_signature() -> None:
@@ -512,7 +537,7 @@ def test_edge_to_dict_and_from_dict_roundtrip_new_fields() -> None:
 
 
 def test_edge_from_dict_defaults_new_fields_for_legacy_artifact() -> None:
-    """A legacy artifact lacking the new keys deserializes with safe defaults."""
+    """An artifact without confidence_source / rank_score keys deserializes with safe defaults."""
     legacy = {
         "id": "edge:x", "src": "a", "dst": "b", "type": "calls", "line": 1,
         "confidence": 0.9, "origin": ["test"], "origin_run_id": "test",
@@ -929,7 +954,7 @@ def test_edge_to_dict_has_no_quality() -> None:
 
 
 def test_edge_from_dict_tolerates_legacy_quality() -> None:
-    """A pre-removal cached artifact may carry a ``quality`` key; from_dict
+    """A cached artifact from an older version may carry a ``quality`` key; from_dict
     ignores it (no crash, no resurrected attribute)."""
     edge = Edge.from_dict({
         "id": "edge:1", "src": "a", "dst": "b", "type": "calls", "line": 1,
@@ -1206,7 +1231,7 @@ def test_edge_access_mode_survives_to_dict() -> None:
 
 
 def test_edge_create_backward_compatible() -> None:
-    """Existing Edge.create calls without access_mode kwargs should work unchanged."""
+    """Edge.create without access_mode kwargs keeps the caller's meta as given."""
     edge = Edge.create(
         src="py:src/a.py:10:f:function",
         dst="py:src/b.py:20:g:function",
@@ -1805,8 +1830,8 @@ def test_edge_from_dict_with_defaults() -> None:
 
 
 def test_create_derives_confidence_when_omitted():
-    # confidence:F1 (ADR-0039): Edge.create with no explicit confidence
-    # derives detection-reliability from the inference pathway.
+    # Edge.create with no explicit confidence derives detection-reliability
+    # from the inference pathway (ADR-0039; history: confidence:F1).
     # Seeded single-valued pathway -> the registry value:
     e = Edge.create(src="a", dst="b", edge_type="imports", line=1,
                     evidence_type="ast_import", origin="test", origin_run_id="test")
@@ -1890,9 +1915,10 @@ class TestCreateBoundaryNodes:
         }
 
     def test_stamps_origin_and_origin_run_id(self):
-        """synthetic:F1: boundary external_symbol nodes carry a non-empty
-        ``origin`` (the ``boundary_external_symbol_synthesis`` mechanism) and the
-        provided ``origin_run_id``, so the node->AnalysisRun JOIN resolves."""
+        """Boundary external_symbol nodes carry a non-empty ``origin`` (the
+        ``boundary_external_symbol_synthesis`` mechanism) and the provided
+        ``origin_run_id``, so the node->AnalysisRun JOIN resolves (history:
+        synthetic:F1)."""
         s1 = self._make_symbol("python:a.py:1-1:foo:function")
         e = Edge.create(
             src=s1.id, dst="go:fmt:0-0:Errorf:unresolved",
@@ -2839,7 +2865,7 @@ def test_external_ref_to_dict_round_trip() -> None:
 
 
 def test_edge_dst_ref_defaults_to_none() -> None:
-    """Edge.dst_ref defaults to None when not provided (~90% case)."""
+    """Edge.dst_ref defaults to None when not provided."""
     e = Edge.create(src="s", dst="d", edge_type="calls", line=1, origin="test", origin_run_id="test")
     assert e.dst_ref is None
     # Serialized form omits the key when None (additive schema, back-compat).
@@ -2862,11 +2888,11 @@ def test_edge_dst_ref_serializes_when_present() -> None:
 
 
 def test_edge_from_dict_handles_missing_dst_ref_key() -> None:
-    """Pre-0.7.2 cached JSON without 'dst_ref' key deserializes with dst_ref=None.
+    """Cached JSON without a 'dst_ref' key deserializes with dst_ref=None.
 
-    The defensive ``d.get("dst_ref")`` keeps old behavior maps loadable
-    after the additive schema bump. This is the same backward-compat
-    pattern ADR-0028 used for ``is_resolved``.
+    Behavior maps written before SCHEMA_VERSION 0.7.2 carry no such key;
+    ``Edge.from_dict`` reads it with ``d.get("dst_ref")`` so they stay
+    loadable, as it does for ``is_resolved`` (ADR-0028).
     """
     legacy_dict = {
         "id": "edge:sha256:abc",

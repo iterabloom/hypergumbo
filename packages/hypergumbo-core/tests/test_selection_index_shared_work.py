@@ -27,11 +27,13 @@ import pytest
 
 from hypergumbo_core.prose_only import RECORDER_VERSION
 from hypergumbo_core.selection_index import (
+    FILLED_BY,
     SHARED_CONTEXT,
     blocks_run_at_import,
     is_shared_context,
     open_index,
     shared_context,
+    shared_work_of,
     statement_records,
     touching_tests,
     update_from_run,
@@ -210,6 +212,22 @@ def test_a_cache_context_is_given_to_its_callers_like_a_fixtures(repo: Repo) -> 
     assert set(repo.tests_of("built")) == {FIRST, SECOND}
     assert done.by_kind == {"cache": 1, "fixture": 1}
     assert done.contexts == 2 and done.unused == () and done.unlabelled == ()
+
+
+def test_a_fill_named_with_its_filler_is_given_to_every_user_of_the_function(
+    repo: Repo,
+) -> None:
+    """The recorder names a fill done inside a test with that test's file;
+    the rows are still the function's, given to every caller of it, and two
+    fills count as one piece of shared work."""
+    by_first = CACHE + FILLED_BY + "tests/test_x.py"
+    by_other = CACHE + FILLED_BY + "tests/test_y.py"
+    done = repo.fold([(by_first, ["mod.built"]), (by_other, ["mod.built"]),
+                      (f"{FIRST}|run", ["mod.own"]), (f"{SECOND}|run", ["mod.own"])],
+                     {FIRST: {CACHE}, SECOND: {CACHE}})
+    assert set(repo.tests_of("built")) == {FIRST, SECOND}
+    assert done.by_kind == {"cache": 1} and done.contexts == 1 and done.unused == ()
+    assert shared_work_of(by_first) == CACHE == shared_work_of(CACHE)
 
 
 def test_a_cache_the_recorder_could_not_wrap_is_marked_as_run_under_no_test(repo: Repo) -> None:

@@ -151,7 +151,9 @@ THE EIGHT SEMANTICS THAT ARE EASY TO GET WRONG, each with tests of its own:
    tests run on, is not labelled; the first is code run under no test, as
    above. A cached function made before the plugin was imported cannot be
    wrapped: the plugin lists it and :func:`update_from_run` marks it as run
-   under no test (``unlabelled_caches``).
+   under no test (``unlabelled_caches``). Work done inside a test carries
+   that test's file after :data:`FILLED_BY`; the fold reads it as the one
+   piece of work it is (:func:`shared_work_of`).
    THE SAME FOR WORK KEPT BY HAND (a module-level dict, a global, a flag
    set once): such a function marks itself with ``kept_work.used`` on every
    call and ``with kept_work.filling(...)`` around the work, and the plugin
@@ -1087,6 +1089,19 @@ def is_shared_context(context: str) -> bool:
     return context.startswith(SHARED_CONTEXT)
 
 
+#: What the recorder appends to the context of shared work done inside a
+#: test: the test's file (``|shared|cache|<key>|filled-by|<test file>``).
+#: The work is still the function's or the fixture's, given to all its
+#: users (:func:`shared_work_of`); the pass cache reads who filled what
+#: (``pass_cache``, "THE COVERAGE GATE MUST NOT TURN GREEN ON A SKIP").
+FILLED_BY = "|filled-by|"
+
+
+def shared_work_of(context: str) -> str:
+    """The shared work a context belongs to, whichever test's file filled it."""
+    return context.partition(FILLED_BY)[0]
+
+
 @dataclass(frozen=True)
 class SharedWork:
     """What one fold did with the run's shared-work contexts."""
@@ -1262,7 +1277,7 @@ def update_from_run(
         if context == "":
             under_no_test(path, linenos, names)
         elif is_shared_context(context):
-            shared_rows.setdefault(context, []).append((path, linenos, names))
+            shared_rows.setdefault(shared_work_of(context), []).append((path, linenos, names))
         else:
             test_id = normalize_test_id(_strip_phase(context), repo_root)
             if not context.endswith(_FIXTURE_PHASES):

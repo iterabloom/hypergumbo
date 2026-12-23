@@ -147,11 +147,12 @@ def test_a_class_misparsed_around_a_macro_keeps_its_symbol(tmp_path: Path) -> No
     assert [s.span.start_line for s in _named(syms, "class", "X")] == [2]
 
 
-def test_a_class_misparsed_around_an_alignment_macro_keeps_its_symbol(tmp_path: Path) -> None:
-    """``class ALIGN_AS(64) X { .. }`` reads as ``class ALIGN_AS`` declaring
-    ``(64)``: not a type name, so the bodiless class is kept as before."""
+def test_a_class_behind_an_alignment_macro_has_its_own_name(tmp_path: Path) -> None:
+    """``class ALIGN_AS(64) X { .. }`` is the class ``X``: the grammar alone
+    reads ``class ALIGN_AS`` declaring ``(64)``, and the macro in the class
+    head is blanked before the parse that is kept."""
     syms = _symbols(tmp_path, "class ALIGN_AS(64) X {\n  int v;\n};\n")
-    assert [s.name for s in syms if s.kind == "class"] == ["ALIGN_AS"]
+    assert [s.name for s in syms if s.kind == "class"] == ["X"]
 
 
 def test_a_class_head_split_by_branches_keeps_its_symbol(tmp_path: Path) -> None:

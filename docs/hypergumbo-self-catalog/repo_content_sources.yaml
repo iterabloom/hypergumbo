@@ -47,11 +47,14 @@ sources:
         - find_files
         - find_non_test_files
       methods:
-        # FileIndex views over the one walk. Method rows match only where the
+        # FileIndex views over the one walk. A method row is written
+        # Class.method: a bare method name matches no call at all, typed
+        # receiver or not, which is how these five stood until `verify-claims`
+        # listed them under `unmatched_user_rows`. They match where the
         # receiver is typed; on the tree-sitter map that is the minority of
-        # sites, which the untyped_receiver caveat discloses per claim.
-        - all_files
-        - by_extension
-        - by_name
-        - by_glob
-        - match_pattern
+        # sites, which the unknown_receiver_scope caveat discloses per claim.
+        - FileIndex.all_files
+        - FileIndex.by_extension
+        - FileIndex.by_name
+        - FileIndex.by_glob
+        - FileIndex.match_pattern

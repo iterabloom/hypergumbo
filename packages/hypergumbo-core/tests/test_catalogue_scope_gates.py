@@ -424,6 +424,11 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
             # Lib/argparse.py whose __call__ the help/version actions print
             # from; argparse is admitted above.
             "argparse.Action", "resource", "threading",
+            # `_imp`, CPython's import machinery in C (Python/import.c;
+            # in sys.stdlib_module_names): forked_workers holds its global
+            # import lock across the fork, and `create_dynamic` loads an
+            # extension module from disk (INV-lahis).
+            "_imp",
         # WI-zihuh: type keys and twins the scip-python map names.
         "_csv._writer", "abc.ABCMeta", "gzip.GzipFile", "logging.BufferingFormatter",
         "logging.FileHandler", "logging.Formatter", "logging.Handler", "logging.Logger",
