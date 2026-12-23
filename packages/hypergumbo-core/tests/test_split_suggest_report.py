@@ -298,3 +298,66 @@ def test_cli_reads_no_file_outside_the_repository(
     document = json.loads(capsys.readouterr().out)
     a0 = next(u for p in document["parts"] for u in p["units"] if u["name"] == "a0")
     assert a0["costs"]["patch_string_files"] == ["tests/test_in.py"]
+
+
+
+@pytest.mark.parametrize(("language", "phrase"), [
+    ("python", "a module"), ("javascript", "an ES module"), ("typescript", "an ES module"),
+    ("go", "a file of the same package"), ("rust", "a module of the same crate"),
+    ("java", "a type of the same package"), ("c", "a header and source pair"),
+    ("php", "a file the autoloader loads"), ("cobol", "not known for this language"),
+])
+def test_text_report_says_what_a_part_is_in_words(language: str, phrase: str) -> None:
+    """The header reads as a sentence: the payload's ``split_unit`` is an
+    identifier (``es_module``, ``type_same_package``), the report's is prose."""
+    payload = report.build({"nodes": [node("a", 1, 5, lang=language)], "edges": []}, F)
+    assert text.render(payload).startswith(
+        f"split-suggest: pkg/big.py ({language}; one part is {phrase})\n")
+
+
+def test_text_report_counts_one_of_a_thing_in_the_singular() -> None:
+    out = text.render(report.build({"nodes": [node("a", 1, 5)], "edges": []}, F))
+    assert "1 definition in 5 lines -> 1 part " in out
+    assert "   1 unit " in out
+    assert "1 definitions" not in out and "1 parts" not in out and "1 units" not in out
+
+
+def test_cli_refuses_a_negative_floor(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stop:
+        main(["split-suggest", F, str(tmp_path), "--min-part-lines", "-5"])
+    assert stop.value.code == 2
+    assert "--min-part-lines must be a non-negative integer" in capsys.readouterr().err
+
+
+def test_cli_says_why_a_file_has_no_proposal(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two different mistakes, two different messages: a path with no file
+    under the repository root, and a file that is there but holds no
+    definition the survey records (an empty ``__init__.py``)."""
+    nodes, edges = two_features()
+    survey = tmp_path / "survey.json"
+    survey.write_text(json.dumps({"nodes": nodes, "edges": edges}))
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "empty.py").write_text("")
+    monkeypatch.chdir(tmp_path)
+    assert main(["split-suggest", "pkg/nope.py", str(tmp_path), "--input", str(survey)]) == 2
+    err = capsys.readouterr().err
+    assert "no file 'pkg/nope.py' under" in err and str(tmp_path) in err
+    assert "relative to the repository root" in err
+    assert main(["split-suggest", "pkg/empty.py", str(tmp_path), "--input", str(survey)]) == 2
+    err = capsys.readouterr().err
+    assert "'pkg/empty.py' is there, but the survey records no definition in it" in err
+    assert "relative to the repository root" not in err
+
+
+def test_cli_without_a_survey_names_the_root_and_the_backends(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A survey is cached per repository root and per set of backends, so the
+    message names both: run from a sub-directory, or with other ``--backend``
+    flags than the survey's, the cached one is not found."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("hypergumbo_core.cli._discover_input_file", lambda root: None)
+    assert main(["split-suggest", "x.py", str(tmp_path)]) == 2
+    err = capsys.readouterr().err
+    assert f"no survey found for {tmp_path}" in err
+    assert "same --backend" in err and "--input" in err

@@ -51,8 +51,7 @@ def build(
     fu = units.file_units(nodes, path)
     if not fu.units:
         raise SplitError(
-            f"the survey holds no definitions with a line span in {path!r} "
-            "(check the path is relative to the repository root, as the survey writes it)"
+            f"the survey holds no definitions with a line span in {path!r}"
         )
     fg = graph.build(nodes, edges, fu)
     proposal = propose(fu, fg, min_part_lines=min_part_lines)

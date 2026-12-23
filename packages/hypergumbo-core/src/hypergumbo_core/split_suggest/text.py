@@ -19,10 +19,27 @@ from ..terminal_text import visible
 #: How many items a section lists before it says how many more there are.
 SHOWN = 8
 
+#: What one part is, in words, by the payload's ``split_unit`` identifier
+#: (:func:`..cycles.split_unit`). The payload keeps the identifier.
+PART_IS: dict[str, str] = {
+    "module": "a module",
+    "es_module": "an ES module",
+    "file_same_package": "a file of the same package",
+    "module_same_crate": "a module of the same crate",
+    "type_same_package": "a type of the same package",
+    "header_source_pair": "a header and source pair",
+    "file_autoloaded": "a file the autoloader loads",
+}
+
+
+def _word(count: int, word: str) -> str:
+    """``file`` for one, ``files`` otherwise."""
+    return word if count == 1 else f"{word}s"
+
 
 def _n(count: int, word: str) -> str:
     """``1 file``, ``2 files``."""
-    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+    return f"{count} {_word(count, word)}"
 
 
 def _names(units: list[Mapping[str, Any]], shown: int = 3) -> str:
@@ -42,10 +59,12 @@ def render(payload: Mapping[str, Any]) -> str:
     part_of = {u["id"]: p["id"] for p in payload["parts"] for u in p["units"]}
     out = [
         f"split-suggest: {visible(payload['file'])} "
-        f"({payload['language'] or 'unknown language'}; one part is a {payload['split_unit']})",
+        f"({payload['language'] or 'unknown language'}; one part is "
+        f"{PART_IS.get(payload['split_unit'], 'not known for this language')})",
         "Objective: cohesion, keeping code that uses other code of the file together. "
         "Nothing is moved.",
-        f"{s['units']} definitions in {s['unit_lines']:,} lines -> {s['parts']} parts "
+        f"{_n(s['units'], 'definition')} in {s['unit_lines']:,} "
+        f"{_word(s['unit_lines'], 'line')} -> {_n(s['parts'], 'part')} "
         f"(modularity {s['modularity']}). {s['cut_links']} of {s['same_file_links']} "
         "same-file links would become imports.",
     ]
@@ -59,7 +78,8 @@ def render(payload: Mapping[str, Any]) -> str:
             extra.append("used by " + _n(p["outside_user_files"], "outside file"))
         if p["imports_from"]:
             extra.append("imports " + ", ".join(p["imports_from"]))
-        out.append(f"  {p['id']:<12} {p['lines']:>6,} lines {p['unit_count']:>4} units  "
+        out.append(f"  {p['id']:<12} {p['lines']:>6,} {_word(p['lines'], 'line'):<5} "
+                   f"{p['unit_count']:>4} {_word(p['unit_count'], 'unit'):<5} "
                    f"{_names(p['units'])}" + (f"  [{'; '.join(extra)}]" if extra else ""))
 
     out += ["", "Cycles between parts"]

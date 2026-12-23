@@ -9344,8 +9344,10 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
     repo_root = Path(args.path).resolve()
     survey = Path(args.input) if args.input else _discover_input_file(repo_root)
     if survey is None:
-        print("hypergumbo split-suggest: no survey found; run 'hypergumbo survey' "
-              "first or pass --input", file=sys.stderr)
+        print(f"hypergumbo split-suggest: no survey found for {visible(str(repo_root))}; "
+              "run 'hypergumbo survey' there first (a survey is cached per repository "
+              "root and per set of backends, so with the same --backend flags), "
+              "or pass --input", file=sys.stderr)
         return 2
     behavior_map = _load_command_substrate(survey)
     target = Path(args.file)
@@ -9365,12 +9367,17 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
         except (OSError, ValueError):
             return None
 
+    source = read_text(rel)
     try:
         payload = split_report.build(
             behavior_map, rel, min_part_lines=args.min_part_lines,
-            source=read_text(rel), read_text=read_text)
+            source=source, read_text=read_text)
     except split_report.SplitError as exc:
-        print(f"hypergumbo split-suggest: {visible(str(exc))}", file=sys.stderr)
+        why = (f"no file {rel!r} under {repo_root}; FILE is relative to the repository root"
+               if source is None else
+               f"{rel!r} is there, but the survey records no definition in it "
+               "(an empty file, a file the survey left out, or a survey older than the file)")
+        print(f"hypergumbo split-suggest: {visible(str(exc))}: {visible(why)}", file=sys.stderr)
         return 2
     if args.format == "json":
         document = add_schema_envelope(
@@ -11662,6 +11669,13 @@ INPUT_HELP = (
     "fresh analysis when there is none."
 )
 
+#: ``--input`` on the commands that only discover a survey and never run an
+#: analysis (``jank``, ``split-suggest``): they must not promise a fresh one.
+INPUT_HELP_DISCOVER_ONLY = (
+    "Read this survey file. Default: the survey 'hypergumbo survey' cached "
+    "for the repository. This command never runs an analysis itself."
+)
+
 #: The sketch budget when ``-t`` is not given; the help quotes it.
 DEFAULT_SKETCH_TOKENS = 8000
 
@@ -11672,10 +11686,11 @@ def _backend_trust_name(value: str) -> str:
     return value.replace("-", "_")
 
 
-def _add_input_argument(parser: argparse.ArgumentParser) -> None:
-    """Add ``--input`` with the shared help line (:data:`INPUT_HELP`)."""
+def _add_input_argument(parser: argparse.ArgumentParser, help_text: str = INPUT_HELP) -> None:
+    """Add ``--input`` with a shared help line: :data:`INPUT_HELP`, or
+    :data:`INPUT_HELP_DISCOVER_ONLY` for a command that never analyses."""
     parser.add_argument(
-        "--input", type=str, default=None, metavar="FILE", help=INPUT_HELP)
+        "--input", type=str, default=None, metavar="FILE", help=help_text)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -12996,7 +13011,7 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     _add_path_argument(p_jank)
-    _add_input_argument(p_jank)
+    _add_input_argument(p_jank, INPUT_HELP_DISCOVER_ONLY)
     p_jank.add_argument("--period", choices=["quarter", "month", "release"],
                         default="quarter", help="Columns of time (default: quarter)")
     p_jank.add_argument("--fiscal-start-month", type=int, default=1, metavar="N",
@@ -13026,7 +13041,7 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
     # hypergumbo split-suggest (ADR-0068)
     p_split = sub.add_parser(
         "split-suggest",
-        help="Propose how to split one long source file into modules (reader's objective)",
+        help="Propose how to split one long source file into modules; moves nothing",
         description=(
             "Propose parts for one file from the survey's edges between the file's\n"
             "own definitions: what calls, constructs or names what stays together.\n"
@@ -13040,8 +13055,9 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
     p_split.add_argument("file", metavar="FILE",
                          help="The file to split, relative to the repository root")
     _add_path_argument(p_split)
-    _add_input_argument(p_split)
-    p_split.add_argument("--min-part-lines", type=int, default=200, metavar="N",
+    _add_input_argument(p_split, INPUT_HELP_DISCOVER_ONLY)
+    p_split.add_argument("--min-part-lines", type=_nonneg_int_arg("--min-part-lines"),
+                         default=200, metavar="N",
                          help="Merge a part below N lines into its best neighbour (default: 200)")
     p_split.add_argument("--format", choices=["text", "json"], default="text",
                          help="Output format (default: text)")
