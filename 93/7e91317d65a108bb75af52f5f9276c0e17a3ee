@@ -1,0 +1,20 @@
+Original commit body from 2781a5d212dbdb3f17714bfd1a745c863e81babf:
+
+split-suggest: the report says what its verdict would be at a third of the floor and at three times it. Addresses WI-zufaj (the item stays open).
+
+A "no split" rests on the one number the caller chose (`--min-part-lines`, 200 by default). At the owner's word (2026-12-23) the summary now carries `parts_reaching_floor` and `verdict_at_other_floors`, and the text report says both in one sentence, for example:
+
+    No split is proposed: fewer than two parts reach 200 lines, so the file's own links give no reason to cut it.
+    At a floor of 67 lines: a split, 3 parts reach it. At 600 lines: no split.
+
+None at a floor of 0, where every group is a part.
+
+How: the grouping (Louvain over the linked units, then the hubs) does not depend on the floor, so `partition.propose` is now two functions: `group`, made once, and `place` (merge below the floor, keep what is still below it in the file, place the rest by fingerprint), run at the three floors on a copy. The weak-grouping call comes from the grouping and is the same at every floor. `propose` had no other caller and is removed.
+
+ADR-0068 section 2 records the owner's rulings of 2026-12-23: groups below the floor stay in the file; the verdict, with the two other floors; the 0.3 modularity level kept as a borrowed convention; the schema version stays 0.1.0 until the first release that ships the command.
+
+Tests (test_split_suggest_report.py): four new, red before the change: a file of four 80-line groups (no split at 200, four parts at 67), a file that splits at the floor asked, a weak grouping at every floor with the one-part wording, and no sentence at a floor of 0. The answer for the floor asked is asserted unchanged.
+
+Run live on three of hypergumbo's own files and one Go file (viper.go): cli.py 14 parts at 67 and 8 at 600; forked_workers.py, a "no split" at 200, 3 parts at 67; the command takes under a second against a core-only survey.
+
+Pre-PR run: DONE, 31,239 selected tests passed. Not run there: self-claims, the typed self-map and the final checks (their switches were off; the change removes one function, `propose`, whose callers were the report and tests, and the report's call is replaced in the same commit).
