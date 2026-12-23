@@ -35,6 +35,11 @@ THE STEPS, in order.
 
 Parts are numbered by their first unit's line; each is named after its
 largest unit, a hint for the reader, not a proposal of a module name.
+
+TWO FUNCTIONS. Steps 1 and 2 do not depend on the floor (:func:`group`);
+steps 3 to 4 do (:func:`place`). The report places one grouping at the floor
+the caller gave and at two others, to say how much its verdict rests on that
+number.
 """
 from __future__ import annotations
 
@@ -149,19 +154,52 @@ def _merge_small(groups: dict[int, set[str]], graph: FileGraph, lines: Mapping[s
             return groups
 
 
-def propose(fu: FileUnits, graph: FileGraph, min_part_lines: int = MIN_PART_LINES) -> Proposal:
-    """The proposal for ``fu`` (module docstring)."""
+@dataclass(frozen=True)
+class Grouping:
+    """Steps 1 and 2: what the links alone say, before any floor is applied.
+
+    Nothing here depends on ``min_part_lines``, so one grouping answers for
+    every floor: :func:`place` applies steps 3 to 4 to a copy of it, and the
+    report asks it for the floor the caller gave and for two others.
+    """
+
+    linked: tuple[str, ...]
+    groups: Mapping[int, frozenset[str]]
+    base: frozenset[str]
+    facade: frozenset[str]
+    modularity: float
+    louvain_parts: int
+
+
+def group(graph: FileGraph) -> Grouping:
+    """Louvain over the linked units, then the hubs (module docstring, steps 1-2)."""
     linked = sorted({link.src_unit for link in graph.links} | {link.dst_unit for link in graph.links})
     community = louvain.partition(linked, graph.weights)
-    modularity = louvain.modularity(graph.weights, community)
     uses, used_by = _directed(graph)
     base, facade = _hubs(community, uses, used_by)
     groups: dict[int, set[str]] = defaultdict(set)
     for unit, c in community.items():
         if unit not in base and unit not in facade:
             groups[c].add(unit)
+    return Grouping(
+        linked=tuple(linked),
+        groups={c: frozenset(members) for c, members in groups.items()},
+        base=frozenset(base), facade=frozenset(facade),
+        modularity=louvain.modularity(graph.weights, community),
+        louvain_parts=len(set(community.values())),
+    )
+
+
+def place(
+    fu: FileUnits, graph: FileGraph, grouping: Grouping, min_part_lines: int = MIN_PART_LINES,
+) -> Proposal:
+    """Steps 3 to 4 at one floor, on a copy of ``grouping`` (which is left as it was)."""
+    linked = grouping.linked
+    base, facade = set(grouping.base), set(grouping.facade)
     lines = {u.id: u.lines for u in fu.units}
-    groups = _merge_small(dict(groups), graph, lines, min_part_lines)
+    groups = _merge_small(
+        {c: set(members) for c, members in grouping.groups.items()},
+        graph, lines, min_part_lines)
 
     by_id = {u.id: u for u in fu.units}
     placed_by = dict.fromkeys(linked, "same_file_links")
@@ -194,7 +232,7 @@ def propose(fu: FileUnits, graph: FileGraph, min_part_lines: int = MIN_PART_LINE
             parts.append(Part(role, role, _ordered(members, by_id)))
     part_of = {u.id: p.id for p in parts for u in p.units}
     return Proposal(parts=parts, part_of=part_of, placed_by=placed_by,
-                    modularity=modularity, louvain_parts=len(set(community.values())))
+                    modularity=grouping.modularity, louvain_parts=grouping.louvain_parts)
 
 
 def _ordered(ids: set[str], by_id: Mapping[str, Unit]) -> list[Unit]:

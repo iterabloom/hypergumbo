@@ -77,6 +77,18 @@ def render(payload: Mapping[str, Any]) -> str:
         out.append(f"Weak grouping: modularity {s['modularity']} is below 0.3, under the range "
                    "where a network is usually said to have groups (0.3 to 0.7); read the "
                    "parts as a guess.")
+    if s["verdict_at_other_floors"]:
+        first = True
+        said = []
+        for other in s["verdict_at_other_floors"]:
+            lead = (f"At a floor of {other['min_part_lines']} lines" if first
+                    else f"At {other['min_part_lines']} lines")
+            first = False
+            said.append(
+                f"{lead}: no split." if other["verdict"] == "no_split" else
+                f"{lead}: a split, {_n(other['parts_reaching_floor'], 'part')} "
+                f"{'reaches' if other['parts_reaching_floor'] == 1 else 'reach'} it.")
+        out.append(" ".join(said))
     outside = s["lines_outside_definitions"]
     if outside:
         out.append(

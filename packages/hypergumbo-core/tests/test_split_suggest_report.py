@@ -541,3 +541,71 @@ def test_text_report_says_which_definitions_stay_for_being_below_the_floor() -> 
     assert "stay in the file" not in text.render(
         report.build({"nodes": nodes, "edges": edges}, F))
 
+
+# ---------------------------------------------------------------- the verdict at other floors
+
+
+def _four_groups_of_eighty_lines() -> tuple[list[dict], list[dict]]:
+    nodes: list[dict] = []
+    edges: list[dict] = []
+    for i in range(4):
+        pair, pair_edges = clique(f"g{i}", 1 + i * 100, n=2, size=40)
+        nodes += pair
+        edges += pair_edges
+    return nodes, edges
+
+
+def test_report_says_the_bottom_line_at_a_third_and_at_three_times_the_floor() -> None:
+    """The verdict rests on one number the caller chose. The report says what
+    it would be at a floor three times smaller and three times larger, so a
+    "no split" that a smaller floor would turn into four parts is not read
+    as the last word (owner, 2026-12-23)."""
+    nodes, edges = _four_groups_of_eighty_lines()
+    payload = report.build({"nodes": nodes, "edges": edges}, F)
+    summary = payload["summary"]
+    assert (summary["verdict"], summary["parts_reaching_floor"]) == ("no_split", 1)
+    assert summary["verdict_at_other_floors"] == [
+        {"min_part_lines": 67, "verdict": "split", "parts_reaching_floor": 4},
+        {"min_part_lines": 600, "verdict": "no_split", "parts_reaching_floor": 0},
+    ]
+    assert ("At a floor of 67 lines: a split, 4 parts reach it. At 600 lines: no split."
+            ) in text.render(payload)
+    # Asking about other floors leaves the answer for this one as it was.
+    assert [(p["role"], p["lines"]) for p in payload["parts"]] == [("facade", 320)]
+
+
+def test_other_floors_for_a_file_that_splits_at_the_floor_asked() -> None:
+    nodes, edges = two_features()
+    payload = report.build({"nodes": nodes, "edges": edges}, F)
+    assert payload["summary"]["parts_reaching_floor"] == 2
+    # At 600 the two groups of 300 lines merge along their one link: one part.
+    assert payload["summary"]["verdict_at_other_floors"] == [
+        {"min_part_lines": 67, "verdict": "split", "parts_reaching_floor": 2},
+        {"min_part_lines": 600, "verdict": "no_split", "parts_reaching_floor": 1},
+    ]
+    assert ("At a floor of 67 lines: a split, 2 parts reach it. At 600 lines: no split."
+            ) in text.render(payload)
+
+
+def test_a_weak_grouping_is_weak_at_every_floor_and_one_part_is_one_part() -> None:
+    """The grouping, and so its modularity, does not depend on the floor."""
+    nodes, edges = _two_groups_much_tied_together()
+    payload = report.build({"nodes": nodes, "edges": edges}, F, min_part_lines=300)
+    assert payload["summary"]["verdict_at_other_floors"] == [
+        {"min_part_lines": 100, "verdict": "weak_structure", "parts_reaching_floor": 2},
+        {"min_part_lines": 900, "verdict": "no_split", "parts_reaching_floor": 0},
+    ]
+    assert "At a floor of 100 lines: a split, 2 parts reach it." in text.render(payload)
+    one, one_edges = clique("a", 1)
+    alone = report.build({"nodes": one, "edges": one_edges}, F, min_part_lines=900)
+    assert alone["summary"]["verdict_at_other_floors"][0] == {
+        "min_part_lines": 300, "verdict": "no_split", "parts_reaching_floor": 1}
+    assert "At a floor of 300 lines: no split." in text.render(alone)
+
+
+def test_no_other_floors_at_a_floor_of_zero() -> None:
+    nodes, edges = two_features()
+    payload = report.build({"nodes": nodes, "edges": edges}, F, min_part_lines=0)
+    assert payload["summary"]["verdict_at_other_floors"] == []
+    assert "At a floor of" not in text.render(payload)
+
