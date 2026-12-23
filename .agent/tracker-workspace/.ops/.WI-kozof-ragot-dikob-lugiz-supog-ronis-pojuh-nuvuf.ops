@@ -1,0 +1,21 @@
+- op: create  # 246d
+  at: '2026-12-23T09:12:16Z'  # 246d
+  by: agent  # 246d
+  actor: jgstern_agent  # 246d
+  clock: 1  # 246d
+  nonce: 246d  # 246d
+  data:  # 246d
+    kind: work_item  # 246d
+    title: "rust: a call through a child module's name (convert::f for an inline or file mod, no use) is unresolved; the same call written self::convert::f or crate::convert::f resolves"  # 246d
+    status: todo_hard  # 246d
+    priority: 3  # 246d
+    parent:  # 246d
+    tags:  # 246d
+    - rust  # 246d
+    - call_graph  # 246d
+    isbefore: []  # 246d
+    duplicate_of: []  # 246d
+    not_duplicate_of: []  # 246d
+    pr_ref:  # 246d
+    description: "REPRO (tree-sitter backend; dev 58de1ce88 + branch jgstern-agent/fix/split-suggest-uat at 8220205cd; fixture ~/hg_wt_scratch/split_uat_1223/rust_repro/):\n  src/lib.rs:\n    mod other;\n    pub fn caller(v: &str) -> usize {\n        convert::to_len(v) + sibling(v) + other::far(v) + self::convert::to_len(v) + crate::other::far(v)\n    }\n    fn sibling(v: &str) -> usize { v.len() }\n    mod convert { pub(super) fn to_len(v: &str) -> usize { v.len() } }\n  src/other.rs:\n    pub fn far(v: &str) -> usize { v.len() }\n  hypergumbo --backend tree-sitter survey . --out survey.json\nThe five calls in `caller` come out as:\n  sibling(v)                 resolved -> rust:src/lib.rs:7-9:sibling:function\n  self::convert::to_len(v)   resolved -> rust:src/lib.rs:12-14:to_len:function\n  crate::other::far(v)       resolved -> rust:src/other.rs:1-3:far:function\n  convert::to_len(v)         UNRESOLVED -> rust:external:0-0:convert..to_len:external_symbol\n  other::far(v)              UNRESOLVED -> rust:external:0-0:far:external_symbol\n\nMECHANISM (from the repro, the analyzer not read). A call path that starts with the name of a child module of the current module (`convert::f` for an inline `mod convert { }`, `other::f` for `mod other;`) is not resolved, while the same path written with `self::` or `crate::` is. No `use` is involved: the module is in scope by its declaration.\n\nWHERE IT WAS SEEN. ripgrep crates/core/flags/defs.rs (0a88ccc): 28 calls of the form `convert::usize(...)`, `convert::str(...)`, `convert::string(...)` to functions of the inline `mod convert` at line 7571 of the same file are unresolved; split-suggest lists them as \"unresolved calls that may cross\" and has only 9 same-file links for 983 definitions.\n\nEXTENT. Members shown: an inline module and a file module, one level deep, a free function. NOT CHECKED: the rust-analyzer backend (may resolve these); nested paths (`a::b::f`); a type or associated function reached the same way (`convert::Thing::new()`); `super::`; how many calls of this shape the bakeoff corpus holds.\n\nRelated, not the same: WI-totob (a fully-qualified call through a third-party crate with no use statement), WI-volob (done: dotted-submodule resolution against use declarations), WI-lirik (done).\n\nCLOSE WHEN: in the fixture above `convert::to_len(v)` and `other::far(v)` resolve to the same nodes as their `self::` / `crate::` forms, pinned by a test, with the NOT CHECKED shapes each either covered by a test or named in a residual item."  # 246d
+    fields: {}  # 246d
