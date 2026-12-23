@@ -16,6 +16,12 @@ WHAT EVERY PAYLOAD SAYS, whatever it found:
   "acyclic" is a statement about the links that were seen;
 * ``opened_types``: types opened into their members (:mod:`.units`), so a
   reader knows the proposal changes a type, not only a module;
+* ``file_lines``, ``lines_in_definitions`` and ``lines_outside_definitions``:
+  a proposal covers the definitions the survey records, not the file. Lines
+  in no definition (module-level statements, or most of a file whose
+  language records few definitions) belong to no part, and the count says
+  how much of the file that is. All three are null when the file's text was
+  not given;
 * ``unresolved_calls`` and ``not_seen``: what the links could not show
   (:mod:`.unseen`), and per unit and part the costs of moving it
   (:mod:`.costs`). None of these weighs in the partition.
@@ -39,6 +45,23 @@ OBJECTIVE = "cohesion"
 
 class SplitError(ValueError):
     """The survey cannot answer for the file asked about."""
+
+
+def lines_in_definitions(fu: units.FileUnits, file_lines: int) -> int:
+    """How many of the file's lines lie in at least one unit.
+
+    The union of the units' spans, each line counted once (two units can
+    share lines), and no line past the file's end (a survey older than the
+    file can name one).
+    """
+    covered = 0
+    reached = 0
+    for start, end in sorted((u.start_line, min(u.end_line, file_lines)) for u in fu.units):
+        start = max(start, reached + 1)
+        if end >= start:
+            covered += end - start + 1
+            reached = end
+    return covered
 
 
 def build(
@@ -82,6 +105,8 @@ def build(
             "units": [{**u.as_dict(), "placed_by": proposal.placed_by[u.id],
                        "costs": unit_costs[u.id]} for u in part.units],
         })
+    file_lines = len(source.splitlines()) if source is not None else None
+    in_definitions = lines_in_definitions(fu, file_lines) if file_lines is not None else None
     placed: defaultdict[str, int] = defaultdict(int)
     for how in proposal.placed_by.values():
         placed[how] += 1
@@ -97,6 +122,11 @@ def build(
         "summary": {
             "units": len(fu.units),
             "unit_lines": sum(u.lines for u in fu.units),
+            "file_lines": file_lines,
+            "lines_in_definitions": in_definitions,
+            "lines_outside_definitions": (
+                file_lines - in_definitions
+                if file_lines is not None and in_definitions is not None else None),
             "parts": len(proposal.parts),
             "louvain_parts": proposal.louvain_parts,
             "modularity": round(proposal.modularity, 4),

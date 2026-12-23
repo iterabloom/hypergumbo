@@ -3,7 +3,8 @@
 
 The JSON is the record; this is the reading of it. It opens with what the
 proposal is (the objective, that nothing moves, how many parts and how many
-links become imports), then one line per part, then what could make the
+links become imports), how much of the file lies in no definition and how
+the definitions were placed, then one line per part, then what could make the
 split unsafe: cycles, unresolved calls that may cross, definitions the text
 names with no link into them, and the units most expensive to move. Every
 name that came from the survey or the file passes through
@@ -68,6 +69,16 @@ def render(payload: Mapping[str, Any]) -> str:
         f"(modularity {s['modularity']}). {s['cut_links']} of {s['same_file_links']} "
         "same-file links would become imports.",
     ]
+    outside = s["lines_outside_definitions"]
+    if outside:
+        out.append(
+            f"The file has {s['file_lines']:,} {_word(s['file_lines'], 'line')}; {outside:,} "
+            f"({round(100 * outside / s['file_lines'])}%) are outside every definition the "
+            "survey records and belong to no part.")
+    out.append(
+        "Placed by their links inside the file: "
+        f"{_n(s['placed_by_same_file_links'], 'definition')}; by the outside files that use "
+        f"them: {s['placed_by_fingerprint']}; not placed (unconnected): {s['placed_by_none']}.")
     if payload["opened_types"]:
         out.append("Opened into their members: "
                    + ", ".join(visible(t) for t in payload["opened_types"]) + ".")

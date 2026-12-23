@@ -147,6 +147,16 @@ rule placed), `opened_types`, `parts` (each with its role, units and
 `imported_by`), `cut_links` and `cycles`. The text report and the move costs
 (section 6a) follow in the same release.
 
+The summary also says how much of the file the proposal covers:
+`file_lines`, `lines_in_definitions` (the union of the units' spans) and
+`lines_outside_definitions`, null when the file's text was not read. A
+proposal covers the definitions the survey records, not the file: on a
+JavaScript file of `res.send = function` assignments 880 of 1,047 lines were
+in no definition, and the report read as a proposal for the whole file. The
+text report states the count, and how many definitions each placement rule
+placed (on a Rust file 968 of 983 were placed by the outside files that use
+them and 13 by links).
+
 6a. Move costs, per unit: how many outside files use it (each needs a
 re-export or a new import), for Python the test files that name it in a
 string (`"pkg.mod.name"`, the target of `mock.patch`, found by a text scan
