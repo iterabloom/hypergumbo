@@ -2043,6 +2043,50 @@ ensure_stacked_on_tip() {
 # ------------------------------------------------------------------
 # Main PR workflow (push, poll, merge) - or queue if offline
 # ------------------------------------------------------------------
+# 0 when HEAD is a merge commit (it has a second parent).
+_autopr_head_is_merge() {
+	git rev-parse --quiet --verify "HEAD^2^{commit}" >/dev/null 2>&1
+}
+
+# The end of a run whose target is neither dev nor main (lib/pr-target.sh).
+# $1 PR number, $2 head SHA, $3 "true" when the CI workflow builds pull
+# requests into the target. Polls CI at most once and reports what it sees;
+# leaves the pull request exactly as it is, and exits. PR_PENDING goes with
+# the exit: that gate keeps dev from moving under a pull request into dev,
+# and this one is not.
+_autopr_finish_outside_trunk() {
+	local pr_num="$1" head_sha="$2" ci_built="$3" poll_result=0
+	echo "---------------------------------------------------"
+	if [[ "$ci_built" == "false" ]]; then
+		echo "ℹ️  PR #$pr_num is open against '$BASE_BRANCH'. There is no CI for this target"
+		echo "    (the workflow's branch filter leaves it out), so nothing is polled."
+		_autopr_state_final="opened_no_ci"
+	else
+		echo "⏳ Polling CI Status (once: no retry here touches the pull request)..."
+		if [[ -n "${CI_POLL_TIMEOUT:-}" ]]; then
+			export CI_TIMEOUT_SECONDS="$CI_POLL_TIMEOUT"
+		fi
+		poll_ci "$head_sha" || poll_result=$?
+		case $poll_result in
+		0)
+			echo "✅ CI passed for PR #$pr_num."
+			_autopr_state_final="opened_ci_passed"
+			;;
+		3)
+			echo "⚠️  CI never started for PR #$pr_num (exit code 3)."
+			_autopr_state_final="opened_ci_not_started"
+			;;
+		*)
+			echo "⚠️  CI did not pass for PR #$pr_num (poll exit $poll_result)."
+			_autopr_state_final="opened_ci_not_passed"
+			;;
+		esac
+	fi
+	echo "   Not merged by this run: a human merges PR #$pr_num into '$BASE_BRANCH'."
+	echo "   🔗 $(pr_web_url "$pr_num")"
+	exit "$poll_result"
+}
+
 do_pr() {
 	_autopr_install_traps
 
@@ -2155,6 +2199,23 @@ do_pr() {
 	echo "🌿 Branch: $BRANCH → $BASE_BRANCH"
 	echo "🔑 Commit: ${LOCAL_SHA:0:7}"
 
+	# What the target allows (lib/pr-target.sh). For dev and main everything
+	# below runs as it always has. Any other target is a long-lived branch
+	# of its own: this run pushes, opens the pull request, reports CI when
+	# the workflow builds that target, and stops there.
+	local _target_trunk=true _target_ci=true
+	if ! pr_target_is_trunk "$BASE_BRANCH"; then
+		_target_trunk=false
+		pr_target_ci_built "$BASE_BRANCH" \
+			"${AUTOPR_CI_WORKFLOW:-$REPO_ROOT/.woodpecker/woodpecker.yml}" || _target_ci=false
+		echo "ℹ️  Target '$BASE_BRANCH' is not dev or main: this run pushes, opens the"
+		echo "    pull request and stops. It does not merge, rebase, close or re-push;"
+		echo "    a human merges it (with a merge commit, if the branch holds one)."
+		if [[ "$_target_ci" == "false" ]]; then
+			echo "    CI does not build pull requests into '$BASE_BRANCH': none will run."
+		fi
+	fi
+
 	# Regenerate test manifest to match current commit's diff
 	# (AUTO_PR_SKIP_MANIFEST=1 bypasses for tests that don't need a real
 	# hypergumbo install in the fake-repo fixture.)
@@ -2171,7 +2232,8 @@ do_pr() {
 	_mf_err="$(mktemp)"
 	if [[ "${AUTO_PR_SKIP_MANIFEST:-}" == "1" ]]; then
 		echo "📋 Skipping manifest regen (AUTO_PR_SKIP_MANIFEST=1)"
-	elif "$SCRIPT_DIR/smart-test" --manifest >/dev/null 2>"$_mf_err"; then
+	elif BASE_BRANCH="$(pr_target_remote_ref "$BASE_BRANCH")" \
+		"$SCRIPT_DIR/smart-test" --manifest >/dev/null 2>"$_mf_err"; then
 		echo "📋 Regenerating test manifest..."
 		# Guard: don't stage a full-suite manifest (pre-commit hook rejects it,
 		# and the existing committed manifest is likely better anyway)
@@ -2196,14 +2258,23 @@ do_pr() {
 				echo "   🛡  kept $(( _mf_final - _mf_sliced )) committed manifest entry/entries the slicer did not select (INV-bigaz)"
 			fi
 			if ! git diff --quiet -- .ci/affected-tests.txt 2>/dev/null; then
-				echo "   Manifest updated — amending commit"
+				echo "   Manifest updated (HEAD was ${LOCAL_SHA:0:7})"
 				git add .ci/affected-tests.txt
-				_assert_branch_owns_head "$BASE_BRANCH" \
-					"origin/$BASE_BRANCH" || {
-					_autopr_state_final="failed_branch_ownership"
-					exit 1
-				}
-				git commit --amend --no-edit -s
+				if _autopr_head_is_merge; then
+					# A merge commit is never amended: what the amend adds is
+					# in neither parent, and the merge's message would go on
+					# describing a tree it no longer has.
+					echo "   HEAD is a merge commit — the manifest gets a commit of its own"
+					git commit -s -m "ci: test manifest refreshed by auto-pr"
+				else
+					echo "   amending commit (its message is kept; the manifest in it is new)"
+					_assert_branch_owns_head "$BASE_BRANCH" \
+						"origin/$BASE_BRANCH" || {
+						_autopr_state_final="failed_branch_ownership"
+						exit 1
+					}
+					git commit --amend --no-edit -s
+				fi
 				LOCAL_SHA="$(git rev-parse HEAD)"
 				echo "🔑 Commit: ${LOCAL_SHA:0:7} (manifest refreshed)"
 			else
@@ -2320,9 +2391,15 @@ do_pr() {
 
 	# WI-kidop: refuse before anything is pushed when the last scheduled
 	# full run is red and this branch does not name the red step.
-	if ! _scheduled_run_gate "$BASE_BRANCH"; then
-		_autopr_state_final="blocked_scheduled_red"
-		exit 1
+	# The gate judges a merge into the trunk; this run merges nothing into
+	# any other target, so it is not asked there.
+	if ! pr_target_is_trunk "$BASE_BRANCH"; then
+		echo "scheduled gate: not asked (this pull request goes into '$BASE_BRANCH', and this run does not merge it)"
+	else
+		if ! _scheduled_run_gate "$BASE_BRANCH"; then
+			_autopr_state_final="blocked_scheduled_red"
+			exit 1
+		fi
 	fi
 
 	# --- INV-rahib fix: create gate BEFORE push ---
@@ -2510,6 +2587,13 @@ do_pr() {
 	echo "✅ Found PR #$PR_NUM"
 	echo "🔗 $_autopr_state_pr_url"
 
+	# A target outside the trunk ends here: one CI poll when the workflow
+	# builds that target, a report, and no merge. Nothing below (the retries
+	# that close and reopen a pull request, the rebase, the merge) runs.
+	if [[ "$_target_trunk" == "false" ]]; then
+		_autopr_finish_outside_trunk "$PR_NUM" "$HEAD_SHA" "$_target_ci"
+	fi
+
 	# Poll CI
 	echo "---------------------------------------------------"
 	echo "⏳ Polling CI Status..."
@@ -2688,7 +2772,7 @@ do_pr() {
 		exit 0
 	fi
 
-	# --- INV-rahib fix: proactive rebase if dev advanced during CI poll ---
+	# --- INV-rahib fix: proactive rebase if the base advanced during the CI poll ---
 	# Mirrors tracker sync's proactive approach (sync.py:998-1009).
 	# Without this, do_merge discovers the divergence reactively and must
 	# rebase + force-push + re-poll CI, wasting time and risking failures.
@@ -2698,7 +2782,15 @@ do_pr() {
 		new_base_sha=$(git rev-parse --verify "origin/$BASE_BRANCH^{commit}" 2>/dev/null || true)
 		if [[ -n "$new_base_sha" && "$BASE_SHA_BEFORE_PUSH" != "$new_base_sha" ]]; then
 			echo "---------------------------------------------------"
-			echo "⚠️  dev advanced during CI poll (${BASE_SHA_BEFORE_PUSH:0:8}→${new_base_sha:0:8}) — rebasing..."
+			if pr_branch_has_merges "origin/$BASE_BRANCH"; then
+				echo "⚠️  $BASE_BRANCH advanced during CI poll (${BASE_SHA_BEFORE_PUSH:0:8}→${new_base_sha:0:8})."
+				echo "   Not rebasing: $BRANCH holds a merge commit, which a rebase would flatten."
+				echo "   PR #$PR_NUM is open and its CI passed on the old base; it is not merged."
+				echo "   Merge origin/$BASE_BRANCH into $BRANCH again, then re-run."
+				_autopr_state_final="blocked_merge_branch_base_moved"
+				exit 1
+			fi
+			echo "⚠️  $BASE_BRANCH advanced during CI poll (${BASE_SHA_BEFORE_PUSH:0:8}→${new_base_sha:0:8}) — rebasing..."
 			if git rebase "origin/$BASE_BRANCH" --quiet 2>/dev/null; then
 				HEAD_SHA=$(git rev-parse HEAD)
 				_rebase_pushed=false
@@ -3118,7 +3210,12 @@ help | --help | -h)
 	echo "  HG_GITHUB_TOKEN         API token (github backend — the live one)"
 	echo "  FORGEJO_USER            Codeberg username (forgejo backend only)"
 	echo "  FORGEJO_TOKEN           Codeberg API token (forgejo backend only)"
-	echo "  BASE_BRANCH             Target branch (default: dev)"
+	echo "  BASE_BRANCH             Target branch (default: dev). For a target other than"
+	echo "                          dev or main the run pushes, opens the pull request,"
+	echo "                          polls CI once if the workflow builds that target, and"
+	echo "                          stops: it never merges, rebases, closes or re-pushes"
+	echo "                          there, and exits 0 once the pull request is open"
+	echo "                          (non-zero only when that one CI poll did not pass)."
 	echo "  CI_TIMEOUT_SECONDS      CI polling timeout (default: 2400)"
 	echo "  AUTO_PR_SIMULATE_OUTAGE Set to 1 to simulate remote outage (for testing)"
 	echo ""

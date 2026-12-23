@@ -16,6 +16,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **A non-numeric worker setting now stops the command** with exit 2, naming it; it used to drop languages silently.
 
+### Development tools and CI
+
+- **`auto-pr` handles a pull request into a branch other than `dev` or `main`**: it opens it and stops, never merging, rebasing or re-pushing.
+- A test manifest's baseline is the remote target branch, never a stale local copy; a merge branch is never rebased.
+
 ## [11.5.2] - 2026-12-22
 
 ### Fixed

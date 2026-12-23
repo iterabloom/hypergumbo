@@ -241,6 +241,21 @@ if [[ -f "$TOOLS_ROOT/scripts/lib/test-gate.sh" ]]; then
     source "$TOOLS_ROOT/scripts/lib/test-gate.sh"
 fi
 
+# ── The branch the change merges into ──
+# BASE_BRANCH (default origin/dev) is the ref every baseline below is a
+# merge-base with. A caller that names the branch without its remote
+# (BASE_BRANCH=team/feature, as auto-pr's own variable is spelled) means the
+# branch the pull request merges into, which is the REMOTE one: a local branch
+# of that name can be any number of commits behind it, and a manifest computed
+# against it selects for a change nobody is making. So a bare name becomes
+# origin/<name> when that ref exists (scripts/lib/pr-target.sh), here, before
+# anything reads it. A copy of this script without that file beside it keeps
+# the name as given.
+if [[ -n "${BASE_BRANCH:-}" && -f "$TOOLS_ROOT/scripts/lib/pr-target.sh" ]]; then
+    source "$TOOLS_ROOT/scripts/lib/pr-target.sh"
+    BASE_BRANCH="$(pr_target_remote_ref "$BASE_BRANCH")"
+fi
+
 # ── A graph rebuild gives way to a test run ──
 # After a run, smart-test may have started an analysis of the branch's baseline
 # commit in the background (start_graph_rebuild, below): 4 GB and one core for
