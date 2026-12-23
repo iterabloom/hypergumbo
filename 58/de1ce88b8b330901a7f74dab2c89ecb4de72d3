@@ -1,0 +1,16 @@
+Original commit body from 54609484227815c0404be1984826435a859d9d7d:
+
+Two fixes to `hypergumbo split-suggest` (merged in #2769, not yet released), and ADR-0068 marked Accepted.
+
+Addresses WI-rizur.
+
+1. Nested definitions are no call candidates. An unresolved call's candidates were every node of the file with the callee's short name, including a function defined inside another function, which no call from elsewhere can reach. On `cli.py` all six candidates (four flagged as possibly crossing parts) were `Path.read_text` calls matched to a helper nested in `cmd_split_suggest`. A definition whose lines lie inside a function or method is now left out; a method of a top-level type stays a candidate.
+
+2. No read outside the repository. The command read the file and the survey's test files at `repo_root / <path the survey names>` with no check. A survey from someone else could name `../x` or a symlinked path, and the patch-string list would then say which outside file holds a string. A path that resolves outside the repository root is now treated as unreadable.
+
+3. ADR-0068: status Accepted (owner, 2026-12-23), in the file and the index; both rules written into sections 4 and 6a.
+
+Evidence
+- Both new tests failed before the fixes (2 failed, 18 passed) and pass after. The read test covers a `..` path and a symlink leaving the repository, with an in-repository test file as the control that is still listed.
+- Live, same survey as #2769: `cli.py` now reports 0 unresolved calls naming a definition (was 6); the proposed parts are unchanged.
+- Pre-PR run: DONE, 18,269 selected tests passed. Not run there: self-claims and the typed self-map (switches off; the change adds no function only tests name).
