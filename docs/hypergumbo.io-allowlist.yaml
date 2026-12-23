@@ -992,6 +992,9 @@ modules:
       commands:
       - <analysis>
       - compact
+      - backend-agreement (--out)
+      - jank (--out)
+      - split-suggest (--out)
       purpose: 'user_out wrapper: create the parent of a user-named output path'
     - function: user_out_open_json_dump
       primitive: builtins.open[w]
