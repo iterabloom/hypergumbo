@@ -17,6 +17,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`hypergumbo split-suggest FILE` proposes how to split one long source file into parts, for its reader** ([ADR-0068](docs/adr/0068-split-suggest.md)). It reads a survey and moves nothing.
   - Parts come from the resolved links between the file's own definitions, the same on every run; cycles between parts are listed, never merged.
   - Listed beside them: unresolved calls, uses the links miss, and what moving each definition costs. Text by default; `--format json` for the document.
+  - It says when a file has no real split, how much of the file its definitions cover, and how each was placed.
 
 ### Fixed
 
