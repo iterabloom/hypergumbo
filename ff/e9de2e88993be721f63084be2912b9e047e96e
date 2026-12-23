@@ -1,0 +1,25 @@
+Original commit body from e931c84f3af11513dcd00d4938b825d59a422dc1:
+
+GOVERNANCE: touches scripts/contribute. The owner asked for these fixes and approved the change on 2026-12-22, and asked for this pull request to be opened without --gov.
+
+Four defects in the fork pull-request script, found examining it for WI-hodah. Two were run before the fix, the rest read.
+
+1. THE SCRUB RAN AFTER THE gh ARM. A pull request created through gh was published with its title and body unscrubbed; the REST arm scrubbed them. Run before the fix with one body through both arms: gh sent it as given, REST sent it scrubbed. The scrub now runs before either arm.
+
+2. THE WORKSPACE EXCLUSION. A branch that changed .agent/tracker-workspace/ was pushed with an extra commit made on a temporary branch with `git commit --allow-empty --no-verify`, no -s.
+   - Without the repository's hooks that commit has no Signed-off-by (reproduced: 0 lines without hooks, 1 with core.hooksPath=.githooks), and CI's dco step fails every non-merge commit without one.
+   - A failed push left the checkout on <branch>__upstream-clean; a leftover branch of that name stopped the next run with its error discarded.
+   - The workspace was restored from upstream/dev as this clone last knew it, never fetched.
+   Now the commit is built in a temporary index with git commit-tree: no branch is switched, no file in the working tree is written, it carries the contributor's Signed-off-by, and each workspace file goes back to what the branch started from (the merge-base with upstream's dev, fetched by the run; a file the branch added is left out).
+
+3. LOCAL dev AS THE BASE. Commits ahead, the sign-off warning, the default body and the workspace diff compared with the local dev; they use the merge-base above. A clone that cannot reach upstream compares with what it has and says so.
+
+4. SMALLER. The uncommitted-changes check refused on tracker op logs waiting to sync (uncommitted by design); they are left out of it, and any other uncommitted change still stops the run. The REST arm's search for an existing pull request read one page; it reads until the pull request, an empty page, a repeated page, or 20 pages.
+
+NEW SWITCH: CONTRIBUTE_NO_FETCH=1 skips the fetch of upstream's dev. The existing tests' upstream is a URL nothing serves; they set it.
+
+TESTS (tests/test_contribute_push_and_text.py, 8 new; 6 red before the fix). They run the real script against a fork and an upstream that are local bare repositories and read what the fork received: the code, upstream's copy of the workspace log, no log the branch added, one signed commit on top of the branch's own, the checkout on the same branch and commit with its pending tracker data intact; a branch that left the workspace alone is pushed as it is, though upstream's log moved on; a failed push leaves the checkout as it was; the gh arm sends scrubbed text; an existing pull request on page 2 is found and nothing is created; the search stops at an empty page. The 9 existing tests of the script pass.
+
+Checks: prepr DONE: check-io-allowlist and check-claims-coverage OK; self-selected run 662 passed.
+
+NOT COVERED: what CI selects for a fork pull request whose committed test manifest is stale (contribute does not regenerate it) was not examined. The script still opens pull requests into upstream dev only. CONTRIBUTING.md's comparison table still describes the maintainer push in its old form; not touched. Not run against a real forge.
