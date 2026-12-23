@@ -1,0 +1,21 @@
+- op: create  # 8a2c
+  at: '2026-12-23T23:17:01Z'  # 8a2c
+  by: agent  # 8a2c
+  actor: jgstern_agent  # 8a2c
+  clock: 1  # 8a2c
+  nonce: 8a2c  # 8a2c
+  data:  # 8a2c
+    kind: work_item  # 8a2c
+    title: "split-suggest lists an unresolved call as naming a definition here though the survey's edge names another module or receiver type (651 of 1,268 listed calls)"  # 8a2c
+    status: todo_hard  # 8a2c
+    priority: 3  # 8a2c
+    parent:  # 8a2c
+    tags:  # 8a2c
+    - refactoring_leads  # 8a2c
+    - disclosure  # 8a2c
+    isbefore: []  # 8a2c
+    duplicate_of: []  # 8a2c
+    not_duplicate_of: []  # 8a2c
+    pr_ref:  # 8a2c
+    description: "PURPOSE\nThe \"Unresolved calls\" section of a split-suggest report lists calls that \"name a definition here\" and flags those whose candidate sits in another part. On the third trial's files about half of the listed calls are ones the survey has already tied to another module or another receiver type. Two of three independent readers took the arrows for resolutions and found them false in the source.\n\nREPRO (third trial, tree-sitter survey of viper at 528f741; dev f7a3b9f58)\n  hypergumbo split-suggest viper.go --input <survey of viper>\n  ...  - Viper.SafeWriteConfig (part-2) line 1704: New -> New (part-1)\nLine 1704 is errors.New(...). The survey's edge for it: dst go:errors:0-0:New:external_symbol, dst_ref.module_path \"errors\", meta.qualifier \"errors\".\njust src/parser.rs: \"test (facade) line 1562: expect -> Parser::expect (base)\"; the edge carries meta.receiver_type_hint \"Lexer\" (the call is Result::expect on Lexer::test_lex(...)).\n\nMECHANISM\nsplit_suggest/unseen.py unresolved_calls takes every calls/instantiates edge with is_resolved false whose callee's last name segment equals the last segment of a definition of the file. It reads neither dst_ref.module_path, meta.qualifier nor meta.receiver_type_hint, each of which says what the call is on.\n\nEXTENT (measured: ~/hg_wt_scratch/split_uat_1223c/bin/unres3.py and the note on WI-zufaj; 256 documents, 15 repositories)\n1,268 calls listed. On 651 the edge carries one of the three fields and its last segment is none of the candidates' own or owning names, nor the file's stem; 504 of the 857 may_cross flags are among them. 18 carry a field that fits a candidate. In 66 of the 105 files with a listed call at least one is such; in 12 every one is.\nListed calls whose edge carries any of the fields (or stdlib_member_name), by language: java 324 of 460, rust 286 of 429, go 53 of 94, javascript 43 of 122, typescript 14 of 55, cpp 7 of 9, csharp 4 of 6, python 6 of 93. PHP and C: none listed.\nThis repository's own 52 files, default backends (scip maps): 235 listed, 218 with dst_ref.module_path (taxonomy.py line 701: `.name` on pathlib.PurePath listed as naming a definition `name`), 189 of the 205 may_cross flags.\nNot checked: how often a receiver_type_hint is itself wrong (then dropping the row would hide a true candidate; marking the row instead would not); a type alias or re-export under another name; the default backends outside this repository.\n\nCLOSE WHEN: on viper.go the call at line 1704 is no longer listed as naming New (or is listed as bound elsewhere by the survey, and not flagged as possibly crossing), a test carries one edge per field, and the count above is measured again on the trial's files."  # 8a2c
+    fields: {}  # 8a2c
