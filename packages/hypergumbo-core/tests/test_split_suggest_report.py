@@ -20,7 +20,7 @@ from hypergumbo_core.cli import main
 from hypergumbo_core.split_suggest import costs, report, text, units, unseen
 from hypergumbo_core.split_suggest.graph import Link
 
-from test_split_suggest import F, edge, node, two_features
+from test_split_suggest import F, clique, edge, node, two_features
 
 
 def unresolved(src: dict[str, Any], callee: str, line: Any = 3, **extra: Any) -> dict[str, Any]:
@@ -476,4 +476,68 @@ def test_text_report_says_how_the_definitions_were_placed() -> None:
             payload["summary"]["placed_by_none"]) == (6, 1, 1)
     assert ("Placed by their links inside the file: 6 definitions; by the outside files "
             "that use them: 1; not placed (unconnected): 1.") in text.render(payload)
+
+
+# ---------------------------------------------------------------- the verdict
+
+
+def _two_groups_much_tied_together() -> tuple[list[dict], list[dict]]:
+    """Two groups of three with four links across: the best grouping is
+    still the two groups, at modularity 0.25."""
+    a, a_edges = clique("a", 1)
+    b, b_edges = clique("b", 5001)
+    across = [edge(a[0], b[0]), edge(a[1], b[1]), edge(a[2], b[2]), edge(a[0], b[1])]
+    return a + b, a_edges + b_edges + across
+
+
+def test_verdict_split_when_two_parts_reach_the_floor_and_the_groups_are_real() -> None:
+    nodes, edges = two_features()
+    payload = report.build({"nodes": nodes, "edges": edges}, F)
+    assert payload["summary"]["verdict"] == "split"
+    out = text.render(payload)
+    assert "No split is proposed" not in out and "Weak grouping" not in out
+
+
+def test_verdict_no_split_when_fewer_than_two_parts_reach_the_floor() -> None:
+    """One group, or groups that all stay in the file: the report says in
+    words that it proposes no split, instead of listing one part."""
+    one, one_edges = clique("a", 1)
+    payload = report.build({"nodes": one, "edges": one_edges}, F)
+    assert payload["summary"]["verdict"] == "no_split"
+    assert ("No split is proposed: fewer than two parts reach 200 lines, so the file's own "
+            "links give no reason to cut it.") in text.render(payload)
+    small, small_edges = [], []
+    for i in range(4):
+        pair, pair_edges = clique(f"s{i}", 1 + i * 100, n=2, size=30)
+        small += pair
+        small_edges += pair_edges
+    short = report.build({"nodes": small, "edges": small_edges}, F)
+    assert [p["role"] for p in short["parts"]] == ["facade"]
+    assert short["summary"]["verdict"] == "no_split"
+    unlinked = report.build({"nodes": [node("a", 1, 500), node("b", 501, 900)], "edges": []}, F)
+    assert unlinked["summary"]["verdict"] == "no_split"  # `unconnected` is not a part to move
+
+
+def test_verdict_weak_structure_below_the_modularity_of_real_groups() -> None:
+    """Two parts reach the floor, but the grouping is barely better than
+    chance (below 0.3, under the 0.3 to 0.7 that networks with real groups
+    show): the parts are listed, and called a guess."""
+    nodes, edges = _two_groups_much_tied_together()
+    payload = report.build({"nodes": nodes, "edges": edges}, F)
+    assert [p["lines"] for p in payload["parts"]] == [300, 300]
+    assert payload["summary"]["modularity"] == 0.25
+    assert payload["summary"]["verdict"] == "weak_structure"
+    assert ("Weak grouping: modularity 0.25 is below 0.3, under the range where a network "
+            "is usually said to have groups (0.3 to 0.7); read the parts as a guess."
+            ) in text.render(payload)
+
+
+def test_text_report_says_which_definitions_stay_for_being_below_the_floor() -> None:
+    nodes, edges = two_features()
+    pair, pair_edges = clique("s", 5000, n=2, size=10)
+    payload = report.build({"nodes": nodes + pair, "edges": edges + pair_edges}, F)
+    assert ("2 more are in groups below 200 lines that link to no other part; they stay in "
+            "the file (the facade).") in text.render(payload)
+    assert "stay in the file" not in text.render(
+        report.build({"nodes": nodes, "edges": edges}, F))
 

@@ -81,7 +81,29 @@ Hubs: a unit that uses units in three or more other parts goes to the
 **facade** (the module left at the file's path) with every unit that uses
 it; a unit used by three or more other parts goes to the **base** with every
 unit it uses. A part below `--min-part-lines` (default 200) merges into the
-part it has the most links with.
+part it has the most links with. A group still below the floor has no link
+to any other part (its links, if any, go to the facade or the base): it
+stays in the file, in the facade, marked `placed_by: "below_floor"`. Listed
+as parts of their own such groups read as modules of two lines (on one Go
+file, 17 of 21 parts held 2 to 28 lines), and on 52 files of ten languages
+none of them had a link to another ordinary part, so staying cuts nothing
+new: re-run with the rule, no file's cut links rose and no file's cycles
+changed. A unit with no same-file link is still placed by its fingerprint,
+into a group that reached the floor; on a Rust file whose 983 definitions
+had 9 links, 761 of them had been placed into a linked group of 22 lines
+and shown as a part of 4,082, and are now `unconnected`.
+
+The summary carries a `verdict`, so a file with nothing to split does not
+read as a proposal: `no_split` when fewer than two parts (the facade and the
+base count, `unconnected` does not) reach the floor; `weak_structure` when
+two do but the modularity is below 0.3, under the 0.3 to 0.7 that networks
+with groups show (Newman and Girvan, 2004); `split` otherwise. Both levels
+come from outside the proposal: the floor is the caller's option and 0.3 is
+the literature's. The parts are listed in all three cases; the text report
+opens with the verdict in words when it is not `split`. On the 52 files:
+26 `split`, 20 `no_split`, 6 `weak_structure` (among the last a Java class
+of 1,028 members whose links nearly all lead to one helper: modularity 0.05,
+893 of 916 links cut).
 
 ### 3. Cycles between parts are reported, never merged
 

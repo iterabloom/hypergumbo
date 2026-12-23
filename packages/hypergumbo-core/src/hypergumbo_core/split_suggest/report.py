@@ -10,7 +10,10 @@ WHAT EVERY PAYLOAD SAYS, whatever it found:
 * ``objective``: ``cohesion``, the reader's objective (ADR-0068 ruling 1).
 * ``split_unit``: what one part is in the file's language (:mod:`.cycles`).
 * every unit once, in exactly one part, with ``placed_by``:
-  ``same_file_links``, ``fingerprint`` or ``none``;
+  ``same_file_links``, ``below_floor`` (a group under the floor that links
+  to no other part and stays in the file), ``fingerprint`` or ``none``;
+* ``verdict``, so a file with nothing to split does not read as a proposal
+  (:func:`verdict`);
 * ``cut_links``: every same-file link the split turns into an import;
 * ``acyclic`` and ``acyclic_over``: a cycle is reported, never merged, and
   "acyclic" is a statement about the links that were seen;
@@ -36,15 +39,44 @@ from collections import defaultdict
 from typing import Any, Mapping, Sequence
 
 from . import costs, cycles, graph, units, unseen
-from .partition import HUB_PARTS, MIN_PART_LINES, part_fingerprint_summary, propose
+from .partition import (
+    HUB_PARTS,
+    MIN_PART_LINES,
+    UNCONNECTED,
+    part_fingerprint_summary,
+    propose,
+)
 
 SPLIT_SUGGEST_SCHEMA_VERSION = "0.1.0"
 VIEW = "split_suggest"
 OBJECTIVE = "cohesion"
 
+#: Below this modularity a grouping is called weak. Networks that have groups
+#: show about 0.3 to 0.7 (Newman and Girvan, "Finding and evaluating community
+#: structure in networks", 2004); under it the best grouping found is little
+#: better than what a graph with no groups at all would give.
+WEAK_MODULARITY = 0.3
+
 
 class SplitError(ValueError):
     """The survey cannot answer for the file asked about."""
+
+
+def verdict(part_lines: Sequence[int], floor: int, modularity: float) -> str:
+    """What the proposal amounts to: ``no_split``, ``weak_structure`` or ``split``.
+
+    ``part_lines`` are the lines of the parts that would be modules: the
+    ordinary parts, the facade and the base, never ``unconnected``.
+    ``no_split``: fewer than two of them reach the floor, so nothing the size
+    of a module would leave the file (one group, or groups that all stay).
+    ``weak_structure``: two or more do, but the modularity is under
+    :data:`WEAK_MODULARITY`, so the parts are a guess. Otherwise ``split``.
+    Both thresholds come from outside the proposal: the floor is the caller's
+    option and the modularity level is the literature's.
+    """
+    if sum(1 for n in part_lines if n >= floor) < 2:
+        return "no_split"
+    return "weak_structure" if modularity < WEAK_MODULARITY else "split"
 
 
 def lines_in_definitions(fu: units.FileUnits, file_lines: int) -> int:
@@ -110,6 +142,7 @@ def build(
     placed: defaultdict[str, int] = defaultdict(int)
     for how in proposal.placed_by.values():
         placed[how] += 1
+    modules = [p.lines for p in proposal.parts if p.role != UNCONNECTED]
     return {
         "file": path,
         "language": fu.language,
@@ -128,6 +161,7 @@ def build(
                 file_lines - in_definitions
                 if file_lines is not None and in_definitions is not None else None),
             "parts": len(proposal.parts),
+            "verdict": verdict(modules, min_part_lines, proposal.modularity),
             "louvain_parts": proposal.louvain_parts,
             "modularity": round(proposal.modularity, 4),
             "same_file_links": len(fg.links),
@@ -136,6 +170,7 @@ def build(
             "acyclic": not found,
             "acyclic_over": "resolved_same_file_links",
             "placed_by_same_file_links": placed["same_file_links"],
+            "placed_by_below_floor": placed["below_floor"],
             "placed_by_fingerprint": placed["fingerprint"],
             "placed_by_none": placed["none"],
             "nodes_without_span": fu.no_span,
