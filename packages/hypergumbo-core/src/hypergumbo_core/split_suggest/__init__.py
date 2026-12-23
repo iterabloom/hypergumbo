@@ -20,8 +20,10 @@ The modules, in the order data flows through them:
   parts), whether each binds at load time or call time, and each unit's
   outside-file fingerprint (what places a unit with no same-file edge).
 * :mod:`.louvain` partitions a weighted graph deterministically.
-* :mod:`.partition` runs it, moves hubs to a facade or a base module, places
-  the units with no same-file edge, and merges parts below a line floor.
+* :mod:`.partition` runs it and moves hubs to a facade or a base module
+  (``group``), then merges parts below a line floor, keeps what is still
+  below it in the file, and places the units with no same-file edge
+  (``place``).
 * :mod:`.cycles` finds the parts that would import each other in a cycle and
   says what that costs in the file's language. Cycles are reported, never
   merged (ADR-0068 ruling 3).

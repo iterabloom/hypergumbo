@@ -13,7 +13,10 @@ WHAT EVERY PAYLOAD SAYS, whatever it found:
   ``same_file_links``, ``below_floor`` (a group under the floor that links
   to no other part and stays in the file), ``fingerprint`` or ``none``;
 * ``verdict``, so a file with nothing to split does not read as a proposal
-  (:func:`verdict`);
+  (:func:`verdict`), with ``parts_reaching_floor`` and
+  ``verdict_at_other_floors``: the same two answers at a third of the floor
+  and at three times it (:func:`other_floors`). The grouping does not depend
+  on the floor, so it is made once and placed three times;
 * ``cut_links``: every same-file link the split turns into an import;
 * ``acyclic`` and ``acyclic_over``: a cycle is reported, never merged, and
   "acyclic" is a statement about the links that were seen;
@@ -43,8 +46,10 @@ from .partition import (
     HUB_PARTS,
     MIN_PART_LINES,
     UNCONNECTED,
+    Proposal,
+    group,
     part_fingerprint_summary,
-    propose,
+    place,
 )
 
 SPLIT_SUGGEST_SCHEMA_VERSION = "0.1.0"
@@ -79,6 +84,19 @@ def verdict(part_lines: Sequence[int], floor: int, modularity: float) -> str:
     return "weak_structure" if modularity < WEAK_MODULARITY else "split"
 
 
+def reaching_floor(proposal: Proposal, floor: int) -> list[int]:
+    """The lines of the parts that would be modules (the ordinary parts, the
+    facade and the base, never ``unconnected``) and reach ``floor``."""
+    return [p.lines for p in proposal.parts if p.role != UNCONNECTED and p.lines >= floor]
+
+
+def other_floors(floor: int) -> list[int]:
+    """A third of the floor and three times it, to show how much the verdict
+    rests on the number the caller chose (owner, 2026-12-23). None at a floor
+    of 0, where every group is a part and there is nothing to vary."""
+    return [round(floor / 3), floor * 3] if floor > 0 else []
+
+
 def lines_in_definitions(fu: units.FileUnits, file_lines: int) -> int:
     """How many of the file's lines lie in at least one unit.
 
@@ -109,7 +127,16 @@ def build(
             f"the survey holds no definitions with a line span in {path!r}"
         )
     fg = graph.build(nodes, edges, fu)
-    proposal = propose(fu, fg, min_part_lines=min_part_lines)
+    grouping = group(fg)
+    elsewhere = []
+    for floor in other_floors(min_part_lines):
+        reached = reaching_floor(place(fu, fg, grouping, floor), floor)
+        elsewhere.append({
+            "min_part_lines": floor,
+            "verdict": verdict(reached, floor, grouping.modularity),
+            "parts_reaching_floor": len(reached),
+        })
+    proposal = place(fu, fg, grouping, min_part_lines)
     cut = cycles.cut_links(fg.links, proposal.part_of)
     lines_of = {p.id: p.lines for p in proposal.parts}
     found = cycles.find(cut, proposal.part_of, fu.language, lines_of)
@@ -142,7 +169,7 @@ def build(
     placed: defaultdict[str, int] = defaultdict(int)
     for how in proposal.placed_by.values():
         placed[how] += 1
-    modules = [p.lines for p in proposal.parts if p.role != UNCONNECTED]
+    modules = reaching_floor(proposal, min_part_lines)
     return {
         "file": path,
         "language": fu.language,
@@ -162,6 +189,8 @@ def build(
                 if file_lines is not None and in_definitions is not None else None),
             "parts": len(proposal.parts),
             "verdict": verdict(modules, min_part_lines, proposal.modularity),
+            "parts_reaching_floor": len(modules),
+            "verdict_at_other_floors": elsewhere,
             "louvain_parts": proposal.louvain_parts,
             "modularity": round(proposal.modularity, 4),
             "same_file_links": len(fg.links),

@@ -100,10 +100,23 @@ two do but the modularity is below 0.3, under the 0.3 to 0.7 that networks
 with groups show (Newman and Girvan, 2004); `split` otherwise. Both levels
 come from outside the proposal: the floor is the caller's option and 0.3 is
 the literature's. The parts are listed in all three cases; the text report
-opens with the verdict in words when it is not `split`. On the 52 files:
+opens with the verdict in words when it is not `split`. Because `no_split`
+rests on the one number the caller chose, the summary also carries
+`parts_reaching_floor` and `verdict_at_other_floors`: the verdict and the
+count at a third of the floor and at three times it, said in one sentence of
+the text report (none at a floor of 0). The grouping does not depend on the
+floor, so it is made once and placed three times, and `weak_structure` is the
+same at every floor. On the 52 files:
 26 `split`, 20 `no_split`, 6 `weak_structure` (among the last a Java class
 of 1,028 members whose links nearly all lead to one helper: modularity 0.05,
 893 of 916 links cut).
+
+Owner rulings, 2026-12-23: groups below the floor stay in the file (kept,
+with the consequence for fingerprint placement stated above); the verdict
+(kept, and extended with the two other floors at the owner's word); the 0.3
+level (kept as a borrowed convention, not measured on source files); and
+`SPLIT_SUGGEST_SCHEMA_VERSION` stays 0.1.0 until the first release that
+ships the command, whatever fields are added before then.
 
 ### 3. Cycles between parts are reported, never merged
 
