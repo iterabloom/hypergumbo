@@ -1,0 +1,21 @@
+- op: create  # d71f
+  at: '2026-12-23T19:08:04Z'  # d71f
+  by: agent  # d71f
+  actor: jgstern_agent  # d71f
+  clock: 1  # d71f
+  nonce: d71f  # d71f
+  data:  # d71f
+    kind: work_item  # d71f
+    title: "A closed stdout or stderr makes every command exit 1 (stdout: with a traceback): _silence_broken_std_streams flushes None"  # d71f
+    status: todo_hard  # d71f
+    priority: 3  # d71f
+    parent:  # d71f
+    tags:  # d71f
+    - cli  # d71f
+    - error_handling  # d71f
+    isbefore: []  # d71f
+    duplicate_of: []  # d71f
+    not_duplicate_of: []  # d71f
+    pr_ref:  # d71f
+    description: "REPRO (dev ffcc7295e, in a surveyed repository):\n  bash -c 'hypergumbo --backend tree-sitter split-suggest FILE >&-'\n  -> Traceback ... cli.py, in _silence_broken_std_streams: stream.flush()  AttributeError: 'NoneType' object has no attribute 'flush'; rc 1.\n  The same with `search NAME >&-`. With stderr closed (2>&-) and stdout open: the report is printed and rc is 1. A refusal that exits 2 with both streams open exits 1 with stderr closed. With stdin closed: rc 0.\n\nMECHANISM. Python sets sys.stdout or sys.stderr to None when its descriptor is closed at start. main() ends with _silence_broken_std_streams(), which flushes both streams and catches BrokenPipeError and OSError (its docstring also names ValueError for a closed stream); None is neither.\n\nEXTENT. Two commands tried, and the failure is in main() after the command returned, so it does not depend on the command. A closed stdout is how some schedulers and service managers start a program. The helper has been there since 249704ee4, before this week's exit-code work.\n\nCLOSE WHEN: with stdout closed, and with stderr closed, a command exits with the code it would have had and prints no traceback; a test through main() for each stream.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # d71f
+    fields: {}  # d71f

@@ -1,0 +1,20 @@
+- op: create  # 6f74
+  at: '2026-12-23T19:07:42Z'  # 6f74
+  by: agent  # 6f74
+  actor: jgstern_agent  # 6f74
+  clock: 1  # 6f74
+  nonce: 6f74  # 6f74
+  data:  # 6f74
+    kind: work_item  # 6f74
+    title: "split-suggest: the 'cheapest break' named for a cycle of three or more parts leaves the cycle in place (23 of 24 such cycles)"  # 6f74
+    status: todo_hard  # 6f74
+    priority: 3  # 6f74
+    parent:  # 6f74
+    tags:  # 6f74
+    - refactoring_leads  # 6f74
+    isbefore: []  # 6f74
+    duplicate_of: []  # 6f74
+    not_duplicate_of: []  # 6f74
+    pr_ref:  # 6f74
+    description: "REPRO (hypergumbo at dev ffcc7295e, survey with the default backends): hypergumbo split-suggest packages/hypergumbo-core/src/hypergumbo_core/cli.py\n  \"part-1 <-> part-3 <-> part-5 <-> part-6: lazy_import_fixes; cheapest break part-5 -> part-6 (1 link, 0 at load time); merged would be 8,845 lines\"\nThe cut links between those four parts, by direction: 1->6 (5 links), 6->1 (2), 1->5 (2), 5->3 (2), 3->1 (2), 5->6 (1). With 5->6 removed, 1 <-> 6 is still a cycle and so is 1 -> 5 -> 3 -> 1. The fewest links whose removal leaves no cycle is 4 (6->1 and 3->1), and 5->6 is not among them.\n\nMECHANISM. split_suggest/cycles.py lists, for each ordered pair of parts of the cycle, how many links go that way, fewest first. split_suggest/text.py prints the first as \"cheapest break\". For a cycle of two parts either direction breaks it. For three parts or more one direction seldom does.\n\nEXTENT (309 documents: 257 on 15 outside repositories, 52 on hypergumbo). 54 cycles. 30 have two parts: the named direction breaks all 30. 24 have three parts or more: the named direction leaves a cycle in 23. For the 8 three-part cycles of the outside repositories (enumerated): in 5 the named direction is in no smallest set that breaks the cycle. Files: split_uat_1223b/analysis_outside.txt and analysis_hg.txt, section \"A\".\n\nCLOSE WHEN: for every cycle the text either names directions whose removal leaves the cycle's parts with no cycle (a test checks it on a three-part and on a four-part fixture), or does not call one direction a break. Whether the JSON's break_candidates changes is the owner's.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # 6f74
+    fields: {}  # 6f74

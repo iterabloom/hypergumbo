@@ -1,0 +1,21 @@
+- op: create  # 21c6
+  at: '2026-12-23T19:07:49Z'  # 21c6
+  by: agent  # 21c6
+  actor: jgstern_agent  # 21c6
+  clock: 1  # 21c6
+  nonce: 21c6  # 21c6
+  data:  # 21c6
+    kind: work_item  # 21c6
+    title: "split-suggest: for a file the survey dropped whole, the message guesses at three reasons while limits.failed_files holds the reason"  # 21c6
+    status: todo_hard  # 21c6
+    priority: 3  # 21c6
+    parent:  # 21c6
+    tags:  # 21c6
+    - refactoring_leads  # 21c6
+    - disclosure  # 21c6
+    isbefore: []  # 21c6
+    duplicate_of: []  # 21c6
+    not_duplicate_of: []  # 21c6
+    pr_ref:  # 21c6
+    description: "REPRO (dev ffcc7295e; ~/hg_wt_scratch/split_uat_1223b/synth/repo/, surveyed with --backend tree-sitter):\n- syntax_error.py: twelve sound functions and one line `def broken(:`.\n  hypergumbo --backend tree-sitter split-suggest syntax_error.py -> rc 2\n  \"the survey holds no definitions with a line span in 'syntax_error.py': 'syntax_error.py' is there, but the survey records no definition in it (an empty file, a file the survey left out, or a survey older than the file)\"\n  The same survey's limits.failed_files holds {\"analyzer\": \"python\", \"path\": \"syntax_error.py\", \"reason\": \"SyntaxError: invalid syntax (syntax_error.py, line 281)\"}.\n- latin1.py (one byte that is not UTF-8, in a comment): the same message; failed_files holds \"UnicodeDecodeError: 'utf-8' codec can't decode byte 0xe9 in position 5\".\n\nMECHANISM. cli.py::cmd_split_suggest, on SplitError, chooses between two fixed sentences by whether the file's text could be read. It does not read behavior_map[\"limits\"][\"failed_files\"], where the survey records why a file has no definitions.\n\nEXTENT. split-suggest only. Of the 18 trial files that exist and got no document, 1 is in failed_files (libzmq src/mtrie.cpp, as partial_parse); the other 17 have no definition for another reason (a PHP file that returns an array, a C file that is one table, package-info.java, Rust tests made by a macro, a 6-line Go file holding one const). NOT CHECKED: what the other read commands say for a dropped file. Related: WI-vufur (verify-claims reads no failed_files), WI-davug (a Python file dropped whole for newer syntax).\n\nNOT IN THIS ITEM: a caveat on a proposal for a file the survey lists as partial_parse (25 of 257 documents). That is a question on WI-zufaj, because WI-vufur measured that damage size does not discriminate.\n\nCLOSE WHEN: on syntax_error.py and latin1.py the message gives the reason the survey recorded, and for a file that is not in failed_files the message claims no reason it does not know; a test through main() for each.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # 21c6
+    fields: {}  # 21c6

@@ -1,0 +1,21 @@
+- op: create  # 423c
+  at: '2026-12-23T19:08:12Z'  # 423c
+  by: agent  # 423c
+  actor: jgstern_agent  # 423c
+  clock: 1  # 423c
+  nonce: 423c  # 423c
+  data:  # 423c
+    kind: work_item  # 423c
+    title: "A read command whose root is not a repository reads every file under it before saying 'no survey found' (from /: about four minutes)"  # 423c
+    status: todo_hard  # 423c
+    priority: 3  # 423c
+    parent:  # 423c
+    tags:  # 423c
+    - cli  # 423c
+    - performance  # 423c
+    isbefore: []  # 423c
+    duplicate_of: []  # 423c
+    not_duplicate_of: []  # 423c
+    pr_ref:  # 423c
+    description: "REPRO (dev ffcc7295e): cd / && hypergumbo --backend tree-sitter split-suggest /home/<user>/curriculum_repos/poetry/src/poetry/installation/executor.py\n  -> between 3 min 46 s and 5 min later, with 950 MB resident at 3 min 46 s: \"no survey found for /; run 'hypergumbo survey' there first ...\", rc 2.\nFILE is absolute and no path is given, so the root is the working directory. Ctrl-C during the wait exits 130 as it should.\nStack at 15 s: cmd_split_suggest -> _discover_input_file -> _get_results_cache_dir -> _get_repo_state_hash -> compute_repo_fingerprint -> _compute_non_git_fingerprint -> _iter_non_git_files.\n\nMECHANISM. A read command finds the cached survey under a key that holds the state of the whole tree. Computing that key reads every file under the root, and it is computed before the cache is looked at, so a root that is not a repository costs a walk of everything below it, to learn that nothing was cached.\n\nEXTENT. cli.py::_discover_input_file, so every read command that uses it (its docstring names search, explain, routes, slice, symbols). Only split-suggest was run, and only from /. split-suggest meets it more easily than the others: an absolute FILE reads as if it named the repository. NOT CHECKED: the same from a home directory; the cost of the key on a large git repository.\n\nCLOSE WHEN: the command above answers within 5 seconds, with a proposal or with a message that says what to pass, and a test pins that no walk of the root happens when the root has no cache folder.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # 423c
+    fields: {}  # 423c

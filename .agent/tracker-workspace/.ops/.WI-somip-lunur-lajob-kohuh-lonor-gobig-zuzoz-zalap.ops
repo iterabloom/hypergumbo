@@ -1,0 +1,20 @@
+- op: create  # c239
+  at: '2026-12-23T19:07:34Z'  # c239
+  by: agent  # c239
+  actor: jgstern_agent  # c239
+  clock: 1  # c239
+  nonce: c239  # c239
+  data:  # c239
+    kind: work_item  # c239
+    title: "split-suggest opens a function that covers 80% of a file into its nested functions and proposes them as parts"  # c239
+    status: todo_hard  # c239
+    priority: 3  # c239
+    parent:  # c239
+    tags:  # c239
+    - refactoring_leads  # c239
+    isbefore: []  # c239
+    duplicate_of: []  # c239
+    not_duplicate_of: []  # c239
+    pr_ref:  # c239
+    description: "REPRO (dev ffcc7295e): ~/hg_wt_scratch/split_uat_1223b/synth2/repo/closures.py is one function `outer(state)` holding twelve nested functions that read its local `state`, in two families that call each other.\n  hypergumbo --backend tree-sitter survey . && hypergumbo --backend tree-sitter split-suggest closures.py\n  -> \"13 definitions in 542 lines -> 2 parts (modularity 0.4608)\", \"Opened into their members: outer.\", part-1 = outer.alpha_0..5 and outer, part-2 = outer.beta_0..5. Verdict split.\nA nested function that reads its enclosing function's locals cannot move to another module.\n\nMECHANISM. split_suggest/units.py opens the unit that covers DOMINANT_SHARE (0.8) of the units' lines when it has two direct children or more, whatever its kind. ADR-0068 section 2 says \"a type covering 80% or more of the file's units is opened\".\n\nEXTENT. 12 of 257 documents on the 15 outside repositories open a function: 10 JavaScript and TypeScript test files, where the opened unit is `_cb_describe`, the outer describe callback, and its `_cb_it` callbacks become the units (rxjs packages/rxjs/spec/operators/groupBy-spec.ts reads split, 46 units, 3 parts); knex bin/cli.js (`invoke`); express lib/application.js (a route node, its own item). hypergumbo's own 52 documents: none opens anything. A file wrapped whole in an immediately-invoked function (synth/repo/iife.js, `_iife`) is opened too, and there the inner functions are what a person would move: the fix has to decide that case, not only refuse functions. NOT CHECKED: other languages' nested functions (Rust closures, Go func literals, Kotlin local functions).\n\nCLOSE WHEN: closures.py gives no part made of a function's nested functions, and the report says the file is one function; the whole-file IIFE and the describe callback each have a stated decision and a test.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # c239
+    fields: {}  # c239
