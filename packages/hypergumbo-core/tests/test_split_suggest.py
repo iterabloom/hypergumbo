@@ -234,6 +234,56 @@ def test_small_parts_merge_into_their_best_neighbour() -> None:
     assert len([p for p in kept["parts"] if p["role"] == "part"]) == 2
 
 
+def _two_features_and_three_small_pairs() -> tuple[list[dict], list[dict], list[dict]]:
+    nodes, edges = two_features()
+    small: list[dict] = []
+    for i in range(3):
+        pair, pair_edges = clique(f"s{i}", 5000 + i * 100, n=2, size=10)
+        small += pair
+        edges += pair_edges
+    return nodes + small, edges, small
+
+
+def test_groups_below_the_floor_that_link_to_no_part_stay_in_the_file() -> None:
+    """A group below the floor merges into the part it has links with. One
+    with no link to any other part has nowhere to merge: it stays in the file
+    (the facade) instead of being proposed as a module of twenty lines."""
+    nodes, edges, small = _two_features_and_three_small_pairs()
+    payload = build(nodes, edges)
+    placed_once(payload)
+    by_role = {p["role"]: p for p in payload["parts"] if p["role"] != "part"}
+    assert [p["lines"] for p in payload["parts"] if p["role"] == "part"] == [300, 300]
+    assert {u["name"] for u in by_role["facade"]["units"]} == {n["name"] for n in small}
+    assert {u["placed_by"] for u in by_role["facade"]["units"]} == {"below_floor"}
+    assert payload["summary"]["placed_by_below_floor"] == 6
+    assert payload["summary"]["placed_by_same_file_links"] == 6
+    assert payload["summary"]["cut_links"] == 1  # staying in the file cuts nothing new
+
+
+def test_a_floor_of_zero_keeps_every_group_as_a_part() -> None:
+    nodes, edges, _ = _two_features_and_three_small_pairs()
+    payload = build(nodes, edges, min_part_lines=0)
+    assert len([p for p in payload["parts"] if p["role"] == "part"]) == 5
+    assert payload["summary"]["placed_by_below_floor"] == 0
+
+
+def test_a_small_group_that_only_a_hub_uses_joins_the_facade() -> None:
+    groups = [clique(f"f{g}", 1 + g * 1000) for g in range(3)]
+    nodes = [n for ns, _ in groups for n in ns]
+    edges = [e for _, es in groups for e in es]
+    parser = node("build_parser", 5000, 5100)
+    option = node("add_option", 6000, 6010)
+    option_type = node("option_type", 6020, 6030)
+    nodes += [parser, option, option_type]
+    edges += [edge(parser, ns[0]) for ns, _ in groups]
+    edges += [edge(parser, option), edge(option, option_type)]
+    payload = build(nodes, edges)
+    placed_once(payload)
+    facade = next(p for p in payload["parts"] if p["role"] == "facade")
+    assert {u["name"] for u in facade["units"]} == {"build_parser", "add_option", "option_type"}
+    assert payload["summary"]["cycles"] == 0
+
+
 def test_hubs_go_to_the_facade_and_the_base() -> None:
     groups = [clique(f"f{g}", 1 + g * 1000) for g in range(4)]
     nodes = [n for ns, _ in groups for n in ns]

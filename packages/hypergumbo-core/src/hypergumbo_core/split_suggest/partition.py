@@ -18,12 +18,20 @@ THE STEPS, in order.
    the part it has the most links with (ties: the earlier part), smallest
    first, until none is left or none can merge. The facade and the base never
    merge: they are roles, not features.
+3a. BELOW THE FLOOR WITH NOWHERE TO MERGE. A group still under the floor has
+   no link to any other part (it would have merged): its links, if any, go to
+   the facade or the base. It stays in the file, which is what the facade is,
+   marked ``placed_by: below_floor``. Proposing it as a module of its own
+   gave lists of two-line modules (a setter and its wrapper), and staying
+   cuts nothing new: nothing outside the facade uses it. With a floor of 0
+   every group is a part.
 4. ORPHANS. A unit with no same-file link is placed by its outside
    fingerprint (:mod:`.graph`): into the part whose units' fingerprints share
    the most with it (Jaccard over the union; ties: the earlier part), marked
    ``placed_by: fingerprint``. With nothing shared it goes to the
    ``unconnected`` part, marked ``placed_by: none``. Orphans are placed after
-   the small parts merge, so a lone orphan never keeps a part alive.
+   the small parts merge and the groups below the floor leave, so a lone
+   orphan never keeps a part alive.
 
 Parts are numbered by their first unit's line; each is named after its
 largest unit, a hint for the reader, not a proposal of a module name.
@@ -157,6 +165,11 @@ def propose(fu: FileUnits, graph: FileGraph, min_part_lines: int = MIN_PART_LINE
 
     by_id = {u.id: u for u in fu.units}
     placed_by = dict.fromkeys(linked, "same_file_links")
+    for g in sorted(g for g, members in groups.items()
+                    if sum(lines[u] for u in members) < min_part_lines):
+        staying = groups.pop(g)
+        facade |= staying
+        placed_by.update(dict.fromkeys(staying, "below_floor"))
     fingerprint_of = {g: frozenset().union(*(graph.fingerprints.get(u, frozenset()) for u in m))
                       for g, m in groups.items()}
     unconnected: set[str] = set()

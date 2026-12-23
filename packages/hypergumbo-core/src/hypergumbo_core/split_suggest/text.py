@@ -69,6 +69,14 @@ def render(payload: Mapping[str, Any]) -> str:
         f"(modularity {s['modularity']}). {s['cut_links']} of {s['same_file_links']} "
         "same-file links would become imports.",
     ]
+    floor = payload["settings"]["min_part_lines"]
+    if s["verdict"] == "no_split":
+        out.append(f"No split is proposed: fewer than two parts reach {floor} lines, so the "
+                   "file's own links give no reason to cut it.")
+    elif s["verdict"] == "weak_structure":
+        out.append(f"Weak grouping: modularity {s['modularity']} is below 0.3, under the range "
+                   "where a network is usually said to have groups (0.3 to 0.7); read the "
+                   "parts as a guess.")
     outside = s["lines_outside_definitions"]
     if outside:
         out.append(
@@ -79,6 +87,9 @@ def render(payload: Mapping[str, Any]) -> str:
         "Placed by their links inside the file: "
         f"{_n(s['placed_by_same_file_links'], 'definition')}; by the outside files that use "
         f"them: {s['placed_by_fingerprint']}; not placed (unconnected): {s['placed_by_none']}.")
+    if s["placed_by_below_floor"]:
+        out.append(f"{s['placed_by_below_floor']} more are in groups below {floor} lines that "
+                   "link to no other part; they stay in the file (the facade).")
     if payload["opened_types"]:
         out.append("Opened into their members: "
                    + ", ".join(visible(t) for t in payload["opened_types"]) + ".")

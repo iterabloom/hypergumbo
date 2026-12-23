@@ -13058,7 +13058,8 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
     _add_input_argument(p_split, INPUT_HELP_DISCOVER_ONLY)
     p_split.add_argument("--min-part-lines", type=_nonneg_int_arg("--min-part-lines"),
                          default=200, metavar="N",
-                         help="Merge a part below N lines into its best neighbour (default: 200)")
+                         help="A group below N lines merges into the part it has most links with, "
+                              "or stays in the file when it links to none (default: 200)")
     p_split.add_argument("--format", choices=["text", "json"], default="text",
                          help="Output format (default: text)")
     p_split.add_argument("--out", metavar="FILE", default=None,
