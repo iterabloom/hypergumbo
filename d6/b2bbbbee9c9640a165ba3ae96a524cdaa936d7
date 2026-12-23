@@ -1,0 +1,21 @@
+Original commit body from 8c5c2333ccc01ddb556ef539fcdb68b64bc07d89:
+
+Three changes to `hypergumbo split-suggest` (on dev, not yet released) that follow from a trial on 52 files of ten languages. One commit each.
+
+Addresses WI-dotat and WI-zufaj.
+
+1. The patch-string scan reads each test file once. It compiled one pattern per definition name and searched every test file with each: on cli.py against this repository's full survey, 720,202 searches and 35 of the command's 45 seconds. Now one pattern for the quoted module prefix, with the names read off the text after it. Same command, same survey: 40 s -> 7.9 s, same results. A test holds the new scan to the one-search-per-name rule over generated inputs (dotted names, prefixes of other names, names no identifier spells); mutating the scan turns it red.
+
+2. The report says how much of the file it covers and how definitions were placed. The summary gains `file_lines`, `lines_in_definitions` and `lines_outside_definitions`; the text states the lines in no definition and the count each placement rule placed. On one JavaScript file 880 of 1,047 lines were in no definition, and on one Rust file 968 of 983 definitions were placed by outside users, and neither report said so.
+
+3. A verdict, and groups below the floor stay in the file.
+   - A group still under `--min-part-lines` after merging links to no other part (it would have merged). It now stays in the file (the facade, `placed_by: "below_floor"`) instead of being listed as a part of its own.
+   - `summary.verdict`: `no_split` when fewer than two parts reach the floor, `weak_structure` when two do but the modularity is below 0.3 (networks with groups show about 0.3 to 0.7; Newman and Girvan, 2004), `split` otherwise. The text report opens with it in words when it is not `split`.
+
+Measured (the 52 files re-run against the surveys of the first trial): no part below the floor is left in any file; no file's cut links rose; no file's cycles changed; 26 `split`, 20 `no_split`, 6 `weak_structure`. viper.go: 21 parts -> 5. forked_workers.py (460 lines): 5 parts -> "No split is proposed". Jedis.java (893 of 916 links cut, modularity 0.05): "Weak grouping".
+
+A visible change to know of: a definition with no same-file link is still placed by its fingerprint, but only into a group that reached the floor. On ripgrep's defs.rs (9 links among 983 definitions) 761 definitions had been placed into a linked group of 22 lines and shown as a part of 4,082; they are now `unconnected` and the file reads `no_split`.
+
+ADR-0068 (sections 2 and 6) and the spec entry state the rules. The schema version stays 0.1.0: the view has not been released. Two things here are choices, written into the ADR for the owner's ruling: the two partition rules, and the 0.3 level, which comes from the literature and was not measured here.
+
+Pre-PR run: DONE, 53,713 selected tests passed. Not run there: self-claims and the typed self-map (switches off; no new function that only tests name).
