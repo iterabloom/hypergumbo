@@ -1,0 +1,30 @@
+Original commit body from 27eebd38c683fa4bb3d1b816e65c78b55d13309f:
+
+Rust: a call path that starts at an inline module of the caller's own module now resolves. Addresses WI-kozof.
+
+`mod convert { }` is in scope in the module that declares it, by its declaration: `convert::f()` names the item `self::convert::f()` names. No `use` is involved, so the import table holds no binding for the shared pass to read, and `_rust_path_target` followed a path only when it was rooted at `crate` / `self` / `super` / an in-tree crate. So `convert::f()`, `convert::deep::f()`, `convert::Type::new()` and `deep::f()` written inside `convert` went out unresolved, while their `self::` forms resolved. (A bodyless `mod m;` is a namespace binding of the table and was already resolved by the shared pass.)
+
+The rule (`_rust_inline_module_item`), on Rust's own evidence only (ADR-0064):
+- the file declares exactly one callable item under the caller's module path plus the path as written;
+- the head is a `mod name { }` declared in the caller's own module (read from the syntax tree: not a type, and not a module declared one level out or in);
+- no `use` binds the head where the call is written, the blocks around the call included (a `use` in a block wins there over the module's item).
+The mark is `qualified`, as for a rooted path. A struct expression through such a path reads the same way.
+
+Tests (test_rust_call_facts.py): the positive cases failed before; three negative cases hold before and after (a module declared in another module, a block-local `use` that takes the name, a type of the caller's module).
+
+Measured with scripts/measure-arms, base 1cf6bd380 against this branch, tree-sitter backend, eight Rust repositories:
+
+| tree | resolved sites before | after | gained | lost | re-pointed |
+|---|---|---|---|---|---|
+| ripgrep | 7,758 | 7,786 | 28 | 0 | 0 |
+| rage | 1,072 | 1,086 | 14 | 0 | 0 |
+| reqwest | 1,826 | 1,837 | 11 | 0 | 0 |
+| bincode, diamond-types, just, mini-redis, tokenizers | unchanged | | 0 | 0 | 0 |
+
+53 sites gained, none lost, none re-pointed. Eleven gained sites were read in their source (rage format.rs and ssh.rs, reqwest connect.rs, dns/resolve.rs, retry.rs and an example, ripgrep defs.rs): each is a call or a construction through an inline module, and in rage's format.rs `read::header` and `write::header` go to the `header` of their own module.
+
+With the rust-analyzer backend on the fixture, its arm resolves the same calls to the same destinations (edges carry both origins), so the gap was a tree-sitter-only one.
+
+Pre-PR run with the final checks and self-claims on: DONE. 18,640 selected tests passed; self-claims 25 unchanged; typed self-map PASS; every package alone at 100% coverage; 3,784 tests outside the packages passed.
+
+Not checked: an item declared inside a function body under the same name as a module-level inline module; the bakeoff corpus beyond these eight trees.
