@@ -1,0 +1,21 @@
+- op: create  # f6fe
+  at: '2026-12-23T23:17:20Z'  # f6fe
+  by: agent  # f6fe
+  actor: jgstern_agent  # f6fe
+  clock: 1  # f6fe
+  nonce: f6fe  # f6fe
+  data:  # f6fe
+    kind: work_item  # f6fe
+    title: "split-suggest cannot tell a Python annotation from a use: no link under tree-sitter (a load-time cycle reads lazy_import_fixes), a load-time link under scip-python despite the future import (reads load_failure)"  # f6fe
+    status: todo_hard  # f6fe
+    priority: 3  # f6fe
+    parent:  # f6fe
+    tags:  # f6fe
+    - refactoring_leads  # f6fe
+    - disclosure  # f6fe
+    isbefore: []  # f6fe
+    duplicate_of: []  # f6fe
+    not_duplicate_of: []  # f6fe
+    pr_ref:  # f6fe
+    description: "PURPOSE\nsplit-suggest says what a cycle between two parts costs from when each closing link binds (ADR-0068 section 3). For Python it cannot tell an annotation from a use, and errs in both directions, by which backend made the survey.\n\nREPRO 1, UNDERSTATED (tree-sitter survey of mitmproxy at b5d1444; dev f7a3b9f58)\n  hypergumbo split-suggest mitmproxy/http.py --input <survey>\n  part-1 <-> part-2: lazy_import_fixes; no cycle is left without part-1 -> part-2 (1 link, 1 at load time)\npart-1 holds Response, Headers, MessageData; part-2 holds Request, Message, HTTPFlow. Seen: class Response(Message) at line 1013 (part-1 -> part-2, load). Not seen: in class Message (part-2), `data: MessageData` at line 246 and `def headers(self) -> Headers` at line 292, both names of part-1. The file has no `from __future__ import annotations` and the project requires Python >= 3.12, where a class-body annotation and a function's annotations are evaluated as the class body runs. Both directions bind at load: by the ADR's table, load_failure.\nThe survey's edges between two definitions of that file: calls 27, instantiates 6, extends 4. None for an annotation.\n\nREPRO 2, OVERSTATED (this repository at f7a3b9f58, default backends)\n  hypergumbo split-suggest packages/hypergumbo-core/src/hypergumbo_core/cxx_value_flow.py --input <survey>\n  part-1 <-> part-2: load_failure\nIts two load-time links are `references` edges from a class: Answer -> Use at line 618 (`uses: tuple[Use, ...] = ()`) and FunctionFacts -> Origins at line 218 (`exits: list[Origins] = ...`). Both are annotations, and line 83 is `from __future__ import annotations`: neither is evaluated when the module loads.\n\nMECHANISM\ngraph.binds_at reads the edge type and the kind of the source node. The tree-sitter Python analyzer emits no edge for a name in an annotation; the scip-python map emits a `references` edge whose source is the class, which binds_at calls load. Nothing reads the file's future import, and unseen.LIMITS[\"python\"] names getattr dispatch and dicts of functions, not annotations.\n\nEXTENT\nTwo files read, one per direction. Not counted: how many of the Python cycles reading lazy_import_fixes have an annotation the other way (6 such cycles on the trial's 256 outside files; 105 of 107 cycles on this repository's 3,038 files read lazy_import_fixes, 2 load_failure: the other is tests/test_swift_label_choice.py, whose load links are calls from class bodies and were not read). Where the load-time reading does not hold: a file with the future import, a quoted annotation, Python 3.14 (annotations evaluated lazily), an annotation inside a function body. TypeScript's type-only uses were not looked at.\n\nCLOSE WHEN: an annotation use is told from another use (its binds_at follows the file's future import, or it is left out of the cost and the report says so), with both repros as tests; and the cycles above are counted again."  # f6fe
+    fields: {}  # f6fe
