@@ -34,6 +34,7 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Sequence
 
+from ..member_names import member_short_name
 from .graph import Link
 from .units import FileUnits
 
@@ -67,10 +68,7 @@ _DEFAULT_LIMITS = ["no audit of this language's analyzer for split-suggest yet"]
 
 def short_name(name: str) -> str:
     """The last segment of a dotted or scoped callee name."""
-    for sep in ("::", ".", "#"):
-        if sep in name:
-            name = name.rsplit(sep, 1)[-1]
-    return name
+    return member_short_name(name)
 
 
 def _callee(edge: Mapping[str, Any]) -> str:
