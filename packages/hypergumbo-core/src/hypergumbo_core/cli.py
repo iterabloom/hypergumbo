@@ -867,6 +867,21 @@ def _restores_declaration(fn: _CommandFn) -> _CommandFn:
     return cast(_CommandFn, wrapper)
 
 
+def _write_out_file(path: Path, text: str) -> None:
+    """Write ``text`` at a path the user named with ``--out``, creating its
+    folder when it is not there.
+
+    Every command that writes a user-named file creates the folder first:
+    the flag means "put it there", and a missing folder is not the user's
+    mistake to be told about (it used to be an "internal error", exit 70, on
+    the commands that skipped the step). A command with one text to write
+    goes through here; ``test_cli_out_creates_its_folder`` checks that every
+    function calling a ``user_out`` writer creates the folder.
+    """
+    user_out_mkdir(path.parent, parents=True, exist_ok=True)
+    user_out_write(path, text)
+
+
 def _load_command_substrate(path: "Path | str") -> Dict[str, Any]:
     """``load_substrate`` for a CLI command, with the map's declared test
     inputs put into effect for the rest of that command. Call it only from a
@@ -3947,7 +3962,7 @@ def cmd_backend_agreement(args: argparse.Namespace) -> int:
             reports, artifact_label=label, date=_dt.date.today().isoformat(),
         )
     if args.out:
-        user_out_write(Path(args.out), text)
+        _write_out_file(Path(args.out), text)
     else:
         print(text, end="")
     return 0
@@ -9313,7 +9328,7 @@ def cmd_jank(args: argparse.Namespace) -> int:
     document = add_schema_envelope(
         payload, view=jank_report.VIEW, schema_version=jank_report.JANK_SCHEMA_VERSION)
     if args.out:
-        user_out_write(Path(args.out), json.dumps(document, indent=2) + "\n")
+        _write_out_file(Path(args.out), json.dumps(document, indent=2) + "\n")
     if args.format == "json":
         print(json.dumps(document, indent=2))
     else:
@@ -9387,7 +9402,7 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
     else:
         rendered = split_text.render(payload)
     if args.out:
-        user_out_write(Path(args.out), rendered)
+        _write_out_file(Path(args.out), rendered)
     print(rendered, end="")
     return 0
 
