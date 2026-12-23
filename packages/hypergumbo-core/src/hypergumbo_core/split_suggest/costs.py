@@ -50,17 +50,48 @@ def module_name(path: str) -> str | None:
     return ".".join(parts) if parts and all(p.isidentifier() for p in parts) else None
 
 
+#: A name made of word characters and dots only: the scan can read it off the
+#: text after the module prefix. Any other name is searched for by itself.
+_PLAIN_NAME = re.compile(r"[\w.]+\Z")
+
+
 def patch_strings(
     module: str, names: Iterable[str], texts: Mapping[str, str],
 ) -> dict[str, list[str]]:
-    """For each name, the files whose text holds ``"<module>.<name>"`` quoted."""
-    found: dict[str, list[str]] = {}
-    for name in sorted(set(names)):
-        word = re.compile(r"[\"']" + re.escape(f"{module}.{name}") + r"(?:[\"'.])")
-        hits = sorted(path for path, text in texts.items() if word.search(text))
-        if hits:
-            found[name] = hits
-    return found
+    """For each name, the files whose text holds ``"<module>.<name>"`` quoted.
+
+    THE RULE: a quote, the module, a dot, the name, then a quote or a dot
+    (``"pkg.mod.Thing.method"`` names ``Thing`` and ``Thing.method``).
+
+    ONE PASS PER FILE. Each file is searched once for the quoted module
+    prefix; at each place it stands, the run of word characters and dots
+    after it is read, and every prefix of that run that ends before a dot or
+    the closing quote is looked up among the names. The cost is the number of
+    files, not names times files: with a pattern per name, a file of a few
+    hundred definitions in a repository of a few thousand test files spent
+    most of the command's time here. A name holding any other character
+    (``<lambda>``) cannot be read off such a run and keeps its own pattern.
+    """
+    wanted = sorted(set(names))
+    plain = {name for name in wanted if _PLAIN_NAME.match(name)}
+    prefix = re.compile(r"[\"']" + re.escape(f"{module}.") + r"([\w.]*)")
+    other = {
+        name: re.compile(r"[\"']" + re.escape(f"{module}.{name}") + r"(?:[\"'.])")
+        for name in wanted if name not in plain
+    }
+    files_of: dict[str, set[str]] = {}
+    for path, text in texts.items():
+        seen = {name for name, word in other.items() if word.search(text)}
+        for at in prefix.finditer(text):
+            run = at.group(1)
+            after = text[at.end():at.end() + 1]
+            for end in range(1, len(run) + 1):
+                following = run[end] if end < len(run) else after
+                if following in ("\"", "'", ".") and run[:end] in plain:
+                    seen.add(run[:end])
+        for name in seen:
+            files_of.setdefault(name, set()).add(path)
+    return {name: sorted(files_of[name]) for name in wanted if name in files_of}
 
 
 def unit_costs(
