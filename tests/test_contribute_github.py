@@ -28,7 +28,9 @@ from _forge_github_harness import (
 # fake_fork_repo default) so the head-ref assertions prove the head derives from
 # FORK_SLUG (FORK_OWNER) and not from $USER/FORGEJO_USER. harness sets
 # FORGEJO_TOKEN=tok.
-_ENV = {"FORGEJO_USER": "botuser"}
+# CONTRIBUTE_NO_FETCH: the upstream here is a URL nothing serves, and the run
+# would otherwise try to fetch its dev.
+_ENV = {"FORGEJO_USER": "botuser", "CONTRIBUTE_NO_FETCH": "1"}
 
 
 def _val_after(argv, flag):
