@@ -65,6 +65,32 @@ def test_unresolved_calls_name_candidates_and_say_which_may_cross() -> None:
     assert payload["summary"]["unresolved_may_cross"] == 1
 
 
+def test_a_function_nested_in_a_function_is_no_candidate_a_method_is() -> None:
+    """A name is a candidate only when a call from elsewhere could reach it.
+
+    ``helper`` is defined inside ``b0``: nothing outside ``b0`` can call it, so
+    a call to some other ``helper`` (``path.helper()``) names no definition of
+    the file. A method of a class can be called from anywhere, and stays a
+    candidate, but a method of a class defined inside a function does not.
+    """
+    nodes, edges = two_features()
+    a0, b0 = nodes[0], nodes[3]
+    nested = node("helper", b0["span"]["start_line"] + 5, b0["span"]["start_line"] + 9)
+    local_class = node("Local", b0["span"]["start_line"] + 20, b0["span"]["start_line"] + 40,
+                       kind="class")
+    local_method = node("Local.spin", b0["span"]["start_line"] + 22,
+                        b0["span"]["start_line"] + 30, kind="method")
+    klass = node("Service", 3001, 3200, kind="class")
+    method = node("Service.run", 3010, 3020, kind="method")
+    nodes += [nested, local_class, local_method, klass, method]
+    edges += [unresolved(a0, "path.helper", line=7), unresolved(a0, "thing.spin", line=8),
+              unresolved(a0, "svc.run", line=9)]
+    calls = report.build({"nodes": nodes, "edges": edges}, F)["unresolved_calls"]
+    assert calls["unresolved_calls"] == 3
+    assert [(c["callee"], c["candidates"]) for c in calls["calls"]] == [
+        ("svc.run", [klass["id"]])]
+
+
 def test_unresolved_call_with_a_line_that_is_not_a_number() -> None:
     nodes, edges = two_features()
     edges.append(unresolved(nodes[0], "b1", line="?"))
@@ -244,3 +270,31 @@ def test_cli_prints_text_by_default_and_reads_the_file(
     assert printed.startswith("split-suggest: pkg/big.py")
     assert "Text not checked" not in printed
     assert out.read_text() == printed
+
+
+def test_cli_reads_no_file_outside_the_repository(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """A survey names the test files the patch-string scan reads. A path that
+    leaves the repository root, by ``..`` or through a symlink, is not read: a
+    survey can come from someone else, and the report would say which outside
+    file holds a string."""
+    repo = tmp_path / "repo"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "tests").mkdir()
+    (repo / "pkg" / "big.py").write_text("a0\n" * 5)
+    patching = 'mock.patch("pkg.big.a0")\n'
+    (repo / "tests" / "test_in.py").write_text(patching)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "test_out.py").write_text(patching)
+    (repo / "tests" / "test_link.py").symlink_to(outside / "test_out.py")
+    nodes, edges = two_features()
+    for path in ("tests/test_in.py", "../outside/test_out.py", "tests/test_link.py"):
+        nodes.append(node("test_it", 1, 1, path=path))
+    survey = tmp_path / "survey.json"
+    survey.write_text(json.dumps({"nodes": nodes, "edges": edges}))
+    monkeypatch.chdir(repo)
+    assert main(["split-suggest", F, str(repo), "--input", str(survey), "--format", "json"]) == 0
+    document = json.loads(capsys.readouterr().out)
+    a0 = next(u for p in document["parts"] for u in p["units"] if u["name"] == "a0")
+    assert a0["costs"]["patch_string_files"] == ["tests/test_in.py"]

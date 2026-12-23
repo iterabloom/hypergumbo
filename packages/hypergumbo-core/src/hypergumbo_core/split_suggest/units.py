@@ -74,7 +74,8 @@ class FileUnits:
     no_span: int
 
 
-def _span(node: Mapping[str, Any]) -> tuple[int, int] | None:
+def span_of(node: Mapping[str, Any]) -> tuple[int, int] | None:
+    """The node's first and last line, or None when it has no usable span."""
     span = node.get("span") or {}
     start, end = span.get("start_line"), span.get("end_line")
     if not isinstance(start, int) or not isinstance(end, int) or start < 1 or end < start:
@@ -82,7 +83,8 @@ def _span(node: Mapping[str, Any]) -> tuple[int, int] | None:
     return start, end
 
 
-def _inside(inner: tuple[int, int], outer: tuple[int, int]) -> bool:
+def strictly_inside(inner: tuple[int, int], outer: tuple[int, int]) -> bool:
+    """Whether ``inner`` lies within ``outer`` and is not the same span."""
     return outer[0] <= inner[0] and inner[1] <= outer[1] and inner != outer
 
 
@@ -96,13 +98,13 @@ def _roots(ids: Sequence[str], spans: Mapping[str, tuple[int, int]]) -> list[str
     ordered = sorted(ids, key=lambda i: (spans[i][0], -spans[i][1], i))
     roots: list[str] = []
     for node_id in ordered:
-        if not any(_inside(spans[node_id], spans[r]) for r in roots):
+        if not any(strictly_inside(spans[node_id], spans[r]) for r in roots):
             roots.append(node_id)
     return roots
 
 
 def _members(root: str, ids: Sequence[str], spans: Mapping[str, tuple[int, int]]) -> list[str]:
-    return [i for i in ids if _inside(spans[i], spans[root])]
+    return [i for i in ids if strictly_inside(spans[i], spans[root])]
 
 
 def file_units(nodes: Sequence[Mapping[str, Any]], path: str) -> FileUnits:
@@ -117,7 +119,7 @@ def file_units(nodes: Sequence[Mapping[str, Any]], path: str) -> FileUnits:
         node_id = node.get("id")
         if not isinstance(node_id, str):
             continue
-        span = _span(node)
+        span = span_of(node)
         if span is None:
             no_span += 1
             continue
