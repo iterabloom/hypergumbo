@@ -691,6 +691,12 @@ CONVERGED_FAILURE = frozenset(
         # refused before doing any work, because exit 0 means different things
         # in the two modes and guessing would conflate them (WI-hajak).
         "failed_mode_undeclared",
+        # A pull request into a branch other than dev or main (WI-hodah) is
+        # opened and never merged by the run. Its one CI poll said the run
+        # did not pass, or never started: reported, exit non-zero, and the
+        # pull request left exactly as it is.
+        "opened_ci_not_passed",
+        "opened_ci_not_started",
     }
 )
 
@@ -706,8 +712,18 @@ CONVERGED_DELIBERATE = frozenset(
     # its pull request open and unmerged. That is the owner's rule applied,
     # not a failure of auto-pr; it is here and not under CONVERGED_FAILURE so
     # that a day of blocked runs does not read as a day of failing ones.
+    #
+    # `opened_no_ci` and `opened_ci_passed` (WI-hodah): the target is neither
+    # dev nor main, so the run pushed, opened the pull request, reported CI
+    # where the workflow builds that target, and stopped. Not merging there
+    # is the rule, as it is for `governance_pending`.
+    #
+    # `blocked_merge_branch_base_moved` (WI-hodah): the base moved during the
+    # CI poll and the branch holds a merge commit, which a rebase would
+    # flatten. The run refuses to rebase and leaves the pull request open.
     {"queued_vpr", "governance_pending", "noop_empty_queue", "detached_watching",
-     "blocked_scheduled_red"}
+     "blocked_scheduled_red", "opened_no_ci", "opened_ci_passed",
+     "blocked_merge_branch_base_moved"}
 )
 
 # A FOURTH bucket, deliberately not folded into any of the three above. A run
