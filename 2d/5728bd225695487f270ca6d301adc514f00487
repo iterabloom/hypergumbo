@@ -1,0 +1,22 @@
+Original commit body from c1d7b621b478fb6969de11fb340e3bea085bfcb1:
+
+GOVERNANCE: touches scripts/auto-pr, scripts/merge-pr and AGENTS.md. The owner approved governance changes for this work on 2026-12-22 (recorded on WI-hodah). Opened with --gov: not self-merged.
+
+Follows PR #2766 (WI-hodah, stage 1). That change taught auto-pr's main path that a pull request into a branch other than dev or main is opened and left to a human. Four places still treated every target as dev; the owner asked for them fixed.
+
+1. THE OFFLINE QUEUE. It is one chain, flushed as one pull request and merged. A pull request into another branch is no longer queued (the run fails, state failed_not_queued_outside_trunk, and says so); a queue waiting for dev is left alone by such a run; a flush refuses a queue entry whose base is another branch (failed_flush_outside_trunk) before anything is pushed.
+
+2. merge-pr refuses a pull request into another branch before its CI wait: no CI builds that target (the owner ruled CI stays on dev and main), and its fast-forward or rebase merge would flatten a merge commit. It points to the web UI and `auto-pr gov-cleanup <N>`.
+
+3. THE POST-MERGE CLEANUP (gov-cleanup after a human's merge) never checks such a target out. It fetches, fast-forwards a local copy of the target, leaves the merged branch for dev if it is checked out, and deletes it once its commits are in the remote target. For dev and main, cleanup_local is unchanged.
+
+4. THE TRACKER-DATA STEP was dead code: its pathspec ('.agent/tracker*/.ops/') names no file (0 files where '.agent/tracker-workspace/.ops/' lists 16, on the diff of PR #2765). Made to match as it stood, it would have compared with the target's tip, or a stale local copy of it, and amended HEAD to put old copies of the op logs back: a pull request that reverts tracker data. Now one function, called from the main path and the flush: it compares with the branch's merge-base with the remote target, leaves a branch that holds a merge commit alone, and refuses (with the command to run) a last commit that holds op logs and nothing else, where the amend would be empty.
+   BEHAVIOUR CHANGE ON THE dev FLOW: the step is live. A feature branch that committed tracker op logs has them taken out of its last commit at push, which is what the step was written to do. A branch that committed none is unaffected.
+
+5. The merge note written to a tracker item names the branch merged into.
+
+TESTS (tests/test_pr_target_policy.py, 12 new, red before the change). Run in real git repositories: op logs a branch committed are taken out and its code kept; nothing is reverted to a stale local copy of the target; a merge's op logs stay in the merge; an op-logs-only last commit is refused; the cleanup after a merge into another branch ends on dev with the merged branch deleted and the local target fast-forwarded; the cleanup after a merge into dev is as before. Run against the fake forge: auto-pr with a simulated outage into another branch exits 1 and writes no queue; a queue for dev is untouched by a run into another branch; a flush of a queue for another branch exits 1 with no POST; merge-pr on a pull request into another branch exits 1 with no PUT. Three existing harnesses updated: two source the new library before running the extracted cleanup_local, one classifies the two new terminal states.
+
+Checks: prepr DONE: check-io-allowlist and check-claims-coverage OK; self-selected run 5,527 passed.
+
+NOT COVERED: stage 3 of the item (a merge rule for .ci/affected-tests.txt); scripts/contribute (fork pull requests) was not examined; none of this has been used on a real pull request into another branch yet.
