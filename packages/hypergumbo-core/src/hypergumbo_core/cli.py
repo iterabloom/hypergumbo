@@ -149,7 +149,14 @@ one is pointed at /dev/null, so the interpreter's shutdown flush cannot turn
 it into 120. A run that runs out of memory (``MemoryPressureError`` from the
 guard between an analyzer's files, or a ``MemoryError``) stops with one
 message naming the pass, the file and the numbers, and exits 75
-(``EXIT_OUT_OF_MEMORY``), writing no map. Any other exception prints
+(``EXIT_OUT_OF_MEMORY``), writing no map. An ``OSError`` that is a condition
+of the machine (a full disk, an exceeded quota, a read-only file system, a
+refused permission: ``_ENVIRONMENT_CONDITIONS``) prints the condition, the
+path when the error carries one and a line saying it is not a bug, and exits
+74 (``EXIT_ENVIRONMENT``); the same condition met at the final flush of
+stdout or stderr (``sketch . > /dev/full``) answers 74 as well, with the
+stream pointed at /dev/null. Ctrl-C prints one line and exits 130
+(``EXIT_INTERRUPTED``). Any other exception prints
 "internal error" and exits 70 (``EXIT_INTERNAL_ERROR``; re-raised under
 ``--debug``). None of these codes is one a command answers with, so 1 never
 means a crash (WI-nidun). Every
@@ -8903,8 +8910,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     #   4 = at least one inconclusive (and zero violated) — distinguishes
     #       "machine-checkable claims all passed" from "couldn't actually
     #       check the claim" (INV-bitig).
-    #   70 / 141 = internal error / broken pipe, set by ``main`` for every
-    #       command (WI-nidun), never returned here.
+    #   70 / 74 / 75 / 130 / 141 = internal error / a condition of the
+    #       machine / out of memory / interrupted / broken pipe, set by
+    #       ``main`` for every command, never returned here.
     #
     # WHY A NEW CODE RATHER THAN PROSE. The verdict text names a
     # repo-supplied sanitizer, but a CI gate reads $?, not stdout. Without
@@ -13616,10 +13624,12 @@ no claims, a catalogue that does not load, a bad argument), reported before
 any verdict; 3 = at least one `confirmed_with_caveats` (and none violated or
 inconclusive); 4 = at least one inconclusive (and none violated). When
 verdicts differ, violated wins, then inconclusive, then caveats. Every
-command shares three more: 70 = internal error (a bug in hypergumbo); 75 =
-out of memory (the run stopped below HYPERGUMBO_MIN_MEMORY_MB of headroom,
-or an allocation failed; nothing was checked); 141 = broken pipe (the reader
-of stdout went away).
+command shares five more: 70 = internal error (a bug in hypergumbo); 74 = a
+condition of the machine stopped the run (the disk is full, a quota is
+exceeded, the file system is read-only, a permission is refused); 75 = out
+of memory (the run stopped below HYPERGUMBO_MIN_MEMORY_MB of headroom, or an
+allocation failed; nothing was checked); 130 = interrupted (Ctrl-C); 141 =
+broken pipe (the reader of stdout went away).
 
 Exit 4 is not a pass: the claim was not checked, so a clean result on it
 says nothing. The verdict says why after `NOT CONFIRMED:`, and the cause is
@@ -15604,10 +15614,44 @@ class _HypergumboParser(argparse.ArgumentParser):
             pass
 
 
-def _silence_broken_std_streams() -> bool:
-    """Flush stdout and stderr; point each one whose pipe is broken at /dev/null.
+def _environment_message(exc: BaseException) -> "str | None":
+    """The message for an ``OSError`` that is a condition of the machine
+    (:data:`_ENVIRONMENT_CONDITIONS`), or None for anything else.
 
-    Returns True when either stream's flush failed with ``BrokenPipeError``.
+    Two lines: the condition by name and number, with the path when the
+    error carries one (shown through ``visible``: a path is the user's or
+    the repository's text), and a line saying it is not a bug.
+    """
+    if not isinstance(exc, OSError) or exc.errno not in _ENVIRONMENT_CONDITIONS:
+        return None
+    from .terminal_text import visible
+
+    where = f": {visible(str(exc.filename))}" if exc.filename is not None else ""
+    return (
+        f"hypergumbo: {_ENVIRONMENT_CONDITIONS[exc.errno]} "
+        f"({errno.errorcode[exc.errno]}){where}\n"
+        "This is a condition of the machine, not a bug in hypergumbo: put it right and run again."
+    )
+
+
+def _say_on_stderr(message: str) -> None:
+    """Print ``message`` on stderr; a stderr that cannot take it is not a
+    second failure."""
+    try:
+        print(message, file=sys.stderr)
+    except OSError:  # pragma: no cover - a dead stderr has no reader to tell
+        pass
+
+
+def _silence_broken_std_streams() -> int:
+    """Flush stdout and stderr; point each one that cannot be written at
+    /dev/null. Returns the exit code the failure calls for, or 0.
+
+    ``EXIT_BROKEN_PIPE`` when either flush failed with ``BrokenPipeError``;
+    else ``EXIT_ENVIRONMENT`` when one failed with a condition of the machine
+    (``hypergumbo sketch . > /dev/full``: the device is full, and the flush
+    is where a buffered stream finds out), said once on stderr when it is
+    stdout that failed; else 0.
 
     WHY BOTH STREAMS. A write that fails with EPIPE leaves its text in the
     stream's buffer, so every later flush fails too -- including the one
@@ -15621,19 +15665,25 @@ def _silence_broken_std_streams() -> bool:
 
     A healthy stream is only flushed, never redirected: its pending output
     reaches its reader. A stream that fails for another reason (closed:
-    ``ValueError``; any other ``OSError``) is not a broken pipe and is left
-    alone.
+    ``ValueError``; any other ``OSError``) is left alone.
     """
-    broken = False
+    code = 0
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
         except BrokenPipeError:
-            broken = True
+            code = EXIT_BROKEN_PIPE
             _point_stream_at_devnull(stream)
-        except (OSError, ValueError):
+        except OSError as exc:
+            message = _environment_message(exc)
+            if message is not None:
+                _point_stream_at_devnull(stream)
+                code = code or EXIT_ENVIRONMENT
+                if stream is sys.stdout:
+                    _say_on_stderr(message)
+        except ValueError:
             pass
-    return broken
+    return code
 
 
 def _point_stream_at_devnull(stream: Any) -> None:
@@ -15656,6 +15706,23 @@ def _point_stream_at_devnull(stream: Any) -> None:
 #: whether Python caught the ``BrokenPipeError`` or the signal did.
 EXIT_INTERNAL_ERROR = 70
 EXIT_BROKEN_PIPE = 141
+#: A condition of the machine stopped the run (sysexits' EX_IOERR): the disk
+#: is full, a quota is exceeded, the file system is read-only, a permission
+#: is refused. Not a bug, so not 70, and no code a command answers with.
+EXIT_ENVIRONMENT = 74
+#: Ctrl-C: the status a shell reports for a program SIGINT ended.
+EXIT_INTERRUPTED = 130
+
+#: ``OSError`` numbers that are the machine's condition, with the words the
+#: message uses. Any other number stays an internal error: a file hypergumbo
+#: itself expected and did not find is a bug until shown otherwise.
+_ENVIRONMENT_CONDITIONS: Dict[int, str] = {
+    errno.ENOSPC: "the disk is full",
+    errno.EDQUOT: "the disk quota is exceeded",
+    errno.EROFS: "the file system is read-only",
+    errno.EACCES: "permission denied",
+    errno.EPERM: "the operation is not permitted",
+}
 #: The run stopped because memory ran out: the guard between an analyzer's
 #: files found less headroom than ``HYPERGUMBO_MIN_MEMORY_MB``
 #: (``MemoryPressureError``), or an allocation failed (``MemoryError``). 75 is
@@ -15708,13 +15775,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         except BrokenPipeError:
             _silence_broken_std_streams()
             return EXIT_BROKEN_PIPE
+        except KeyboardInterrupt:
+            # Ctrl-C is the user's decision, not a failure to trace: one
+            # line, and the status a shell reports for an interrupted
+            # program. An output file is published only when complete
+            # (``_publish_when_complete``), so none is left half-written.
+            _say_on_stderr("hypergumbo: interrupted; nothing more was written.")
+            _silence_broken_std_streams()
+            return EXIT_INTERRUPTED
         except SystemExit:
-            if _silence_broken_std_streams():
-                return EXIT_BROKEN_PIPE
+            code = _silence_broken_std_streams()
+            if code:
+                return code
             raise
-        if _silence_broken_std_streams():
-            return EXIT_BROKEN_PIPE
-        return result
+        return _silence_broken_std_streams() or result
     finally:
         run_status.restore_sigusr1(sigusr1)
 
@@ -15998,6 +16072,13 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
         # (Ctrl-C) propagate normally.
         if debug_flag or getattr(args, "debug", False):
             raise
+        environment = _environment_message(exc)
+        if environment is not None:
+            # A full disk, an exceeded quota, a read-only file system, a
+            # refused permission: the machine's condition, not a bug, so not
+            # 70 and not "This is a bug" (which sends the reader to the code).
+            print(environment, file=sys.stderr)
+            return EXIT_ENVIRONMENT
         print(
             f"hypergumbo: internal error: {type(exc).__name__}: {exc}",
             file=sys.stderr,
