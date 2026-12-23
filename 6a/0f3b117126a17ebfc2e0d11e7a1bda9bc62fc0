@@ -1,0 +1,26 @@
+Original commit body from 302082646d346c4f61b62efd6f2afa497b2acb67:
+
+Adds `hypergumbo split-suggest FILE`: a proposal for how one long source file could be split into parts, for its reader (ADR-0068, status Proposed). It reads a survey, never runs one, and moves nothing.
+
+Addresses WI-rizur. The work was written on 2026-12-16 on three stacked branches that were never merged; this branch is a recut from dev with the same feature files.
+
+What it adds
+- `hypergumbo_core/split_suggest/`: units (top-level definitions; a dominant type is opened), the same-file link graph, a deterministic standard-library Louvain, the partition (facade and base for hubs, small parts merged, unlinked definitions placed by outside users), cycles between parts (reported with their cost per language, never merged), unresolved calls and unlinked mentions, move costs, and the text report.
+- CLI: `split-suggest FILE [path] [--input] [--min-part-lines N] [--format text|json] [--out FILE]`; text by default; JSON view `split_suggest`, schema 0.1.0.
+- ADR-0068, spec entry, CHANGELOG, README command list, CLI flag matrix.
+
+Changes made in the recut
+- The handler is named in the self-catalogue's runtime CLI sources.
+- `unseen.short_name` uses `member_names.member_short_name`.
+- The I/O allowlist lists `split-suggest` on the six entries its cached-survey lookup and `--out` reach.
+- The pinned count of commands that load a map is 14.
+- The CHANGELOG entry is shortened to the Unreleased section's length.
+
+Evidence
+- Pre-PR run with the final checks and self-claims on: DONE. 53,686 selected tests passed; self-claims 25 unchanged; typed self-map PASS; every package alone at 100% coverage; 3,784 tests outside the packages passed.
+- Live, on a tree-sitter survey of packages/hypergumbo-core/src: `cli.py` (260 definitions, 14,814 lines) gives 13 parts, 182 of 418 same-file links cut, one cycle (lazy import fixes it); two runs byte-identical; `--format json` exits 0; a file the survey does not hold exits 2.
+
+Known, not changed here
+- Unresolved-call candidates include functions nested inside another function: on `cli.py` all 4 "may cross" calls are `Path.read_text` calls matched by name to a helper nested in `cmd_split_suggest`.
+- The command reads the survey's test files by the paths the survey names, without checking they stay inside the repository; the report shows such a path only, never file contents.
+- Not exercised live: a survey that includes tests (test users, patch strings); languages other than Python.
