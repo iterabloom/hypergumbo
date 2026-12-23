@@ -1,0 +1,17 @@
+Original commit body from c43d6f879b84b247a215e0c2c647723d29ce9b6f:
+
+Small fixes to `hypergumbo split-suggest` found in a trial on 16 repositories (15 outside ones across Python, Rust, C++, Java, TypeScript, JavaScript, Go, C, PHP and C#, and hypergumbo's own). The command is on dev and not yet released.
+
+- The one-line description: "Propose how to split one long source file into modules; moves nothing".
+- `--input` help on the two commands that never run an analysis (`jank`, `split-suggest`) promised "a fresh analysis when there is none". They now carry their own shared line, and the help-consistency test names the two.
+- The text report says what a part is in words ("an ES module", "a type of the same package") instead of the payload's identifier, and counts one of a thing in the singular.
+- A negative `--min-part-lines` is refused (exit 2); it used to be accepted.
+- "no survey found" names the repository root and says a survey is cached per root and per set of backends (run from a sub-folder, or with other `--backend` flags than the survey's, the cached survey is not found).
+- No proposal: a path with no file under the root, and a file the survey records no definition in, get different messages (both exit 2, as before).
+
+Evidence
+- The new tests failed before the change (13 failed) and pass after.
+- Pre-PR run: DONE, 53,701 selected tests passed. Not run there: self-claims and the typed self-map (switches off; no new function that only tests name).
+- Live: the new messages and the header on a survey of packages/hypergumbo-core/src.
+
+Not in this PR: the trial's findings about what the proposal says (recorded on the residual tracker item), `--out` into a missing folder, the patch-string scan's speed, and a Rust resolution gap; each has its own item.
