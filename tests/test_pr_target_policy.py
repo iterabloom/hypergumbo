@@ -14,10 +14,11 @@ two scripts ask them at the steps that matter. For dev and main every answer
 is what the old code assumed.
 """
 
-# covers: scripts/lib/pr-target.sh, scripts/auto-pr, scripts/smart-test, scripts/lib/forgejo-api.sh, .woodpecker/woodpecker.yml
+# covers: scripts/lib/pr-target.sh, scripts/auto-pr, scripts/merge-pr, scripts/smart-test, scripts/lib/forgejo-api.sh, .woodpecker/woodpecker.yml
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -25,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from _forge_github_harness import bindir_with_fakes, fake_repo, run_script
+from _forge_github_harness import bindir_with_fakes, calls, fake_repo, run_script
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LIB = REPO_ROOT / "scripts" / "lib" / "pr-target.sh"
@@ -297,3 +298,257 @@ def test_a_run_into_dev_says_nothing_new(tmp_path: Path) -> None:
     assert "feature → dev" in out
     assert "is not dev or main" not in out
     assert "no CI" not in out
+
+
+# ── the rest of the tooling: the queue, merge-pr, the cleanup, tracker data ──
+
+_OPS = ".agent/tracker-workspace/.ops/.WI-a.ops"
+
+
+def _auto_pr_fn(call: str, cwd: Path, **env: str) -> subprocess.CompletedProcess[str]:
+    """Source auto-pr without running it, then run ``call`` in ``cwd``."""
+    full = dict(_GIT_ENV, AUTOPR_SOURCE_ONLY="1", **env)
+    return subprocess.run(
+        ["bash", "-c", f'source "{AUTO_PR}"\n{call}\n'],
+        cwd=cwd, env=full, capture_output=True, text=True, check=False,
+    )
+
+
+def _write(repo: Path, name: str, text: str) -> None:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _commit_file(repo: Path, name: str, text: str) -> str:
+    _write(repo, name, text)
+    _git(repo, "add", "-f", name)
+    _git(repo, "commit", "-q", "-m", f"{name}: {text.strip()}")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def tracked(tmp_path: Path) -> tuple[Path, Path]:
+    """(upstream, clone): dev carries one tracker op log; ``topic`` is a
+    long-lived branch one commit past dev."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _git(upstream, "init", "-q", "-b", "dev")
+    _commit_file(upstream, _OPS, "1\n")
+    _git(upstream, "checkout", "-q", "-b", "topic")
+    _commit_file(upstream, "topic.txt", "t\n")
+    _git(upstream, "checkout", "-q", "dev")
+    repo = tmp_path / "clone"
+    _git(tmp_path, "clone", "-q", str(upstream), str(repo))
+    return upstream, repo
+
+
+def test_tracker_data_a_branch_committed_is_taken_out_of_its_pull_request(
+    tracked: tuple[Path, Path],
+) -> None:
+    _, repo = tracked
+    _git(repo, "checkout", "-q", "-b", "work")
+    _write(repo, "code.txt", "c\n")
+    _write(repo, _OPS, "1\n2\n")
+    _write(repo, ".agent/tracker-workspace/.ops/.WI-new.ops", "n\n")
+    _git(repo, "add", "-f", "code.txt", _OPS, ".agent/tracker-workspace/.ops/.WI-new.ops")
+    _git(repo, "commit", "-q", "-m", "work with tracker data")
+    done = _auto_pr_fn('_autopr_exclude_tracker_ops "dev" "PR"', repo)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Excluding tracker ops" in done.stdout
+    # The commit carries the base's copy and not the new log; the code stays.
+    assert _git(repo, "show", f"HEAD:{_OPS}") == "1"
+    assert _git(repo, "ls-tree", "-r", "--name-only", "HEAD").count(".WI-new.ops") == 0
+    assert _git(repo, "show", "HEAD:code.txt") == "c"
+    # The working tree keeps what was appended: it flows through tracker sync.
+    assert (repo / _OPS).read_text(encoding="utf-8") == "1\n2\n"
+
+
+def test_a_last_commit_of_tracker_data_alone_is_refused_not_emptied(
+    tracked: tuple[Path, Path],
+) -> None:
+    _, repo = tracked
+    _git(repo, "checkout", "-q", "-b", "work")
+    _commit_file(repo, "code.txt", "c\n")
+    head = _commit_file(repo, _OPS, "1\n2\n")
+    done = _auto_pr_fn('_autopr_exclude_tracker_ops "dev" "PR"', repo)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "holds tracker ops and nothing else" in done.stdout
+    assert _git(repo, "rev-parse", "HEAD") == head
+
+
+def test_tracker_data_is_not_reverted_to_a_stale_local_copy_of_the_target(
+    tracked: tuple[Path, Path],
+) -> None:
+    upstream, repo = tracked
+    stale = _git(repo, "rev-parse", "dev")
+    _commit_file(upstream, _OPS, "1\n2\n")
+    _git(repo, "fetch", "-q", "origin")
+    _git(repo, "checkout", "-q", "-b", "work", "origin/dev")
+    head = _commit_file(repo, "code.txt", "c\n")
+    assert _git(repo, "rev-parse", "dev") == stale
+    done = _auto_pr_fn('_autopr_exclude_tracker_ops "dev" "PR"', repo)
+    assert done.returncode == 0, done.stdout + done.stderr
+    # Against local dev the log differs; against the branch's own base it does
+    # not. Nothing is amended, and the commit keeps the newer log.
+    assert _git(repo, "rev-parse", "HEAD") == head
+    assert _git(repo, "show", f"HEAD:{_OPS}") == "1\n2"
+
+
+def test_tracker_data_a_merge_brought_in_stays_in_the_merge(
+    tracked: tuple[Path, Path],
+) -> None:
+    upstream, repo = tracked
+    _commit_file(upstream, _OPS, "1\n2\n")
+    _git(repo, "fetch", "-q", "origin")
+    _git(repo, "checkout", "-q", "-b", "merge-dev", "origin/topic")
+    _git(repo, "merge", "-q", "--no-ff", "-m", "Merge dev into topic", "origin/dev")
+    head = _git(repo, "rev-parse", "HEAD")
+    done = _auto_pr_fn('_autopr_exclude_tracker_ops "topic" "PR"', repo)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _git(repo, "rev-parse", "HEAD") == head
+    assert _git(repo, "show", f"HEAD:{_OPS}") == "1\n2"
+
+
+def test_both_exclusion_sites_use_the_one_function() -> None:
+    body = _body(AUTO_PR)
+    assert body.count('_autopr_exclude_tracker_ops "') >= 2
+    # The pathspec that matched nothing is gone.
+    assert "'.agent/tracker*/.ops/'" not in body
+
+
+def test_the_cleanup_after_a_merge_into_another_branch_never_checks_it_out(
+    tracked: tuple[Path, Path],
+) -> None:
+    upstream, repo = tracked
+    _git(repo, "branch", "topic", "origin/topic")
+    stale = _git(repo, "rev-parse", "topic")
+    _git(repo, "checkout", "-q", "-b", "work", "origin/topic")
+    work = _commit_file(repo, "w.txt", "w\n")
+    # A human merges work into topic upstream, with a merge commit.
+    _git(upstream, "fetch", "-q", str(repo), "work")
+    _git(upstream, "checkout", "-q", "topic")
+    _git(upstream, "merge", "-q", "--no-ff", "-m", "Merge work", work)
+    _git(upstream, "checkout", "-q", "dev")
+    done = _auto_pr_fn('cleanup_local "work" "topic"', repo)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _git(repo, "branch", "--show-current") == "dev"
+    assert "work" not in _git(repo, "branch", "--format=%(refname:short)").split()
+    # The local copy of the target is brought up to the remote, not left stale.
+    assert _git(repo, "rev-parse", "topic") == _git(repo, "rev-parse", "origin/topic") != stale
+
+
+def test_the_cleanup_after_a_merge_into_dev_checks_dev_out_as_before(
+    tracked: tuple[Path, Path],
+) -> None:
+    upstream, repo = tracked
+    _git(repo, "checkout", "-q", "-b", "work")
+    work = _commit_file(repo, "w.txt", "w\n")
+    _git(upstream, "checkout", "-q", "--detach")
+    _git(repo, "push", "-q", "origin", f"{work}:refs/heads/dev")
+    _git(upstream, "checkout", "-q", "dev")
+    done = _auto_pr_fn('cleanup_local "work" "dev"', repo)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _git(repo, "branch", "--show-current") == "dev"
+    assert _git(repo, "rev-parse", "dev") == work
+    assert "work" not in _git(repo, "branch", "--format=%(refname:short)").split()
+
+
+def test_a_pull_request_into_another_branch_is_never_queued(tmp_path: Path) -> None:
+    repo = fake_repo(tmp_path, "https://github.com/test/repo.git", branch="feature")
+    done, _ = run_script(
+        AUTO_PR, repo, ("--foreground", "--title", "fix: x", "--description", "y"),
+        fixtures=_FIXTURES,
+        env=dict(_BASE_ENV, BASE_BRANCH="team/feat/long-lived",
+                 AUTO_PR_SIMULATE_OUTAGE="1", AUTO_PR_SIMULATE_GH_PUSH=""),
+        bindir=bindir_with_fakes(tmp_path),
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "not queued" in done.stdout
+    assert not (repo / ".git" / "PR_QUEUE").exists()
+    result = json.loads((repo / ".git" / "AUTOPR_LAST_RESULT.json").read_text())
+    assert result["final_state"] == "failed_not_queued_outside_trunk"
+
+
+def test_a_queue_waiting_for_dev_is_left_alone_by_a_run_into_another_branch(
+    tmp_path: Path,
+) -> None:
+    repo = fake_repo(tmp_path, "https://github.com/test/repo.git", branch="feature")
+    entry = {"vpr": 1, "branch": "earlier", "base": "dev", "title": "t", "desc": "d",
+             "sha": "0" * 40, "ts": "2026-01-01T00:00:00+00:00"}
+    queue = repo / ".git" / "PR_QUEUE"
+    queue.write_text(json.dumps(entry) + "\n")
+    before = queue.read_text()
+    out = _run_auto_pr_in(repo, tmp_path, BASE_BRANCH="team/feat/long-lived")
+    assert "github push identified PR #7777" in out
+    assert queue.read_text() == before
+
+
+def _run_auto_pr_in(repo: Path, tmp_path: Path, **env: str) -> str:
+    done, _ = run_script(
+        AUTO_PR, repo, ("--foreground", "--title", "fix: x", "--description", "y"),
+        fixtures=_FIXTURES, env=dict(_BASE_ENV, **env),
+        bindir=bindir_with_fakes(tmp_path),
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    return done.stdout
+
+
+def test_a_queue_for_another_branch_is_not_flushed(tmp_path: Path) -> None:
+    repo = fake_repo(tmp_path, "https://github.com/test/repo.git", branch="feature")
+    head = _git(repo, "rev-parse", "HEAD")
+    entry = {"vpr": 1, "branch": "feature", "base": "team/feat/long-lived",
+             "title": "t", "desc": "d", "sha": head, "ts": "2026-01-01T00:00:00+00:00"}
+    (repo / ".git" / "PR_QUEUE").write_text(json.dumps(entry) + "\n")
+    done, logs = run_script(
+        AUTO_PR, repo, ("flush",), fixtures=_FIXTURES, env=dict(_BASE_ENV),
+        bindir=bindir_with_fakes(tmp_path),
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "is not dev or main" in done.stdout
+    assert not [c for c in calls(logs["curl"]) if c["method"] == "POST"]
+
+
+_SHA = "a1" * 20
+_PULL = "https://api.github.com/repos/o/r/pulls/42"
+
+
+def _pull(base: str) -> dict[str, object]:
+    return {"match": f"GET {_PULL}", "code": 200, "body": json.dumps({
+        "state": "open", "merged": False, "title": "t", "body": "b",
+        "head": {"sha": _SHA, "ref": "feat"}, "base": {"ref": base}})}
+
+
+def test_merge_pr_does_not_merge_into_another_branch(tmp_path: Path) -> None:
+    repo = fake_repo(tmp_path, "https://github.com/o/r.git")
+    done, logs = run_script(
+        "merge-pr", repo, ("42",),
+        fixtures=[
+            {"match": f"PUT {_PULL}/merge", "code": 200, "body": '{"merged": true}'},
+            {"match": f"/commits/{_SHA}/status", "code": 200,
+             "body": '{"state": "success", "statuses": []}'},
+            _pull("team/feat/long-lived"),
+        ],
+        env={"HYPERGUMBO_FORGE_BACKEND": "github", "HG_GITHUB_TOKEN": "tok"},
+        bindir=bindir_with_fakes(tmp_path),
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "not dev or main" in done.stdout
+    assert "gov-cleanup 42" in done.stdout
+    assert not [c for c in calls(logs["curl"]) if c["method"] == "PUT"]
+
+
+def test_the_merge_note_names_the_branch_merged_into(tmp_path: Path) -> None:
+    log = tmp_path / "tracker.log"
+    stub = tmp_path / "tracker"
+    stub.write_text(f'#!/usr/bin/env bash\necho "$@" >> "{log}"\n')
+    stub.chmod(0o755)
+    work = tmp_path / "w"
+    work.mkdir()
+    _git(work, "init", "-q", "-b", "dev")
+    for base, word in (("main", "main SHA"), ("", "dev SHA")):
+        done = _auto_pr_fn(
+            '_autopr_append_tracker_discussion "WI-x" "7" "abcdef1234567890"', work,
+            AUTOPR_TRACKER_CMD=str(stub), **({"BASE_BRANCH": base} if base else {}))
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert word in log.read_text().splitlines()[-1]
