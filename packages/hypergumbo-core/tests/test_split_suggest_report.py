@@ -422,3 +422,58 @@ def test_cli_without_a_survey_names_the_root_and_the_backends(
     err = capsys.readouterr().err
     assert f"no survey found for {tmp_path}" in err
     assert "same --backend" in err and "--input" in err
+
+
+# ---------------------------------------------------------------- what the report covers
+
+
+def test_report_says_how_much_of_the_file_is_in_no_definition() -> None:
+    """A proposal covers the definitions the survey records, not the file. A
+    JavaScript file of ``res.send = function`` assignments can have most of
+    its lines in no definition; the report says so instead of reading as a
+    proposal for the whole file."""
+    nodes = [node("a", 3, 6), node("b", 5, 8), node("inner", 4, 5), node("c", 21, 30)]
+    source = "x\n" * 40
+    payload = report.build({"nodes": nodes, "edges": []}, F, source=source)
+    summary = payload["summary"]
+    assert summary["file_lines"] == 40
+    assert summary["lines_in_definitions"] == 16     # 3-8 and 21-30, overlap counted once
+    assert summary["lines_outside_definitions"] == 24
+    out = text.render(payload)
+    assert ("The file has 40 lines; 24 (60%) are outside every definition the survey "
+            "records and belong to no part.") in out
+
+
+def test_report_counts_no_line_past_the_end_of_the_file_and_none_without_its_text() -> None:
+    nodes = [node("a", 1, 5), node("late", 8, 50)]
+    payload = report.build({"nodes": nodes, "edges": []}, F, source="x\n" * 10)
+    assert payload["summary"]["lines_in_definitions"] == 8  # 1-5 and 8-10: the survey is older
+    assert payload["summary"]["lines_outside_definitions"] == 2
+    unread = report.build({"nodes": nodes, "edges": []}, F)
+    assert unread["summary"]["file_lines"] is None
+    assert unread["summary"]["lines_in_definitions"] is None
+    assert unread["summary"]["lines_outside_definitions"] is None
+    assert "The file has" not in text.render(unread)
+    whole = report.build({"nodes": [node("a", 1, 10)], "edges": []}, F, source="x\n" * 10)
+    assert whole["summary"]["lines_outside_definitions"] == 0
+    assert "The file has" not in text.render(whole)
+
+
+def test_text_report_says_how_the_definitions_were_placed() -> None:
+    """The parts come from links only for the definitions that have one; the
+    rest are placed by the outside files that use them, or not at all. A file
+    whose proposal is 968 placements by outside users and 13 by links must
+    not read as a link-based one."""
+    nodes, edges = two_features()
+    user = node("user", 1, 5, path="pkg/user.py")
+    shared = node("shared", 5001, 5005)
+    lonely = node("lonely", 6001, 6002)
+    nodes += [user, shared, lonely]
+    edges += [edge(user, nodes[0]), edge(user, shared)]
+    payload = report.build({"nodes": nodes, "edges": edges}, F)
+    assert (payload["summary"]["placed_by_same_file_links"],
+            payload["summary"]["placed_by_fingerprint"],
+            payload["summary"]["placed_by_none"]) == (6, 1, 1)
+    assert ("Placed by their links inside the file: 6 definitions; by the outside files "
+            "that use them: 1; not placed (unconnected): 1.") in text.render(payload)
+
