@@ -18,6 +18,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - Parts come from the resolved links between the file's own definitions, the same on every run; cycles between parts are listed, never merged.
   - Listed beside them: unresolved calls, uses the links miss, and what moving each definition costs. Text by default; `--format json` for the document.
   - It says when a file has no real split (and what a floor three times smaller or larger would say), how much of the file its definitions cover, and how each was placed.
+  - It counts only definitions (not route or event markers), opens types but never a function, names the links to cut so that no cycle is left, and says whose the cut links are and which types sit apart from their methods.
 
 ### Fixed
 
