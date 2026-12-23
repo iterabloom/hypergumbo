@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **485** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 197 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **82833** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20653, of which 11716 are functions, methods or classes
-- **337190** edges, test code included, by type:
-  - calls: 187514
-  - contains: 77022
-  - imports: 30949
-  - references: 19835
-  - instantiates: 15959
-  - module_attr_ref: 3355
-  - other: 2556
+- **486** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 198 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **82993** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20694, of which 11737 are functions, methods or classes
+- **337969** edges, test code included, by type:
+  - calls: 188026
+  - contains: 77166
+  - imports: 31014
+  - references: 19860
+  - instantiates: 15968
+  - module_attr_ref: 3376
+  - other: 2559
 
 ## Package Architecture
 
@@ -283,7 +283,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2401.7 | hypergumbo_core/ir.py |
-| `node_text` | function | 1865.8 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1867.5 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1207.0 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
@@ -799,6 +799,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.split_suggest.cycles`**: Parts that would import each other in a cycle, and what that costs.
 - **`hypergumbo_core.split_suggest.graph`**: The same-file graph between units, and each unit's outside-file fin...
 - **`hypergumbo_core.split_suggest.louvain`**: Louvain community detection, deterministic, in the standard library.
+- **`hypergumbo_core.split_suggest.members`**: Types that a proposal lists apart from their own members, and what ...
 - **`hypergumbo_core.split_suggest.partition`**: Propose parts for one file: Louvain, then hubs, orphans and small p...
 - **`hypergumbo_core.split_suggest.report`**: Build the ``split_suggest`` payload for one file of a survey.
 - **`hypergumbo_core.split_suggest.text`**: The ``split_suggest`` payload as a report a person reads in a termi...
@@ -1137,8 +1138,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 6188bec88179
-  commit_count: 11974
+  commit: 8002f5b11a90
+  commit_count: 12004
   hypergumbo: 11.5.2
   python: 3.12.3
 -->
