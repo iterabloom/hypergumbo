@@ -1,0 +1,22 @@
+Original commit body from 6b53018a61634c4e3cbbe63beb9daf4dee78cb6b:
+
+Two CLI fixes, one commit each. Addresses WI-gopir and WI-huhip.
+
+1. `--out` creates its folder on `jank`, `split-suggest` and `backend-agreement`.
+`survey`, `sketch`, `slice` and `compact` created the folder of the path the user named; these three wrote straight to it, so `--out` into a folder that was not there exited 70 with "internal error ... This is a bug". They now write through one helper (`_write_out_file`) that creates the folder first. A check over the CLI module's source fails when a function calls a `user_out` writer without creating the folder. The I/O allowlist lists the three commands on the folder-creating wrapper.
+
+2. A full disk, a refused write and Ctrl-C are not reported as a bug.
+- An `OSError` that is a condition of the machine (ENOSPC, EDQUOT, EROFS, EACCES, EPERM) prints the condition, the path when the error carries one, and a line saying it is not a bug, and exits 74 (`EXIT_ENVIRONMENT`, sysexits' EX_IOERR). Any other `OSError` is still an internal error (70), and `--debug` still re-raises.
+- The same condition met at the final flush of stdout or stderr (`sketch . > /dev/full`) answered 120 with "Exception ignored" from the interpreter's shutdown; `main` now flushes, points the stream at /dev/null and answers 74.
+- Ctrl-C printed a traceback of about thirty lines; it prints one line and exits 130 (`EXIT_INTERRUPTED`).
+- The help epilog and the module docstring list the two new codes.
+
+Evidence
+- The new tests failed before each change (4 and 13) and pass after.
+- The filed repros, re-run live: `survey --out <read-only folder>/x.json` 70 -> 74 "permission denied (EACCES): <path>"; `sketch`, `search` and `verify-claims --json` onto /dev/full 120 -> 74 "the disk is full (ENOSPC)"; SIGINT to a survey, to the parent alone and to the whole process group: 130, one line, no traceback, no output file.
+- Pre-PR run with self-claims on: DONE, 53,734 selected tests passed, self-claims 25 unchanged.
+
+Not covered
+- `--help` onto a full device exits 0 with nothing printed: the help text is larger than the stream's buffer, argparse's write fails straight through and argparse swallows the error, so nothing is pending when `main` flushes. Stated in the test file.
+- Which errno values count as the machine's condition is a choice (five of them); EIO, EMFILE and ENOENT stay internal errors.
+- One new test writes to /dev/full in a real process (the exit status is decided by the interpreter's shutdown); it needs that device.
