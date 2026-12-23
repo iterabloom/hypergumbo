@@ -50,3 +50,10 @@
   clock: 5  # 5db5
   nonce: 5db5  # 5db5
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-bilas-nakut-lotal-vizij-kamom-gozam-munib-gokum. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: CLI reports a full disk (OSError ENOSPC/EDQUOT) as 'internal error ... This is a bug'"  # 5db5
+- op: discuss  # 1e5b
+  at: '2026-12-23T09:12:49Z'  # 1e5b
+  by: agent  # 1e5b
+  actor: jgstern_agent  # 1e5b
+  clock: 6  # 1e5b
+  nonce: 1e5b  # 1e5b
+  message: "ANOTHER INSTANCE (2026-12-23, dev 58de1ce88): `--out` into a folder that does not exist on jank and split-suggest prints \"hypergumbo: internal error: FileNotFoundError: [Errno 2] No such file or directory: '...' / This is a bug; re-run with --debug for a full traceback.\" and exits 70 (the exit code is 70 now; this item's text records rc 1 from 2026-11-01). Why those commands reach the safety net at all (they do not create the parent folder, where survey, sketch, slice and compact do) is its own item: WI-gopir-gufur-fufiz-mohag-hizit-hatat-burin-mogos."  # 1e5b
