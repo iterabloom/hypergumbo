@@ -14,6 +14,8 @@ two scripts ask them at the steps that matter. For dev and main every answer
 is what the old code assumed.
 """
 
+# covers: scripts/lib/pr-target.sh, scripts/auto-pr, scripts/smart-test, scripts/lib/forgejo-api.sh, .woodpecker/woodpecker.yml
+
 from __future__ import annotations
 
 import os
