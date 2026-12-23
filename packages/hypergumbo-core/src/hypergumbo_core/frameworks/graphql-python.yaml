@@ -12,6 +12,13 @@ provenance: community
 retrieved: 2026-11-22
 id: graphql-python
 language: python
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "graphene"
+  - "graphene_django"
+  - "ariadne"
+  - "strawberry"
 
 patterns:
   # ==================== STRAWBERRY PATTERNS ====================

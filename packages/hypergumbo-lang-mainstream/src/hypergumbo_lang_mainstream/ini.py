@@ -269,6 +269,9 @@ class IniTreeSitterAnalyzer(TreeSitterAnalyzer):
 
     lang = "ini"
     file_patterns: ClassVar[list[str]] = ["*.ini", "*.cfg", "*.conf", ".editorconfig", ".flake8", ".pylintrc"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "ini"
 
     def _find_source_files(self, repo_root: Path) -> Iterator[Path]:

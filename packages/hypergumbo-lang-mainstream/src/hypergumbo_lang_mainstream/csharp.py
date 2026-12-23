@@ -59,7 +59,7 @@ This analyzer uses tree-sitter to parse C# files and extract:
   bare-name table key and deleting the first does not move the second's ids
   (INV-fabih). A file-scoped namespace is single per file and not in the
   chain.
-- A class, record, struct or interface records its base list in
+- A class, record or interface (not a ``struct``) records its base list in
   ``meta["base_classes"]``; the inheritance linker turns it into ``extends``
   / ``implements`` edges; an interface records its bases too, so
   ``interface IChild : IBase`` gets its edge (WI-ruzid).
@@ -246,7 +246,10 @@ from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.symbol_resolution import HolderRegistry, NameResolver
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     claim_declaration_silence,
+    skipping_failed_file,
     normalize_with_type_parameters,
     declared_type_parameters,
     find_matching_paren,
@@ -3360,6 +3363,10 @@ def _argument_entries(
         if argument.type != "argument":
             continue
         label = argument.child_by_field_name("name")
+        # Error recovery can invent a zero-width name (``N( : is )``): the
+        # source writes no label there, so the entry states none.
+        if label is not None and label.start_byte == label.end_byte:
+            label = None
         # The value is the argument's last child: after a label's ``:`` and
         # a ``ref`` / ``out`` / ``in``. ``this`` is an anonymous node.
         value = argument.children[-1] if argument.children else None
@@ -4279,6 +4286,8 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
 
     lang = "csharp"
     file_patterns: ClassVar[list[str]] = ["*.cs"]
+    #: ``analyze`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_c_sharp"
 
     def register_symbol(
@@ -4334,16 +4343,41 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
         file_absorbed: dict[Path, SymbolsAt] = {}
         files_skipped = 0
 
-        for cs_file in find_csharp_files(repo_root):
-            if max_files is not None and len(file_analyses) >= max_files:
-                break  # pragma: no cover
-
+        def symbols_of(
+            cs_file: Path,
+        ) -> tuple[FileAnalysis, Optional[_CSharpUsings], SymbolsAt]:
             # Compute the repo-relative path here (where repo_root is in scope)
             # and thread it down (WI-bokab, v7). ``cs_file`` from
             # find_csharp_files(repo_root) is ABSOLUTE; folding it would make
             # stable_ids location-dependent (the absolute-path regression trap).
             rel_path = str(cs_file.relative_to(repo_root))
-            analysis, usings, absorbed = _extract_symbols_from_file(cs_file, parser, run, rel_path)
+            # A file whose reading raises is skipped as an unreadable one is:
+            # the guard records it, and it gets no usings table.
+            analysis: FileAnalysis = FileAnalysis()
+            usings: Optional[_CSharpUsings] = None
+            absorbed: SymbolsAt = {}
+            with skipping_failed_file(run, rel_path, "symbols"):
+                analysis, usings, absorbed = _extract_symbols_from_file(cs_file, parser, run, rel_path)
+            if usings is not None:
+                # WI-lutob: this override bypasses the base analyze()'s loop,
+                # so it runs that loop's shape step itself. Pass 2 parses the
+                # file again, so the nodes go once the shapes are stamped.
+                stamp_shape_ids(analysis)
+                analysis.release_tree_nodes()
+            return analysis, usings, absorbed
+
+        # Each file's Pass 1 reads only the file, so forked workers may share
+        # the files out (``files_in_workers``); they are taken in file order.
+        cs_files = list(find_csharp_files(repo_root))
+        symbol_outcomes = (
+            files_in_workers(cs_files, symbols_of, run) if max_files is None else None
+        )
+        for index, cs_file in enumerate(cs_files):
+            if max_files is not None and len(file_analyses) >= max_files:
+                break  # pragma: no cover
+            analysis, usings, absorbed = file_outcome(
+                symbol_outcomes, index, cs_file, symbols_of, run,
+            )
             if usings is not None:
                 file_usings[cs_file] = usings
             file_absorbed[cs_file] = absorbed
@@ -4352,11 +4386,8 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
             # still reaches the edge pass, which anchors its calls on the
             # file (INV-zopiz).
             if usings is None:
-                files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
+                files_skipped += 1
             else:
-                # WI-lutob: this override bypasses the base analyze()'s loop,
-                # so it runs that loop's shape step itself.
-                stamp_shape_ids(analysis)
                 file_analyses[cs_file] = analysis
 
         # The usings in scope in each file, by the path ``Symbol.path``
@@ -4398,29 +4429,42 @@ class CSharpAnalyzer(TreeSitterAnalyzer):
         all_symbols: list[Symbol] = []
         all_edges: list[Edge] = []
 
-        for cs_file, analysis in file_analyses.items():
-            all_symbols.extend(analysis.symbols)
+        def edges_of(item: tuple[Path, FileAnalysis]) -> Optional[list[Edge]]:
+            cs_file, analysis = item
+            found: Optional[list[Edge]] = None
+            # A file whose edges raise keeps its symbols and adds no edge.
+            with skipping_failed_file(run, str(cs_file.relative_to(repo_root)), "edges"):
+                edges = _extract_edges_from_file(
+                    cs_file, parser, analysis.symbol_by_name, global_symbols, run, resolver,
+                    using_aliases=analysis.import_aliases,
+                    field_type_registry=field_type_registry,
+                    global_ctors=global_ctors,
+                    ctor_owners=ctor_owners,
+                    type_resolver=type_resolver,
+                    file_symbols=analysis.symbols,
+                    absorbed=file_absorbed[cs_file],
+                )
+                # ADR-0015 Tier 1: annotate edges with dataflow access modes
+                try:
+                    _cs_source = cs_file.read_bytes()
+                    _cs_tree = parser.parse(_cs_source)
+                    _cs_df = _get_dataflow_config("csharp")
+                    if _cs_df is not None:
+                        edges = _annotate_dataflow(edges, _cs_tree, _cs_source, _cs_df)
+                except (OSError, IOError):  # pragma: no cover
+                    pass
+                found = edges
+            return found
 
-            edges = _extract_edges_from_file(
-                cs_file, parser, analysis.symbol_by_name, global_symbols, run, resolver,
-                using_aliases=analysis.import_aliases,
-                field_type_registry=field_type_registry,
-                global_ctors=global_ctors,
-                ctor_owners=ctor_owners,
-                type_resolver=type_resolver,
-                file_symbols=analysis.symbols,
-                absorbed=file_absorbed[cs_file],
-            )
-            # ADR-0015 Tier 1: annotate edges with dataflow access modes
-            try:
-                _cs_source = cs_file.read_bytes()
-                _cs_tree = parser.parse(_cs_source)
-                _cs_df = _get_dataflow_config("csharp")
-                if _cs_df is not None:
-                    edges = _annotate_dataflow(edges, _cs_tree, _cs_source, _cs_df)
-            except (OSError, IOError):  # pragma: no cover
-                pass
-            all_edges.extend(edges)
+        # Each file's Pass 2 returns its edges, so forked workers may share the
+        # files out; they are added in file order.
+        edge_items = list(file_analyses.items())
+        edge_outcomes = files_in_workers(edge_items, edges_of, run)
+        for index, item in enumerate(edge_items):
+            all_symbols.extend(item[1].symbols)
+            found = file_outcome(edge_outcomes, index, item, edges_of, run)
+            if found is not None:
+                all_edges.extend(found)
 
         # Extract attribute edges (INV-012: annotations metadata -> decorated_by edges)
         attribute_edges = _extract_attribute_edges(all_symbols, global_symbols, run)

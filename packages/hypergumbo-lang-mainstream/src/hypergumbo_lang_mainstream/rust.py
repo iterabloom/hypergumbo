@@ -6364,6 +6364,15 @@ def _extract_attribute_edges(
     return edges
 
 
+class _RustPass1State(NamedTuple):
+    """The run tables Pass 1 adds to (``RustAnalyzer``), one worker's share."""
+
+    seen_files: dict[str, Path]
+    method_owner: dict[str, tuple[str, str]]
+    free_fn_return: dict[str, str]
+    use_bindings: dict[str, list[tuple[str, str, str, tuple[str, ...]]]]
+
+
 class RustAnalyzer(TreeSitterAnalyzer):
     """Rust language analyzer using tree-sitter-rust."""
 
@@ -6373,7 +6382,7 @@ class RustAnalyzer(TreeSitterAnalyzer):
     # WI-rilof: the files the symbol pass saw this run (keyed by run id, as
     # the analyzer instance outlives a run) and the crate layout built from
     # them for ``use`` resolution.
-    _seen_files: "tuple[str, dict[str, Path]] | None" = None
+    _seen_files: "tuple[str | None, dict[str, Path]] | None" = None
     _crates: "_InTreeCrates | None" = None
     # INV-hupis: who declares each method seen this run (``_rust_declaring_owner``),
     # and each free function's declared return type, both by symbol id; reset
@@ -6393,22 +6402,100 @@ class RustAnalyzer(TreeSitterAnalyzer):
         (``_rust_import_scope``) in the result: a file with no ``use`` has an
         empty one, which still tells the linkers that this file's calls are
         reported for the shared pass to resolve."""
-        result = super().analyze(repo_root, max_files)
+        self._fresh_run_state()
+        self._file_meta = {}
+        try:
+            result = super().analyze(repo_root, max_files)
+        finally:
+            self._file_meta = None
         result.import_scopes = dict(self._import_scopes or {})
         return result
+
+    # -- Forked workers ------------------------------------------------------
+    #
+    # Pass 1 of a file only adds to the run's tables (the files seen, each
+    # method's declaring owner, each free function's return type, each
+    # file's ``use`` bindings), so it may run in forked workers whose tables
+    # merge in file order. Pass 2 of a file writes the file's import table
+    # and may mark methods of the file ``runs_with_type``
+    # (``_rust_mark_runs_with_type``): both come back as the file's effects.
+
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run's state from ``self`` as Pass 1 left it. Pass 2 may
+    #: run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
+    #: Per symbol id, the ``meta`` Pass 2 gave a symbol of its own file,
+    #: applied to the run's symbols in ``post_process``; live in ``analyze``.
+    _file_meta: "dict[str, dict[str, Any]] | None" = None
+
+    def _fresh_run_state(self) -> "_RustPass1State":
+        """Empty run tables on ``self``, adopted by the run of the first file
+        Pass 1 reads (``extract_symbols_from_file``)."""
+        state = _RustPass1State({}, {}, {}, {})
+        self._seen_files = (None, state.seen_files)
+        self._crates = None
+        self._method_owner = state.method_owner
+        self._free_fn_return = state.free_fn_return
+        self._use_bindings = state.use_bindings
+        self._import_scopes = {}
+        return state
+
+    def fresh_pass1_state(self) -> "_RustPass1State":
+        return self._fresh_run_state()
+
+    def merge_pass1_state(self, state: "_RustPass1State") -> None:
+        assert self._seen_files is not None
+        self._seen_files[1].update(state.seen_files)
+        self._crates = None  # built again from every file seen
+        assert self._method_owner is not None and self._free_fn_return is not None
+        assert self._use_bindings is not None
+        self._method_owner.update(state.method_owner)
+        self._free_fn_return.update(state.free_fn_return)
+        self._use_bindings.update(state.use_bindings)
+
+
+    def extract_file_edges(
+        self, facts: Any, tree: "tree_sitter.Tree", source: bytes,
+        file_path: Path, rel_path: str,
+        local_symbols: dict[str, Symbol], global_symbols: dict,
+        run: "AnalysisRun", import_aliases: dict[str, str],
+        resolver: "NameResolver",
+    ) -> "tuple[list[Edge], tuple[str, ImportScope | None, dict[str, dict[str, Any]]]]":
+        own = list(self._current_file_symbols or ())
+        before = [dict(symbol.meta) if symbol.meta is not None else None for symbol in own]
+        edges = self.extract_edges_from_file(
+            tree, source, file_path, rel_path, local_symbols, global_symbols,
+            run, import_aliases, resolver,
+        )
+        changed: dict[str, dict[str, Any]] = {
+            symbol.id: dict(symbol.meta or {})
+            for symbol, meta in zip(own, before, strict=True) if symbol.meta != meta
+        }
+        scope = (self._import_scopes or {}).get(rel_path)
+        return edges, (rel_path, scope, changed)
+
+    def merge_file_effects(
+        self, facts: Any,
+        effects: "tuple[str, ImportScope | None, dict[str, dict[str, Any]]]",
+    ) -> None:
+        rel_path, scope, changed = effects
+        if self._import_scopes is not None and scope is not None:
+            self._import_scopes[rel_path] = scope
+        if self._file_meta is not None:
+            self._file_meta.update(changed)
 
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str, run: "AnalysisRun",
     ) -> FileAnalysis:
         """Extract functions, structs, enums, traits from a Rust file."""
-        if self._seen_files is None or self._seen_files[0] != run.execution_id:
-            self._seen_files = (run.execution_id, {})
-            self._crates = None
-            self._method_owner = {}
-            self._free_fn_return = {}
-            self._import_scopes = {}
-            self._use_bindings = {}
+        if self._seen_files is None or self._seen_files[0] not in (None, run.execution_id):
+            # A file read outside this run's ``analyze``: tables of its own.
+            self._fresh_run_state()
+        assert self._seen_files is not None
+        if self._seen_files[0] is None:
+            # Tables set up for this run (``_fresh_run_state``): adopt them.
+            self._seen_files = (run.execution_id, self._seen_files[1])
         self._seen_files[1][rel_path] = file_path
         owners = self._method_owner if self._method_owner is not None else {}
         self._method_owner = owners
@@ -6625,7 +6712,13 @@ class RustAnalyzer(TreeSitterAnalyzer):
         usage_contexts: list[UsageContext],
         run: "AnalysisRun",
     ) -> tuple[list[Symbol], list[Edge], list[UsageContext]]:
-        """Extract decorated_by edges from attribute metadata."""
+        """Give the run's symbols the ``meta`` Pass 2 gave them (it runs in
+        a forked worker on a copy), then extract decorated_by edges from
+        attribute metadata."""
+        file_meta = self._file_meta or {}
+        for sym in symbols if file_meta else ():
+            if sym.id in file_meta:
+                sym.meta = file_meta[sym.id]
         # Build global symbols map for attribute resolution
         global_symbols: dict[str, Symbol] = {}
         for sym in symbols:

@@ -28,6 +28,10 @@ provenance: community
 retrieved: 2026-06-18
 id: sveltekit
 language: javascript
+# A file of this framework is a route, a loader or a hook by where it is and
+# what it exports; it need not import the framework. The declared dependency
+# is the evidence (framework_evidence).
+evidence: dependency
 
 patterns:
   # ==================== DATA LOADING ====================

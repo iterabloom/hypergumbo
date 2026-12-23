@@ -312,7 +312,10 @@ from hypergumbo_core.ir import (
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
     claim_declaration_silence,
+    skipping_failed_file,
     constructed_from_callee,
     distinguish_same_line_ids,
     AnalysisResult,
@@ -503,6 +506,8 @@ class GoTreeSitterAnalyzer(TreeSitterAnalyzer):
 
     lang = "go"
     file_patterns: ClassVar[list[str]] = ["*.go"]
+    #: ``_analyze_go_impl`` shares both passes' files among forked workers.
+    own_loop_in_workers = True
     grammar_module = "tree_sitter_go"
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
@@ -6750,6 +6755,17 @@ def analyze_go(repo_root: Path, max_files: int | None = None) -> AnalysisResult:
     return _analyzer.analyze(repo_root, max_files=max_files)
 
 
+class _GoFileEdges(NamedTuple):
+    """What Pass 2 of one Go file found, added to the run in file order."""
+
+    edges: list[Edge]
+    registrations: list[UsageContext]
+    import_scopes: dict[str, ImportScope]
+    routes: list[Symbol]
+    wiring: dict[str, str]
+    contexts: list[UsageContext]
+
+
 def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisResult:
     """Internal implementation of Go analysis.
 
@@ -6801,21 +6817,34 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
     files_skipped = 0
     files_processed = 0
 
-    for go_file in find_go_files(repo_root):
-        if max_files is not None and files_processed >= max_files:  # pragma: no cover
-            break
+    def symbols_of(go_file: Path) -> _GoFileAnalysis | None:
         # Compute the file-identity anchor from the REPO-RELATIVE path
         # (WI-bokab). ``go_file`` is absolute (``find_go_files`` joins onto
         # ``repo_root``), so folding ``str(go_file)`` directly would make
         # stable_ids location-dependent, which a smoke test guards against.
         rel_path = str(go_file.relative_to(repo_root))
         file_stable_id = make_file_stable_id("go", normalize_path(rel_path))
-        analysis = _extract_symbols_from_file(go_file, parser, run, file_stable_id)
-        # Only an unreadable file is skipped. A parsed file that declares
-        # nothing (imports plus ``var _ = register()``) still reaches the edge
-        # pass, which anchors its calls and imports on the file (INV-zopiz).
+        # Only an unreadable file, or one whose reading raised, is skipped.
+        # A parsed file that declares nothing (imports plus ``var _ =
+        # register()``) still reaches the edge pass, which anchors its calls
+        # and imports on the file (INV-zopiz).
+        analysis: _GoFileAnalysis | None = None
+        with skipping_failed_file(run, rel_path, "symbols"):
+            analysis = _extract_symbols_from_file(go_file, parser, run, file_stable_id)
+        return analysis
+
+    go_files = list(find_go_files(repo_root))
+    # Each file's Pass 1 reads only the file: forked workers may share them
+    # out (``files_in_workers``); the results are taken in file order.
+    symbol_outcomes = (
+        files_in_workers(go_files, symbols_of, run) if max_files is None else None
+    )
+    for index, go_file in enumerate(go_files):
+        if max_files is not None and files_processed >= max_files:  # pragma: no cover
+            break
+        analysis = file_outcome(symbol_outcomes, index, go_file, symbols_of, run)
         if analysis is None:
-            files_skipped += 1  # pragma: no cover - IO errors hard to trigger in tests
+            files_skipped += 1
         else:
             file_analyses[go_file] = analysis
             files_processed += 1
@@ -6839,59 +6868,88 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
     # go-swagger handler wiring: field name -> impl name (cross-file)
     handler_wiring: dict[str, str] = {}
 
-    for go_file, analysis in file_analyses.items():
-        all_symbols.extend(analysis.symbols)
-
-        edges = _extract_edges_from_file(
-            go_file, parser, analysis.symbol_by_name, run,
-            analysis.import_aliases, tree=go_tree,
-            dot_imports=analysis.dot_imports,
-            file_symbols=analysis.symbols,
-            package_scope=package_scopes[_go_package_key(go_file, analysis.package_name)],
-            usage_contexts=registration_contexts,
-            import_scopes=import_scopes,
-            package_vars=package_vars.get(_go_package_key(go_file, analysis.package_name), {}),
-        )
-
-        # ADR-0015 Tier 1: annotate call edges with dataflow access modes
-        try:
-            source = go_file.read_bytes()
-            tree = parser.parse(source)
-            _go_df_config = _get_dataflow_config("go")
-            if _go_df_config is not None:
-                edges = _annotate_dataflow(edges, tree, source, _go_df_config)
-        except (OSError, IOError):  # pragma: no cover
-            pass  # Annotation is best-effort; edges are still valid without it
-        all_edges.extend(edges)
-
-        # Extract web framework routes (Gin, Echo, Fiber, Gorilla mux)
-        try:
-            source = go_file.read_bytes()
-            tree = parser.parse(source)
-            # Same repo-relative anchor as Pass 1 (``go_file`` is absolute),
-            # threaded into closure-wrapper Symbol stable_ids (WI-bokab).
-            route_file_stable_id = make_file_stable_id(
-                "go", normalize_path(str(go_file.relative_to(repo_root))),
+    def edges_of(item: tuple[Path, _GoFileAnalysis]) -> _GoFileEdges | None:
+        go_file, analysis = item
+        # A file whose edges raise keeps its symbols; its edges, routes and
+        # contexts are gathered on their own and added last.
+        found: _GoFileEdges | None = None
+        with skipping_failed_file(run, str(go_file.relative_to(repo_root)), "edges"):
+            file_registrations: list[UsageContext] = []
+            file_import_scopes: dict[str, ImportScope] = {}
+            file_routes: list[Symbol] = []
+            file_wiring: dict[str, str] = {}
+            file_contexts: list[UsageContext] = []
+            edges = _extract_edges_from_file(
+                go_file, parser, analysis.symbol_by_name, run,
+                analysis.import_aliases, tree=go_tree,
+                dot_imports=analysis.dot_imports,
+                file_symbols=analysis.symbols,
+                package_scope=package_scopes[_go_package_key(go_file, analysis.package_name)],
+                usage_contexts=file_registrations,
+                import_scopes=file_import_scopes,
+                package_vars=package_vars.get(_go_package_key(go_file, analysis.package_name), {}),
             )
-            route_syms, route_mount_edges = _extract_go_routes(
-                tree.root_node, source, go_file, run,
-                local_symbols=analysis.symbol_by_name,
-                file_stable_id=route_file_stable_id,
-            )
-            all_route_syms.extend(route_syms)
-            all_edges.extend(route_mount_edges)
 
-            # Extract go-swagger handler wiring (field -> implementation)
-            wiring = _extract_go_swagger_wiring(tree.root_node, source)
-            handler_wiring.update(wiring)
+            # ADR-0015 Tier 1: annotate call edges with dataflow access modes
+            try:
+                source = go_file.read_bytes()
+                tree = parser.parse(source)
+                _go_df_config = _get_dataflow_config("go")
+                if _go_df_config is not None:
+                    edges = _annotate_dataflow(edges, tree, source, _go_df_config)
+            except (OSError, IOError):  # pragma: no cover
+                pass  # Annotation is best-effort; edges are still valid without it
 
-            # Extract usage contexts for YAML pattern matching
-            usage_contexts = _extract_go_usage_contexts(
-                tree.root_node, source, go_file, analysis.symbol_by_name
+            # Extract web framework routes (Gin, Echo, Fiber, Gorilla mux)
+            try:
+                source = go_file.read_bytes()
+                tree = parser.parse(source)
+                # Same repo-relative anchor as Pass 1 (``go_file`` is absolute),
+                # threaded into closure-wrapper Symbol stable_ids (WI-bokab).
+                route_file_stable_id = make_file_stable_id(
+                    "go", normalize_path(str(go_file.relative_to(repo_root))),
+                )
+                route_syms, route_mount_edges = _extract_go_routes(
+                    tree.root_node, source, go_file, run,
+                    local_symbols=analysis.symbol_by_name,
+                    file_stable_id=route_file_stable_id,
+                )
+                file_routes = route_syms
+                edges.extend(route_mount_edges)
+
+                # Extract go-swagger handler wiring (field -> implementation)
+                wiring = _extract_go_swagger_wiring(tree.root_node, source)
+                file_wiring = wiring
+
+                # Extract usage contexts for YAML pattern matching
+                usage_contexts = _extract_go_usage_contexts(
+                    tree.root_node, source, go_file, analysis.symbol_by_name
+                )
+                file_contexts = usage_contexts
+            except (OSError, IOError):  # pragma: no cover
+                pass  # Skip files that can't be read
+            found = _GoFileEdges(
+                edges, file_registrations, file_import_scopes, file_routes,
+                file_wiring, file_contexts,
             )
-            all_usage_contexts.extend(usage_contexts)
-        except (OSError, IOError):  # pragma: no cover
-            pass  # Skip files that can't be read
+        return found
+
+    # Each file's Pass 2 returns everything it found (``_GoFileEdges``), so
+    # forked workers may share the files out; the results are added here in
+    # file order, as a serial loop adds them.
+    edge_items = list(file_analyses.items())
+    edge_outcomes = files_in_workers(edge_items, edges_of, run)
+    for index, item in enumerate(edge_items):
+        all_symbols.extend(item[1].symbols)
+        found = file_outcome(edge_outcomes, index, item, edges_of, run)
+        if found is None:
+            continue
+        registration_contexts.extend(found.registrations)
+        import_scopes.update(found.import_scopes)
+        all_edges.extend(found.edges)
+        all_route_syms.extend(found.routes)
+        handler_wiring.update(found.wiring)
+        all_usage_contexts.extend(found.contexts)
 
     # A route call (``r.GET("/x", h)``) is the route extractor's context; its
     # registration twin, same call, same name, would only repeat it.

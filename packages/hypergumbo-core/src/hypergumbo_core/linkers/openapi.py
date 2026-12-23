@@ -339,12 +339,10 @@ def _parse_openapi_spec(file_path: Path) -> list[OpenApiOperation]:
         if not isinstance(path_item, dict):
             continue
 
-        for method in HTTP_METHODS:
-            if method not in path_item:
-                continue
-
-            operation = path_item[method]
-            if not isinstance(operation, dict):
+        # In the document's order: iterating HTTP_METHODS (a set) would follow
+        # the process's string hashing, and the run's edge order with it.
+        for method, operation in path_item.items():
+            if method not in HTTP_METHODS or not isinstance(operation, dict):
                 continue
 
             # Extract operation details

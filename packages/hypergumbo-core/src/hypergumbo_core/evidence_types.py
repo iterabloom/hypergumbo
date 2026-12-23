@@ -322,6 +322,11 @@ _RAW_EVIDENCE_TYPES: tuple[EvidenceTypeSpec, ...] = (
                      "Edge inferred from a top-level `require` statement."),
     EvidenceTypeSpec("require_static", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a static `require(...)` invocation."),
+    EvidenceTypeSpec("rust_c_ffi_call", AXIS_INFERENCE_PATHWAY,
+                     "Edge inferred across the C ABI between C/C++ and Rust: a "
+                     "bare-name C/C++ call to a Rust `#[no_mangle]` / "
+                     "`#[export_name]` function, or a Rust call through an "
+                     "`extern \"C\"` declaration to a C-linkage definition."),
     EvidenceTypeSpec("schema_relation", AXIS_INFERENCE_PATHWAY,
                      "Edge inferred from a schema-declared relation."),
     EvidenceTypeSpec("scip_occurrence_ref", AXIS_INFERENCE_PATHWAY,

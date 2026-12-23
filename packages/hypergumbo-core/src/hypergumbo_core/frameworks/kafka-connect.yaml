@@ -19,6 +19,10 @@ provenance: community
 retrieved: 2026-03-12
 id: kafka-connect
 language: java
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "org.apache.kafka.connect"
 
 patterns:
   # SinkTask subclasses - consume data from Kafka

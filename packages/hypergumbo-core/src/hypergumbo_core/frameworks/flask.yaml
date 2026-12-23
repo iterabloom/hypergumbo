@@ -13,6 +13,14 @@ provenance: community
 retrieved: 2026-11-22
 id: flask
 language: python
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "flask"
+  - "flask_sqlalchemy"
+  - "flask_wtf"
+  - "flask_restful"
+  - "flask_marshmallow"
 
 patterns:
   # ==================== USAGE-BASED PATTERNS (v1.1.x) ====================

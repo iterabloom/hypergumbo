@@ -1021,3 +1021,20 @@ class TestTheDocumentsPathPrefix:
         result = link_openapi(tmp_path, [anywhere])
 
         assert [e.dst for e in result.edges] == [anywhere.id]
+
+
+def test_operations_come_in_the_document_order(tmp_path: Path) -> None:
+    """A path's operations are read in the order the document lists them.
+
+    The methods were read by iterating a set of method names, whose order
+    follows the process's string hashing: two runs of one survey emitted the
+    operations, and so the linker's edges, in different orders.
+    """
+    order = ["trace", "delete", "options", "put", "get", "head", "patch", "post"]
+    lines = ["openapi: 3.0.0", "info: {title: t, version: '1'}", "paths:", "  /a:"]
+    for method in order:
+        lines += [f"    {method}:", f"      operationId: op_{method}"]
+    lines.append("    x-extension: {}")
+    spec = tmp_path / "openapi.yaml"
+    spec.write_text("\n".join(lines) + "\n")
+    assert [op.method for op in _parse_openapi_spec(spec)] == [m.upper() for m in order]

@@ -574,6 +574,36 @@ class TestRunAllLinkers:
         assert sym_b in all_syms
 
 
+    def test_a_parallel_linker_sees_its_group_start_not_a_sibling_s_output(self):
+        """A linker of a parallel group reads the state the group started from.
+
+        The group's results were added to the shared lists as each finished,
+        while later linkers of the group were still running and reading them:
+        whether one saw a sibling's symbols depended on thread timing.
+        """
+        import time
+
+        span = Span(start_line=1, end_line=1, start_col=0, end_col=0)
+        sym_a = Symbol(id="test:a.py:1-1:alpha:function", name="alpha", kind="function",
+                       language="python", path="a.py", span=span)
+        seen: list[int] = []
+
+        @register_linker("race-a", priority=50)
+        def link_race_a(ctx: LinkerContext) -> LinkerResult:
+            return LinkerResult(symbols=[sym_a])
+
+        @register_linker("race-b", priority=50)
+        def link_race_b(ctx: LinkerContext) -> LinkerResult:
+            deadline = time.monotonic() + 0.5
+            while time.monotonic() < deadline and not ctx.symbols:
+                time.sleep(0.01)
+            seen.append(len(ctx.symbols))
+            return LinkerResult()
+
+        run_all_linkers(LinkerContext(repo_root=Path("/test")))
+        assert seen == [0]
+
+
 class TestClearRegistry:
     """Tests for clear_registry function."""
 
@@ -1485,3 +1515,87 @@ class TestAllRegisteredLinkersHavePassVersion:
             if not lnk.pass_version
         ]
         assert missing == [], f"Linkers with empty pass_version: {missing}"
+
+
+class TestRunStatusLinkerCount:
+    """The linker phase counts linkers finished out of the active ones (item 9)."""
+
+    def test_each_finished_or_crashed_linker_is_counted(self, monkeypatch):
+        from hypergumbo_core.linkers import registry
+
+        seen: list = []
+        monkeypatch.setattr(registry, "status_item",
+                            lambda label, current, total: seen.append((label, current, total)))
+
+        @register_linker("count-solo", priority=10)
+        def link_solo(ctx: LinkerContext) -> LinkerResult:
+            return LinkerResult()
+
+        @register_linker("count-par-a", priority=20)
+        def link_par_a(ctx: LinkerContext) -> LinkerResult:
+            return LinkerResult()
+
+        @register_linker("count-par-b", priority=20)
+        def link_par_b(ctx: LinkerContext) -> LinkerResult:
+            raise RuntimeError("boom")
+
+        @register_linker("count-crash", priority=30)
+        def link_crash(ctx: LinkerContext) -> LinkerResult:
+            raise RuntimeError("boom")
+
+        run_all_linkers(LinkerContext(repo_root=Path("/test")))
+        assert seen == [("linkers done", n, 4) for n in range(5)]
+
+
+class TestGroupIndexes:
+    """An index the linkers of one priority group share is built once, and
+    lives with that group only."""
+
+    def test_one_group_shares_one_object_and_the_next_gets_its_own(self):
+        from hypergumbo_core.linkers.registry import GroupIndexes
+
+        seen: dict[str, GroupIndexes | None] = {}
+
+        def recorder(name: str):
+            def link(ctx: LinkerContext) -> LinkerResult:
+                seen[name] = ctx.group_indexes
+                assert ctx.group_indexes is not None
+                ctx.group_indexes.get("built", lambda: name)
+                return LinkerResult()
+            return link
+
+        register_linker("idx-par-a", priority=20)(recorder("a"))
+        register_linker("idx-par-b", priority=20)(recorder("b"))
+        register_linker("idx-solo", priority=30)(recorder("solo"))
+        run_all_linkers(LinkerContext(repo_root=Path("/test")))
+        assert seen["a"] is not None and seen["a"] is seen["b"]
+        assert seen["solo"] is not None and seen["solo"] is not seen["a"]
+        # What a group built is dropped when the group is done.
+        assert [g.get("built", lambda: "dropped") for g in (seen["a"], seen["solo"]) if g] == [
+            "dropped", "dropped",
+        ]
+        # A context made by hand (a test, ``run_linker``) shares nothing.
+        assert LinkerContext(repo_root=Path("/test")).group_indexes is None
+
+    def test_threads_asking_at_once_get_one_build(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        from hypergumbo_core.linkers.registry import GroupIndexes
+
+        indexes = GroupIndexes()
+        builds: list[int] = []
+        start = threading.Barrier(4)
+
+        def build() -> object:
+            builds.append(1)
+            return object()
+
+        def ask(_: int) -> object:
+            start.wait()
+            return indexes.get("key", build)
+
+        with ThreadPoolExecutor(4) as pool:
+            got = list(pool.map(ask, range(4)))
+        assert len(builds) == 1 and all(g is got[0] for g in got)
+        assert indexes.get("other", lambda: "x") == "x" and len(builds) == 1

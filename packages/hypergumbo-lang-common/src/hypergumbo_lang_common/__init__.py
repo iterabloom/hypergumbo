@@ -8,7 +8,7 @@ These languages are commonly encountered but more domain-specific than
 the mainstream package.
 """
 
-__version__ = "11.2.0"
+__version__ = "11.5.2"
 
 # Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 # Importing each module triggers the @register_analyzer decorator within it.
@@ -43,6 +43,9 @@ ANALYZER_MODULES = [
     "hypergumbo_lang_common.graphql",
     "hypergumbo_lang_common.proto",
     "hypergumbo_lang_common.thrift",
+    "hypergumbo_lang_common.ipdl",
+    "hypergumbo_lang_common.webidl",
+    "hypergumbo_lang_common.xpidl",
 
     # Templating
     "hypergumbo_lang_common.handlebars",

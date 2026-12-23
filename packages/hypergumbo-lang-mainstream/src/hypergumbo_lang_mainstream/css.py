@@ -62,8 +62,8 @@ from hypergumbo_core.ir import (
     AnalysisRun, Edge, NodeId, PASS_VERSION, Span, StableId, Symbol, make_pass_id,
 )
 from hypergumbo_core.analyze.base import (
-    AnalysisResult, TreeSitterAnalyzer, ancestor_labels, iter_tree, make_file_id,
-    make_symbol_id,
+    AnalysisResult, TreeSitterAnalyzer, ancestor_labels, file_outcome, files_in_workers,
+    iter_tree, make_file_id, make_symbol_id, skipping_failed_file,
 )
 from hypergumbo_core.analyze.edge_target import in_tree_file_id
 from hypergumbo_core.analyze.registry import register_analyzer
@@ -460,6 +460,8 @@ class CSSAnalyzer(TreeSitterAnalyzer):
 
     lang = "css"
     file_patterns: ClassVar[list[str]] = ["*.css"]
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
     grammar_module = "tree_sitter_css"
 
     def analyze(
@@ -503,36 +505,55 @@ class CSSAnalyzer(TreeSitterAnalyzer):
         else:
             css_files = list(find_css_files(repo_root))
 
-        for css_file in css_files:
-            if max_files is not None and files_analyzed >= max_files:
-                break  # pragma: no cover
-
+        def file_of(css_file: Path) -> Optional[tuple[list[Symbol], list[Edge]]]:
+            """One file's symbols and ``@import`` edges; ``None`` for a file
+            skipped (unreadable, or its reading raised)."""
             try:
                 source = css_file.read_bytes()
+            except (OSError, IOError) as e:  # pragma: no cover
+                run.record_failed_file(str(css_file), f"{type(e).__name__}: {e}")  # pragma: no cover
+                return None  # pragma: no cover
+
+            rel_path = str(
+                css_file.relative_to(repo_root) if repo_root.is_dir() else css_file.name
+            )
+            # A file whose reading raises is skipped whole: its symbols and
+            # edges are gathered on their own and returned last.
+            found: Optional[tuple[list[Symbol], list[Edge]]] = None
+            with skipping_failed_file(run, rel_path, "symbols"):
                 tree = parser.parse(source)
-                files_analyzed += 1
-
-                rel_path = str(
-                    css_file.relative_to(repo_root) if repo_root.is_dir() else css_file.name
-                )
-
                 # Import edges start at the file node the pipeline keeps
                 # (``css:<path>:1-1:file:file``); an id with the path in the
                 # name slot would match no node, and finalize would turn it
                 # into a phantom external_symbol src (WI-popak-mopad).
                 file_symbol_id = make_file_id("css", rel_path)
-
+                file_symbols: list[Symbol] = []
+                file_edges: list[Edge] = []
                 # Process the tree
                 _process_css_tree(
-                    tree.root_node, symbols, edges, rel_path, source, file_symbol_id,
+                    tree.root_node, file_symbols, file_edges, rel_path, source, file_symbol_id,
                     run_id=run.execution_id,
                     local_import_id=_local_import_resolver(repo_root, css_file),
                 )
+                found = (file_symbols, file_edges)
+            return found
 
-            except (OSError, IOError) as e:  # pragma: no cover
-                files_skipped += 1  # pragma: no cover
-                run.record_failed_file(str(css_file), f"{type(e).__name__}: {e}")  # pragma: no cover
-                continue  # pragma: no cover
+        # A file's symbols and edges read only the file (and whether the
+        # files it imports are on disk), so forked workers may share the
+        # files out (``files_in_workers``); they are added in file order.
+        # With max_files the loop stops early, and runs serially.
+        outcomes = files_in_workers(css_files, file_of, run) if max_files is None else None
+        for index, css_file in enumerate(css_files):
+            if max_files is not None and files_analyzed >= max_files:
+                break  # pragma: no cover
+
+            found = file_outcome(outcomes, index, css_file, file_of, run)
+            if found is None:
+                files_skipped += 1
+                continue
+            symbols.extend(found[0])
+            edges.extend(found[1])
+            files_analyzed += 1
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped

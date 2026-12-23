@@ -22,7 +22,11 @@ skip (synthesizing a run, with a warning, for a producer that emitted output
 without one). An analyzer that raises is recorded as a crashed pass and the run continues
 (§17 fail-open) -- except a ``CatalogueError``, a catalogue file that does not
 parse, which would fail identically on every run and is re-raised for the CLI
-to report with exit 2. It provides the stable import points used by cli.py and
+to report with exit 2, and memory exhaustion (``MemoryError``, the guard's
+``MemoryPressureError`` among them), which every later pass would meet too:
+no queued analyzer starts after it (``_run_unless_stopped``: the worker that
+meets it stops the queue itself, before the main thread knows) and it is
+re-raised for the CLI to stop the run with ``EXIT_OUT_OF_MEMORY``. It provides the stable import points used by cli.py and
 partial_install_warnings.py.
 
 Import points:
@@ -33,6 +37,7 @@ Import points:
 from __future__ import annotations
 
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -45,9 +50,10 @@ from ..discovery import (
 )
 from ..ir import (
     AnalysisRun, Edge, PASS_VERSION, Symbol, UsageContext,
-    _default_config_fingerprint, compute_config_fingerprint,
+    _compute_usage_context_id, _default_config_fingerprint, compute_config_fingerprint,
 )
 from ..limits import Limits
+from ..memory_headroom import MemoryPressureError
 from ..pass_silence import (
     NO_CANDIDATE_FILES,
     UNREPORTED,
@@ -449,6 +455,27 @@ def _run_named(
         return _run_costed(func, *args, **kwargs)
 
 
+def _run_unless_stopped(
+    stop: threading.Event, name: str, func: Any, *args: Any, **kwargs: Any,
+) -> tuple[Any, PassCost]:
+    """``_run_named``, unless an analyzer of this run has run out of memory.
+
+    The worker that meets memory exhaustion sets ``stop`` before the error
+    leaves it, and every analyzer checks it before starting. Cancelling the
+    queue from the main thread alone is not enough: the main thread hears of
+    the error only when it collects that result, and a free worker takes the
+    next queued analyzer at once, so whether it started depended on which
+    thread ran first. One not started raises ``MemoryPressureError`` too, so
+    the main thread stops the run whichever of the two it collects first."""
+    if stop.is_set():
+        raise MemoryPressureError(f"{name} not started: an earlier pass ran out of memory")
+    try:
+        return _run_named(name, func, *args, **kwargs)
+    except MemoryError:
+        stop.set()
+        raise
+
+
 def run_all_analyzers(
     repo_root: Path,
     max_files: int | None = None,
@@ -517,6 +544,7 @@ def run_all_analyzers(
     analyzers = list(_registry_get_all())
     analyzers = _filter_by_file_presence(analyzers, profile, limits)
     worker_count = max(1, min(len(analyzers), os.cpu_count() or 1))
+    out_of_memory = threading.Event()
 
     with ThreadPoolExecutor(max_workers=worker_count) as pool:
         futures = {}
@@ -525,7 +553,8 @@ def run_all_analyzers(
             if analyzer.supports_max_files and max_files is not None:  # pragma: no cover
                 kwargs["max_files"] = max_files
             future = pool.submit(
-                _run_named, analyzer.name, analyzer.get_func(), repo_root,
+                _run_unless_stopped, out_of_memory, analyzer.name,
+                analyzer.get_func(), repo_root,
                 file_budget=max_files, **kwargs,
             )
             futures[future] = analyzer
@@ -547,6 +576,17 @@ def run_all_analyzers(
                 # one crashed pass would emit a map with the whole language
                 # missing and exit 0. Re-raised so the CLI reports the file
                 # with exit 2, like a broken file read outside the pool.
+                raise
+            except MemoryError:
+                # NOT fail-open either: memory exhaustion (a
+                # MemoryPressureError from the guard between files, or a
+                # MemoryError) is the machine's, and every later pass meets
+                # it too. Contained, the run wrote a partial map at exit 0
+                # that read as a repository without calls. No queued
+                # analyzer starts into the same shortage (the worker set
+                # ``out_of_memory`` already); the queue is dropped here, and
+                # the CLI stops the run with its own code.
+                pool.shutdown(wait=False, cancel_futures=True)
                 raise
             except Exception as exc:
                 # §17 fail-open (WI-madal L3): a single analyzer raising must
@@ -685,6 +725,11 @@ def run_all_analyzers(
         normed = normalize_path(uc.path)
         if normed.startswith(root_prefix):
             uc.path = normed[len(root_prefix):]
+            # The id hashes the path: minted again from the relative one, or
+            # it would name the folder the tree was analysed in.
+            uc.id = _compute_usage_context_id(
+                uc.path, uc.span.start_line, uc.context_name, uc.position,
+            )
     # INV-buhur: producers that record failures from deep helper functions
     # may not have repo_root in scope, so they may emit absolute paths.
     # Normalize here for consistency with sym.path / uc.path treatment.

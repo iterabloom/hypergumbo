@@ -146,9 +146,13 @@ alone (``_maybe_offer_repo_tier_examples``). ``CatalogueError`` and
 or stderr exits 141 quietly (``EXIT_BROKEN_PIPE``) wherever it happens, argparse's ``--help`` and usage
 errors included: both streams are flushed before ``main`` returns and a dead
 one is pointed at /dev/null, so the interpreter's shutdown flush cannot turn
-it into 120. Any other exception prints "internal error" and
-exits 70 (``EXIT_INTERNAL_ERROR``; re-raised under ``--debug``). Neither code
-is one a command answers with, so 1 never means a crash (WI-nidun). Every
+it into 120. A run that runs out of memory (``MemoryPressureError`` from the
+guard between an analyzer's files, or a ``MemoryError``) stops with one
+message naming the pass, the file and the numbers, and exits 75
+(``EXIT_OUT_OF_MEMORY``), writing no map. Any other exception prints
+"internal error" and exits 70 (``EXIT_INTERNAL_ERROR``; re-raised under
+``--debug``). None of these codes is one a command answers with, so 1 never
+means a crash (WI-nidun). Every
 ``--input`` command reads its map through ``survey_io.load_substrate``,
 which raises ``SubstrateError`` for a path that is missing, a directory or
 unreadable.
@@ -167,7 +171,7 @@ the reason the verdict layer uses to report a would-be ``confirmed`` as
 claim is confirmed, 1 when any is violated, 2 for bad input refused before
 any verdict (an empty claims file included), 3 when any is
 ``confirmed_with_caveats`` and none violated or inconclusive, and 4 when any
-is inconclusive and none violated; 70 and 141 come from ``main``.
+is inconclusive and none violated; 70, 75 and 141 come from ``main``.
 
 ``dead-code-maybe`` is implemented here too (``cmd_dead_code_maybe`` and its
 helpers ``production_callables``, ``_bfs_reachable`` and
@@ -185,9 +189,13 @@ files. A second walk also steps from the caller of each unresolved call onto
 the callables its facts admit (``unresolved_call_hops``); a candidate that
 walk reaches is listed apart, not reported. An unreached callable is a candidate only if the run holds a call
 edge onto some callable of its language and kind (``call_evidence_groups``);
-the others are withheld and listed apart, with their groups. What only
+the others are withheld and listed apart, with their groups. A callable a
+runtime calls with no call the tree spells (the symbol fact
+``called_by_runtime``) is withheld too, listed in
+``called_by_runtime_withheld``. What only
 withheld code reaches (from a cross-language demotion, an override of a
-reached method or a group with no call evidence) is withheld with it, in
+reached method, a group with no call evidence or a callable a runtime
+calls) is withheld with it, in
 ``withheld_reached_from_withheld``, with the rules it hangs from. The
 candidates are listed most confident first (``dead_code_structure``: roots
 before what hangs off them, fewest name mentions first), each carrying its
@@ -281,9 +289,8 @@ from .survey_io import (
 from .yaml_catalogs import CatalogueError
 from .catalog import get_default_catalog, is_available, suggest_passes_for_languages
 # finalize() is the single pre-serialization reconcile point (ADR-0043 §6).
-# _relativize_ir_paths belongs to finalize sub-step 1; it is re-exported here for
-# the Phase B call below and for tests/test_cli_relativize_paths.py (which imports
-# it from cli).
+# _relativize_ir_paths belongs to finalize sub-step 1; it is imported here for
+# run_survey's two calls (Phase B, and again after the linkers).
 from .finalize import FinalizeContext, _relativize_ir_paths, finalize
 from .linkers.registry import LinkerContext, run_all_linkers
 from .pass_metadata import build_pass_metadata
@@ -320,6 +327,7 @@ import hypergumbo_core.linkers.go_memberlist as _go_memberlist_linker  # noqa: F
 import hypergumbo_core.linkers.grpc as _grpc_linker  # noqa: F401
 import hypergumbo_core.linkers.http as _http_linker  # noqa: F401
 import hypergumbo_core.linkers.ipc as _ipc_linker  # noqa: F401
+import hypergumbo_core.linkers.ipdl_actor as _ipdl_actor_linker  # noqa: F401
 import hypergumbo_core.linkers.jni as _jni_linker  # noqa: F401
 import hypergumbo_core.linkers.lua_ffi as _lua_ffi_linker  # noqa: F401
 import hypergumbo_core.linkers.message_queue as _message_queue_linker  # noqa: F401
@@ -329,6 +337,7 @@ import hypergumbo_core.linkers.otp as _otp_linker  # noqa: F401
 import hypergumbo_core.linkers.beam_behaviour as _beam_behaviour_linker  # noqa: F401
 import hypergumbo_core.linkers.phoenix_ipc as _phoenix_ipc_linker  # noqa: F401
 import hypergumbo_core.linkers.route_handler as _route_handler_linker  # noqa: F401
+import hypergumbo_core.linkers.rust_c_ffi as _rust_c_ffi_linker  # noqa: F401
 import hypergumbo_core.linkers.subprocess_cli as _subprocess_linker  # noqa: F401
 import hypergumbo_core.linkers.swift_objc as _swift_objc_linker  # noqa: F401
 import hypergumbo_core.linkers.websocket as _websocket_linker  # noqa: F401
@@ -356,6 +365,8 @@ import hypergumbo_core.linkers.react_component as _react_component_linker  # noq
 import hypergumbo_core.linkers.tauri_ipc as _tauri_ipc_linker  # noqa: F401
 import hypergumbo_core.linkers.solidity_abi as _solidity_abi_linker  # noqa: F401
 import hypergumbo_core.linkers.wasm_bindgen as _wasm_bindgen_linker  # noqa: F401
+import hypergumbo_core.linkers.webidl_binding as _webidl_binding_linker  # noqa: F401
+import hypergumbo_core.linkers.xpidl_interface as _xpidl_interface_linker  # noqa: F401
 import hypergumbo_core.linkers.yjs_crdt as _yjs_crdt_linker  # noqa: F401
 import hypergumbo_core.linkers.annotation_convention as _annotation_convention_linker  # noqa: F401
 import hypergumbo_core.linkers.crypto_flow as _crypto_flow_linker  # noqa: F401
@@ -386,6 +397,7 @@ from .ir import (
     is_external_boundary,
 )
 from .metrics import compute_metrics
+from .record_dicts import select_dicts
 from .noise_filter import is_noise_symbol
 from .profile import detect_profile
 from .schema import (
@@ -397,8 +409,8 @@ from .schema import (
 )
 from .sketch import generate_sketch, ConfigExtractionMode, SketchStats, display_representativeness_table
 from .slice import (
-    SliceQuery, slice_graph, AmbiguousEntryError, raise_if_ambiguous,
-    rank_slice_nodes,
+    SliceQuery, slice_graph, AmbiguousEntryError, prefer_definitions, raise_if_ambiguous,
+    qualified_name_ends_with, rank_slice_nodes,
 )
 from .selection.filters import is_excluded_kind
 from .limits import Limits
@@ -1130,15 +1142,17 @@ def _reject_unknown_choice(
     *,
     subcommand: str,
     noun: str,
+    list_valid: bool = False,
 ) -> int | None:
     """Reject a CLI filter value not in an enumerable set (INV-fabov family).
 
     Returns ``None`` when ``value`` is a member of ``valid``; otherwise prints
     a clear error plus a difflib did-you-mean suggestion to stderr and returns
-    exit code 2. This is the shared embodiment of the INV-fabov fix-class
-    (silent acceptance of invalid filter values) — it mirrors the inline
-    ``config <language>`` validation (INV-gufod) so every "unknown <noun>"
-    rejection reads identically.
+    exit code 2. It is the shared guard against silently accepting an
+    invalid filter value, and mirrors the inline ``config <language>``
+    validation (INV-gufod) so every "unknown <noun>" rejection reads
+    identically. ``list_valid`` adds the whole set, for one short enough to
+    read (the I/O boundary types); a set of hundreds gets the suggestion only.
     """
     if value in valid:
         return None
@@ -1150,6 +1164,8 @@ def _reject_unknown_choice(
     )
     if close:
         print(f"  Did you mean: {', '.join(close)}?", file=sys.stderr)
+    if list_valid:
+        print(f"  Valid: {', '.join(sorted(valid))}", file=sys.stderr)
     return 2
 
 
@@ -1172,9 +1188,34 @@ def _validate_require_sections(require_sections: "list[str] | None") -> int | No
     return None
 
 
+def _in_shared_map_reads(fn: _CommandFn) -> _CommandFn:
+    """Run ``fn`` inside :func:`sketch.shared_map_reads`.
+
+    A decorator, not a ``with`` block around a helper, so the command's body
+    stays in the ``cmd_*`` function the source scans read: the consent check
+    (``test_backend_consent_cli``) and the declaration pairing
+    (``test_declared_test_inputs``).
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        from .sketch import shared_map_reads
+
+        with shared_map_reads():
+            return fn(*args, **kwargs)
+
+    return cast(_CommandFn, wrapper)
+
+
+@_in_shared_map_reads
 @_restores_declaration
 def cmd_sketch(args: argparse.Namespace) -> int:
-    """Generate token-budgeted Markdown sketch to stdout."""
+    """Generate token-budgeted Markdown sketch to stdout.
+
+    The sketch and its 4x and 16x comparison sketches are built from one
+    survey, so they share its read and the budget-independent work done on it
+    (:func:`sketch.shared_map_reads`, applied by :func:`_in_shared_map_reads`).
+    """
     repo_root = Path(args.path).resolve()
 
     if not repo_root.exists():
@@ -1260,9 +1301,9 @@ def cmd_sketch(args: argparse.Namespace) -> int:
         # (not the map's node paths): its purpose is to detect source files
         # that changed OR were ADDED since the map was generated — a new file
         # is precisely a staleness signal and by definition is not yet in the
-        # map. The INV-jumim read-path scoping deliberately does NOT cover this
-        # check; the dominant --input bottleneck (the _analyze_test_files
-        # rglob) is addressed via the synthetic FileIndex in generate_sketch.
+        # map. So the rest of the --input path reads files through the
+        # synthetic FileIndex generate_sketch builds from the map's node
+        # paths, but this check deliberately does not (history: INV-jumim).
         results_mtime = input_file.stat().st_mtime
         newest_source_mtime = 0.0
         for ext in ["*.py", "*.js", "*.ts", "*.tsx", "*.go", "*.rs", "*.java"]:
@@ -1920,8 +1961,8 @@ def _apply_io_boundary_filter(
     """Filter ``result`` in place to edges reaching the named I/O boundary
     ``category``, computed ephemerally.
 
-    Per the io-boundary REFRAME (WI-fakuv / WI-puvun), io-boundary is not a
-    persisted field — ``compute_boundary_map`` derives it on demand and stamps
+    io-boundary is not a persisted field (WI-fakuv / WI-puvun):
+    ``compute_boundary_map`` derives it on demand and stamps
     ``meta['io_boundary']`` onto the slice's edges *in memory*. We keep only the
     edges that reach ``category`` -- by :func:`io_boundary.boundaries_of`, the
     same reading ``io-boundaries`` makes, so a call true for two boundaries is
@@ -3017,8 +3058,8 @@ def _print_edge_provenance(
         # --provenance must have a VISIBLE effect even on edges with no
         # derivation chain; otherwise `explain --provenance` would match the
         # no-flag form for the analyzer-produced edges that dominate most
-        # symbols (INV-rarol). derived_from is recorded only on
-        # linker-inferred edges; say so. Extending it to every edge is
+        # symbols (INV-rarol). derived_from is recorded on linker-inferred
+        # edges (and a C++ call made through a function template); say so. Extending it to every edge is
         # deferred (declared-fields:F5).
         print("      (no derivation chain — analyzer-produced edge)")
         return
@@ -3134,7 +3175,8 @@ def cmd_explain(args: argparse.Namespace) -> int:
 
     # Find matching symbols using priority-based matching (same rules as
     # slice --entry for consistency — WI-gipop).
-    # Priority: exact ID → exact path → path suffix → exact name → partial name
+    # Priority: exact ID → exact path → path suffix → exact name → qualified
+    # name → partial name
     spec = args.symbol
     matches = [n for n in match_pool if n.get("id") == spec]
     if not matches:
@@ -3147,6 +3189,10 @@ def cmd_explain(args: argparse.Namespace) -> int:
         ]
     if not matches:
         matches = [n for n in match_pool if n.get("name") == spec]
+    if not matches:
+        matches = [
+            n for n in match_pool if qualified_name_ends_with(n.get("qualified_name"), spec)
+        ]
     if not matches:
         # Case-insensitive name match (NOT present in slice's find_entry_nodes;
         # kept here deliberately, WI-dazob).
@@ -3172,6 +3218,9 @@ def cmd_explain(args: argparse.Namespace) -> int:
     # flag and `slice` does not, so naming it in a message the two SHARE would
     # be inapplicable advice one command over. The full node ID is the remedy
     # both can act on, and it is always printed.
+    # A boundary placeholder (``external_symbol``) yields to a real
+    # definition of the name, as in ``slice --entry`` (prefer_definitions).
+    matches = prefer_definitions(matches, kind=lambda n: str(n.get("kind", "")))
     if first_only:
         matches = matches[:1]
     else:
@@ -3245,6 +3294,11 @@ def cmd_explain(args: argparse.Namespace) -> int:
                 print(f"  Origin: {', '.join(node_origin)}")
             else:
                 print(f"  Origin: {node_origin}")
+
+        # What an interface definition says of who may call it
+        access = (node.get("meta") or {}).get("access_attributes")
+        if access:
+            print(f"  Access: [{', '.join(access)}]")
 
         # Show complexity and LOC if available
         complexity = node.get("cyclomatic_complexity")
@@ -3941,7 +3995,7 @@ def cmd_trust_backend(args: argparse.Namespace) -> int:
                 changed = revoking_names if len(revoking) == 1 else f"One of {revoking_names}"
             print(
                 f"  {changed} has changed since you granted this. The grant no "
-                "longer applies (ADR-0045 ruling 7) — review the change, then "
+                "longer applies — review the change, then "
                 "re-run this command to grant it again.",
             )
             return 0
@@ -5463,7 +5517,10 @@ def cmd_add_extras(args: argparse.Namespace) -> int:
     for name, row_available, install, _uninstall in rows:
         if not args.quiet:
             print(f"=== {_pretty_extras_name(name)} ===")
-        detail = _backend_from_now_on(name) if name in _BACKEND_LANGUAGES else ""
+        detail = (
+            f"{_BACKEND_LANGUAGES[name]} {_backend_from_now_on(name)}"
+            if name in _BACKEND_LANGUAGES else ""
+        )
         if row_available():
             outcomes.append(("already here", name, ""))
         else:
@@ -6043,10 +6100,9 @@ def _resolve_io_catalogs(
     """THE ONE place a view assembles its I/O catalogues (WI-tobit).
 
     io-boundaries, verify-claims, ``slice --io-boundary`` and the self-claims
-    coverage guard each used to load ``load_catalog`` in a loop of their own,
-    and they drifted apart: slice read no overlay at all, the guard read only
-    the claims file's, and the two commands that did read them applied
-    different include rules. One function means one answer to "which rows
+    coverage guard all call it. A view that ran ``load_catalog`` in a loop of
+    its own would drift from the others in which overlays it reads and which
+    include rule it applies. One function means one answer to "which rows
     classify this run's calls":
 
     * the overlays: the user's ``io_primitives.d``, ``config.toml``, an
@@ -6122,7 +6178,7 @@ def _add_io_catalogue_flags(
         help=no_default_overlays_help or (
             "Do not load the community I/O overlays that ship with "
             "hypergumbo. They are third-party rows hypergumbo distributes "
-            "and discloses but does not vouch for (ADR-0047); this omits "
+            "and discloses but does not vouch for; this omits "
             "them, and any overlay declaring provenance: community, leaving "
             "only the stdlib-scoped built-in catalog plus the overlays you "
             "vouch for."
@@ -6134,8 +6190,9 @@ def _add_io_catalogue_flags(
         help=(
             "Load the catalogue data this repository's own .hypergumbo.toml "
             "names (its io_primitives overlays) for this run. Catalogue data "
-            "inside the analysed repository is off unless you opt in "
-            "(ADR-0061); `hypergumbo trust-catalogues PATH` opts in for one "
+            "inside the analysed repository is off unless you opt in, so a "
+            "repository cannot change what is checked about it; "
+            "`hypergumbo trust-catalogues PATH` opts in for one "
             "repository instead of one run."
         ),
     )
@@ -6148,11 +6205,11 @@ def _add_io_catalogue_flags(
             "An I/O primitive overlay YAML for this run. Repeatable; a later "
             "path outranks an earlier one, and all outrank the built-in "
             "catalog on qualified-name match. The built-in catalog stays "
-            "stdlib-scoped by design (ADR-0016), so third-party libraries "
+            "to the standard library by design, so third-party libraries "
             "(requests, httpx, ...) are declared in an overlay. For a "
             "persistent one use $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ "
             "(`hypergumbo init-catalogs` seeds the community overlays there); "
-            "see docs/CATALOGUES.md."
+            "`hypergumbo catalog-inventory --guide` prints the catalogue guide."
         ),
     )
 
@@ -6393,7 +6450,7 @@ def _opted_in_repo_overlays(
             f"NOTE: {repo_root / '.hypergumbo.toml'} names in-repo catalogue "
             f"data that was NOT loaded: {', '.join(str(p) for p in in_repo)}. "
             f"Catalogue data inside the analysed repository loads only when "
-            f"you opt in (ADR-0061): --in-repo-catalogues for this run, or "
+            f"you opt in: --in-repo-catalogues for this run, or "
             f"`hypergumbo trust-catalogues {repo_root}` for this repository "
             f"(add --revoke to record a refusal and silence this note).",
             file=sys.stderr,
@@ -6495,8 +6552,27 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
     different taint label (INV-tutar). Attribute-style primitives
     (``os.environ``, ``sys.argv``) are included via ``module_attr_ref``
     edges. Loads a cached behavior map or auto-runs analysis if needed.
+
+    A ``--boundary`` or ``--primitive`` value that names nothing exits 2: an
+    empty map with exit 0 reads as "this repository does no such I/O", which
+    a misspelling cannot establish. A boundary type is checked before any
+    analysis; a primitive is checked against the rows of the catalogues
+    loaded for this repository's languages and the calls in its map (an
+    ``external_potential`` call is named by no row).
     """
     repo_root = Path(args.path).resolve()
+
+    boundary_filter = getattr(args, "boundary", None)
+    if boundary_filter is not None:
+        from .io_boundary import KNOWN_IO_BOUNDARIES
+
+        rejected = _reject_unknown_choice(
+            boundary_filter, KNOWN_IO_BOUNDARIES,
+            subcommand="io-boundaries", noun="I/O boundary type (--boundary)",
+            list_valid=True,
+        )
+        if rejected is not None:
+            return rejected
 
     input_path, was_cached, generated_files = _get_or_run_analysis(
         repo_root,
@@ -6559,8 +6635,22 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
     )
 
     # Apply boundary/primitive/exclude-tests filters
-    boundary_filter = getattr(args, "boundary", None)
     primitive_filter = getattr(args, "primitive", None)
+    if primitive_filter:
+        rejected = _reject_unknown_choice(
+            primitive_filter,
+            frozenset(
+                p.qualified_name
+                for catalog in catalogs.values() for p in catalog.primitives
+            ) | frozenset(
+                c.primitive for e in bmap.entries.values() for c in e.chains
+            ),
+            subcommand="io-boundaries",
+            noun="I/O primitive (--primitive) in the catalogues loaded for "
+                 "this repository or among its calls",
+        )
+        if rejected is not None:
+            return rejected
     # Production-only is the default (WI-sifif). Tests can opt in to showing
     # everything by overriding exclude_tests=False; CLI users do the same via
     # --include-tests.
@@ -6800,8 +6890,8 @@ def _print_untraced_disclosure(
         "--boundary external_potential)."
     )
     dependency_note = (
-        " Installed dependency source is not traced by default (ADR-0016 "
-        "§7); set trace_deps = [\"<pkg>\", ...] (or \"all\") in the "
+        " Installed dependency source is not traced by default; "
+        "set trace_deps = [\"<pkg>\", ...] (or \"all\") in the "
         "configuration to trace it, or classify these calls with an "
         "--io-primitives overlay."
         if groups[ECOSYSTEM_THIRD_PARTY] or groups[ECOSYSTEM_UNKNOWN] else ""
@@ -6829,7 +6919,7 @@ def _print_unsupported_languages_notice(
         f"\nNote: no I/O primitive catalog for language(s): {langs}. "
         "Zero boundaries reported for these languages does NOT mean "
         "the code is I/O-free — it means hypergumbo cannot detect I/O "
-        "for this language yet. (INV-javam)",
+        "for this language yet.",
         file=sys.stderr,
     )
 
@@ -7154,9 +7244,10 @@ def _census_languages(
 
     WHY PRODUCTION-SCOPED and not the other direction: ``SECURITY.md``'s scope
     statement (WI-kozos) declares that the audit covers the INSTALLED CLI, so a
-    fixture is not part of what the claims describe. Parity with WI-bifob's
-    flow filter, and ``--include-non-production-sources`` widens BOTH so the
-    two cannot disagree in either direction.
+    fixture is not part of what the claims describe. This matches the
+    production-only flow filter in ``verify_claims`` (WI-bifob), and
+    ``--include-non-production-sources`` widens BOTH so the two cannot
+    disagree in either direction.
 
     SCOPED BY PRESENCE IN PRODUCTION SOURCE, NEVER BY HAVING PRODUCED EDGES.
     The narrower-looking version — keep only languages that emitted scoped call
@@ -7589,8 +7680,9 @@ def _verify_claims_boundary_vocabulary_help() -> str:
     Built from the registry when the parser is constructed, so the help and the
     validator cannot name different sets. Sorted, the order the validator's
     "unknown boundary" error prints. Only the enumeration is derived; the
-    meaning of each value lives with the registry (``docs/concept-axes.md``
-    is generated from it), and the help points there instead of restating it.
+    meaning of each value lives with the registry, and the help points at
+    ``--show boundaries``, which prints the registry's own descriptions, and
+    not at ``docs/concept-axes.md``: a ``pip install`` carries no ``docs/``.
     """
     import textwrap
 
@@ -7607,10 +7699,42 @@ def _verify_claims_boundary_vocabulary_help() -> str:
     return (
         "Boundary values -- `boundary:` must be one of:\n"
         f"{names}\n"
-        "This list is generated from the io-boundary registry (ADR-0050), the\n"
-        "set the validator checks; docs/concept-axes.md gives each value's\n"
-        "meaning.\n"
+        "This list is generated from the io-boundary registry, the\n"
+        "set the validator checks; `verify-claims --show boundaries` gives\n"
+        "each value's meaning.\n"
     )
+
+
+def _show_security_topic(topic: "str | None") -> "int | None":
+    """``verify-claims --show [TOPIC]``: print a shipped document, or decline.
+
+    ``None`` when the flag was not given, so the command goes on. An empty
+    topic lists the topics (exit 0); an unknown one is refused like any other
+    enumerable value (exit 2). Nothing here reads the repository, the claims
+    file or the network: the documents ship inside the package, which is the
+    point, since the pages under ``docs/`` are not in a ``pip install``.
+    """
+    if topic is None:
+        return None
+    from .security_help import SHOW_TOPIC_SUMMARY
+    from .security_show import SHOW_TOPICS
+
+    if topic == "":
+        width = max(len(name) for name in SHOW_TOPICS)
+        print("verify-claims --show TOPIC prints one of:")
+        for name, summary in SHOW_TOPIC_SUMMARY.items():
+            print(f"  {name.ljust(width)}  {summary}")
+        return 0
+    rejected = _reject_unknown_choice(
+        topic, frozenset(SHOW_TOPICS), subcommand="verify-claims",
+        noun="--show topic", list_valid=True,
+    )
+    if rejected is not None:
+        return rejected
+    text = SHOW_TOPICS[topic]()
+    # A shipped file is printed byte for byte, so a redirect reproduces it.
+    print(text, end="" if text.endswith("\n") else "\n")
+    return 0
 
 
 @_restores_declaration
@@ -7665,13 +7789,15 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     WI-lukoz), or adding
     a domain-specific taint source label.
     """
+    shown = _show_security_topic(getattr(args, "show", None))
+    if shown is not None:
+        return shown
     repo_root = Path(args.path).resolve()
     # The names this repo publishes itself under, read from its own
     # manifests (INV-vivok). Computed once here — the only layer holding ``repo_root`` —
     # and threaded to both coverage call sites, the way
     # ``higher_fidelity_available`` already is.
     first_party_packages = collect_first_party_package_names(repo_root)
-    claims_path = Path(args.claims)
 
     from .verify_claims import (
         EXIT_BAD_INPUT,
@@ -7687,6 +7813,18 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         untyped_receiver_sink_zones,
         verify_claims as _verify,
     )
+
+    # ``--claims`` is checked here and not by argparse, so that ``--show``
+    # needs no claims file. Same exit code argparse gave: 2.
+    if not getattr(args, "claims", None):
+        print(
+            "hypergumbo verify-claims: error: --claims FILE is required "
+            "(`verify-claims --show example-claims > claims.yaml` writes a "
+            "starter file).",
+            file=sys.stderr,
+        )
+        return EXIT_BAD_INPUT
+    claims_path = Path(args.claims)
 
     if not claims_path.exists():
         print(f"Error: Claims file not found: {claims_path}", file=sys.stderr)
@@ -7822,7 +7960,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # ``nodes_by_id`` is what lets ``compute_boundary_map`` build the
     # ``external_potential`` chains (a call into a named module no row
     # classifies), the bucket io-boundaries lists; without it a claim on
-    # that bucket counted nothing and read inconclusive (WI-tobit). Every
+    # that bucket counts nothing and reads inconclusive (WI-tobit). Every
     # node, not the census: the chains come from the EDGES, which are
     # already scoped to the artifact above, and the external stubs they
     # end on have no file of the artifact, so the census drops them all.
@@ -7887,6 +8025,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # Without this, taint-flow trivially passes every claim on unsupported
     # languages and the verify-claims output lies by omission.
     unsupported_taint_languages: list[str] = []
+    # The user's catalogue rows that matched no call (taint.py,
+    # ``user_rows_matching_no_call``): counted per language beside that
+    # language's propagation, on the edges it ran on.
+    unmatched_user_rows: list[Any] = []
+    taint_analysed_languages: list[str] = []
     has_taint_claims = any(c.constraint_taint_flow is not None for c in claims)
     taint_catalog = None
     # The published data-flow scope (INV-karud a3). Empty for a run with no
@@ -7925,8 +8068,26 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
     # as DISTINCT layers (INV-hukug) — CLI flags (higher) override claims-file
     # extras (lower) on (module, name, kind), which override the built-in
     # catalog.
-    cli_sources = [Path(p) for p in (getattr(args, "taint_sources", None) or [])]
-    cli_sinks = [Path(p) for p in (getattr(args, "taint_sinks", None) or [])]
+    # A shipped opt-in overlay (``--taint-overlay gecko_ipc``) is a pair of
+    # files the run names by NAME instead of by path; it joins the CLI layer
+    # ahead of the user's own files, so their rows outrank it.
+    from .cxx_value_flow import CXX_VALUE_FLOW, ValueFlowReport, load_value_flow_rows
+    from .taint import shipped_taint_overlay_paths
+    try:
+        overlay_sources, overlay_sinks = shipped_taint_overlay_paths(
+            getattr(args, "taint_overlay", None) or [])
+    except CatalogueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return EXIT_BAD_INPUT
+    # The overlay's C++ value-flow rows are community rows like its other two
+    # files, so the same flag omits them.
+    value_flow_rows = [] if getattr(args, "no_default_overlays", False) else (
+        load_value_flow_rows(getattr(args, "taint_overlay", None) or []))
+    value_flow_report = ValueFlowReport()
+    cli_sources = overlay_sources + [
+        Path(p) for p in (getattr(args, "taint_sources", None) or [])]
+    cli_sinks = overlay_sinks + [
+        Path(p) for p in (getattr(args, "taint_sinks", None) or [])]
     cli_sanitizers = [
         Path(p) for p in (getattr(args, "taint_sanitizers", None) or [])
     ]
@@ -8016,7 +8177,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     f"{len(named_community_taint)} of those taint catalogue "
                     f"file(s) declare provenance: community, so they loaded "
                     f"as community rows: they only add, and their sanitizers "
-                    f"never clear a flow (ADR-0061): "
+                    f"never clear a flow: "
                     f"{', '.join(str(p) for p, _, _ in named_community_taint)}.",
                     file=sys.stderr,
                 )
@@ -8052,10 +8213,31 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             validate_taint_flow_vocabulary(
                 claims,
                 taint_catalog.all_source_labels(),
-                taint_catalog.all_sink_zones(),
+                taint_catalog.all_sink_zones() | {
+                    zone for rows in value_flow_rows for zone in rows.zones()},
             )
         except ClaimsFileError as exc:
-            print(f"Error: {exc}", file=sys.stderr)
+            # The vocabulary the error lists is the loaded one; a label or
+            # zone only a shipped overlay declares is named here with the
+            # flag that loads it.
+            from .taint import overlays_declaring
+            named = {
+                value for claim in claims
+                if claim.constraint_taint_flow is not None
+                for value in (claim.constraint_taint_flow.source_taint,
+                              claim.constraint_taint_flow.prohibited_sink_zone)
+            } - set(taint_catalog.all_source_labels()) - set(
+                taint_catalog.all_sink_zones())
+            asked = set(getattr(args, "taint_overlay", None) or [])
+            hint = "".join(
+                f" The shipped overlay {name} declares it, and its rows are "
+                f"community rows, which --no-default-overlays omits."
+                if name in asked else
+                f" The shipped overlay {name} declares it: pass "
+                f"--taint-overlay {name}."
+                for name in overlays_declaring(named)
+            )
+            print(f"Error: {exc}{hint}", file=sys.stderr)
             return EXIT_BAD_INPUT
         # Build per-language source/sink/sanitizer tables. Running
         # propagation per-language avoids cross-language short-name
@@ -8121,6 +8303,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 find_unfollowed_escapes,
                 io_primitive_names,
                 propagate_taint_ddg,
+                user_rows_matching_no_call,
             )
             from .taint_refine import refine_external_edges
             # Only languages the taint catalog actually covers for this
@@ -8195,6 +8378,14 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                 # ambiguous callee (str.replace, dict.get) with no module hint
                 # is not falsely matched to a sink/source (WI-razol).
                 lang_ambiguous = taint_catalog.ambiguous_names_for_language(lang)
+                taint_analysed_languages.append(lang)
+                unmatched_user_rows.extend(user_rows_matching_no_call(
+                    taint_catalog, lang, lang_edges, lang_ambiguous,
+                    # What the analysed code declares in this language: a
+                    # row whose function is among them has its name right.
+                    [node["id"] for node in behavior_map.get("nodes", [])
+                     if node.get("language") == lang],
+                ))
                 # The DDG arm below is not gated on a literal language
                 # (ADR-0017 §3a): the walk decides inclusion, and
                 # `propagate_taint_ddg` labels a finding "precise" only where
@@ -8237,11 +8428,11 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                         language=lang,
                         stmt_defuse=stmt_defuse,
                         forfeit_refutation=ddg_forfeits,
-                        # INV-lupav L4. Passed UNCONDITIONALLY, including when
-                        # it is empty: the walk reads a missing argument as "no
-                        # evidence of incompleteness", and letting that stand
-                        # in for "checked, none found" is the ABSENT-vs-EMPTY
-                        # confusion the clause is about.
+                        # Passed UNCONDITIONALLY, including when it is empty:
+                        # the walk reads a missing argument as "no evidence of
+                        # incompleteness", which must not stand in for
+                        # "checked, none found" -- absent is not empty
+                        # (INV-lupav L4).
                         unaccounted_names=ddg_unaccounted,
                         # ADR-0047 ruling 10 (WI-sofov). Collected ACROSS
                         # languages into one set: a terminated branch leaves no
@@ -8310,6 +8501,18 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     exposure=ddg_exposure,
                     io_names=lang_io_names,
                 ))
+            if value_flow_rows and "cpp" in per_lang_sinks:
+                from .cxx_value_flow import apply_value_flow
+                # Every edge the call-graph arm may have walked, the
+                # constructor calls included: arbitration follows the same routes.
+                taint_findings = apply_value_flow(
+                    repo_root, behavior_map.get("nodes", []),
+                    raw_edges + construction_edges,
+                    value_flow_rows, taint_findings,
+                    per_lang_sources["cpp"],
+                    taint_catalog.ambiguous_names_for_language("cpp"),
+                    unfollowed_escapes, value_flow_report,
+                )
             from .function_summaries import load_function_summaries
             from .taint import withheld_community_summaries
             withheld_summaries = withheld_community_summaries(
@@ -8347,7 +8550,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # can remove a flow, so ``flows_removed_by_walk`` is uninterpretable
         # without this. Same denominator, deliberately -- both count findings
         # the propagators produced, post-collapse.
-        walk_verdict_counts = count_walk_verdicts(taint_findings or [])
+        # The ADR-0017 walk made no attempt at a flow the C++ value walk followed.
+        walk_verdict_counts = count_walk_verdicts(
+            f for f in (taint_findings or []) if f.analysis_method != CXX_VALUE_FLOW)
         # ``withheld`` counts the flows the walk WITHHELD (WI-buzup). They are
         # not findings, so the per-finding count above is always 0 there --
         # the key carries the diverted flows instead, beside
@@ -8435,6 +8640,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         blind_by_source_taint=blind_by_source_taint,
         sink_zone_gaps=sink_zone_gaps,
         unfollowed_escapes=unfollowed_escapes,
+        followed_wording=value_flow_report.wording,
         withheld_flows=withheld_flows,
         # The request handlers no taint source represents -- read off the
         # graph's own request handlers, so it holds whatever the catalogue
@@ -8464,6 +8670,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         # recover them.
         displaced_sinks=getattr(taint_catalog, "_displaced_sinks", None),
         displaced_sources=getattr(taint_catalog, "_displaced_sources", None),
+        unmatched_user_rows=unmatched_user_rows,
         # The user's OWN terminating summaries that actually closed a branch
         # this run (WI-sofov). Empty unless they wrote one, so an installation
         # with no user summaries is unaffected.
@@ -8543,6 +8750,17 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
        omitted_taint=omitted_taint)
 
     # Output
+    from .verify_claims import (
+        render_unmatched_user_rows_text,
+        unmatched_user_rows_dict,
+    )
+    languages_not_analysed: dict[str, int] = {}
+    if taint_catalog is not None:
+        from .taint import user_rows_in_unanalysed_languages
+
+        languages_not_analysed = user_rows_in_unanalysed_languages(
+            taint_catalog, taint_analysed_languages)
+
     if _read_view_wants_json(args):
         # A versioned top-level envelope, so metadata is extensible without
         # breaking consumers (WI-nulot, INV-gatog). The taint-coverage signal
@@ -8553,6 +8771,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         output = add_schema_envelope(
             {
                 "verdicts": [v.to_dict() for v in verdicts],
+                "unmatched_user_rows": unmatched_user_rows_dict(
+                    unmatched_user_rows, languages_not_analysed,
+                    coverage.unknown_receiver_scope[2]),
                 "unsupported_taint_languages": (
                     unsupported_taint_languages if has_taint_claims else []
                 ),
@@ -8565,6 +8786,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
                     walk_verdicts=walk_verdict_counts,
                     functions_walkable=ddg_walkable_count,
                     functions_forfeited=ddg_forfeited_count,
+                    cxx_value_flow=value_flow_report.runs,
                 ),
                 # Which catalogues this verdict rested on (INV-zosun). Always
                 # present, like dataflow_coverage above, so `user_supplied:
@@ -8576,37 +8798,19 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         )
         print(json.dumps(output, indent=2, sort_keys=True))
     else:
-        violated = 0
-        inconclusive = 0
-        caveated = 0
-        for v in verdicts:
-            # The "inconclusive" verdict is for claims that couldn't be
-            # machine-checked (ADR-0033 Phase 3).
-            if v.verdict == "confirmed":
-                icon = "✓"
-            elif v.verdict == "confirmed_with_caveats":
-                # Distinct from BOTH neighbours on purpose (INV-pojib). Sharing
-                # ✓ with `confirmed` would restate the defect — a clean-looking
-                # verdict a repo-supplied entry is holding up — and sharing ?
-                # with `inconclusive` would say the analysis could not look,
-                # which is false: it looked, and names what it did not check.
-                icon = "!"
-            elif v.verdict == "violated":
-                icon = "✗"
-            else:  # inconclusive
-                icon = "?"
-            print(f"  {icon} [{v.claim_id}] {v.claim_text}")
-            print(f"    Verdict: {v.verdict}")
-            if v.details:
-                print(f"    {v.details}")
-            for caveat in v.caveats:
-                print(f"    CAVEAT ({caveat['kind']}): {caveat['detail']}")
-            if v.verdict == "violated":
-                violated += 1
-            elif v.verdict == "inconclusive":
-                inconclusive += 1
-            elif v.verdict == "confirmed_with_caveats":
-                caveated += 1
+        from .verify_claims import (
+            BRIEF_OMISSION_LINE,
+            render_verdicts_text,
+        )
+
+        brief = bool(getattr(args, "brief", False))
+        for line in render_verdicts_text(verdicts, brief=brief):
+            print(line)
+        # Any verdict value outside the three below is ``inconclusive``: a
+        # claim that could not be machine-checked (ADR-0033 Phase 3).
+        violated = sum(v.verdict == "violated" for v in verdicts)
+        inconclusive = sum(v.verdict == "inconclusive" for v in verdicts)
+        caveated = sum(v.verdict == "confirmed_with_caveats" for v in verdicts)
         print()
         summary_parts = []
         if violated:
@@ -8618,29 +8822,43 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         if not violated and not inconclusive and not caveated:
             summary_parts.append(f"all {len(verdicts)} CONFIRMED")
         print(f"{', '.join(summary_parts)} (of {len(verdicts)} claim(s))")
+        # The user's rows that matched no call, right under the summary: it
+        # is the likeliest reason a claim about their own label found nothing.
+        for line in render_unmatched_user_rows_text(
+                unmatched_user_rows, languages_not_analysed,
+                coverage.unknown_receiver_scope[2]):
+            print(line)
 
         # The data-flow scope (INV-karud a3) on the TEXT surface too. A
         # disclosure that exists only under --json is half shipped: a text
         # reader of a violated claim would never learn that flows had been
         # set aside (WI-bifob's exclusion bucket). Renders to nothing when no
         # taint-capable language was analyzed.
+        # ``--brief`` leaves out this block and the provenance block below,
+        # and says so in one line: both are the same on every run over one
+        # repository, and JSON carries them whatever the flag.
         from .dataflow_scope import render_dataflow_scope_text
-        for line in render_dataflow_scope_text(
+        for line in () if brief else render_dataflow_scope_text(
             dataflow_rows, findings_by_method, sanitizer_scope,
             flows_removed_by_walk=len(refuted_flows),
             flows_withheld_by_walk=len(withheld_flows),
             walk_verdicts=walk_verdict_counts,
             functions_walkable=ddg_walkable_count,
             functions_forfeited=ddg_forfeited_count,
+            cxx_value_flow=value_flow_report.runs,
         ):
+            print(line)
+        for line in value_flow_report.lines():
             print(line)
 
         # Catalogue provenance (INV-zosun) on the TEXT surface, for the same
         # reason the block above exists. A stderr disclosure alone is weaker
         # than json-only: a redirect discards it and it is not attached to the
         # verdict it qualifies.
-        for line in render_catalog_provenance_text(_provenance):
+        for line in () if brief else render_catalog_provenance_text(_provenance):
             print(line)
+        if brief:
+            print(f"\n{BRIEF_OMISSION_LINE}")
 
     # Warn to stderr (INV-javam) when taint claims were evaluated against a
     # repo whose languages have no taint catalog coverage. Even a "all
@@ -8651,7 +8869,7 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
             f"\nNote: no taint-flow catalog for language(s): {langs}. "
             "Claims touching these languages are NOT actually verified — "
             "taint-flow has no sources/sinks to trace. Treat 'confirmed' "
-            "verdicts on these languages as inconclusive. (INV-javam)",
+            "verdicts on these languages as inconclusive.",
             file=sys.stderr,
         )
 
@@ -8709,8 +8927,8 @@ def _maybe_offer_repo_tier_examples(args: argparse.Namespace) -> None:
     """ADR-0047 ruling 9's offer, wrapped so it can never break a run.
 
     Made by ``init-catalogs`` (text output), and by no other command
-    (WI-kipid): a prompt raised after any subcommand ended a long analysis
-    with a question unrelated to it. An offer is a courtesy. A courtesy that raises out of ``main`` and turns a
+    (WI-kipid): a prompt raised after any other subcommand would end a long
+    analysis with a question unrelated to it. An offer is a courtesy. A courtesy that raises out of ``main`` and turns a
     successful analysis into a traceback is strictly worse than no offer, so
     every failure here is swallowed — the user simply is not asked, which is
     never wrong. The command's ``path``, when
@@ -8734,6 +8952,16 @@ def cmd_catalog_inventory(args: argparse.Namespace) -> int:
     what is loaded, what may I extend and where, does my language have a
     catalogue and is it finished, and why should I care.
     """
+    if getattr(args, "guide", False):
+        # The page ``docs/CATALOGUES.md`` is generated from, rendered from the
+        # installed package: the help of several commands points here, and a
+        # ``pip install`` carries no ``docs/``.
+        from .catalogues_doc import render_catalogues_markdown
+        from .security_help import for_reader
+
+        print(for_reader(render_catalogues_markdown()))
+        return 0
+
     inv = build_inventory(__version__)
 
     if getattr(args, "format", "text") == "json":
@@ -8855,7 +9083,9 @@ def cmd_config(args: argparse.Namespace) -> int:
     merges all config sections for the requested language into a single
     document.  Each section is loaded from a ``<lang>.yaml`` file in the
     corresponding config directory; missing files produce ``null`` for
-    that section.
+    that section. A last section, ``security_analysis``, is computed and
+    not read from a file: the I/O catalogue's status, the taint method
+    (value walk, call path only, or none) and the shipped taint rows.
 
     WI-siran: discoverability for per-language config.
     """
@@ -8913,6 +9143,13 @@ def cmd_config(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
 
+    # What security analysis runs for the language: not a YAML file of its
+    # own, but the question the three sections above leave open.
+    from .security_show import language_security_facts, language_security_text
+
+    security_facts = language_security_facts(lang)
+    merged["security_analysis"] = security_facts
+
     if fmt == "json":
         print(json.dumps(
             add_schema_envelope(merged, view="config", schema_version=READ_VIEW_SCHEMA_VERSION),
@@ -8925,7 +9162,11 @@ def cmd_config(args: argparse.Namespace) -> int:
         print(f"Configuration for: {lang}")
         print("=" * 40)
         for section_name, content in merged.items():
-            if content is None:
+            if section_name == "security_analysis":
+                print(f"\n{section_name}:")
+                for line in language_security_text(security_facts):
+                    print(line)
+            elif content is None:
                 print(f"\n{section_name}: (not configured)")
             else:
                 print(f"\n{section_name}:")
@@ -9868,7 +10109,7 @@ def _bfs_reachable(
 # -- repeat-finder: structural-clone / refactoring-lead detection (WI-vogij) ---
 
 # The kinds compared whether or not they carry a complexity figure (owner
-# rulings 1 and 3, 2026-12-13, WI-gifak): a class (only Python's analyzer
+# rulings 1 and 3 on WI-gifak): a class (only Python's analyzer
 # gives one a figure) and a function or method (an unmeasured one goes to the
 # unknown-complexity bucket, below). Any other node is compared exactly when
 # it carries a complexity figure: constructor, getter, setter, subscript,
@@ -10325,10 +10566,17 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     walk's figures (``reachable_functions``, the disclosure buckets, each
     candidate's ``reachability``) do not move.
 
+    A callable a runtime calls with no call the tree spells carries the
+    symbol fact ``called_by_runtime`` (who calls it: an XPCOM refcount or
+    QueryInterface member a macro made, a cycle-collection participant's
+    method). Unreached, it is withheld from ``dead_candidates`` and listed in
+    ``called_by_runtime_withheld`` (always present) with the fact as
+    ``called_by``, counted in ``summary.withheld_called_by_runtime``.
+
     What only withheld code reaches (a cross-language demotion, an override
-    of a reached method, a group with no call evidence) is withheld with it,
-    listed in ``withheld_reached_from_withheld`` with the rules it hangs from
-    (WI-jatob).
+    of a reached method, a group with no call evidence, a callable a runtime
+    calls) is withheld with it, listed in ``withheld_reached_from_withheld``
+    with the rules it hangs from (WI-jatob).
     """
     repo_root = Path(args.path).resolve()
 
@@ -10547,6 +10795,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         nodes, edges, production_keys | test_symbols,
     )
     withheld_no_evidence: list[dict[str, Any]] = []
+    withheld_called_by_runtime: list[dict[str, Any]] = []
     dead_candidates = []
     exclude_annotated = getattr(args, "exclude_annotated", False)
     exclude_exports = getattr(args, "exclude_exports", False)
@@ -10622,6 +10871,15 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 sc = node.get("supply_chain") or {}
                 if sc.get("is_exported"):
                     continue
+            # A callable a runtime calls with no call the tree spells (the
+            # symbol fact ``called_by_runtime``: an XPCOM refcount or
+            # QueryInterface member a macro made, called by smart pointers
+            # and XPCOM; a cycle-collection participant's method, called by
+            # the collector) is withheld with the fact as its reason: its
+            # caller is outside the tree, never a sign it is dead.
+            if (node.get("meta") or {}).get("called_by_runtime"):
+                withheld_called_by_runtime.append(node)
+                continue
             if group_of[sym_id] not in evidenced_groups:
                 withheld_no_evidence.append(node)
                 continue
@@ -10761,16 +11019,18 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 if n["id"] not in cross_lang_demoted_ids
             ]
 
-    # WI-jatob (owner 2026-12-04): what only withheld code reaches goes with
-    # it. A candidate the walk from the withheld callables reaches (a
+    # What only withheld code reaches goes with it (owner ruling on WI-jatob).
+    # A candidate the walk from the withheld callables reaches (a
     # cross-language demotion, an override of a reached method, a group with
-    # no call evidence) has no way in but through them: their reasoning
+    # no call evidence, a callable a runtime calls) has no way in but through
+    # them: their reasoning
     # covers it, as the second walk's does for code below an unresolved
     # call. Listed apart with the reasons it hangs from, never dropped.
     withheld_by_reason = {
         "cross_language": cross_lang_demoted_ids,
         "dispatch_inherited": dispatch_inherited_ids,
         "no_call_evidence": {n["id"] for n in withheld_no_evidence},
+        "called_by_runtime": {n["id"] for n in withheld_called_by_runtime},
     }
     through: dict[str, list[str]] = {}
     for reason, withheld_ids in sorted(withheld_by_reason.items()):
@@ -10807,8 +11067,8 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     withheld_unresolved_call = [n for n in dead_candidates if n["id"] in may_reach]
     dead_candidates = [n for n in dead_candidates if n["id"] not in may_reach]
 
-    # WI-jatob (owner 2026-12-04): the list stays whole and is shown most
-    # confident first (dead_code_structure). Ties fall to the signals of a
+    # The list stays whole and is shown most confident first
+    # (dead_code_structure; owner ruling on WI-jatob). Ties fall to the signals of a
     # missed cross-language edge, fewest first, then the larger function.
     hangs_off = candidate_roots(call_graph, {n["id"] for n in dead_candidates})
     mentions = name_mentions(dead_candidates, nodes, repo_root)
@@ -10934,6 +11194,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 # edge lands on any callable of their language and kind in
                 # this run. Not in dead_candidates or dead_percent.
                 "withheld_no_call_evidence": len(withheld_no_evidence),
+                "withheld_called_by_runtime": len(withheld_called_by_runtime),
                 # WI-foliz: unreached callables NOT reported because a walk
                 # that reads each unresolved call as a call of what its
                 # facts admit does reach them. Not in dead_candidates or
@@ -11011,6 +11272,21 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                     "id": n["id"],
                 }
                 for n in withheld_no_evidence
+            ],
+            # ALWAYS PRESENT, empty when no unreached callable carries the
+            # ``called_by_runtime`` fact; ``called_by`` is its reason.
+            "called_by_runtime_withheld": [
+                {
+                    "name": n.get("name", ""),
+                    "path": n.get("path", ""),
+                    "language": n.get("language", ""),
+                    "kind": n.get("kind", ""),
+                    "line_span": n.get("line_span"),
+                    "span": n.get("span"),
+                    "id": n["id"],
+                    "called_by": n["meta"]["called_by_runtime"],
+                }
+                for n in withheld_called_by_runtime
             ],
             # WI-foliz. ALWAYS PRESENT, empty when no unreached callable is
             # reached through an unresolved call: "nothing was withheld" and
@@ -11096,6 +11372,11 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         # WI-konil, unconditionally for the same reason: a reader must be
         # able to tell "nothing was withheld" from "this view does not say".
         print(f"  withheld, no call evidence:      {len(withheld_no_evidence)}")
+        print(f"  withheld, called by a runtime:   {len(withheld_called_by_runtime)}")
+        for called_by, count in sorted(Counter(
+            n["meta"]["called_by_runtime"] for n in withheld_called_by_runtime
+        ).items()):
+            print(f"    {called_by}: {count}")
         for group in no_evidence_groups:
             print(
                 f"    {group['language']} {group['kind']}: {group['withheld']} of "
@@ -11417,7 +11698,21 @@ Workflow:
   1. hypergumbo survey .    → creates survey.json
   2. hypergumbo search X    → find symbols matching "X"
   3. hypergumbo explain X   → show callers/callees of symbol "X"
-  4. hypergumbo slice       → extract subgraph from entry point"""
+  4. hypergumbo slice       → extract subgraph from entry point
+
+Security review (what the code does with the outside world):
+  hypergumbo io-boundaries .
+      Every call that reaches the filesystem, the network, a subprocess,
+      the environment or IPC, grouped by type
+  hypergumbo verify-claims --show example-claims > claims.yaml
+  hypergumbo verify-claims --claims claims.yaml .
+      Where untrusted input or a secret reaches a sink you forbid, with the
+      route of each flow (exit 1 = a claim is violated)
+  hypergumbo explain NAME
+      Who calls NAME and what it calls, with lines
+  hypergumbo verify-claims --help
+      The claim format, every label and zone, how to add your own sources
+      and sinks, and how far a flow is followed in each language"""
 
     main_epilog = """\
 Examples:
@@ -11437,7 +11732,9 @@ Token budget guidelines (for sketch):
 For more help on a command: hypergumbo <command> --help
 For help on ALL commands:   hypergumbo --help --all"""
 
-    p = argparse.ArgumentParser(
+    # Typed as the base class: _SubParsersAction is invariant in its parser
+    # type, and the subcommand helpers take ArgumentParser's.
+    p: argparse.ArgumentParser = _HypergumboParser(
         prog="hypergumbo",
         description=main_description,
         epilog=main_epilog,
@@ -12022,7 +12319,7 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
         "--dataflow",
         action="store_true",
         help="Only follow edges where a write/mutate at the source connects to "
-             "a read at the destination (ADR-0015). Produces tighter slices of "
+             "a read at the destination. Produces tighter slices of "
              "actual data dependencies. Edges without access_mode metadata are "
              "still followed.",
     )
@@ -12402,8 +12699,8 @@ The output begins with passes suggested for your current directory."""
         "backend-agreement",
         help=(
             "Measure how two backends agree on one language, from a survey "
-            "artifact's provenance slot (the only evidence that may change an "
-            "arbitration default, ADR-0057 §5)"
+            "artifact's provenance slot (the only evidence that may change "
+            "which backend wins by default)"
         ),
     )
     p_agree.add_argument("artifact", metavar="ARTIFACT", help="A survey artifact (JSON)")
@@ -12603,7 +12900,7 @@ Clearing it forces re-analysis on next run (slower but ensures fresh results).""
         "test-coverage and\n"
         "dead-code-maybe) are the non-test function/method symbols, "
         "excluding\n"
-        "ADR-0031 synthetic linker stand-ins.  dead = production - reachable."
+        "the stand-in nodes linkers add for calls they cannot bind.  dead = production - reachable."
     )
     dead_code_epilog = production_fn_doc + (
         "\n\nAn unreached function is reported only where the run can see "
@@ -13000,11 +13297,36 @@ Examples:
 
 Identifies call edges that reach I/O primitives (filesystem, network,
 subprocess, environment) and groups them by boundary type. Test files
-are excluded by default — pass --include-tests to see them. See ADR-0016."""
+are excluded by default — pass --include-tests to see them.
+
+Reading the output:
+  [tier-N NAME]  The supply-chain tier of the code the call lands in:
+                 1 first_party, 2 internal_dep, 3 external_dep, 4 derived.
+                 `[tier-3 external_dep]` is a call into code outside the
+                 repository: a dependency or the standard library.
+  [HIGH RISK]    The call launches another program (subprocess boundary
+                 only). A mark for triage, not a finding.
+  I/O unknown    The external_potential bucket: calls into code that was not
+                 analysed and that no catalogue row classifies. Their I/O is
+                 unknown, not absent, so they are listed apart from the
+                 total; --show-external-potential lists each call.
+  The call shown is the one the catalogue classifies. A call on an object
+  whose type the analysis could not determine is not classified, so a server
+  may appear where its socket is set up (accept, createServer) and not at
+  each later read.
+
+A --boundary or --primitive value that names nothing exits 2 and says what
+it could have been; an empty result therefore means no such call was found.
+
+  hypergumbo verify-claims --show boundaries   What each boundary type means
+  hypergumbo catalog-inventory                 Which languages have an I/O
+                                               catalogue, and which are partial
+  hypergumbo explain NAME                      Who calls NAME (`slice` writes a
+                                               JSON subgraph for tools)"""
 
     p_io = sub.add_parser(
         "io-boundaries",
-        help="Show I/O boundary map (ADR-0016)",
+        help="Show every call that reaches the filesystem, network, subprocesses, the environment or IPC",
         epilog=io_boundaries_epilog,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -13014,7 +13336,7 @@ are excluded by default — pass --include-tests to see them. See ADR-0016."""
         "--format",
         choices=["text", "json"],
         default="text",
-        help="Output format (default: text). The canonical read-view spelling.",
+        help="Output format (default: text).",
     )
     p_io.add_argument(
         "--json",
@@ -13086,11 +13408,14 @@ are excluded by default — pass --include-tests to see them. See ADR-0016."""
     # hypergumbo verify-claims
     p_config = sub.add_parser(
         "config",
-        help="Show per-language configuration (dataflow, IO, function summaries)",
+        help="Show per-language configuration (dataflow, IO, taint, function summaries)",
         epilog=(
             "`config` prints the built-in per-language analysis configuration "
             "(dataflow patterns, I/O primitives, function summaries) that ships "
-            "with hypergumbo for the named LANGUAGE. It does not analyze a "
+            "with hypergumbo for the named LANGUAGE. Its security section says "
+            "how far verify-claims follows a value in that language (the value "
+            "walk, the call path only, or not at all) and lists the taint "
+            "sources, sinks and sanitizers loaded for it. It does not analyze a "
             "repository or read a behavior-map substrate, so it accepts neither "
             "a path nor `--input` (unlike the analysis subcommands)."
         ),
@@ -13179,6 +13504,17 @@ are excluded by default — pass --include-tests to see them. See ADR-0016."""
         default="text",
         help="Output format (default: text)",
     )
+    p_cat_inv.add_argument(
+        "--guide",
+        action="store_true",
+        help=(
+            "Print the catalogue guide and exit: every catalogue family, "
+            "which you may extend and where your files go, the tiers "
+            "(shipped, community, yours) and how to add a row. The same page "
+            "as docs/CATALOGUES.md in the repository, rendered from this "
+            "installation."
+        ),
+    )
     p_cat_inv.set_defaults(func=cmd_catalog_inventory)
 
     verify_claims_epilog = """\
@@ -13188,22 +13524,33 @@ Claims file format (YAML):
     - id: SC-001                  # required: unique identifier
       text: No network sends      # required: human-readable description
       constraint:                 # one of two constraint shapes:
-        # (a) boundary constraint (ADR-0016):
+        # (a) boundary constraint:
         boundary: net_send        #   a value from the list below
-        must_not_exist: true
-        # max_chains: 5
-        # (b) taint-flow constraint (ADR-0017):
+        must_not_exist: true      #   or max_chains: N
+        # (b) taint-flow constraint:
         # taint_flow:
         #   source_taint: untrusted_input
         #   prohibited_sink_zone: host_fs
-        #   allowed_sanitizers: []
+
+A boundary constraint counts chains: a chain is one function's call to one
+I/O primitive of that type (`hypergumbo io-boundaries --boundary TYPE`
+counts them per primitive). `must_not_exist: true` holds when there are none; `max_chains:
+N` holds when there are N or fewer. Give one of the two: a claim with
+neither (or with `must_not_exist: false` alone) checks nothing and ends
+`inconclusive`. A taint-flow constraint holds when no value carrying
+`source_taint` reaches a call in `prohibited_sink_zone` without passing a
+sanitizer. Sanitizers come from catalogue files (below); the key
+`allowed_sanitizers:` is accepted for older claims files and not read.
 
 """ + _verify_claims_boundary_vocabulary_help() + """
 A top-level `extra_catalogs:` key may name extra catalogue files --
 `io_primitives`, `sources`, `sinks`, `sanitizers` (see --io-primitives and
 --taint-sources/--taint-sinks/--taint-sanitizers). Your persistent
 taint model belongs in $XDG_CONFIG_HOME/hypergumbo/taint_sources.d/,
-taint_sinks.d/ and taint_sanitizers.d/; see docs/CATALOGUES.md.
+taint_sinks.d/ and taint_sanitizers.d/; `hypergumbo catalog-inventory
+--guide` prints the catalogue guide.
+
+@@TAINT-VOCABULARY@@
 
 The claims file is validated up front: a malformed YAML, an unexpected
 shape, an unknown field name, a field of the wrong type, or a boundary value
@@ -13216,48 +13563,85 @@ no claims, a catalogue that does not load, a bad argument), reported before
 any verdict; 3 = at least one `confirmed_with_caveats` (and none violated or
 inconclusive); 4 = at least one inconclusive (and none violated). When
 verdicts differ, violated wins, then inconclusive, then caveats. Every
-command shares two more: 70 = internal error (a bug in hypergumbo); 141 =
-broken pipe (the reader of stdout went away).
+command shares three more: 70 = internal error (a bug in hypergumbo); 75 =
+out of memory (the run stopped below HYPERGUMBO_MIN_MEMORY_MB of headroom,
+or an allocation failed; nothing was checked); 141 = broken pipe (the reader
+of stdout went away).
 
-Exit 4 is not a pass: the claim was not checked.
+Exit 4 is not a pass: the claim was not checked, so a clean result on it
+says nothing. The verdict says why after `NOT CONFIRMED:`, and the cause is
+one of these:
+  - the code calls into a library no catalogue row classifies (the commonest:
+    hypergumbo's own rows cover the standard library, so `boto3.client(...)`
+    is unexamined until a row says what it does). Declare its I/O in a file
+    under $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/ (`hypergumbo
+    catalog-inventory --guide`, "Adding your own rows"); `hypergumbo
+    init-catalogs` copies the shipped community rows there, which count once
+    you delete a file's `provenance: community` line and so vouch for it;
+  - a language in the repository has no I/O or taint catalogue, or its
+    analyzer produced no calls (the run names it on stderr; `hypergumbo
+    catalog-inventory` lists the languages covered);
+  - the analysis found no calls at all (an empty path, or files no analyzer
+    read);
+  - the claim has no constraint it can check (see the claims file format).
 
-Exit 3 means every claim held, but at least one held on something you have to
-see for yourself. FOUR things raise it, in two families.
-
-The claim rested on catalogue data that did not ship with hypergumbo -- a
-`--taint-*` flag, the claims file's `extra_catalogs:`, or your own channel
-directories:
-  - a sanitizer from there was credited with removing a flow the tool would
-    otherwise have reported;
-  - a row from there DISPLACED a shipped catalogue row that could have
-    produced evidence for this very claim.
-
-Or the analysis looked and could not adjudicate what it saw:
-  - control leaves this process at named call sites, and hypergumbo cannot see
-    inside a launched program (ADR-0016 s4);
-  - a method the catalogue declares FOR THE CLAIMED BOUNDARY is called on a
-    receiver whose type could not be determined -- `sock.sendall(payload)`
-    where `sock` is an unannotated parameter -- so those calls were never
-    decided either way.
+@@EXIT-3@@
 
 In every case the verdict names the entries or the sites, and the JSON envelope
 carries them under each verdict's `caveats`.
 
-A gate written `verify-claims ... || exit 1` therefore FAILS on exit 3 where it
-used to pass. That is deliberate and fail-closed. Read 3 as "held, but here is
+A gate written `verify-claims ... || exit 1` therefore fails on exit 3 as well
+as on 1 and 4. That is deliberate and fail-closed. Read 3 as "held, but here is
 what I could not check" -- and decide per repository whether that is acceptable.
 """
+    from .security_help import exit3_help
+
+    verify_claims_epilog = verify_claims_epilog.replace(
+        "@@EXIT-3@@", exit3_help())
     p_vc = sub.add_parser(
         "verify-claims",
         help="Verify security claims against I/O boundary map and taint flow",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=verify_claims_epilog,
     )
+    from .security_help import (
+        EPILOG_MARKER,
+        SHOW_TOPIC_SUMMARY,
+        install_lazy_epilog,
+    )
+
+    assert EPILOG_MARKER in verify_claims_epilog
+
+    def _taint_vocabulary_help() -> str:
+        from .security_help import taint_vocabulary_help
+
+        return taint_vocabulary_help()
+
+    # The taint block needs the taint catalogue, which nothing else loads at
+    # start-up: built when this help is printed, never when the parser is.
+    install_lazy_epilog(p_vc, _taint_vocabulary_help)
     p_vc.add_argument(
         "--claims",
-        required=True,
         metavar="FILE",
-        help="YAML file with security claims to verify",
+        help=(
+            "YAML file with security claims to verify. Required, except "
+            "with --show."
+        ),
+    )
+    p_vc.add_argument(
+        "--show",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="TOPIC",
+        help=(
+            "Print one of the documents that ship with hypergumbo and exit; "
+            "needs no claims file, repository or network. TOPIC is one of: "
+            + "; ".join(
+                f"{topic} ({summary})"
+                for topic, summary in SHOW_TOPIC_SUMMARY.items())
+            + ". With no TOPIC, lists them."
+        ),
     )
     _add_path_argument(p_vc)
     _add_input_argument(p_vc)
@@ -13265,7 +13649,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
         "--format",
         choices=["text", "json"],
         default="text",
-        help="Output format (default: text). The canonical read-view spelling.",
+        help="Output format (default: text).",
     )
     p_vc.add_argument(
         "--json",
@@ -13279,9 +13663,26 @@ what I could not check" -- and decide per repository whether that is acceptable.
             "Do not load community catalogue rows: the community I/O "
             "overlays that ship with hypergumbo, any overlay declaring "
             "provenance: community, and the community taint and "
-            "function-summary files (ADR-0061). They are third-party rows "
+            "function-summary files. They are third-party rows "
             "hypergumbo distributes and discloses but does not vouch for; a "
             "verdict reached with them is disclosed as such."
+        ),
+    )
+    p_vc.add_argument(
+        "--taint-overlay",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Load a shipped opt-in taint overlay for this run. Repeatable. "
+            "An overlay describes one code base's conventions and is never "
+            "loaded unless named: gecko_ipc treats a value read from a Gecko "
+            "IPC message (ReadParam, ReadIPDLParam, ParamTraits<T>::Read) as "
+            "an ipc_message source and a raw copy (memcpy, memmove, PodCopy) "
+            "as a raw_memory_copy sink. `--show overlays` lists every "
+            "shipped overlay with all its labels and zones; you cannot add "
+            "one. Its rows are community rows (`hypergumbo catalog-inventory "
+            "--guide`)."
         ),
     )
     p_vc.add_argument(
@@ -13318,14 +13719,25 @@ what I could not check" -- and decide per repository whether that is acceptable.
         ),
     )
     p_vc.add_argument(
+        "--brief",
+        action="store_true",
+        help=(
+            "Shorter text output: verdicts, the route of each flow and any "
+            "catalogue row of yours that matched nothing. Leaves out the "
+            "data-flow coverage and catalogue notes (one line says so) and "
+            "prints a reason or caveat shared by several claims once. No "
+            "effect on --format json or on the exit code."
+        ),
+    )
+    p_vc.add_argument(
         "--include-non-production-sources",
         action="store_true",
         help=(
             "Count taint flows whose SOURCE is test, fixture or migration "
             "code against taint claims. Off by default: a test "
             "that opens a listener is not a network-exposure finding about "
-            "the product, and because a claim verdict is a disjunction a "
-            "single such flow held whole claims at 'violated'. Excluded "
+            "the product, and one such flow is enough to make a whole claim "
+            "'violated'. Excluded "
             "flows are always disclosed per-verdict in 'excluded_flows', "
             "never silently dropped."
         ),
@@ -13956,12 +14368,12 @@ def _emit_handler_slices(
 
         node_ids_set = set(result.node_ids)
         edge_ids_set = set(result.edge_ids)
-        inline_nodes = [
-            n for n in behavior_map.get("nodes", []) if n.get("id") in node_ids_set
-        ]
-        inline_edges = [
-            e for e in behavior_map.get("edges", []) if e.get("id") in edge_ids_set
-        ]
+        inline_nodes = select_dicts(
+            behavior_map.get("nodes", []), ("id",), node_ids_set.__contains__,
+        )
+        inline_edges = select_dicts(
+            behavior_map.get("edges", []), ("id",), edge_ids_set.__contains__,
+        )
 
         # Append the spec-shape entry to behavior_map["features"] (index-only;
         # WI-bujim). Full denormalized slice content
@@ -14031,8 +14443,9 @@ def _emit_handler_slices(
     return written
 
 
-# _relativize_ir_paths lives in finalize.py (it is finalize sub-step 1's logic, run once at
-# Phase B below and again as an idempotent backstop inside finalize()). Imported at the top.
+# _relativize_ir_paths lives in finalize.py (it is finalize sub-step 1's logic, run at
+# Phase B below, again after the linkers, and as an idempotent backstop inside
+# finalize()). Imported at the top.
 
 
 # RCT-pinned surface — see tests/test_rct_public_api_pinned.py before changing parameter names or defaults.
@@ -14392,8 +14805,25 @@ def run_survey(
     framework_pattern_counts: dict[str, int] = {}
     enrich_symbols(
         all_symbols, detected_frameworks, all_usage_contexts,
-        report=framework_pattern_counts,
+        report=framework_pattern_counts, edges=all_edges,
     )
+    # An analyzer's route marker is a route only with a web framework of its
+    # language declared (convention languages) or imported into its file
+    # (route_evidence); the rest go, with their edges, before anything reads
+    # them as routes. Declared means in a manifest: a framework the profile
+    # moved to dev_frameworks for want of an import is declared still (a
+    # Phoenix router's `use AppWeb, :router` imports no Phoenix module).
+    from .route_evidence import drop_unevidenced_route_markers
+    _unevidenced = drop_unevidenced_route_markers(
+        all_symbols, all_edges, all_usage_contexts,
+        detected_frameworks | set(profile.dev_frameworks),
+    )
+    if _unevidenced:
+        all_symbols[:] = [s for s in all_symbols if s.id not in _unevidenced]
+        all_edges[:] = [
+            e for e in all_edges
+            if e.src not in _unevidenced and e.dst not in _unevidenced
+        ]
     _fp_clock.read().stamp(_fp_run)
     _fp_matched = [n for n in framework_pattern_counts.values() if n]
     _fp_run.silence_reason = "" if _fp_matched else silence_reason_for_candidates(_fp_matched)
@@ -14483,16 +14913,22 @@ def run_survey(
             analysis_runs.append(linker_result.run.to_dict())
         all_symbols.extend(linker_result.symbols)
         all_edges.extend(linker_result.edges)
+    # Linkers mint ids from absolute paths too (openapi: the spec's path):
+    # made relative here, before anything (a fingerprint, an edge key) is
+    # derived from them.
+    _relativize_ir_paths(repo_root, all_symbols, all_edges, all_usage_contexts)
 
     # Normalize linker-produced symbol/usage-context paths (same as analyzers
-    # in run_all_analyzers — linkers can also produce absolute paths).
+    # in run_all_analyzers). The call above has stripped the root as
+    # ``str(repo_root)``; what is left to strip here is the root spelled with
+    # forward slashes where ``str(repo_root)`` holds backslashes.
     from .paths import normalize_path as _norm_path
 
     _root_prefix = _norm_path(str(repo_root)).rstrip("/") + "/"
     for sym in all_symbols:
         normed = _norm_path(sym.path)
         if normed.startswith(_root_prefix):
-            sym.path = normed[len(_root_prefix):]
+            sym.path = normed[len(_root_prefix):]  # pragma: no cover
     for uc in all_usage_contexts:
         normed = _norm_path(uc.path)
         if normed.startswith(_root_prefix):
@@ -14884,7 +15320,10 @@ def run_survey(
         else:
             budget_base = str(out_path)
 
-        # Generate each budget file from full behavior map
+        # Generate each budget file from full behavior map. The tiers share
+        # what they derive from the symbols and edges alone.
+        from .compact import TierInputs
+        tier_inputs = TierInputs(all_symbols, all_edges)
         for budget_spec in budget_specs:
             try:
                 target_tokens = parse_tier_spec(budget_spec)
@@ -14892,7 +15331,8 @@ def run_survey(
                 if gzip_output:
                     budget_path = Path(str(budget_path) + ".gz")
                 tiered_map = format_tiered_behavior_map(
-                    behavior_map, all_symbols, all_edges, target_tokens
+                    behavior_map, all_symbols, all_edges, target_tokens,
+                    inputs=tier_inputs,
                 )
                 if tiered_map["tier_tokens_used"] > target_tokens:
                     # One node is left and the file is still over: what does
@@ -14925,6 +15365,9 @@ def run_survey(
             except ValueError:
                 # Skip invalid tier specs silently
                 pass
+        # The shared inputs hold the symbols and edges and their
+        # centralities; let them go with the tiers.
+        del tier_inputs
 
     # Apply compact mode if requested (modifies main output only)
     if compact:
@@ -14944,7 +15387,7 @@ def run_survey(
     # format_compact_behavior_map preserves finalize's validation_report (and analysis_runs)
     # through the projection — it strips only the heavy usage_contexts / sketch_precomputed
     # / request_ingress blocks (WI-judun), so the quality signal survives compact. The shrink-only ratchet gate
-    # is tests/test_validation_report_empty.py.
+    # is packages/hypergumbo-core/tests/test_validation_report_empty.py.
     from .spec_validator import emit_stderr_summary
     emit_stderr_summary(_fin_ctx.violations)
 
@@ -14967,6 +15410,15 @@ def run_survey(
         (behavior_map.get("limits") or {}).get("skipped_passes", []),
         ran=len(behavior_map.get("analysis_runs", [])),
     )
+
+    # The files no pass could finish (an exception while reading one file
+    # skips that file, not the pass): the same honesty, one level down.
+    from .analyze.base import failed_file_summary
+    _failed_line = failed_file_summary(
+        (behavior_map.get("limits") or {}).get("failed_files", []),
+    )
+    if _failed_line is not None:
+        sys.stderr.write(_failed_line + "\n")
 
     # The THIRD outcome (WI-mamiv, WI-didag). The two lines above report two
     # populations; the WI-didil contract says every registered analyzer lands
@@ -14995,10 +15447,10 @@ def run_survey(
         get_default_catalog().passes, behavior_map.get("analysis_runs", []),
     )
 
-    # Free memory: Symbol/Edge objects no longer needed after tier/compact processing
-    # All data is now in behavior_map as dicts. The deletions release the
-    # lists by reference counting; the collection after them is for cycles,
-    # and is forced on a very large graph only (_collect_if_large).
+    # Drop this function's references: behavior_map["nodes"] / ["edges"] hold the
+    # Symbols and Edges themselves (record_dicts.RecordDicts), and the writer makes
+    # each one's dict as it writes it. The collection after the deletions is for
+    # cycles, and is forced on a very large graph only (_collect_if_large).
     _graph_size = len(all_symbols) + len(all_edges)
     del all_symbols
     del all_edges
@@ -15072,6 +15524,33 @@ def print_all_help(parser: argparse.ArgumentParser) -> None:
         subparser.print_help()
 
 
+class _HypergumboParser(argparse.ArgumentParser):
+    """An ArgumentParser whose help and usage writes let a broken pipe out.
+
+    argparse writes help, usage and errors through ``_print_message``, which
+    on Python 3.11+ swallows any ``OSError`` from the write. A text that
+    fits the stream's buffer is still answered: the write lands in the
+    buffer and ``main``'s flush meets the dead pipe. A text larger than the
+    buffer (``hypergumbo --help`` past 8 KiB, every long subcommand help) is
+    written through at once, the ``BrokenPipeError`` is swallowed, the
+    buffer is left empty, and the run exited 0 into a pipe nobody read.
+    Letting ``BrokenPipeError`` out sends every size to ``main``'s
+    broken-pipe arm, as Python 3.10's argparse already did; any other write
+    error is still swallowed as argparse intends. Subcommand parsers are
+    built from the parent's class, so one override covers the whole CLI.
+    """
+
+    def _print_message(self, message: str, file: Any = None) -> None:
+        if not message:
+            return
+        try:
+            (file or sys.stderr).write(message)
+        except BrokenPipeError:
+            raise
+        except (AttributeError, OSError):
+            pass
+
+
 def _silence_broken_std_streams() -> bool:
     """Flush stdout and stderr; point each one whose pipe is broken at /dev/null.
 
@@ -15114,7 +15593,7 @@ def _point_stream_at_devnull(stream: Any) -> None:
         pass
 
 
-#: ``main``'s two exit codes of its own, set once for every command
+#: ``main``'s exit codes of its own, set once for every command
 #: (history: WI-nidun). A command answers with 0..4 --
 #: verify-claims' 1 is ``violated``, and ``add-extras --check`` uses 1 as
 #: an answer too -- so a crash or a reader leaving the pipe must not share a
@@ -15124,6 +15603,31 @@ def _point_stream_at_devnull(stream: Any) -> None:
 #: whether Python caught the ``BrokenPipeError`` or the signal did.
 EXIT_INTERNAL_ERROR = 70
 EXIT_BROKEN_PIPE = 141
+#: The run stopped because memory ran out: the guard between an analyzer's
+#: files found less headroom than ``HYPERGUMBO_MIN_MEMORY_MB``
+#: (``MemoryPressureError``), or an allocation failed (``MemoryError``). 75 is
+#: ``EX_TEMPFAIL`` from ``sysexits.h`` ("temporary failure, retry later"): the
+#: same command can succeed with more memory, and it is neither bad input (2)
+#: nor a bug (70). A run that ends here writes no map.
+EXIT_OUT_OF_MEMORY = 75
+
+
+def _out_of_memory_message(exc: MemoryError) -> str:
+    """The stderr lines for a run stopped by ``EXIT_OUT_OF_MEMORY``."""
+    from .analyze.base import MemoryPressureError
+
+    if isinstance(exc, MemoryPressureError):
+        return (
+            f"hypergumbo: error: stopped: out of memory. {exc}\n"
+            "The run did not finish, and its behavior map was not written."
+        )
+    detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+    return (
+        f"hypergumbo: error: stopped: out of memory ({detail}).\n"
+        "The run did not finish. HYPERGUMBO_MIN_MEMORY_MB (default 512) is the "
+        "headroom in MB below which a run stops between files before memory "
+        "runs out; a higher value stops it earlier."
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -15142,18 +15646,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     /dev/null (``_silence_broken_std_streams``); a healthy one keeps the
     command's answer, and a ``SystemExit`` propagates unchanged.
     """
+    # SIGUSR1 reports progress for the whole command instead of killing it
+    # (run_status.install_sigusr1); the caller's handler is back on return.
+    sigusr1 = run_status.install_sigusr1()
     try:
-        result = _main(argv)
-    except BrokenPipeError:
-        _silence_broken_std_streams()
-        return EXIT_BROKEN_PIPE
-    except SystemExit:
+        try:
+            result = _main(argv)
+        except BrokenPipeError:
+            _silence_broken_std_streams()
+            return EXIT_BROKEN_PIPE
+        except SystemExit:
+            if _silence_broken_std_streams():
+                return EXIT_BROKEN_PIPE
+            raise
         if _silence_broken_std_streams():
             return EXIT_BROKEN_PIPE
-        raise
-    if _silence_broken_std_streams():
-        return EXIT_BROKEN_PIPE
-    return result
+        return result
+    finally:
+        run_status.restore_sigusr1(sigusr1)
 
 
 def _main(argv: Optional[List[str]]) -> int:
@@ -15313,8 +15823,8 @@ def _unresolvable_path(named: str) -> Optional[str]:
     ``Path.resolve`` differs by version: up to 3.12 non-strict ``resolve``
     raises on a loop, from 3.13 it returns a path. ``os.stat`` fails with
     ``ELOOP`` on every version. Any other failure (``ENOENT`` for a path
-    that does not exist, ``ENOTDIR``) is not this refusal: the command says
-    what it says about such a path, as before. ``_main`` keeps a guard for
+    that does not exist, ``ENOTDIR``) is not this refusal: it returns None and
+    the command reports such a path itself. ``_main`` keeps a guard for
     ``resolve`` raising as well.
     """
     try:
@@ -15354,6 +15864,18 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
     # A backend that runs the repository's code needs an answer before the
     # command looks for a cached survey: which backends run is part of that
     # cache's key. With --input nothing is analysed, so nothing is asked.
+    # The worker settings are read before anything is analysed: read first
+    # inside a pass, a bad value only crashed that pass, and the run
+    # finished at exit 0 without the languages that fork (WI-jakih).
+    if args.func in _commands_that_analyse():
+        from .forked_workers import check_settings
+
+        try:
+            check_settings()
+        except ValueError as exc:
+            print(f"hypergumbo: error: {exc}", file=sys.stderr)
+            return 2
+
     if args.func in _commands_that_analyse() and not getattr(args, "input", None):
         from .backend_consent import BackendConsentNeeded, settle_code_running_backends
 
@@ -15379,9 +15901,9 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
     try:
         result = args.func(args)
         # ADR-0047 ruling 9's offer is NOT made here (WI-kipid): a prompt
-        # after every subcommand blocked the end of a long analysis the user
-        # may have walked away from, and asked about something unrelated to
-        # the command. init-catalogs, the catalogue command, makes it.
+        # after every subcommand would block the end of a long analysis the
+        # user may have walked away from, and ask about something unrelated
+        # to the command. init-catalogs, the catalogue command, makes it.
         # ``main`` flushes both streams after this returns, while a closed
         # downstream pipe can still be answered with 141 (INV-vopuh).
         return result
@@ -15404,6 +15926,14 @@ def _dispatch(args: argparse.Namespace, backend_choices: list[str], debug_flag: 
         # WI-himas.)
         print(f"Error: {exc}", file=sys.stderr)
         return 2
+    except MemoryError as exc:
+        # The machine ran out of memory (the guard's MemoryPressureError, or
+        # an allocation that failed). Not a bug, so not the safety net's 70,
+        # and not contained anywhere on the run's path: a partial map written
+        # at exit 0 would read as a repository with no calls. One message naming
+        # where and how much, and a code of its own.
+        print(_out_of_memory_message(exc), file=sys.stderr)
+        return EXIT_OUT_OF_MEMORY
     except BrokenPipeError:
         # The downstream reader closed a pipe (e.g. ``... | head``). Not an
         # internal error: ``main`` answers it with 141 (a reader leaving

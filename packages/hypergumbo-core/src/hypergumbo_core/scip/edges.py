@@ -15,8 +15,8 @@ Relationship and as a reference Occurrence. The pass reads each
 Document's occurrences to find the references after the type's name and
 before its first member's Definition, drops such a ``references`` edge
 when the type has an ``implements`` / ``extends`` relationship edge to the
-same target, and moves that relationship edge from line 0 to the line of
-the type's name, its id re-minted. Given the source text, the keyword
+same target, and puts that relationship edge on the line of the type's
+name, its id re-minted. Given the source text, the keyword
 before the token names the relationship, and a heritage token naming a
 type with no relationship to absorb it becomes that keyword's edge
 itself. The scope bullets below are about :func:`scip_index_to_edges`.
@@ -107,6 +107,33 @@ produces nothing (WI-jikok / INV-kukiz): :mod:`.index` does not mint
 locals, so the edge would name an endpoint no Symbol carries. The same
 predicate guards :mod:`.calls`; rust-analyzer leaves ``relationships``
 empty, so this arm is a contract for the other SCIP emitters.
+
+Line:
+
+A Relationship carries no position; the record that states it does. Every
+edge is on the line of its SOURCE record's own Definition occurrence (the
+one :func:`.index.placed_definitions` pairs with the record, where the
+edge's source node is minted), 1-indexed: the line the type or method is
+named on. That is the line the syntax arms give the same edge, which the
+merge pass needs to read two producers' accounts of one relationship as one
+site (``analyze/merge_producers``, ``_second_accounts``). The TypeScript and
+Python arms put ``extends`` / ``implements`` on the type's span start, which
+is its name's line on decorated, documented and multi-line declarations (a
+decorator or a comment above it is not in the span, and the name is on the
+header's first line); Solidity, the one syntax producer of ``overrides``,
+puts it on the overriding method's first line, its name's. The Java arm
+puts a heritage edge on its token's line, which is the name's when the
+header is on one line and a later line when ``extends`` / ``implements``
+starts a line of its own: that case stays two sites.
+
+A record with no Definition of its own in its Document is placed nowhere:
+:mod:`.index` mints no node from it, and its relationships are written as
+no edge, never as one on line 0 (``docs/schema.json``: an edge's ``line``
+is at least 1). SCIP lists a symbol's record in the Document that defines
+it, so the record there states the relationship and gives it its place; a
+Definition whose ``range`` is not 3 or 4 integers is no place either. No
+recorded index holds either case (0 of the 29 relationships of the eight
+committed recordings).
 
 Symbol resolution:
 
@@ -247,10 +274,19 @@ def scip_index_to_edges(
             src_raw = sym_info.symbol
             if is_local_symbol(src_raw):
                 continue
+            # The record's relationships are written where it is declared:
+            # its own Definition. A record with none is placed nowhere, and
+            # its relationships are written as no edge (module docstring,
+            # "Line").
+            if placed is None:
+                continue
+            name = _parse_range(list(placed.range))
+            if name is None:
+                continue
+            line = name[0] + 1
             src_resolved = resolve_node(
                 resolve_symbol, src_raw, doc.relative_path,
-                defined_at(placed.range)
-                if placed is not None and counts.get(src_raw, 0) > 1 else None,
+                defined_at(placed.range) if counts.get(src_raw, 0) > 1 else None,
             )
             if src_resolved is None:
                 continue
@@ -278,7 +314,7 @@ def scip_index_to_edges(
                         src=src_resolved,
                         dst=dst_resolved,
                         edge_type=edge_type,
-                        line=0,
+                        line=line,
                         origin="scip",
                         evidence_type=_SCIP_EVIDENCE_TYPE,
                         confidence=_SCIP_EDGE_CONFIDENCE,
@@ -379,15 +415,16 @@ def absorb_heritage_references(
 
     ``class MyService implements IService`` names ``IService`` once, and SCIP
     reports it twice: as the Relationship :func:`scip_index_to_edges` turns
-    into ``implements`` or ``extends`` (with no position: ``line`` 0), and as
+    into ``implements`` or ``extends`` (on the line of the type's name), and as
     an Occurrence :func:`.calls.scip_index_to_call_edges` attributes to the
     class as ``references`` (the class is the innermost Definition around
     it). One token is one edge. A ``references`` occurrence edge is absorbed
     into the relationship edge on the same endpoints ONLY when its source is
     the type itself, not a member, and its token lies in the type's heritage
-    (after the type's name, before its first member's Definition). The 0
-    becomes the line of the TYPE'S NAME, and the id is re-minted by the
-    producer's rule. The name's line, not the token's: the TypeScript syntax
+    (after the type's name, before its first member's Definition). The kept
+    edge is on the line of the TYPE'S NAME whose header holds the token, and
+    the id is re-minted by the producer's rule. The name's line, not the
+    token's: the TypeScript syntax
     arm puts a heritage edge on the declaration's line, and the merge pass
     reads two producers' edges as one site only on one line. On a header
     written over several lines (``class MyService`` / ``extends Base`` /

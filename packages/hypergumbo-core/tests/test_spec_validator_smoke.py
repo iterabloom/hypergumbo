@@ -370,6 +370,25 @@ def test_axis_conformance_qualified_name_separator_mismatch() -> None:
     assert matched[0].axis == "qualified-name"
 
 
+def test_axis_conformance_qualified_name_separator_inside_arguments() -> None:
+    """A C++ template argument is no segment: the ``...`` of ``Tp<Args...>``
+    is not a wrong separator, and a dot outside the arguments still is."""
+    from hypergumbo_core.symbol_kinds import all_symbol_kind_names
+
+    def flagged(name: str) -> bool:
+        sym = _FakeSym(
+            id="cpp:a.h:1-1:x:struct", kind=next(iter(all_symbol_kind_names())),
+            language="cpp", discovery_language=None, protocol_origin=None, origin=[],
+            qualified_name=name,
+        )
+        return any(
+            v.field_name == "Symbol.qualified_name" for v in validate_ir([sym], [], [])
+        )
+
+    assert not flagged("Tp<Args...>")
+    assert flagged("ns.Tp<a::B>")
+
+
 def test_axis_conformance_qualified_name_unqualified_is_legal() -> None:
     """A single-segment qualified_name (no separator) is legal — the
     name is unqualified, which is a permitted state."""

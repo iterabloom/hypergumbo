@@ -55,15 +55,70 @@ def test_masker_populates_cache_on_miss(tmp_path: Path) -> None:
         reset_active_parse_cache(token)
 
 
-def test_masker_reuses_cached_tree() -> None:
-    """If a tree is pre-populated in the cache, the parser is not invoked."""
+def test_masker_caches_ranges_not_the_tree() -> None:
+    """The cache keeps the byte ranges a parse found, never the tree: a tree
+    is ~23x its file's bytes, and the cache lives for the whole linker phase."""
+    src = '"""producer.send(\'x\')"""\n# a comment\nx = 1\n'
+    cache: dict = {}
+    token = set_active_parse_cache(cache)
+    try:
+        out = mask_doc_regions(src, "python", cache_key=("/abs/x.py", "python"))
+    finally:
+        reset_active_parse_cache(token)
+    entry = cache[("/abs/x.py", "python")]
+    assert set(entry) == {False}
+    ranges = entry[False]
+    assert ranges.typecode == "q" and len(ranges) == 4
+    assert out == mask_doc_regions(src, "python")
+
+
+def test_masker_parses_again_for_the_other_string_flag() -> None:
+    """Ranges are kept per ``mask_string_literals_too``; a call with the other
+    flag parses once more and keeps both, each answering as an uncached call."""
+    src = 'x = "producer.send"\n# producer.send\n'
+    cache: dict = {}
+    token = set_active_parse_cache(cache)
+    try:
+        plain = mask_doc_regions(src, "python", cache_key=("/abs/y.py", "python"))
+        strings = mask_doc_regions(
+            src, "python", cache_key=("/abs/y.py", "python"),
+            mask_string_literals_too=True,
+        )
+        again = mask_doc_regions(src, "python", cache_key=("/abs/y.py", "python"))
+    finally:
+        reset_active_parse_cache(token)
+    assert set(cache[("/abs/y.py", "python")]) == {False, True}
+    assert plain == again == mask_doc_regions(src, "python")
+    assert strings == mask_doc_regions(src, "python", mask_string_literals_too=True)
+    assert "producer.send" in plain and "producer.send" not in strings
+
+
+def test_masker_caches_a_file_with_nothing_to_mask() -> None:
+    """No ranges is an answer too: the second call neither parses nor changes
+    the text."""
+    src = "x = 1\n"
+    cache: dict = {}
+    token = set_active_parse_cache(cache)
+    try:
+        assert mask_doc_regions(src, "python", cache_key=("/abs/z.py", "python")) == src
+        with patch.object(_text_filters, "_get_parser") as get_parser:
+            get_parser.return_value.parse.side_effect = RuntimeError("no fresh parse")
+            assert mask_doc_regions(
+                src, "python", cache_key=("/abs/z.py", "python")) == src
+    finally:
+        reset_active_parse_cache(token)
+    assert len(cache[("/abs/z.py", "python")][False]) == 0
+
+
+def test_masker_reuses_cached_ranges() -> None:
+    """If a file's ranges are in the cache, the parser is not invoked."""
     src = '"""producer.send(\'x\')"""\nx = 1\n'
-    # First call: get a real tree to seed the cache.
+    # First call: get real ranges to seed the cache.
     cache: dict = {}
     token = set_active_parse_cache(cache)
     try:
         mask_doc_regions(src, "python", cache_key=("/abs/x.py", "python"))
-        seeded_tree = cache[("/abs/x.py", "python")]
+        seeded = cache[("/abs/x.py", "python")]
     finally:
         reset_active_parse_cache(token)
 
@@ -73,7 +128,7 @@ def test_masker_reuses_cached_tree() -> None:
         (),
         {"parse": staticmethod(lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("no fresh parse")))},
     )()
-    token = set_active_parse_cache({("/abs/x.py", "python"): seeded_tree})
+    token = set_active_parse_cache({("/abs/x.py", "python"): seeded})
     try:
         with patch.object(_text_filters, "_get_parser", return_value=sentinel_parser):
             out = mask_doc_regions(

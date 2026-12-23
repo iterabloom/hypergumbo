@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Iterator
 
 from hypergumbo_core.analyze.base import (
+    skipping_failed_file,
     AnalysisResult,
     make_route_symbol,
 )
@@ -192,14 +193,18 @@ def analyze_play_routes(repo_root: Path) -> AnalysisResult:
         except OSError:  # pragma: no cover
             continue
 
-        rel_path = str(routes_file.relative_to(repo_root))
-        syms, edges = parse_play_routes(content, rel_path, run.execution_id)
-        all_symbols.extend(syms)
-        all_edges.extend(edges)
+        # A file whose reading raises is recorded and skipped, not the pass.
+        with skipping_failed_file(run, str(routes_file.relative_to(repo_root)), "symbols") as failure:
+            rel_path = str(routes_file.relative_to(repo_root))
+            syms, edges = parse_play_routes(content, rel_path, run.execution_id)
+            all_symbols.extend(syms)
+            all_edges.extend(edges)
+        if failure.failed:
+            run.files_skipped += 1
 
     elapsed_ms = int((time.monotonic() - t0) * 1000)
     run.duration_ms = elapsed_ms
-    run.files_analyzed = sum(1 for _ in find_play_routes_files(repo_root))
+    run.files_analyzed = sum(1 for _ in find_play_routes_files(repo_root)) - run.files_skipped
     return AnalysisResult(
         symbols=all_symbols,
         edges=all_edges,

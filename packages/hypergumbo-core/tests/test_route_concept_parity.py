@@ -30,6 +30,12 @@ controller imports `org.springframework.web.bind.annotation`, not
 spring-boot to `dev_frameworks` and `enrich_symbols` never sees
 `spring-boot.yaml` (history: WI-tolap).
 
+A route marker stays only with a web framework of its language as evidence
+(`route_evidence`): imported into the file (go's `net/http`, javascript's
+`express`), or, where names arrive by convention (ruby, php, elixir, a Play
+`conf/routes` file), declared in the case's manifest (`Gemfile`,
+`composer.json`, `mix.exs`, `build.sbt`).
+
 `_route_detected` therefore accepts route detection via ANY of the three
 surfacing mechanisms (`concept=route` / `framework_role=route` / `route_path`
 meta) — capturing the real cross-language invariant "this language's canonical

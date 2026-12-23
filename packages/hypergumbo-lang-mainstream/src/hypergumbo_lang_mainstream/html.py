@@ -95,7 +95,7 @@ from urllib.parse import unquote
 
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
-from hypergumbo_core.analyze.base import AnalysisResult, make_file_id
+from hypergumbo_core.analyze.base import AnalysisResult, make_file_id, skipping_failed_file
 from hypergumbo_core.analyze.registry import register_analyzer
 
 from .js_ts import _get_language_for_file
@@ -159,9 +159,15 @@ def _resolve_script_src(
     if rel == ".." or rel.startswith("../"):
         return None
     target = repo_root / rel
-    if target.suffix.lower() not in _JS_TS_SUFFIXES or not target.is_file():
+    if target.suffix.lower() not in _JS_TS_SUFFIXES:
         return None
-    return target
+    try:
+        is_file = target.is_file()
+    except OSError:
+        # A ``src`` no file system path can hold (a name past ``NAME_MAX``)
+        # names no file of the repository.
+        return None
+    return target if is_file else None
 
 
 @register_analyzer("html", supports_max_files=True)
@@ -190,7 +196,6 @@ def analyze_html(
     for html_file in find_html_files(repo_root, max_files=max_files):
         try:
             content = html_file.read_text(errors="ignore")
-            files_analyzed += 1
         except (OSError, IOError) as e:  # pragma: no cover
             files_skipped += 1
             run.record_failed_file(
@@ -200,68 +205,77 @@ def analyze_html(
             continue
 
         # Count lines for span info
-        lines = content.split("\n")
-        total_lines = len(lines)
+        # A file whose reading raises (a ``src`` no path can hold) is skipped
+        # whole: its node and its edges are added together, last.
+        with skipping_failed_file(run, str(html_file.relative_to(repo_root)), "symbols") as failure:
+            lines = content.split("\n")
+            total_lines = len(lines)
 
-        # Create a file node for the HTML file
-        file_id = _make_file_id(str(html_file))
-        span = Span(start_line=1, end_line=total_lines, start_col=0, end_col=0)
-        # Stamp the ``html_entry`` concept on the file Symbol when the
-        # filename is ``index.html`` (case-insensitive) — that's the
-        # SPA-root / convention-named entrypoint that bootstraps a JS
-        # bundle. Other HTML files (templates, 404 pages, docs) are not
-        # entrypoints. entrypoints.py turns the concept into a HTML_ENTRY
-        # entry, as it does SHELL_SCRIPT for bash (history: INV-tajap).
-        meta: dict | None = None
-        if html_file.name.lower() == "index.html":
-            meta = {"concepts": [{"concept": "html_entry", "framework": "html"}]}
-        file_symbol = Symbol(
-            id=file_id,
-            name=html_file.name,
-            kind="file",
-            language="html",
-            path=str(html_file),
-            span=span,
-            origin=PASS_ID,
-            origin_run_id=run.execution_id,
-            meta=meta,
-        )
-        symbols.append(file_symbol)
-
-        # Find all script src references
-        for match in SCRIPT_SRC_PATTERN.finditer(content):
-            script_src = match.group(1)
-
-            # Find line number of this match
-            char_pos = match.start()
-            line_num = content[:char_pos].count("\n") + 1
-
-            # Land on the in-repo file's canonical node when the src names
-            # one; otherwise a reference id that boundary synthesis turns
-            # into an external_symbol (CDN script, missing build output).
-            target = _resolve_script_src(script_src, html_file, repo_root)
-            if target is not None:
-                script_ref_id: str = make_file_id(
-                    _get_language_for_file(target), str(target)
-                )
-            else:
-                ref_lang = _get_language_for_file(Path(_src_path(script_src)))
-                script_ref_id = f"{ref_lang}:{script_src}:0-0:ref:script"
-
-            # INV-vavat / ADR-0023: ``<script src>`` is a *reference*
-            # relationship; the script_src specificity is a CONSTRUCT, not a
-            # relationship, so it rides in meta.
-            edge = Edge.create(
-                src=file_id,
-                dst=script_ref_id,
-                edge_type="references",
-                line=line_num,
+            # Create a file node for the HTML file
+            file_id = _make_file_id(str(html_file))
+            span = Span(start_line=1, end_line=total_lines, start_col=0, end_col=0)
+            # Stamp the ``html_entry`` concept on the file Symbol when the
+            # filename is ``index.html`` (case-insensitive) — that's the
+            # SPA-root / convention-named entrypoint that bootstraps a JS
+            # bundle. Other HTML files (templates, 404 pages, docs) are not
+            # entrypoints. entrypoints.py turns the concept into a HTML_ENTRY
+            # entry, as it does SHELL_SCRIPT for bash (history: INV-tajap).
+            meta: dict | None = None
+            if html_file.name.lower() == "index.html":
+                meta = {"concepts": [{"concept": "html_entry", "framework": "html"}]}
+            file_symbol = Symbol(
+                id=file_id,
+                name=html_file.name,
+                kind="file",
+                language="html",
+                path=str(html_file),
+                span=span,
                 origin=PASS_ID,
                 origin_run_id=run.execution_id,
-                evidence_type="ast_import",
-                meta={"ref_construct": "script_src"},
+                meta=meta,
             )
-            edges.append(edge)
+            file_edges: list[Edge] = []
+
+            # Find all script src references
+            for match in SCRIPT_SRC_PATTERN.finditer(content):
+                script_src = match.group(1)
+
+                # Find line number of this match
+                char_pos = match.start()
+                line_num = content[:char_pos].count("\n") + 1
+
+                # Land on the in-repo file's canonical node when the src names
+                # one; otherwise a reference id that boundary synthesis turns
+                # into an external_symbol (CDN script, missing build output).
+                target = _resolve_script_src(script_src, html_file, repo_root)
+                if target is not None:
+                    script_ref_id: str = make_file_id(
+                        _get_language_for_file(target), str(target)
+                    )
+                else:
+                    ref_lang = _get_language_for_file(Path(_src_path(script_src)))
+                    script_ref_id = f"{ref_lang}:{script_src}:0-0:ref:script"
+
+                # INV-vavat / ADR-0023: ``<script src>`` is a *reference*
+                # relationship; the script_src specificity is a CONSTRUCT, not a
+                # relationship, so it rides in meta.
+                edge = Edge.create(
+                    src=file_id,
+                    dst=script_ref_id,
+                    edge_type="references",
+                    line=line_num,
+                    origin=PASS_ID,
+                    origin_run_id=run.execution_id,
+                    evidence_type="ast_import",
+                    meta={"ref_construct": "script_src"},
+                )
+                file_edges.append(edge)
+            symbols.append(file_symbol)
+            edges.extend(file_edges)
+        if failure.failed:
+            files_skipped += 1
+        else:
+            files_analyzed += 1
 
     # Update run metadata
     run.files_analyzed = files_analyzed

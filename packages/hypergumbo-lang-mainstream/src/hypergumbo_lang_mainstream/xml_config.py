@@ -61,6 +61,8 @@ from hypergumbo_core.ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Sy
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     TreeSitterAnalyzer,
+    file_outcome,
+    files_in_workers,
     make_file_id,
     make_symbol_id,
     node_text,
@@ -589,6 +591,12 @@ def _detect_xml_type(path: Path, source: bytes) -> str:
     return "generic"
 
 
+#: What one XML file gives (``XmlAnalyzer.analyze``): its symbols and edges,
+#: whether it was parsed, and the warning of a file whose processing raised
+#: (``None`` otherwise).
+_XmlFileOutcome = tuple[list[Symbol], list[Edge], bool, Optional[str]]
+
+
 class XmlAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based XML configuration analyzer.
 
@@ -603,6 +611,8 @@ class XmlAnalyzer(TreeSitterAnalyzer):
 
     lang = "xml"
     file_patterns: ClassVar[list[str]] = ["*.xml"]
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
     language_pack_name = "xml"
 
     def analyze(
@@ -647,10 +657,14 @@ class XmlAnalyzer(TreeSitterAnalyzer):
 
         xml_files = list(find_xml_files(repo_root))
 
-        for xml_path in xml_files:
-            if max_files is not None and files_analyzed >= max_files:
-                break  # pragma: no cover
-
+        def file_of(xml_path: Path) -> _XmlFileOutcome:
+            """One file's symbols and edges, whether it was parsed, and the
+            warning of a file whose processing raised. A file that raised
+            keeps what it found before, as the serial loop that added to the
+            run's lists in place kept it."""
+            file_symbols: list[Symbol] = []
+            file_edges: list[Edge] = []
+            analyzed = False
             try:
                 rel_path = str(xml_path.relative_to(repo_root))
                 source = xml_path.read_bytes()
@@ -659,22 +673,43 @@ class XmlAnalyzer(TreeSitterAnalyzer):
                 xml_type = _detect_xml_type(xml_path, source)
 
                 tree = parser.parse(source)
-                files_analyzed += 1
+                analyzed = True
 
                 # Process based on type
                 if xml_type == "maven":
                     _process_maven_pom(
-                        tree.root_node, source, xml_path, rel_path, symbols, edges,
+                        tree.root_node, source, xml_path, rel_path, file_symbols, file_edges,
                         run_id=run.execution_id,
                     )
                 elif xml_type == "android_manifest":
-                    _process_android_manifest(tree.root_node, source, rel_path, symbols, edges)
+                    _process_android_manifest(tree.root_node, source, rel_path, file_symbols, file_edges)
                 # Generic XML and layouts are not extracted (too noisy)
 
+            except MemoryError:
+                raise  # the machine's, not the file's: the run stops (cli: exit 75)
             except Exception as e:  # pragma: no cover
-                files_skipped += 1  # pragma: no cover
-                warnings_list.append(f"Failed to parse {xml_path}: {e}")  # pragma: no cover
                 run.record_failed_file(str(xml_path.relative_to(repo_root)), f"{type(e).__name__}: {e}")  # pragma: no cover
+                return file_symbols, file_edges, analyzed, f"Failed to parse {xml_path}: {e}"  # pragma: no cover
+            return file_symbols, file_edges, analyzed, None
+
+        # A file's symbols and edges read only the file (and whether the
+        # files a pom names are on disk), so forked workers may share the
+        # files out (``files_in_workers``); they are added in file order.
+        # With max_files the loop stops early, and runs serially.
+        outcomes = files_in_workers(xml_files, file_of, run) if max_files is None else None
+        for index, xml_path in enumerate(xml_files):
+            if max_files is not None and files_analyzed >= max_files:
+                break  # pragma: no cover
+
+            file_symbols, file_edges, analyzed, warning = file_outcome(
+                outcomes, index, xml_path, file_of, run,
+            )
+            symbols.extend(file_symbols)
+            edges.extend(file_edges)
+            files_analyzed += analyzed
+            if warning is not None:  # pragma: no cover - a file whose processing raised
+                files_skipped += 1
+                warnings_list.append(warning)
 
         run.files_analyzed = files_analyzed
         run.files_skipped = files_skipped

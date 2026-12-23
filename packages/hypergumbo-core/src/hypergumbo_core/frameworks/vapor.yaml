@@ -13,6 +13,12 @@ provenance: community
 retrieved: 2026-11-22
 id: vapor
 language: swift
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "vapor"
+  - "fluent"
+  - "fluentkit"
 
 patterns:
   # ==================== USAGE-BASED PATTERNS (v1.1.x) ====================

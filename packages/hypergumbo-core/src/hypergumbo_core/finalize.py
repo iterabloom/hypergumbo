@@ -36,7 +36,8 @@ The numbers follow the ADR-0043 §6.1 slot plan; slots 5 and 9 have no sub-step.
   serialized edges carry the verdict, and before referential integrity so the FK predicate
   validates it. This slot comes from ADR-0037, not from the §6.1 plan.
 * 7a stub demotion (ADR-0057 §14: first the stubs a resolved edge names in
-  ``derived_from``, then same-site stubs); 7b visibility fold (INV-jusot); 7c repro-grammar
+  ``derived_from``, then the stubs a pass stated it consumed in
+  ``meta["consumed_by"]``, then same-site stubs); 7b visibility fold (INV-jusot); 7c repro-grammar
   pruning; 7d inherited-owner stamp (``owner_ancestry`` — a call on an in-repo type that
   does not define the member names the type's external ancestors); 7e, under
   ``survey --reproducible`` only, content-derived run ids rewritten into every
@@ -67,7 +68,9 @@ Work deliberately kept out of finalize
 See ADR-0043 §6.1 and its amendments.
 
 `FinalizedMap` is a shallow ``frozen=True`` handle (ADR-0043 §6): rebinding a field
-raises, but the inner dicts remain mutable so the downstream budget-tier/compact
+raises; ``nodes`` and ``edges`` are the committed :class:`~.record_dicts.RecordDicts`
+(the records, read as dicts made on each read, so the map is not held twice), and the
+other inner dicts remain mutable so the downstream budget-tier/compact
 projections in ``cli`` can run after finalize returns. The tiered projection re-derives
 its ``nodes_summary`` from the final post-shrink arrays via
 ``compact.recompute_view_summary`` (a summary-only re-derive; INV-pazur). Consumers must
@@ -78,7 +81,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Optional
+from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence
 
 from .arbitration import BUILTIN_POLICY, ArbitrationPolicy
 from .axis_meta_keys import call_family_edge_types
@@ -86,13 +89,17 @@ from .arbitration import SUPERSEDED_STUB_RANK_FACTOR as SUPERSEDED_STUB_RANK_FAC
 from .ir import (
     CONFIDENCE_SOURCE_EVIDENCE_DERIVED,
     ExternalRef,
+    NodeId,
+    _compute_edge_key,
     _compute_run_signature,
     _parse_dangling_id,
     deterministic_execution_id,
+    mint_edge_id,
     relativize_node_id,
 )
 from .module_sets import module_sets_for
 from .pass_metadata import PassMetadataLookup
+from .record_dicts import RecordDicts
 from .owner_ancestry import stamp_external_owner_ancestors
 from .receiver_blind_magnets import demote_harmful_magnets
 from .resolved_by import RESOLVED_BY_VALUES_KEY
@@ -161,12 +168,25 @@ def _relativize_ir_paths(
     idempotent backstop (the prefix-guarded ``str.replace`` is a no-op on already-relative
     values) catching any absolute path minted after Phase B in a *string* or one-level
     *dict-of-str* meta value (e.g. by a linker or boundary synthesis). SHAPE SCOPE: only
-    ``sym.id``/``sym.path``/``edge.src``/``edge.dst`` and string, one-level dict-of-str and
+    ``sym.id``/``sym.path``/``edge.src``/``edge.dst``/``edge.derived_from`` and string, one-level dict-of-str and
     flat list-of-str ``meta`` values are relativized (the list for a refused tie's
     ``candidates``); **nested list and nested-dict meta shapes
     are intentionally out of scope** because no current producer mints a repo-root-absolute
     path in those shapes (``edge.meta['referring_paths']`` is minted AFTER this pass from
     already-relative ``edge.src`` slots — see ``_relativize_meta``).
+
+    EDGE IDS: an edge id and an edge key hash the endpoints as the producer gave
+    them, absolute path included; the edges whose endpoints change here get the
+    id and key the same rules mint from the relative ones, and every citation of
+    an id follows (``_remint_moved_edge_ids``), so neither depends on the folder
+    the tree sits in. A usage context whose path changes gets its id minted
+    again the same way.
+
+    SHARED STRINGS: an edge endpoint equal to a symbol's id is made the same
+    string object as that id, and symbols with one path share one path string.
+    Analyzers build each endpoint and each path as a string of its own, so a
+    survey otherwise holds a copy per edge end (~110 B) and per symbol; the
+    values do not change.
     """
     prefix = str(repo_root) + "/"
 
@@ -206,18 +226,34 @@ def _relativize_ir_paths(
                     for v in value
                 ]
 
+    # One string object per value (see SHARED STRINGS above).
+    ids: dict[str, NodeId] = {}
+    paths: dict[str, str] = {}
     for sym in symbols:
         if prefix in sym.id:
             sym.id = relativize_node_id(sym.id, prefix)
-        if sym.path and prefix in sym.path:
-            sym.path = sym.path.replace(prefix, "")
+        sym.id = ids.setdefault(sym.id, sym.id)
+        if sym.path:
+            if prefix in sym.path:
+                sym.path = sym.path.replace(prefix, "")
+            sym.path = paths.setdefault(sym.path, sym.path)
         _relativize_meta(sym.meta)
+    moved: list[Edge] = []
     for edge in edges:
+        if prefix in edge.src or prefix in edge.dst:
+            moved.append(edge)
         if prefix in edge.src:
             edge.src = relativize_node_id(edge.src, prefix)
+        edge.src = ids.get(edge.src, edge.src)
         if prefix in edge.dst:
             edge.dst = edge.dst.replace(prefix, "")
+        edge.dst = ids.get(edge.dst, edge.dst)
+        if edge.derived_from and any(prefix in ref for ref in edge.derived_from):
+            # An analyzer's: a linker's are minted from the ids rewritten here.
+            edge.derived_from = [ref.replace(prefix, "") for ref in edge.derived_from]
         _relativize_meta(edge.meta)
+    if moved:
+        _remint_moved_edge_ids(edges, moved, symbols)
     for uc in usage_contexts:
         path_was_absolute = prefix in uc.path
         if path_was_absolute:
@@ -228,6 +264,57 @@ def _relativize_ir_paths(
             )
         if uc.symbol_ref and prefix in uc.symbol_ref:
             uc.symbol_ref = relativize_node_id(uc.symbol_ref, prefix)
+
+
+def _remint_moved_edge_ids(
+    edges: "list[Edge]", moved: "list[Edge]", symbols: "list[Symbol]",
+) -> None:
+    """Mint again the ids and keys of the edges whose endpoints were made relative.
+
+    The id hashes the endpoints as the producer gave them, with the absolute
+    path, so it would name the folder the tree was analysed in. The new id is
+    ``mint_edge_id`` of the relative endpoints. Two edges that end with the
+    same four facts but had different ids (a producer retargeted one after
+    minting) stay apart: the later one hashes ``<edge_type>#<n>``. An edge that
+    repeats another's old id gets the same new one. Every reference to an old
+    id follows: ``derived_from`` and the string, flat-list and one-level dict
+    values of Edge and Symbol ``meta``. The ``edge_key`` is computed again
+    from the relative endpoints as well.
+    """
+    rewritten = {id(edge) for edge in moved}
+    taken = {edge.id for edge in edges if id(edge) not in rewritten}
+    reminted: dict[str, str] = {}
+    for edge in moved:
+        old = edge.id
+        new = mint_edge_id(edge.src, edge.dst, edge.edge_type, edge.line)
+        n = 0
+        while new in taken and reminted.get(old) != new:
+            n += 1
+            new = mint_edge_id(edge.src, edge.dst, f"{edge.edge_type}#{n}", edge.line)
+        taken.add(new)
+        reminted.setdefault(old, new)
+        edge.id = new
+        edge.edge_key = _compute_edge_key(edge.src, edge.dst, edge.edge_type)
+
+    def follow(meta: "dict[str, Any] | None") -> None:
+        if not meta:
+            return
+        for key, value in meta.items():
+            if isinstance(value, str):
+                meta[key] = reminted.get(value, value)
+            elif isinstance(value, list):
+                meta[key] = [reminted.get(v, v) if isinstance(v, str) else v for v in value]
+            elif isinstance(value, dict):
+                for k2, v2 in value.items():
+                    if isinstance(v2, str):
+                        value[k2] = reminted.get(v2, v2)
+
+    for edge in edges:
+        if edge.derived_from:
+            edge.derived_from = [reminted.get(ref, ref) for ref in edge.derived_from]
+        follow(edge.meta)
+    for sym in symbols:
+        follow(sym.meta)
 
 
 @dataclass
@@ -264,8 +351,8 @@ class FinalizedMap:
     """The single reconciled view §8's round-trip test asserts on (shallow ``frozen``)."""
 
     behavior_map: dict[str, Any]
-    nodes: tuple[dict[str, Any], ...]
-    edges: tuple[dict[str, Any], ...]
+    nodes: Sequence[dict[str, Any]]
+    edges: Sequence[dict[str, Any]]
     repo_fingerprint: RepoFingerprint | Literal[""]
     validation_report: dict[str, Any]
 
@@ -363,7 +450,9 @@ def _finalize_skipped_into_limits(ctx: FinalizeContext) -> None:
       ``files_skipped`` count (parse-error drops) or ``limits.truncated_files``
       (oversize drops, which ``add_truncated_file`` records without touching
       ``files_skipped``). Both are the same user-visible outcome, so both must
-      signal it (WI-zafid). It never clobbers a reason already set by
+      signal it (WI-zafid), as does a file skipped because its analysis
+      raised (an ``analysis_error`` record in ``limits.failed_files``), even
+      where only its edges were lost. It never clobbers a reason already set by
       ``record_crashed_pass`` (WI-madal L3): a crashed pass is the more severe
       signal; the file-drop note only fills an otherwise-empty summary.
 
@@ -379,9 +468,14 @@ def _finalize_skipped_into_limits(ctx: FinalizeContext) -> None:
       "detected minus analyzed" diff is drained here once — covering every cause
       without any per-analyzer code. See ``_detected_unanalyzed_languages``.
     """
+    from .analyze.base import FILE_ERROR_REASON
     dropped_files = any(
         run.get("files_skipped", 0) > 0 for run in ctx.analysis_runs
-    ) or bool(ctx.limits.truncated_files)
+    ) or bool(ctx.limits.truncated_files) or any(
+        # A file whose analysis raised in a later step (its edges) keeps its
+        # symbols and is counted analysed, not skipped; its record says so.
+        f.reason.startswith(FILE_ERROR_REASON) for f in ctx.limits.failed_files
+    )
     if dropped_files and not ctx.limits.partial_results_reason:
         ctx.limits.partial_results_reason = "some files skipped during analysis"
     for language in _detected_unanalyzed_languages(ctx):
@@ -936,8 +1030,10 @@ def _finalize_commit_dicts(ctx: FinalizeContext) -> None:
     # rely on).
     ctx.analysis_runs.sort(key=lambda r: (r.get("started_at") or "", r.get("pass") or ""))
     ctx.behavior_map["analysis_runs"] = ctx.analysis_runs
-    ctx.behavior_map["nodes"] = [s.to_dict() for s in ctx.symbols]
-    ctx.behavior_map["edges"] = [e.to_dict() for e in ctx.edges]
+    # Records shown as their dicts, made when read (record_dicts): the dict form
+    # of the whole map is never held beside the objects.
+    ctx.behavior_map["nodes"] = RecordDicts(ctx.symbols)
+    ctx.behavior_map["edges"] = RecordDicts(ctx.edges)
     # INV-jahuf: each disjunctive module slot the edges name by handle, stored
     # once, so a re-read survey expands it as this run did.
     ctx.behavior_map["module_sets"] = module_sets_for(
@@ -979,8 +1075,8 @@ def _freeze(ctx: FinalizeContext) -> FinalizedMap:
     """Build the immutable reconciled handle from the committed behavior_map."""
     return FinalizedMap(
         behavior_map=ctx.behavior_map,
-        nodes=tuple(ctx.behavior_map.get("nodes", [])),
-        edges=tuple(ctx.behavior_map.get("edges", [])),
+        nodes=ctx.behavior_map.get("nodes", ()),
+        edges=ctx.behavior_map.get("edges", ()),
         repo_fingerprint=ctx.repo_fingerprint,
         validation_report=ctx.behavior_map.get("validation_report", {}),
     )

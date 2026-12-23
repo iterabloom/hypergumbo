@@ -424,6 +424,9 @@ class SmithyAnalyzer(TreeSitterAnalyzer):
 
     lang = "smithy"
     file_patterns: ClassVar[list[str]] = ["*.smithy"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     language_pack_name = "smithy"
 
     def extract_symbols_from_file(

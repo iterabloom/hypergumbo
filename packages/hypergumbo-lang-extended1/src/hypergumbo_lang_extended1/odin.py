@@ -429,6 +429,9 @@ class OdinAnalyzer(TreeSitterAnalyzer):
 
     lang = "odin"
     file_patterns: ClassVar[list[str]] = ["*.odin"]
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     grammar_module = "tree_sitter_odin"
 
     def extract_symbols_from_file(

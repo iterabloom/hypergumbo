@@ -1828,6 +1828,9 @@ def _swift_split_call_head(
         return None
     first = call.children[0]
     while first.type in ("try_expression", "await_expression"):
+        if not first.named_children:
+            # ``await = } { }``: error recovery leaves the operand out.
+            return None
         first = first.named_children[-1]
     generic = _swift_generic_comparison_call(first, source)
     if generic is not None:
@@ -2128,7 +2131,7 @@ def _swift_call_arguments(
             value = arg.named_children[-1] if arg.named_children else None
             closure = value is not None and value.type == "lambda_literal"
             entries.append(argument_entry(
-                label=_swift_name(label, source) if label is not None else None,
+                label=_swift_label(label, source),
                 shape=LAMBDA if closure else KEY_PATH if _swift_is_key_path(value) else None,
                 arity=_swift_closure_arity(value) if closure and value is not None else None,
                 trailing=False if closure else None,
@@ -2138,7 +2141,7 @@ def _swift_call_arguments(
     closures = find_child_by_type(call, suffix_type)
     for child in closures.children if closures is not None else []:
         if child.type == "simple_identifier":
-            pending = _swift_name(child, source)
+            pending = _swift_label(child, source)
         elif child.type == "lambda_literal":
             first = pending is None and trailing is None
             if first:
@@ -2149,6 +2152,17 @@ def _swift_call_arguments(
             ))
             pending = None
     return entries, trailing
+
+
+def _swift_label(node: "tree_sitter.Node | None", source: bytes) -> str | None:
+    """The argument label ``node`` spells (:func:`_swift_name`), or ``None``
+    when there is none to read: no node, or one of zero width. Error
+    recovery invents an identifier of no text before a ``:`` that has no
+    name in front of it (``f { } : T { }``, ``x[ : y``); it labels nothing,
+    and the contract refuses an empty label (``arguments.argument_entry``)."""
+    if node is None or node.start_byte == node.end_byte:
+        return None
+    return _swift_name(node, source)
 
 
 def _swift_written_type_of_value(call: "tree_sitter.Node", source: bytes) -> str | None:
@@ -3794,10 +3808,19 @@ class _SwiftTyping(NamedTuple):
     returns: Callable[["str | None", str], "str | None"]
 
 
+#: How many calls and member steps :func:`_swift_receiver_expr_type` and
+#: :func:`_swift_call_type` follow into one expression. A chain longer than
+#: this names no type: the two recurse into each other once per step, and a
+#: generated chain thousands of steps long exhausted Python's stack and lost
+#: its file's edges.
+_SWIFT_TYPE_WALK_DEPTH = 64
+
+
 def _swift_receiver_expr_type(
     node: "tree_sitter.Node | None",
     source: bytes,
     env: _SwiftTyping,
+    depth: int = 0,
 ) -> str | None:
     """The TYPE an expression evaluates to, or ``None`` when nothing names it.
 
@@ -3841,6 +3864,8 @@ def _swift_receiver_expr_type(
       a Substring beside a Substring), and an upcast to a protocol is invisible
       from the operand that is not upcast.
     """
+    if depth > _SWIFT_TYPE_WALK_DEPTH:
+        return None
     while node is not None:
         if node.type in ("try_expression", "await_expression", "tuple_expression"):
             # ``try_operator`` is a NAMED child of ``try_expression``; the
@@ -3884,7 +3909,7 @@ def _swift_receiver_expr_type(
             operands = node.named_children
             if node.type == "ternary_expression":
                 operands = operands[1:]  # the condition is not a value of the result
-            types = [_swift_receiver_expr_type(o, source, env) for o in operands]
+            types = [_swift_receiver_expr_type(o, source, env, depth + 1) for o in operands]
             if types and types[0] is not None and all(t == types[0] for t in types):
                 return types[0]
             return None
@@ -3895,10 +3920,10 @@ def _swift_receiver_expr_type(
         if node.type == "call_expression":
             if _is_subscript(node, source):
                 return None  # an element's type is not tracked
-            return _swift_call_type(node, source, env)
+            return _swift_call_type(node, source, env, depth + 1)
         generic = _swift_generic_comparison_call(node, source)
         if generic is not None:
-            return _swift_call_type(generic[0], source, env)  # ``T<X>.f()``
+            return _swift_call_type(generic[0], source, env, depth + 1)  # ``T<X>.f()``
         if node.type == "navigation_expression":
             head = node.children[0] if node.children else None
             suffix = find_child_by_type(node, "navigation_suffix")
@@ -3911,7 +3936,7 @@ def _swift_receiver_expr_type(
             member = _swift_name(ident, source)
             if head.type == "self_expression":
                 return env.field(member)
-            owner = _swift_receiver_expr_type(head, source, env)
+            owner = _swift_receiver_expr_type(head, source, env, depth + 1)
             return env.member(owner, member) if owner is not None else None
         return None
     return None
@@ -3921,6 +3946,7 @@ def _swift_call_type(
     call: "tree_sitter.Node",
     source: bytes,
     env: _SwiftTyping,
+    depth: int = 0,
 ) -> str | None:
     """The TYPE a ``call_expression`` evaluates to, or ``None``.
 
@@ -3931,7 +3957,8 @@ def _swift_call_type(
     and from :func:`_swift_receiver_expr_type` when the receiver is an
     expression. A bare lowercase callee is looked up on the enclosing type
     and then as a free function. Recursion terminates on the AST: each step
-    descends into a strictly smaller subtree.
+    descends into a strictly smaller subtree, and stops after
+    ``_SWIFT_TYPE_WALK_DEPTH`` steps (``depth`` counts them).
 
     WI-hojib. ``env.returns`` walks the owner's BASES: Alamofire's test
     subclasses call ``stored(Session())``, declared on ``BaseTestCase``, and
@@ -3960,7 +3987,7 @@ def _swift_call_type(
             if receiver is not None and receiver.type == "self_expression":
                 owner = _get_enclosing_type(call, source)
             else:
-                owner = _swift_receiver_expr_type(receiver, source, env)
+                owner = _swift_receiver_expr_type(receiver, source, env, depth + 1)
         if owner == "Self":
             # ``Self.init(...)`` / ``Self.make()``: the enclosing type, as a
             # ``-> Self`` return type names it -- never a type called ``Self``.
@@ -5952,6 +5979,22 @@ def _swift_parse_bytes(source: bytes) -> bytes:
     return _SWIFT_INNER_DOLLAR_RE.sub(b"_", source)
 
 
+class _SwiftPass1State(NamedTuple):
+    """What Pass 1 of a run of files adds to the run (forked workers): each
+    file's imported modules, the conformance-writing extensions in file
+    order, the local types, the generic parameters by symbol id, the
+    typealias names, and each file's module and the rule that found it
+    (``_SwiftModules``: Pass 2 reads the set of the run's named modules)."""
+
+    file_imports: dict[str, set[str]]
+    extensions: list["_SwiftExtension"]
+    local_types: set[str]
+    type_parameters: dict[str, frozenset[str]]
+    typealiases: set[str]
+    module_of: dict[str, str]
+    rule_of: dict[str, str]
+
+
 class SwiftAnalyzer(TreeSitterAnalyzer):
     """Swift language analyzer using tree-sitter-swift."""
 
@@ -5978,6 +6021,13 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
     lang = "swift"
     file_patterns: ClassVar[list[str]] = ["*.swift"]
     grammar_module = "tree_sitter_swift"
+    #: Pass 1 only adds to the tables of :class:`_SwiftPass1State`; Pass 2
+    #: of a file reads the run's tables and leaves its import table and its
+    #: route symbols as effects, so both passes may run in forked workers.
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads what :meth:`pass2_facts` returns; it may run in forked
+    #: workers.
+    declares_pass2_facts: ClassVar[bool] = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -6018,6 +6068,9 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         #: ancestor walk reads ``base_classes`` from Pass 2's first call on,
         #: so in-file and cross-file answers see the same supertypes.
         self._extensions: list[_SwiftExtension] = []
+        #: The route symbols of the file in Pass 2 (``extract_file_edges``),
+        #: sent back with its effects; ``None`` outside that path.
+        self._file_route_symbols: list[Symbol] | None = None
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """The base two-pass analysis, with each file's module found by
@@ -6034,6 +6087,7 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
             self._import_scopes = {}
             self._file_imports = {}
             self._extensions = []
+            self._file_route_symbols = None
         return result
 
     def _module(self, rel_path: str) -> str:
@@ -6096,14 +6150,7 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
     ) -> list[Edge]:
         """Extract call and import edges from a Swift file, and its import
         table (:func:`_swift_import_scope`) for the linkers."""
-        modules = self._modules.module_of if self._modules is not None else {}
-        named_modules = {m for m in modules.values() if m}
-        extensions, self._extensions = self._extensions, []
-        if extensions:
-            _swift_state_extension_conformances(
-                extensions, self._type_decls, self._local_types, self._typealiases,
-                self._module, self._file_imports, named_modules,
-            )
+        named_modules = self._join_extensions()
         self._import_scopes[rel_path] = _swift_import_scope(
             tree, source, self._module(rel_path), named_modules,
         )
@@ -6123,6 +6170,74 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
             typealiases=self._typealiases,
         )
 
+    def fresh_pass1_state(self) -> _SwiftPass1State:
+        """Empty Pass-1 tables, put on ``self`` for a forked worker."""
+        state = _SwiftPass1State({}, [], set(), {}, set(), {}, {})
+        (self._file_imports, self._extensions, self._local_types,
+         self._type_parameters, self._typealiases) = state[:5]
+        if self._modules is not None:
+            self._modules.module_of, self._modules.rule_of = state.module_of, state.rule_of
+        return state
+
+    def merge_pass1_state(self, state: _SwiftPass1State) -> None:
+        """Add a worker's Pass-1 tables to the run's, in file order."""
+        self._file_imports.update(state.file_imports)
+        self._extensions.extend(state.extensions)
+        self._local_types.update(state.local_types)
+        self._type_parameters.update(state.type_parameters)
+        self._typealiases.update(state.typealiases)
+        if self._modules is not None:
+            self._modules.module_of.update(state.module_of)
+            self._modules.rule_of.update(state.rule_of)
+
+    def _join_extensions(self) -> set[str]:
+        """Join the run's conformance extensions to the types they extend
+        (:func:`_swift_state_extension_conformances`) once, and empty the
+        list; the run's named modules."""
+        modules = self._modules.module_of if self._modules is not None else {}
+        named_modules = {m for m in modules.values() if m}
+        extensions, self._extensions = self._extensions, []
+        if extensions:
+            _swift_state_extension_conformances(
+                extensions, self._type_decls, self._local_types, self._typealiases,
+                self._module, self._file_imports, named_modules,
+            )
+        return named_modules
+
+    def pass2_facts(self) -> tuple[()]:
+        """Pass 2 reads the run's tables from ``self``. The extensions are
+        joined here, in this process, before any file's Pass 2: that join
+        writes the ``base_classes`` of Pass-1 symbols, which a worker's copy
+        would keep to itself."""
+        self._join_extensions()
+        return ()
+
+    def extract_file_edges(
+        self, facts: tuple[()], tree: "tree_sitter.Tree", source: bytes,
+        file_path: Path, rel_path: str,
+        local_symbols: dict[str, Symbol], global_symbols: dict,
+        run: "AnalysisRun", import_aliases: dict[str, str],
+        resolver: "NameResolver",
+    ) -> tuple[list[Edge], tuple[str, ImportScope, list[Symbol]]]:
+        """Pass 2 of one file; its effects are its path and its route
+        symbols, which :meth:`extract_usage_contexts_from_file` adds to the
+        list returned here (it runs after this, on the same file), and its
+        import table."""
+        edges = self.extract_edges_from_file(
+            tree, source, file_path, rel_path, local_symbols, global_symbols,
+            run, import_aliases, resolver,
+        )
+        self._file_route_symbols = []
+        return edges, (rel_path, self._import_scopes[rel_path], self._file_route_symbols)
+
+    def merge_file_effects(
+        self, facts: tuple[()], effects: tuple[str, ImportScope, list[Symbol]],
+    ) -> None:
+        """Add a file's import table and route symbols to the run's."""
+        rel_path, scope, route_symbols = effects
+        self._import_scopes[rel_path] = scope
+        self._pending_route_symbols.extend(route_symbols)
+
     def extract_usage_contexts_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, symbol_by_name: dict[str, Symbol],
@@ -6132,7 +6247,11 @@ class SwiftAnalyzer(TreeSitterAnalyzer):
         contexts, route_symbols = _extract_vapor_usage_contexts(
             tree.root_node, source, file_path, symbol_by_name, run_id,
         )
-        self._pending_route_symbols.extend(route_symbols)
+        if self._file_route_symbols is not None:
+            # Pass 2 through extract_file_edges: the file's effects carry them.
+            self._file_route_symbols.extend(route_symbols)
+        else:
+            self._pending_route_symbols.extend(route_symbols)
         return contexts
 
     def post_process(

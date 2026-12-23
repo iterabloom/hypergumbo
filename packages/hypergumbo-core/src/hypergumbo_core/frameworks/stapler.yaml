@@ -18,6 +18,12 @@ provenance: community
 retrieved: 2026-06-18
 id: stapler
 language: [java, kotlin]
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "org.kohsuke.stapler"
+  - "hudson"
+  - "jenkins"
 
 patterns:
   # --- Annotation-based patterns ---

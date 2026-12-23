@@ -138,7 +138,7 @@ import re
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Dict, List, Set
+from typing import Any, Callable, Dict, List, Set, TypeVar
 
 from .edge_types import (
     IMPORT_EDGE_TYPES,
@@ -147,6 +147,8 @@ from .edge_types import (
 )
 from .construction import initializer_hops
 from .ir import Symbol, Edge
+from .memory_headroom import check_memory_pressure
+from .member_names import MEMBER_NAME_SEPARATORS
 from .paths import normalize_path, path_ends_with, is_test_node, is_utility_file
 from .ranking import compute_centrality, apply_tier_weights, apply_test_weights
 from .symbol_kinds import container_kind_names
@@ -223,6 +225,35 @@ class AmbiguousEntryError(Exception):
             lines.append("Use a full node ID (shown above) to disambiguate.")
 
         super().__init__("\n".join(lines))
+
+
+_Candidate = TypeVar("_Candidate")
+
+
+def _symbol_kind(sym: Any) -> str:
+    return str(sym.kind)
+
+
+def prefer_definitions(
+    candidates: List[_Candidate], kind: Callable[[_Candidate], str] = _symbol_kind,
+) -> List[_Candidate]:
+    """Drop ``external_symbol`` placeholders when a real node also matched.
+
+    A name the repository defines AND calls unresolved from elsewhere (a Rust
+    ``#[no_mangle]`` function a C++ wrapper calls through a generated header)
+    matches twice: the definition and the boundary placeholder
+    ``cpp:external:0-0:<name>:external_symbol``, whose path is ``<external>``.
+    The placeholder is no second definition, so it must not make the name
+    ambiguous. Two real definitions in two files are still ambiguous
+    (:func:`raise_if_ambiguous`), and a name that matches only placeholders
+    keeps them, so an external call target can still be looked up. Shared by
+    ``slice --entry`` (:func:`slice_graph`) and ``explain``. ``kind`` reads a
+    candidate's kind, so ``explain`` filters the map's dicts as they are:
+    converting every match of a broad name to a Symbol cost about 1.4 KB and
+    8 us a match.
+    """
+    real = [sym for sym in candidates if kind(sym) != "external_symbol"]
+    return real if real else candidates
 
 
 def raise_if_ambiguous(entry_spec: str, candidates: List[Symbol]) -> None:
@@ -407,6 +438,16 @@ class SliceResult:
         return result
 
 
+def qualified_name_ends_with(qualified_name: str | None, spec: str) -> bool:
+    """Whether ``spec`` is ``qualified_name`` or its end from a separator
+    (``MEMBER_NAME_SEPARATORS``) on: ``stock::Shelf::Put`` for
+    ``shop::stock::Shelf::Put``, not ``tock::Shelf::Put``."""
+    if not qualified_name or not qualified_name.endswith(spec):
+        return False
+    before = qualified_name[: len(qualified_name) - len(spec)]
+    return not before or before.endswith(MEMBER_NAME_SEPARATORS)
+
+
 def find_entry_nodes(
     nodes: List[Symbol], entry_spec: str, language: str | None = None
 ) -> List[Symbol]:
@@ -418,7 +459,9 @@ def find_entry_nodes(
     3. Path suffix match (relative path matches absolute path ending with suffix)
     4. ``module:name`` shorthand — file stem + symbol name (WI-hogun)
     5. Exact match on symbol name
-    6. Partial match (contains) on symbol name
+    6. The qualified name, or the end of it from a separator on
+       (:func:`qualified_name_ends_with`)
+    7. Partial match (contains) on symbol name
 
     Args:
         nodes: All available nodes.
@@ -473,6 +516,12 @@ def find_entry_nodes(
     if exact_name_matches:
         return exact_name_matches
 
+    qualified_matches = [
+        n for n in nodes if qualified_name_ends_with(n.qualified_name, entry_spec)
+    ]
+    if qualified_matches:
+        return qualified_matches
+
     # Try partial name match (contains)
     partial_matches = [n for n in nodes if entry_spec in n.name]
     return partial_matches
@@ -515,7 +564,11 @@ def slice_graph(
 
     Returns:
         SliceResult containing the subgraph.
+
+    It starts with the memory guard (``memory_headroom``): a slice is a
+    phase of its own, and a ``MemoryPressureError`` stops the command.
     """
+    check_memory_pressure(phase="slice")
     # Build lookup structures
     node_by_id: Dict[str, Symbol] = {n.id: n for n in nodes}
     ctor_hops = set(initializer_hops(nodes, edges))
@@ -577,8 +630,10 @@ def slice_graph(
         if file_id not in file_node_ids[node.path]:
             file_node_ids[node.path].append(file_id)
 
-    # Find entry nodes
-    entry_nodes = find_entry_nodes(nodes, query.entrypoint, query.language)
+    # Find entry nodes; a placeholder yields to a real definition of the name.
+    entry_nodes = prefer_definitions(
+        find_entry_nodes(nodes, query.entrypoint, query.language)
+    )
     if not entry_nodes:
         return SliceResult(
             entry_nodes=[],

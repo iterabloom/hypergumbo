@@ -78,7 +78,7 @@ from __future__ import annotations
 import posixpath
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, Optional
+from typing import TYPE_CHECKING, ClassVar, NamedTuple, Optional
 
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import new_execution_id
@@ -88,7 +88,7 @@ from hypergumbo_core.ir import (
 )
 from hypergumbo_core.analyze.base import (
     AnalysisResult, TreeSitterAnalyzer, make_doc_stable_id, make_doc_symbol_ids,
-    make_symbol_id,
+    file_outcome, files_in_workers, make_symbol_id, skipping_failed_file,
     make_file_id, make_module_import_dst, populate_docstrings_from_tree,
 )
 from hypergumbo_core.analyze.edge_target import external_target, in_tree_file_id
@@ -164,6 +164,16 @@ def _path_candidates(rel_path: str, written: str, suffixes: tuple[str, ...]) -> 
     ]
 
 
+class _RSTFile(NamedTuple):
+    """What reading one file added: its symbols, edges and pending
+    ``:ref:`` sites, and whether its reading raised (then none count)."""
+
+    symbols: list[Symbol]
+    edges: list[Edge]
+    pending_refs: list[tuple[NodeId, str, int]]
+    failed: bool
+
+
 class _RSTExtractor:
     """Analyzer for RST files."""
 
@@ -236,37 +246,68 @@ class _RSTExtractor:
 
         parser = get_parser("rst")
 
-        for path in files:
-            try:
-                content = path.read_bytes()
-                tree = parser.parse(content)
-                self._styles = []
-                self._open_sections = []
-                before = len(self._symbols)
-                self._extract_symbols(tree.root_node, path)
-                populate_docstrings_from_tree(tree.root_node, content, self._symbols[before:])
-                self._files_analyzed += 1
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
-                continue
-
-        self._resolve_refs()
-
-        duration_ms = int((time.time() - start_time) * 1000)
-
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it; what the file added is dropped.
         run = AnalysisRun(
             pass_id=PASS_ID,
             execution_id=self._execution_id,
             version=PASS_VERSION,
             toolchain=_get_python_toolchain(),
-            duration_ms=duration_ms,
-            files_analyzed=self._files_analyzed,
         )
+        # A file's reading sees only the file: forked workers may share the
+        # files out (``files_in_workers``); what each added is added here in
+        # file order, and its ``:ref:`` targets resolved once all are read.
+        outcomes = files_in_workers(files, lambda path: self._read_file(path, parser, run), run)
+        for index, path in enumerate(files):
+            found = file_outcome(
+                outcomes, index, path, lambda path: self._read_file(path, parser, run), run,
+            )
+            if found is None:  # pragma: no cover - the file could not be read
+                continue
+            if found.failed:
+                run.files_skipped += 1
+            else:
+                self._symbols.extend(found.symbols)
+                self._edges.extend(found.edges)
+                self._pending_refs.extend(found.pending_refs)
+                self._files_analyzed += 1
+
+        self._resolve_refs()
+
+        run.duration_ms = int((time.time() - start_time) * 1000)
+        run.files_analyzed = self._files_analyzed
 
         return AnalysisResult(
             symbols=self._symbols,
             edges=self._edges,
             run=run,
         )
+
+    def _read_file(
+        self, path: Path, parser: "tree_sitter.Parser", run: AnalysisRun,
+    ) -> Optional[_RSTFile]:
+        """What reading ``path`` added (``None`` if it could not be read),
+        taken back out of the run's lists, for ``analyze`` to add in file
+        order wherever the file was read."""
+        try:
+            content = path.read_bytes()
+        except OSError:  # pragma: no cover
+            return None
+        added = (len(self._symbols), len(self._edges), len(self._pending_refs))
+        with skipping_failed_file(run, str(path.relative_to(self.repo_root)), "symbols") as failure:
+            tree = parser.parse(content)
+            self._styles = []
+            self._open_sections = []
+            self._extract_symbols(tree.root_node, path)
+            populate_docstrings_from_tree(tree.root_node, content, self._symbols[added[0]:])
+        found = _RSTFile(
+            self._symbols[added[0]:], self._edges[added[1]:], self._pending_refs[added[2]:],
+            failure.failed,
+        )
+        del self._symbols[added[0]:]
+        del self._edges[added[1]:]
+        del self._pending_refs[added[2]:]
+        return found
 
     def _extract_symbols(self, node: "tree_sitter.Node", path: Path) -> None:
         """Extract symbols from a syntax tree node."""
@@ -603,6 +644,8 @@ class RSTAnalyzer(TreeSitterAnalyzer):
     lang = "rst"
     file_patterns: ClassVar[list[str]] = ["**/*.rst"]
     language_pack_name = "rst"
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
         """Run RST analysis."""

@@ -413,6 +413,9 @@ class GlslAnalyzer(TreeSitterAnalyzer):
 
     lang = "glsl"
     file_patterns: ClassVar[list[str]] = GLSL_EXTENSIONS
+    # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
+    # so both passes may run in forked workers.
+    keeps_no_pass_state = True
     grammar_module = "tree_sitter_glsl"
     create_file_symbols = False
 

@@ -158,6 +158,24 @@ class BitBakeAnalyzer(TreeSitterAnalyzer):
         finally:
             _pending_ref_store.clear()
 
+    #: Pass 1 of a file only adds the file's references to
+    #: ``_pending_ref_store`` (under its own path), so it may run in forked
+    #: workers; each worker's entries join the parent's in file order, which
+    #: is the order ``_run_file_named`` reads them in. Pass 2 only reads the
+    #: store.
+    declares_pass1_state: ClassVar[bool] = True
+    #: Pass 2 reads the run's state from ``self`` as Pass 1 left it. Pass 2 may
+    #: run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = True
+
+    def fresh_pass1_state(self) -> dict[str, list[_PendingRef]]:
+        _pending_ref_store.clear()
+        return _pending_ref_store
+
+    def merge_pass1_state(self, state: dict[str, list[_PendingRef]]) -> None:
+        _pending_ref_store.update(state)
+
+
     def extract_symbols_from_file(
         self, tree: "tree_sitter.Tree", source: bytes,
         file_path: Path, rel_path: str, run: "AnalysisRun",

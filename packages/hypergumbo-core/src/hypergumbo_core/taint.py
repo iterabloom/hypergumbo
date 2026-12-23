@@ -678,7 +678,8 @@ class TaintFlowFinding:
             confirmed a data dependence; ``approximate`` everywhere else. NOT
             "DDG-backed" — running the DDG is not the same as having used it,
             and stamping ``precise`` on the strength of a walk whose result was
-            not used would overclaim (INV-sadah).
+            not used would overclaim (INV-sadah). ``followed`` for a finding
+            of ``cxx_value_flow``, which that walk had no part in.
         analysis_method: ``structural`` (the DDG held no reaching-def data
             for THIS FLOW'S SOURCE FUNCTION — the language has no def/use
             extractor, or that particular function was not analyzed — so no
@@ -688,7 +689,8 @@ class TaintFlowFinding:
             the walk failed, ``not_attempted``, or the walk ran and lost the
             value, ``escaped``; a flow the walk refuted is removed, so it never
             carries this label. Inclusion rests on call-graph reachability).
-            ``walk_verdict`` says which. ``confidence``
+            ``walk_verdict`` says which. ``cxx_value_flow``: the finding came
+            from following the value through C++ code, not from a call path. ``confidence``
             collapses the last two into ``approximate``; this is the finer
             axis, because "the analysis looked and found nothing" and "the
             analysis could not look" are different facts. The discriminant is
@@ -714,8 +716,8 @@ class TaintFlowFinding:
     sink_primitive: str
     sink_zone: str
     sanitized: bool
-    confidence: str  # "approximate" or "precise"
-    # "structural" / "ddg" / "ddg_mixed"
+    confidence: str  # "approximate" / "precise" / "followed"
+    # "structural" / "ddg" / "ddg_mixed" / "cxx_value_flow"
     analysis_method: str
     path: list[str] = field(default_factory=list)
     # WHICH sanitizer made this flow safe, and whether the analysed
@@ -876,6 +878,20 @@ class TaintFlowFinding:
     #: A set, not a route: a collapsed row unions its members' sets, and one
     #: chain's order would claim a single route the group does not have.
     source_returned_by: tuple[str, ...] = ()
+    #: The members of ``source_primitives`` that are a request handler's own
+    #: request PARAMETER (:func:`parameter_seeds`), not a call the code made:
+    #: ``http.server.self`` is the ``self`` of an ``http.server`` handler
+    #: method, ``express.req`` an Express handler's ``req``. The primitive is
+    #: spelled ``<framework module>.<parameter>`` like any other, and nothing
+    #: in that spelling says no call named it, so a reader is told here and
+    #: the text view names it "the request" (WI-surur). Unioned on collapse.
+    source_parameters: tuple[str, ...] = ()
+    #: The value's own route, for a flow that was followed value by value
+    #: (``cxx_value_flow``): where it was read, each call it was passed at, and
+    #: the position it is used in, each with ``path:line`` and the expression.
+    #: ``path`` names functions only, and a sink that is not a call (an index,
+    #: pointer arithmetic) has no symbol of its own. Empty for every other flow.
+    value_route: tuple[str, ...] = ()
     #: How many (source call site, sink call site) pairs this finding stands
     #: for. 1 for an uncollapsed or adjudicated finding. Kept so the pair count
     #: stays available to a consumer that wants it rather than being traded
@@ -978,6 +994,8 @@ class TaintFlowFinding:
             "collapsed_flow_count": self.collapsed_flow_count,
             # The value reached ``source_symbol`` by return (INV-komoj).
             "source_returned_by": list(self.source_returned_by),
+            "source_parameters": list(self.source_parameters),
+            "value_route": list(self.value_route),
         }
 
 
@@ -1141,6 +1159,9 @@ def collapse_unadjudicated_flows(
             source_returned_by=tuple(sorted(
                 {fn for m in grp for fn in m.source_returned_by}
             )),
+            source_parameters=tuple(sorted(
+                {p for m in grp for p in m.source_parameters}
+            )),
         )
     return [s for s in slots if s is not None]
 
@@ -1257,6 +1278,57 @@ def _retry_name_unqualified(
     return callee_name
 
 
+def _cxx_callee_spelling(callee_name: str) -> Optional[str]:
+    """The catalogue spelling of a qualified C++ callee, or ``None``.
+
+    A cpp symbol id escapes ``::`` as ``..`` (``IPC..ReadParam``) and keeps the
+    template arguments the source or the analyzer wrote
+    (``ParamTraits<nsresult>..Read``). A catalogue row is written
+    ``IPC::ReadParam`` / ``ParamTraits::Read``: one row for every
+    specialisation, since no catalogue can list every ``T``. So the id is read
+    with ``::`` restored and every balanced ``<...>`` removed, and
+    ``ParamTraits<nsresult>::Read`` and ``ParamTraits::Read`` name one row.
+
+    Only a QUALIFIED result is returned (it still contains ``::``). A bare name
+    is what every other row is keyed on, and stripping ``foo<int>`` down to
+    ``foo`` would hand an unrelated template to a row written for a plain
+    function. Unbalanced brackets (``operator<``) return ``None``.
+    """
+    name = callee_name.replace("..", "::")
+    kept: list[str] = []
+    depth = 0
+    for char in name:
+        if char == "<":
+            depth += 1
+        elif char == ">" and depth:
+            depth -= 1
+        elif not depth:
+            kept.append(char)
+    spelled = "".join(kept)
+    if depth or "::" not in spelled or spelled == callee_name:
+        return None
+    return spelled
+
+
+class _CalleeIndex(defaultdict[str, list[TaintEntry]]):
+    """``name -> [entry]``, and whether any key is a qualified C++ name.
+
+    :func:`_cxx_callee_spelling` only ever yields a name with ``::``, so where
+    no key holds one (every shipped catalogue but an overlay's) the retry can
+    never hit, and :func:`_match_propagation_entry` skips it rather than pay
+    for it on every edge that misses.
+    """
+
+    def __init__(self, entries: Sequence[TaintEntry]) -> None:
+        super().__init__(list)
+        for entry in entries:
+            self[entry.name].append(entry)
+            self[entry.qualified_name].append(entry)
+            if "." in entry.name:
+                self[entry.name.rsplit(".", 1)[-1]].append(entry)
+        self.cxx_qualified = any("::" in key for key in self)
+
+
 def _build_callee_index(
     entries: Sequence[TaintEntry],
 ) -> dict[str, list[TaintEntry]]:
@@ -1268,13 +1340,7 @@ def _build_callee_index(
     :func:`_lookup_named_entry` can disambiguate by module / ambiguity when
     several catalog entries share a short name (WI-razol).
     """
-    idx: dict[str, list[TaintEntry]] = defaultdict(list)
-    for entry in entries:
-        idx[entry.name].append(entry)
-        idx[entry.qualified_name].append(entry)
-        if "." in entry.name:
-            idx[entry.name.rsplit(".", 1)[-1]].append(entry)
-    return idx
+    return _CalleeIndex(entries)
 
 
 def _target_kind_admits(entry: object, needed: Optional[str]) -> bool:
@@ -1398,6 +1464,12 @@ def _match_propagation_entry(
         bare = strip_redundant_module_qualifier(
             _extract_callee_module(edge_dst, dst_ref), callee_name,
         )
+        if bare is None and language == "cpp" and getattr(index, "cxx_qualified", True):
+            # A qualified C++ callee as its row spells it (``IPC..ReadParam``
+            # -> ``IPC::ReadParam``, ``ParamTraits<T>..Read`` ->
+            # ``ParamTraits::Read``). On a miss only, so no edge that matches
+            # today is re-pointed.
+            bare = _cxx_callee_spelling(callee_name)
         if bare is None:
             return None
         hits = index.get(bare)
@@ -1573,6 +1645,23 @@ class TaintCatalog:
         default_factory=dict,
     )
     _displaced_sinks: dict[str, list[TaintSink]] = field(default_factory=dict)
+
+    # The rows the USER supplied (their channels, the claims file, a flag), per
+    # language, as merged across those layers. Kept for the same reason as
+    # the displaced rows: after the merge a user row is indistinguishable from
+    # a shipped one, and :func:`user_rows_matching_no_call` has to ask each of
+    # the user's rows, and only those, whether any call matched it.
+    _user_sources: dict[str, list[TaintSource]] = field(default_factory=dict)
+    _user_sinks: dict[str, list[TaintSink]] = field(default_factory=dict)
+    _user_sanitizers: dict[str, list[TaintSanitizer]] = field(
+        default_factory=dict,
+    )
+    # Which of those a flag or the claims file named, as ``(role, language,
+    # qualified name, what it declares)``. Such a row is a statement about the
+    # repository being analysed; a row from the user's own ``taint_*.d/`` is
+    # written for every repository they analyse. The census reports both and
+    # only the first kind can qualify a verdict.
+    _run_named_user_rows: frozenset[tuple[str, str, str, str]] = frozenset()
 
     # Lookup indices built from entries
     _source_by_name: dict[str, dict[str, list[TaintSource]]] = field(
@@ -1845,8 +1934,8 @@ def _safe_load_catalog_yaml(
 #: "loaded" while contributing nothing, and a dropped source or sink is the
 #: false-all-clear direction. ``description`` / ``notes`` / ``provenance`` /
 #: ``retrieved`` are read by the disclosure or by people. The claims file's
-#: own allowlists (WI-bopoz, ``verify_claims._reject_unknown_keys``) are the
-#: precedent.
+#: own allowlists (``verify_claims._reject_unknown_keys``) apply the same
+#: rule (history: WI-bopoz).
 _DOC_KEYS: Final[frozenset[str]] = frozenset(
     {"description", "notes", "provenance", "retrieved"})
 _SOURCE_FILE_KEYS: Final[frozenset[str]] = _DOC_KEYS | {"taint_label", "sources"}
@@ -1866,7 +1955,7 @@ _SANITIZER_ENTRY_KEYS: Final[frozenset[str]] = frozenset(
 _UNREAD_KEY_REASONS: Final[dict[str, str]] = {
     "attributes": (
         " Attribute sources (document.location, sys.argv) are derived from "
-        "the io_primitives catalogue's attributes: rows (WI-jojis); declare "
+        "the io_primitives catalogue's attributes: rows; declare "
         "the row in an --io-primitives overlay instead."
     ),
 }
@@ -2278,10 +2367,10 @@ def _derive_auto_imports_from_io_primitives(
     user's, who would have to declare ``requests.post`` twice in two schemas.
     Every overlay is handed to every language's load, and ``load_catalog``
     decides which apply (``overlay_languages_for``: the language, its alias,
-    its parent), the rule the boundary arm uses. Grouping them here by their
-    declared ``language:`` was a second rule, and it disagreed: a
-    ``language: javascript`` overlay reached io-boundaries' typescript
-    catalogue and not this arm's (WI-tobit).
+    its parent), the rule the boundary arm uses. Do not group them here by
+    their declared ``language:``: that is a second rule, and it disagrees,
+    since a ``language: javascript`` overlay reaches io-boundaries'
+    typescript catalogue and would miss this arm's (history: WI-tobit).
 
     ``include_defaults`` is ``load_catalog``'s: ``False`` leaves the shipped
     COMMUNITY overlays out, so ``--no-default-overlays`` reaches the taint arm
@@ -2531,6 +2620,75 @@ _IO_PRIMITIVES_DIR = Path(__file__).parent / "io_primitives"
 # the ``--taint-sinks`` CLI flag.
 _TAINT_SINKS_DIR = Path(__file__).parent / "taint_sinks"
 
+#: Opt-in overlays ship one level down, ``taint_sources/overlays/<name>.yaml``
+#: and ``taint_sinks/overlays/<name>.yaml``, where the default loader's
+#: top-level glob never reads them (their C++ value-flow rows are
+#: ``taint_value_flow/<name>.yaml``, read by ``cxx_value_flow`` alone). A run names one with ``--taint-overlay``.
+_TAINT_OVERLAY_SUBDIR = "overlays"
+
+
+def shipped_taint_overlays() -> dict[str, tuple[list[Path], list[Path]]]:
+    """Every opt-in taint overlay that ships, by name: ``(sources, sinks)``.
+
+    An overlay describes one code base's conventions (Gecko's IPC reads and
+    raw copies), so loading it for every repository would add rows that mean
+    nothing there; it lives below the directories the default load globs and
+    is read only when a run names it. A name is a file stem under either
+    family's ``overlays/``, and an overlay may have one half only.
+    """
+    found: dict[str, tuple[list[Path], list[Path]]] = {}
+    for slot, family_dir in enumerate((_TAINT_SOURCES_DIR, _TAINT_SINKS_DIR)):
+        for path in sorted((family_dir / _TAINT_OVERLAY_SUBDIR).glob("*.yaml")):
+            found.setdefault(path.stem, ([], []))[slot].append(path)
+    return found
+
+
+def overlays_declaring(values: "AbstractSet[str]") -> list[str]:
+    """The shipped overlays whose source label or sink zone is in ``values``.
+
+    A claim naming ``ipc_message`` without ``--taint-overlay gecko_ipc`` is
+    refused as an unknown label (exit 2); this is what lets that refusal say
+    which overlay declares it, since the vocabulary it lists cannot.
+    """
+    from .cxx_value_flow import load_value_flow_rows
+
+    names: list[str] = []
+    for name, (sources, sinks) in sorted(shipped_taint_overlays().items()):
+        declared = {
+            str(read_catalogue_yaml(path).get(key, ""))
+            for key, paths in (("taint_label", sources), ("zone", sinks))
+            for path in paths
+        }
+        for rows in load_value_flow_rows([name]):
+            declared |= rows.zones()
+        if declared & set(values):
+            names.append(name)
+    return names
+
+
+def shipped_taint_overlay_paths(
+    names: Sequence[str],
+) -> tuple[list[Path], list[Path]]:
+    """The source and sink files of the overlays ``names`` asks for.
+
+    Raises :class:`TaintCatalogError` (exit 2 at the CLI) naming the overlays
+    that exist when one is unknown: a misspelt overlay would otherwise load
+    nothing, and the claim it was meant for would read clean.
+    """
+    available = shipped_taint_overlays()
+    sources: list[Path] = []
+    sinks: list[Path] = []
+    for name in names:
+        if name not in available:
+            raise TaintCatalogError(
+                f"unknown taint overlay {name!r}; shipped overlays: "
+                f"{', '.join(sorted(available)) or 'none'} "
+                f"(`verify-claims --show overlays` describes each)"
+            )
+        sources.extend(available[name][0])
+        sinks.extend(available[name][1])
+    return sources, sinks
+
 
 def builtin_sink_zones() -> frozenset[str]:
     """Every sink zone hypergumbo itself defines (WI-sojok).
@@ -2752,8 +2910,191 @@ def load_full_taint_catalog(
     catalog._displaced_sinks = displaced_sinks
     for lang, sans in user_sanitizers.items():
         catalog._sanitizers.setdefault(lang, []).extend(sans)
+    catalog._user_sources = user_sources
+    catalog._user_sinks = user_sinks
+    catalog._user_sanitizers = user_sanitizers
+    catalog._run_named_user_rows = frozenset(
+        key
+        for layer in (claims_layer, cli_layer)
+        for key in (
+            *(("source", lang, row.qualified_name, row.taint_label)
+              for lang, rows in layer._sources.items() for row in rows),
+            *(("sink", lang, row.qualified_name, row.zone)
+              for lang, rows in layer._sinks.items() for row in rows),
+            *(("sanitizer", lang, row.qualified_name, row.input_taint)
+              for lang, rows in layer._sanitizers.items() for row in rows),
+        )
+    )
     catalog._rebuild_indices()
     return catalog
+
+
+class UnmatchedUserRow(NamedTuple):
+    """One catalogue row of the user's that no call in the run matched.
+
+    ``role`` is ``source``, ``sink`` or ``sanitizer``; ``declares`` is what the
+    row would have derived: a source's label, a sink's zone, a sanitizer's
+    input label. ``named_for_this_run`` says a flag or the claims file named
+    the row's file, as against the user's persistent ``taint_*.d/``.
+    ``same_name_calls_recorded_under`` is the repair for the commonest
+    mistake: the modules under which calls of the row's own NAME were
+    recorded in this run (:func:`_modules_of_calls_named`).
+    ``declared_in_repository`` says a source or sink row's function is
+    declared in the analysed code, so its name is right and what is missing
+    is a caller (never set for a sanitizer).
+    Together they decide whether the row qualifies a verdict
+    (``verify_claims.unmatched_row_standing``).
+    """
+
+    role: str
+    language: str
+    qualified_name: str
+    declares: str
+    named_for_this_run: bool
+    same_name_calls_recorded_under: tuple[str, ...] = ()
+    declared_in_repository: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            **self._asdict(),
+            "same_name_calls_recorded_under": list(
+                self.same_name_calls_recorded_under),
+        }
+
+
+def _modules_of_calls_named(
+    name: str, calls: Sequence[dict[str, Any]], language: str,
+) -> tuple[str, ...]:
+    """The module of each ``language`` call whose callee is named ``name``.
+
+    WHAT ``module:`` MUST SAY IS WHAT THE ANALYZER RECORDED, and no command
+    prints that: ``explain`` shows such a callee as ``<external>``. For Python
+    it is the import path, which a user guesses; for a C++ function declared
+    in a header and defined nowhere in the repository it is not the header's
+    name. So a row that matched nothing is answered with the modules its own
+    function name was seen under, which is the value the row should have
+    carried. The ``external`` placeholder (no module recorded) is reported as
+    it is: a row then matches by name with no ``module:`` at all.
+    """
+    return tuple(sorted({
+        _extract_callee_module(edge["dst"], edge.get("dst_ref"))
+        for edge in calls
+        if _extract_callee_language(edge["dst"]) == language
+        and _leaf(_extract_callee_name(edge["dst"])) == _leaf(name)
+    }))
+
+
+def _leaf(name: str) -> str:
+    """The last component of a dotted or ``::`` name."""
+    return name.replace("::", ".").rsplit(".", 1)[-1]
+
+
+def user_rows_matching_no_call(
+    catalog: TaintCatalog,
+    language: str,
+    edges: Sequence[dict[str, Any]],
+    ambiguous_names: frozenset[str],
+    declared_symbols: Sequence[str] = (),
+) -> list[UnmatchedUserRow]:
+    """The user's ``language`` rows that match none of ``edges``.
+
+    A ROW THAT MATCHES NOTHING IS A MISTAKE THE VERDICT CANNOT SHOW. A source
+    row with a misspelled module mints no taint, so a claim about its label
+    finds no flow and ends ``inconclusive`` or ``confirmed`` -- the same words
+    a correct row over clean code produces. Only the user's rows are asked:
+    most shipped rows match nothing in any one repository, by design.
+
+    Each row is asked alone, through the matcher and gates propagation uses
+    (:func:`_row_of`; :func:`_register_sanitizer_callers` for a sanitizer), so
+    "matched" means what it means there. Asking alone is slightly generous:
+    where a shipped row of the same name would win the call, the user's row
+    still counts as matched. The report is for rows that could match nothing,
+    which that never hides. A callee-seeded source is matched by its
+    declaration too, as it is minted (:func:`_uncalled_callee_seeds`).
+
+    ``edges`` and ``ambiguous_names`` are the ones the language's propagation
+    ran on, so a row is judged against what the run saw.
+
+    ``declared_symbols`` are the ids of the symbols the analysed code declares
+    in this language. An unmatched row is asked whether one of them is its
+    function, as if that symbol were called, through the same matcher: a row
+    whose function is declared and never called has its name right. Only the
+    symbols sharing the row's last name component are asked.
+    """
+    calls = [edge for edge in edges if _is_taint_call_edge(edge)]
+    declared_by_leaf: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for symbol in declared_symbols:
+        declared_by_leaf[_leaf(_extract_callee_name(symbol))].append(
+            {"src": symbol, "dst": symbol, "type": "calls", "is_resolved": True})
+    unmatched: list[UnmatchedUserRow] = []
+    entries: list[tuple[str, TaintEntry, str]] = [
+        *(("source", row, row.taint_label)
+          for row in catalog._user_sources.get(language, ())),
+        *(("sink", row, row.zone)
+          for row in catalog._user_sinks.get(language, ())),
+    ]
+    for role, row, declares in entries:
+        index = _build_callee_index([row])
+        if any(_row_of(index, edge, ambiguous_names, language) for edge in calls):
+            continue
+        if isinstance(row, TaintSource) and _uncalled_callee_seeds(
+                calls, [row], (), ambiguous_names, language):
+            continue
+        unmatched.append(_unmatched(
+            catalog, role, language, row.qualified_name, declares,
+            recorded_under=_modules_of_calls_named(row.name, calls, language),
+            declared=any(
+                _row_of(index, edge, ambiguous_names, language)
+                for edge in declared_by_leaf.get(_leaf(row.name), ())),
+        ))
+    for sanitizer in catalog._user_sanitizers.get(language, ()):
+        callers: dict[str, dict[str, list[TaintSanitizer]]] = defaultdict(dict)
+        _register_sanitizer_callers(
+            calls, _build_sanitizer_index_multi([sanitizer]), callers)
+        if not callers:
+            # No declaration is looked for: a sanitizer never qualifies a
+            # verdict, and its matcher binds a resolved callee by name alone,
+            # so "declared" would be said of any same-named function.
+            unmatched.append(_unmatched(
+                catalog, "sanitizer", language, sanitizer.qualified_name,
+                sanitizer.input_taint,
+                recorded_under=_modules_of_calls_named(
+                    sanitizer.qualified_name, calls, language),
+            ))
+    return unmatched
+
+
+def _unmatched(
+    catalog: TaintCatalog, role: str, language: str, qualified_name: str,
+    declares: str, *, recorded_under: tuple[str, ...] = (),
+    declared: bool = False,
+) -> UnmatchedUserRow:
+    key = (role, language, qualified_name, declares)
+    return UnmatchedUserRow(
+        *key, key in catalog._run_named_user_rows, recorded_under, declared)
+
+
+def user_rows_in_unanalysed_languages(
+    catalog: TaintCatalog, analysed: Iterable[str],
+) -> dict[str, int]:
+    """Per language outside ``analysed``, how many rows the user filed there.
+
+    Those rows were asked nothing: taint propagation never ran for the
+    language (the repository has no code in it, or the language has only one
+    half of a catalogue). Counted apart from the rows that matched no call,
+    because a persistent ``taint_sources.d/`` rightly holds rows for
+    languages most repositories lack, and one line per such row would bury
+    the misspelling this report exists for.
+    """
+    seen = set(analysed)
+    counts: dict[str, int] = defaultdict(int)
+    for layer in (
+        catalog._user_sources, catalog._user_sinks, catalog._user_sanitizers,
+    ):
+        for language, rows in layer.items():
+            if language not in seen:
+                counts[language] += len(rows)
+    return {language: count for language, count in sorted(counts.items()) if count}
 
 
 def _declares_community_file(path: Path, *, shipped: bool = False) -> bool:
@@ -3097,7 +3438,7 @@ TAINT_EDGE_VALUE: Final[dict[str, str]] = {
     ),
     "dispatches_to": (
         "the data a dispatcher hands its handler; not from a TYPE node "
-        "(_dispatch_edge_carries_a_value, INV-putug)"
+        "(_dispatch_edge_carries_a_value)"
     ),
     "module_attr_ref": "the attribute's value, to the code reading it",
 }
@@ -3930,10 +4271,70 @@ def find_source_callers(
                     and _taints_a_value(sibling)):
                 callers.append((edge["src"], edge["dst"], sibling))
 
+    callers.extend(_uncalled_callee_seeds(
+        edges, sources, callers, ambiguous_names, language))
+
     # One expression, one flow (INV-sukoh). ``os.environ.get(...)`` emits an
     # attribute-reference edge AND a call edge, so the parent row and its own
     # slot-family row both match the single read.
     return subsume_slot_family_parents(callers)
+
+
+def _uncalled_callee_seeds(
+    edges: Sequence[dict[str, Any]],
+    sources: Sequence[TaintSource],
+    minted: Sequence[tuple[str, str, TaintSource]],
+    ambiguous_names: frozenset[str],
+    language: str,
+) -> list[tuple[str, str, TaintSource]]:
+    """``(symbol, symbol, row)`` for each callee-seeded row no call edge minted.
+
+    A CALLEE-SEEDED ROW NAMES A DECLARATION, NOT A CALL (ADR-0017 §2a,
+    ``start_at``; owner ruling, WI-joliz). Where a call-shaped edge reaches
+    the declared function, that edge mints it. An entry point the repository
+    never calls itself (a framework's handler no linker recognises, the target
+    of generated code) has no such edge, and keyed on the edge alone it was a
+    declared source that minted nothing: the claim read ``confirmed``.
+
+    THE ROW IS THE EVIDENCE, NOT THE GRAPH. INV-zuhig's boundary stands: a
+    bare ``references`` edge at a registration site is not evidence the
+    handler runs, it is not a taint edge, and nothing is minted at it. What
+    differs here is who is speaking. A row with ``start_at: callee`` is the
+    user's statement that the function is an entry point, and no edge the
+    analyzer finds or fails to find bears on that.
+
+    So each function that makes a taint-carrying call is matched against the
+    callee-seeded rows as if called, through the same matcher and its gates.
+    A function that calls nothing reaches no sink and is not asked. The triple
+    names the function as its own caller: the seed and the finding's source
+    symbol are both the declaration. One mint per ``(function, label)``, and
+    none where an edge already minted that pair, so a called entry point's
+    findings are what they were.
+    """
+    by_label: dict[str, list[TaintSource]] = defaultdict(list)
+    for source in sources:
+        if not _seeds_at_caller(source):
+            by_label[source.taint_label].append(source)
+    if not by_label:
+        return []
+    seen = {
+        (callee, row.taint_label)
+        for _caller, callee, row in minted if not _seeds_at_caller(row)
+    }
+    symbols = list(dict.fromkeys(
+        edge["src"] for edge in edges if _is_taint_call_edge(edge)))
+    seeds: list[tuple[str, str, TaintSource]] = []
+    for label, rows in by_label.items():
+        index = _build_callee_index(rows)
+        for symbol in symbols:
+            if (symbol, label) in seen:
+                continue
+            row = _row_of(
+                index, {"src": symbol, "dst": symbol}, ambiguous_names, language)
+            if row is not None:
+                seen.add((symbol, label))
+                seeds.append((symbol, symbol, row))
+    return seeds
 
 
 def _taints_a_value(source: TaintSource) -> bool:
@@ -5690,10 +6091,10 @@ def _ddg_taint_reaches(
     — an index holding nothing at all — must not report the
     removal-licensing verdict. (2) at least leaves an escape to classify; (3)
     leaves silence, so no amount of work on the escape vocabulary would
-    surface it. The
-    principled remedy is a coverage gate — forfeit refutation for any function
-    whose CFG statement extents fail to cover every call node in its body —
-    which catches the class mechanically instead of enumerating known gaps.
+    surface it. The coverage gate (``forfeit_refutation`` below: refutation
+    is forfeited for any function whose CFG statement extents fail to cover
+    every call node in its body) catches the class mechanically instead of
+    enumerating known gaps.
     Treating an unrecorded definition as unknown is the conservative floor
     under that gate, not a substitute for it.
 
@@ -6930,9 +7331,9 @@ def propagate_taint_ddg(
             if not fn_has_ddg:
                 pass
             elif sink_node != source_fn:
-                # §3a is intraprocedural by construction. This blocker is
-                # expected to dominate (WI-kabif), and it is the one §4
-                # function summaries exist to lift.
+                # §3a is intraprocedural by construction. This is the
+                # blocker §4 function summaries exist to lift (history:
+                # WI-kabif).
                 blocked_by = WALK_BLOCKED_CROSS_FUNCTION
             elif not source_call_lines:
                 blocked_by = WALK_BLOCKED_NO_SOURCE_CALL_LINE
@@ -7264,6 +7665,10 @@ def propagate_taint_ddg(
                 ),
                 path=path,
                 source_returned_by=returned_by,
+                source_parameters=(
+                    (_qualify(taint_source.module, taint_source.name),)
+                    if param_seed is not None else ()
+                ),
             ))
 
     # INV-karud. This arm emits all three methods, and the collapse is

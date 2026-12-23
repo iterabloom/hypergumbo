@@ -27,7 +27,10 @@ Shared Components
   source when the analyzer gave one, else its ``node_for_symbol`` node)
   and ``docstring`` (``extract_doc_comment``, for symbols mapped in
   ``node_for_symbol``), with ``populate_docstrings_from_tree`` finding the
-  declaration node by position for the rest. Pass 2 runs ADR-0015 dataflow
+  declaration node by position for the rest. It then drops those nodes
+  (``FileAnalysis.release_tree_nodes``): a node keeps its whole tree alive,
+  and the analysis is kept until Pass 2, which parses the file again.
+  Pass 2 runs ADR-0015 dataflow
   annotation (``annotate_dataflow``) over each file's edges whenever the
   language has a dataflow config.
   Between the passes ``analyze()`` merges per-file Pass 1 registries into
@@ -51,6 +54,15 @@ Shared Components
   go, json_config, kotlin, latex, proto, ruby, vue) call the same helper.
   When the grammar is unavailable the run is returned skipped with
   ``skip_reason_code=DEPENDENCY_UNAVAILABLE``.
+  Each file of each pass runs inside ``skipping_failed_file``: an exception
+  while one file is read (``RecursionError`` included; memory exhaustion and
+  a broken catalogue excluded) skips that file instead of ending the pass. It
+  is recorded in ``limits.failed_files`` with an ``analysis_error`` reason
+  naming the step, the exception and the innermost frame, and a line goes to
+  stderr. A file whose Pass 1 raised adds no symbol and is counted skipped;
+  one whose Pass 2 raised keeps its symbols and adds no edge or usage
+  context. Every analyzer with its own loop over files uses the same guard,
+  and ``failed_file_summary`` is the end-of-run stderr line naming them.
 - **AnalysisResult**: Universal result type returned by all analyzers
 - **FileAnalysis**: Intermediate per-file analysis result
 - **Tree-sitter helpers**: node_text (slices the source bytes),
@@ -87,9 +99,15 @@ Shared Components
   (``FileTypeNames``, set per file by ``resolving_type_names``), so an imported
   and a qualified spelling of one type hash alike.
 - **Availability checking**: is_grammar_available
-- **Memory-pressure guard**: ``_check_memory_pressure`` raises
-  ``MemoryPressureError`` rather than letting a large repo take the process
-  down mid-analysis.
+- **Memory-pressure guard**: ``_check_memory_pressure``
+  (``memory_headroom.check_memory_pressure``) raises ``MemoryPressureError``
+  between files when the headroom (a container's cgroup room included) is
+  below ``HYPERGUMBO_MIN_MEMORY_MB``, rather than letting a large repo take
+  the process down mid-analysis. The shared loop calls it per file in both
+  passes, and ``skipping_failed_file`` calls it before each file's body, so
+  the loops of their own that skip by it are guarded too. The error stops
+  the whole run: no guard or orchestrator contains it, and the CLI exits
+  with its own code.
 
 Shared helpers
 --------------
@@ -156,6 +174,10 @@ Shared helpers
   floor key for every other kind (one definition, also read by
   ``spec_validator.compute_stable_id_stats``), and ``ancestor_labels``
   collects the enclosing scopes a producer hashes into its scope chain.
+  ``tree_ancestors`` finds the nodes around a node by one walk down from the
+  root (tree-sitter answers each ``parent`` by such a walk, so a climb costs
+  the square of the depth), and ``TreeAncestors`` keeps its answers for the
+  last few nodes an analyzer asks about.
 - **Shape ids.** ``compute_shape_id`` is the one tree-sitter shape walker
   (spec §6 shape_id): it hashes, through ``mint_shape_id``, the
   ``cst_structure`` skeleton of one node or of a run of sibling nodes
@@ -192,7 +214,9 @@ import hashlib
 import importlib.util
 import os
 import re as _re
+import sys
 import time
+import traceback
 import warnings
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -207,6 +231,7 @@ from ..dataflow import annotate_dataflow, get_dataflow_config
 from ..discovery import find_files
 from ..taxonomy import get_language
 from ..paths import normalize_path
+from ..run_status import count_parsed, count_step, stage_begin, stage_end
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, ExternalRef, NodeId, ShapeId, Span, StableId,
     Symbol, UsageContext, compute_config_fingerprint, compute_pass_version, make_pass_id,
@@ -233,52 +258,17 @@ from ..candidates import listed as _listed_candidates
 from ..receiver_origin import well_formed as _origin_well_formed
 from ..resolved_by import OWN_TYPE as _OWN_TYPE
 from ..symbol_resolution import HolderRegistry, NameResolver
+from ..tree_walk import iter_tree as iter_tree
+from ..forked_workers import fork_map, worker_count
+from ..tree_walk import iter_tree_with_context as iter_tree_with_context
 from ..pass_silence import DEPENDENCY_UNAVAILABLE, silence_reason_for_candidates
 
-# ---------------------------------------------------------------------------
-# Memory safety: abort analysis before OOM crashes the machine
-# ---------------------------------------------------------------------------
-
-# Minimum available system memory (MB) before aborting an in-progress analysis.
-# When available memory drops below this threshold between files, the analysis
-# raises MemoryPressureError instead of continuing and risking OOM/swap thrash.
-# The threshold is low (512 MB) because it's a last-resort safety net — the
-# bakeoff scripts and smart-test have their own higher thresholds.
-_MIN_AVAILABLE_MB = int(os.environ.get("HYPERGUMBO_MIN_MEMORY_MB", "512"))
-
-
-class MemoryPressureError(MemoryError):
-    """Raised when available system memory is critically low during analysis.
-
-    This is a graceful abort — the analysis stops between files (not mid-parse)
-    and returns partial results or raises to the caller.  Prevents the OS from
-    thrashing swap or killing the process via OOM killer.
-    """
-
-
-def _check_memory_pressure() -> None:
-    """Raise MemoryPressureError if available memory is critically low.
-
-    Reads MemAvailable from /proc/meminfo (Linux).  No-op on non-Linux.
-    Called between files during analysis to catch memory exhaustion early.
-    """
-    if _MIN_AVAILABLE_MB <= 0:
-        return  # Disabled via env var
-    try:
-        with open("/proc/meminfo") as f:
-            for line in f:
-                if line.startswith("MemAvailable:"):
-                    available_mb = int(line.split()[1]) // 1024
-                    if available_mb < _MIN_AVAILABLE_MB:
-                        raise MemoryPressureError(
-                            f"Available memory ({available_mb} MB) below "
-                            f"threshold ({_MIN_AVAILABLE_MB} MB). Aborting "
-                            f"analysis to prevent OOM. Set "
-                            f"HYPERGUMBO_MIN_MEMORY_MB=0 to disable."
-                        )
-                    return
-    except (OSError, ValueError):
-        pass  # Non-Linux or /proc not available — skip check
+# Memory safety: the guard and its error live in ``memory_headroom`` (every
+# analysis loop reaches it, through ``find_files`` and ``skipping_failed_file``
+# as well as the shared loop below); re-exported here, where analyzers and
+# their tests import from.
+from ..memory_headroom import MemoryPressureError as MemoryPressureError
+from ..memory_headroom import check_memory_pressure as _check_memory_pressure
 
 
 if TYPE_CHECKING:
@@ -343,6 +333,143 @@ class AnalysisResult:
     ``LinkerContext.site_references`` is where the site-resolution linker
     reads it. Empty for every other analyzer.
     """
+
+
+#: What a forked worker sends back for one file of Pass 2
+#: (``TreeSitterAnalyzer._pass2_in_workers``): the file's edges, usage
+#: contexts and effects (``None`` when the file raised), then the failed-file
+#: records and the warnings the file added to the worker's copy of the run.
+_Pass2Outcome = tuple[
+    "Optional[tuple[list[Edge], list[UsageContext], Any]]",
+    "list[Dict[str, str]]",
+    "list[str]",
+]
+
+
+#: What a forked Pass-1 worker sends back for one file
+#: (``TreeSitterAnalyzer._pass1_in_workers``): its ``(analysis, aliases,
+#: source)`` entry (``None`` when the file was skipped), then the failed-file
+#: records and the warnings the file added to the worker's copy of the run.
+_Pass1Outcome = tuple[
+    "Optional[tuple[FileAnalysis, dict[str, str], bytes]]",
+    "list[Dict[str, str]]",
+    "list[str]",
+]
+
+
+#: The Pass-1 facts of an analyzer whose Pass 2 forks and reads nothing
+#: but ``self`` and its arguments (``TreeSitterAnalyzer.forks_pass2``): an
+#: empty bundle.
+_NO_FACTS: tuple[()] = ()
+
+
+def files_in_workers(
+    items: Sequence[Any],
+    work: Callable[[Any], Any],
+    run: AnalysisRun,
+) -> "Optional[list[Optional[tuple[Any, list[Dict[str, str]], list[str]]]]]":
+    """``work`` on every item of ``items`` (one file of a pass, as the caller
+    shapes it), shared among forked workers (``forked_workers``); ``None``
+    when one worker is all ``worker_count`` allows.
+
+    For analyzers that run their own loop: worker ``k`` takes every
+    ``n``-th item from the ``k``-th, and sends back per item what ``work``
+    returned with the failed-file records and warnings that item added to
+    its copy of ``run``. One slot per item, in the order of ``items``: that
+    outcome, or ``None`` where the item's worker failed, which the caller
+    then runs itself (``work`` again, in this process). So the caller adds
+    results, records and warnings in item order, as a serial loop would,
+    whichever worker finished first. ``work`` must keep what it computes in
+    what it returns (and in ``run``): what it leaves anywhere else in a
+    worker is lost.
+    """
+    workers = worker_count(len(items))
+    if workers <= 1:
+        return None
+
+    def share(k: int) -> list[tuple[int, Any]]:  # pragma: no cover - runs in a fork
+        done = []
+        for index in range(k, len(items), workers):
+            failed_at, warned_at = len(run.failed_files), len(run.warnings)
+            result = work(items[index])
+            done.append((index, (result, run.failed_files[failed_at:], run.warnings[warned_at:])))
+        return done
+
+    outcomes: list[Optional[tuple[Any, list[Dict[str, str]], list[str]]]] = [None] * len(items)
+    for part in fork_map(share, workers):
+        for index, outcome in part or ():
+            outcomes[index] = outcome
+    return outcomes
+
+
+def file_outcome(
+    outcomes: "Optional[list[Optional[tuple[Any, list[Dict[str, str]], list[str]]]]]",
+    index: int,
+    item: Any,
+    work: Callable[[Any], Any],
+    run: AnalysisRun,
+) -> Any:
+    """What ``work`` gave for ``items[index]`` of :func:`files_in_workers`:
+    the worker's result, with its failed-file records and warnings added to
+    ``run`` here, or, where no worker ran the item, ``work(item)`` now."""
+    outcome = outcomes[index] if outcomes is not None else None
+    if outcome is None:
+        return work(item)
+    result, failed, warned = outcome
+    run.failed_files.extend(failed)
+    run.warnings.extend(warned)
+    return result
+
+
+#: What :func:`file_step` gives back: the step's result (``None`` if it
+#: raised), then the failed-file records and the warnings it added.
+StepOutcome = tuple[Any, list[Dict[str, str]], list[str]]
+
+
+def file_step(
+    run: AnalysisRun, rel_path: str, stage: str, step: Callable[[], Any],
+) -> StepOutcome:
+    """``step()`` for one file inside ``skipping_failed_file(run, rel_path,
+    stage)``, with the failed-file records and warnings it added taken back
+    out of ``run`` and returned beside its result.
+
+    For a per-file function of :func:`files_in_workers` that runs several
+    steps an analyzer's own loop ran as separate loops over the files: the
+    caller adds each step's outcome (:func:`add_step`) step after step, each
+    in file order, so the records come out as the separate loops left them,
+    wherever the function ran."""
+    failed_at, warned_at = len(run.failed_files), len(run.warnings)
+    found = None
+    with skipping_failed_file(run, rel_path, stage):
+        found = step()
+    failed, warned = run.failed_files[failed_at:], run.warnings[warned_at:]
+    del run.failed_files[failed_at:], run.warnings[warned_at:]
+    return found, failed, warned
+
+
+def add_step(run: AnalysisRun, outcome: StepOutcome) -> Any:
+    """Add a :func:`file_step` outcome's records and warnings to ``run`` and
+    return its result (``None`` for a step that raised)."""
+    found, failed, warned = outcome
+    run.failed_files.extend(failed)
+    run.warnings.extend(warned)
+    return found
+
+
+def _contiguous_shares(sizes: Sequence[int], shares: int) -> list[tuple[int, int]]:
+    """Cut ``range(len(sizes))`` into at most ``shares`` runs of consecutive
+    items of about equal total size, as ``(start, stop)`` pairs; none empty."""
+    total = sum(sizes)
+    cuts: list[tuple[int, int]] = []
+    start, running = 0, 0
+    for index, size in enumerate(sizes):
+        running += size
+        left = shares - len(cuts) - 1
+        if left and running * shares >= total * (len(cuts) + 1) and len(sizes) - index - 1 >= left:
+            cuts.append((start, index + 1))
+            start = index + 1
+    cuts.append((start, len(sizes)))
+    return [cut for cut in cuts if cut[0] < cut[1]]
 
 
 @dataclass
@@ -468,6 +595,18 @@ class FileAnalysis:
         ):
             self.shape_from_for_symbol[symbol.id] = shape_from
         return symbol
+
+    def release_tree_nodes(self) -> None:
+        """Drop the tree-sitter nodes Pass 1 kept for the shape and docstring steps.
+
+        A ``Node`` keeps its whole ``Tree`` alive, and a tree takes about 23
+        times its file's bytes (C++, measured), so an analysis kept for Pass 2
+        with these maps filled holds every file's tree until the analyzer
+        ends. Pass 2 parses each file again and reads neither map, so the
+        analyze loops call this once Pass 1 is done with the file.
+        """
+        self.node_for_symbol = {}
+        self.shape_from_for_symbol = {}
 
 
 @dataclass(frozen=True)
@@ -913,6 +1052,9 @@ def record_partial_parse(run: AnalysisRun, path: str, tree: Any) -> int:
     "0 ... node(s)" for a file just recorded as broken.
     """
     root = tree.root_node
+    # The one per-file call every analyzer with its own loop makes: counts the
+    # file for the heartbeat when no explicit stage does (run_status).
+    count_parsed(path, root.end_byte)
     if not root.has_error:
         return 0
     count = 0
@@ -930,6 +1072,124 @@ def record_partial_parse(run: AnalysisRun, path: str, tree: Any) -> int:
         f"region may be missing",
     )
     return count
+
+
+#: The ``limits.failed_files`` reason prefix for a file whose analysis RAISED
+#: and was skipped (:func:`skipping_failed_file`). A stable token, so a
+#: consumer can select these without parsing prose, and tell them from the
+#: :data:`PARTIAL_PARSE_REASON` records of files that were analysed.
+FILE_ERROR_REASON = "analysis_error"
+
+#: How much of an exception's message a reason keeps: a message can hold a
+#: whole repr (``argument_entry`` puts the refused dict in it).
+_FILE_ERROR_MESSAGE_CAP = 300
+
+
+class FileFailure:
+    """What :func:`skipping_failed_file` saw: ``failed`` is ``True`` once the
+    body raised and the file was skipped."""
+
+    __slots__ = ("failed",)
+
+    def __init__(self) -> None:
+        self.failed = False
+
+
+def _never_contained() -> tuple[type[BaseException], ...]:
+    """The exceptions a per-file guard lets through: memory exhaustion
+    (``MemoryError``, :class:`MemoryPressureError` among them), which the
+    next file would meet too, and a broken catalogue file
+    (``CatalogueError``), which ``all_analyzers`` reports as a failed run
+    rather than a crashed pass. ``KeyboardInterrupt`` and ``SystemExit`` are
+    no ``Exception`` and pass anyway."""
+    from ..yaml_catalogs import CatalogueError
+    return (MemoryError, CatalogueError)
+
+
+def record_file_error(run: AnalysisRun, path: str, step: str, exc: BaseException) -> str:
+    """Record that ``path`` was skipped because ``step`` raised ``exc``.
+
+    One ``limits.failed_files`` record (``run.record_failed_file``) whose
+    reason is ``"analysis_error: <step>: <Type>: <message> at
+    <module>:<line> <function>"``, the place being the innermost frame of the
+    traceback (for a ``RecursionError``, the function that recursed), and
+    the same line on stderr, at the moment it happens. Returns the reason.
+    """
+    message = str(exc)
+    if len(message) > _FILE_ERROR_MESSAGE_CAP:
+        message = message[:_FILE_ERROR_MESSAGE_CAP] + "..."
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = (
+        f" at {os.path.basename(frames[-1].filename)}:{frames[-1].lineno} {frames[-1].name}"
+        if frames else ""
+    )
+    reason = f"{FILE_ERROR_REASON}: {step}: {type(exc).__name__}: {message}{where}"
+    run.record_failed_file(path, reason)
+    sys.stderr.write(f"[{run.pass_id}] skipped {path}: {reason}\n")
+    return reason
+
+
+@contextmanager
+def skipping_failed_file(run: AnalysisRun, path: str, step: str) -> Iterator[FileFailure]:
+    """Run the body for one file; if it raises, skip the file instead of the pass.
+
+    The rule every loop over files follows: an exception while reading ONE
+    file (a ``RecursionError`` on a pathological nesting, a ``ValueError`` a
+    contract raised on a shape error recovery produced) costs that file, not
+    every other file of the language. The exception is recorded
+    (:func:`record_file_error`) and swallowed, and the yielded
+    :class:`FileFailure` says so, so the loop can count the file as skipped
+    and ``continue``. ``Exception`` is caught, ``RecursionError`` included;
+    memory exhaustion and a broken catalogue are not (:func:`_never_contained`).
+
+    The body must add the file's results to the pass's collections as its
+    LAST statements, so that a file that raised adds nothing of the step:
+    what it computed before raising is dropped with it.
+
+    Before the body it calls the memory guard
+    (``memory_headroom.check_memory_pressure``), whose
+    ``MemoryPressureError`` stops the run rather than skipping the file.
+    """
+    # The memory guard between files, for every loop that skips by this
+    # helper (those with a loop of their own among them): raised before the
+    # body, so the file is neither analysed nor recorded as failed.
+    _check_memory_pressure(run.pass_id, step, path)
+    outcome = FileFailure()
+    try:
+        yield outcome
+    except _never_contained():
+        raise
+    except Exception as exc:
+        outcome.failed = True
+        record_file_error(run, path, step, exc)
+
+
+#: How many skipped files the stderr summary names before it counts the rest.
+_FAILED_FILE_SUMMARY_NAMED = 5
+
+
+def failed_file_summary(failed_files: Iterable[Mapping[str, Any]]) -> Optional[str]:
+    """The one stderr line naming the files skipped because their analysis
+    raised (:data:`FILE_ERROR_REASON` records of ``limits.failed_files``),
+    or ``None`` when there are none.
+
+    The per-file line :func:`record_file_error` writes scrolls past with the
+    progress of a large run; this line comes at the end, beside the pass
+    summaries, so a file that was skipped is not read as a file that was
+    analysed and declares nothing."""
+    failed = [f for f in failed_files if str(f.get("reason", "")).startswith(FILE_ERROR_REASON)]
+    if not failed:
+        return None
+    named = []
+    for record in failed[:_FAILED_FILE_SUMMARY_NAMED]:
+        kind = str(record["reason"]).split(": ", 3)[2:3]
+        named.append(f"{record.get('path')} ({record.get('analyzer', '?')}: {''.join(kind)})")
+    more = len(failed) - len(named)
+    return (
+        f"[files] {len(failed)} file(s) skipped, in whole or in part, because "
+        f"their analysis raised (limits.failed_files, reason {FILE_ERROR_REASON}): "
+        + ", ".join(named) + (f", and {more} more" if more else "")
+    )
 
 
 def file_anchor_symbol(lang: str, path: str, pass_id: str, run_id: str) -> Symbol:
@@ -3486,9 +3746,16 @@ def extract_doc_comment(
     A comment with no documenting line gives ``None``: no summary is better
     than a row of dashes printed as what a function does.
     """
+    return _doc_comment_from(getattr(node, "prev_named_sibling", None), source, max_len, name)
+
+
+def _doc_comment_from(
+    prev: "tree_sitter.Node | None", source: bytes, max_len: int, name: str | None,
+) -> str | None:
+    """:func:`extract_doc_comment` of the declaration whose previous named
+    sibling is ``prev``."""
     # Collect comment nodes walking backwards from the declaration
     comment_nodes: list["tree_sitter.Node"] = []
-    prev = getattr(node, "prev_named_sibling", None)
     while prev is not None and prev.type in _DOC_COMMENT_TYPES:
         # Stop on blank-line gap (more than 1 line between consecutive nodes)
         if comment_nodes:
@@ -3546,10 +3813,18 @@ def populate_docstrings_from_tree(
     the target position until the actual declaration node is found.  This
     handles languages like Scala, Groovy, Ruby, and Elixir where the tree
     structure nests declarations inside body nodes.
+
+    A symbol a macro call expands to (meta ``expanded_from_macro``) gets
+    none: its span is the call's, and the comment before the call, or the
+    declaration the lookup drills to, belongs to something else.
     """
+    root: Optional["tree_sitter.Node"] = None  # the tree's root, found when first needed
+    positions: dict[int, dict[int, int]] = {}
     for sym in symbols:
         if sym.docstring is not None or sym.span is None:
             continue
+        if (sym.meta or {}).get("expanded_from_macro"):
+            continue  # its span is the macro call's: a comment there is not its own
         start = (sym.span.start_line - 1, sym.span.start_col)
         node = root_node.named_descendant_for_point_range(start, start)
         if node is None:
@@ -3569,16 +3844,42 @@ def populate_docstrings_from_tree(
         # Walk up: when drill-down lands on a leaf (e.g. primitive_type
         # in C/C++), walk up through ancestors on the same line to find
         # the declaration node whose prev_named_sibling is a comment.
+        # The ancestors come from one walk down and each previous sibling
+        # from its parent's children: both are a walk from the root when
+        # asked of the node, and a one-line nest climbs its whole depth.
+        if root is None:
+            root = root_node
+            while (above := root.parent) is not None:
+                root = above
         candidate = node
-        while candidate is not None:
-            doc = extract_doc_comment(candidate, source, name=sym.name)
+        for parent in [*tree_ancestors(root, node), None]:
+            doc = _doc_comment_from(
+                _previous_named(candidate, parent, positions), source, 80, sym.name)
             if doc is not None:
                 sym.docstring = doc
                 break
-            parent = candidate.parent
             if parent is None or parent.start_point[0] != start[0]:
                 break
             candidate = parent
+
+
+def _previous_named(
+    node: "tree_sitter.Node",
+    parent: "tree_sitter.Node | None",
+    positions: dict[int, dict[int, int]],
+) -> "tree_sitter.Node | None":
+    """``node.prev_named_sibling``, read from ``parent``'s named children
+    (``positions`` keeps where each child of an asked parent stands)."""
+    if parent is None:
+        return None
+    where = positions.get(parent.id)
+    named = parent.named_children
+    if where is None:
+        where = positions[parent.id] = {child.id: i for i, child in enumerate(named)}
+    index = where.get(node.id)
+    if index is None:  # pragma: no cover - a node is among its parent's children
+        return node.prev_named_sibling
+    return named[index - 1] if index > 0 else None
 
 
 # ---------------------------------------------------------------------------
@@ -4746,6 +5047,13 @@ def innermost_open_bracket(text: str, at: int, *, quotes: str = SIGNATURE_QUOTES
     return stack[-1] if stack else -1
 
 
+#: How many groups deep :func:`drop_function_type_parameter_names` rewrites;
+#: a group nested deeper is kept as written. Each level is two Python frames
+#: at most, so the bound keeps the rewrite well inside the default stack
+#: limit whatever stack the calling analyzer has already used.
+FUNCTION_TYPE_REWRITE_DEPTH = 64
+
+
 def drop_function_type_parameter_names(
     text: str,
     is_parameter_list: Callable[[str, int, int], bool],
@@ -4784,9 +5092,15 @@ def drop_function_type_parameter_names(
     ``results_follow`` (Go): a group right after a function type's parameter
     list is its result list (``func() (n int, err error)``), rewritten the
     same way.
+
+    The rewrite recurses once per group nested in a group, so a group nested
+    deeper than ``FUNCTION_TYPE_REWRITE_DEPTH`` is kept as written: a
+    signature nesting thousands of function types (generated code) would
+    otherwise exhaust Python's stack and lose its file. Every signature
+    nested less deeply comes back as before.
     """
-    def rewrite(t: str, first_is_declaration: bool) -> str:
-        if "(" not in t:
+    def rewrite(t: str, first_is_declaration: bool, depth: int = 0) -> str:
+        if "(" not in t or depth > FUNCTION_TYPE_REWRITE_DEPTH:
             return t
         out: list[str] = []
         i = 0
@@ -4809,18 +5123,18 @@ def drop_function_type_parameter_names(
             inner = t[i + 1:close]
             own = first_is_declaration and i == 0
             if not own and (i == result_list_at or is_parameter_list(t, i, close)):
-                inner = _rewrite_parameters(inner)
+                inner = _rewrite_parameters(inner, depth + 1)
                 after = close + 1
                 while after < len(t) and t[after].isspace():
                     after += 1
                 result_list_at = after if results_follow and i != result_list_at else -1
             else:
-                inner = rewrite(inner, False)
+                inner = rewrite(inner, False, depth + 1)
             out.append(f"({inner})")
             i = close + 1
         return "".join(out)
 
-    def _rewrite_parameters(inner: str) -> str:
+    def _rewrite_parameters(inner: str, depth: int) -> str:
         parts = split(inner)
         stripped = [p.strip() for p in parts]
         dropped = drop_names(stripped)
@@ -4828,7 +5142,7 @@ def drop_function_type_parameter_names(
         pos = 0
         for part, new in zip(stripped, dropped, strict=True):
             start = inner.find(part, pos)
-            out += [inner[pos:start], rewrite(new, False)]
+            out += [inner[pos:start], rewrite(new, False, depth)]
             pos = start + len(part)
         out.append(inner[pos:])
         return "".join(out)
@@ -4894,35 +5208,52 @@ def is_grammar_available(grammar_module: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def iter_tree(root: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
-    """Iterate over all nodes in a tree-sitter tree without recursion.
+def tree_ancestors(root: "tree_sitter.Node", node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+    """The nodes around ``node`` in the tree whose root is ``root``, the
+    nearest first: what a climb by ``parent`` finds, by one walk down.
 
-    Uses an explicit stack to avoid RecursionError on deeply nested code
-    (large generated or framework sources can nest deeper than Python's
-    default 1000-frame recursion limit).
+    tree-sitter keeps no parent pointers: ``node.parent`` (and
+    ``prev_named_sibling``, which asks for the parent) is itself a walk down
+    from the root, so a climb by ``parent`` costs the square of the node's
+    depth, and one from every node of a nested run (callbacks in callbacks,
+    a minified bundle on one line) the cube of its depth. This walk takes the
+    same steps the library takes for one ``parent`` (``child_with_descendant``
+    from the root) and keeps every node on the way. ``root`` must be the root
+    of ``node``'s tree, not a subtree's."""
+    found: list["tree_sitter.Node"] = []
+    around: Optional["tree_sitter.Node"] = root
+    while around is not None and around != node:
+        found.append(around)
+        around = around.child_with_descendant(node)
+    found.reverse()
+    return found
 
-    Args:
-        root: The root node of the tree to traverse
 
-    Yields:
-        Each node in depth-first order.
+class TreeAncestors:
+    """:func:`tree_ancestors` of one tree, kept for the last ``kept`` nodes
+    asked: an analyzer asks several things of one node (the function around
+    a call, the class around it, the scope that binds its callee), and each
+    walk costs the node's depth. Each language makes one per tree, with as
+    many answers kept as it asks about distinct nodes in a row."""
 
-    Example:
-        for node in iter_tree(tree.root_node):
-            if node.type == "function_definition":
-                # process function...
-    """
-    stack: list["tree_sitter.Node"] = [root]
-    while stack:
-        node = stack.pop()
-        yield node
-        # Add children in reverse order so leftmost is processed first
-        stack.extend(reversed(node.children))
+    def __init__(self, root: "tree_sitter.Node", kept: int = 1) -> None:
+        self._root = root
+        self._kept_most = kept
+        self._kept: dict["tree_sitter.Node", list["tree_sitter.Node"]] = {}
+
+    def __call__(self, node: "tree_sitter.Node") -> list["tree_sitter.Node"]:
+        found = self._kept.get(node)
+        if found is None:
+            if len(self._kept) >= self._kept_most:
+                del self._kept[next(iter(self._kept))]
+            found = self._kept[node] = tree_ancestors(self._root, node)
+        return found
 
 
 def ancestor_labels(
     node: "tree_sitter.Node",
     label_of: Callable[["tree_sitter.Node"], Optional[str]],
+    around: Optional[Iterable["tree_sitter.Node"]] = None,
 ) -> list[str]:
     """The labels of ``node``'s enclosing scopes, outermost first.
 
@@ -4931,17 +5262,22 @@ def ancestor_labels(
     a scope chain (ADR-0035 §1) passes a ``label_of`` naming the ancestors
     that open a scope in its grammar (a CSS ``@media`` query, a LaTeX
     section's title, a CMake ``function``) and joins the result with the
-    symbol's own name.
+    symbol's own name. ``around`` is ``node``'s ancestors, the nearest first
+    (:func:`tree_ancestors`), when the caller has them: a climb by ``parent``
+    costs the square of the depth.
     """
-    labels: list[str] = []
-    current = node.parent
-    while current is not None:
-        label = label_of(current)
-        if label is not None:
-            labels.append(label)
-        current = current.parent
+    if around is None:
+        around = _climb(node)
+    labels = [label for label in map(label_of, around) if label is not None]
     labels.reverse()
     return labels
+
+
+def _climb(node: "tree_sitter.Node") -> Iterator["tree_sitter.Node"]:
+    """``node``'s ancestors by ``parent``, the nearest first."""
+    while (parent := node.parent) is not None:
+        yield parent
+        node = parent
 
 
 def html_element_tag(node: "tree_sitter.Node") -> Optional[str]:
@@ -4980,45 +5316,6 @@ def block_prelude(node: "tree_sitter.Node", block_type: str = "block") -> Option
             prefix = text[: child.start_byte - node.start_byte]
             return " ".join(prefix.decode("utf-8", errors="replace").split())
     return None
-
-
-def iter_tree_with_context(
-    root: "tree_sitter.Node",
-    context_types: set[str],
-) -> Iterator[tuple["tree_sitter.Node", Optional["tree_sitter.Node"]]]:
-    """Iterate over nodes with parent context tracking.
-
-    Useful for edge extraction where we need to know the enclosing
-    function/method when processing call expressions.
-
-    Args:
-        root: The root node of the tree to traverse
-        context_types: Node types that establish context (e.g., {"function_definition"})
-
-    Yields:
-        Tuples of (node, context_node) where context_node is the nearest
-        ancestor matching one of context_types, or None if outside any context.
-
-    Example:
-        for node, func_ctx in iter_tree_with_context(tree.root_node, {"function_definition"}):
-            if node.type == "call_expression" and func_ctx:
-                # We know which function contains this call
-    """
-    # Stack entries: (node, current_context)
-    stack: list[tuple["tree_sitter.Node", Optional["tree_sitter.Node"]]] = [
-        (root, None)
-    ]
-    while stack:
-        node, context = stack.pop()
-
-        # Update context if this node is a context type
-        new_context = node if node.type in context_types else context
-
-        yield node, context
-
-        # Add children with updated context
-        for child in reversed(node.children):
-            stack.append((child, new_context))
 
 
 # ---------------------------------------------------------------------------
@@ -6000,6 +6297,174 @@ class TreeSitterAnalyzer:
         """
         return []
 
+    # -- Template methods: Pass-1 state (parallel-ready Pass 1) -------------
+
+    #: True for an analyzer whose Pass 1 of a file only ADDS to the state it
+    #: keeps for the run, never reads what other files added, and that
+    #: declares that state with :meth:`fresh_pass1_state` and
+    #: :meth:`merge_pass1_state`. The base loop may then read runs of files
+    #: in forked workers. False (the default): Pass 1 runs in this process.
+    declares_pass1_state: ClassVar[bool] = False
+
+    #: True for an analyzer that keeps nothing of its own between files:
+    #: Pass 1 of a file reads and writes only what it returns, and Pass 2 of
+    #: a file reads only what the base loop hands it and changes nothing but
+    #: its own edges and usage contexts. Both passes may then run in forked
+    #: workers with no state to declare: Pass-1 state is ``None``, the
+    #: Pass-1 facts are empty, and no file leaves effects. A survey of the
+    #: code cannot show that an analyzer qualifies (a helper can keep
+    #: module state, Pass 2 can change a Pass-1 ``Symbol``), so an analyzer
+    #: says so only once ``parallel_parity`` finds its forked output equal
+    #: to its serial output.
+    keeps_no_pass_state: ClassVar[bool] = False
+
+    #: True for an analyzer that runs its own two-pass loop (it overrides
+    #: ``analyze``) and shares that loop's files among forked workers with
+    #: :func:`files_in_workers`. It declares nothing to the base loop; the
+    #: flag says that its forked output must equal its serial output, which
+    #: ``parallel_parity`` checks.
+    own_loop_in_workers: ClassVar[bool] = False
+
+    #: The names of the containers on ``self`` (dicts, lists, sets) that
+    #: Pass 2 of a file only adds to and never reads, typically each file's
+    #: import table: for each file they start empty, and what the file adds
+    #: is its effect, added to the run's containers in file order. With
+    #: nothing else kept between files in Pass 2, naming them is all the
+    #: declaring an analyzer needs (:meth:`pass2_facts` is then empty).
+    pass2_file_tables: ClassVar[tuple[str, ...]] = ()
+
+    #: True for an analyzer whose Pass 2 keeps the promises of
+    #: :meth:`pass2_facts`: it reads cross-file facts only from the bundle
+    #: that method returns (or from ``self``, as Pass 1 left it), and what
+    #: else a file's Pass 2 leaves behind comes back as its effects. Pass 2
+    #: may then run in forked workers.
+    declares_pass2_facts: ClassVar[bool] = False
+
+    @classmethod
+    def forks_pass1(cls) -> bool:
+        """Whether Pass 1 of a run over a list of files may be shared among
+        forked workers. The one place the question is answered: the base
+        loop and ``parallel_parity`` both read it."""
+        return cls.declares_pass1_state or cls.keeps_no_pass_state
+
+    @classmethod
+    def forks_pass2(cls) -> bool:
+        """Whether Pass 2 may be shared among forked workers: the analyzer
+        declares what its Pass 2 reads and leaves (:attr:`declares_pass2_facts`,
+        :attr:`pass2_file_tables`) or keeps nothing between files. The one
+        place the question is answered: the base loop and
+        ``parallel_parity`` both read it."""
+        return (cls.declares_pass2_facts or bool(cls.pass2_file_tables)
+                or cls.keeps_no_pass_state)
+
+    def fresh_pass1_state(self) -> Any:
+        """In a forked worker, before its first file: put empty Pass-1 state
+        on ``self`` and return it, so that what the worker's files add to it
+        can be sent back. Called only when :meth:`forks_pass1`. The default
+        (``None``, nothing kept) is right for an analyzer whose Pass 1 keeps
+        nothing between files: one that keeps no state at all, or one that
+        declares its Pass-1 state empty and keeps tables only in Pass 2
+        (OCaml and Groovy, through :attr:`pass2_file_tables`)."""
+        return None
+
+    def merge_pass1_state(self, state: Any) -> None:
+        """Add one worker's Pass-1 state (:meth:`fresh_pass1_state`, filled
+        by a run of consecutive files) to the run's, as Pass 1 of those files
+        here would have. Called share by share, in file order. Default:
+        nothing to add, the counterpart of :meth:`fresh_pass1_state`'s."""
+        return None
+
+    # -- Template methods: explicit pass-1 facts (parallel-ready Pass 2) ----
+
+    def pass2_facts(self) -> Optional[Any]:
+        """The facts of this run's Pass 1 that Pass 2 reads, as one bundle.
+
+        Template method, called by the base loop only when
+        :meth:`forks_pass2`; whether Pass 2 forks is that method's answer,
+        never this one's. An analyzer whose Pass 2 does not fork has no
+        bundle (``None``): its Pass 2 reads whatever it keeps on ``self``
+        and runs through :meth:`extract_edges_from_file`, one file after
+        another in this process.
+
+        An analyzer whose Pass 2 forks promises three things, which are what
+        let a Pass 2 file run anywhere the bundle is (a forked worker
+        included) and still give a serial run's output:
+
+        1. :meth:`extract_file_edges` reads cross-file facts from the bundle
+           and the arguments the base loop passes, never from state another
+           file's Pass 2 writes;
+        2. everything Pass 2 of a file leaves behind besides its edges and
+           usage contexts comes back as that file's *effects*, and
+           :meth:`merge_file_effects` folds them into the run, file by file
+           in the order of the files;
+        3. whatever else Pass 2 changes is a memo: lost with a worker, it
+           is computed again, with the same answer.
+
+        Called once, after Pass 1 and the field and method-return registries,
+        before the first file of Pass 2, in this process: an override may
+        also take here a step that must happen once, before Pass 2 forks
+        (Scala qualifies its registries, Swift joins its extensions).
+
+        The default is an empty bundle for an analyzer whose Pass 2 forks
+        (its Pass 2 reads ``self`` as Pass 1 left it), ``None`` otherwise.
+        """
+        return _NO_FACTS if self.forks_pass2() else None
+
+    def extract_file_edges(
+        self,
+        facts: Any,
+        tree: "tree_sitter.Tree",
+        source: bytes,
+        file_path: Path,
+        rel_path: str,
+        local_symbols: dict[str, Symbol],
+        global_symbols: dict[str, Symbol],
+        run: AnalysisRun,
+        import_aliases: dict[str, str],
+        resolver: NameResolver,
+    ) -> tuple[list[Edge], Any]:
+        """Pass 2 of one file for an analyzer that declares its facts
+        (:meth:`pass2_facts`): the file's edges, and its effects for
+        :meth:`merge_file_effects`. The arguments after ``facts`` are those
+        of :meth:`extract_edges_from_file`.
+
+        The default runs :meth:`extract_edges_from_file`; its effects are
+        what the file added to the containers :attr:`pass2_file_tables`
+        names (``None`` when it names none)."""
+        if not self.pass2_file_tables:
+            return self.extract_edges_from_file(
+                tree, source, file_path, rel_path, local_symbols, global_symbols,
+                run, import_aliases, resolver,
+            ), None
+        run_tables = [getattr(self, name) for name in self.pass2_file_tables]
+        file_tables = [type(table)() for table in run_tables]
+        for name, table in zip(self.pass2_file_tables, file_tables, strict=True):
+            setattr(self, name, table)
+        try:
+            edges = self.extract_edges_from_file(
+                tree, source, file_path, rel_path, local_symbols, global_symbols,
+                run, import_aliases, resolver,
+            )
+        finally:
+            for name, table in zip(self.pass2_file_tables, run_tables, strict=True):
+                setattr(self, name, table)
+        return edges, file_tables
+
+    def merge_file_effects(self, facts: Any, effects: Any) -> None:
+        """Fold one file's Pass 2 effects (:meth:`extract_file_edges`) into
+        the run. Called for every file whose Pass 2 finished, in the order
+        of the files, so a list it extends comes out in a serial run's
+        order. Default: add what the file added to the containers
+        :attr:`pass2_file_tables` names (nothing when it names none)."""
+        if not self.pass2_file_tables:
+            return
+        for name, added in zip(self.pass2_file_tables, effects, strict=True):
+            table = getattr(self, name)
+            if isinstance(table, list):
+                table.extend(added)
+            else:
+                table.update(added)
+
     # -- Field type resolution helpers --------------------------------------
 
     def resolve_receiver_type(
@@ -6602,71 +7067,65 @@ class TreeSitterAnalyzer:
         files_analyzed = 0
         files_skipped = 0
 
-        for source_file in self._find_source_files(repo_root):
-            if max_files is not None and files_analyzed >= max_files:
-                break
-
-            # Memory safety: check between files to catch pressure early
-            _check_memory_pressure()
-
-            try:
-                source = source_file.read_bytes()
-            except OSError as e:
-                files_skipped += 1
-                run.record_failed_file(
-                    str(source_file.relative_to(repo_root)),
-                    f"OSError: {e}",
+        # Listed first, so the heartbeat has a total; under ``max_files`` the
+        # loop may stop early, so the generator is kept and the total is not
+        # counted rather than overstated.
+        source_files: Any = self._find_source_files(repo_root)
+        if max_files is None:
+            source_files = list(source_files)
+        stage_begin(
+            "pass 1/2 symbols",
+            source_files if isinstance(source_files, list) else None,
+        )
+        # Pass 1 in forked workers, when ``forks_pass1()`` and the run is
+        # over every file; None to read every file here.
+        shares = (
+            self._pass1_in_workers(parser, source_files, repo_root, run, effective_pass_id)
+            if self.forks_pass1() and isinstance(source_files, list) else None
+        )
+        if shares is None:
+            for source_file in source_files:
+                if max_files is not None and files_analyzed >= max_files:
+                    break
+                entry = self._pass1_file(
+                    parser, source_file, repo_root, run, effective_pass_id,
                 )
-                continue
-
-            source, tree = self.parse_source(parser, source)
-            rel_path = str(source_file.relative_to(repo_root))
-            record_partial_parse(run, rel_path, tree)
-
-            analysis = self.extract_symbols_from_file(
-                tree, source, source_file, rel_path, run
-            )
-
-            # Optional: create file-level symbol
-            if self.create_file_symbols:
-                file_sym = Symbol(
-                    id=make_file_id(self.lang, rel_path),
-                    name=rel_path,
-                    kind="file",
-                    language=self.lang,
-                    path=rel_path,
-                    # Full-file span (WI-sijug): mirror bash.py / js_ts.py so the file
-                    # node fingerprints its real structure, not just line 1 (a shebang or
-                    # comment there filters to empty → a needless null). ``tree`` is parsed
-                    # above; end_point[0] is 0-indexed, so +1 gives the last 1-based line.
-                    span=Span(
-                        start_line=1, start_col=0,
-                        end_line=tree.root_node.end_point[0] + 1, end_col=0,
-                    ),
-                    origin=effective_pass_id,
-                    origin_run_id=run.execution_id,
-                )
-                analysis.symbols.insert(0, file_sym)
-
-            # shape_id (spec §6 shape_id) and docstring for symbols with nodes
-            stamp_shape_ids(analysis)
-            if analysis.node_for_symbol:
-                sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
-                for sym_id, ts_node in analysis.node_for_symbol.items():
-                    sym = sym_by_id.get(sym_id)
-                    if sym is not None and sym.docstring is None:
-                        sym.docstring = extract_doc_comment(
-                            ts_node, source, name=sym.name)
-
-            # Fallback: populate docstrings for symbols without node_for_symbol
-            # by finding their tree-sitter nodes via position matching.
-            populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
-
-            # Extract import aliases for Pass 2
-            import_aliases = self.get_import_aliases(tree, source)
-
-            file_analyses[source_file] = (analysis, import_aliases, source)
-            files_analyzed += 1
+                if entry is None:
+                    files_skipped += 1
+                    continue
+                file_analyses[source_file] = entry
+                files_analyzed += 1
+        else:
+            # Each share is a run of consecutive files; their state and their
+            # entries are added share by share, in file order, so every list
+            # the state keeps comes out as a serial run's.
+            for (start, stop), share in shares:
+                if share is None:
+                    # Its worker failed: the share is read here, into the
+                    # run's own state, at its place in the order (and
+                    # counted for the heartbeat as it is read).
+                    done: list[_Pass1Outcome] = [
+                        (self._pass1_file(
+                            parser, source_files[i], repo_root, run, effective_pass_id,
+                        ), [], [])
+                        for i in range(start, stop)
+                    ]
+                else:
+                    state, done = share
+                    self.merge_pass1_state(state)
+                for source_file, (entry, failed, warned) in zip(
+                    source_files[start:stop], done, strict=True,
+                ):
+                    run.failed_files.extend(failed)
+                    run.warnings.extend(warned)
+                    if share is not None:
+                        count_step(source_file, len(entry[2]) if entry is not None else 0)
+                    if entry is None:
+                        files_skipped += 1
+                        continue
+                    file_analyses[source_file] = entry
+                    files_analyzed += 1
+        stage_end()
 
         # 4. Build global symbol registry. A HolderRegistry answers as a plain
         # dict (the last symbol written under a name) and also keeps every
@@ -6716,35 +7175,58 @@ class TreeSitterAnalyzer:
         all_edges: list[Edge] = []
         all_contexts: list[UsageContext] = []
         resolver = self.resolver_class(global_symbols)
+        facts = self.pass2_facts() if self.forks_pass2() else None
 
-        for source_file, (analysis, import_aliases, source) in file_analyses.items():
-            _check_memory_pressure()  # Between-file memory safety check
+        stage_begin(
+            "pass 2/2 edges", total=len(file_analyses),
+            bytes_total=sum(len(entry[2]) for entry in file_analyses.values()),
+        )
+        items = list(file_analyses.items())
+        # Pass 2 in forked workers, when ``forks_pass2()``; None to run
+        # every file here. Either way the loop below adds each
+        # file's results in file order, so the output is a serial run's.
+        outcomes = (
+            self._pass2_in_workers(
+                parser, facts, items, repo_root, global_symbols, run, resolver,
+            )
+            if facts is not None else None
+        )
+        for index, (source_file, (analysis, import_aliases, source)) in enumerate(items):
+            # Between-file memory safety check
+            _check_memory_pressure(
+                effective_pass_id, "pass 2/2 edges",
+                str(source_file.relative_to(repo_root)),
+            )
+            count_step(source_file, len(source))
             all_symbols.extend(analysis.symbols)
 
-            _, tree = self.parse_source(parser, source)
             rel_path = str(source_file.relative_to(repo_root))
-
-            self._current_file_symbols = analysis.symbols
-            if isinstance(resolver, NameResolver):
-                # The own-file step of the shared lookup (WI-gizon): every
-                # form a symbol's path takes while analyzers run.
-                resolver.current_file = (str(source_file), rel_path)
-            edges = self.extract_edges_from_file(
-                tree, source, source_file, rel_path,
-                analysis.symbol_by_name, global_symbols, run,
-                import_aliases, resolver,
-            )
-            # ADR-0015 Tier 1: automatic dataflow annotation from AST context
-            df_config = get_dataflow_config(self.lang)
-            if df_config is not None:
-                edges = annotate_dataflow(edges, tree, source, df_config)
-            all_edges.extend(edges)
-
-            # 6. Usage contexts
-            contexts = self.extract_usage_contexts_from_file(
-                tree, source, source_file, analysis.symbol_by_name,
-            )
-            all_contexts.extend(contexts)
+            outcome = outcomes[index] if outcomes is not None else None
+            if outcome is not None:
+                # A worker ran this file: its failed-file records and
+                # warnings, then (unless it failed) its results.
+                result, failed, warned = outcome
+                run.failed_files.extend(failed)
+                run.warnings.extend(warned)
+                if result is not None:
+                    edges, contexts, effects = result
+                    self.merge_file_effects(facts, effects)
+                    all_edges.extend(edges)
+                    all_contexts.extend(contexts)
+                continue
+            # A file whose Pass 2 raises keeps its symbols (Pass 1 finished
+            # them) and loses its edges, usage contexts and effects, all
+            # added only once all are computed.
+            with skipping_failed_file(run, rel_path, "edges"):
+                edges, contexts, effects = self._file_edges_pass(
+                    parser, facts, source_file, rel_path, analysis,
+                    import_aliases, source, global_symbols, run, resolver,
+                )
+                if facts is not None:
+                    self.merge_file_effects(facts, effects)
+                all_edges.extend(edges)
+                all_contexts.extend(contexts)
+        stage_end()
 
         # Clear field + method-return-type registries to avoid stale
         # data across runs (mirrors the WI-kuroj cleanup pattern).
@@ -6770,6 +7252,227 @@ class TreeSitterAnalyzer:
             usage_contexts=all_contexts,
             run=run,
         )
+
+    def _pass1_file(
+        self,
+        parser: "tree_sitter.Parser",
+        source_file: Path,
+        repo_root: Path,
+        run: AnalysisRun,
+        effective_pass_id: str,
+    ) -> Optional[tuple[FileAnalysis, dict[str, str], bytes]]:
+        """Pass 1 of one file as the loop runs it: the memory check, the
+        read (an ``OSError`` is recorded and skips the file), the step count,
+        then :meth:`_file_symbols_pass` inside ``skipping_failed_file``.
+        ``None`` for a skipped file."""
+        rel_path = str(source_file.relative_to(repo_root))
+        # Memory safety: check between files to catch pressure early
+        _check_memory_pressure(effective_pass_id, "pass 1/2 symbols", rel_path)
+        try:
+            source = source_file.read_bytes()
+        except OSError as e:
+            run.record_failed_file(rel_path, f"OSError: {e}")
+            return None
+        count_step(source_file, len(source))
+        entry = None
+        with skipping_failed_file(run, rel_path, "symbols"):
+            entry = self._file_symbols_pass(
+                parser, source, source_file, rel_path, run, effective_pass_id,
+            )
+        return entry
+
+    def _pass1_in_workers(
+        self,
+        parser: "tree_sitter.Parser",
+        source_files: list[Path],
+        repo_root: Path,
+        run: AnalysisRun,
+        effective_pass_id: str,
+    ) -> "Optional[list[tuple[tuple[int, int], Optional[tuple[Any, list[_Pass1Outcome]]]]]]":
+        """Pass 1 of ``source_files`` in forked workers (``forked_workers``),
+        for an analyzer that declares its Pass-1 state; ``None`` when one
+        worker is all ``worker_count`` allows.
+
+        The files are cut into one run of consecutive files per worker, of
+        about equal bytes. A worker installs fresh Pass-1 state
+        (:meth:`fresh_pass1_state`), runs :meth:`_pass1_file` on each of its
+        files and sends back that state and, per file, its entry (``None``
+        when skipped) with the failed-file records and warnings the file
+        added to its copy of ``run``. Since a worker's files are consecutive,
+        merging the states share by share keeps a serial run's order. Each
+        slot of the result is a share's ``(start, stop)`` and what its worker
+        sent, or ``None`` where the worker failed.
+        """
+        workers = worker_count(len(source_files))
+        if workers <= 1:
+            return None
+        sizes = []
+        for path in source_files:
+            try:
+                sizes.append(path.stat().st_size)
+            except OSError:
+                sizes.append(0)
+        ranges = _contiguous_shares(sizes, workers)
+
+        def work(k: int) -> tuple[Any, list[_Pass1Outcome]]:  # pragma: no cover - runs in a fork
+            state = self.fresh_pass1_state()
+            done: list[_Pass1Outcome] = []
+            start, stop = ranges[k]
+            for source_file in source_files[start:stop]:
+                failed_at, warned_at = len(run.failed_files), len(run.warnings)
+                entry = self._pass1_file(parser, source_file, repo_root, run, effective_pass_id)
+                done.append((entry, run.failed_files[failed_at:], run.warnings[warned_at:]))
+            return state, done
+
+        return list(zip(ranges, fork_map(work, len(ranges)), strict=True))
+
+    def _file_symbols_pass(
+        self,
+        parser: "tree_sitter.Parser",
+        source: bytes,
+        source_file: Path,
+        rel_path: str,
+        run: AnalysisRun,
+        effective_pass_id: str,
+    ) -> tuple[FileAnalysis, dict[str, str], bytes]:
+        """Pass 1 of one file: parse, extract its symbols, stamp their shape
+        ids and docstrings, read its import aliases. Returns what Pass 2
+        reads back (``_analyze_body`` keeps it only when this returns, so a
+        file that raises adds no symbol)."""
+        source, tree = self.parse_source(parser, source)
+        record_partial_parse(run, rel_path, tree)
+
+        analysis = self.extract_symbols_from_file(
+            tree, source, source_file, rel_path, run
+        )
+
+        # Optional: create file-level symbol
+        if self.create_file_symbols:
+            file_sym = Symbol(
+                id=make_file_id(self.lang, rel_path),
+                name=rel_path,
+                kind="file",
+                language=self.lang,
+                path=rel_path,
+                # Full-file span (WI-sijug): mirror bash.py / js_ts.py so the file
+                # node fingerprints its real structure, not just line 1 (a shebang or
+                # comment there filters to empty → a needless null). ``tree`` is parsed
+                # above; end_point[0] is 0-indexed, so +1 gives the last 1-based line.
+                span=Span(
+                    start_line=1, start_col=0,
+                    end_line=tree.root_node.end_point[0] + 1, end_col=0,
+                ),
+                origin=effective_pass_id,
+                origin_run_id=run.execution_id,
+            )
+            analysis.symbols.insert(0, file_sym)
+
+        # shape_id (spec §6 shape_id) and docstring for symbols with nodes
+        stamp_shape_ids(analysis)
+        if analysis.node_for_symbol:
+            sym_by_id: dict[str, Symbol] = {s.id: s for s in analysis.symbols}
+            for sym_id, ts_node in analysis.node_for_symbol.items():
+                sym = sym_by_id.get(sym_id)
+                if sym is not None and sym.docstring is None:
+                    sym.docstring = extract_doc_comment(
+                        ts_node, source, name=sym.name)
+
+        # Fallback: populate docstrings for symbols without node_for_symbol
+        # by finding their tree-sitter nodes via position matching.
+        populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
+
+        # Extract import aliases for Pass 2
+        import_aliases = self.get_import_aliases(tree, source)
+        analysis.release_tree_nodes()
+        return analysis, import_aliases, source
+
+    def _pass2_in_workers(
+        self,
+        parser: "tree_sitter.Parser",
+        facts: Any,
+        items: "list[tuple[Path, tuple[FileAnalysis, dict[str, str], bytes]]]",
+        repo_root: Path,
+        global_symbols: dict[str, Symbol],
+        run: AnalysisRun,
+        resolver: NameResolver,
+    ) -> "Optional[list[Optional[_Pass2Outcome]]]":
+        """Pass 2 of ``items`` in forked workers (``forked_workers``), for an
+        analyzer that declares its Pass-1 facts; ``None`` when one worker is
+        all ``worker_count`` allows.
+
+        Worker ``k`` takes every ``n``-th file from the ``k``-th, so each
+        gets headers and sources alike, and runs :meth:`_file_edges_pass`
+        on each inside ``skipping_failed_file``, as the serial loop does.
+        It sends back, per file, its results (``None`` for a file that
+        raised) and the failed-file records and warnings that file added to
+        its copy of ``run``. The result has one slot per file: the file's
+        outcome, or ``None`` where its worker failed, which the caller then
+        runs itself. Only the file order of the caller's loop decides the
+        order of edges, effects and records, never which worker finished
+        first.
+        """
+        def work(
+            item: "tuple[Path, tuple[FileAnalysis, dict[str, str], bytes]]",
+        ) -> "Optional[tuple[list[Edge], list[UsageContext], Any]]":  # pragma: no cover - runs in a fork
+            source_file, (analysis, import_aliases, source) = item
+            rel_path = str(source_file.relative_to(repo_root))
+            result = None
+            with skipping_failed_file(run, rel_path, "edges"):
+                result = self._file_edges_pass(
+                    parser, facts, source_file, rel_path, analysis,
+                    import_aliases, source, global_symbols, run, resolver,
+                )
+            return result
+
+        return files_in_workers(items, work, run)
+
+    def _file_edges_pass(
+        self,
+        parser: "tree_sitter.Parser",
+        facts: Optional[Any],
+        source_file: Path,
+        rel_path: str,
+        analysis: FileAnalysis,
+        import_aliases: dict[str, str],
+        source: bytes,
+        global_symbols: dict[str, Symbol],
+        run: AnalysisRun,
+        resolver: NameResolver,
+    ) -> tuple[list[Edge], list[UsageContext], Any]:
+        """Pass 2 of one file: parse, extract its edges, annotate their
+        dataflow, extract its usage contexts. Returns the edges, the
+        contexts and, for an analyzer that declares its Pass-1 facts
+        (``facts`` not ``None``), the file's effects, which the caller
+        merges (:meth:`merge_file_effects`)."""
+        _, tree = self.parse_source(parser, source)
+        self._current_file_symbols = analysis.symbols
+        if isinstance(resolver, NameResolver):
+            # The own-file step of the shared lookup (WI-gizon): every
+            # form a symbol's path takes while analyzers run.
+            resolver.current_file = (str(source_file), rel_path)
+        effects: Any = None
+        if facts is None:
+            edges = self.extract_edges_from_file(
+                tree, source, source_file, rel_path,
+                analysis.symbol_by_name, global_symbols, run,
+                import_aliases, resolver,
+            )
+        else:
+            edges, effects = self.extract_file_edges(
+                facts, tree, source, source_file, rel_path,
+                analysis.symbol_by_name, global_symbols, run,
+                import_aliases, resolver,
+            )
+        # ADR-0015 Tier 1: automatic dataflow annotation from AST context
+        df_config = get_dataflow_config(self.lang)
+        if df_config is not None:
+            edges = annotate_dataflow(edges, tree, source, df_config)
+
+        # 6. Usage contexts
+        contexts = self.extract_usage_contexts_from_file(
+            tree, source, source_file, analysis.symbol_by_name,
+        )
+        return edges, contexts, effects
 
     # -- Registration helper -----------------------------------------------
 

@@ -131,14 +131,17 @@ import posixpath
 import re
 import time
 import warnings
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, ClassVar, Iterator, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     FileAnalysis,
     SymbolsAt,
     TreeSitterAnalyzer,
+    file_outcome,
+    files_in_workers,
     find_child_by_type,
     iter_tree,
     make_file_id,
@@ -1066,6 +1069,39 @@ def _extract_r_edges(
         ))
 
 
+@dataclass
+class _RFile:
+    """A file Pass 1 read: what Pass 2 reads of it (its source, the packages
+    it attaches, the paths it sources). The tree is dropped when the file
+    leaves a forked worker (a tree-sitter ``Tree`` cannot be pickled); Pass
+    2 then parses the source again."""
+
+    rel_path: str
+    source: bytes
+    attached: list[str]
+    sourced: list[str]
+    tree: Optional["tree_sitter.Tree"] = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        return {**self.__dict__, "tree": None}
+
+
+@dataclass
+class _RRead:
+    """What Pass 1 gives for one file: whether it was parsed, its symbols and
+    pass-1 edges (those made before an error included), its table of
+    top-level functions (``(rel_path, table)``, once its walk began), the
+    file for Pass 2 (``None`` when it raised), and, when it raised, the
+    warning and the failed-file record."""
+
+    parsed: bool = False
+    symbols: list[Symbol] = field(default_factory=list)
+    edges: list[Edge] = field(default_factory=list)
+    top_level: Optional[tuple[str, dict[str, list[tuple[int, Symbol]]]]] = None
+    file: Optional[_RFile] = None
+    problem: Optional[tuple[str, dict[str, str]]] = None
+
+
 class RAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based analyzer for R source files.
 
@@ -1078,6 +1114,8 @@ class RAnalyzer(TreeSitterAnalyzer):
     lang = "r"
     file_patterns: ClassVar[list[str]] = ["**/*.R", "**/*.r"]
     language_pack_name = "r"
+    # Both passes of analyze() run per file in forked workers (files_in_workers).
+    own_loop_in_workers: ClassVar[bool] = True
 
     def _create_parser(self) -> "tree_sitter.Parser":
         """Create R parser, trying language pack first then standalone package."""
@@ -1129,27 +1167,29 @@ class RAnalyzer(TreeSitterAnalyzer):
 
         r_files = list(find_r_files(repo_root))
 
-        # Store parsed trees for pass 2: (rel_path, source, tree, attached
-        # packages, sourced paths)
-        parsed_files: list[tuple[str, bytes, "tree_sitter.Tree", list[str], list[str]]] = []
-
-        # Pass 1: Extract symbols from all files
-        for r_path in r_files:
+        # Pass 1: Extract symbols from all files. A file's symbols, its
+        # pass-1 edges and its table of top-level functions read only the
+        # file, so forked workers may share the files out
+        # (``files_in_workers``); what each file gives is added here in file
+        # order.
+        def symbols_of(r_path: Path) -> _RRead:
             analysis = FileAnalysis()
+            read = _RRead()
             try:
                 rel_path = r_path.relative_to(repo_root).as_posix()
                 source = r_path.read_bytes()
                 tree = parser.parse(source)
-                files_analyzed += 1
+                read.parsed = True
 
                 # Extract symbols
+                read.top_level = (rel_path, {})
                 _extract_r_symbols(
                     tree.root_node,
                     source,
                     rel_path,
                     analysis,
-                    edges,
-                    top_level.setdefault(rel_path, {}),
+                    read.edges,
+                    read.top_level[1],
 
                     run_id=run.execution_id,
                 )
@@ -1158,22 +1198,43 @@ class RAnalyzer(TreeSitterAnalyzer):
                 populate_docstrings_from_tree(tree.root_node, source, analysis.symbols)
 
                 # Store for pass 2
-                parsed_files.append((
-                    rel_path, source, tree,
+                read.file = _RFile(
+                    rel_path, source,
                     _extract_loaded_packages(tree.root_node, source),
                     _sourced_paths(tree.root_node, source),
-                ))
+                    tree,
+                )
 
+            except MemoryError:
+                raise  # the machine's, not the file's: the run stops (cli: exit 75)
             except Exception as e:
-                files_skipped += 1
-                warnings_list.append(f"Failed to parse {r_path}: {e}")
-                failed_files_list.append({"path": str(r_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"})
+                read.problem = (
+                    f"Failed to parse {r_path}: {e}",
+                    {"path": str(r_path.relative_to(repo_root)), "reason": f"{type(e).__name__}: {e}"},
+                )
             # Outside the ``try``: a file whose walk raised part-way keeps the
-            # symbols made before the error (its edges are kept as they are
-            # appended), and is counted as skipped.
-            symbols.extend(analysis.symbols)
+            # symbols made before the error (and the edges made before it),
+            # and is counted as skipped.
+            read.symbols = analysis.symbols
+            return read
 
-        r_tree = _RTree(repo_root, [f[0] for f in parsed_files], top_level, parser)
+        parsed_files: list[_RFile] = []
+        symbol_outcomes = files_in_workers(r_files, symbols_of, run)
+        for index, r_path in enumerate(r_files):
+            read = file_outcome(symbol_outcomes, index, r_path, symbols_of, run)
+            files_analyzed += int(read.parsed)
+            edges.extend(read.edges)
+            if read.top_level is not None:
+                top_level[read.top_level[0]] = read.top_level[1]
+            if read.file is not None:
+                parsed_files.append(read.file)
+            if read.problem is not None:
+                files_skipped += 1
+                warnings_list.append(read.problem[0])
+                failed_files_list.append(read.problem[1])
+            symbols.extend(read.symbols)
+
+        r_tree = _RTree(repo_root, [f.rel_path for f in parsed_files], top_level, parser)
         import_scopes: dict[str, ImportScope] = {}
 
         # The paths the orchestrator will give a file node of its own: one
@@ -1183,23 +1244,34 @@ class RAnalyzer(TreeSitterAnalyzer):
         anchored_paths = {s.path for s in symbols}
         anchored_ids = {e.src for e in edges}
         usage_contexts: list[UsageContext] = []
+        # Each file's functions, in the order of ``symbols``: what the edge
+        # pass indexes by declaration position, gathered in one sweep.
+        functions_by_path: dict[str, list[Symbol]] = {}
+        for sym in symbols:
+            if sym.kind == "function":
+                functions_by_path.setdefault(sym.path, []).append(sym)
 
-        # Pass 2: Extract edges, and each file's table
-        for rel_path, source, tree, attached, sourced in parsed_files:
+        # Pass 2: Extract edges, and each file's table. A file's contexts,
+        # file symbol, edges and table read the file and what Pass 1 built,
+        # and change nothing else, so forked workers may share the files
+        # out; they are added here in file order.
+        def edges_of(r_file: _RFile) -> tuple[list[UsageContext], Optional[Symbol], list[Edge], ImportScope]:
+            rel_path, source = r_file.rel_path, r_file.source
+            # A file read in a forked worker comes without its tree.
+            tree = r_file.tree or parser.parse(source)
             # This file's functions by declaration position (INV-midag): a
             # name-keyed map keeps one symbol per name.
-            decl_index = symbols_at(
-                [s for s in symbols if s.path == rel_path and s.kind == "function"])
+            decl_index = symbols_at(functions_by_path.get(rel_path, []))
 
             file_contexts = _extract_r_usage_contexts(
                 tree.root_node, source, rel_path, decl_index)
-            usage_contexts.extend(file_contexts)
             file_id = make_file_id("r", rel_path)
+            file_symbol: Optional[Symbol] = None
             if (
                 rel_path not in anchored_paths and file_id not in anchored_ids
                 and any(c.symbol_ref == file_id for c in file_contexts)
             ):
-                symbols.append(Symbol(
+                file_symbol = Symbol(
                     id=file_id,
                     name=rel_path,
                     kind="file",
@@ -1212,19 +1284,33 @@ class RAnalyzer(TreeSitterAnalyzer):
                     ),
                     origin=PASS_ID,
                     origin_run_id=run.execution_id,
-                ))
+                )
 
+            file_edges: list[Edge] = []
             _extract_r_edges(
                 tree.root_node,
                 source,
                 rel_path,
-                edges,
+                file_edges,
                 decl_index,
                 r_tree,
 
                 run_id=run.execution_id,
             )
-            import_scopes[rel_path] = r_tree.import_scope(rel_path, attached, sourced)
+            return (
+                file_contexts, file_symbol, file_edges,
+                r_tree.import_scope(rel_path, r_file.attached, r_file.sourced),
+            )
+
+        edge_outcomes = files_in_workers(parsed_files, edges_of, run)
+        for index, r_file in enumerate(parsed_files):
+            file_contexts, file_symbol, file_edges, scope = file_outcome(
+                edge_outcomes, index, r_file, edges_of, run)
+            usage_contexts.extend(file_contexts)
+            if file_symbol is not None:
+                symbols.append(file_symbol)
+            edges.extend(file_edges)
+            import_scopes[r_file.rel_path] = scope
 
         duration_ms = int((time.time() - start_time) * 1000)
 

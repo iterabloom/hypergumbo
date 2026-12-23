@@ -71,6 +71,9 @@ from typing import TYPE_CHECKING, ClassVar, Optional
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
+    skipping_failed_file,
     claim_declaration_silence,
     AnalysisResult,
     TreeSitterAnalyzer,
@@ -243,6 +246,8 @@ class VueAnalyzer(TreeSitterAnalyzer):
     lang = "vue"
     file_patterns: ClassVar[list[str]] = ["*.vue"]
     language_pack_name = "vue"
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: Optional[int] = None) -> AnalysisResult:
         """Override analyze for Vue's single-file component parsing."""
@@ -279,26 +284,48 @@ class VueAnalyzer(TreeSitterAnalyzer):
         symbols: list[Symbol] = []
         edges: list[Edge] = []
         files_analyzed = 0
-        current_imports: dict[str, str] = {}
 
-        for path in files:
+        def read(path: Path) -> Optional[tuple[list[Symbol], list[Edge], bool]]:
+            """The file's symbols and edges and whether its reading raised
+            (then both are empty); ``None`` if it could not be read."""
             try:
                 content = path.read_bytes()
+            except OSError:  # pragma: no cover
+                return None
+            # A file whose reading raises is recorded, and what it added is
+            # dropped.
+            file_symbols: list[Symbol] = []
+            file_edges: list[Edge] = []
+            with skipping_failed_file(run, str(path.relative_to(repo_root)), "symbols") as failure:
                 tree = parser.parse(content)
-                current_imports = {}
-                before = len(symbols)
+                current_imports: dict[str, str] = {}
                 self._extract_symbols(
                     tree.root_node, path, repo_root, content,
-                    symbols, edges, current_imports, run.execution_id,
+                    file_symbols, file_edges, current_imports, run.execution_id,
                 )
                 # Two same directives on one line (``<span v-if="a"></span>
                 # <span v-if="b"></span>``) would share a node id: the second
                 # gets ``@<column>``. No edge of this pass names a member's id.
-                distinguish_same_line_ids(symbols[before:])
-                populate_docstrings_from_tree(tree.root_node, content, symbols[before:])
-                files_analyzed += 1
-            except Exception:  # pragma: no cover  # noqa: S112  # nosec B112
+                distinguish_same_line_ids(file_symbols)
+                populate_docstrings_from_tree(tree.root_node, content, file_symbols)
+            if failure.failed:
+                return [], [], True
+            return file_symbols, file_edges, False
+
+        # A file's reading sees only the file: forked workers may share the
+        # files out (``files_in_workers``); the results are added in file order.
+        outcomes = files_in_workers(files, read, run)
+        for index, path in enumerate(files):
+            found = file_outcome(outcomes, index, path, read, run)
+            if found is None:  # pragma: no cover - the file could not be read
                 continue
+            file_symbols, file_edges, failed = found
+            if failed:
+                run.files_skipped += 1
+            else:
+                symbols.extend(file_symbols)
+                edges.extend(file_edges)
+                files_analyzed += 1
 
         duration_ms = int((_time.time() - start_time) * 1000)
         run.files_analyzed = files_analyzed

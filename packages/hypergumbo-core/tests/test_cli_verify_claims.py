@@ -631,7 +631,8 @@ def test_verify_claims_notice_for_unsupported_taint_language(
     assert "brainfuck" in err
     assert "no taint-flow catalog" in err
     assert "NOT actually verified" in err
-    assert "INV-javam" in err
+    # A warning a user reads cites no tracker item (WI-surur).
+    assert "INV-" not in err
 
 
 def test_a_data_file_in_a_covered_repo_does_not_block_confirmation(

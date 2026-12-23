@@ -16,6 +16,24 @@ provenance: community
 retrieved: 2026-11-22
 id: go-web
 language: go
+# The modules whose import in a file is the evidence that the file uses
+# this framework (framework_evidence).
+imports:
+  - "github.com/gin-gonic/gin"
+  - "github.com/labstack/echo"
+  - "github.com/gofiber/fiber"
+  - "github.com/go-chi/chi"
+  - "github.com/gorilla/mux"
+  - "github.com/gobuffalo/buffalo"
+  - "github.com/revel/revel"
+  - "github.com/beego/beego"
+  - "github.com/kataras/iris"
+  - "github.com/prometheus/common"
+  - "xorm.io/xorm"
+  - "github.com/emicklei/go-restful"
+  - "gorm.io/gorm"
+  - "github.com/jinzhu/gorm"
+  - "google.golang.org/grpc"
 
 patterns:
   # ==================== USAGE-BASED PATTERNS (v1.1.x) ====================

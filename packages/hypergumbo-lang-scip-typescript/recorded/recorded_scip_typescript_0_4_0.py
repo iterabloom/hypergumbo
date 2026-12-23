@@ -273,11 +273,12 @@ def heritage_project_index_bytes() -> bytes:
 #: The heritage edges the translation emits, written from the SOURCE: (src,
 #: type, dst, line). A class's heritage is one ``implements`` edge on the
 #: line of the class's name, its token no ``references`` of its own; a
-#: relationship no token states (``MyService`` -> ``IBase``) keeps line 0.
+#: relationship no token states (``MyService`` -> ``IBase``) is on that line
+#: too, where its class is declared.
 #: The class ``extends Base`` is ``implements`` too: the indexer does not
 #: tell a base class from an interface.
 HERITAGE_PROJECT_IMPLEMENTS = [
-    ("MyService", "implements", "IBase", 0),
+    ("MyService", "implements", "IBase", 25),
     ("MyService", "implements", "IDerived", 25),
     ("MyService", "implements", "IService", 25),
     ("Single", "implements", "IService", 19),
@@ -293,14 +294,15 @@ HERITAGE_PROJECT_EXTENDS = [
     ("MyService", "extends", "Base", 25),
 ]
 
-#: Each method implementing a method: ``overrides``, child to parent, line 0.
+#: Each method implementing a method: ``overrides``, child to parent, on the
+#: line the child method is named on.
 HERITAGE_PROJECT_OVERRIDES = [
-    ("MyService.ping", "IBase.ping"),
-    ("MyService.pong", "IDerived.pong"),
-    ("MyService.run", "Base.run"),
-    ("MyService.run", "IService.run"),
-    ("Single.run", "IService.run"),
-    ("Tiny.ping", "IBase.ping"),
+    ("MyService.ping", "IBase.ping", 36),
+    ("MyService.pong", "IDerived.pong", 37),
+    ("MyService.run", "Base.run", 30),
+    ("MyService.run", "IService.run", 30),
+    ("Single.run", "IService.run", 20),
+    ("Tiny.ping", "IBase.ping", 40),
 ]
 
 #: References to a type that stay references: (src, dst, line). A method

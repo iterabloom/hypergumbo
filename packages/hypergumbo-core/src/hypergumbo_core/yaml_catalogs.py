@@ -56,6 +56,7 @@ every family.
 from __future__ import annotations
 
 import copy
+import os
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -232,6 +233,19 @@ YAML_CATALOGS: tuple[CatalogSpec, ...] = (
         channel_stage=CHANNEL_STAGE_COMMAND,
     ),
     CatalogSpec(
+        directory="taint_value_flow",
+        purpose="C++ value-flow rows of the opt-in taint overlays: the "
+        "argument a read fills, the argument positions and non-call uses that "
+        "are sinks, and the names that check a value.",
+        loader="hypergumbo_core.cxx_value_flow",
+        adr=None,
+        user_channel=None,
+        no_channel_reason="A file here is one half of a shipped overlay a run "
+        "names with --taint-overlay, and says which calls CHECK a value: a "
+        "user file could clear a flow by naming a call, which only "
+        "taint_sanitizers.d may do.",
+    ),
+    CatalogSpec(
         directory="function_summaries",
         purpose="Per-language function summaries (return-type and "
         "side-effect annotations consumed by language-config).",
@@ -375,6 +389,18 @@ def reject_unknown_keys(
 _PARSED_YAML: "OrderedDict[tuple[str, str], Any]" = OrderedDict()
 _PARSED_YAML_MAX = 256
 _PARSED_YAML_LOCK = threading.Lock()
+
+
+def _parsed_yaml_after_fork() -> None:
+    """A new lock in a forked child (``forked_workers``): another thread
+    may have held the old one at the fork, and it does not exist here to
+    release it."""
+    global _PARSED_YAML_LOCK
+    _PARSED_YAML_LOCK = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):  # pragma: no branch - every POSIX Python
+    os.register_at_fork(after_in_child=_parsed_yaml_after_fork)
 
 
 def parse_yaml_once(parser: str, content: str, parse: Callable[[], Any]) -> Any:

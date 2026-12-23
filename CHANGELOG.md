@@ -3,7 +3,7 @@
 
 All notable changes to hypergumbo are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-- Released **tool** is at: v11.2.0
+- Released **tool** is at: v11.5.2
 - Released **schema** is at: v0.29.2
 
 This changelog tracks the **tool version** (package releases). The **schema version** is tracked separately in `schema.py` as `SCHEMA_VERSION`. The schema version changes when `docs/schema.json` has significant updates: breaking changes to the behavior map output format (minor bump) or additions like new type definitions for YAML validation (patch bump).
@@ -20,6 +20,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Fixed
 
+- **A non-numeric worker setting now stops the command** with exit 2, naming it; it used to drop languages silently.
 - **Pydantic validators and serializers are no longer reported as dead code.** A new shipped framework file marks methods decorated `field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator` or `root_validator` as callbacks pydantic runs, so they and the helpers only they call count as reached once pydantic is detected.
 
 ### Changed
@@ -35,6 +36,174 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`hypergumbo social publish` sends an overlay's data, not its comments** (unreleased package): the file is re-emitted from its parsed form, and that rewritten text is what the user sees and agrees to, so a comment holding a name, an email address or a path never leaves the machine.
 - **ADR-0068 (proposed)** drafts how shared catalogue knowledge would be organized around assertions and evidence.
 - **Scheduled CI installs `hypergumbo-social` and measures its coverage**, and `check-package-coverage` checks it alone. The release lists leave it out until it is released, and a test keeps every release list from naming it until all of them do.
+
+## [11.5.2] - 2026-12-22
+
+### Fixed
+
+- **A forked analyzer worker no longer hangs** on an import another thread had in flight.
+- A worker whose CPU time stands still is stopped; its share runs in the main process.
+
+## [11.5.1] - 2026-12-21
+
+### Summary
+
+The security help now explains each exit code a new user meets, in plain words, and what to do about it.
+
+### Fixed
+
+- **`verify-claims --help` explains every caveat behind exit 3 and cause of exit 4.**
+- Inconclusive verdicts name the file that makes an uncatalogued library checkable.
+- The claims format explains its keys; labels and zones read plainly.
+- Help, shipped documents and verdicts no longer cite internal design records.
+- A handler's request parameter is named as the request; JSON adds `source_parameters`.
+- Help piped into a closed reader exits 141.
+
+## [11.5.0] - 2026-12-21
+
+### Summary
+
+The security commands teach their own use after a `pip install`, and a mistyped filter or catalogue row no longer passes silently.
+
+### Added
+
+- **`verify-claims --help` lists every taint label, sink zone and row key**, and how far each language's flows are followed.
+- **`verify-claims --show TOPIC` prints shipped documents** (starter claims, overlays, boundary meanings); `catalog-inventory --guide` prints the catalogue guide.
+- Taint verdicts show each flow's route; `--brief` drops repeated notes.
+- `config LANGUAGE` says what security analysis runs for it; the top-level help shows a security workflow.
+
+### Changed
+
+- **`verify-claims` lists your catalogue rows that match no call.** A clean verdict resting on one whose name can't be verified becomes `confirmed_with_caveats` (exit 3; `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3).
+- **A function marked as an entry point (`start_at: callee`) is followed even when nothing calls it.**
+- **`io-boundaries --boundary` and `--primitive` exit 2 on an unknown value**, not an empty result.
+
+### Fixed
+
+- Hypergumbo's own security self-check catalogue named functions that no longer exist; corrected, with a test.
+
+## [11.4.0] - 2026-12-20
+
+### Summary
+
+Analysis runs in parallel worker processes with unchanged output, and the steps after it (sketch, survey writing, linkers, budget tiers) are faster.
+
+### Added
+
+- **Analyzers read files in forked worker processes**, one per CPU up to 8 on Linux (`HYPERGUMBO_ANALYZER_WORKERS`; `0` or `1` runs serially). All 105 tree-sitter analyzers do, with the same symbols, edges, usage contexts and import scopes as one process. A few steps stay serial: Objective-C++ scanning, Svelte and Vue components, Rails routes. Times on 4 cores:
+
+  | Analyzer | Repository | Before | After |
+  |---|---|---|---|
+  | C++ | Firefox `dom/media` | 88 s | 27 s |
+  | Go | Prometheus | 63 s | 22 s |
+  | PHP | Laravel framework | 44 s | 18.6 s |
+  | C | curl | 29 s | 9.6 s |
+  | Java | Apache Commons Lang | 25 s | 13 s |
+  | Rust | tokio | 22 s | 9.8 s |
+  | JS/TS | zod | 20.5 s | 9.2 s |
+  | Ruby | Discourse `app/` | 19.4 s | 9.3 s |
+  | Scala | cats | 18.3 s | 7.0 s |
+  | Kotlin | OkHttp | 18 s | 7.4 s |
+  | Lua | Kong | 13.6 s | 6.6 s |
+  | C# | Serilog | 10.6 s | 5.6 s |
+  | Verilog | Ibex | 9.4 s | 4.6 s |
+  | Swift | Vapor | 7.6 s | 3.1 s |
+  | Elixir | Phoenix | 7.3 s | 3.4 s |
+
+  A whole Firefox `dom/media` `survey` takes 101 s instead of 191 s. Small trees gain little. Workers start with the language catalog loaded, so none spends 1 to 3 s reading it.
+- **`python -m hypergumbo_core.parallel_parity`** checks that an analyzer's output is the same with 1, 2 and 3 workers; all 105 take about 90 s. `--trial` tries one that has not opted in.
+- **An analyzer opts in by declaring what its passes keep** (`keeps_no_pass_state`, `declares_pass1_state`, `declares_pass2_facts`, `pass2_file_tables`). `forks_pass1()` and `forks_pass2()` turn that into the one answer the loops and the parity check read; an analyzer with its own loop uses `files_in_workers`. `docs/surveys/analyzer-pass-state.md` lists what each analyzer keeps.
+- **`safety_zones.worker_pipe_write`** sends a worker's result to its parent and writes to nothing but a pipe, so the security claims about the host filesystem still hold.
+
+### Changed
+
+- **Analyzers walk syntax trees with a tree-sitter cursor**, about 30% faster on C++; the walkers moved to `hypergumbo_core.tree_walk`.
+- **`sketch` reads its survey once** for the sketch and its comparison sketches: 55 s to 36 s on a 316 MB survey.
+- **Survey files are written with the C JSON encoder** on Python 3.13+, byte for byte the same: 5.8 s to 2.1 s.
+- **Linkers mask comments faster** and skip files lacking text their patterns need: 26 s to 17 s.
+- **Budget tiers are chosen faster**, with the same files: 26.2 s to 9.4 s for three tiers.
+- **The C analyzer runs on the base two-pass loop**, so its run record carries `pass_version`, grammar versions and the configuration fingerprint.
+- **Python's `selectors` module is catalogued as in-process**: waiting on descriptors you already hold is not reported as I/O.
+
+### Fixed
+
+- **A run that runs out of memory starts no further analyzer**, however its threads are timed.
+- **Ruby: a bare call outside every method** (`helper` in a script, `setup` in a class body) now gets a call edge from the file or class, as `helper()` did.
+
+### Development tools and CI
+
+- **Audits**: 12 module docstrings corrected, comments in 7 files restated as present rules, and `docs/audits/0035` on the vocabulary of forked workers.
+- **`ci-debug trace`** reads test records made in another checkout, including a deleted worktree.
+- **smart-test's pass cache** no longer reports lines as uncovered when it skips the test file that filled a shared cache.
+
+## [11.3.0] - 2026-12-18
+
+### Summary
+
+Large C++ code bases, Gecko (Firefox) first: calls now cross IPDL, WebIDL, XPIDL, Rust and Objective-C++, C++ templates and receivers resolve far more often, and an opt-in taint overlay follows IPC values in C++. A whole-tree run needs about half the memory it did, one bad file no longer ends a pass, a run that runs out of memory says so and stops, and the same tree gives the same map wherever it sits.
+
+### Added
+
+- **IPDL, WebIDL and XPIDL are read**, and each message, member and interface is linked to the C++ that implements it.
+  - A WebIDL member keeps who may call it (`[ChromeOnly]`, `[Exposed]`, `[Pref]`, ...); `explain` shows it.
+  - `NS_DECL_NSIFOO` gives an interface's methods as overrides in the class that uses it.
+- **C and C++ calls to Rust functions exported with C linkage** are linked to the Rust function. C library and POSIX names are never matched, and a Rust export behind a compound `cfg(test)` counts as test-only.
+- **Objective-C++**: `.mm` files and mixed headers get C++ analysis too, with calls linked in both directions, including C++ written inside an ObjC class.
+- **C++ calls through smart pointers** (`std::unique_ptr`, `std::shared_ptr`, `RefPtr`, `nsCOMPtr`, a tree's own) reach the method of the object they hold, and a member call reaches the member its receiver's type has.
+- **C++ destruction:** `delete` is linked to the destructor it runs, and a destructor to those of its base classes, once each.
+- **XPCOM macros** (`NS_IMPL_ISUPPORTS`, cycle collection, ...) give the members they define; the table follows XPCOM's own headers.
+- **`verify-claims --taint-overlay gecko_ipc`** (off by default) follows a value read from an IPC message to an allocation size, a raw copy or an index, inside C++ functions. It removes a call-graph flow only when C++ value flow proves the value does not get there, and names the overlay behind an unknown label or a skipped overlay.
+- **`explain` and `slice --entry` take a qualified name** (`a::b::C::f`).
+- **The progress heartbeat counts files, bytes and speed for each pass, and shows free memory**, a container's limit included. `kill -USR1 <pid>` prints the files being read and never ends the run.
+- **`docs/surveys/firefox-commit-memorization-baseline.md`**, a preliminary survey for the planned Firefox evaluation.
+
+### Changed
+
+- **A run that runs out of memory stops with exit 75** and writes no map. Every analyzer, linker and phase checks the `HYPERGUMBO_MIN_MEMORY_MB` threshold, and the headroom counts a container's limit. The message names the pass, the file, the memory left and the threshold, and how to change it; a plain `MemoryError` also exits 75 instead of 70. A run used to record a crashed pass and exit 0 with a partial map, which tests and `verify-claims` then read as "no call edges".
+- **A framework label needs that framework's language and an import reaching the file.** C++ classes are no longer labelled Celery, Pyramid or Flask, and a Go or JVM package takes a framework only from its own imports. On 22 open-source repositories, 1,174 labels went: 849 wrong and 325 withheld by design (Guice on a bare JSR-330 `@Inject`, FastAPI on a pydantic model alone).
+- **A route needs a web framework of its language.** Ruby, PHP and Play routes in a tree without one are dropped; Django `path()`, flask-restful's `add_resource`, Laravel's `Route::` and Django or Spring event sites each need their own framework.
+- **An Electron renderer reaches Electron through the preload's `window` object**, so its IPC handlers keep their label.
+- **Edge, usage-context and linker ids no longer hold the analysed folder's absolute path**, so every such id changes once and is then the same on every machine. Four trees now give byte-identical maps across hash seeds and folders.
+- **`dead-code-maybe` withholds what a runtime calls** (reference counting, `QueryInterface`, the cycle collector), with the reason.
+- **Name lookups in `explain` and `slice` prefer a definition** over a placeholder of the same name.
+- **A C++ call to an overloaded name its argument count does not settle** is unresolved instead of bound to one of them, and an overloaded virtual dispatches to the override with its own parameter types.
+- **`MALLOC_ARENA_MAX=2` is recommended for large trees** (spec, environment variables); hypergumbo does not set it itself.
+
+### Fixed
+
+- **C++ templates:** a specialization keeps its arguments in its name, and a call reaches the one its types select, a member specialized alone included. A typedef outside the tree leaves the call unresolved. Same-named types in different namespaces stay apart, and lookups search base classes.
+- **C++ calls and members:** a call stops at the class that declares the member. `p->Base::f()`, `p->template f<T>()`, `using Base::f` and both branches of an `#if` keep their calls. A pure virtual returning a pointer or reference is a symbol. A receiver is no longer typed by a static function or class of another file.
+- **C++ parsing:** class heads with macros or leading attributes are read. A name broken over lines, a declaration in a `for` condition and statement macros read as nested functions no longer lose or misname symbols. No function is named after a keyword.
+- **C++ inputs that hung or ended the pass:** a line of ampersands, a self-referencing alias, deep member templates, long template method chains and declarators of thousands of stars.
+- **Objective-C++:** a C++ name in a message argument is no selector, a block alone does not make a file Objective-C++, and a loop variable named `in` is no fast enumeration. C++ in a comment or string does not count, and a lone `.mm` no longer claims C headers. One file whose C++ reading fails is dropped and reported alone.
+- **IDL:** one unreadable file no longer costs the whole language. A member stops at the class that declares its method, and a deleted C++ method is never a binding's target. Test files' typedefs, `BinaryName`s and IPDL doubles no longer rename or replace production members.
+- **C++ value flow for the taint overlay:** callee checks, narrow types and enums are seen, stores into reachable locals and untyped receivers count as escapes, and one sized buffer no longer hides a fixed array.
+- **One file that raises skips that file, not the pass**, in every analyzer. Deep JavaScript nesting, Swift and C# parser-invented labels, Swift call chains, long function types and over-long paths no longer end a pass. A skipped file is named among the run's failed files; ten analyzers used to drop one without a word.
+- **Deeply nested JavaScript no longer takes minutes:** a 1,000-deep promise chain went from 526 s to 8 s, and 1,000 nested callbacks from over 25 minutes to 17 s. Ordinary files run at the same speed.
+- **Same tree, same map:** OpenAPI operations and TOML files are read in a fixed order, and parallel linkers merge their results only after the whole group ends.
+- **A SCIP relationship edge is on its definition's line**, never line 0, so Java relationship edges pair with their definitions and the map passes its schema.
+- **The validator knows every linker's pass ids on its first call** in a fresh process.
+- **`#import` counts as an include.**
+- **The sketch's structure tree no longer lists `<external>`**, and `add-extras` names the languages a new backend analyses.
+
+### Performance
+
+- **Memory:** symbols and edges use slots and shared strings, the map is kept as records, and syntax trees are dropped after the first pass, JavaScript's included. On a Firefox slice the analysis data peak went from 681 to 357 MB, and on its devtools JavaScript the analyzer peak from 1,592 to 759 MB; the slice's run also uses about 12% less CPU. The last whole-Firefox run peaked at 97 GB; the estimate is now 40–70 GB, not yet measured.
+- **JavaScript and TypeScript:** one walk per file serves several passes, and fingerprinting hashes each line range once. A tree of 5,000 files went from 44 to 7 minutes.
+- **C++:** each file's parse, declarations, receivers and `#if` blocks are read once; the template reader and retried parses stay within a budget; walks to the enclosing node and the inheritance closure no longer repeat.
+- **Objective-C++, IDL and value flow:** each file goes through the C++ front end once, headers are read once per run, the IDL linkers share one class index, and the value-flow arbitration is linear.
+
+### Documentation
+
+- **README and `docs/example-output.md`** show the 11.2.0 sketch of hypergumbo, with the optional `add-extras` step.
+- **Exit 75 and `HYPERGUMBO_MIN_MEMORY_MB`** are documented in the spec and the `verify-claims` scope table, with where the check runs.
+- **What the C++ template reader costs and does not see**, and how Objective-C++ files share the C++ front end, are in their module docstrings and `ARCHITECTURE.md`.
+
+### Development tools and CI
+
+- **`smart-test` runs selections of more than 2,100 files**; it used to end before pytest.
+- **Tests no longer depend on which test ran first:** the pass-id and language catalogues load the linkers on their first call, and stub parsers no longer send a walk into an endless climb.
+- **The I/O catalogue** records that `array`, `itertools.chain` and `sys.platform` do no I/O.
 
 ## [11.2.0] - 2026-12-17
 
@@ -3340,6 +3509,11 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| 11.5.2 | 2026-12-22 | A forked analyzer worker no longer hangs on another thread's import; a stalled worker is stopped and its share runs in the main process |
+| 11.5.1 | 2026-12-21 | `verify-claims --help` explains every exit code a new user meets; no internal references in help or verdicts; help into a closed pipe exits 141 |
+| 11.5.0 | 2026-12-21 | The security commands teach their own use after a `pip install` (`verify-claims --help` vocabulary, `--show TOPIC`, `--brief`, flow routes, `catalog-inventory --guide`, `config` security section); a catalogue row matching no call is listed, and a clean verdict resting on an unverifiable one is `confirmed_with_caveats` (verify-claims schema 3.3); an entry point nothing calls is followed; `io-boundaries` exits 2 on an unknown filter value |
+| 11.4.0 | 2026-12-20 | Analysis in parallel worker processes with the same output (`HYPERGUMBO_ANALYZER_WORKERS`): C++ on Firefox `dom/media` 88 s to 27 s; faster `sketch`, survey writing, linkers and budget tiers; Ruby bare calls outside methods get call edges |
+| 11.3.0 | 2026-12-18 | Gecko (Firefox) C++: IPDL, WebIDL, XPIDL, Rust and Objective-C++ calls linked, templates and smart pointers resolved, an opt-in IPC taint overlay; exit 75 when memory runs out; one bad file skips that file; same tree, same map; framework labels need an import |
 | 11.2.0 | 2026-12-17 | With no terminal (CI, cron), a run stops with exit 2 when rust-analyzer or scip-java would run the repository's code; `--backend tree-sitter` or `--backend <name>` answers in advance. Installed backends are used, scip-python included; `hypergumbo install-backend` installs one with the Node.js, JDK or Rust it needs |
 | 11.1.0 | 2026-12-15 | `repeat-finder` in 75 languages, with its own `schema_version` 0.2.0; I/O on library objects classified under the scip-python backend; catalogue grants cover a module's classes (`types_read:`); install commands safe in an untrusted directory; the Python pass faster again |
 | 11.0.0 | 2026-12-09 | **Breaking:** `stable_id_scheme` v21, schema 0.29.2 (one construction edge shape; per-site `<key>_values`; ambiguous calls left unresolved with `candidates`), crash exits 70 and broken pipe 141, `[backends] scip_python` refused in an analysed repository. Calls resolve by one set of rules in 28 languages; scip-typescript and scip-java backends; `hypergumbo jank` |
@@ -3380,7 +3554,12 @@ Initial public release with comprehensive static analysis capabilities.
 | 0.6.0   | 2025-12-29 | Lean, Wolfram, Agda analyzers; release automation            |
 | 0.5.0   | 2025-12-26 | Initial release: 32 analyzers, 12 linkers                    |
 
-[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.2.0...HEAD
+[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.5.2...HEAD
+[11.5.2]: https://github.com/iterabloom/hypergumbo/compare/v11.5.1...v11.5.2
+[11.5.1]: https://github.com/iterabloom/hypergumbo/compare/v11.5.0...v11.5.1
+[11.5.0]: https://github.com/iterabloom/hypergumbo/compare/v11.4.0...v11.5.0
+[11.4.0]: https://github.com/iterabloom/hypergumbo/compare/v11.3.0...v11.4.0
+[11.3.0]: https://github.com/iterabloom/hypergumbo/compare/v11.2.0...v11.3.0
 [11.2.0]: https://github.com/iterabloom/hypergumbo/compare/v11.1.0...v11.2.0
 [11.1.0]: https://github.com/iterabloom/hypergumbo/compare/v11.0.0...v11.1.0
 [11.0.0]: https://github.com/iterabloom/hypergumbo/compare/v10.0.0...v11.0.0

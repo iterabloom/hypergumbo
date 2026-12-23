@@ -61,6 +61,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Iterator, Optional
 
 from hypergumbo_core.analyze.base import (
+    file_outcome,
+    files_in_workers,
+    skipping_failed_file,
     claim_declaration_silence,
     AnalysisResult,
     TreeSitterAnalyzer,
@@ -360,6 +363,8 @@ class ProtoAnalyzer(TreeSitterAnalyzer):
     lang = "proto"
     file_patterns: ClassVar[list[str]] = ["**/*.proto"]
     language_pack_name = "proto"
+    #: ``analyze`` shares its files among forked workers.
+    own_loop_in_workers: ClassVar[bool] = True
 
     def analyze(self, repo_root: Path, max_files: int | None = None) -> AnalysisResult:
         """Run Proto analysis."""
@@ -385,33 +390,48 @@ class ProtoAnalyzer(TreeSitterAnalyzer):
         all_symbols: list[Symbol] = []
         all_edges: list[Edge] = []
 
-        for file_path in find_proto_files(repo_root):
-            try:
-                source = file_path.read_bytes()
-                tree = parser.parse(source)
-
-                rel_path = str(file_path.relative_to(repo_root))
-                symbols, edges = _extract_symbols_and_edges(
-                    tree, source, rel_path, run_id, file_path,
-                )
-
-                all_symbols.extend(symbols)
-                all_edges.extend(edges)
-                populate_docstrings_from_tree(tree.root_node, source, symbols)
-                files_analyzed += 1
-
-            except (OSError, IOError):  # pragma: no cover - defensive
-                continue  # Skip files we can't read
-
-        duration_ms = int((time.time() - start_time) * 1000)
-
+        # The run exists before the files are read, so a file whose reading
+        # raises is recorded on it, skipped, and the others are read.
         run = AnalysisRun(
             execution_id=run_id,
             pass_id=PASS_ID,
             version=PASS_VERSION,
-            files_analyzed=files_analyzed,
-            duration_ms=duration_ms,
         )
+        def read(file_path: Path) -> tuple[Optional[tuple[list[Symbol], list[Edge]]], bool]:
+            """The file's symbols and edges (``None`` if it could not be read
+            or its reading raised), and whether its reading raised."""
+            try:
+                source = file_path.read_bytes()
+            except (OSError, IOError):  # pragma: no cover - defensive
+                return None, False  # Skip files we can't read
+            rel_path = str(file_path.relative_to(repo_root))
+            found = None
+            with skipping_failed_file(run, rel_path, "symbols") as failure:
+                tree = parser.parse(source)
+                symbols, edges = _extract_symbols_and_edges(
+                    tree, source, rel_path, run_id, file_path,
+                )
+                populate_docstrings_from_tree(tree.root_node, source, symbols)
+                found = symbols, edges
+            return found, failure.failed
+
+        # A file's reading sees only the file: forked workers may share the
+        # files out (``files_in_workers``); the results are added in file order.
+        files = list(find_proto_files(repo_root))
+        outcomes = files_in_workers(files, read, run)
+        for index, file_path in enumerate(files):
+            found, failed = file_outcome(outcomes, index, file_path, read, run)
+            if failed:
+                run.files_skipped += 1
+            elif found is not None:
+                all_symbols.extend(found[0])
+                all_edges.extend(found[1])
+                files_analyzed += 1
+
+        duration_ms = int((time.time() - start_time) * 1000)
+
+        run.files_analyzed = files_analyzed
+        run.duration_ms = duration_ms
         claim_declaration_silence(run, all_symbols, all_symbols, all_edges)
 
         return AnalysisResult(

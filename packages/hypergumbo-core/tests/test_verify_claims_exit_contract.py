@@ -687,7 +687,7 @@ def test_the_well_formed_controls_still_load(
     "3 = at least one `confirmed_with_caveats` (and none violated or inconclusive)",
     "4 = at least one inconclusive (and none violated)",
     "violated wins, then inconclusive, then caveats",
-    "Exit 4 is not a pass: the claim was not checked.",
+    "Exit 4 is not a pass: the claim was not checked, so a clean result on it says nothing.",
     "70 = internal error (a bug in hypergumbo)",
     "141 = broken pipe",
 ])

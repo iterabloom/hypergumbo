@@ -1833,3 +1833,41 @@ def test_a_function_through_a_namespace_group_is_bound_unless_two_files_declare_
         repo_root=Path("/"), symbols=symbols, edges=stubs, import_scopes={"lib/main.dart": table}))
     assert [(e.dst, e.resolved_by) for e in result.edges] == [
         ("dart:lib/b.dart:1-1:only:function", "import")]
+
+
+def _cpp(kind: str, name: str, qualified: str, lines: tuple[int, int]) -> Symbol:
+    return Symbol(
+        id=f"cpp:a.cpp:{lines[0]}-{lines[1]}:{name}:{kind}", name=name, kind=kind,
+        language="cpp", path="a.cpp", qualified_name=qualified,
+        span=Span(start_line=lines[0], end_line=lines[1], start_col=0, end_col=0),
+        origin="test", origin_run_id="test-run",
+    )
+
+
+def _cpp_bound(written: str, *, specialized: bool) -> list[str]:
+    primary = [
+        _cpp("struct", "Tp", "n::Tp", (1, 4)), _cpp("method", "Tp::Read", "n::Tp::Read", (2, 3)),
+    ]
+    special = [
+        _cpp("struct", "Tp<a::B>", "n::Tp<a::B>", (5, 8)),
+        _cpp("method", "Tp<a::B>::Read", "n::Tp<a::B>::Read", (6, 7)),
+    ]
+    caller = _cpp("function", "go", "n::go", (10, 20))
+    stub = make_unresolved_edge(
+        "cpp", caller.id, "Read", 12, "test-pass", "test-run", qualifier=written,
+    )
+    ctx = LinkerContext(
+        repo_root=Path("/"), symbols=[*primary, *(special if specialized else ()), caller],
+        edges=[stub], import_scopes={"a.cpp": ImportScope()},
+    )
+    return [e.dst for e in link_inherited_calls(ctx).edges]
+
+
+def test_a_specialized_template_written_with_arguments_is_not_its_primary() -> None:
+    """``Tp<T>::Read()`` where the tree specializes ``Tp``: which
+    specialization ``T`` selects is not read here, and the primary's member is
+    not a specialization's, so nothing is bound."""
+    assert _cpp_bound("Tp<T>", specialized=True) == []
+    # Controls: a template nothing specializes, and a name with no arguments.
+    assert _cpp_bound("Tp<T>", specialized=False) == ["cpp:a.cpp:2-3:Tp::Read:method"]
+    assert _cpp_bound("Tp", specialized=True) == ["cpp:a.cpp:2-3:Tp::Read:method"]

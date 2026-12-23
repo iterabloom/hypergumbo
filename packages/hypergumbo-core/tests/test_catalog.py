@@ -215,6 +215,8 @@ class TestCatalogCompleteness:
             "proto": "proto",
             "thrift": "thrift",
             "capnp": "capnp",
+            "ipdl": "ipdl",
+            "webidl": "webidl",
             "powershell": "powershell",
             "gdscript": "gdscript",
             "starlark": "starlark",
@@ -588,6 +590,7 @@ class TestBridgeLinkerDependsOnPopulated:
         import hypergumbo_core.linkers.pyffi
         import hypergumbo_core.linkers.lua_ffi
         import hypergumbo_core.linkers.ruby_ffi
+        import hypergumbo_core.linkers.rust_c_ffi
         import hypergumbo_core.linkers.solidity_abi
         import hypergumbo_core.linkers.swift_objc
         catalog = get_default_catalog()
@@ -602,6 +605,10 @@ class TestBridgeLinkerDependsOnPopulated:
     def test_cgo_linker_cnf(self) -> None:
         p = self._pass_by_id("cgo-linker")
         assert p.depends_on == [["go"], ["c", "cpp"]]
+
+    def test_rust_c_ffi_linker_cnf(self) -> None:
+        p = self._pass_by_id("rust-c-ffi-linker")
+        assert p.depends_on == [["c", "cpp"], ["rust", "rust_analyzer"]]
 
     def test_napi_linker_cnf(self) -> None:
         # JS analyzer also handles TypeScript (single 'javascript' pass id).

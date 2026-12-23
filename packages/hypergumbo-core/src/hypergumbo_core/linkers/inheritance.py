@@ -56,6 +56,9 @@ How It Works
    base is checked against ``meta["visible_namespaces"]`` (its namespace chain
    and ``using`` namespaces; ``_namespace_fit``). PHP ``\\Foo\\Bar`` bases
    are split on ``\\``.
+   A class an interface definition generates (``meta["generated_from"]``:
+   ``PFooParent`` from ``PFoo.ipdl``) stands for the forward declaration
+   of the same qualified name (``generated_class_first``).
 5. Also emits ``includes`` edges (evidence_type=ast_includes) from
    ``included_modules`` metadata for Ruby mixins (WI-hatip), resolving module
    names via a dedicated module-name map
@@ -78,6 +81,7 @@ from typing import TYPE_CHECKING
 from ..type_visibility import dotted as _dotted
 from ..ir import PASS_VERSION, AnalysisRun, Edge, ExternalRef, Symbol, make_pass_id
 from ..symbol_kinds import abstract_type_kind_names, type_like_kind_names
+from ._generated_classes import INTERFACE_DEFINITION_LANGUAGES, generated_class_first
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
 
 if TYPE_CHECKING:
@@ -642,7 +646,12 @@ def _create_inheritance_edges(
     # coexist with py.py's / js_ts's per-analyzer external fallbacks without
     # double-emitting).
     symbol_by_id: dict[str, Symbol] = {s.id: s for s in symbols}
-    intree_names: set[str] = {s.name for s in symbols}
+    # An interface definition is no definition of a class of its name: beside
+    # ``interface PromiseNativeHandler`` in WebIDL, the C++ class of that name
+    # is still one the tree lacks.
+    intree_names: set[str] = {
+        s.name for s in symbols if s.language not in INTERFACE_DEFINITION_LANGUAGES
+    }
     seen_base_names_by_src: dict[str, set[str]] = {}
     # Sources whose external inheritance bases a per-analyzer fallback (py.py /
     # js_ts) already emitted — an existing unresolved (``is_resolved=False``)
@@ -776,7 +785,11 @@ def _create_inheritance_edges(
                 if rust_kind_discipline:
                     continue
                 resolved = resolve_target_symbol(
-                    lookup_name, sym, class_lookup,
+                    lookup_name, sym, {
+                        lookup_name: generated_class_first(
+                            class_lookup.get(lookup_name, []), sym.path or "",
+                        ),
+                    },
                 )
                 if resolved is not None:
                     target_sym, is_fallback = resolved
@@ -853,7 +866,7 @@ def _create_inheritance_edges(
             "apex", "cpp", "csharp", "go", "groovy", "haskell", "java",
             "javascript", "kotlin", "lua", "objc", "php", "python", "ruby",
             "scala",
-            "swift",
+            "swift", "xpidl",
         ],
     ],
     activation=always_on_unreviewed(),
