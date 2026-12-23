@@ -23,6 +23,20 @@
 #
 # You'll need to wait for maintainer review and merge.
 #
+# WHAT IT COMPARES WITH. Your branch's own commits are those since its
+# merge-base with upstream's dev, which the run fetches first (a clone that
+# cannot reach upstream compares with what it has, and says so). Not with the
+# local dev: that is only as new as your last merge of upstream.
+#
+# THE TRACKER WORKSPACE (.agent/tracker-workspace/) is yours and stays out of
+# the upstream pull request. If the branch changed it, what is pushed is your
+# branch plus ONE commit that puts those files back to what the branch started
+# from. That commit is built without touching your checkout (a temporary
+# index and `git commit-tree`): no branch is switched, no file in the working
+# tree is rewritten, so tracker data waiting to sync is safe and a failed push
+# leaves nothing to undo. It carries your Signed-off-by, because CI's sign-off
+# check reads every commit of the pull request.
+#
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -176,16 +190,37 @@ echo ""
 # ------------------------------------------------------------------
 echo "━━━ Pre-flight Checks ━━━"
 
-# Check for uncommitted changes
-if [[ -n "$(git status --porcelain)" ]]; then
+# Check for uncommitted changes. Tracker op logs are left out of the check:
+# they wait in the working tree for the next tracker sync, uncommitted by
+# design, and nothing below rewrites a file there.
+DIRTY="$(git status --porcelain -- . \
+    ':(exclude).agent/tracker/.ops' ':(exclude).agent/tracker-workspace/.ops')"
+if [[ -n "$DIRTY" ]]; then
     echo -e "${RED}✗ Uncommitted changes detected${NC}"
-    git status --short
+    echo "$DIRTY"
     exit 1
 fi
 echo -e "${GREEN}✓${NC} Working directory clean"
 
+# What the branch is compared with: its merge-base with upstream's dev, as
+# fetched now. CONTRIBUTE_NO_FETCH=1 skips the fetch (tests whose upstream is
+# a URL nothing serves).
+BASE_REF="dev"
+if [[ -z "${CONTRIBUTE_NO_FETCH:-}" ]]; then
+    GIT_TERMINAL_PROMPT=0 git fetch --quiet upstream dev 2>/dev/null ||
+        echo -e "${YELLOW}!${NC} Could not fetch upstream's dev; comparing with what this clone has"
+fi
+if git rev-parse --quiet --verify "refs/remotes/upstream/dev^{commit}" >/dev/null 2>&1; then
+    BASE_REF="upstream/dev"
+fi
+BASE="$(git merge-base "$BASE_REF" HEAD 2>/dev/null || true)"
+if [[ -z "$BASE" ]]; then
+    echo -e "${RED}✗ This branch shares no history with $BASE_REF${NC}"
+    exit 1
+fi
+
 # Check if branch is ahead of dev
-AHEAD=$(git rev-list --count dev..HEAD 2>/dev/null || echo "0")
+AHEAD=$(git rev-list --count "$BASE..HEAD" 2>/dev/null || echo "0")
 if [[ "$AHEAD" -eq 0 ]]; then
     echo -e "${RED}✗ No commits ahead of dev${NC}"
     echo "  Make some commits first!"
@@ -194,7 +229,7 @@ fi
 echo -e "${GREEN}✓${NC} $AHEAD commit(s) ahead of dev"
 
 # Check for DCO sign-off on all commits
-UNSIGNED=$(git log dev..HEAD --pretty=format:'%H %s' | while read sha msg; do
+UNSIGNED=$(git log "$BASE..HEAD" --pretty=format:'%H %s' | while read sha msg; do
     if ! git log -1 --format='%B' "$sha" | grep -q "^Signed-off-by:"; then
         echo "$sha"
     fi
@@ -209,23 +244,45 @@ echo ""
 # ------------------------------------------------------------------
 # Exclude workspace tracker data from upstream PR
 # ------------------------------------------------------------------
-WORKSPACE_FILES=$(git diff dev..HEAD --name-only -- '.agent/tracker-workspace/' 2>/dev/null || true)
-PUSH_BRANCH="$BRANCH"
+WORKSPACE_FILES=$(git diff --name-only "$BASE" HEAD -- .agent/tracker-workspace/ 2>/dev/null || true)
+PUSH_SRC="$BRANCH"
 if [[ -n "$WORKSPACE_FILES" ]]; then
     echo "━━━ Workspace Exclusion ━━━"
     WORKSPACE_COUNT=$(echo "$WORKSPACE_FILES" | wc -l | tr -d ' ')
-    echo -e "${YELLOW}!${NC} Stripping $WORKSPACE_COUNT workspace file(s) from PR push"
-    echo "  (your local branch is unchanged — workspace stays in your fork)"
+    echo -e "${YELLOW}!${NC} Leaving $WORKSPACE_COUNT workspace file(s) out of the PR push"
+    echo "  (your local branch and working tree are unchanged)"
 
-    # Create a temp branch, reset workspace files to upstream state, push that
-    CLEAN_BRANCH="${BRANCH}__upstream-clean"
-    git checkout -b "$CLEAN_BRANCH" 2>/dev/null
-    # Restore workspace to upstream/dev state (or remove if new)
-    git checkout upstream/dev -- .agent/tracker-workspace/ 2>/dev/null \
-        || git rm -r --cached .agent/tracker-workspace/ 2>/dev/null || true
-    git commit -m "chore: exclude workspace from upstream PR" --allow-empty --no-verify 2>/dev/null || true
-    PUSH_BRANCH="$CLEAN_BRANCH"
-    echo -e "${GREEN}✓${NC} Workspace files excluded"
+    SIGNER_NAME="$(git config user.name || true)"
+    SIGNER_EMAIL="$(git config user.email || true)"
+    if [[ -z "$SIGNER_NAME" || -z "$SIGNER_EMAIL" ]]; then
+        echo -e "${RED}✗ git user.name / user.email are not set${NC}"
+        echo "  The commit that leaves the workspace out needs your sign-off."
+        exit 1
+    fi
+
+    # One commit on top of HEAD whose tree is HEAD's with each workspace file
+    # put back to what the branch started from (or gone, if the branch added
+    # it). Built in a temporary index: the checkout is not involved.
+    CLEAN_DIR="$(mktemp -d)"
+    trap 'rm -rf "$CLEAN_DIR"' EXIT
+    CLEAN_INDEX="$CLEAN_DIR/index"
+    GIT_INDEX_FILE="$CLEAN_INDEX" git read-tree HEAD
+    while IFS= read -r ws_file; do
+        ws_entry="$(git ls-tree "$BASE" -- "$ws_file")"
+        if [[ -n "$ws_entry" ]]; then
+            ws_mode="$(awk '{print $1}' <<<"$ws_entry")"
+            ws_blob="$(awk '{print $3}' <<<"$ws_entry")"
+            GIT_INDEX_FILE="$CLEAN_INDEX" git update-index --add \
+                --cacheinfo "$ws_mode,$ws_blob,$ws_file"
+        else
+            GIT_INDEX_FILE="$CLEAN_INDEX" git update-index --force-remove -- "$ws_file"
+        fi
+    done <<<"$WORKSPACE_FILES"
+    CLEAN_TREE="$(GIT_INDEX_FILE="$CLEAN_INDEX" git write-tree)"
+    PUSH_SRC="$(git commit-tree "$CLEAN_TREE" -p HEAD \
+        -m "chore: exclude workspace from upstream PR" \
+        -m "Signed-off-by: $SIGNER_NAME <$SIGNER_EMAIL>")"
+    echo -e "${GREEN}✓${NC} Workspace files excluded (pushing ${PUSH_SRC:0:7}, one commit on ${LOCAL_SHA:0:7})"
     echo ""
 fi
 
@@ -234,16 +291,16 @@ fi
 # ------------------------------------------------------------------
 echo "━━━ Pushing to Fork ━━━"
 
-git_with_token "$USER" "$TOKEN" \
-    push -u origin "$PUSH_BRANCH:$BRANCH" --force-with-lease
+if [[ "$PUSH_SRC" == "$BRANCH" ]]; then
+    git_with_token "$USER" "$TOKEN" \
+        push -u origin "$BRANCH:$BRANCH" --force-with-lease
+else
+    git_with_token "$USER" "$TOKEN" \
+        push origin "$PUSH_SRC:refs/heads/$BRANCH" --force-with-lease
+    git branch --quiet --set-upstream-to="origin/$BRANCH" "$BRANCH" 2>/dev/null || true
+fi
 
 echo -e "${GREEN}✓${NC} Pushed to $FORK_SLUG:$BRANCH"
-
-# Clean up temp branch if workspace exclusion was used
-if [[ "$PUSH_BRANCH" != "$BRANCH" ]]; then
-    git checkout "$BRANCH" 2>/dev/null
-    git branch -D "$PUSH_BRANCH" 2>/dev/null || true
-fi
 echo ""
 
 # ------------------------------------------------------------------
@@ -258,8 +315,17 @@ fi
 
 # Default body from commit messages
 if [[ -z "$BODY" ]]; then
-    BODY=$(git log dev..HEAD --pretty=format:'- %s' | head -10)
+    BODY=$(git log "$BASE..HEAD" --pretty=format:'- %s' | head -10)
 fi
+
+# WI-sidot: the fork path publishes the same kind of agent-authored text as
+# auto-pr does. Scrubbed here, BEFORE either arm below creates the pull
+# request: placed after the gh arm, as it was, a pull request created through
+# gh went out unscrubbed.
+_BODY_BEFORE="$BODY"
+TITLE="$(bs_scrub_title "$TITLE" "$TITLE")"
+BODY="$(bs_scrub_body "$BODY")"
+bs_report_scrub "$_BODY_BEFORE" "the PR body"
 
 # PRESENCE IS NOT FUNCTION. This gate used to be `command -v gh`, which asks
 # "is the binary installed" when the question the branch actually needs answered
@@ -355,26 +421,39 @@ fi
 _saved_api_base="${API_BASE:-}"
 API_BASE="$UPSTREAM_API_BASE"
 
-# Search for existing PR from this fork/branch
-if api_get "$API_BASE/pulls?state=open"; then
-    EXISTING_PR=$(echo "$API_RESPONSE" | python3 -c "
+# Search for an existing PR from this fork/branch, page by page: a busy
+# upstream has more open pull requests than one page holds. Stops at the
+# pull request, at an empty page, at a page identical to the one before it
+# (a forge that ignores `page`), or after 20 pages. per_page is GitHub's
+# name for the page size and limit is Forgejo's; each ignores the other.
+EXISTING_PR=""
+_prev_page=""
+for _page in $(seq 1 20); do
+    api_get "$API_BASE/pulls?state=open&page=$_page&per_page=100&limit=50" || break
+    [[ "$API_RESPONSE" != "$_prev_page" ]] || break
+    _prev_page="$API_RESPONSE"
+    _found=$(echo "$API_RESPONSE" | python3 -c "
 import sys, json
+fork_slug, branch = sys.argv[1], sys.argv[2]
 try:
     data = json.load(sys.stdin)
-    fork_slug = '$FORK_SLUG'
-    branch = '$BRANCH'
-    for pr in data:
-        head_repo = pr.get('head', {}).get('repo', {}).get('full_name', '')
+    if not isinstance(data, list) or not data:
+        print('EMPTY')
+    for pr in data if isinstance(data, list) else []:
+        head_repo = (pr.get('head', {}).get('repo') or {}).get('full_name', '')
         head_branch = pr.get('head', {}).get('ref', '')
         if head_repo == fork_slug and head_branch == branch:
             print(pr['number'])
             break
 except Exception:
-    pass
-" 2>/dev/null || echo "")
-else
-    EXISTING_PR=""
-fi
+    print('EMPTY')
+" "$FORK_SLUG" "$BRANCH" 2>/dev/null || echo "EMPTY")
+    [[ "$_found" != "EMPTY" ]] || break
+    if [[ -n "$_found" ]]; then
+        EXISTING_PR="$_found"
+        break
+    fi
+done
 
 API_BASE="$_saved_api_base"
 
@@ -385,13 +464,6 @@ if [[ -n "$EXISTING_PR" ]]; then
     echo "To update the PR, just push more commits."
     exit 0
 fi
-
-# WI-sidot: the fork path publishes the same kind of agent-authored text as
-# auto-pr does, through a different API call. Scrubbed on the same terms.
-_BODY_BEFORE="$BODY"
-TITLE="$(bs_scrub_title "$TITLE" "$TITLE")"
-BODY="$(bs_scrub_body "$BODY")"
-bs_report_scrub "$_BODY_BEFORE" "the PR body"
 
 # Create new PR
 PR_PAYLOAD=$(python3 -c "
