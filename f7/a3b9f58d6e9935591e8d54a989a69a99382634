@@ -1,0 +1,17 @@
+Original commit body from f58e3fc5440c694162e70b678d6d9daa3be1bb32:
+
+Seven changes to what `hypergumbo split-suggest` tells its reader, all found by a second UAT on 2026-12-23 (15 outside repositories and this one, 309 proposals). The partition itself changes only where a unit was not a definition.
+
+- A node that stands in for a site (a route, an event subscriber, an HTTP call: ADR-0031 Class B, a truthy protocol_origin) is no unit. A file that holds only such nodes is refused with their count.
+- Only a kind that holds members is opened. A function is never opened into its nested functions; a definition that is most of the file is named (dominant_unit).
+- A cycle carries a break set: the directions with the fewest links whose removal leaves no cycle (exact up to 12 parts). The text no longer calls the single direction with the fewest links a "cheapest break": that left the cycle in 23 of 24 cycles of three parts or more.
+- The summary says whose the cut links are: the facade's own, into the base, between the other parts.
+- A type that sits in another part than members of its own is listed with what that costs (Rust: wider field visibility; Go: none).
+- A cycle between members of one opened type is within_one_type, and each such unit names its type (member_of).
+- With no survey of the tree as it is now, the refusal names the newest earlier survey in the cache, for --input.
+
+Evidence. The changed command re-run on the trial's 337 paths against the saved surveys: 292 of 309 summaries identical; the 17 that changed are the files with an opened function, a stand-in unit or a link through one. Every one of the 54 cycles has a break set whose removal leaves no cycle, checked from outside the command. scripts/prepr with PREPR_FINAL=1: DONE (31,154 tests, the typed self-map, the tests no package owns).
+
+Not established: what a person thinks of a proposal. ADR-0068 records each decision, including three made without an owner's ruling (a whole-file wrapper function is not opened; a stand-in's links are dropped; the break set is absent above 12 parts).
+
+Addresses WI-ladur, WI-somip, WI-dogis, WI-totok, WI-zufaj.
