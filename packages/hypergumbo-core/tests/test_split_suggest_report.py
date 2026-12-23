@@ -9,6 +9,8 @@ helpers these tests reuse.
 from __future__ import annotations
 
 import json
+import random
+import re
 from pathlib import Path
 from typing import Any
 
@@ -156,6 +158,65 @@ def test_patch_strings_find_the_quoted_dotted_name() -> None:
     }
     assert costs.patch_strings("pkg.big", ["helper", "helper", "other"], texts) == {
         "helper": ["t/a.py", "t/b.py"]}
+
+
+def _patch_strings_one_name_at_a_time(
+        module: str, names: list[str], texts: dict[str, str]) -> dict[str, list[str]]:
+    """The scan stated as its rule, one search per name per file: the oracle
+    the one-pass scan is held to."""
+    found: dict[str, list[str]] = {}
+    for name in sorted(set(names)):
+        word = re.compile(r"[\"']" + re.escape(f"{module}.{name}") + r"(?:[\"'.])")
+        hits = sorted(path for path, text in texts.items() if word.search(text))
+        if hits:
+            found[name] = hits
+    return found
+
+
+def test_patch_strings_one_pass_agrees_with_one_search_per_name() -> None:
+    """Names with dots (a member of an opened type), names that are a prefix
+    of another, names holding characters no identifier has, and texts where
+    the module is quoted, unquoted, a prefix of another module, or followed
+    by something that is not a quote or a dot."""
+    rng = random.Random(7)  # noqa: S311 (a seeded generator of test inputs)
+    names = ["a", "b", "A.x", "a_b", "b.a", "x", "é", "a$", "a b", "a.b.c", "__init__", "A",
+             "A.x.y", "<lambda>"]
+
+    def piece(module: str) -> str:
+        quote = rng.choice(['"', "'", "", "`"])
+        name = rng.choice([*names, "zz", "a.b", "A.x.q"])
+        end = rng.choice(['"', "'", ".", "(", " ", "", ".more'", "x"])
+        mod = rng.choice([module, module, module, module + "x", "other", module.upper()])
+        return f"{quote}{mod}.{name}{end}"
+
+    with_hits = 0
+    for _ in range(1500):
+        module = rng.choice(["pkg.mod", "m", "pkg"])
+        asked = rng.sample(names, rng.randint(1, 8))
+        texts = {
+            f"t{i}.py": rng.choice(["", " ", "\n", "x="]).join(
+                piece(module) for _ in range(rng.randint(0, 6)))
+            for i in range(rng.randint(0, 4))
+        }
+        expected = _patch_strings_one_name_at_a_time(module, asked, texts)
+        got = costs.patch_strings(module, asked, texts)
+        assert got == expected and list(got) == list(expected), (module, asked, texts)
+        with_hits += bool(expected)
+    assert with_hits > 300  # the generator reaches the thing it tests
+
+
+def test_patch_strings_search_each_file_once_whatever_the_number_of_names(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """One pattern for the module, not one per name: on a file with a few
+    hundred definitions and a repository with a few thousand test files, a
+    pattern per name was 720,202 searches and 35 of the command's 45 seconds."""
+    compiled: list[str] = []
+    real = re.compile
+    monkeypatch.setattr(costs.re, "compile", lambda p, *a: compiled.append(p) or real(p, *a))
+    names = [f"name_{i}" for i in range(50)]
+    texts = {"tests/test_a.py": "patch('pkg.big.name_7')", "tests/test_b.py": "nothing"}
+    assert costs.patch_strings("pkg.big", names, texts) == {"name_7": ["tests/test_a.py"]}
+    assert len(compiled) == 1
 
 
 def test_unit_costs_count_users_tests_patches_and_decorators() -> None:
