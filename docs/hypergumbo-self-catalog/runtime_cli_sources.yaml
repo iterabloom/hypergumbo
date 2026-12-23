@@ -32,6 +32,7 @@ sources:
         - cmd_catalog
         - cmd_test_coverage
         - cmd_jank
+        - cmd_split_suggest
         - cmd_dead_code_maybe
         - cmd_config
         # Cache management — read-only / clear operations on hypergumbo's
