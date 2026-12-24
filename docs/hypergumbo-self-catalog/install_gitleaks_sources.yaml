@@ -6,7 +6,7 @@ taint_label: install_gitleaks_entry
 
 sources:
   python:
-    - module: hypergumbo_core.cli
+    - module: hypergumbo_core.commands.extras
       start_at: callee
       functions:
         - cmd_install_gitleaks

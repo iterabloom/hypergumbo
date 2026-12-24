@@ -48,9 +48,9 @@ def _called(fn: ast.AST) -> set[str]:
 
 
 def test_every_function_that_writes_a_user_named_file_creates_its_folder() -> None:
-    tree = ast.parse(inspect.getsource(cli))
     writers = {
-        fn.name: _called(fn) for fn in ast.walk(tree)
+        fn.name: _called(fn) for module in cli._REEXPORTED_MODULES
+        for fn in ast.walk(ast.parse(inspect.getsource(module)))
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and _called(fn) & WRITERS
     }
     assert len(writers) >= 5  # the check reaches the functions it is about

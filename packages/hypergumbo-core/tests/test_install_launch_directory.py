@@ -130,19 +130,19 @@ def _install_backend(monkeypatch: pytest.MonkeyPatch) -> None:
 _COMMANDS: dict[str, tuple[Callable[[pytest.MonkeyPatch], None], dict[str, int]]] = {
     "add-extras": (_add_extras, {
         "build_grammars.build_grammar": len(build_grammars.SOURCE_GRAMMARS),
-        "cli._install_embeddings_impl": 1,
-        "cli._fetch_embedding_models": 1,
+        "extras._install_embeddings_impl": 1,
+        "extras._fetch_embedding_models": 1,
     }),
     "remove-extras": (_remove_extras, {
-        "cli._uninstall_grammars": 1,
-        "cli._uninstall_embeddings_impl": 1,
+        "extras._uninstall_grammars": 1,
+        "extras._uninstall_embeddings_impl": 1,
     }),
     "install-embeddings": (_install_embeddings, {
-        "cli.cmd_install_embeddings": 1,
-        "cli._fetch_embedding_models": 1,
+        "extras.cmd_install_embeddings": 1,
+        "extras._fetch_embedding_models": 1,
     }),
     "uninstall-embeddings --all": (_uninstall_embeddings, {
-        "cli.cmd_uninstall_embeddings": 4,
+        "extras.cmd_uninstall_embeddings": 4,
     }),
     "install-backend": (_install_backend, {"backend_install.install_backend": 1}),
     "build-grammars": (_build_grammars, {

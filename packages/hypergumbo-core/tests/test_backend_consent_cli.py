@@ -16,7 +16,7 @@ ENTRY_POINTS = {"_get_or_run_analysis", "run_survey", "generate_sketch"}
 def test_every_command_that_analyses_asks_first() -> None:
     """Derived from the source, so a new command cannot analyse without asking."""
     analysing = set()
-    for node in ast.parse(inspect.getsource(cli)).body:
+    for node in [n for m in cli._REEXPORTED_MODULES for n in ast.parse(inspect.getsource(m)).body]:
         if isinstance(node, ast.FunctionDef) and node.name.startswith("cmd_"):
             called = {n.func.id for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
             if called & ENTRY_POINTS:

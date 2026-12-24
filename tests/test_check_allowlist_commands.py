@@ -262,7 +262,7 @@ def test_live_tree_positive_control():
     """One extra edge -- catalog calling the sketch cache write -- must fail the
     live comparison, naming both: a null from the live test means clean, not blind."""
     g = gate.build_graph(REPO_ROOT)
-    g.edges["hypergumbo_core.cli:cmd_catalog"].add("hypergumbo_core.safety_zones:cache_write")
+    g.edges["hypergumbo_core.commands.catalogs:cmd_catalog"].add("hypergumbo_core.safety_zones:cache_write")
     report = gate.check_static(REPO_ROOT, graph=g)
     assert not report.ok
     text = report.render()
