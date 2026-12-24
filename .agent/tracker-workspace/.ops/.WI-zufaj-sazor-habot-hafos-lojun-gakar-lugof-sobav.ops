@@ -110,3 +110,18 @@
   clock: 14  # 4e3a
   nonce: 4e3a  # 4e3a
   message: "WI-dojot is closed (PR #2787): a survey keeps the entry it has just written; the filed repro leaves the listed survey.json in place and split-suggest after it exits 0. The demo warning in the agent notes about surveying poetry no longer applies.\nWith it, the last piece of point M: when a survey of the same tree made with other backends is in the cache, the split-suggest refusal names it and its settings, for --input (\"no survey of <root> made with this command's backends and settings. One of the repository as it is now, made with others (...), is in the cache\"). It is never read unasked.\nOne residual filed, not queued: WI-vapam (eviction orders by last write, not by last read).\nNOT QUEUED, as before: WI-taluf, WI-sahuv, WI-kavaz, WI-kipin, WI-lizov, WI-visol, WI-dagas."  # 4e3a
+- op: update  # dd16
+  at: '2026-12-24T20:15:40Z'  # dd16
+  by: agent  # dd16
+  actor: jgstern_agent  # dd16
+  clock: 15  # dd16
+  nonce: dd16  # dd16
+  set:  # dd16
+    status: needs_human_review  # dd16
+- op: discuss  # 3a15
+  at: '2026-12-24T20:15:40Z'  # 3a15
+  by: agent  # 3a15
+  actor: jgstern_agent  # 3a15
+  clock: 16  # 3a15
+  nonce: 3a15  # 3a15
+  message: "PARKED (owner, 2026-12-24, in session): the split-suggest workstream is parked. The command is off dev (PR #2789) and kept on branch jgstern-agent/feat/split-suggest-archive. Every open item that touches it is set to needs_human_review at the owner's word; nothing here is worked until the owner reopens the workstream.\nRESIDUAL OUTSIDE split-suggest: none. Every open point of this item (points 1 to 4, rulings A and E to H, findings 3, 6, 7, the reader's two questions) is about the command or its proposals. What its trials found outside the command has its own item: the Go construction forms (WI-nozad-tamab-kokum-pitab-galoj-torap-salom-mapam, moved from WI-visol), the Makefile and TOML spans (WI-bazuf-gusut-ramuh-tonih-jasuz-fogak-gasod-buvih, moved from WI-dagas), the C table of function pointers (credited to WI-tirij in this thread; not re-read today)."  # 3a15

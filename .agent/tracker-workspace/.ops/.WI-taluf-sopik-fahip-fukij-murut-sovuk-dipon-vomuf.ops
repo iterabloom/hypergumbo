@@ -26,3 +26,18 @@
   clock: 2  # 7d2b
   nonce: 7d2b  # 7d2b
   message: "THIRD TRIAL, 2026-12-23 (dev f7a3b9f58; ~/hg_wt_scratch/split_uat_1223c/): a fourth case the message's three guesses do not cover. Of the 18 refusals reading \"the survey records no definition in it (an empty file, a file the survey left out, or a survey older than the file)\" on the trial's 276 outside paths, 7 are files of 200 lines or more that are none of the three: ripgrep tests/regression.rs (1,719 lines) and tests/feature.rs (macro invocations only), tmux options-table.c (1,637 lines, tables of globals), koel config/koel.php, audit.php, permission.php and database.php (no function or class). The file was analysed and holds code, and the analyzer records no definition for that kind of code. Not checked: whether limits or the file's own node says so in a form the message could read."  # 7d2b
+- op: update  # f9f3
+  at: '2026-12-24T20:15:40Z'  # f9f3
+  by: agent  # f9f3
+  actor: jgstern_agent  # f9f3
+  clock: 3  # f9f3
+  nonce: f9f3  # f9f3
+  set:  # f9f3
+    status: needs_human_review  # f9f3
+- op: discuss  # 8915
+  at: '2026-12-24T20:15:40Z'  # 8915
+  by: agent  # 8915
+  actor: jgstern_agent  # 8915
+  clock: 4  # 8915
+  nonce: '8915'  # 8915
+  message: "PARKED (owner, 2026-12-24, in session): the split-suggest workstream is parked. The command is off dev (PR #2789) and kept on branch jgstern-agent/feat/split-suggest-archive. Every open item that touches it is set to needs_human_review at the owner's word; nothing here is worked until the owner reopens the workstream.\nRESIDUAL OUTSIDE split-suggest: none established. The mechanism is in cmd_split_suggest and the extent reads 'split-suggest only'. NOT CHECKED, as filed: what the other read commands say for a file the survey dropped whole. No item was filed for that."  # 8915

@@ -19,3 +19,18 @@
     pr_ref:  # d71f
     description: "REPRO (dev ffcc7295e, in a surveyed repository):\n  bash -c 'hypergumbo --backend tree-sitter split-suggest FILE >&-'\n  -> Traceback ... cli.py, in _silence_broken_std_streams: stream.flush()  AttributeError: 'NoneType' object has no attribute 'flush'; rc 1.\n  The same with `search NAME >&-`. With stderr closed (2>&-) and stdout open: the report is printed and rc is 1. A refusal that exits 2 with both streams open exits 1 with stderr closed. With stdin closed: rc 0.\n\nMECHANISM. Python sets sys.stdout or sys.stderr to None when its descriptor is closed at start. main() ends with _silence_broken_std_streams(), which flushes both streams and catches BrokenPipeError and OSError (its docstring also names ValueError for a closed stream); None is neither.\n\nEXTENT. Two commands tried, and the failure is in main() after the command returned, so it does not depend on the command. A closed stdout is how some schedulers and service managers start a program. The helper has been there since 249704ee4, before this week's exit-code work.\n\nCLOSE WHEN: with stdout closed, and with stderr closed, a command exits with the code it would have had and prints no traceback; a test through main() for each stream.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # d71f
     fields: {}  # d71f
+- op: update  # 76ac
+  at: '2026-12-24T20:15:40Z'  # 76ac
+  by: agent  # 76ac
+  actor: jgstern_agent  # 76ac
+  clock: 2  # 76ac
+  nonce: 76ac  # 76ac
+  set:  # 76ac
+    status: needs_human_review  # 76ac
+- op: discuss  # 8e0e
+  at: '2026-12-24T20:15:41Z'  # 8e0e
+  by: agent  # 8e0e
+  actor: jgstern_agent  # 8e0e
+  clock: 3  # 8e0e
+  nonce: 8e0e  # 8e0e
+  message: "PARKED (owner, 2026-12-24, in session): the split-suggest workstream is parked. The command is off dev (PR #2789) and kept on branch jgstern-agent/feat/split-suggest-archive. Every open item that touches it is set to needs_human_review at the owner's word; nothing here is worked until the owner reopens the workstream.\nRESIDUAL MOVED to WI-sidak-tubih-motar-buzaz-nisob-fivab-sitas-zofom: the whole defect (it is in main(), not in the command), re-run on dev 1a305ce48 with search and symbols: stdout closed gives the same traceback at cli.py line 876 and rc 1; stderr closed gives rc 1. What stays here is only this item's repro on the split-suggest command."  # 8e0e
