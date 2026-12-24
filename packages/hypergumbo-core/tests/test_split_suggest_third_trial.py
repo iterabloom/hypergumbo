@@ -652,6 +652,7 @@ def test_every_definition_is_named_with_its_first_line() -> None:
     assert "a0:1, a1:101, a2:201" in said
     assert "  - line 7 in a0:1 (part-1): b0 shares its name with b0:1001 (part-2)" in said
     assert "   3 definitions " in said and " units" not in said
+    assert "1 call from this file not bound to a definition; 1 names a definition here" in said
 
 
 def test_the_report_ends_with_the_words_it_used() -> None:

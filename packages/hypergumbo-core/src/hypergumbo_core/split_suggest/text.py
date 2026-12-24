@@ -305,7 +305,8 @@ def render(payload: Mapping[str, Any]) -> str:
     tied = calls["tied_elsewhere_by_the_survey"]
     out += ["", "Unresolved calls",
             f"  {_n(calls['unresolved_calls'], 'call')} from this file not bound to a definition; "
-            f"{calls['naming_a_definition_here']} name a definition here, "
+            f"{calls['naming_a_definition_here']} "
+            f"{'names' if calls['naming_a_definition_here'] == 1 else 'name'} a definition here, "
             f"{calls['may_cross']} of them in another part."
             + (f" {tied} more {'shares' if tied == 1 else 'share'} a name with a definition "
                f"here, and the survey ties {'it' if tied == 1 else 'them'} to another module "
