@@ -1,0 +1,282 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The user's two lists: authors they follow, and relays they use.
+
+FOLLOWS (``follows.toml``) is the MVP's only trust allowlist. ``pull`` installs
+overlays from followed keys and ignores everything else in a mirror. A key is
+checked for shape when it is added; following twice is a no-op (the label is
+updated if a new one is given); unfollowing a key that is not followed is an
+error, because a typo there would otherwise leave the user believing they had
+stopped trusting someone.
+
+RELAYS (``relays.toml``) is where ``publish`` sends and ``pull`` reads. Each
+entry is a v3 onion address and, optionally, the URL of the relay's mirror; an
+entry without a mirror is publish-only. No relay address ships with the
+package: a shipped list would be hard-coded onion addresses, which supply-chain
+scanners flag, and would make whoever wrote it a de facto authority in a
+network meant to have none. Users add relays by hand.
+
+ONION ADDRESSES ARE CHECKED IN FULL, not only for length: a v3 address is the
+base32 of ``pubkey (32) | checksum (2) | version (1)``, with the checksum being
+the first two bytes of ``SHA3-256(".onion checksum" | pubkey | version)``.
+Checking it turns a mistyped address into an error at ``relays add`` instead of
+a silent publish failure later. Mirror URLs must be ``https://``; ``file://``
+is accepted too, because it never leaves the machine and is how a local mirror
+is named (tests and the chutney job use it). Plain ``http://`` is refused:
+reads leave Tor, so the only thing protecting a reader is TLS.
+
+ADOPTED (``adopted.toml``) lists assertions the user installed one by one
+with ``social adopt``, whoever signed them (ADR-0069 section 7). Each entry
+keeps the assertion's hash, the basis ``suggest`` showed for it (what the
+match rested on, so a name-only match can be checked again once versions are
+read) and the UTC day. ``pull`` keeps adopted assertions installed.
+
+FILE FORMAT. The files are small TOML arrays of tables, written whole on each
+change (to a temporary file, then renamed) and read with ``tomllib``. Strings are
+written with JSON escaping, which TOML's basic strings accept.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from .identity import is_public_key_hex
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:  # pragma: no cover - exercised on 3.10 only
+    import tomli as tomllib
+
+__all__ = [
+    "Adopted",
+    "Follow",
+    "ListError",
+    "Relay",
+    "add_adopted",
+    "add_follow",
+    "add_relay",
+    "is_onion_v3",
+    "onion_address_for",
+    "read_adopted",
+    "read_follows",
+    "read_relays",
+    "remove_adopted",
+    "remove_follow",
+    "remove_relay",
+]
+
+
+class ListError(ValueError):
+    """A list entry is malformed, missing, or the file cannot be read."""
+
+
+@dataclass(frozen=True)
+class Follow:
+    key: str
+    label: str = ""  # the user's own note about the author
+
+
+@dataclass(frozen=True)
+class Adopted:
+    hash: str
+    basis: str = ""
+    day: str = ""
+
+
+@dataclass(frozen=True)
+class Relay:
+    address: str
+    mirror: str = ""  # "" means publish-only
+
+
+def _read_table(path: Path, table: str) -> List[Dict[str, str]]:
+    if not path.is_file():
+        return []
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as exc:
+        raise ListError(f"{path} is not valid TOML ({exc})") from exc
+    rows = data.get(table, [])
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise ListError(f"{path}: [[{table}]] entries expected")
+    return rows
+
+
+def _write_table(path: Path, table: str, rows: List[Dict[str, str]]) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lines = [f"# Written by `hypergumbo social`. One [[{table}]] per entry.\n"]
+    for row in rows:
+        lines.append(f"\n[[{table}]]\n")
+        lines.extend(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                     for k, v in row.items() if v)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("".join(lines), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# -- follows ---------------------------------------------------------------
+
+def read_follows(path: Path) -> List[Follow]:
+    """The follow list, in the order keys were added."""
+    out = []
+    for row in _read_table(path, "follow"):
+        key = row.get("key")
+        if not is_public_key_hex(key):
+            raise ListError(f"{path}: malformed key {key!r}")
+        out.append(Follow(str(key), str(row.get("label", ""))))
+    return out
+
+
+def add_follow(path: Path, key: str, label: str = "") -> bool:
+    """Follow ``key``; True if it was new, False if already followed."""
+    key = key.strip().lower()
+    if not is_public_key_hex(key):
+        raise ListError(f"{key!r} is not a public key (64 hex characters)")
+    follows = read_follows(path)
+    existing = next((f for f in follows if f.key == key), None)
+    if existing and (not label or label == existing.label):
+        return False
+    if existing is None:
+        follows.append(Follow(key, label))
+    else:
+        follows = [Follow(key, label) if f.key == key else f for f in follows]
+    _write_table(path, "follow", [{"key": f.key, "label": f.label} for f in follows])
+    return existing is None
+
+
+def remove_follow(path: Path, key: str) -> None:
+    """Stop following ``key``; :class:`ListError` if it was not followed."""
+    key = key.strip().lower()
+    follows = read_follows(path)
+    if not any(f.key == key for f in follows):
+        raise ListError(f"not following {key!r}")
+    _write_table(path, "follow",
+                 [{"key": f.key, "label": f.label} for f in follows if f.key != key])
+
+
+# -- adopted ---------------------------------------------------------------
+
+def read_adopted(path: Path) -> List[Adopted]:
+    """The adopted assertions, in the order they were adopted."""
+    out = []
+    for row in _read_table(path, "adopted"):
+        sha = row.get("hash")
+        if not isinstance(sha, str) or len(sha) != 64 or not _is_hex(sha):
+            raise ListError(f"{path}: malformed assertion hash {sha!r}")
+        out.append(Adopted(sha, str(row.get("basis", "")), str(row.get("day", ""))))
+    return out
+
+
+def _is_hex(text: str) -> bool:
+    return all(c in "0123456789abcdef" for c in text)
+
+
+def add_adopted(path: Path, entry: Adopted) -> bool:
+    """Adopt an assertion; True if it was new."""
+    adopted = read_adopted(path)
+    if any(a.hash == entry.hash for a in adopted):
+        return False
+    adopted.append(entry)
+    _write_table(path, "adopted",
+                 [{"hash": a.hash, "basis": a.basis, "day": a.day} for a in adopted])
+    return True
+
+
+def remove_adopted(path: Path, sha: str) -> None:
+    """Stop adopting ``sha``; :class:`ListError` if it was not adopted."""
+    adopted = read_adopted(path)
+    if not any(a.hash == sha for a in adopted):
+        raise ListError(f"{sha} is not adopted")
+    _write_table(path, "adopted", [{"hash": a.hash, "basis": a.basis, "day": a.day}
+                                   for a in adopted if a.hash != sha])
+
+
+# -- relays ----------------------------------------------------------------
+
+_ONION_SUFFIX = ".onion"
+
+
+def _onion_checksum(pubkey: bytes, version: bytes) -> bytes:
+    return hashlib.sha3_256(b".onion checksum" + pubkey + version).digest()[:2]
+
+
+def onion_address_for(pubkey: bytes) -> str:
+    """The v3 onion address of a 32-byte ed25519 public key."""
+    version = b"\x03"
+    raw = pubkey + _onion_checksum(pubkey, version) + version
+    return base64.b32encode(raw).decode("ascii").lower() + _ONION_SUFFIX
+
+
+def is_onion_v3(address: str) -> bool:
+    """True for a well-formed v3 onion address with a correct checksum."""
+    if not address.endswith(_ONION_SUFFIX):
+        return False
+    label = address[: -len(_ONION_SUFFIX)]
+    if len(label) != 56 or label != label.lower():
+        return False
+    try:
+        raw = base64.b32decode(label.upper())
+    except ValueError:
+        return False
+    pubkey, checksum, version = raw[:32], raw[32:34], raw[34:]
+    return version == b"\x03" and checksum == _onion_checksum(pubkey, version)
+
+
+def _check_mirror(url: str) -> None:
+    if not (url.startswith("https://") or url.startswith("file://")):
+        raise ListError(f"mirror {url!r} must be an https:// (or local file://) URL")
+
+
+def read_relays(path: Path) -> List[Relay]:
+    """The relay list, in the order relays were added."""
+    out = []
+    for row in _read_table(path, "relay"):
+        address = str(row.get("address", ""))
+        if not is_onion_v3(address):
+            raise ListError(f"{path}: malformed onion address {address!r}")
+        mirror = str(row.get("mirror", ""))
+        if mirror:
+            _check_mirror(mirror)
+        out.append(Relay(address, mirror))
+    return out
+
+
+def add_relay(path: Path, address: str, mirror: Optional[str] = None) -> bool:
+    """Add a relay; True if new, False if the same entry was already listed.
+
+    Re-adding a listed address with a different mirror replaces the mirror.
+    """
+    address = address.strip().lower()
+    if not is_onion_v3(address):
+        raise ListError(
+            f"{address!r} is not a v3 onion address (56 base32 characters + .onion, "
+            f"with a valid checksum)")
+    mirror = (mirror or "").strip()
+    if mirror:
+        _check_mirror(mirror)
+    relays = read_relays(path)
+    existing = next((r for r in relays if r.address == address), None)
+    if existing == Relay(address, mirror):
+        return False
+    if existing is None:
+        relays.append(Relay(address, mirror))
+    else:
+        relays = [Relay(address, mirror) if r.address == address else r for r in relays]
+    _write_table(path, "relay", [{"address": r.address, "mirror": r.mirror} for r in relays])
+    return existing is None
+
+
+def remove_relay(path: Path, address: str) -> None:
+    """Remove a relay; :class:`ListError` if it was not listed."""
+    address = address.strip().lower()
+    relays = read_relays(path)
+    if not any(r.address == address for r in relays):
+        raise ListError(f"relay {address!r} is not in the relay list")
+    _write_table(path, "relay", [{"address": r.address, "mirror": r.mirror}
+                                 for r in relays if r.address != address])

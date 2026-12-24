@@ -1,0 +1,657 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+# ADR-0069: Shared Catalogue Knowledge Is Organized Around Assertions and Their Evidence
+
+Status: Accepted — with the proposed answers to its open questions (owner, 2026-12-20); built in the rollout order of section 10, see "As built"
+Related: [ADR-0047](0047-catalogue-scope-and-user-visible-homes.md), [ADR-0061](0061-catalogue-tiers-for-every-family.md), `packages/hypergumbo-social/` (the envelope format in `envelope.py`)
+
+## Context
+
+`hypergumbo-social` moves catalogue overlays between people. Its MVP is built
+around authors: a reader follows public keys, and `pull` installs every overlay
+those keys signed, at the `community` tier (ADR-0061). That answers "who wrote
+this?" and nothing else. It cannot answer the questions a reader actually has:
+
+- **Is it true?** Nothing in the system checks the behaviour an overlay
+  describes. The publisher, the relay and the reader each check format and
+  signature; none checks that `some_library.process` really passes its first
+  argument through.
+- **Is it true here?** A framework pattern written against one Django release
+  may be wrong for another. A `library_patterns` row matching `.append(` is not
+  version-sensitive at all; it is receiver-sensitive (a list mutates, a custom
+  type may not). The domain in which an assertion holds differs by kind of
+  assertion, and the envelope records none of it.
+- **Should I use it?** Only by following its author, which means an author must
+  first gather followers before a correct contribution spreads, and a reader
+  must trust a person rather than a result.
+
+An outside review of the branch (2026-12-19, kept in the project folder)
+proposed reorganizing the network around assertions: each contribution is a
+technical assertion, it collects supporting evidence, contradicting evidence
+and the conditions under which it applies, and each reader decides locally
+what to trust. The first bakeoff (`WI-hisab`, 2026-12-20) showed the value is
+real: one pydantic framework overlay, written from one repository, removed 19
+and 102 false positives from two others in the strict `dead-code-maybe` view,
+with no candidate added. It also showed the gaps. The numbers lived in a
+notebook file, the judgement of which candidates were false positives was
+written in prose, and nothing tied either to the overlay's hash so that another
+reader could find, check or dispute them.
+
+## Decision
+
+### 1. The unit is the assertion, addressed by content
+
+An **assertion** is one catalogue overlay plus the domain it claims to hold
+in. Its identity is the sha256 of the canonical JSON of its payload and its
+`applies_to` together (the storage path uses it in place of today's
+`payload_sha256`), so two envelopes that state the same rows for different
+domains are two assertions and never collide at one path. Authors stay in the
+record (the signature needs them). Whether an assertion is true does not depend
+on its author; trusting an author is one input to a reader's own policy
+(section 5), not a property of the assertion.
+
+The existing `catalogue-overlay` envelope *is* the assertion record. It gains
+one field, below. Nothing else about it changes.
+
+### 2. An assertion states where it applies (`applies_to`)
+
+A new signed field, `applies_to`: a non-empty list of conditions, each one of
+these kinds. The kinds come from what the assertion is about, not from one
+version field on everything.
+
+| Kind | Fields | Example |
+| --- | --- | --- |
+| `package` | `ecosystem`, `name`, `versions` (the ecosystem's own range syntax) | pypi `pydantic` `>=2,<3` |
+| `runtime` | `language`, `versions` | python `>=3.10` |
+| `receiver` | `language`, `type` (qualified name) | python `builtins.list` |
+| `convention` | `language` | a naming or syntax convention tied to no library |
+| `fingerprint` | `sha256` of the exact source the assertion was written against | one vendored file |
+
+A `convention` condition says out loud that the assertion is about no
+particular library, which is an honest answer for many dataflow rows. The
+author states the domain; evidence (below) can later show it was too wide or
+too narrow.
+
+Project-specific assertions (a company's own policy) are not given a kind:
+they belong in that organisation's own channel, not on a public relay.
+
+### 3. Evidence is a separate signed record, about one assertion
+
+A second envelope kind, `evidence`, signed like the first and stored at
+`evidence/<subject assertion hash>/<own sha256>.json` in the same mirrors. It
+never changes the assertion it is about. Its fields, versioned by an
+`evidence_v` number of their own:
+
+- **subject**: the assertion's hash (section 1).
+- **method**: what was run, from a short list that grows with use. The first is
+  `dead-code-before-after`: one command, with and without the assertion
+  installed.
+- **environment**: hypergumbo version, the shipped catalogue state hash for the
+  family (the same hash `parents` uses), the command and its flags.
+- **observed applicability**: the conditions of section 2 that held where the
+  evidence was gathered (the package release actually installed, the runtime).
+- **observations**, kept as separate fields, never folded into one number:
+  - `executed`: the experiment ran.
+  - `before`, `after`, `removed`, `added`: counts from the command.
+  - `adjudication`: how removed and added candidates were judged (`mechanical`
+    with the rule, `human`, or `agent` with the model named), and how many of
+    them were looked at individually out of how many.
+  - `true_findings_lost`: removed candidates judged really dead (the regression
+    the review warned of: the same "38 → 5" can hide "20 → 3").
+  - `limitations`: free text, at most 500 characters. The one free-text field
+    in a record, so it gets the care a published comment needs: the client
+    shows it in the preview the user agrees to, and warns, naming the match,
+    when it holds anything shaped like an email address, a URL, an absolute
+    file path or a home directory. The user can edit it or go on; nothing is
+    removed silently, because the text is theirs.
+- **disclosure**: one of `minimal`, `quantitative`, `contextual`, `sanitized`,
+  `full`. Only `full` names a repository and commit, and the client asks for
+  it separately before signing a `full` record. `sanitized` carries a
+  small, made-up reproduction instead. Lower levels carry less, and readers
+  weigh them less (section 5); nothing obliges a contributor to say more than
+  they choose.
+- **conclusion**: the evidence author's own reading of this one experiment:
+  `supports`, `contradicts`, `boundary` (holds in some of the observed domain
+  and not the rest) or `inconclusive`. It is a statement about one run, never a
+  vote: nothing counts, sums or ranks conclusions (section 4).
+
+**The observations and the conclusion are separate fields on purpose.** A
+reader may use the counts and reject the conclusion. A negative result is a
+normal, useful outcome, not a failure; `boundary` exists so that "works on one
+repository, breaks another" is recorded as a finding about the assertion's
+domain rather than as a dispute.
+
+### 4. Nothing in the network publishes a verdict
+
+There is no published score, vote or "accepted" state for an assertion. Each
+reader computes a decision locally from the assertion, its evidence and their
+own policy, and the decision is never sent anywhere. Disputed assertions stay
+available, with the contradicting evidence shown next to the supporting.
+
+**No ratings, published or local** (owner ruling, 2026-12-20). Nothing in the
+client or the relays counts, sums, averages or ranks evidence conclusions,
+for an assertion or for a key, and nothing keeps a tally per author. A reader
+sees each evidence record by its observations; a policy rule tests the
+observations of a record, never a number of records.
+
+### 5. The local trust decision is a policy file the reader owns
+
+`$XDG_CONFIG_HOME/hypergumbo/social/policy.toml` says which assertions `pull`
+installs. Its inputs:
+
+- **trusted keys**: assertions by these keys install with no evidence. This is
+  today's follow list, carried over unchanged.
+- **evidence rules**: each tests one record's observations, never a count of
+  records. For example, "install an assertion whose `applies_to` matches this
+  repository when an evidence record from a key in my evidence set, at
+  disclosure `contextual` or higher, observed candidates removed and none of
+  them true findings, and no record from that set observed a true finding
+  lost".
+- **evidence keys**: whose evidence counts. Evidence from unknown keys is shown
+  but counts for nothing by default, because keys are free to make (section 8).
+
+Everything installed is still stamped `provenance: community` (ADR-0061),
+however much evidence it has. The policy decides what enters the community
+tier, not whether something is vouched for; only the user vouches, by editing
+the file. A community framework file can remove `dead-code-maybe` candidates
+(it marks functions as entrypoints), which ADR-0061's withholding was not
+measured against; see "Found while answering" below.
+
+### 6. Following becomes one policy input, not the model
+
+`follow` keeps working and keeps its meaning ("install what this key signs").
+It is written into the policy's trusted keys. What changes is that it is no
+longer the only way an assertion reaches a reader.
+
+### 7. Discovery is by relevance, on the reader's machine
+
+Readers already download whole mirrors, so every assertion and every evidence
+record is local after a pull. A new command, `hypergumbo social suggest`,
+matches assertions' `applies_to` against what the profile detects in the
+current repository (languages, dependencies and their versions) and lists the
+matches with their evidence records, each shown by its observations (method,
+domain, counts, true findings lost, disclosure) and its author's conclusion.
+It does not sum, score or order them by conclusion. It installs nothing.
+`social adopt <hash>` installs one assertion on the reader's explicit say-so.
+No query leaves the machine, so discovery reveals nothing about the reader's
+repository to anyone.
+
+### 8. What this design does not solve, on purpose
+
+Identity is free, so counts of evidence from unknown keys can be faked at no
+cost. This design does not try to solve that. It keeps raw evidence portable
+and leaves the weighting to each reader, so a later answer can be added
+without rewriting what was collected. These stay out of scope until real use
+shows they are needed:
+
+- reputation scores for contributors;
+- tokens or any balance, transferable or not;
+- zero-knowledge proofs of experiments;
+- consensus or any network-wide accepted state.
+
+### 9. Contributions should cost almost nothing
+
+The expensive work is the investigation an agent or person has already done.
+Two commands make the rest cheap:
+
+- `social evidence dead-code <repo> --assertion <hash>` runs the before/after
+  pair, writes the counts and the environment, and asks only for the
+  adjudication and the disclosure level. It is what the first bakeoff did by
+  hand.
+- `social share <file>` turns a file the user already wrote in their own
+  channel into an assertion, asks for `applies_to`, and can attach the evidence
+  from the run that motivated it.
+
+Neither runs on its own: contributions are offered, never scheduled.
+
+### 10. Rollout, each step usable alone
+
+1. `applies_to` on assertions; the `evidence` envelope kind; relays accept and
+   mirror it; `pull` shows the evidence for each installed assertion. Record
+   only; installation is unchanged.
+2. `social evidence dead-code`, so the bakeoff becomes one command that
+   publishes a record.
+3. `policy.toml`, with a default that reproduces today's behaviour (trusted
+   keys only), and `suggest` / `adopt`.
+4. Measure before adding anything: who contributes, how much evidence
+   accumulates, how often it disagrees, whether any abuse appears.
+
+The format is unreleased, so these fields join version 1; the first release
+freezes it.
+
+## Consequences
+
+- Correct contributions can spread without their author gathering followers,
+  and a reader can see why an assertion is installed, not only who wrote it.
+- Disagreement has a place to go: contradicting and `boundary` evidence sit
+  next to supporting evidence instead of being lost.
+- Readers carry more data and more decisions. The default policy keeps today's
+  behaviour, so nobody has to write one to keep working.
+- Evidence can be faked by anyone willing to make keys. Section 5's
+  default (unknown keys count for nothing) contains that, at the cost of slow
+  spread at first.
+- Exact counts from private repositories can leak something about them.
+  Disclosure levels let a contributor share less, and section 5 lets readers
+  weigh less-disclosed evidence lower.
+
+## Open questions, with their answers
+
+The owner accepted every answer below on 2026-12-20, when asking for this ADR
+to be built. They were researched against ADR-0047, ADR-0061, the spec and the
+code on this branch the same day.
+
+1. **Default policy. Proposed: keep "trusted keys only" as the default.**
+   Evidence rules are lines a user adds to `policy.toml`; `suggest` and `adopt`
+   are the way to use an assertion without following its author. Reason: with
+   evidence from unknown keys counting for nothing (section 5), an evidence
+   rule on by default either installs nothing or counts keys anyone can mint;
+   and ADR-0061 refused a default that would be "a standing grant to every
+   repository the operator ever clones", which an evidence default would be
+   for unknown authors. Cost: slow spread at first, and `adopt` needs its own
+   list of adopted hashes, because today's `pull` removes every pulled file
+   whose author is not followed. Against: nobody who never runs `suggest`
+   gains anything.
+
+2. **Version ranges. Proposed: each ecosystem's own syntax, kept as an opaque,
+   optional string beside `ecosystem`** (absent means any version), not
+   evaluated in rollout step 1. Reason: authors copy ranges straight from
+   manifests, which are already in that syntax; a common syntax would still
+   need each ecosystem's own version ordering (pre-releases, Maven qualifiers,
+   Go pseudo-versions); and the profile reads no versions to compare against
+   yet. Cost: nothing in step 1; later, one standard-library comparator per
+   ecosystem (pypi and npm first), and `social share` checks the syntax for the
+   ecosystems it knows. Catch: manifests hold ranges, not installed versions,
+   and nothing reads lockfiles' versions today, so a later check compares two
+   ranges for overlap rather than a version against a range. Against: once
+   version 1 is frozen, a malformed range stays in the record for good.
+
+3. **Retraction. Proposed: a third signed envelope kind, `retraction`, whose
+   payload names the withdrawn hashes, with an optional `replaced_by` and a
+   short reason.** A reader honours it only when it is signed by the key that
+   signed the target; it withdraws evidence records too; it is final, so
+   restoring the content means publishing it again. `pull` does not install a
+   withdrawn hash and removes an installed one, reporting it as withdrawn by
+   its author. Evidence about the withdrawn assertion does not count toward
+   its replacement. Reason: storage is content-addressed and relays keep the
+   first envelope at a path, so a `supersedes` field cannot withdraw without a
+   replacement; `parents` records derivation, and another author's fork names
+   the same parent; deletion on a relay looks the same as a mirror going
+   quiet, and mirrors refuse rewritten history anyway. A thief with a stolen
+   key who withdraws good assertions does less harm than one who publishes bad
+   ones: withdrawal falls back toward the shipped catalogue, and anyone can
+   republish the content under a new key. A lost key can never withdraw its
+   assertions; key revocation is out of scope. Cost: a new kind in
+   `verify_envelope`, a withdrawal pass in `pull`, and retractions count
+   against the relay's cap. Proposed timing: define the kind before version 1
+   is frozen, build it when someone first needs to withdraw something.
+
+4. **Rounding counts. Proposed: yes, in the client before signing, and on by
+   default.** Use 1-2-5 buckets with zero kept on its own (0, 1-2, 3-5, 6-10,
+   11-20, 21-50, ... up to above 10000), signed as `[low, high]` with a marker
+   naming the scheme. Bucket every count at `minimal`, `quantitative` and
+   `contextual`; keep exact counts at `sanitized` (made-up code) and `full`
+   (repository already named). Catches: a signed exact number on an
+   append-only relay can never be taken back, so rounding has to happen before
+   signing; rounding hides small deltas (the bakeoff's 19 and 102 would read
+   11-20 and 101-200); records from one key still link to each other, so a
+   separate key per private repository is the only way to keep them apart;
+   and the larger leak is `contextual`'s dependency versions, so `contextual`
+   should report only the packages its assertion's `applies_to` names. The
+   policy test "no true findings lost" still works, because zero stays exact.
+   The ADR also needs a table of which fields each disclosure level carries.
+
+5. **Matching by dependency name. Proposed: yes, matching on (ecosystem,
+   normalized name)**, each suggestion labelled with its basis: declared,
+   declared and imported, or development only. The label is kept on each
+   evidence record `suggest` shows and on the `adopt` record, so name-only
+   adoptions can be checked again once versions are read. Reason: `suggest`
+   installs nothing, so a wrong match costs one line the reader ignores, and
+   the profile already tells imported frameworks from development-only ones.
+   Catch: a name-only match across a major-version split (pydantic 1 against
+   2) suggests an assertion written for the other version, and evidence from
+   the other version reads as support in the wrong one. Cost: the profile
+   builds dependency-name sets and discards them; `RepoProfile` would keep
+   them, with per-ecosystem name folding (PEP 503, npm's case sensitivity,
+   Maven `group:artifact`, Go `/vN`). Transitive dependencies and renamed
+   packages are missed, which only loses suggestions; in a monorepo one
+   subproject's dependency matches the whole repository.
+
+6. **Relay limits for evidence. Proposed: evidence gets its own daily count, a
+   much smaller size cap than an assertion's 64 KiB, and a cap per author and
+   subject.** Reason: the cap stands in for proof-of-work and limits keys, not
+   people, so what it really bounds is mirror size, which every reader
+   downloads whole. Evidence records are small but frequent (the first bakeoff
+   alone produced several runs per assertion), and a shared cap of 20 a day
+   would let a contributor's evidence crowd out their assertions. Cost: a
+   second counter and size check in the relay, and the relay's batch and
+   `pull` learning the `evidence/` path; counts are still kept in memory and
+   reset on restart. Against: a second budget doubles what each throwaway key
+   can add; since keys are free, the numbers matter little either way.
+
+## Found while answering
+
+These need an owner ruling before rollout step 1; none is decided here.
+
+- **Ruled, 2026-12-20: the spec's non-goal means no accounts holding
+  personally identifying information, and no ratings.** The spec now says so
+  (section 2), and this ADR follows it: sections 3, 4, 5 and 7 forbid counting
+  or ranking evidence conclusions, per assertion or per key. Checked against
+  the ruling on this branch: a key carries no metadata (the public key is the
+  whole identity); envelopes carry no name, address, host or path; the relay
+  commits under a fixed identity and logs no client address; a follow label
+  stays in the reader's own file and is never sent. One place drifts: `publish`
+  sends the overlay's text exactly as written, comments included, so a
+  comment holding a name, an email address or an internal path is published.
+  Fixed (owner ruling, 2026-12-20): `publish` now signs and sends the
+  overlay re-emitted from its parsed form, as `pull` installs it, and shows
+  that rewritten text as what the user agrees to; comments and formatting
+  never leave the machine. Values themselves are still published as written,
+  since they are the data. For evidence, section 3 caps `limitations` and has
+  the client warn on contact details and paths in it, and `full` disclosure,
+  which names a repository, is asked for separately.
+- **Ruled, 2026-12-20: framework rows that remove dead-code candidates.**
+  The bakeoff showed framework rows removing `dead-code-maybe` candidates,
+  which ADR-0061's measurement (verify-claims verdicts, flows and caveats) had
+  not covered. The owner's ruling splits by where the file came from:
+  - **Shipped framework files** (pydantic included) take effect normally.
+    They are reviewed before they ship.
+  - **Community framework files in the user's `frameworks.d`** (what `pull`
+    installs) also take effect, and `dead-code-maybe` lists, per file, the
+    callables reached only because that file is installed (`community_frameworks`
+    in the JSON, one line per file in the text view). A wrong or hostile row
+    that hides real dead code is then visible and easy to undo by deleting the
+    file.
+  - **The files together** (owner ruling, same day): two files that mark the
+    same callable each keep nothing on their own, so per-file lists alone
+    would let them hide dead code between them. The run is also repeated
+    without all community framework files at once, and what only that run
+    loses is listed as kept reachable by them together
+    (`community_frameworks_together`; the summary's total counts this list).
+
+  How it squares with ADR-0061: that ADR's rule is "takes effect, disclosed"
+  for rows that add, and "withheld" for rows that remove, with `frameworks`
+  kept at "disclosed, not withheld" by measurement. This ruling keeps
+  frameworks out of the withheld column for dead-code too, and makes the
+  disclosure concrete for the one command where those rows remove findings:
+  the removal is named, row by row, instead of withheld. The listing covers
+  definition-based patterns; a file's `usage:` rows act through recorded call
+  sites later in the pipeline and are not attributed yet.
+
+## As built
+
+### Rollout step 1 (2026-12-20)
+
+- **Format.** `applies_to` is a required field of every assertion
+  (`applies_to.py`); the assertion's hash covers its payload and `applies_to`
+  together, and installed files are named by it. The `evidence` kind
+  (`evidence.py`) and the `retraction` kind are both in format version 1. A
+  retraction verifies, but relays refuse it and `pull` does not read it, until
+  someone first needs to withdraw something (answer 3).
+- **What each disclosure level carries** (answer 4 asked for this table). A
+  field a level does not carry is null, so the field set never varies:
+
+  | level | counts | environment | observed | reproduction | repository |
+  | --- | --- | --- | --- | --- | --- |
+  | `minimal` | none | none | none | none | none |
+  | `quantitative` | 1-2-5 buckets | none | none | none | none |
+  | `contextual` | 1-2-5 buckets | yes | only conditions the assertion names | none | none |
+  | `sanitized` | exact | yes | yes | yes | none |
+  | `full` | exact | yes | yes | none | yes |
+
+  Counts are `before`, `after`, `removed`, `added`, `true_findings_lost`,
+  `reviewed` and `reviewed_of`, each signed as `[low, high]` (`[n, n]` when
+  exact, `[10001, null]` above the top bucket), with `counts_form` naming the
+  scheme (`bucketed-125` or `exact`).
+- **Relay limits for evidence** (answer 6), chosen defaults: 8 KiB per record,
+  50 new records a day per author, and 5 a day per author about any one
+  assertion. Each is a relay flag. They are kept in memory like the assertion
+  cap.
+- **Secret scan before signing** (owner request, 2026-12-20). Before a record
+  is signed, gitleaks runs, through core's integration, over everything the
+  user supplied: the whole rewritten overlay and its `applies_to`, or every
+  free-text field of an evidence record. A finding refuses, naming the rule
+  and the line of the piece it sits in; the matched text is not printed.
+  **When gitleaks is missing or cannot run, publishing refuses too** and says
+  to run `hypergumbo install-gitleaks`. `--without-secret-scan` publishes
+  unchecked, and the preview then says the scan was skipped. Reason: a signed
+  record cannot be withdrawn from an append-only relay, and installing
+  gitleaks is one command; the opt-out keeps a machine where gitleaks cannot
+  run from being shut out. The warnings on contact details and paths in
+  `limitations` stay as section 3 describes.
+- **pull** reads `evidence/` from every mirror, lists under each installed
+  assertion the records about it (one line each, by their observations and
+  their author's reading, in hash order), and keeps every valid record it read
+  in a local store under the cache. Installation is unchanged.
+
+### Rollout step 2 (2026-12-20)
+
+- `social evidence dead-code REPO --assertion HASH --disclosure LEVEL` runs
+  `dead-code-maybe` twice in child processes, each with a temporary
+  `XDG_CONFIG_HOME` holding a copy of the user's catalogue home (the signing
+  key's `social/` directory left out). The first run leaves out the
+  assertion's installed file, if present; the second adds it exactly as `pull`
+  would. The user's own home is never written.
+- It prints the removed and added candidates, then asks for the adjudication
+  (true findings lost, how many were reviewed one by one, method, detail) and
+  the conclusion, unless flags give them. Chosen defaults: the seed view is
+  `entrypoints`, the strict view the first bakeoff measured; `--disclosure`
+  has no default, because what a record says is the contributor's choice.
+- `observed` is the subset of the assertion's own `applies_to` that holds in
+  the repository, read from the manifests' declared dependency names
+  (`hypergumbo_core.profile.declared_dependency_names`, new and public; the
+  profile's schema is unchanged) and the detected languages. Versions are not
+  read, so a `package` condition with a range is recorded as observed on its
+  name alone.
+- `full` disclosure asks a second, separate question naming the repository
+  before signing; `--confirm-full` answers it in advance. The repository URL
+  and commit come only from flags, never from git, so a remote URL with a token
+  in it is never picked up.
+- `publish` now also keeps what it published in the local store, so an author
+  can attach evidence to their own assertion without pulling it first.
+- `social share` (section 9) is not built: `publish` already takes a file from
+  the user's channel, and `evidence dead-code` attaches the run.
+
+### Rollout step 3 (2026-12-20)
+
+- `policy.toml` holds `evidence_keys` (keys, or `"follows"` for every followed
+  key) and `[[rule]]` tables, each testing one record: method, minimum
+  disclosure, accepted conclusions, removed at least, true findings lost at
+  most, added at most, whether the signer must differ from the assertion's
+  author, and a veto when any counted record lost a true finding. With no
+  file, `pull` installs what followed keys sign, as before (answer 1).
+- Chosen defaults for a bare `[[rule]]`: `dead-code-before-after`,
+  `contextual` or more, conclusion `supports`, removed at least 1, true
+  findings lost at most 0, added unlimited, another author's record, veto on.
+  A bucketed count passes a lower limit by its low end and an upper limit by
+  its high end.
+- Trusted keys are the follow list itself, not a policy setting, so `follow`
+  keeps its meaning (section 6).
+- `pull` now decides over the local store, not only what it just read: an
+  assertion stays installed while its reason holds even if a mirror stops
+  carrying it, and files whose reason is gone are removed. A file installed
+  for a followed author is kept as before.
+- `suggest [REPO]` matches by `(ecosystem, normalized name)` and language, and
+  labels each match `declared`, `declared, versions not checked` or `language
+  detected`. Development dependencies are not told apart from the rest yet
+  (`declared_dependency_names` does not separate them), so the "development
+  only" label answer 5 proposed is not shown. Matches are listed by family and
+  hash, never by their evidence. Evidence from keys outside the evidence set
+  is shown and marked as such.
+- `adopt HASH [--repo REPO]` installs one assertion and records it, with the
+  basis of the match, in `adopted.toml`; `unadopt` removes the record and the
+  next `pull` removes the file. Adopting refuses an assertion that would not
+  install (a family that cannot be shared) and records nothing.
+
+### After rollout step 3: rerunning without community files, and what a run read (2026-12-23)
+
+Asked for by the owner on 2026-12-23. Both live in this package; core is
+unchanged.
+
+- **`social dead-code REPO [--seeds VIEW] [--format json]`** runs
+  `dead-code-maybe` twice in child processes, on two copies of the catalogue
+  home (the `social/` directory left out of both): one without every file
+  that declares `provenance: community`, one with them. It lists the files
+  left out and the candidates they hide and add, and publishes nothing. The
+  tier is the file's own line, the test core's loaders and
+  `--no-default-overlays` apply, so a pulled file the user vouched for stays
+  in both runs. Why not a core flag: core's `--no-default-overlays` stops at
+  the analysis that builds the graph, and reaching into it means threading
+  an exclusion through every analysis-stage loader and the results cache key.
+  Two copies of the home differ by exactly the community files and need none
+  of that, the same way `social evidence dead-code` already differs by one.
+  It complements core's `community_frameworks_together`, which answers inside
+  one run for definition-based framework rows only; a second run also covers
+  `usage:` rows and community files in `dataflow_patterns.d` and
+  `library_signatures.d`. Shipped community-tier rows (such as the shipped
+  `flask.yaml`) load in both runs: they are not in the user's home.
+- **`catalogue`, a new evidence field** (format version 1, unreleased, so no
+  `evidence_v` bump): the files in the user's analysis channels
+  (`CHANNEL_STAGE_ANALYSIS`, the only ones the analysis reads) that the first
+  run of `evidence dead-code` read, each with its tier from core's
+  `verify_claims.catalogue_tiers`, the function behind `verify-claims`'s
+  `catalog_provenance.tiers`. The subject's own file is not listed: the
+  second run adds it to these. The shipped catalogue stays named by
+  `environment`'s version and state hash.
+
+  | level | `catalogue` |
+  | --- | --- |
+  | `minimal`, `quantitative` | null |
+  | `contextual` | `{"form": "counted", "files": [{"family", "tier", "count"}]}` |
+  | `sanitized`, `full` | `{"form": "named", "files": [{"family", "tier", "assertion" or "sha256"}]}` |
+
+  A named file is identified by the assertion it is when its bytes are
+  exactly what `pull` installs for an assertion in the local store, and by
+  the sha256 of its bytes otherwise; no level carries a file's name or path,
+  because a file name in a user's own channel can say what they work on.
+  `contextual` only counts, because the named list is a fingerprint: the
+  community files say whom the signer follows, and a hash of one of their
+  own files is the same under every key they use, which would link the
+  separate keys answer 4 recommends for separate private repositories.
+  `files: []` says the run read no channel file. A record names at most 30
+  files, which keeps it under the relays' 8 KiB evidence cap; a run that read
+  more is refused at `sanitized` and `full` with a pointer to `contextual`.
+  Readers reject a malformed or unsorted list, a duplicate, a tier other than
+  `community`, `yours` or `in_repo`, and any key besides the ones above.
+
+### Rollout step 4
+
+Measuring (who contributes, how much evidence accumulates, how often it
+disagrees, any abuse) needs a running network and is not code. Nothing was
+added for it.
+
+### Open: may a pulled frameworks file switch on detection for its own id?
+
+Found 2026-12-20 while checking a null result. Framework rows run only for
+frameworks the analysis detects, declared in a manifest and imported by the
+code (`refine_frameworks` drops declared-but-not-imported ones). So a shared
+frameworks file for an id hypergumbo never detects, such as an in-house
+framework, takes effect only under `--frameworks <id>`. Letting a pulled
+`community` file add its own id to the detected set would let a network peer
+widen what runs on a reader's repositories, which is a trust decision for the
+owner, not a fix. Until it is decided, the package README says so, and evidence
+runs on repositories that declare but do not import the framework report 0
+removed.
+
+### Who answers for a record: persons and agents (owner ruling, 2026-12-20)
+
+The flat `origin` label (human, agent, mixed, steward-generated) is gone. The
+roles are the tracker's ([ADR-0067](0067-tracker-person-and-agent.md)): a
+**person** is where responsibility for an act comes to rest; an **agent** acts
+on behalf of a person or of another agent. Every record now carries:
+
+- `role`: `person` or `agent`;
+- `delegation`: `[]` for a person; for an agent, the signed statements from
+  the author up to a person, each naming the agent, its principal, the
+  principal's role, the days it is in force (at most three years, one by
+  default) and the attestation the principal accepts for what the agent signs.
+  At most 4 links; the person at the end is the record's `for` in ADR-0067's
+  sense. Statements travel inside the record, so a reader verifies without
+  fetching anything, as ADR-0066's ops carry their certificates.
+- `sig_alg`: see below.
+
+A person who signs work an agent drafted takes responsibility by signing as a
+person, so there is no "mixed". Nothing certifies that a person key is held by
+a person: in a network with no root, signing as a person is the act of taking
+responsibility, which is the claim that matters. ADR-0066's root-issued
+certificates have no counterpart here. The attestation text now says the signer
+answers for the record, or delegated to the agent that signed it.
+
+Defaults chosen:
+- `social init` makes a person key; `social init --agent` an agent key, which
+  cannot publish until `social accept-delegation` stores a valid chain made by
+  `social delegate` on the principal's machine. An agent with a chain can
+  delegate onward.
+- **A broken, missing or expired chain makes the record invalid**, like a bad
+  signature: relays refuse it, `pull` rejects it naming the reason. There is no
+  half-trusted state.
+- **Following a person trusts their agents**: `pull` installs an agent's
+  assertion when the reader follows the agent key or the person its chain ends
+  at. An evidence key counts likewise for its agents' records. The policy's
+  `other_author` compares the persons the record and the assertion answer to,
+  so a person's own agent is not independent evidence.
+- Expiry is checked against the record's own `created_day`, which the signer
+  reports, so it bounds an honest agent's reuse of a delegation, not a thief's
+  backdating. Withdrawing a delegation early needs the retraction kind (answer
+  3), still unbuilt.
+
+### If elliptic curves break
+
+Every record and every delegation names its signature algorithm (`sig_alg`);
+version 1 accepts only `ed25519`. If ed25519 is broken, anyone could sign as
+any existing key and backdate records, since `created_day` is self-reported.
+The plan:
+
+1. **Switch by version.** A new format version names a new algorithm (or two),
+   and readers stop accepting `ed25519` records from that version on. Keys are
+   then re-established: each person signs a statement binding their old key to
+   their new one, which is only trustworthy if signed before the break.
+2. **Order older records by what mirrors saw.** Relays commit to git and push
+   to mirrors; the mirror's history shows when a record was first seen. A
+   record a mirror held before the break was published before anyone could
+   forge it, so readers can keep it and refuse later-appearing ones that claim
+   an old date.
+3. **Rerun evidence.** An evidence record states an experiment anyone can
+   repeat (`social evidence dead-code`), so a doubtful claim can be checked
+   again without trusting who signed it.
+
+**Open, to decide before the format is frozen:** whether version 1 should
+carry a post-quantum signature beside ed25519 (a hybrid), which closes the gap
+at a cost of a few kilobytes per record and per delegation. Nothing does yet.
+
+### Records are offered under ODbL-1.0 (owner ruling, 2026-12-20)
+
+The shipped catalogue data moved from AGPL-3.0-or-later to ODbL-1.0, file by
+file (each catalogue `.yaml` file's SPDX line says ODbL-1.0; LICENSING.md lists
+the split; `scripts/license-headers` keeps it). The code stays
+AGPL-3.0-or-later. Records shared by `hypergumbo social` are catalogue data, so
+the envelope's one accepted `license` is now `ODbL-1.0`, and the publisher
+statement names it. The format is unreleased, so it stays version 1.
+
+Why ODbL: it is written for databases. Its share-alike applies when a database
+derived from this one is used publicly, which is how catalogue data is reused,
+and it binds as a contract as well as through copyright, which matters for
+data whose copyright protection is uncertain. Splitting by file keeps each
+file's terms unambiguous: a reader learns a file's license from its own first
+line.
+
+Checked before the change: every commit that touched the catalogue
+directories (388 in the full history) was authored by the owner's agent
+account, with the owner or that account as committer; no file had another
+author.
+
+### Entries under the Database Contents License (owner ruling, 2026-12-20)
+
+The ODbL covers the database: the collection, its structure and the taking of
+a substantial part. It leaves the rights in each single entry to a separate
+license, so the catalogue's entries, and what records carry, are under the
+Database Contents License 1.0 (DbCL-1.0), the standard pairing (OpenStreetMap
+uses it): whatever rights exist in an entry, such as a long note in a rule or
+the free-text `limitations` of an evidence record, are given on the same terms
+as the database, and share-alike is not weakened. Most entries are facts in a
+fixed format and carry no rights at all; the DbCL removes the doubt for those
+that do.
+
+The envelope's `license` stays one fixed value, now
+`ODbL-1.0 AND LicenseRef-DbCL-1.0` (the DbCL is not on the SPDX list), and the
+catalogue files' SPDX lines say the same. The publisher statement says the
+contributor offers the database under ODbL and its contents under DbCL. The
+format stays version 1.
