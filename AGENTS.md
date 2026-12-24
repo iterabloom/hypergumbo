@@ -199,11 +199,11 @@ Before every commit: verify git identity (user.name/user.email), run tests with 
   3. Commit with sign-off: `git commit -s -m "feat: description"`
   4. Choose a PR method:
      - **`auto-pr` (recommended):** Runs `./scripts/auto-pr` which pushes, polls CI, and auto-merges. Creates `.git/PR_PENDING` gate file. **Run it detached, never in the foreground** — see the budget rule below.
-     - **Manual:** Push via `git push origin "HEAD:refs/for/dev/<branch>" -o title="..." -o description="..."`, then manually poll CI and merge.
+     - **Manual:** Push the branch (`git push -u origin <branch>`), open the pull request against `dev` on GitHub, then `./scripts/merge-pr <N> --wait-for-ci`.
   5. **CI Check:** Wait for remote CI to pass.
   6. **Merge:** If CI is Green, merge immediately. Do not wait for human review unless you are unsure of architecture or PR touches governance files.
 - **Merge Strategy (auto-pr):**
-  - **Default:** Fast-forward merge — preserves full commit bodies and DCO sign-offs.
+  - **Default:** GitHub's rebase merge — keeps each commit's message, body and DCO sign-off; the commit ids change. If GitHub refuses it, a merge commit.
   - **If diverged:** Prompts to rebase first (`git rebase origin/dev && ./scripts/auto-pr`).
   - **`--squash` fallback:** Discouraged, but available for edge cases. Preserves body via git notes, adds `[from <sha>]` to subject.
 - **Git Notes:** Historical commits (Jan 9-22 2026) have bodies restored via git notes. Fetch with `git fetch origin refs/notes/*:refs/notes/*`. View with `git log --show-notes`.
@@ -224,7 +224,7 @@ Before every commit: verify git identity (user.name/user.email), run tests with 
   - Manual PRs do not create this gate; use `./scripts/ci-debug status` to check CI.
 - **A red scheduled run stops merges.** `auto-pr` asks `scripts/scheduled-gate` before it pushes and again before it merges. While the last full-suite verdict on `origin/badges` is red it refuses, unless a commit of the branch carries the trailer `Fixes-scheduled-run: <red step>` (the fix or the revert names what it fixes), or commits already on dev since the red commit name every red step, or the change is tracker data alone. Green and "not known" pass, each said in one line. A blocked run records `blocked_scheduled_red` and exits 1; a pull request it had opened stays open. `merge-pr` does not ask the gate: do not use it to merge past a red run. (The rule, and what it does not cover, is the docstring of `scripts/scheduled-gate`.)
 - **vPR Queue (offline resilience):** When remote is unavailable, `auto-pr` queues virtual PRs in `.git/PR_QUEUE` as a linear chain. Flush pushes all as a single atomic PR. Commands: `auto-pr list`, `auto-pr status`, `auto-pr flush`. To add changes while queue is non-empty, branch from the queue tip. (For more explanation, please read `hypergumbo/.agent/agent_playbooks_protocols_sops_skills/vpr-usage.md`.)
-- **CI Interaction Policy:** NEVER write bash loops that poll CI or call the Forgejo API directly. All CI/API interaction goes through approved scripts only: `auto-pr`, `merge-pr`, `ci-debug`, `contribute`. When `auto-pr` exits non-zero, recover per the exit-code table in `.agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md` (covers exit 0/1/2/3 and the CI-stuck Scenario B).
+- **CI Interaction Policy:** NEVER write bash loops that poll CI or call the GitHub API directly. All CI/API interaction goes through approved scripts only: `auto-pr`, `merge-pr`, `ci-debug`, `contribute`. When `auto-pr` exits non-zero, recover per the exit-code table in `.agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md` (covers exit 0/1/2/3 and the CI-stuck Scenario B).
 - **Fixing Build:** If `dev` breaks, **revert first**, then fix.
 - **Fast Feedback:** During development, run only relevant tests (e.g., `pytest tests/test_cli.py`) to move fast.
 
