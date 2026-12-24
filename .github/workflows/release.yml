@@ -60,7 +60,7 @@ jobs:
             pip install -e .[dev]
           fi
           pip install pip-audit bandit pip-licenses
-          # Mirror ci.yml's baseline-env pins: the runner's baseline Python can
+          # The runner's baseline Python can
           # ship older versions of these transitive deps than our packages
           # install at runtime, and pip-audit scans the environment as-is. The
           # 6.0.0 release run failed on a baseline urllib3 2.6.3 exactly this way.
@@ -81,7 +81,8 @@ jobs:
           # IDENTICAL to the live Woodpecker CI audit (.woodpecker/woodpecker.yml)
           # so this release gate accepts exactly the CVEs that per-PR CI already
           # passes with — no more, no less. The per-CVE rationale (pytest TOCTOU,
-          # pip ZIP-confusion) lives in ci.yml; fixable
+          # pip ZIP-confusion) lives in .woodpecker/woodpecker.yml, above its
+          # audit step; fixable
           # transitive CVEs (click, msgpack, setuptools, …) are pinned away in the
           # install step above rather than ignored here. Re-check cadence: WI-totak.
           pip-audit --skip-editable \
