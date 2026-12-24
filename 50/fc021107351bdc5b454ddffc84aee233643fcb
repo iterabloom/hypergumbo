@@ -1,0 +1,22 @@
+Original commit body from 19e7d4a818d1bc8e2bee3b7e46fc865b3d997410:
+
+A survey could soft-delete the survey it had just written, and the read command after it said "no survey found".
+
+Addresses WI-dojot.
+
+**The fault.** Three ordinary things together: the cache over its cap, the entry's folder over an hour old, and another entry of the repository newer. The entry's "last used" was its folder's own time, which a survey written into an existing analyzer folder does not change; and a read command that found no survey left an empty entry, which then counted as the repository's newest.
+
+**The fix**
+- The run names the entries it wrote and housekeeping keeps them, whatever the times say.
+- An entry is as recent as the newest thing in it.
+- A folder with no file in it is no entry.
+- A command that only looks for a survey creates no folder.
+
+**Also** (second commit): when a survey of the same tree made with other backends is in the cache, the split-suggest refusal names it and its settings, for `--input`.
+
+**Evidence**
+- The filed repro, run as filed (empty cache, a refused read, two hours, a second refused read under other backends, a survey with the cache over its cap): the listed survey.json is in place, and split-suggest after it exits 0. Its three controls read the same.
+- A cache as an earlier version left it (the entry and everything in it two hours old; beside it an empty folder and a real entry of another state, both newer): the run soft-deletes the other stale entry and keeps its own.
+- `test_a_survey_keeps_the_entry_it_has_just_written` drives the survey command twice with every entry past the grace period and a newer entry present; it failed before the fix with the survey gone.
+
+**Not changed:** a read does not count as a use: an entry read every day is ranked by when it was last written. Empty folders already in a user's cache are left where they are; they are no longer counted.
