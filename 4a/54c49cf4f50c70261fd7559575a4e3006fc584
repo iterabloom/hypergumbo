@@ -1,0 +1,30 @@
+Original commit body from 274feeb5b1e446b88c56987c5202a09bdd4884d9:
+
+What the third trial of `hypergumbo split-suggest` led to: the owner's rulings of 2026-12-23 on the trial's points I to P, and three filed defects.
+
+Addresses WI-vimon, WI-ronuh, WI-galaf, WI-zufaj.
+
+**Units and placement**
+- An opened type's constructors stay in its own unit, and that unit stays in the facade with what uses it (`placed_by: opened_type`). A type opens only when two members besides constructors could move.
+- A type with no link whose members are units (Rust, Go) goes where most of its placed members are (`placed_by: members`), asked after those members are placed.
+- Two nodes on the very same lines are one unit when one's columns lie within the other's; two value names of one statement stay two.
+- `dominant_unit` is tested over the lines in definitions, the total the report prints it against.
+
+**What the survey could not give**
+- `parse` and a sentence when the survey read the file only in part; `survey` and a line with its date, version and backends.
+- Python annotations: a link that is only an annotation binds as Python reads it (`annotation` under the future import or in a function body, `load` otherwise); one read at load with no link is listed, and named under the cycles when it crosses parts.
+- An unresolved call whose edge names another module or receiver type is counted (`tied_elsewhere_by_the_survey`), not listed.
+
+**Text report**
+- Every definition is named with its first line; the report ends with the words it used (part, facade, base, unconnected, modularity); a cycle's cost is in words; the headline counts the parts that would be files.
+
+**Measured** (every file of the trial's 15 outside surveys and of this repository, each document recomputed from its survey by a separate checker, before and after)
+- 7,288 outside documents: 14 verdicts changed (12 newly `split` or `weak_structure`, 2 no longer); cut links 5,150 to 5,220; cycles 38 to 39; types listed apart 448 to 91; calls listed as naming a definition here 3,335 to 2,075 (possibly crossing 1,457 to 730); 133 types no longer opened; no `dominant_unit` under the threshold (73 before).
+- 3,038 documents of this repository: 3 verdicts changed; 1,167 cut links are annotations nothing evaluates; cycles reading `load_failure` 2 to 1 (the one left is calls in a class body).
+- 882 outside Python documents: 100 annotations read at load cross parts with no link, in 26 files.
+- The checker flags nothing but names an analyzer made up and eight Makefile/TOML files whose last line is one too far (filed apart). Each of its rules was made to fail on a mutated document.
+- The recomputation found two faults of this branch's own rules (two names of one statement merged; a type placed before its members), fixed in the commit that names them.
+
+**Not checked**: Kotlin and Scala (no file); the default backends outside this repository; whether a receiver type hint is itself wrong; Python 3.14's lazy annotations (the command reads as 3.13 does).
+
+Schema version stays 0.1.0 (not released).
