@@ -860,7 +860,7 @@ def additional_file_candidates(
     * the orchestrator's file-anchor synthesis (``all_analyzers``), which mints a
       ``kind="file"`` anchor per candidate so the centrality keys are real node
       paths (the WI-rajod subset invariant); and
-    * the ``additional_file_centrality_scores`` producer (``cli``), which scores
+    * the ``additional_file_centrality_scores`` producer (``commands.survey``), which scores
       these same candidates.
 
     A candidate must: NOT be a content-source path (``content_source_paths`` is

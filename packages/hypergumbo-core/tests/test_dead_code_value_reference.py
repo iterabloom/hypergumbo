@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/dead_code.py, packages/hypergumbo-core/src/hypergumbo_core/commands/dead_code_evidence.py, packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py
 """A callable that reached code holds as a VALUE is not dead code.
 
 THE GAP. ``dead-code-maybe`` walks call-family edges (``calls`` /

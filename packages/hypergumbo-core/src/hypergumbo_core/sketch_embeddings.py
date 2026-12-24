@@ -12,7 +12,7 @@ and extraction load the same model through ``_load_embedding_model``.
 
 The install path has its own entry point: ``fetch_embedding_models()``
 downloads every model in ``EMBEDDING_MODELS`` that is not yet cached,
-lifting ``HF_HUB_OFFLINE`` while it runs. ``cli.py`` calls it, in a fresh
+lifting ``HF_HUB_OFFLINE`` while it runs. ``commands/extras.py`` calls it, in a fresh
 interpreter, only for ``install-embeddings`` and ``add-extras``; it is the
 one place a model is fetched. Analysis loads from the cache only.
 
@@ -49,7 +49,7 @@ The module also hosts the per-repo XDG cache layout under
 backend set, trace_deps token,
 digests of the analysis-stage user catalogue channels and the config tiers,
 a digest of the run's ``--exclude`` patterns, and analyzer identity.
-``cli.py`` and ``sketch.py`` import the results-cache helpers from here;
+The ``commands`` modules and ``sketch.py`` import the results-cache helpers from here;
 they have nothing to do with embeddings.
 
 Degradation contract — TWO failure modes, not one

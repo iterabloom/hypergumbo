@@ -194,8 +194,8 @@ def _patch_targets() -> tuple[List[str], List[str]]:
     under the name gets its own wrapper sharing the label. Taking only the
     first name match is wrong and was silently wrong here: two different
     functions are named ``run_all_analyzers`` (``analyze/registry.py`` and
-    ``analyze/all_analyzers.py``). The probe patched the registry one, ``cli``
-    calls the other, and the analyzer phase read 0.0s while the pass cards it
+    ``analyze/all_analyzers.py``). The probe patched the registry one,
+    ``commands.survey`` calls the other, and the analyzer phase read 0.0s while the pass cards it
     was supposed to reconcile against read 0.4s. Wrapping every homonym means
     whichever binding the call site holds is timed.
 

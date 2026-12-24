@@ -1077,7 +1077,7 @@ def generate_architecture_md() -> str:
     lines.extend([
         "## Analysis Pipeline",
         "",
-        "`cli.run_survey()` runs the pipeline; `sketch` and `slice` build on its result.",
+        "`run_survey()` (`commands/survey.py`) runs the pipeline; `sketch` and `slice` build on its result.",
         "The stages below are its `run_status` phases, in order:",
         "",
         "```",

@@ -19,7 +19,7 @@ sites rather than declared edges:
   sub-step — it validates exactly the substrate that serializes (§7). Pinned by a test.
 
 Entry precondition (R1): the node/edge set is final on entry (Phase D filtering + Phase E
-boundary synthesis already ran; see ``cli.run_survey``). finalize never changes set
+boundary synthesis already ran; see ``commands.survey.run_survey``). finalize never changes set
 membership; it reconciles fields and commits the reconciled view into ``behavior_map``.
 
 Sub-steps, in call order
@@ -71,7 +71,7 @@ See ADR-0043 §6.1 and its amendments.
 raises; ``nodes`` and ``edges`` are the committed :class:`~.record_dicts.RecordDicts`
 (the records, read as dicts made on each read, so the map is not held twice), and the
 other inner dicts remain mutable so the downstream budget-tier/compact
-projections in ``cli`` can run after finalize returns. The tiered projection re-derives
+projections in ``commands.survey`` can run after finalize returns. The tiered projection re-derives
 its ``nodes_summary`` from the final post-shrink arrays via
 ``compact.recompute_view_summary`` (a summary-only re-derive; INV-pazur). Consumers must
 honor a no-mutation contract.
@@ -164,7 +164,7 @@ def _relativize_ir_paths(
     Short-name refs (Express ``handler_ref``, ``view_name``) and values that don't carry
     the prefix are left untouched.
 
-    Runs once at Phase B (``cli``) and again as finalize sub-step 1 — the second call is an
+    Runs once at Phase B (``commands.survey``) and again as finalize sub-step 1 — the second call is an
     idempotent backstop (the prefix-guarded ``str.replace`` is a no-op on already-relative
     values) catching any absolute path minted after Phase B in a *string* or one-level
     *dict-of-str* meta value (e.g. by a linker or boundary synthesis). SHAPE SCOPE: only

@@ -1157,7 +1157,7 @@ def find_axis_drift(repo_root: Path) -> list[str]:
             # constant that shares the ``KIND`` substring but none of the
             # vocabulary is a different axis.
             #
-            # ``_RELATED_ENDPOINT_KINDS`` (cli.py) is the
+            # ``_RELATED_ENDPOINT_KINDS`` (commands/routes.py) is the
             # ``meta["framework_role"]`` vocabulary -- these are not
             # Symbol.kinds (ADR-0027 / audit-findings 0013), and
             # ``_count_related_endpoint_kinds`` reads

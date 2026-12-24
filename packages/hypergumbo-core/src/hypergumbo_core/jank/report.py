@@ -4,7 +4,7 @@
 INPUTS are the history (:mod:`.history`), its replay (:mod:`.space`), the
 periods (:mod:`.periods`) and the flags (:mod:`.mechanical`). The output is
 the ``jank.json`` payload (ADR-0065 §6) without its envelope: the CLI wraps
-it, because the envelope helper lives in the CLI module and this package
+it, because the envelope helper lives in ``commands.output`` and this package
 must not import it.
 
 A CELL is one package row in one period: ``churn``, ``new_code``,

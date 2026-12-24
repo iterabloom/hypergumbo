@@ -183,7 +183,7 @@ def _verify_claims_boundary_vocabulary_help() -> str:
     ``KNOWN_IO_BOUNDARIES``, which is ``all_io_boundary_names()`` over the
     io-boundary registry (ADR-0050). A hand-written copy of the same set in the
     help would drift by default: an author adding a boundary edits the
-    registry and has no reason to suspect prose in cli.py restates it, so the
+    registry and has no reason to suspect prose in cli_parser.py restates it, so the
     validator would accept a value the help does not list (INV-dadu).
 
     Built from the registry when the parser is constructed, so the help and the

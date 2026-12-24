@@ -64,7 +64,7 @@ class SubstrateError(Exception):
     Raised by :func:`load_substrate` when a ``--input`` file cannot be read,
     is not parseable JSON, is not a top-level object, lacks the structural
     ``nodes`` key, or carries the wrong ``view`` discriminator; and by
-    ``cli._get_or_run_analysis`` when the positional path is not a directory
+    ``commands.substrate._get_or_run_analysis`` when the positional path is not a directory
     to analyze and there is no ``--input`` / cached map (INV-jibof). The
     CLI's top-level dispatch (``cli.main``) catches this and converts it to a
     clean ``rc=2`` + stderr message, so every consumer gets a typed failure instead of a raw traceback
@@ -152,9 +152,9 @@ def load_substrate(
     :func:`reading_substrate` (a library caller, a script, a test), which
     installs the declaration for its ``with`` block and restores the
     previous one on exit, exception included. The CLI commands use
-    ``cli._load_command_substrate``, which installs it for the rest of the
+    ``commands.substrate._load_command_substrate``, which installs it for the rest of the
     command; every function calling that is decorated with
-    ``cli._restores_declaration``, which restores the previous declaration
+    ``commands.substrate._restores_declaration``, which restores the previous declaration
     when the command returns, whoever called it (``cli.main``, a test, a
     library). A gate test enforces the pairing.
     """
@@ -235,7 +235,7 @@ def load_behavior_map(path: Union[Path, str]) -> Any:
     """Read a hypergumbo behavior map from ``path``, decompressing on demand.
 
     Routes on the lowercase ``.gz`` suffix to match the producer side
-    (``cli.cmd_run --gzip``), which only ever writes lowercase ``.gz``.
+    (``commands.survey.cmd_run --gzip``), which only ever writes lowercase ``.gz``.
     Returns the parsed JSON content (typically a ``dict`` for the main
     behavior map, but the type signature stays open so the helper can
     also load auxiliary JSON-shaped artifacts like compact outputs that
@@ -292,7 +292,7 @@ def find_survey_in_dir(directory: Union[Path, str]) -> Optional[Path]:
     convention, mirroring :func:`find_behavior_map`). Returns the first match, or
     ``None`` if the directory holds no recognizable survey.
 
-    ``cli._discover_input_file`` searches with it; the bakeoff scripts
+    ``commands.substrate._discover_input_file`` searches with it; the bakeoff scripts
     use the single-basename :func:`find_behavior_map` (ADR-0042 §4 covers
     both resolvers). Because it finds the canonical name and every legacy
     name, it locates a survey whichever name its producer wrote.

@@ -18,7 +18,7 @@ accepts:
   ``test_security_help.py`` fails when a key has none.
 
 THIS MODULE MUST NOT LOAD THE TAINT CATALOGUE, and nothing in it may name a
-function that does. ``cli.build_parser`` reaches it for every command, and a
+function that does. ``cli_parser.build_parser`` reaches it for every command, and a
 catalogue load imports every analyzer plug-in module; the static I/O gate
 (``scripts/check-allowlist-commands``) counts a module-level table of
 functions as reached by each function beside it. So everything that needs the

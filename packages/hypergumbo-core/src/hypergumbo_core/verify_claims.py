@@ -516,8 +516,8 @@ COMMAND_LINE_SOURCE_BOUNDARY = "command_line_read"
 
 #: Verdict values that ASSERT THE CLAIM HOLDS. The predicate for "did this
 #: claim pass" inside this module (the coverage gate). The CLI's exit code and
-#: summary counter in ``cli.cmd_verify_claims`` do not consume it: they compare
-#: verdict literals.
+#: summary counter in ``commands.verify_claims.cmd_verify_claims`` do not
+#: consume it: they compare verdict literals.
 #:
 #: This exists because a fourth verdict value punches holes in
 #: ``!= "confirmed"`` tests scattered across consumers. The honesty gate
@@ -2277,7 +2277,7 @@ class ClaimsFileError(Exception):
     It also covers a claims file that cannot be read at all (an ``OSError``
     such as a permission refusal) and a field of the wrong type.
 
-    :func:`hypergumbo_core.cli.cmd_verify_claims` catches it, prints
+    :func:`hypergumbo_core.commands.verify_claims.cmd_verify_claims` catches it, prints
     ``Error: <message>`` to stderr, and exits ``EXIT_BAD_INPUT`` (2) —
     distinct from ``1`` (a genuine ``violated`` verdict) so a CI gate keyed
     on ``rc == 0`` still fails closed on a typo'd claim without misreporting
@@ -3489,7 +3489,7 @@ def _validate_extra_catalogs(extras: object, path: Path) -> None:
 
     HERE RATHER THAN IN :func:`load_extra_catalog_paths`, whose parse stays
     lenient. This is where the other four allowlists run, and it runs FIRST on
-    the same file (``cli.py`` calls :func:`load_claims` before
+    the same file (``commands/verify_claims.py`` calls :func:`load_claims` before
     :func:`load_extra_catalog_paths`).
 
     ``None`` is accepted for a sub-key, because ``sanitizers:`` with nothing
@@ -6358,8 +6358,8 @@ def _source_scope(finding: "TaintFlowFinding") -> str:
 def symbol_source_scope(symbol_id: str) -> str:
     """Classify a SYMBOL ID by whether it is production code.
 
-    Shared by :func:`_source_scope` and the taint LANGUAGE CENSUS in ``cli``
-    (INV-dabuf). Without one shared classifier, a single fixture file in a
+    Shared by :func:`_source_scope` and the taint LANGUAGE CENSUS in
+    ``commands.taint_coverage`` (INV-dabuf). Without one shared classifier, a single fixture file in a
     language with no taint catalogue could block every claim in the repo
     while a taint FLOW out of that same file is excluded as non-production —
     one tool, two answers about whether a fixture counts (L53: a second home
@@ -7269,8 +7269,8 @@ def _verify_taint_claim_uncredited(
         )
 
     # Exclusions are disclosed "on the CONFIRMED path as well as the violated
-    # one" (WI-bifob), and `cli.py` prints `details` alone — so without this a
-    # TEXT-mode reader of a violated claim would never learn that flows were
+    # one" (WI-bifob), and `commands/verify_claims.py` prints `details` alone —
+    # so without this a TEXT-mode reader of a violated claim would never learn that flows were
     # set aside by a policy they did not choose. `flow_origins` (WI-vazal) is
     # decision-changing too: on an ORM-backed application every flow of a
     # violated claim can be database-read-to-database-write.

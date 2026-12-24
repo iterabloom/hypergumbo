@@ -11,7 +11,7 @@ How It Works
 1. :func:`build_catalog_from_registries` triggers analyzer entry-point
    discovery (``ensure_discovered()``) so every language package registers
    its analyzers. Linkers are not discovered this way: they register when
-   their modules are imported (``hypergumbo_core.cli`` imports them), so a
+   their modules are imported (``hypergumbo_core.all_linkers`` imports them), so a
    caller that has not imported them gets an analyzer-only catalog.
 2. For each registered pass it constructs a :class:`Pass` whose ``id`` is
    the bare registration name, with no version suffix (INV-morag).

@@ -1261,7 +1261,7 @@ def _detect_from_concepts(symbols: List[Symbol]) -> List[Entrypoint]:
                 # callback passed to `re.sub`) that no consumer can import.
                 # The canonical `Symbol.visibility` axis (INV-jusot; computed
                 # in finalize step 7b, which runs before entrypoint detection
-                # — see cli.run_survey) rejects those; it is used rather than
+                # — see commands.survey.run_survey) rejects those; it is used rather than
                 # the is_exported heuristic. A None visibility (uncomputed /
                 # legacy map) is left permissive so a genuine export is never
                 # suppressed on a missing signal.
