@@ -303,8 +303,14 @@ def _registers_a_linker(py_file: Path) -> bool:
     return "@register_linker" in py_file.read_text(encoding="utf-8")
 
 
-# Core modules listed under "CLI & I/O" rather than "Core".
+# Core modules listed under "CLI & I/O" rather than "Core": these by name, the
+# command line's ``cli_*`` siblings, and every module of ``commands/``.
 CLI_MODULE_NAMES = frozenset({"cli", "schema", "sketch", "__main__"})
+
+
+def _is_cli_module(parts: list[str], name: str) -> bool:
+    """Whether a core module (path ``parts``, bare ``name``) is part of the command line."""
+    return name in CLI_MODULE_NAMES or name.startswith("cli_") or parts[0] == "commands"
 
 
 def _package_roots() -> list[tuple[str, Path]]:
@@ -393,7 +399,7 @@ def categorize_modules() -> dict[str, list[tuple[str, str | None]]]:
                     categories["Core"].append((module_name, docstring))
                 else:
                     categories["Linkers"].append((module_name, docstring))
-            elif module_path.name in CLI_MODULE_NAMES:
+            elif _is_cli_module(parts, module_path.name):
                 categories["CLI & I/O"].append((module_name, docstring))
             else:
                 categories["Core"].append((module_name, docstring))
