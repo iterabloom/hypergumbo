@@ -372,3 +372,183 @@ def test_a_method_inside_a_type_is_matched_by_its_own_owner() -> None:
         unbound(caller, "send", 105, {"receiver_type_hint": "socket.socket"})]}, F)
     assert [c["candidates"] for c in yes["unresolved_calls"]["calls"]] == [[cls["id"]]]
     assert no["unresolved_calls"]["calls"] == [] and no["unresolved_calls"]["tied_elsewhere_by_the_survey"] == 1
+
+
+# ---------------------------------------------------------------- an annotation is not a use
+
+
+def two_halves(source_lines: dict[int, str], extra_edges: Any = (), kinds: str = "class",
+               ) -> tuple[dict[str, Any], str, dict[str, dict]]:
+    """Two cliques of three 100-line definitions (a* from line 1, b* from 1001),
+    one call a1 -> b1, and a file text that is blank but for ``source_lines``."""
+    n = {f"{p}{i}": node(f"{p}{i}", s + i * 100, s + i * 100 + 99, kind=kinds)
+         for p, s in (("a", 1), ("b", 1001)) for i in range(3)}
+    edges = [edge(n[f"{p}{i}"], n[f"{p}{j}"]) for p in "ab" for i in range(3) for j in range(3) if i != j]
+    edges += [edge(n["a1"], n["b1"], line=150), *extra_edges(n)] if callable(extra_edges) else edges
+    text_lines = [source_lines.get(i, "") for i in range(1, 1400)]
+    return {"nodes": list(n.values()), "edges": edges}, "\n".join(text_lines), n
+
+
+def test_under_the_future_import_an_annotation_is_no_load_time_link() -> None:
+    """cxx_value_flow.py read load_failure on two links that were both
+    ``name: tuple[Other, ...]`` in a class body, in a file whose line 83 is the
+    future import: nothing evaluates either."""
+    both = lambda n: [edge(n["a0"], n["b0"], "references", line=5),          # noqa: E731
+                      edge(n["b0"], n["a0"], "references", line=1005)]
+    lines = {5: "v: tuple[b0, ...] = ()", 1005: "w: list[a0]"}
+    survey, source, n = two_halves({1: "from __future__ import annotations", **lines}, both)
+    d = report.build(survey, F, source=source)
+    (cycle,) = d["cycles"]
+    assert cycle["consequence"] == "lazy_import_fixes"
+    assert {link["binds_at"] for link in cycle["links"] if link["edge_type"] == "references"} == {"annotation"}
+    assert d["annotations"] == {"deferred": True, "read_at_load_without_link": []}
+    # the same file without the import: Python reads both while the classes are made
+    survey, source, n = two_halves(lines, both)
+    d = report.build(survey, F, source=source)
+    assert d["cycles"][0]["consequence"] == "load_failure"
+
+
+def test_without_the_import_a_signature_annotation_binds_at_load_whatever_its_source() -> None:
+    """``def a0(x: b0)``: the edge leaves a function, which read as call time."""
+    one = lambda n: [edge(n["a0"], n["b0"], "references", line=5)]            # noqa: E731
+    survey, source, n = two_halves({5: "def a0(x: b0) -> None: ..."}, one, kinds="function")
+    d = report.build(survey, F, source=source)
+    (link,) = [c for c in d["cut_links"] if c["edge_type"] == "references"]
+    assert link["binds_at"] == "load"
+
+
+@pytest.mark.parametrize(("lines", "expected"), [
+    ({5: "x: b0 = b0()"}, "call"),                              # also a value on that line: not only an annotation
+    ({4: "def outer():", 5: "    y: b0 = 1"}, "annotation"),    # a local's annotation is never evaluated
+    ({4: "def outer():", 5: "    def inner(z: b0): ..."}, "call"),   # read when outer runs
+    ({4: "async def f(*a: b0, **k: b0) -> b0:", 5: "    return b0"}, "call"),
+    ({5: "def broken(:"}, "call"),                              # the text does not parse: nothing is claimed
+])
+def test_when_an_annotation_binds(lines: dict[int, str], expected: str) -> None:
+    one = lambda n: [edge(n["a0"], n["b0"], "references", line=5)]            # noqa: E731
+    survey, source, n = two_halves(lines, one, kinds="function")
+    d = report.build(survey, F, source=source)
+    (link,) = [c for c in d["cut_links"] if c["edge_type"] == "references"]
+    assert link["binds_at"] == expected
+
+
+def test_a_signature_line_that_only_annotates_binds_at_load() -> None:
+    one = lambda n: [edge(n["a0"], n["b0"], "references", line=4)]            # noqa: E731
+    survey, source, n = two_halves({4: "async def f(p: int, /, *a: b0, k: int = 3, **kw: b0) -> b0:",
+                                    5: "    return None"}, one, kinds="function")
+    d = report.build(survey, F, source=source)
+    (link,) = [c for c in d["cut_links"] if c["edge_type"] == "references"]
+    assert link["binds_at"] == "load"
+
+
+def test_another_language_and_a_file_not_read_are_left_as_they_were() -> None:
+    one = lambda n: [edge(n["a0"], n["b0"], "references", line=5)]            # noqa: E731
+    survey, source, n = two_halves({1: "from __future__ import annotations", 5: "v: b0"}, one)
+    assert report.build(survey, F)["annotations"] is None                     # no text
+    for x in survey["nodes"]:
+        x["language"] = "go"
+    d = report.build(survey, F, source=source)
+    assert d["annotations"] is None and d["summary"]["annotations_at_load_crossing_without_link"] is None
+    assert [c["binds_at"] for c in d["cut_links"] if c["edge_type"] == "references"] == ["load"]
+
+
+def test_an_annotation_python_reads_at_load_with_no_link_is_listed() -> None:
+    """mitmproxy http.py: ``class Response(Message)`` one way, and the other way
+    ``data: MessageData`` and ``-> Headers`` in ``Message``, which the survey
+    did not record. The cycle read lazy_import_fixes; it binds at load both
+    ways. The command makes no link of them; it names them."""
+    base = lambda n: [edge(n["b0"], n["a0"], "extends", line=1001)]           # noqa: E731
+    survey, source, n = two_halves(
+        {5: "data: b0", 6: "def headers(self) -> b1: ...", 7: "local: a2", 8: "x: nowhere"}, base,
+        kinds="function")
+    d = report.build(survey, F, source=source)
+    assert d["cycles"][0]["consequence"] == "lazy_import_fixes"
+    listed = d["annotations"]["read_at_load_without_link"]
+    # line 7 names a2, which a0 already links to; line 8 names nothing of the file
+    assert [(u["line"], u["name"], u["crosses"]) for u in listed] == [
+        (5, "b0", True), (6, "b1", True)]
+    assert listed[0]["unit"] == n["a0"]["id"] and listed[0]["names_unit"] == n["b0"]["id"]
+    assert d["summary"]["annotations_at_load_crossing_without_link"] == 2
+    said = text.render(d)
+    assert "2 annotations name a definition in another part with no link recorded" in said
+    assert "line 5, b0 (part-1 -> part-2); line 6, b1 (part-1 -> part-2)." in said
+    # with a link beside it, or under the future import, nothing is listed
+    linked = lambda n: [*base(n), edge(n["a0"], n["b0"], "references", line=5)]   # noqa: E731
+    survey, source, n = two_halves({5: "data: b0"}, linked, kinds="function")
+    assert report.build(survey, F, source=source)["annotations"]["read_at_load_without_link"] == []
+    survey, source, n = two_halves({1: "from __future__ import annotations", 5: "data: b0"}, base)
+    d = report.build(survey, F, source=source)
+    assert d["annotations"]["read_at_load_without_link"] == [] and "annotation" not in text.render(d)
+
+
+def test_more_annotations_than_are_shown_end_in_an_ellipsis() -> None:
+    base = lambda n: [edge(n["b0"], n["a0"], "extends", line=1001)]           # noqa: E731
+    survey, source, n = two_halves(dict.fromkeys(range(5, 15), "v: b0") | {700: "orphan: b0"}, base)
+    said = text.render(report.build(survey, F, source=source))
+    assert "10 annotations name" in said and "; ...." in said
+
+
+# ---------------------------------------------------------------- what the survey says of itself
+
+
+def test_a_partly_parsed_file_is_said_to_be_one() -> None:
+    """libzmq socket_base.cpp: 22 damaged nodes, bind and connect_internal (611
+    lines) in no unit, and the report said nothing of it."""
+    survey, source, n = two_halves({})
+    reason = "partial_parse: 22 damaged node(s); declarations in or after the damaged region may be missing"
+    survey["limits"] = {"failed_files": [{"analyzer": "cpp", "path": "other.cpp", "reason": "x"},
+                                         {"analyzer": "cpp", "path": F, "reason": reason}, "noise"]}
+    d = report.build(survey, F)
+    assert d["parse"] == {"complete": False, "reason": reason} and d["summary"]["partly_parsed"] is True
+    assert f"The survey read this file only in part ({reason}): definitions may be missing" in text.render(d)
+    survey["limits"] = {"failed_files": [{"path": F}]}
+    assert "(no reason given)" in text.render(report.build(survey, F))
+
+
+def test_a_file_read_whole_and_a_survey_that_does_not_say() -> None:
+    survey, source, n = two_halves({})
+    survey["limits"] = {"failed_files": []}
+    d = report.build(survey, F)
+    assert d["parse"] == {"complete": True, "reason": None} and d["summary"]["partly_parsed"] is False
+    assert "only in part" not in text.render(d)
+    for limits in ({}, {"failed_files": None}, None):
+        survey["limits"] = limits
+        d = report.build(survey, F)
+        assert d["parse"] is None and d["summary"]["partly_parsed"] is None
+
+
+@pytest.mark.parametrize(("extra", "facts", "line"), [
+    ({"generated_at": "2026-12-23T21:58:38.978634Z", "limits": {"analyzer_version": "hypergumbo-11.5.2"},
+      "analysis_runs": [{"pass": "python"}, {"pass": "scip_python"}, {"pass": "scip_typescript"}, "x"]},
+     {"generated_at": "2026-12-23T21:58:38.978634Z", "analyzer_version": "hypergumbo-11.5.2",
+      "backends": ["scip_python", "scip_typescript"]},
+     "Survey: made 2026-12-23 21:58 UTC, by hypergumbo-11.5.2, with the backends scip_python, scip_typescript."),
+    ({"generated_at": "yesterday", "analysis_runs": [{"pass": "python"}]},
+     {"generated_at": "yesterday", "analyzer_version": None, "backends": []},
+     "Survey: made yesterday, with no backend beside the tree-sitter analyzers."),
+    ({"limits": {"analyzer_version": "v9"}},
+     {"generated_at": None, "analyzer_version": "v9", "backends": None},
+     "Survey: by v9, its backends are not recorded."),
+    ({}, {"generated_at": None, "analyzer_version": None, "backends": None},
+     "Survey: its date and backends are not recorded in it."),
+])
+def test_the_report_names_the_survey_it_read(extra: dict[str, Any], facts: dict[str, Any], line: str) -> None:
+    """The backend set changes the proposal: the same grouping on 14 of this
+    repository's 52 files between the default backends and tree-sitter alone."""
+    survey, source, n = two_halves({})
+    d = report.build({**survey, **extra}, F)
+    assert d["survey"] == facts
+    assert line + "\n" in text.render(d)
+
+
+def test_the_backend_names_are_the_ones_the_cache_key_resolves() -> None:
+    """report reads BACKEND_NAMES; resolved_backend_set appends each name as a
+    literal. One that is added there and not here would read as "no backend"."""
+    import inspect
+    import re
+
+    from hypergumbo_core import backend_selection
+
+    appended = re.findall(r'names\.append\("(\w+)"\)',
+                          inspect.getsource(backend_selection.resolved_backend_set))
+    assert sorted(appended) == sorted(backend_selection.BACKEND_NAMES) and len(appended) == 4

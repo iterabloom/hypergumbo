@@ -396,6 +396,12 @@ def resolve_rust_analyzer_optin(
     )
 
 
+#: Every name :func:`resolved_backend_set` can return, which is also the pass
+#: id each backend's run carries in a survey's ``analysis_runs``. A reader of
+#: a survey asks this which of its passes were backends.
+BACKEND_NAMES: "tuple[str, ...]" = ("rust_analyzer", "scip_java", "scip_python", "scip_typescript")
+
+
 def resolved_backend_set(
     *,
     repo_root: "Path",

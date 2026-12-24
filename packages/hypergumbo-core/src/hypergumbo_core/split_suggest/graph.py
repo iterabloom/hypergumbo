@@ -17,6 +17,10 @@ module is being loaded: a decorator, a base type, or any use whose source is
 not a function or method (a module-level statement, a class body, a
 variable's initialiser). ``call`` means only when a function runs, which a
 lazy import or a forward declaration can satisfy. :mod:`.cycles` reads this.
+A third value, ``annotation``, is a Python ``references`` edge whose line
+holds the name only inside an annotation that nothing evaluates at run time
+(:mod:`.annotation_uses` says which those are, and turns an annotation Python
+does read while the module loads into ``load`` whatever its source's kind).
 
 THE OUTSIDE FINGERPRINT. Per unit, the other files whose nodes use it
 (``u:<path>``; test files left out, since the reader objective is about the
@@ -29,8 +33,9 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
+from ..member_names import member_short_name
 from ..paths import is_test_node
 from .units import FileUnits
 
@@ -57,7 +62,7 @@ class Link:
     dst_unit: str  # axis: identity
     edge_type: str  # axis: edge-type
     line: int | None
-    binds_at: str  # axis: bounded-enum — "load" or "call"
+    binds_at: str  # axis: bounded-enum — "load", "call" or "annotation"
 
     def as_dict(self) -> dict[str, Any]:
         """The link as it appears in the payload."""
@@ -92,8 +97,13 @@ def binds_at(edge_type: str, src_kind: str | None) -> str:
 
 def build(
     nodes: Sequence[Mapping[str, Any]], edges: Sequence[Mapping[str, Any]], fu: FileUnits,
+    annotated: Callable[[int, str], str | None] | None = None,
 ) -> FileGraph:
-    """The same-file links and outside fingerprints of ``fu``'s units."""
+    """The same-file links and outside fingerprints of ``fu``'s units.
+
+    ``annotated(line, name)``: when the name on that line is only an
+    annotation, when it binds (``load``, ``call`` or ``annotation``); else None.
+    """
     by_id = {n["id"]: n for n in nodes if isinstance(n.get("id"), str)}
     links: list[Link] = []
     weights: defaultdict[tuple[str, str], float] = defaultdict(float)
@@ -111,10 +121,14 @@ def build(
             if src_unit != dst_unit and edge_type != "imports":
                 src_kind = (by_id.get(str(src)) or {}).get("kind")
                 line = edge.get("line")
+                bound = None
+                if annotated is not None and edge_type == "references" and isinstance(line, int):
+                    bound = annotated(line, member_short_name(
+                        str((by_id.get(str(dst)) or {}).get("name") or "")))
                 links.append(Link(
                     src_unit=src_unit, dst_unit=dst_unit, edge_type=str(edge_type),
                     line=line if isinstance(line, int) else None,
-                    binds_at=binds_at(str(edge_type), src_kind),
+                    binds_at=bound or binds_at(str(edge_type), src_kind),
                 ))
                 weights[pair(src_unit, dst_unit)] += 1.0
             continue

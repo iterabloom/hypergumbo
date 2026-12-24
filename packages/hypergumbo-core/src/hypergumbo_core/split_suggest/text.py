@@ -18,6 +18,7 @@ text and may hold control characters.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 from ..terminal_text import visible
@@ -45,6 +46,9 @@ MEMBER_COST: dict[str, str] = {
     "none": "Files of one package share its names, so this costs nothing.",
     "unknown": "What that costs in this language is not known to this command.",
 }
+
+
+_ISO_UTC = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d.*Z")
 
 
 def _word(count: int, word: str) -> str:
@@ -90,6 +94,23 @@ def _cycle(c: Mapping[str, Any]) -> str:
             f"{b['load_links']} at load time)" for b in c["break_set"])
     return (f"  {' <-> '.join(c['parts'])}: {c['consequence']}; {cut}; "
             f"merged would be {c['merged_lines']:,} lines")
+
+
+def _survey(sv: Mapping[str, Any]) -> str:
+    """One line on the survey the proposal was read from."""
+    made, version, backends = sv["generated_at"], sv["analyzer_version"], sv["backends"]
+    if made is None and version is None and backends is None:
+        return "Survey: its date and backends are not recorded in it."
+    said = []
+    if made is not None:
+        said.append("made " + (f"{made[:10]} {made[11:16]} UTC" if _ISO_UTC.fullmatch(made)
+                               else visible(made)))
+    if version is not None:
+        said.append("by " + visible(version))
+    said.append("its backends are not recorded" if backends is None else
+                "with the backends " + ", ".join(visible(b) for b in backends) if backends else
+                "with no backend beside the tree-sitter analyzers")
+    return "Survey: " + ", ".join(said) + "."
 
 
 def _more(total: int, shown: int) -> list[str]:
@@ -138,6 +159,11 @@ def render(payload: Mapping[str, Any]) -> str:
             f"The file has {s['file_lines']:,} {_word(s['file_lines'], 'line')}; {outside:,} "
             f"({round(100 * outside / s['file_lines'])}%) are outside every definition the "
             "survey records and belong to no part.")
+    if payload["parse"] is not None and not payload["parse"]["complete"]:
+        out.append("The survey read this file only in part ("
+                   + visible(payload["parse"]["reason"] or "no reason given")
+                   + "): definitions may be missing from the parts, from the links and from "
+                   "the cycles below.")
     out.append(
         "Placed by their links inside the file: "
         f"{_n(s['placed_by_same_file_links'], 'definition')}; by the outside files that use "
@@ -165,6 +191,7 @@ def render(payload: Mapping[str, Any]) -> str:
             f"One definition, {visible(big['name'])} ({big['kind']}), holds {big['lines']:,} of "
             f"the {s['unit_lines']:,} lines in definitions: no part can be smaller than it, "
             "and this command does not cut inside a definition.")
+    out.append(_survey(payload["survey"]))
     out += ["", "Parts"]
     for p in payload["parts"]:
         extra = []
@@ -180,6 +207,18 @@ def render(payload: Mapping[str, Any]) -> str:
     if not payload["cycles"]:
         out.append("  None among the links seen (resolved same-file links only).")
     out += [_cycle(c) for c in payload["cycles"]]
+    noted = payload["annotations"]
+    crossing = [u for u in noted["read_at_load_without_link"] if u["crosses"]] if noted else []
+    if crossing:
+        out.append(
+            f"  {_n(len(crossing), 'annotation')} "
+            f"{'names' if len(crossing) == 1 else 'name'} a definition in another part with no "
+            "link recorded, and this file has no `from __future__ import annotations`, so "
+            "Python reads them while the module loads; what a cycle costs above does not "
+            "count them: "
+            + "; ".join(f"line {u['line']}, {visible(u['name'])} ({part_of[u['unit']]} -> "
+                        f"{part_of[u['names_unit']]})" for u in crossing[:SHOWN])
+            + ("; ..." if len(crossing) > SHOWN else "") + ".")
 
     apart = payload["types_apart"]
     if apart["types"]:
