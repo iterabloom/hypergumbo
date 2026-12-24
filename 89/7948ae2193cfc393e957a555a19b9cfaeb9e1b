@@ -1,0 +1,11 @@
+Original commit body from 03f1973fa9d8789d45b6998199d173fa8ea8cc3d:
+
+Removes the `split-suggest` subcommand before it reaches a release (owner's decision, 2026-12-24).
+
+Why: a blinded trial on five files in four languages found no case where a coding agent given the proposal built a better-judged split, built the proposed grouping, or spent less. On the largest file the workers given nothing were preferred in every judgment.
+
+Removed: the `hypergumbo_core.split_suggest` package, the command and its parser entry, its four test files, the two cache look-ups only its refusal called, and its entries in the spec, both READMEs, the self-catalog, the I/O allowlist, the CLI flag matrix and the unreleased changelog. ADR-0068 becomes a tombstone (`Status: Withdrawn`) with the reason.
+
+The command, its package and its tests stay on branch `jgstern-agent/feat/split-suggest-archive`.
+
+Evidence: `PREPR_FINAL=1 scripts/prepr` DONE (self-selected tests, typed self-map, every package alone at 100% coverage, the tests no package owns); the affected tests run to completion: 53,654 passed. `hypergumbo split-suggest x` now exits 2 as an unknown subcommand.
