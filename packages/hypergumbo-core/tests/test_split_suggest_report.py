@@ -275,9 +275,9 @@ def _payload_with_everything() -> dict[str, Any]:
 
 def test_text_report_names_parts_cycles_calls_and_costs() -> None:
     out = text.render(_payload_with_everything())
-    assert out.startswith("split-suggest: pkg/big.py (python; one part is a module)\n")
+    assert out.startswith("split-suggest: pkg/big.py (python; each part would be a module)\n")
     assert "Nothing is moved." in out
-    assert "lazy_import_fixes; no cycle is left without part-" in out
+    assert "[lazy_import_fixes]. No cycle is left once these links are gone: part-" in out
     assert "10 calls from this file not bound to a definition; 10 name a definition here" in out
     assert "... and 2 more (see --format json)" in out
     assert "0 definitions without a link in" in out
@@ -292,7 +292,7 @@ def test_text_report_for_a_quiet_file() -> None:
     out = text.render(payload)
     assert "None among the links seen" in out
     assert "Text not checked: the file could not be read." in out
-    assert "No definition outside the facade is used from other files" in out
+    assert "Costliest to move\n  No definition is used from other files" in out
     assert "1 call" not in out and "0 calls from this file" in out
 
 
@@ -364,24 +364,31 @@ def test_cli_reads_no_file_outside_the_repository(
 
 
 @pytest.mark.parametrize(("language", "phrase"), [
-    ("python", "a module"), ("javascript", "an ES module"), ("typescript", "an ES module"),
-    ("go", "a file of the same package"), ("rust", "a module of the same crate"),
-    ("java", "a type of the same package"), ("c", "a header and source pair"),
-    ("php", "a file the autoloader loads"), ("cobol", "not known for this language"),
+    ("python", "each part would be a module"),
+    ("javascript", "each part would be a JavaScript or TypeScript module"),
+    ("typescript", "each part would be a JavaScript or TypeScript module"),
+    ("go", "each part would be a file of the same package"),
+    ("rust", "each part would be a module of the same crate"),
+    ("java", "each part would be a type of the same package"),
+    ("c", "each part would be a header and source pair"),
+    ("php", "each part would be a file the autoloader loads"),
+    ("cobol", "what a part would be is not known for this language"),
 ])
 def test_text_report_says_what_a_part_is_in_words(language: str, phrase: str) -> None:
     """The header reads as a sentence: the payload's ``split_unit`` is an
     identifier (``es_module``, ``type_same_package``), the report's is prose."""
     payload = report.build({"nodes": [node("a", 1, 5, lang=language)], "edges": []}, F)
     assert text.render(payload).startswith(
-        f"split-suggest: pkg/big.py ({language}; one part is {phrase})\n")
+        f"split-suggest: pkg/big.py ({language}; {phrase})\n")
 
 
 def test_text_report_counts_one_of_a_thing_in_the_singular() -> None:
     out = text.render(report.build({"nodes": [node("a", 1, 5)], "edges": []}, F))
-    assert "1 definition in 5 lines -> 1 part " in out
-    assert "   1 unit " in out
-    assert "1 definitions" not in out and "1 parts" not in out and "1 units" not in out
+    assert "1 definition in 5 lines -> no part " in out          # it is not placed
+    assert "   1 definition " in out
+    assert "1 definitions" not in out and "1 parts" not in out
+    one, one_edges = clique("a", 1)
+    assert "-> 1 part (" in text.render(report.build({"nodes": one, "edges": one_edges}, F))
 
 
 def test_cli_refuses_a_negative_floor(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -569,8 +576,8 @@ def test_report_says_the_bottom_line_at_a_third_and_at_three_times_the_floor() -
         {"min_part_lines": 67, "verdict": "split", "parts_reaching_floor": 4},
         {"min_part_lines": 600, "verdict": "no_split", "parts_reaching_floor": 0},
     ]
-    assert ("At a floor of 67 lines: a split, 4 parts reach it. At 600 lines: no split."
-            ) in text.render(payload)
+    assert ("With --min-part-lines 67 this would read: a split, 4 parts reach it. With 600: "
+            "no split.") in text.render(payload)
     # Asking about other floors leaves the answer for this one as it was.
     assert [(p["role"], p["lines"]) for p in payload["parts"]] == [("facade", 320)]
 
@@ -584,8 +591,8 @@ def test_other_floors_for_a_file_that_splits_at_the_floor_asked() -> None:
         {"min_part_lines": 67, "verdict": "split", "parts_reaching_floor": 2},
         {"min_part_lines": 600, "verdict": "no_split", "parts_reaching_floor": 1},
     ]
-    assert ("At a floor of 67 lines: a split, 2 parts reach it. At 600 lines: no split."
-            ) in text.render(payload)
+    assert ("With --min-part-lines 67 this would read: a split, 2 parts reach it. With 600: "
+            "no split.") in text.render(payload)
 
 
 def test_a_weak_grouping_is_weak_at_every_floor_and_one_part_is_one_part() -> None:
@@ -596,17 +603,18 @@ def test_a_weak_grouping_is_weak_at_every_floor_and_one_part_is_one_part() -> No
         {"min_part_lines": 100, "verdict": "weak_structure", "parts_reaching_floor": 2},
         {"min_part_lines": 900, "verdict": "no_split", "parts_reaching_floor": 0},
     ]
-    assert "At a floor of 100 lines: a split, 2 parts reach it." in text.render(payload)
+    assert ("With --min-part-lines 100 this would read: a split, 2 parts reach it."
+            ) in text.render(payload)
     one, one_edges = clique("a", 1)
     alone = report.build({"nodes": one, "edges": one_edges}, F, min_part_lines=900)
     assert alone["summary"]["verdict_at_other_floors"][0] == {
         "min_part_lines": 300, "verdict": "no_split", "parts_reaching_floor": 1}
-    assert "At a floor of 300 lines: no split." in text.render(alone)
+    assert "With --min-part-lines 300 this would read: no split." in text.render(alone)
 
 
 def test_no_other_floors_at_a_floor_of_zero() -> None:
     nodes, edges = two_features()
     payload = report.build({"nodes": nodes, "edges": edges}, F, min_part_lines=0)
     assert payload["summary"]["verdict_at_other_floors"] == []
-    assert "At a floor of" not in text.render(payload)
+    assert "this would read" not in text.render(payload)
 
