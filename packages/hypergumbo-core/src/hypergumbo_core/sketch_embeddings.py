@@ -1380,9 +1380,14 @@ def _get_xdg_cache_base() -> Path:
 
 
 def _get_results_cache_dir(
-    repo_root: Path, *, extra_excludes: "Sequence[str] | None" = None,
+    repo_root: Path, *, extra_excludes: "Sequence[str] | None" = None, create: bool = True,
 ) -> Path:
     """Get or create the results cache directory for current repo state.
+
+    ``create=False`` only names the directory: a command that LOOKS for a
+    survey must not leave an empty entry behind when it finds none. Such a
+    folder was newer than the entry a later survey wrote into, and the cache's
+    housekeeping then took the survey for the stale one (WI-dojot).
 
     Cache structure (WI-panih):
         ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>[-<backends>]/<analyzer_identity>/
@@ -1469,8 +1474,8 @@ def _get_results_cache_dir(
         / analyzer_identity
     )
 
-    # Create the full path including parent directories
-    cache_mkdir(cache_dir, parents=True, exist_ok=True)
+    if create:
+        cache_mkdir(cache_dir, parents=True, exist_ok=True)
     return cache_dir
 
 
@@ -1493,7 +1498,7 @@ def surveys_of_other_states(repo_root: Path) -> list[Path]:
     from .survey_io import find_survey_in_dir
 
     try:
-        current = _get_results_cache_dir(repo_root)
+        current = _get_results_cache_dir(repo_root, create=False)
         settings = current.parent.name[16:]
         found: list[tuple[float, str, Path]] = []
         for state_dir in current.parent.parent.iterdir():

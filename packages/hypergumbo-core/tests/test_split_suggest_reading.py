@@ -552,7 +552,7 @@ def test_surveys_of_other_states_is_empty_when_the_cache_cannot_be_read(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from hypergumbo_core import sketch_embeddings
 
-    def refuse(_root: Path) -> Path:
+    def refuse(_root: Path, **_how: object) -> Path:
         raise OSError("no cache")
 
     monkeypatch.setattr(sketch_embeddings, "_get_results_cache_dir", refuse)

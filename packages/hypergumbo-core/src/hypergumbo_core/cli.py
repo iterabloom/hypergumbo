@@ -251,7 +251,7 @@ import shutil
 import subprocess  # nosec B404 - subprocess needed for pip commands
 import sys
 from collections import Counter
-from collections.abc import Set as AbstractSet
+from collections.abc import Collection, Set as AbstractSet
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
@@ -836,7 +836,8 @@ def _discover_input_file(repo_root: Path) -> Optional[Path]:
     try:
         from .sketch_embeddings import _get_results_cache_dir
 
-        cached = find_survey_in_dir(_get_results_cache_dir(repo_root))
+        # Looking leaves nothing behind: an empty entry is not made (WI-dojot).
+        cached = find_survey_in_dir(_get_results_cache_dir(repo_root, create=False))
         if cached is not None:
             return cached
     except Exception:  # pragma: no cover - cache discovery errors
@@ -1679,10 +1680,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     # Reclaim BEFORE reporting (WI-sidin). This is the moment the cache
     # grew, so it is the moment to bound it; running the honk first would
     # describe a size that no longer exists by the time the user reads it.
-    # Eviction never touches the entry this run just wrote — it is both the
-    # newest for its repo and inside the grace period, which are two
-    # independent reasons to skip it.
-    _housekeep_cache(_get_cache_base())
+    # Eviction never touches the entry this run just wrote: it is named
+    # here and kept whatever the times in the cache say (WI-dojot: neither
+    # "the repository's newest" nor "inside the grace period" held for a
+    # survey written into a folder that already existed).
+    _housekeep_cache(
+        _get_cache_base(), keep=_cache_entries_of(generated_files, _get_cache_base()))
 
     return 0
 
@@ -4673,17 +4676,57 @@ def _collect_evictable_entries(
                 # name matches no state hash), but it must not leak either.
                 residue.append(state_dir)
                 continue
-            try:
-                last_used = state_dir.stat().st_mtime
-            except OSError:  # pragma: no cover - raced deletion
-                continue  # pragma: no cover
+            size, last_used, files = _entry_contents(state_dir)
+            if not files:
+                # A folder with no file in it: nothing to reclaim, and not
+                # an entry a repository's "newest" may be (WI-dojot).
+                continue
             entries.append({
                 "path": state_dir,
                 "repo": repo_dir.name,
-                "size": _get_dir_size(state_dir),
+                "size": size,
                 "last_used": last_used,
             })
     return entries, residue
+
+
+def _entry_contents(state_dir: Path) -> tuple[int, float, int]:
+    """One entry's size in bytes, when it was last written, and its file count.
+
+    "Last written" is the newest time of anything in the entry, the entry's
+    own folder included. The folder's time alone changes only when something
+    is added to it or taken from it: a survey written into an analyzer folder
+    that already existed left it where it was, hours old (WI-dojot).
+    """
+    size = 0
+    newest = 0.0
+    files = 0
+    try:
+        for path in [state_dir, *state_dir.rglob("*")]:
+            try:
+                stat = path.lstat()
+            except OSError:  # pragma: no cover - raced deletion
+                continue  # pragma: no cover
+            newest = max(newest, stat.st_mtime)
+            if path.is_file() and not path.is_symlink():
+                size += stat.st_size
+                files += 1
+    except OSError:  # pragma: no cover - unreadable entry
+        pass  # pragma: no cover
+    return size, newest, files
+
+
+def _cache_entries_of(paths: Iterable[Path], cache_dir: Path) -> set[Path]:
+    """The cache entries (``<repo>/results/<state>/``) that hold any of ``paths``."""
+    entries: set[Path] = set()
+    for path in paths:
+        try:
+            parts = Path(path).resolve().relative_to(cache_dir.resolve()).parts
+        except ValueError:
+            continue
+        if len(parts) > 3 and parts[1] == "results":
+            entries.add(cache_dir / parts[0] / "results" / parts[2])
+    return entries
 
 
 def _archive_entry(entry_path: Path, repo: str, cache_dir: Path) -> bool:
@@ -4814,8 +4857,10 @@ def _prune_soft_deleted(cache_dir: Path, *, dry_run: bool = False) -> int:
     return freed
 
 
-def _housekeep_cache(cache_base: Path) -> None:
+def _housekeep_cache(cache_base: Path, keep: Collection[Path] = ()) -> None:
     """End-of-run cache bounding (WI-sidin) and size notice.
+
+    ``keep``: the entries the run has just written, which it never evicts.
 
     Housekeeping never fails a finished run (INV-durin): by the time this is
     called every artifact is written, so an exception here -- a race with a
@@ -4823,7 +4868,7 @@ def _housekeep_cache(cache_base: Path) -> None:
     on stderr and the command still exits 0.
     """
     try:
-        _maybe_evict_cache(cache_base)
+        _maybe_evict_cache(cache_base, keep=keep)
         _maybe_honk_cache(cache_base)
     except Exception as exc:  # best-effort by contract (INV-durin)
         print(f"Warning: cache housekeeping skipped: {exc}", file=sys.stderr)
@@ -4834,6 +4879,7 @@ def _maybe_evict_cache(
     *,
     dry_run: bool = False,
     quiet: bool = False,
+    keep: Collection[Path] = (),
 ) -> int:
     """Bound the cache by soft-deleting least-recently-used entries (WI-sidin).
 
@@ -4854,10 +4900,14 @@ def _maybe_evict_cache(
        the cap; it may not leave a repo with nothing. Dropping the warm entry
        to satisfy a byte budget makes the next run slower for no gain, and
        reads as corruption rather than policy.
-    2. **Never a recently-used entry.** LRU order already makes an in-flight
-       entry the last candidate, since a running survey holds a fresh mtime.
-       The grace period is the second line: reclaiming a directory another
-       process is mid-write into breaks THAT run, far from here.
+    2. **Never a recently-written entry.** An entry is as recent as the
+       newest thing in it (:func:`_entry_contents`), so a survey being
+       written is the last candidate. The grace period is the second line:
+       reclaiming a directory another process is mid-write into breaks THAT
+       run, far from here. A read does not count: an entry read every day is
+       ranked by when it was last written.
+    2a. **Never an entry in ``keep``**: the ones the calling run has just
+       written, whatever the times say.
     3. **Never anything that is not ours** — see the layout filter in
        :func:`_collect_evictable_entries`.
 
@@ -4884,10 +4934,12 @@ def _maybe_evict_cache(
         if stamp > newest_per_repo.get(repo, float("-inf")):
             newest_per_repo[repo] = stamp
     now = time.time()
+    kept = {Path(p) for p in keep}
     candidates = [
         e for e in entries
         if float(e["last_used"]) != newest_per_repo[str(e["repo"])]
         and (now - float(e["last_used"])) > _EVICTION_GRACE_SECONDS
+        and e["path"] not in kept
     ]
     candidates.sort(key=lambda e: float(e["last_used"]))
 
