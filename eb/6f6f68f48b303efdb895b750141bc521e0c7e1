@@ -1,0 +1,9 @@
+Original commit body from f7b39c448edb5219df5eff6e9679bc0b53d6e7e6:
+
+Adds `commands/survey.py` (which holds `run_survey`, the analysis pipeline) to the pull-request workflow's list of core files, and corrects the comment above the list.
+
+What the list does: when a changed path ends in one of its entries, the step prints a line, and warns when the manifest is then not a full-suite one. It forces nothing: the flag is read once, by the warning, and the tests that run are the committed manifest's either way. The comment said "requires full suite regardless"; it now says what the step does.
+
+Approved by the owner on 2026-12-24 for merge without --gov.
+
+Evidence: `scripts/prepr` DONE (4,347 tests passed, including the tests that read the workflow file); the workflow file parses; the entry matches `packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py` under the step's own `grep -qE "$core_file$"` and no other command module.
