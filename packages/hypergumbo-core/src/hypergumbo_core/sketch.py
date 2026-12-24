@@ -6979,7 +6979,7 @@ def _file_index_from_map(
 
 
 # One ``sketch`` command builds up to three sketches of one map: its own
-# budget and the 4x and 16x comparison budgets (``cli.cmd_sketch``). Inside
+# budget and the 4x and 16x comparison budgets (``commands.sketch.cmd_sketch``). Inside
 # :func:`shared_map_reads` the work that does not depend on the budget is done
 # once and handed to every one of them: the survey read and parse
 # (:func:`_peek_cached_results`), the map-scoped file index

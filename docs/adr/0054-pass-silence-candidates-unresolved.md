@@ -50,7 +50,7 @@ The over-claim is real, not theoretical. Four of the five are clean counterpart-
 
 **Lightweight.** ADR-0024's seven-step Declaration workflow does not apply: an existing axis is being reused. Verified absent and not required: no `*Spec` dataclass, no `*_on_axis` accessor, no drift script, no `docs/concept-axes.md` section, no entry in `check-producer-axis-coherence`.
 
-**The consumer already exists and is vocabulary-generic**, which is what separates this from `prerequisite_absent`: `summarize_silence` counts by whatever string it finds and keeps out-of-vocabulary values under their own name; `format_silence_summary` prints every reason by name; `emit_silence_summary` is wired at `cli.py`. The value is read back on day one with zero consumer work.
+**The consumer already exists and is vocabulary-generic**, which is what separates this from `prerequisite_absent`: `summarize_silence` counts by whatever string it finds and keeps out-of-vocabulary values under their own name; `format_silence_summary` prints every reason by name; `emit_silence_summary` is wired at `commands/survey.py`. The value is read back on day one with zero consumer work.
 
 **One line produces it, plus four that the audit's own prediction got wrong.** The non-empty branch of the producer helper returns the new value instead of `""`, with **zero edits at the eleven call sites** — the chokepoint guard (`if _derived == "" or not result.run.silence_reason`) clears a body claim on a pass that emitted, so a body may speak without knowing its own output.
 

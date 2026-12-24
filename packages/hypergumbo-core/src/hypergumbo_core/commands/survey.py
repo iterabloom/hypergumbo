@@ -77,8 +77,9 @@ After a survey, ``cmd_run`` evicts stale cache entries
 (``_maybe_evict_cache``, never the entry just written) before reporting the
 cache footprint.
 
-The linkers register when ``hypergumbo_core.cli`` imports their modules, so a
-caller of ``run_survey`` imports it from there.
+The linkers register when :mod:`hypergumbo_core.all_linkers` imports their
+modules. This module imports it, so ``run_survey`` runs every linker whichever
+module its caller took it from.
 """
 import argparse
 import functools

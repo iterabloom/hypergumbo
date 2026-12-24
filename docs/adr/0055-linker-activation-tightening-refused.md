@@ -56,7 +56,7 @@ A linker among the 25 becomes a tightening candidate only when **all four** hold
 
 ## Detection reliability
 
-Single producer: `detected_frameworks=set(profile.frameworks)` in `cli.py`, from `detect_profile`. `profile.py` states the design: *"Detection is intentionally shallow — we look for package names in dependency files rather than analyzing imports."*
+Single producer: `detected_frameworks=set(profile.frameworks)` in `commands/survey.py`, from `detect_profile`. `profile.py` states the design: *"Detection is intentionally shallow — we look for package names in dependency files rather than analyzing imports."*
 
 Two documented false-negative families, both already tracker-filed. WI-lohok: Rails is loaded by Bundler and no app code says `require 'rails'`, so `refine_frameworks` demoted it to `dev_frameworks`, and *"a demoted framework's YAML never applies."* WI-tosul: a manifest-silent Flask/Express app produced a bare exact import the prefix gate rejected, so *"the framework's YAML never loaded and its routes stayed dark."* Both needed hand-maintained allowlists — the failure mode is live and recurring.
 

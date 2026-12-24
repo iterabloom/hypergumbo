@@ -23,7 +23,7 @@ functions seen launching are compared with every function under
 ``packages/*/src`` that names ``sys.executable``, so a launch added later is
 in this test or the test is red.
 """
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/extras.py, packages/hypergumbo-core/src/hypergumbo_core/commands/backends.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/build_grammars.py
 from __future__ import annotations
 

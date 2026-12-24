@@ -17,6 +17,7 @@ Submodules
 - ``frameworks`` (data) + ``framework_patterns`` (code) — YAML-driven
   framework detection
 - ``cli`` — argparse entry point
+- ``commands`` — one module per subcommand
 - ``profile`` — repo profile detection (language/framework heuristics)
 - ``discovery`` + ``taxonomy`` + ``paths`` — file discovery/excludes,
   ADR-0004 file taxonomy, path utilities

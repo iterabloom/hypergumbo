@@ -25,7 +25,7 @@ One process-global ``RunStatus`` that both pipelines report into:
 * **Heartbeat.** Every ``HG_HEARTBEAT`` seconds (default 30) a daemon thread
   prints permanent lines. The first holds the phase, its elapsed time, and
   an abridged stack of the thread that started the run: its innermost
-  hypergumbo frames, outermost first (``main: cli.run_survey >
+  hypergumbo frames, outermost first (``main: survey.run_survey >
   registry.run_all_linkers > cgo.link_cgo:212``). Then one line per busy
   pool worker: the pass it is running and its innermost frame
   (``bash  bash.find_bash_files:235``). The worker lines matter because

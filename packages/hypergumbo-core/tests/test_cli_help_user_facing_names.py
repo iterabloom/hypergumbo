@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/cli_parser.py, packages/hypergumbo-core/src/hypergumbo_core/cli_arguments.py, packages/hypergumbo-core/src/hypergumbo_core/cli_help.py
 """The help shows only names a user can use.
 
 Seen by a reader given only ``hypergumbo --help --all``: a section headed

@@ -25,7 +25,7 @@ The failure messages below name the specific RCT dependency so a future
 breaking it.
 """
 
-# covers: packages/hypergumbo-core/src/hypergumbo_core/ranking.py, packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/ir.py, packages/hypergumbo-core/src/hypergumbo_core/linkers/registry.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/ranking.py, packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py, packages/hypergumbo-core/src/hypergumbo_core/ir.py, packages/hypergumbo-core/src/hypergumbo_core/linkers/registry.py
 from __future__ import annotations
 
 import importlib.machinery

@@ -2425,8 +2425,8 @@ def _derive_auto_imports_from_io_primitives(
         # actually read — so bucketing by the catalogue's own name would feed
         # typescript's rows to javascript and leave typescript empty.
         #
-        # The boundary arm does the same: ``cli.py`` keys ``catalogs`` under
-        # both names.
+        # The boundary arm does the same: ``commands/io_catalogs.py`` keys
+        # ``catalogs`` under both names.
         lang = language
         ambiguous_by_lang[lang] = (
             ambiguous_by_lang.get(lang, frozenset()) | catalog.ambiguous_names
@@ -5034,7 +5034,7 @@ def io_primitive_names(catalog: "IoBoundaryCatalog") -> frozenset[str]:
     The set INV-fumod's inheritance rule and the return lift both test a
     callee against: one derivation, so the two cannot disagree about what is
     an I/O boundary. verify-claims hands each walk the names of the catalogue
-    the run resolved (``cli._resolve_io_catalogs``: user channel, config,
+    the run resolved (``commands.io_catalogs._resolve_io_catalogs``: user channel, config,
     claims file, ``--io-primitives``, the community rows unless
     ``--no-default-overlays``), so a user-overlay primitive is a boundary here
     as it is to io-boundaries (WI-tobit).
@@ -7501,7 +7501,7 @@ def propagate_taint_ddg(
             # and did not confirm" (``ddg_mixed``) and "no reaching-def data
             # existed, so no walk was possible" (``structural``) are different
             # facts. The choice of propagator is made once for the whole repo
-            # (``cli.py``: ``if ddg_edges:``), so labelling by propagator
+            # (``commands/verify_claims.py``: ``if ddg_edges:``), so labelling by propagator
             # would make a JavaScript flow ``ddg_mixed`` or ``structural``
             # depending on whether the repo also held a Python file. Deciding
             # it here, on whether the DDG actually covered the source

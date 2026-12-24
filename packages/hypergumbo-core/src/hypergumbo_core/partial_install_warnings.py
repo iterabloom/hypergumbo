@@ -56,9 +56,9 @@ Why This Design
 
 Usage
 -----
-In cli.py after analysis:
+In commands/survey.py after analysis:
 
-    from .partial_install_warnings import check_partial_install_warnings
+    from ..partial_install_warnings import check_partial_install_warnings
     check_partial_install_warnings(
         profile, linker_ctx, emit_warnings=True, repo_root=repo_root,
     )

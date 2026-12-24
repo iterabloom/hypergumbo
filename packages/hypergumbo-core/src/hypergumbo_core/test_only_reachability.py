@@ -521,7 +521,7 @@ def demotion_reason(
 
     SAME-MODULE REFERENCES COUNT. A ``def``
     is not a ``Load``, so the only way a module mentions its own function is a
-    real reference — ``cli.py`` passes ``cli_mod._install_rust_analyzer_…`` as
+    real reference — ``commands/extras.py`` passes ``cli_mod._install_grammars`` as
     a value one screen above the definition, which is production use the call
     graph does not model. The one thing this admits is a recursive dead
     function demoting itself; that is a false NEGATIVE, which is the safe

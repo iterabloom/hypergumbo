@@ -20,6 +20,13 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - `--out` creates its folder on `jank` and `backend-agreement`, as on the other commands.
 - **Rust: a call path that starts at an inline module** (`convert::f()` beside `mod convert { }`) now resolves, as `self::convert::f()` did.
 
+### Changed
+
+- **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes, and every name is still importable from `hypergumbo_core.cli`.
+  - `run_survey` (and its alias `run_behavior_map`) is defined in `hypergumbo_core.commands.survey`.
+  - The linker modules are imported by `hypergumbo_core/all_linkers.py`; a new linker adds its line there, not in `cli.py`.
+  - A test replaces a name on the module that looks it up (`hypergumbo_core.commands.<module>`); a patch on `hypergumbo_core.cli` is forwarded and still works.
+
 ### Development tools and CI
 
 - **`auto-pr` handles a pull request into a branch other than `dev` or `main`**: it opens it and stops, never merging, rebasing or re-pushing.
