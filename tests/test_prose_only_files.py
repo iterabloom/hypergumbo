@@ -4,8 +4,8 @@
 The CI pytest step enforces 100% coverage on changed source files, and takes
 out the files this script prints. A file printed by mistake is a code change
 that escapes the gate, so the script is run on a throwaway repository holding
-one file of each kind of change, and the two CI definitions are checked for
-how they use the answer.
+one file of each kind of change, and the per-PR CI definition is checked for
+how it uses the answer.
 """
 
 # covers: scripts/prose-only-files
@@ -134,10 +134,3 @@ def test_the_live_ci_step_takes_the_files_out_of_its_coverage_gate() -> None:
     # failing helper leaves an empty list.
     assert text.count(CALL) == 1
     assert text.index(CALL) < text.index("ACTUAL_SOURCE_FILES=$(")
-
-
-def test_the_github_twin_does_the_same_at_both_of_its_gates() -> None:
-    text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    gates = _gate_lines(".github/workflows/ci.yml")
-    assert len(gates) == 2 and all(FILTER in gate for gate in gates)
-    assert text.count(CALL) == 2

@@ -2,11 +2,10 @@
 """WI-kalub Step 3 + 1c-parity: static guards for full-suite coverage teeth and
 the per-PR scoped-gate no-data distinction -- on the LIVE pipelines.
 
-**These guards read ``.woodpecker/``, the live pipelines.** Per-PR and cron
-pipelines run on Woodpecker; ``.github/workflows/full-suite.yml`` and
-``ci.yml`` do not gate anything (the GHA full-suite schedule is commented
-out). A guard that read them would pin files that run nowhere and stay green
-if the live pipelines lost their teeth (history: INV-hokin).
+**These guards read ``.woodpecker/``, the pipelines that run.** Per-PR and cron
+pipelines run on Woodpecker. A guard that reads a file that runs nowhere stays
+green when the live pipelines lose their teeth (history: INV-hokin, when these
+guards read GitHub Actions copies that have since been removed).
 
 **Full-suite teeth (Step 3).** The Woodpecker full suite's teeth are
 ``--cov-fail-under=100`` on ONE pytest over every package's tests and sources,

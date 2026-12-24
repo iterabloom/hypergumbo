@@ -7,7 +7,7 @@ find test files that depend on changed source. That reverse-slice covers
 the `packages/*/src/**` tree (what hypergumbo understands as source), but
 not the top-level Python infrastructure — `.agent/hooks/_shared/*.py` and
 `scripts/*`. A PR that only touches those produces an empty slice result
-and `ci.yml`'s per-PR gate silently skips pytest entirely, so agent
+and the per-PR gate (`.woodpecker/woodpecker.yml`) skips pytest entirely, so agent
 infrastructure regressions are not caught until the 4-hour full-suite
 cycle (the gap closed by WI-javan at full-suite level; this module
 closes it at the per-PR level).

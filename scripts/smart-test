@@ -2305,7 +2305,7 @@ SLICE_TESTS="$AFFECTED_TESTS"
 # hypergumbo slice --files only reaches packages/*/src/** — it does not know
 # about .agent/hooks/_shared/*.py or scripts/*. Without this fold, a PR that
 # only touches top-level infrastructure would produce an empty manifest and
-# ci.yml would silently skip pytest. The helper's output is filename-matched
+# the per-PR pipeline would skip pytest. The helper's output is filename-matched
 # ("tests/test_<basename>.py"), so false negatives for sub-directory helpers
 # are acceptable (they still get full-suite coverage under WI-javan's
 # test-agent-infra job).

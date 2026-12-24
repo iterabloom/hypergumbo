@@ -425,8 +425,8 @@ PLAYBOOKS = [
     ("ci-debug-protocol",
      ".agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md",
      "When CI fails but tests pass locally, use ci-debug runs/status/analyze-deps. Four CI "
-     "workflows: ci.yml (per-PR smart-test), full-suite (three times daily at 01:00, 09:00 and 21:00 UTC, all packages), "
-     "nightly (multi-Python matrix + integration tests), release (on tag push). Common root "
+     "workflows: .woodpecker/woodpecker.yml (per-PR smart-test), .woodpecker/full-suite.yml (three times daily at 01:00, 09:00 and 21:00 UTC, all packages), "
+     ".woodpecker/nightly.yml (multi-Python matrix + integration tests), all on Woodpecker, and .github/workflows/release.yml (on tag push) on GitHub Actions. Common root "
      "causes: missing pyproject.toml dependencies, version mismatches, platform differences. "
      "Never use pytest.skip() to hide failures. Also covers `auto-pr` exit-code recovery — "
      "when ./scripts/auto-pr exits non-zero, recover by code: Exit 0 (success — PR merged "

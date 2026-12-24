@@ -6,7 +6,7 @@ smart-test falls back to "TDD mode": run the test files that changed, on the
 theory that a test written before its implementation still needs to execute.
 That fallback must match root-level ``tests/`` as well as
 ``packages/*/tests/``. Otherwise a change touching **only** root tests selects
-nothing, the manifest is written with ``Selected tests: 0``, and ``ci.yml``
+nothing, the manifest is written with ``Selected tests: 0``, and the per-PR pipeline
 skips pytest entirely, so a new top-level test could merge having never run in
 CI. The reverse-slice cannot catch those either, because it walks
 ``packages/*/src/**``. The later classes cover the other selection unions

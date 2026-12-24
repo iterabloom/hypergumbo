@@ -1503,8 +1503,8 @@ _manifest_union() {
 	# CHANGED_SOURCE_FILES section -- but it also copies the regen's own
 	# "# Selected tests:" count, which describes a body this function just
 	# replaced. After a docs-only union the file reads "Selected tests: 0"
-	# over three real paths. Nothing consumes the count today (ci.yml
-	# recomputes it from the body it is about to run), so this is a manifest
+	# over three real paths. Nothing consumes the count today (the
+	# per-PR pipeline recomputes it from the body it is about to run), so this is a manifest
 	# that LIES rather than one that breaks -- but "CI runs nothing while
 	# reporting success" is the precise failure the fail-safe above exists to
 	# prevent, and a header already reading 0 is that failure pre-staged for
