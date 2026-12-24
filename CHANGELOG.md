@@ -28,6 +28,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Fixed
 
 - **A non-numeric worker setting now stops the command** with exit 2, naming it; it used to drop languages silently.
+- **A survey no longer moves its own result out of the cache.** It did when the entry's folder was over an hour old and the repository had a newer one. A command that only looks for a survey leaves no empty folder behind.
 - **A full disk, a refused write or a read-only file system is named as that** and exits 74; it used to read "internal error ... This is a bug" (exit 70, or 120 when stdout was the full device). Ctrl-C prints one line and exits 130.
 - `--out` creates its folder on `jank`, `split-suggest` and `backend-agreement`, as on the other commands.
 - **Rust: a call path that starts at an inline module** (`convert::f()` beside `mod convert { }`) now resolves, as `self::convert::f()` did.
