@@ -1,0 +1,27 @@
+Original commit body from 863d0577dab83e17bc6988dcea60032ee5cd852f:
+
+The contributor path is described for GitHub only, and `scripts/contribute` reads the fork owner from `HG_GITHUB_USER`.
+
+This is the 2026-12-15 work from the onboarding channel (two of its three patches), re-cut on today's dev.
+
+**Docs** (`CONTRIBUTING.md`, `docs/CONTRIBUTOR_MODE.AGENTS.md`, `.env.template`, `AGENTS.md`)
+- No Codeberg credentials, AGit pushes to `refs/for/dev`, Codeberg web-UI merges, or link to the removed CI failover guide.
+- Fork, branch off dev, sign off, open a pull request against dev, by hand or with `scripts/contribute`.
+- Setup names the virtualenv `dev-install` needs.
+- A problem a contributor does not plan to fix is reported as a promoted tracker item, not a GitHub issue.
+- CI is said to run on Woodpecker and report on the pull request.
+- The merge is described as the GitHub backend does it: a rebase merge (commit ids change), a merge commit when GitHub refuses.
+- `AGENTS.md`: the manual path no longer gives the AGit push; "GitHub API" where it said Forgejo.
+
+**Script** (`scripts/contribute`)
+- Reads `HG_GITHUB_USER`; falls back to `FORGEJO_USER` when that is unset or empty. Help and error text name the new variable.
+
+**Tests**
+- Four tests for the new name, the old name alone, an empty new name beside the old one, and the message when neither is set. Before the script change 11 of the 21 contribute tests failed; with the fallback removed the two fallback tests fail.
+
+**Governance files touched:** `AGENTS.md`, `scripts/contribute` (owner approved, 2026-12-24).
+
+**Not changed**
+- The fast-forward wording in the header comment of `scripts/auto-pr`.
+- The missing-credential message names `HG_GITHUB_TOKEN` alone, also for a Forgejo upstream.
+- The third patch of the series (TODO comments on four GitHub Actions workflows) is not in this pull request.
