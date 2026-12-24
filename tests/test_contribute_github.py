@@ -268,3 +268,31 @@ class TestForkOwnerSetting:
         assert r.returncode == 1
         assert "HG_GITHUB_USER not set" in r.stdout
         assert "FORGEJO_USER" not in r.stdout
+
+
+class TestMissingCredentialNamesTheSettingTheUpstreamReads:
+    """With no token, the message names the setting the detected upstream
+    reads: HG_GITHUB_TOKEN for a GitHub upstream, FORGEJO_TOKEN for a Forgejo
+    one, which never reads the GitHub setting."""
+
+    def _run(self, tmp_path, upstream, extra):
+        repo = fake_fork_repo(tmp_path, upstream=upstream)
+        bindir = bindir_with_fakes(tmp_path)
+        env = {**_ENV, "FORGEJO_TOKEN": "", **extra}
+        r, _logs = run_script("contribute", repo, env=env, bindir=bindir)
+        return r
+
+    def test_github_upstream_names_hg_github_token(self, tmp_path):
+        r = self._run(tmp_path, _GH_UP, {})
+        assert r.returncode == 1
+        assert "no forge credential" in r.stdout
+        assert "Set HG_GITHUB_TOKEN" in r.stdout
+        assert "FORGEJO_TOKEN" not in r.stdout
+
+    def test_forgejo_upstream_names_forgejo_token(self, tmp_path):
+        # A GitHub token is set and is not read: the Forgejo arm has its own.
+        r = self._run(tmp_path, _CB_UP, {"HG_GITHUB_TOKEN": "ghtok"})
+        assert r.returncode == 1
+        assert "no forge credential" in r.stdout
+        assert "Set FORGEJO_TOKEN" in r.stdout
+        assert "HG_GITHUB_TOKEN" not in r.stdout

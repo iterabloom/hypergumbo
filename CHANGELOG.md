@@ -35,6 +35,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - `contribute` scrubs pull-request text on both paths, and leaves the tracker workspace out in a signed commit without touching the checkout.
 - **The contributor guide is GitHub only**: no Codeberg credentials, AGit pushes or Codeberg merges; problems are reported as tracker items.
 - `contribute` reads the fork owner from `HG_GITHUB_USER`; `FORGEJO_USER` still works when that is unset.
+- `contribute`'s missing-credential message names the setting its upstream reads.
 
 ## [11.5.2] - 2026-12-22
 
