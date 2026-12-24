@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Woodpecker per-PR CI gate (port of .github/workflows/ci.yml). One of several
+# Woodpecker per-PR CI gate (ported from the GitHub Actions ci.yml, which has
+# been removed). One of several
 # workflows in the `.woodpecker/` folder (Woodpecker uses EITHER a single root
 # `.woodpecker.yml` OR a `.woodpecker/` folder of workflows — not both — and the
 # folder is needed so nightly can carry its own py-version matrix). The workflow
@@ -124,7 +125,8 @@ steps:
   #
   # THIS IS THE PIPELINE THAT GATES MERGES. auto-pr polls exactly one context,
   # ci/woodpecker/pr/woodpecker, and merges on it; the GitHub Actions mypy job
-  # and its ci-complete gate are not consulted by the merge path. So while
+  # and its ci-complete gate, which existed then, were not consulted by the
+  # merge path. So while
   # this step was `failure: ignore` + `--mode=warning`, the ratchet AGENTS.md
   # calls "BLOCKING" could not block anything, and dev drifted 672 -> 682
   # across sixty commits with nothing to stop it.
@@ -137,8 +139,7 @@ steps:
   #   * mypy~=2.1 -> mypy~=2.1.0. The baseline's counts are only comparable
   #     against the mypy that produced them; ~=2.1 lets a fresh install
   #     resolve 2.2/2.3, at which point the ratchet refuses to compare at all
-  #     — and under the old warning mode that refusal was silent too. ci.yml
-  #     was already pinned this way and carries the same reasoning.
+  #     — and under the old warning mode that refusal was silent too.
   - name: mypy
     image: python:3.11-bookworm
     depends_on: []
@@ -152,8 +153,48 @@ steps:
       - scripts/check-mypy-ratchet --mode=strict
 
   # ── pip-audit (dependency CVEs) ────────────────────────────────────────────
-  # The --ignore-vuln list is identical to ci.yml's and release.yml's (pinned
-  # by tests/test_audit_ignore_lists.py); the per-CVE rationale lives in ci.yml.
+  # The --ignore-vuln list is identical to release.yml's (pinned by
+  # tests/test_audit_ignore_lists.py). The reasons for each pin and each
+  # ignore are HERE; release.yml points at this comment.
+  #
+  # THE PINS. pip-audit scans the environment as it finds it, and the image's
+  # baseline Python can ship older versions of these than our packages install
+  # at runtime. A fixed release exists for each, so each is pinned past its
+  # advisory, not ignored:
+  #   requests~=2.33.0   CVE-2026-25645 (fix in 2.33.0)
+  #   pygments~=2.20.0   CVE-2026-4539, AdlLexer ReDoS (fix in 2.20.0); mirrors
+  #                      the pin in our pyproject.toml
+  #   urllib3>=2.8.0     CVE-2026-44431 / CVE-2026-44432 (fix in 2.7.0) and
+  #                      PYSEC-2026-4175/4176/4177 (fix in 2.8.0); transitive
+  #                      through requests
+  #   idna>=3.15         CVE-2026-45409 (fix in 3.15); transitive through requests
+  #   msgpack>=1.2.3     GHSA-6v7p-g79w-8964 (fix in 1.2.1); transitive through
+  #                      CacheControl[filecache] -> pip-audit, the audit tool's
+  #                      own dependency: no package's pyproject.toml declares it
+  #   click>=8.3.3       PYSEC-2026-2132 (fix in 8.3.3); transitive through
+  #                      uvicorn (hypergumbo-tracker) and typer-slim ->
+  #                      huggingface_hub -> transformers
+  #
+  # THE TWO IGNORES, each with the condition that ends it:
+  #   CVE-2025-71176: pytest /tmp/pytest-of-{user} TOCTOU on UNIX. The fix is
+  #     pytest 9.0.3, and we are held below 9.0.0 transitively by syrupy 4.8.0
+  #     (hard-pinned by pytest-textual-snapshot 1.1.0). A local attack
+  #     boundary, reachable only in CI and dev environments: pytest is a
+  #     dev-only dependency, never installed where hypergumbo runs for a user,
+  #     and the runner is single-tenant. Ends when the pin is relaxed upstream
+  #     (https://github.com/Textualize/pytest-textual-snapshot/pull/24) and a
+  #     release ships: bump pytest to 9.0.3+ and drop the ignore.
+  #   CVE-2026-3219: pip concatenated ZIP+tar archive confusion. CVSS 4.6
+  #     MEDIUM; AV:L, UI:A, VI:L only. It needs a user to install a hand-made
+  #     archive that is both a valid ZIP and a valid tar; CI installs pinned
+  #     dependencies from PyPI only. The fix is pip 26.1 (pypa/pip#13870),
+  #     which `pip install --upgrade pip` picks up once it is on PyPI. Ends
+  #     when pip-audit stops flagging pip: drop the ignore.
+  #
+  # NO IGNORE FOR torch / transformers / joblib (24 ids, retired by WI-totak,
+  # 2026-09-27). No audit environment here installs the ML stack, and on the
+  # versions the embeddings extra resolves to none of those ids fires. An
+  # ignore that matches nothing still hides the next advisory with its id.
   - name: audit
     image: python:3.11-bookworm
     depends_on: []
@@ -792,8 +833,8 @@ steps:
 #                   release path relies on). Woodpecker crons are configured in
 #                   repo settings, NOT here — the human creates crons named
 #                   "full-suite" (0 1,9,21 * * *) and "nightly" (30 5 * * *).
-# STILL DEFERRED:
-# tracker-ci.yml  → fold into the `tracker-validate` step above or a small sibling.
+# tracker-ci.yml  → the `tracker-validate` step above and the `dco` step.
+# NOT PORTED:
 # release.yml     → STAYS on GitHub Actions (locked decision: minimal tag-gated
 #                   release-only workflow holding PYPI_TOKEN). NOT ported.
 # release-mirror.yml → DELETED in Phase 4.

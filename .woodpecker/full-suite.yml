@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Woodpecker full-suite workflow — whole-codebase 100%-coverage validation.
-# Port of .github/workflows/full-suite.yml. CRON-ONLY, via a Woodpecker cron
+# Ported from the GitHub Actions full-suite.yml, which has been removed. CRON-ONLY, via a Woodpecker cron
 # named "full-suite" (configured in the repo's Woodpecker settings, NOT here —
 # schedule 0 1,9,21 * * *, set by the owner 2026-11-19). The GHA source deliberately REMOVED the
 # post-merge push trigger ("with 20+ merges/day and singleton concurrency the
