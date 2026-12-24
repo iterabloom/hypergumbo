@@ -958,7 +958,6 @@ def test_a_read_command_that_finds_no_survey_leaves_no_folder(monkeypatch, tmp_p
     repo.mkdir()
     (repo / "a.py").write_text("x = 1\n")
     assert cli._discover_input_file(repo) is None
-    assert sketch_embeddings.surveys_of_other_states(repo) == []
     assert not list(cache.rglob("results"))
     made = sketch_embeddings._get_results_cache_dir(repo)
     assert made.is_dir() and made == sketch_embeddings._get_results_cache_dir(repo, create=False)

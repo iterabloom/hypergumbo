@@ -313,15 +313,6 @@
     "--trace-deps",
     "-h"
   ],
-  "split-suggest": [
-    "--format",
-    "--help",
-    "--input",
-    "--min-part-lines",
-    "--out",
-    "--path",
-    "-h"
-  ],
   "survey": [
     "--budgets",
     "--compact",
