@@ -658,6 +658,31 @@ def test_every_definition_is_named_with_its_first_line() -> None:
     assert "  - line 7 in a0:1 (part-1): b0 shares its name with b0:1001 (part-2)" in said
     assert "   3 definitions " in said and " units" not in said
     assert "1 call from this file not bound to a definition; 1 names a definition here" in said
+    assert "  at load time: " not in said                      # no cycle: the words are not used
+
+
+def test_a_candidate_that_holds_the_named_definition_is_said_to_hold_it() -> None:
+    """A reader: "encode shares its name with Message:233. Message is not
+    called encode; I guess it has such a method"."""
+    from test_split_suggest import two_features
+
+    nodes, edges = two_features()
+    holder = node("Message", 1001, 1100, kind="class")
+    nodes[3] = holder
+    method = node("Message.encode", 1010, 1020, kind="method")
+    edges = [e for e in edges if "b0" not in e["src"] + e["dst"]]
+    edges += [edge(holder, nodes[4]), edge(nodes[4], holder)]
+    crossing = {"src": nodes[0]["id"], "dst": "x", "type": "calls", "line": 7, "is_resolved": False,
+                "meta": {"callee_name": "encode"}}
+    said = text.render(report.build({"nodes": [*nodes, method], "edges": [*edges, crossing]}, F))
+    assert "encode shares its name with a definition in Message:1001 (part-2)" in said
+
+
+def test_the_rust_sentence_tells_a_sibling_module_from_a_child() -> None:
+    """A reader: "child modules already see private fields"."""
+    assert text.MEMBER_COST["wider_field_visibility"] == (
+        "In Rust a method in a sibling module reaches its type's private fields only if they "
+        "are made pub(super) or wider; in a child module of the type's own it needs nothing.")
 
 
 def test_the_report_ends_with_the_words_it_used() -> None:
@@ -668,7 +693,16 @@ def test_the_report_ends_with_the_words_it_used() -> None:
     said = text.render(report.build({"nodes": nodes, "edges": edges}, J))
     legend = said[said.index("How to read this"):]
     assert "  part: definitions that would move together." in legend
-    assert "  facade: what stays at the file's path: code that uses 3 or more parts" in legend
+    assert ("  facade: what stays at the file's path: code that uses 3 or more of the groups "
+            "the links fall into") in legend
+    assert "  definition: a function, type, method or variable" in legend
+    assert "  opened: a type that holds most of the file is not one definition here" in legend
+    # every definition is in one of the counts of the sentence on placement
+    s = report.build({"nodes": nodes, "edges": edges}, J)["summary"]
+    assert "; an opened type's own declaration, which stays: 1." in said
+    assert s["units"] == (s["placed_by_same_file_links"] + s["placed_by_fingerprint"]
+                          + s["placed_by_none"] + s["placed_by_below_floor"]
+                          + s["placed_by_members"] + s["placed_by_opened_type"])
     assert "  modularity: " in legend and "  outside files: " in legend
     assert "  base: " not in legend and "  unconnected: " not in legend
     assert "Costliest to move (outside the facade)\n" in said
@@ -684,7 +718,8 @@ def test_the_legend_explains_a_base_when_there_is_one() -> None:
     nodes = [x for ns, _ in groups for x in ns] + [util]
     edges = [e for _, es in groups for e in es] + [edge(ns[0], util) for ns, _ in groups]
     said = text.render(report.build({"nodes": nodes, "edges": edges}, F))
-    assert "  base: code that 3 or more parts use, with what it uses." in said
+    assert "  base: code that 3 or more of those groups use, with what it uses." in said
+    assert "  opened: " not in said and "  at load time: " not in said
 
 
 def test_a_cycles_parts_are_listed_in_number_order() -> None:

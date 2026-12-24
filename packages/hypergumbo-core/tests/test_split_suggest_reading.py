@@ -283,8 +283,10 @@ def test_the_text_names_the_links_to_cut_and_calls_nothing_else_a_break() -> Non
     out = text.render(payload)
     assert (f"No cycle is left once these links are gone: {gone['from_part']} -> "
             f"{gone['to_part']} (1 link, 0 at load time)") in out
-    assert "part-1, part-2 use each other in a cycle, which works once one side imports" in out
+    assert ("part-1, part-2 use each other in a cycle, which works once the side that needs the "
+            "other only when its functions run imports it inside those functions") in out
     assert "cheapest break" not in out
+    assert "  at load time: the use happens while the file is loaded" in out
 
 
 # ---------------------------------------------------------------- whose the cut links are
@@ -429,7 +431,8 @@ def test_a_cycle_between_members_of_one_opened_type_is_no_import_cycle() -> None
     out = text.render(payload)
     assert ("Opened into their members: Executor. Its own declaration and constructors stay in "
             "the file (the facade), with what uses them. A part that holds members of an opened "
-            "type would be a new type (a helper, a mixin).\n") in out
+            "type would be a new type (a helper, a mixin), and its members reach what stays "
+            "behind through an instance.\n") in out
 
 
 def test_a_cycle_that_also_runs_through_a_module_level_function_keeps_the_modules_cost() -> None:
@@ -442,12 +445,14 @@ def test_a_cycle_that_also_runs_through_a_module_level_function_keeps_the_module
     assert {u["member_of"] for p in payload["parts"] for u in p["units"]} == {None, cls["id"]}
 
 
-def test_where_a_part_is_a_type_already_the_report_adds_nothing() -> None:
+def test_where_a_part_is_a_type_already_the_report_still_says_it_is_a_new_one() -> None:
+    """A reader of a Java report: "Rust reports a type apart from its members;
+    Java is silent, though most members leave the class"."""
     nodes, edges = _one_class_two_halves("java")
     payload = report.build({"nodes": nodes, "edges": edges}, F)
     assert payload["cycles"][0]["consequence"] == "none"
     out = text.render(payload)
-    assert "with what uses them.\n" in out and "would be a new type" not in out
+    assert "would be a new type (a helper, a mixin), and its members reach what stays" in out
 
 
 def test_a_type_opened_inside_an_opened_type_belongs_to_the_outer_one() -> None:
