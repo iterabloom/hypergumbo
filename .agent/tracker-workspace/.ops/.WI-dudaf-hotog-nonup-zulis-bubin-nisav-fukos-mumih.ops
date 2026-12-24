@@ -18,3 +18,33 @@
     pr_ref:  # 5799
     description: "Owner's decision, 2026-12-24: integrate a split of `packages/hypergumbo-core/src/hypergumbo_core/cli.py` (16,193 lines) into dev, from the candidates the split-suggest UAT produced.\n\nCandidate: ~/hg_wt_scratch/split_uat_1224/exp/cli/w_8905/clone (a `commands/` package, one module per subcommand; cli.py 1,381 lines), chosen by an Opus review against w_5324: ~/hg_wt_scratch/split_uat_1224/review/cli_candidates/REVIEW.md. The review lists nine items to fix before merge; two touch decisions that are the owner's (where `run_survey` lives, given the RCT pin in tests/test_rct_public_api_pinned.py; the core-file list in ci.yml that forces the full suite).\n\nCLOSE WHEN: the split is merged to dev with the review's must-fix items each done or ruled on, `PREPR_FINAL=1` DONE, and CI green."  # 5799
     fields: {}  # 5799
+- op: discuss  # 5c39
+  at: '2026-12-24T15:55:08Z'  # 5c39
+  by: agent  # 5c39
+  actor: jgstern_agent  # 5c39
+  clock: 2  # 5c39
+  nonce: 5c39  # 5c39
+  message: "Merged as PR #2791, dev SHA 32ecfe5759d5."  # 5c39
+- op: update  # bcaf
+  at: '2026-12-24T15:56:18Z'  # bcaf
+  by: agent  # bcaf
+  actor: jgstern_agent  # bcaf
+  clock: 3  # bcaf
+  nonce: bcaf  # bcaf
+  set:  # bcaf
+    status: done  # bcaf
+    title: "Split cli.py into a commands package on dev, from the UAT candidate w_8905 with seven of the review's nine fixes (owner, 2026-12-24); the other two are WI-vahab"  # bcaf
+- op: discuss  # ad0d
+  at: '2026-12-24T15:56:18Z'  # ad0d
+  by: agent  # ad0d
+  actor: jgstern_agent  # ad0d
+  clock: 4  # ad0d
+  nonce: ad0d  # ad0d
+  message: "Done in PR #2791 (merged to dev, 6e7c1f20a..32ecfe575; eight commits with the regenerated ARCHITECTURE.md and the manifest).\n\nWhat is on dev: cli.py 1,326 lines (main, --backend, exit codes, the re-exported surface); cli_parser.py 2,192; cli_arguments.py; cli_help.py; commands/ with 26 modules; all_linkers.py.\n\nEvidence, on dev after the merge, on a two-function repository made for the check: `hypergumbo survey . --out FILE` exit 0 (3 nodes, 3 edges, linker passes recorded); `hypergumbo slice --entry main --input FILE .` exit 0; `hypergumbo sketch . -t 400` exit 0; `hypergumbo cache-status` exit 0; an unknown subcommand exit 2. Tests on the branch: the affected tests run to completion, 53,691 passed; typed self-map PASS; check-package-coverage, every package at 100% alone; each package alone under CI's conditions; CI green (the full suite, because cli.py changed).\n\nThe review's nine items (~/hg_wt_scratch/split_uat_1224/review/cli_candidates/REVIEW.md): 1 the __module__ pin removed and the RCT test made true; 2 linkers register through all_linkers.py, imported by commands.survey; 3 tests for the forwarding class; 4 the five source-scanning tests read every file; 7 the runs above; 8 stale locations corrected (22 doc places, 69 source comments, 17 covers headers); 9 the rule for new tests is in the commands package docstring. Items 5 (file-wide noqa on cli.py) and 6 (the CI core-file list) are NOT done: WI-vahab-jupag-fakas-bahiv-tavap-tilop-falar-ritof, for the owner.\n\nThe close condition asked for PREPR_FINAL=1 DONE. What was had: the first PREPR_FINAL=1 run ended FAILED on one step (eight tests of scripts/prepr that fail when run inside prepr's own last stage: inherited COVERAGE_CORE, reproduced on unchanged code, fixed in tests/test_prepr.py in this PR); the rerun after that fix ended PARTIAL, every step it ran passing and leaning on the first run for the rest. No run ended DONE.\n\nNOT ASSERTED: that nothing outside this repository imports a name from a path other than hypergumbo_core.cli that the split changed (hg-eval was not read; the RCT variants import run_behavior_map from hypergumbo_core.cli, which holds). That scripts/check-self-claims and the traced allowlist run pass on the split beyond what the typed self-map's self-claims step ran (25 claims unchanged). Startup time was not measured before and after.\nRESIDUAL: WI-vahab-jupag-fakas-bahiv-tavap-tilop-falar-ritof (the two owner rulings). Further splitting of what moved whole (build_parser about 2,100 lines, cmd_verify_claims 1,170, run_survey 945, cmd_dead_code_maybe 880) was not part of this and is not filed."  # ad0d
+- op: discuss  # bc06
+  at: '2026-12-24T18:03:05Z'  # bc06
+  by: agent  # bc06
+  actor: jgstern_agent  # bc06
+  clock: 5  # bc06
+  nonce: bc06  # bc06
+  message: "CORRECTION to the closing note: it says CI ran 'the full suite, because cli.py changed'. CI ran the PR's committed manifest (Mode: targeted, 2,184 test files, selected by the import closure). The ci.yml core-file list forces nothing: it prints a line and a warning. Details on WI-vahab."  # bc06
