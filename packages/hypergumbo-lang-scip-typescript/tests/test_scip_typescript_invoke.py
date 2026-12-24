@@ -149,12 +149,15 @@ class TestTheRun:
             (tmp_path / "index.scip").write_bytes(b"x")
             return _Completed()
 
+        # XDG_DATA_HOME: where hypergumbo's own backend programs would be. Named
+        # here, and empty, so the PATH below does not depend on what this machine
+        # has installed.
         environ = {"PATH": os.pathsep.join([".", str(repo), "/opt/node/bin"]), "NODE_PATH": "/n",
-                   "NODE_OPTIONS": "--max-old-space-size=5000"}
+                   "NODE_OPTIONS": "--max-old-space-size=5000",
+                   "XDG_DATA_HOME": str(tmp_path / "data")}
         run_scip_typescript_index(repo, [repo], cwd=tmp_path, which=_found, runner=runner,
                                   environ=environ)
-        assert seen["env"] == {"PATH": "/opt/node/bin", "NODE_PATH": "/n",
-                               "NODE_OPTIONS": "--max-old-space-size=5000"}
+        assert seen["env"] == {**environ, "PATH": "/opt/node/bin"}
 
     def test_the_heap_limit_is_set_from_the_machine(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setattr("hypergumbo_core.node_memory.machine_memory_mb", lambda: 12288)

@@ -42,6 +42,7 @@ from hypergumbo_core.rust_analyzer_install import is_rust_analyzer_available
 from hypergumbo_core.safety_zones import repo_inspect_probe
 from hypergumbo_core.scip_java_install import is_scip_java_available
 from hypergumbo_core.scip_python_install import is_scip_python_available
+from hypergumbo_core.tool_path import backend_tools_root
 
 #: tool name -> the probe a default run (or a backend's gate) calls.
 PROBES: dict[str, Callable[..., bool]] = {
@@ -193,10 +194,18 @@ class TestAnAbsolutePathEntryInsideTheRepository:
 
 class TestTheProbesRunFromAScratchDirectory:
     """What each probe hands the wrapper: an absolute binary, the filesystem
-    root as its working directory, and the outside ``PATH``."""
+    root as its working directory, and the outside ``PATH``, which ends with
+    the folder of hypergumbo's own backend programs when there is one.
 
+    Where that folder is comes from the environment the probe is given
+    (``XDG_DATA_HOME``), so the test names one of its own: without it the
+    probe reads the home directory of whoever runs the test, and the answer
+    depends on whether a backend is installed on that machine."""
+
+    @pytest.mark.parametrize("own_programs", [False, True],
+                             ids=["no backend installed", "a backend installed"])
     @pytest.mark.parametrize("name", sorted(PROBES))
-    def test_the_launch(self, tmp_path: Path, name: str) -> None:
+    def test_the_launch(self, tmp_path: Path, name: str, own_programs: bool) -> None:
         repo = tmp_path / "repo"
         (repo / "bin").mkdir(parents=True)
         seen: dict[str, Any] = {}
@@ -206,11 +215,16 @@ class TestTheProbesRunFromAScratchDirectory:
             return subprocess.CompletedProcess(argv, 0, b"", b"")
 
         environ = {"PATH": os.pathsep.join([".", "", "relbin", str(repo / "bin"), "/usr/bin"]),
-                   "RUSTUP_TOOLCHAIN": "stable"}
+                   "RUSTUP_TOOLCHAIN": "stable", "XDG_DATA_HOME": str(tmp_path / "data")}
+        own = backend_tools_root(environ) / "bin"
+        assert tmp_path in own.parents  # reach: the folder is the test's, not the machine's
+        if own_programs:
+            own.mkdir(parents=True)
         assert PROBES[name](repo_root=repo, environ=environ,
                             which=lambda n, path="": f"/usr/bin/{n}", runner=runner) is True
         assert seen["argv"] == [f"/usr/bin/{name}", "--version"]
-        assert seen["env"] == {"PATH": "/usr/bin", "RUSTUP_TOOLCHAIN": "stable"}
+        outside = ["/usr/bin", str(own)] if own_programs else ["/usr/bin"]
+        assert seen["env"] == {**environ, "PATH": os.pathsep.join(outside)}
         assert seen["cwd_existed"]
         assert seen["cwd"] == os.path.abspath(os.sep)  # the filesystem root
 
