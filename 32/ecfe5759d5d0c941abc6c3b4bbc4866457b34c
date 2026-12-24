@@ -1,0 +1,15 @@
+Original commit body from 438b83cc378bbcc330a95fef72cdf32fea1d67e4:
+
+Splits `cli.py` (15,500 lines) into a `commands` package, one module per subcommand, with the parser in `cli_parser.py`, argument types in `cli_arguments.py` and the grouped help in `cli_help.py`. `cli.py` keeps `main`, the `--backend` flag and the exit codes (about 1,300 lines). No command, flag or output changes; every name is still importable from `hypergumbo_core.cli`.
+
+Commits:
+1. The split itself. Function bodies are unchanged but for import paths and docstrings. Imports run one way: cli -> cli_parser -> commands -> cli_arguments / output / substrate.
+2. The linkers register through `hypergumbo_core/all_linkers.py`, which the pipeline's module imports (importing `commands.survey` alone used to register none). The `__module__` pin on `run_behavior_map` is removed and the RCT pin test states the truth: importable from `hypergumbo_core.cli`, defined in `hypergumbo_core.commands.survey`. The module class that forwards a patched name has tests and stated limits.
+3. The five tests that scan the command line's source read every file of it.
+4. Stale locations in the spec, nine ADRs, both READMEs and source comments; `# covers:` headers name the new modules; changelog.
+5. The architecture inventory lists the new modules under "CLI & I/O".
+6. Tests of the pre-PR script no longer inherit `COVERAGE_CORE` from the stage that runs them (8 failures reproduced on unchanged code).
+
+Not done, for the owner: the CI workflow's core-file list still names `cli.py` only (`commands/survey.py` is not in it), and `cli.py` keeps a file-wide `noqa: F401` for its re-exports.
+
+Evidence: the affected tests run to completion, 53,691 passed; `PREPR_FINAL=1 scripts/prepr`: typed self-map PASS, every package at 100% coverage alone, each package alone under CI's conditions; a rerun after commit 6 ended PARTIAL (every step it ran passed; it leans on the first run for the steps the fix does not reach).
