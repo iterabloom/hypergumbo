@@ -557,3 +557,36 @@ def test_surveys_of_other_states_is_empty_when_the_cache_cannot_be_read(
 
     monkeypatch.setattr(sketch_embeddings, "_get_results_cache_dir", refuse)
     assert sketch_embeddings.surveys_of_other_states(tmp_path) == []
+    assert sketch_embeddings.surveys_under_other_settings(tmp_path) == []
+
+
+def test_the_refusal_names_a_survey_of_this_tree_made_with_other_backends(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Third trial: a survey made with `--backend tree-sitter` a minute ago,
+    and a read command with the default backends said "no survey found ...
+    run 'hypergumbo survey'". The survey is in the cache under the same tree
+    state and another set of backends: the message names it."""
+    from hypergumbo_core import sketch_embeddings
+
+    repo = tmp_path / "repo"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "pkg" / "big.py").write_text("x = 1\n")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    current = sketch_embeddings._get_results_cache_dir(repo, create=False)
+    state, settings = current.parent.name[:16], current.parent.name[16:]
+    other = current.parent.parent / (state + settings + "-scip_python+scip_typescript") / "id0"
+    other.mkdir(parents=True)
+    nodes, edges = two_features()
+    (other / "survey.json").write_text(json.dumps({"nodes": nodes, "edges": edges}))
+    elsewhere = current.parent.parent / ("9" * 16 + settings + "-scip_java") / "id0"
+    elsewhere.mkdir(parents=True)                       # another tree state and other settings
+    (elsewhere / "survey.json").write_text("{}")
+    (current.parent.parent / "stray.txt").write_text("x")
+    assert sketch_embeddings.surveys_under_other_settings(repo) == [other / "survey.json"]
+    monkeypatch.chdir(repo)
+    assert main(["split-suggest", F, str(repo)]) == 2
+    err = capsys.readouterr().err
+    assert f"no survey of {repo} made with this command's backends and settings" in err
+    assert str(other / "survey.json") in err and "(-scip_python+scip_typescript)" in err
+    assert "--input" in err and str(elsewhere) not in err
+    assert main(["split-suggest", F, str(repo), "--input", str(other / "survey.json")]) == 0

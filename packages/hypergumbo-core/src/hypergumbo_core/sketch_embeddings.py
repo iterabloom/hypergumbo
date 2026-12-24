@@ -1513,6 +1513,39 @@ def surveys_of_other_states(repo_root: Path) -> list[Path]:
     return [survey for _, _, survey in sorted(found, key=lambda f: (-f[0], f[1]))]
 
 
+def surveys_under_other_settings(repo_root: Path) -> list[Path]:
+    """Cached surveys of ``repo_root`` AS IT IS NOW made with other run settings, newest first.
+
+    The other half of what a read command does not find
+    (:func:`surveys_of_other_states` is the first): the same tree state, and
+    another suffix after it in the key, which is to say another set of
+    backends, traced dependencies, catalogue channels, config or excludes. A
+    survey made with ``--backend tree-sitter`` is not found by a read command
+    run with the default backends, and the plain refusal ("run 'hypergumbo
+    survey'") sent a user of the third split-suggest trial to make a survey
+    that was already there. Such a survey answers a somewhat different
+    question, so the caller names it and its settings and never reads it
+    unasked. An unreadable cache gives an empty list.
+    """
+    from .survey_io import find_survey_in_dir
+
+    try:
+        current = _get_results_cache_dir(repo_root, create=False)
+        state = current.parent.name[:16]
+        found: list[tuple[float, str, Path]] = []
+        for state_dir in current.parent.parent.iterdir():
+            if (not state_dir.is_dir() or state_dir.name[:16] != state
+                    or state_dir.name == current.parent.name):
+                continue
+            for build_dir in state_dir.iterdir():
+                survey = find_survey_in_dir(build_dir) if build_dir.is_dir() else None
+                if survey is not None:
+                    found.append((survey.stat().st_mtime, str(survey), survey))
+    except OSError:
+        return []
+    return [survey for _, _, survey in sorted(found, key=lambda f: (-f[0], f[1]))]
+
+
 #: Every model a runtime command loads, in the order install fetches them.
 EMBEDDING_MODELS: tuple[str, ...] = (_EMBEDDING_MODEL,)
 
