@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """``--out`` writes where the user said, creating the folder when it is not there.
 
-Four commands did (``survey``, ``sketch``, ``slice``, ``compact``) and three
-did not (``jank``, ``split-suggest``, ``backend-agreement``): the same flag
+Four commands did (``survey``, ``sketch``, ``slice``, ``compact``) and two
+did not (``jank``, ``backend-agreement``): the same flag
 exited 0 on one command and 70 with "internal error ... This is a bug" on
-another. Each of the three is run here through ``main``, and a check over the
+another. Each of the two is run here through ``main``, and a check over the
 CLI module's source keeps a new writer from skipping the step: a function
 that calls one of the ``user_out`` writers either creates the folder itself
 (``user_out_mkdir``) or writes through ``_write_out_file``, which does.
@@ -23,21 +23,8 @@ from hypergumbo_core.cli import main
 
 from test_backend_agreement import _artifact
 from test_jank_joins import _repo_and_map
-from test_split_suggest import F, two_features
 
 WRITERS = {"user_out_write", "user_out_open_json_dump", "user_out_open_json_dump_gzip"}
-
-
-def test_split_suggest_out_into_a_folder_that_is_not_there(
-        tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    nodes, edges = two_features()
-    survey = tmp_path / "survey.json"
-    survey.write_text(json.dumps({"nodes": nodes, "edges": edges}))
-    out = tmp_path / "reports" / "today" / "split.txt"
-    monkeypatch.chdir(tmp_path)
-    assert main(["split-suggest", F, str(tmp_path), "--input", str(survey),
-                 "--out", str(out)]) == 0
-    assert out.read_text() == capsys.readouterr().out
 
 
 def test_jank_out_into_a_folder_that_is_not_there(git_repo, tmp_path, capsys) -> None:  # type: ignore[no-untyped-def]

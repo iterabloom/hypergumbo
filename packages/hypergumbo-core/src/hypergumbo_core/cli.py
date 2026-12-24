@@ -9397,103 +9397,6 @@ def cmd_jank(args: argparse.Namespace) -> int:
 
 
 @_restores_declaration
-def cmd_split_suggest(args: argparse.Namespace) -> int:
-    """``hypergumbo split-suggest``: how one long file could be cut into modules.
-
-    ADR-0068. The work is in :mod:`hypergumbo_core.split_suggest`; this reads
-    the options, finds the survey (``--input``, or the one ``survey`` cached;
-    it never runs one, because the proposal needs the whole repository's
-    edges and a fresh run would be slow and silent about it), turns FILE into
-    the repository-relative path the survey writes, and prints the
-    report (``--format text``, the default) or the ``split_suggest`` document
-    (``--format json``). ``--out`` also writes what was printed. The file's own
-    text and the survey's test files are read from under the repository root
-    for the checks that are not edges (unrecorded uses, patch strings). A path
-    that resolves outside the root (``..``, a symlink) is not read: the survey
-    names those paths, and a survey can come from someone else.
-    """
-    from .split_suggest import report as split_report
-    from .split_suggest import text as split_text
-    from .terminal_text import visible
-
-    repo_root = Path(args.path).resolve()
-    survey = Path(args.input) if args.input else _discover_input_file(repo_root)
-    if survey is None:
-        from datetime import datetime
-
-        from .sketch_embeddings import surveys_of_other_states, surveys_under_other_settings
-
-        earlier = surveys_of_other_states(repo_root)
-        others = surveys_under_other_settings(repo_root)
-        if others:
-            settings = others[0].parent.parent.name[16:] or "no backend, default settings"
-            print(f"hypergumbo split-suggest: no survey of {visible(str(repo_root))} made with "
-                  "this command's backends and settings. One of the repository as it is now, "
-                  f"made with others ({visible(settings)}), is in the cache:\n"
-                  f"  {visible(str(others[0]))}\n"
-                  "Pass it with --input, or run 'hypergumbo survey' with the same --backend "
-                  "flags as this command.", file=sys.stderr)
-        elif earlier:
-            made = datetime.fromtimestamp(earlier[0].stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-            print(f"hypergumbo split-suggest: no survey of {visible(str(repo_root))} as it is "
-                  f"now. The newest one in the cache was made {made}, and a file of the "
-                  "repository, or hypergumbo itself, has changed since:\n"
-                  f"  {visible(str(earlier[0]))}\n"
-                  "Pass it with --input to read the repository as it was then, or run "
-                  "'hypergumbo survey' again.", file=sys.stderr)
-        else:
-            print(f"hypergumbo split-suggest: no survey found for {visible(str(repo_root))}; "
-                  "run 'hypergumbo survey' there first (a survey is cached per repository "
-                  "root and per set of backends, so with the same --backend flags), "
-                  "or pass --input", file=sys.stderr)
-        return 2
-    behavior_map = _load_command_substrate(survey)
-    target = Path(args.file)
-    if target.is_absolute() or (Path.cwd() / target).exists():
-        try:
-            rel = (Path.cwd() / target).resolve().relative_to(repo_root).as_posix()
-        except ValueError:
-            rel = target.as_posix()
-    else:
-        rel = target.as_posix()
-
-    def read_text(relative: str) -> str | None:
-        try:
-            inside = (repo_root / relative).resolve()
-            inside.relative_to(repo_root)
-            return inside.read_text(encoding="utf-8", errors="replace")
-        except (OSError, ValueError):
-            return None
-
-    source = read_text(rel)
-    try:
-        payload = split_report.build(
-            behavior_map, rel, min_part_lines=args.min_part_lines,
-            source=source, read_text=read_text)
-    except split_report.SplitError as exc:
-        why = (f"no file {rel!r} under {repo_root}; FILE is relative to the repository root"
-               if source is None else
-               f"{rel!r} is there, and the survey records {exc.stand_ins} route, event or "
-               "call-site markers in it, which declare nothing a split could move"
-               if exc.stand_ins else
-               f"{rel!r} is there, but the survey records no definition in it "
-               "(an empty file, a file the survey left out, or a survey older than the file)")
-        print(f"hypergumbo split-suggest: {visible(str(exc))}: {visible(why)}", file=sys.stderr)
-        return 2
-    if args.format == "json":
-        document = add_schema_envelope(
-            payload, view=split_report.VIEW,
-            schema_version=split_report.SPLIT_SUGGEST_SCHEMA_VERSION)
-        rendered = json.dumps(document, indent=2) + "\n"
-    else:
-        rendered = split_text.render(payload)
-    if args.out:
-        _write_out_file(Path(args.out), rendered)
-    print(rendered, end="")
-    return 0
-
-
-@_restores_declaration
 def cmd_test_coverage(args: argparse.Namespace) -> int:
     """Estimate test coverage by analyzing which functions are called by tests.
 
@@ -11770,8 +11673,8 @@ INPUT_HELP = (
     "fresh analysis when there is none."
 )
 
-#: ``--input`` on the commands that only discover a survey and never run an
-#: analysis (``jank``, ``split-suggest``): they must not promise a fresh one.
+#: ``--input`` on a command that only discovers a survey and never runs an
+#: analysis (``jank``): it must not promise a fresh one.
 INPUT_HELP_DISCOVER_ONLY = (
     "Read this survey file. Default: the survey 'hypergumbo survey' cached "
     "for the repository. This command never runs an analysis itself."
@@ -13139,34 +13042,6 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input.
                         help="Also write the jank.json document to FILE")
     p_jank.set_defaults(func=cmd_jank)
 
-    # hypergumbo split-suggest (ADR-0068)
-    p_split = sub.add_parser(
-        "split-suggest",
-        help="Propose how to split one long source file into modules; moves nothing",
-        description=(
-            "Propose parts for one file from the survey's edges between the file's\n"
-            "own definitions: what calls, constructs or names what stays together.\n"
-            "Hubs go to a facade or a base module; definitions with no same-file\n"
-            "edge are placed by which outside files use them, and say so. Cycles\n"
-            "between parts are reported with what they cost in the file's\n"
-            "language, never merged. Moves nothing. Never runs a survey itself."
-        ),
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-    )
-    p_split.add_argument("file", metavar="FILE",
-                         help="The file to split, relative to the repository root")
-    _add_path_argument(p_split)
-    _add_input_argument(p_split, INPUT_HELP_DISCOVER_ONLY)
-    p_split.add_argument("--min-part-lines", type=_nonneg_int_arg("--min-part-lines"),
-                         default=200, metavar="N",
-                         help="A group below N lines merges into the part it has most links with, "
-                              "or stays in the file when it links to none (default: 200)")
-    p_split.add_argument("--format", choices=["text", "json"], default="text",
-                         help="Output format (default: text)")
-    p_split.add_argument("--out", metavar="FILE", default=None,
-                         help="Also write what is printed to FILE")
-    p_split.set_defaults(func=cmd_split_suggest)
-
     # hypergumbo dead-code-maybe
     p_dead_code = sub.add_parser(
         "dead-code-maybe",
@@ -13889,7 +13764,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
     # Assign subcommands to groups for help formatting
     # Core analysis commands (group_order=0) - ordered by suborder
     core_cmds = ["sketch", "survey", "slice", "search", "routes", "explain",
-                 "catalog", "config", "test-coverage", "jank", "split-suggest",
+                 "catalog", "config", "test-coverage", "jank",
                  "dead-code-maybe", "repeat-finder", "symbols", "compact",
                  "io-boundaries", "verify-claims"]
     for i, cmd in enumerate(core_cmds):

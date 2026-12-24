@@ -12,26 +12,12 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
-### Added
-
-- **`hypergumbo split-suggest FILE` proposes how to split one long source file into parts, for its reader** ([ADR-0068](docs/adr/0068-split-suggest.md)). It reads a survey and moves nothing.
-  - Parts come from the resolved links between the file's own definitions, the same on every run; cycles between parts are listed, never merged.
-  - Listed beside them: unresolved calls, uses the links miss, and what moving each definition costs. Text by default; `--format json` for the document.
-  - It says when a file has no real split (and what a floor three times smaller or larger would say), how much of the file its definitions cover, and how each was placed.
-  - It counts only definitions (not route or event markers), opens types but never a function, names the links to cut so that no cycle is left, and says whose the cut links are and which types sit apart from their methods.
-  - With no survey of the tree as it is now, it names the newest earlier one in the cache, for `--input`.
-  - An opened type's own declaration and constructors stay in the file, and a type with no link goes with its methods.
-  - It says when the survey read the file only in part, and which backends made the survey.
-  - What a cycle costs reads Python annotations as Python does; unresolved calls the survey ties to another module are counted, not listed.
-  - The text names each definition with its first line, says a cycle's cost in words, and ends by explaining its own terms.
-  - With a survey of the same tree made under other backends in the cache, the refusal names it.
-
 ### Fixed
 
 - **A survey no longer moves its own result out of the cache.** It did when the entry's folder was over an hour old and the repository had a newer one. A command that only looks for a survey leaves no empty folder behind.
 - **A non-numeric worker setting now stops the command** with exit 2, naming it; it used to drop languages silently.
 - **A full disk, a refused write or a read-only file system is named as that** and exits 74; it used to read "internal error ... This is a bug" (exit 70, or 120 when stdout was the full device). Ctrl-C prints one line and exits 130.
-- `--out` creates its folder on `jank`, `split-suggest` and `backend-agreement`, as on the other commands.
+- `--out` creates its folder on `jank` and `backend-agreement`, as on the other commands.
 - **Rust: a call path that starts at an inline module** (`convert::f()` beside `mod convert { }`) now resolves, as `self::convert::f()` did.
 
 ### Development tools and CI

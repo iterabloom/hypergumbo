@@ -47,13 +47,13 @@ def test_input_is_described_once() -> None:
     """Ten commands resolve ``--input`` through one discover-or-analyse step
     and five of them said "default: survey.json". Every parser whose
     ``--input`` is optional takes its help from one of two definitions: the
-    discover-or-analyse one, or, for the commands that never run an analysis
-    (``jank``, ``split-suggest``), one that does not promise a fresh one."""
+    discover-or-analyse one, or, for the command that never runs an analysis
+    (``jank``), one that does not promise a fresh one."""
     optional = {name: action.help for name, parser in _parsers().items()
                 for action in parser._actions
                 if "--input" in action.option_strings and not action.required}
     assert len(optional) >= 11
-    discover_only = {"jank", "split-suggest"}
+    discover_only = {"jank"}
     assert {name for name, text in optional.items()
             if text == cli.INPUT_HELP_DISCOVER_ONLY} == discover_only
     assert {text for name, text in optional.items()
