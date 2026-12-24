@@ -670,9 +670,9 @@ def test_every_command_that_installs_a_maps_declaration_restores_it() -> None:
 
     from hypergumbo_core import cli
 
-    tree = ast.parse(inspect.getsource(cli))
+    trees = [ast.parse(inspect.getsource(module)) for module in cli._REEXPORTED_MODULES]
     callers: dict[str, bool] = {}
-    for fn in ast.walk(tree):
+    for fn in (node for tree in trees for node in ast.walk(tree)):
         if not isinstance(fn, ast.FunctionDef) or fn.name == "_load_command_substrate":
             continue
         calls = any(

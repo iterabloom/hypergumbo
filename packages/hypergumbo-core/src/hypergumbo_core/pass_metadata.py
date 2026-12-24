@@ -53,7 +53,7 @@ from .linkers.registry import RegisteredLinker, get_all_linkers
 # (pass_id, defining module). Their pass_version is the module's code-hash.
 GAP_PASSES: list[tuple[str, str]] = [
     ("orchestrator_file_symbol_synthesis", "hypergumbo_core.analyze.all_analyzers"),
-    ("boundary_external_symbol_synthesis", "hypergumbo_core.cli"),
+    ("boundary_external_symbol_synthesis", "hypergumbo_core.commands.survey"),
     ("enclosure-linker", "hypergumbo_core.linkers.registry"),
     # WI-tufil: the two route-materialization post-passes (see catalog.py
     # _BUILTIN_PIPELINE_PASS_IDS). Both are defined in framework_patterns and

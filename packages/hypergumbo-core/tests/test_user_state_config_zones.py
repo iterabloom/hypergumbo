@@ -129,7 +129,7 @@ def test_every_writing_handler_is_a_runtime_source() -> None:
     by_module = {e["module"]: set(e["functions"]) for e in doc["sources"]["python"]}
     assert {"cmd_trust_backend", "cmd_trust_catalogues", "cmd_init_catalogs",
             "cmd_backend_agreement", "cmd_repeat_finder",
-            "cmd_catalog_inventory"} <= by_module["hypergumbo_core.cli"]
+            "cmd_catalog_inventory"} <= set().union(*by_module.values())
     assert "maybe_offer_repo_tier_examples" in by_module["hypergumbo_core.repo_tier_offer"]
 
 

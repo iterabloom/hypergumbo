@@ -178,6 +178,18 @@ modules:
       purpose: carry the --backend decision to the analyzer registry through HYPERGUMBO_RUST_ANALYZER,
         HYPERGUMBO_SCIP_PYTHON, HYPERGUMBO_SCIP_TYPESCRIPT and HYPERGUMBO_SCIP_JAVA (1 or 0); written only from the
         flag, which outranks the variable, never from config
+    - function: _point_stream_at_devnull
+      primitive: os.open
+      family: fs_write
+      count: 1
+      zone: in_process
+      commands:
+      - <any>
+      purpose: os.open(os.devnull, O_WRONLY) to dup2 over a closed stdout or stderr after EPIPE;
+        creates nothing
+  hypergumbo_core.commands.extras:
+    zone: install
+    sites:
     - function: _fetch_embedding_models
       primitive: subprocess.run
       family: process
@@ -199,15 +211,6 @@ modules:
       commands:
       - add-extras
       purpose: install the embedding extras (pip; downloads from PyPI)
-    - function: _point_stream_at_devnull
-      primitive: os.open
-      family: fs_write
-      count: 1
-      zone: in_process
-      commands:
-      - <any>
-      purpose: os.open(os.devnull, O_WRONLY) to dup2 over a closed stdout or stderr after EPIPE;
-        creates nothing
     - function: _uninstall_embeddings_impl
       primitive: subprocess.run
       family: process

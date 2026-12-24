@@ -332,13 +332,10 @@ def test_cli_has_no_raw_behavior_map_reads():
     ``load_behavior_map``. Catches future hand-rolled
     ``json.loads(path.read_text())`` reintroductions in ``cli.py`` that
     would silently drop ``.gz`` support."""
-    cli_path = (
-        Path(__file__).parent.parent
-        / "src"
-        / "hypergumbo_core"
-        / "cli.py"
+    core = Path(__file__).parent.parent / "src" / "hypergumbo_core"
+    source = "".join(
+        path.read_text() for path in (core / "cli.py", *(core / "commands").glob("*.py"))
     )
-    source = cli_path.read_text()
     assert "json.loads(input_path.read_text())" not in source
     assert "json.loads(input_file.read_text())" not in source
 

@@ -41,7 +41,10 @@ _SRC = Path(__file__).resolve().parents[1] / "src" / "hypergumbo_core"
 
 # Modules on the runtime-CLI path that touch the filesystem. safety_zones.py
 # is the wrapper implementation itself and is where these calls belong.
-_RUNTIME_MODULES = ("cli.py", "sketch_embeddings.py", "finalize.py", "forked_workers.py")
+_RUNTIME_MODULES = (
+    "cli.py", "sketch_embeddings.py", "finalize.py", "forked_workers.py",
+    *sorted(f"commands/{p.name}" for p in (_SRC / "commands").glob("*.py")),
+)
 
 
 def _fs_write_names() -> frozenset[str]:

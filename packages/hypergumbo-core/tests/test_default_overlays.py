@@ -275,9 +275,9 @@ class TestTheDisclosureTheRulingRequires:
         """
         import inspect
 
-        from hypergumbo_core import cli
+        from hypergumbo_core.commands import io_catalogs
 
-        src = inspect.getsource(cli)
+        src = inspect.getsource(io_catalogs)
         in_progress = src.count("_warn_in_progress_catalogs(")
         defaults = src.count("_warn_default_overlays(")
         # -1 on each for the definition itself.

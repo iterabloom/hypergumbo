@@ -238,9 +238,9 @@ class TestBothGatesUseTheSharedPredicate:
     """
 
     def test_the_census_consults_the_shared_predicate(self) -> None:
-        import hypergumbo_core.cli as cli_mod
+        import hypergumbo_core.commands.taint_coverage as census_mod
 
-        text = pathlib.Path(cli_mod.__file__).read_text(encoding="utf-8")
+        text = pathlib.Path(census_mod.__file__).read_text(encoding="utf-8")
         assert "is_synthetic_build_target_call" in text, (
             "cli's taint census no longer consults the shared predicate"
         )
