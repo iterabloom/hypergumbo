@@ -158,7 +158,13 @@ resolve_forge_token
 TOKEN="${FORGE_TOKEN:-}"
 if [[ -z "$TOKEN" ]]; then
     echo -e "${RED}Error: no forge credential${NC}"
-    echo "Set HG_GITHUB_TOKEN in .env or export it"
+    # Name the setting the detected upstream reads (resolve_forge_token): a
+    # Forgejo upstream never reads the GitHub one.
+    if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
+        echo "Set HG_GITHUB_TOKEN in .env or export it"
+    else
+        echo "Set FORGEJO_TOKEN in .env or export it (the upstream is not on GitHub)"
+    fi
     exit 1
 fi
 
