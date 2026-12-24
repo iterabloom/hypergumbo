@@ -25,6 +25,8 @@ lazily, and the survey does not say which Python the code is for):
 
 * never, under ``from __future__ import annotations``;
 * never, for an annotated assignment inside a function body;
+* never, for a name inside quotes (``x: "Use"``, ``list["Use"]``): the
+  interpreter keeps the text, and only a type checker reads it;
 * when the enclosing function runs, for the signature of a nested function;
 * otherwise while the module loads: a module-level or class-level annotated
   assignment, and the signature of a function or method defined there.
@@ -42,6 +44,17 @@ from .graph import Link
 from .units import FileUnits
 
 LOAD, CALL, NEVER = "load", "call", "never"
+#: A name written twice in annotations on one line is read at the sooner time.
+_SOONEST = (LOAD, CALL, NEVER)
+
+
+def _quoted_names(text: str) -> list[str]:
+    """The names in a quoted annotation, or none when it is no expression."""
+    try:
+        tree = ast.parse(text.strip(), mode="eval")
+    except (SyntaxError, ValueError):
+        return []
+    return [sub.id for sub in ast.walk(tree) if isinstance(sub, ast.Name)]
 
 
 @dataclass(frozen=True)
@@ -66,7 +79,8 @@ class Annotations:
         """The annotation use of ``name`` on ``line``, when it has no other use there."""
         if (line, name) in self.values:
             return None
-        return next((u for u in self.uses if u.line == line and u.name == name), None)
+        found = [u for u in self.uses if u.line == line and u.name == name]
+        return min(found, key=lambda u: _SOONEST.index(u.when), default=None)
 
 
 class _Walk(ast.NodeVisitor):
@@ -82,6 +96,8 @@ class _Walk(ast.NodeVisitor):
         for sub in ast.walk(node):
             if isinstance(sub, ast.Name):
                 self.uses.append(Use(sub.lineno, sub.id, NEVER if self.deferred else when))
+            elif isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                self.uses += [Use(sub.lineno, name, NEVER) for name in _quoted_names(sub.value)]
 
     def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         when = LOAD if self.depth == 0 else CALL

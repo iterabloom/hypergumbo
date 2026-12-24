@@ -505,6 +505,11 @@ def test_without_the_import_a_signature_annotation_binds_at_load_whatever_its_so
     ({4: "def outer():", 5: "    def inner(z: b0): ..."}, "call"),   # read when outer runs
     ({4: "async def f(*a: b0, **k: b0) -> b0:", 5: "    return b0"}, "call"),
     ({5: "def broken(:"}, "call"),                              # the text does not parse: nothing is claimed
+    ({5: 'x: "b0" = 1'}, "annotation"),                         # a quoted annotation is text: never evaluated
+    ({5: 'x: list["b0"] = []'}, "annotation"),                  # the name is only inside the quotes
+    ({5: 'x: "dict[str, b0]" = {}'}, "annotation"),
+    ({5: 'def f(y: "b0", z: b0): ...'}, "load"),                # quoted and bare on one line: the bare one is read
+    ({5: 'x: "not a name (" = b0'}, "call"),                    # quoted text that is no expression; b0 is a value
 ])
 def test_when_an_annotation_binds(lines: dict[int, str], expected: str) -> None:
     one = lambda n: [edge(n["a0"], n["b0"], "references", line=5)]            # noqa: E731
