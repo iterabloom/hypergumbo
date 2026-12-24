@@ -33,6 +33,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - A test manifest's baseline is the remote target branch, never a stale local copy; a merge branch is never rebased.
 - `merge-pr`, the offline queue and the post-merge cleanup leave such a pull request to a human; tracker data is no longer reverted to a stale base.
 - `contribute` scrubs pull-request text on both paths, and leaves the tracker workspace out in a signed commit without touching the checkout.
+- **The contributor guide is GitHub only**: no Codeberg credentials, AGit pushes or Codeberg merges; problems are reported as tracker items.
 
 ## [11.5.2] - 2026-12-22
 
