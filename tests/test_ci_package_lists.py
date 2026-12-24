@@ -31,9 +31,8 @@ and measure the same sources as ``scripts/lib/cov-paths.sh`` (which
 are run in a subprocess (so their ``sys.path`` edits cannot leak into this
 session, the INV-vazuh trap) and their resulting ``sys.path`` is read back.
 
-The ``.github/workflows`` copies are not checked: GitHub Actions is disabled
-under Woodpecker CI (``scripts/ci-debug``), and those files already lag in
-other ways.
+``.github/workflows/release.yml`` is not checked here: its lists are held by
+``tests/test_release_package_lists.py``.
 """
 # covers: .woodpecker/*.yml, scripts/lib/cov-paths.sh, scripts/check-id-construction, scripts/check-pass-id-agreement, scripts/check-multi-value-field-axis-declaration, scripts/check-recorded-producer-input
 

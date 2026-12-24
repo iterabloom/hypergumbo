@@ -498,8 +498,8 @@ def test_the_selection_count_reads_root_level_tests(tmp_path: Path) -> None:
     """The LIVE per-PR count is a section count, not a prefix (WI-kabaf).
 
     A `grep -c "^packages/"` count of the manifest reads 0 for root-level
-    `tests/...` selections; the dormant `.github/workflows/ci.yml` counts the
-    section instead (pinned in tests/test_ci_workflow_manifest_count.py). This
+    `tests/...` selections (tests/test_ci_workflow_manifest_count.py forbids
+    that form in every CI file). This
     is the gate that runs per PR, and its announced count must equal what it
     hands pytest for exactly that shape -- two root-level tests, no package
     tests.

@@ -37,6 +37,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - `contribute` reads the fork owner from `HG_GITHUB_USER`; `FORGEJO_USER` still works when that is unset.
 - `contribute`'s missing-credential message names the setting its upstream reads.
 - `auto-pr`'s help and `AGENTS.md` describe the merge and the CI files as they run: a rebase merge on GitHub, CI on Woodpecker.
+- The four GitHub Actions workflows that did not run (`ci`, `full-suite`, `nightly`, `tracker-ci`) are removed, with the tests that only held them in step; the reasons for the two audit exceptions moved into the Woodpecker file.
 
 ## [11.5.2] - 2026-12-22
 
