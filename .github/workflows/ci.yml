@@ -632,9 +632,13 @@ jobs:
             echo "=== Changed files (BASE=$BASE HEAD=$HEAD) ==="
             git diff --name-only "$BASE" "$HEAD" | head -20 || true
 
-            # Check if core infrastructure changed (requires full suite regardless)
+            # Check if core infrastructure changed. This only reports: the step says
+            # so here and warns below when the manifest is not a full-suite one; the
+            # tests that run are the manifest's either way. Each entry is matched as
+            # the END of a changed path. commands/survey.py holds run_survey, the
+            # analysis pipeline.
             CORE_CHANGED=false
-            for core_file in sketch.py slice.py cli.py ir.py all_analyzers.py base.py registry.py; do
+            for core_file in sketch.py slice.py cli.py commands/survey.py ir.py all_analyzers.py base.py registry.py; do
               if git diff --name-only "$BASE" "$HEAD" | grep -qE "$core_file$"; then
                 CORE_CHANGED=true
                 echo "✓ Core file changed: $core_file - will run full suite"
