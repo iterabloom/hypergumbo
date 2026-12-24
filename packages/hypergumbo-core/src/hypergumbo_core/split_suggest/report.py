@@ -246,6 +246,7 @@ def build(
             "unresolved_calls": calls["unresolved_calls"],
             "unresolved_naming_a_definition_here": calls["naming_a_definition_here"],
             "unresolved_may_cross": calls["may_cross"],
+            "unresolved_tied_elsewhere": calls["tied_elsewhere_by_the_survey"],
             "mentioned_without_link": len(not_seen["units"]) if not_seen["checked"] else None,
         },
         "opened_types": fu.opened_types,

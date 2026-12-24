@@ -197,7 +197,13 @@ def render(payload: Mapping[str, Any]) -> str:
     out += ["", "Unresolved calls",
             f"  {_n(calls['unresolved_calls'], 'call')} from this file not bound to a definition; "
             f"{calls['naming_a_definition_here']} name a definition here, "
-            f"{calls['may_cross']} of them in another part."]
+            f"{calls['may_cross']} of them in another part."
+            + (f" {calls['tied_elsewhere_by_the_survey']} more "
+               f"{'shares' if calls['tied_elsewhere_by_the_survey'] == 1 else 'share'} a name "
+               "with a definition here, and the survey ties "
+               f"{'it' if calls['tied_elsewhere_by_the_survey'] == 1 else 'them'} to another "
+               "module or receiver type."
+               if calls["tied_elsewhere_by_the_survey"] else "")]
     crossing = [c for c in calls["calls"] if c["may_cross"]]
     for c in crossing[:SHOWN]:
         cands = ", ".join(f"{visible(names[u])} ({part_of[u]})" for u in c["candidates"])
