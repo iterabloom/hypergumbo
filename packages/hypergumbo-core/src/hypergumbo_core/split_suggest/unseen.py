@@ -45,8 +45,10 @@ Python): none of these is an edge, so the graph cannot count them. From the
 file's text, a unit is ``mentioned_without_link`` when its name (3 characters
 or more) appears as a word outside the unit's own lines and no same-file link
 points into it. A mention is not a use (a comment, a docstring, a local of the
-same name), so this is a list to read, never a link. Lines that open with a
-comment marker (``//``, ``#``, ``*``, ``/*``, ``--``) are skipped, since a doc
+same name), so this is a list to read, never a link. The first line of
+another definition with the same name is that definition, not a mention
+(viper.go: the method ``Viper.OnConfigChange`` was the one "mention" of the
+function ``OnConfigChange``). Lines that open with a comment marker (``//``, ``#``, ``*``, ``/*``, ``--``) are skipped, since a doc
 comment above a definition names it; a Python docstring is not skipped. Each language's known
 gaps are stated beside it (:data:`LIMITS`), from the per-language audit in
 ADR-0068 section 7.
@@ -73,15 +75,21 @@ COMMENT_OPENERS: tuple[str, ...] = ("//", "#", "*", "/*", "--")
 
 #: What each analyzer is known not to record, as ADR-0068 section 7 measured.
 LIMITS: dict[str, list[str]] = {
-    "python": ["getattr dispatch and calls through dicts of functions are not edges"],
+    "python": ["getattr dispatch and calls through dicts of functions are not edges",
+               "a name used only in an annotation is not always an edge"],
     "rust": ["reads of statics and constants are rarely edges",
              "methods are units of their own (no impl node holds them)"],
     "cpp": ["out-of-line methods have no same-file link to a class declared in a header",
             "reads of globals are rarely edges"],
-    "c": ["global variables have no node", "#include is not an edge"],
+    "c": ["a global variable has a node only when it is a table that holds functions, and "
+          "then on its first line: an initialiser's lines are outside every definition",
+          "#include is not an edge"],
     "java": ["reads of fields are rarely edges"],
     "typescript": ["reads of module-level variables are rarely edges"],
-    "javascript": ["reads of module-level variables are rarely edges"],
+    "javascript": ["reads of module-level variables are rarely edges",
+                   "a cycle's cost is given for ES modules: in a CommonJS file (require, "
+                   "module.exports) a module caught in a cycle is handed the other's exports "
+                   "half filled"],
     "go": ["const declarations have no node", "reads of package variables are rarely edges"],
     "csharp": ["#if blocks inside a method can end a type's span early",
                "reads of fields are rarely edges"],
@@ -209,6 +217,9 @@ def mentioned_without_link(
                 "limits": limits}
     lines = source.split("\n")
     linked = {link.dst_unit for link in links}
+    starts: dict[str, set[int]] = {}
+    for unit in fu.units:
+        starts.setdefault(short_name(unit.name), set()).add(unit.start_line)
     found: list[dict[str, Any]] = []
     for unit in fu.units:
         name = short_name(unit.name)
@@ -217,6 +228,7 @@ def mentioned_without_link(
         word = re.compile(r"(?<![\w$])" + re.escape(name) + r"(?![\w$])")
         hits = [i + 1 for i, text in enumerate(lines)
                 if not unit.start_line <= i + 1 <= unit.end_line
+                and i + 1 not in starts[name]
                 and not text.lstrip().startswith(COMMENT_OPENERS) and word.search(text)]
         if hits:
             found.append({"unit": unit.id, "name": unit.name, "lines": hits[:10],

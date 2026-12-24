@@ -135,7 +135,8 @@ def test_a_wrapper_or_a_callback_that_is_the_whole_file_is_one_function(name: st
     assert payload["opened_types"] == [] and payload["summary"]["units"] == 1
     assert payload["dominant_unit"]["name"] == name
     assert payload["summary"]["verdict"] == "no_split"
-    assert f"One definition, {name} (function), holds 443 of the 443 lines" in text.render(payload)
+    out = text.render(payload)
+    assert f"One definition, {name}:" in out and " (function), holds 443 of the 443 lines" in out
 
 
 @pytest.mark.parametrize("kind", ["class", "struct", "interface", "trait", "enum", "object", "type"])
@@ -152,7 +153,8 @@ def test_the_report_names_a_definition_that_is_most_of_the_file() -> None:
         "id": payload["parts"][0]["units"][0]["id"], "name": "outer", "kind": "function",
         "lines": 500, "share": 1.0}
     out = text.render(payload)
-    assert "One definition, outer (function), holds 500 of the 500 lines in definitions" in out
+    assert "One definition, outer:" in out
+    assert " (function), holds 500 of the 500 lines in definitions" in out
     assert "does not cut inside a definition" in out
 
 
@@ -263,7 +265,8 @@ def test_no_break_set_above_the_number_of_parts_it_is_computed_for() -> None:
     assert found["break_set"] is None and len(found["parts"]) == len(ring)
     payload = {**_text_payload(), "cycles": [found]}
     out = text.render(payload)
-    assert "no set of links to cut was looked for" in out and "break" not in out
+    assert "No set of links to remove was looked for among 13 parts" in out and "break" not in out
+    assert "p00, p01, p02" in out          # the parts, in order, as a list
 
 
 def _text_payload() -> dict[str, Any]:
@@ -278,8 +281,9 @@ def test_the_text_names_the_links_to_cut_and_calls_nothing_else_a_break() -> Non
     assert len(cycle["break_set"]) == 1 and cycle["break_set"][0]["links"] == 1
     gone = cycle["break_set"][0]
     out = text.render(payload)
-    assert (f"no cycle is left without {gone['from_part']} -> {gone['to_part']} "
-            "(1 link, 0 at load time)") in out
+    assert (f"No cycle is left once these links are gone: {gone['from_part']} -> "
+            f"{gone['to_part']} (1 link, 0 at load time)") in out
+    assert "part-1, part-2 use each other in a cycle, which works once one side imports" in out
     assert "cheapest break" not in out
 
 
@@ -357,7 +361,7 @@ def test_a_rust_type_apart_from_its_methods_is_listed_with_what_it_costs() -> No
     assert payload["summary"]["types_apart_from_members"] == 1
     out = text.render(payload)
     assert "Types apart from their members" in out
-    assert "- Parser (part-1): 3 of 6 members elsewhere: part-2 3" in out
+    assert "- Parser:1 (part-1): 3 of 6 members elsewhere: part-2 3" in out
     assert "pub(super)" in out
 
 

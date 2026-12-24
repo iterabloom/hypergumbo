@@ -478,7 +478,8 @@ def test_an_annotation_python_reads_at_load_with_no_link_is_listed() -> None:
     assert report.build(survey, F, source=source)["annotations"]["read_at_load_without_link"] == []
     survey, source, n = two_halves({1: "from __future__ import annotations", 5: "data: b0"}, base)
     d = report.build(survey, F, source=source)
-    assert d["annotations"]["read_at_load_without_link"] == [] and "annotation" not in text.render(d)
+    assert d["annotations"]["read_at_load_without_link"] == []
+    assert "name a definition in another part with no link recorded" not in text.render(d)
 
 
 def test_more_annotations_than_are_shown_end_in_an_ellipsis() -> None:
@@ -552,3 +553,82 @@ def test_the_backend_names_are_the_ones_the_cache_key_resolves() -> None:
     appended = re.findall(r'names\.append\("(\w+)"\)',
                           inspect.getsource(backend_selection.resolved_backend_set))
     assert sorted(appended) == sorted(backend_selection.BACKEND_NAMES) and len(appended) == 4
+
+
+# ---------------------------------------------------------------- the words of the report
+
+
+def test_every_definition_is_named_with_its_first_line() -> None:
+    """Overloads share a name and a callback carries one the analyzer made up
+    (``_cb_describe``): the line is what a reader can go to."""
+    from test_split_suggest import two_features
+
+    nodes, edges = two_features()
+    crossing = {"src": nodes[0]["id"], "dst": "x", "type": "calls", "line": 7, "is_resolved": False,
+                "meta": {"callee_name": "b0"}}
+    said = text.render(report.build({"nodes": nodes, "edges": [*edges, crossing]}, F))
+    assert "a0:1, a1:101, a2:201" in said
+    assert "  - line 7 in a0:1 (part-1): b0 shares its name with b0:1001 (part-2)" in said
+    assert "   3 definitions " in said and " units" not in said
+
+
+def test_the_report_ends_with_the_words_it_used() -> None:
+    """Three readers given a report and the help text could define none of
+    facade, base, unconnected and modularity. Only the roles listed are
+    explained."""
+    nodes, edges, n = one_class()
+    said = text.render(report.build({"nodes": nodes, "edges": edges}, J))
+    legend = said[said.index("How to read this"):]
+    assert "  part: definitions that would move together." in legend
+    assert "  facade: what stays at the file's path: code that uses 3 or more parts" in legend
+    assert "  modularity: " in legend and "  outside files: " in legend
+    assert "  base: " not in legend and "  unconnected: " not in legend
+    assert "Costliest to move (outside the facade)\n" in said
+    lone = text.render(report.build({"nodes": [node("a", 1, 5)], "edges": []}, F))
+    assert "  unconnected: no link to other code of the file" in lone and "  facade: " not in lone
+
+
+def test_the_legend_explains_a_base_when_there_is_one() -> None:
+    from test_split_suggest import clique
+
+    groups = [clique(f"f{g}", 1 + g * 1000) for g in range(4)]
+    util = node("util", 5000, 5005)
+    nodes = [x for ns, _ in groups for x in ns] + [util]
+    edges = [e for _, es in groups for e in es] + [edge(ns[0], util) for ns, _ in groups]
+    said = text.render(report.build({"nodes": nodes, "edges": edges}, F))
+    assert "  base: code that 3 or more parts use, with what it uses." in said
+
+
+def test_a_cycles_parts_are_listed_in_number_order() -> None:
+    """Thirteen parts in a ring read "part-1 <-> part-10 <-> part-11 <-> ...
+    <-> part-2", in the order of their text, with arrows that showed no
+    adjacency."""
+    assert text._in_number_order(["part-10", "facade", "part-2", "base", "part-1"]) == [
+        "part-1", "part-2", "part-10", "base", "facade"]
+
+
+def test_the_first_line_of_a_same_named_definition_is_no_mention() -> None:
+    """viper.go: the one "mention" of the function OnConfigChange was the
+    declaration of the method Viper.OnConfigChange."""
+    fn = node("OnConfigChange", 10, 12, lang="go", path="viper.go")
+    method = node("Viper.OnConfigChange", 20, 25, kind="method", lang="go", path="viper.go")
+    lines = [""] * 40
+    lines[9] = "func OnConfigChange(run func()) { v.OnConfigChange(run) }"
+    lines[19] = "func (v *Viper) OnConfigChange(run func()) {"
+    d = report.build({"nodes": [fn, method], "edges": []}, "viper.go", source="\n".join(lines))
+    assert d["not_seen"]["units"] == []
+    lines[29] = "OnConfigChange(nil)"
+    d = report.build({"nodes": [fn, method], "edges": []}, "viper.go", source="\n".join(lines))
+    assert {u["name"]: u["lines"] for u in d["not_seen"]["units"]} == {
+        "OnConfigChange": [30], "Viper.OnConfigChange": [30]}
+
+
+@pytest.mark.parametrize(("lang", "words"), [
+    ("python", "a name used only in an annotation is not always an edge"),
+    ("c", "a global variable has a node only when it is a table that holds functions"),
+    ("javascript", "a cycle's cost is given for ES modules: in a CommonJS file (require, "
+                   "module.exports)"),
+])
+def test_the_limits_say_what_the_trial_found_missing(lang: str, words: str) -> None:
+    said = text.render(report.build({"nodes": [node("a", 1, 5, lang=lang)], "edges": []}, F, source="a\n"))
+    assert f"Analyzer limit: {words}" in said
