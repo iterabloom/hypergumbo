@@ -5,23 +5,22 @@ Four commands did (``survey``, ``sketch``, ``slice``, ``compact``) and two
 did not (``jank``, ``backend-agreement``): the same flag
 exited 0 on one command and 70 with "internal error ... This is a bug" on
 another. Each of the two is run here through ``main``, and a check over the
-CLI module's source keeps a new writer from skipping the step: a function
+command line's source files keeps a new writer from skipping the step: a function
 that calls one of the ``user_out`` writers either creates the folder itself
 (``user_out_mkdir``) or writes through ``_write_out_file``, which does.
 """
 from __future__ import annotations
 
 import ast
-import inspect
 import json
 from pathlib import Path
 
 import pytest
 
-from hypergumbo_core import cli
 from hypergumbo_core.cli import main
 
 from test_backend_agreement import _artifact
+from test_cli_module_surface import cli_source_trees
 from test_jank_joins import _repo_and_map
 
 WRITERS = {"user_out_write", "user_out_open_json_dump", "user_out_open_json_dump_gzip"}
@@ -49,8 +48,8 @@ def _called(fn: ast.AST) -> set[str]:
 
 def test_every_function_that_writes_a_user_named_file_creates_its_folder() -> None:
     writers = {
-        fn.name: _called(fn) for module in cli._REEXPORTED_MODULES
-        for fn in ast.walk(ast.parse(inspect.getsource(module)))
+        fn.name: _called(fn) for tree in cli_source_trees()
+        for fn in ast.walk(tree)
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and _called(fn) & WRITERS
     }
     assert len(writers) >= 5  # the check reaches the functions it is about

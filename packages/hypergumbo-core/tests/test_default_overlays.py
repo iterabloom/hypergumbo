@@ -273,11 +273,9 @@ class TestTheDisclosureTheRulingRequires:
         silently omit — the same shape as an exclusion bucket that reaches the
         dataclass and never the text renderer (INV-karud).
         """
-        import inspect
+        from test_cli_module_surface import cli_source_paths
 
-        from hypergumbo_core.commands import io_catalogs
-
-        src = inspect.getsource(io_catalogs)
+        src = "".join(path.read_text(encoding="utf-8") for path in cli_source_paths())
         in_progress = src.count("_warn_in_progress_catalogs(")
         defaults = src.count("_warn_default_overlays(")
         # -1 on each for the definition itself.

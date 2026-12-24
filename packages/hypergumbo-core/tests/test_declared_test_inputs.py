@@ -666,13 +666,11 @@ def test_every_command_that_installs_a_maps_declaration_restores_it() -> None:
     calls it is decorated with ``_restores_declaration``, so the map's
     declaration cannot outlive the command whoever calls it."""
     import ast
-    import inspect
 
-    from hypergumbo_core import cli
+    from test_cli_module_surface import cli_source_trees
 
-    trees = [ast.parse(inspect.getsource(module)) for module in cli._REEXPORTED_MODULES]
     callers: dict[str, bool] = {}
-    for fn in (node for tree in trees for node in ast.walk(tree)):
+    for fn in (node for tree in cli_source_trees() for node in ast.walk(tree)):
         if not isinstance(fn, ast.FunctionDef) or fn.name == "_load_command_substrate":
             continue
         calls = any(
