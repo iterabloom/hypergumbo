@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **487** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 199 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **83099** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20744, of which 11767 are functions, methods or classes
-- **338431** edges, test code included, by type:
-  - calls: 188317
-  - contains: 77269
-  - imports: 31047
-  - references: 19885
-  - instantiates: 15972
-  - module_attr_ref: 3380
-  - other: 2561
+- **476** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 188 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
+- **82728** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20549, of which 11671 are functions, methods or classes
+- **336724** edges, test code included, by type:
+  - calls: 187237
+  - contains: 76918
+  - imports: 30864
+  - references: 19822
+  - instantiates: 15953
+  - module_attr_ref: 3374
+  - other: 2556
 
 ## Package Architecture
 
@@ -795,17 +795,6 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.sketch_embeddings`**: Embedding-based utilities for sketch generation.
 - **`hypergumbo_core.slice`**: Graph slicing for LLM context extraction.
 - **`hypergumbo_core.spec_validator`**: Spec-vs-data validator stage (ADR-0033, INV-sugat).
-- **`hypergumbo_core.split_suggest.annotation_uses`**: Python annotations: which uses of a name are only an annotation, an...
-- **`hypergumbo_core.split_suggest.costs`**: What moving each unit out of the file would cost, per unit and per ...
-- **`hypergumbo_core.split_suggest.cycles`**: Parts that would import each other in a cycle, and what that costs.
-- **`hypergumbo_core.split_suggest.graph`**: The same-file graph between units, and each unit's outside-file fin...
-- **`hypergumbo_core.split_suggest.louvain`**: Louvain community detection, deterministic, in the standard library.
-- **`hypergumbo_core.split_suggest.members`**: Types that a proposal lists apart from their own members, and what ...
-- **`hypergumbo_core.split_suggest.partition`**: Propose parts for one file: Louvain, then hubs, orphans and small p...
-- **`hypergumbo_core.split_suggest.report`**: Build the ``split_suggest`` payload for one file of a survey.
-- **`hypergumbo_core.split_suggest.text`**: The ``split_suggest`` payload as a report a person reads in a termi...
-- **`hypergumbo_core.split_suggest.units`**: Cut one file of a survey into units: the pieces a split moves whole.
-- **`hypergumbo_core.split_suggest.unseen`**: What the proposal could not see: unresolved calls and unrecorded uses.
 - **`hypergumbo_core.started_programs`**: What a program a test started could have done that the test's own p...
 - **`hypergumbo_core.statement_diff`**: Which tests a change to a function needs, from records made BEFORE ...
 - **`hypergumbo_core.statement_narrow`**: Which tests of a local run the by-statement selector leaves out.
@@ -1139,8 +1128,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 596cf8b4d903
-  commit_count: 12017
+  commit: cd468c6ec08e
+  commit_count: 12027
   hypergumbo: 11.5.2
   python: 3.12.3
 -->
