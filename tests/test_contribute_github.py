@@ -24,13 +24,13 @@ from _forge_github_harness import (
     run_script,
 )
 
-# FORGEJO_USER deliberately DIFFERS from the fork owner ("myuser", the
+# HG_GITHUB_USER deliberately DIFFERS from the fork owner ("myuser", the
 # fake_fork_repo default) so the head-ref assertions prove the head derives from
-# FORK_SLUG (FORK_OWNER) and not from $USER/FORGEJO_USER. harness sets
+# FORK_SLUG (FORK_OWNER) and not from $USER/HG_GITHUB_USER. harness sets
 # FORGEJO_TOKEN=tok.
 # CONTRIBUTE_NO_FETCH: the upstream here is a URL nothing serves, and the run
 # would otherwise try to fetch its dev.
-_ENV = {"FORGEJO_USER": "botuser", "CONTRIBUTE_NO_FETCH": "1"}
+_ENV = {"HG_GITHUB_USER": "botuser", "CONTRIBUTE_NO_FETCH": "1"}
 
 
 def _val_after(argv, flag):
@@ -61,7 +61,7 @@ class TestGitHubGhArm:
         argv = create[0]
         assert "--repo" in argv and "up/r" in argv
         assert "--base" in argv and "dev" in argv
-        # FORK_OWNER (myuser), NOT FORGEJO_USER (botuser).
+        # FORK_OWNER (myuser), NOT HG_GITHUB_USER (botuser).
         assert "myuser:feature" in argv
         # gh pr list must use the BARE branch for --head (gh maps it to the
         # bare headRefName) and select by head repo owner in the JSON.
@@ -118,7 +118,7 @@ class TestForgejoCurlArm:
         assert "https://codeberg.org/up/r/pulls/5" in r.stdout
         posts = [c for c in calls(logs["curl"]) if c["method"] == "POST"]
         assert posts and "codeberg.org/api/v1/repos/up/r/pulls" in posts[0]["url"]
-        # PR head uses FORK_OWNER (myuser), not FORGEJO_USER (botuser).
+        # PR head uses FORK_OWNER (myuser), not HG_GITHUB_USER (botuser).
         assert '"myuser:feature"' in (posts[0]["data"] or "")
 
     def test_forgejo_existing_pr_short_circuits(self, tmp_path):
@@ -235,3 +235,36 @@ class TestGitHubFallbackWhenGhIsBrokenNotAbsent:
         subs = [c[:2] for c in _gh_calls(logs)]
         assert ["pr", "create"] in subs, f"gh arm was not taken: {subs}"
         assert "cannot complete an API request" not in r.stdout
+
+
+class TestForkOwnerSetting:
+    """The fork owner is read from HG_GITHUB_USER, the name the contributor
+    docs give, and still from FORGEJO_USER, its older name, when that is the
+    only one set."""
+
+    def _run(self, tmp_path, env):
+        repo = fake_fork_repo(tmp_path, upstream=_GH_UP)
+        bindir = bindir_with_fakes(tmp_path, gh=True)
+        r, _logs = run_script(
+            "contribute", repo, env={**env, "CONTRIBUTE_NO_FETCH": "1"}, bindir=bindir
+        )
+        return r
+
+    def test_hg_github_user_passes_the_guard(self, tmp_path):
+        r = self._run(tmp_path, {"HG_GITHUB_USER": "botuser"})
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    def test_forgejo_user_alone_still_passes_the_guard(self, tmp_path):
+        r = self._run(tmp_path, {"FORGEJO_USER": "botuser"})
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    def test_empty_hg_github_user_falls_back_to_forgejo_user(self, tmp_path):
+        # An empty new name is "unset" to the script, so the old one is read.
+        r = self._run(tmp_path, {"HG_GITHUB_USER": "", "FORGEJO_USER": "botuser"})
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    def test_neither_set_names_hg_github_user(self, tmp_path):
+        r = self._run(tmp_path, {})
+        assert r.returncode == 1
+        assert "HG_GITHUB_USER not set" in r.stdout
+        assert "FORGEJO_USER" not in r.stdout

@@ -77,7 +77,7 @@ or exported in your shell:
 
 ```bash
 HG_GITHUB_TOKEN=your-github-token   # can push to your fork and open PRs upstream
-FORGEJO_USER=your-github-username   # older name the script still reads; your GitHub username
+HG_GITHUB_USER=your-github-username
 ```
 
 A classic personal access token with the `public_repo` scope covers both.
@@ -107,7 +107,7 @@ git merge upstream/dev
 git push origin dev
 ```
 
-If you get stuck: `FORGEJO_USER not set` means the script is missing your GitHub
+If you get stuck: `HG_GITHUB_USER not set` means the script is missing your GitHub
 username, and `no forge credential` means it is missing `HG_GITHUB_TOKEN`.
 `./scripts/contribute --help` lists its options.
 
@@ -191,9 +191,8 @@ or for the tracker package:
 ## Canonical forge
 GitHub is the only forge: the code and its pull requests live there, and CI
 (Woodpecker) reports each run's result on the pull request. Some scripts
-still carry code and variable names (such as `FORGEJO_USER`) from the project's
-earlier Codeberg setup; as a contributor you need none of it beyond what this
-page tells you to set.
+still carry code and names from the project's earlier Codeberg setup; as a
+contributor you need none of it beyond what this page tells you to set.
 
 ## Testing
 
