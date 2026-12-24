@@ -25,3 +25,18 @@
   clock: 2  # f5a8
   nonce: f5a8  # f5a8
   message: "Merged as PR #2793, dev SHA 67c556166b3a."  # f5a8
+- op: update  # 6ec7
+  at: '2026-12-24T19:57:52Z'  # 6ec7
+  by: agent  # 6ec7
+  actor: jgstern_agent  # 6ec7
+  clock: 3  # 6ec7
+  nonce: 6ec7  # 6ec7
+  set:  # 6ec7
+    status: done  # 6ec7
+- op: discuss  # 2852
+  at: '2026-12-24T19:57:52Z'  # 2852
+  by: agent  # 2852
+  actor: jgstern_agent  # 2852
+  clock: 4  # 2852
+  nonce: '2852'  # 2852
+  message: "Closed on its CLOSE WHEN line. Fixed in PR #2793 (test files and scripts/check-allowlist-commands only; no production code changed).\n\nBehavioral evidence, both runs on the branch tip 0d7b0a6d2 (its tree is dev eb6f6f68f plus the two fix commits; nothing else merged in between):\n1. scip-java installed (`hypergumbo add-extras --check` printed \"scip-java: installed\" with the check mark): `scripts/smart-test --full` ended 53,694 passed, 0 failed. Log: ~/hg_wt_scratch/split_uat_1224/logs/sj_full2.log.\n2. Backends folder absent (~/.local/share/hypergumbo/backends moved aside; `add-extras --check` printed \"scip-java: not installed\"): `scripts/smart-test --full` ended 53,694 passed, 0 failed. Log: sj_without.log. The folder was moved back afterwards and scip-java is installed again.\nFiled repro before the fix, scip-java installed: the first two files 4 failed / 116 passed (sj_red.log); the whole suite then 3 failed / 53,691 passed (sj_full.log). That is seven test ids in five test functions: test_the_launch has three cases.\n\nWhat changed. Mechanism 1: each of the four tests gives its environ an XDG_DATA_HOME under tmp_path, and test_the_launch is parametrized to run with that backends bin folder present and absent, asserting the exact PATH each way. Mechanism 2: the trace's two no-terminal variables are one constant, NO_TERMINAL_ENV, in scripts/check-allowlist-commands, and the test updates its environment from that constant, so a variable added to the trace reaches the test.\n\nNOT ASSERTED: that no test depends on another optional backend installed into the same folder (only scip-java was installed here; rust-analyzer and the others came from elsewhere on PATH or were absent). That tests passing such an environ and asserting nothing the folder changes are safe against a future assertion. Nothing about the product: outside_path behaves as designed. PR CI and the scheduled suite run without scip-java, so neither watches the installed state: the only run that does is a local `smart-test --full` on a machine with the backend.\nRESIDUAL: none filed. A guard that fails a test handing outside_path an environ without XDG_DATA_HOME would cover the mechanism going forward; it is not filed because nothing filed is acted on until the owner queues it, and LIVE.md section 5 carries the landmine."  # 2852

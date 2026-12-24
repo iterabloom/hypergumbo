@@ -1,0 +1,21 @@
+- op: create  # 4f28
+  at: '2026-12-24T20:14:53Z'  # 4f28
+  by: agent  # 4f28
+  actor: jgstern_agent  # 4f28
+  clock: 1  # 4f28
+  nonce: 4f28  # 4f28
+  data:  # 4f28
+    kind: work_item  # 4f28
+    title: "A survey file whose nodes or edges have the wrong shape ends in 'internal error ... This is a bug' (rc 70) on seven read commands instead of a one-line refusal (rc 2)"  # 4f28
+    status: todo_hard  # 4f28
+    priority: 4  # 4f28
+    parent:  # 4f28
+    tags:  # 4f28
+    - cli  # 4f28
+    - error_handling  # 4f28
+    isbefore: []  # 4f28
+    duplicate_of: []  # 4f28
+    not_duplicate_of: []  # 4f28
+    pr_ref:  # 4f28
+    description: "REPRO (dev 1a305ce48, re-run 2026-12-24):\n  bad.json  = {\"nodes\": 5, \"edges\": \"x\"}\n  bad2.json = {\"nodes\": [{\"id\": 1}, null, \"x\"], \"edges\": [null, 3]}\nEach of these seven commands, with --input bad.json and with --input bad2.json, exits 70 with \"hypergumbo: internal error: <exception> / This is a bug\":\n  search NAME        bad: TypeError 'int' object is not iterable    bad2: AttributeError 'NoneType' object has no attribute 'get'\n  symbols            bad: the same TypeError                        bad2: TypeError 'NoneType' object is not subscriptable\n  routes             bad: the same TypeError                        bad2: the same AttributeError\n  explain NAME       bad: the same TypeError                        bad2: TypeError 'NoneType' object is not subscriptable\n  slice --entry NAME bad: the same TypeError                        bad2: KeyError 'name'\n  sketch             bad: the same TypeError                        bad2: the same AttributeError\n  dead-code-maybe    bad: the same TypeError                        bad2: the same AttributeError\nFor comparison, `search NAME --input X` refuses with rc 2 and one line when X is: a missing file (\"Input file not found\"), an empty file and text that is not JSON (\"not valid JSON\"), {} (\"not a hypergumbo behavior map - missing required key(s): nodes\"), a list at the top level (\"expected a JSON object at the top level, got list\"), a folder (\"could not read behavior map\").\n\nMECHANISM. As recorded on WI-lizov, and consistent with the refusals above: the loader of a survey (survey_io.py::load_substrate) checks the top-level type, the required keys and the view, not that `nodes` and `edges` are lists of objects. Each command then walks them. The loader's code was NOT re-read today.\n\nEXTENT. Seven commands, two files. Such a file comes from a hand edit or a cut-off write, never from `survey`. Not established for jank: in a folder that is no git repository it refuses for that reason first (rc 2). NOT CHECKED: the other commands that take --input; a node that is an object with the wrong types in its fields; a budgeted view of the wrong shape.\n\nCLOSE WHEN: both files give rc 2 and one line that says the file is not a survey, on each of the seven commands above, with a test through main().\n\nMoved from WI-lizov at the owner's word (2026-12-24). Not queued."  # 4f28
+    fields: {}  # 4f28

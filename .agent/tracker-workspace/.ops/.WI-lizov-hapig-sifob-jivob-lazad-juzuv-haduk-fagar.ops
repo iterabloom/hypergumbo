@@ -19,3 +19,18 @@
     pr_ref:  # 8db8
     description: "REPRO (dev ffcc7295e; files in ~/hg_wt_scratch/split_uat_1223b/edge/):\n  bad.json  = {\"nodes\": 5, \"edges\": \"x\"}\n  bad2.json = {\"nodes\": [{\"id\": 1}, null, \"x\"], \"edges\": [null, 3]}\n  hypergumbo split-suggest FILE --input bad.json  -> rc 70 \"hypergumbo: internal error: TypeError: 'int' object is not iterable / This is a bug; re-run with --debug for a full traceback.\"\n  hypergumbo split-suggest FILE --input bad2.json -> rc 70 \"internal error: AttributeError: 'NoneType' object has no attribute 'get'\" (split_suggest/units.py::file_units)\n  hypergumbo search NAME --input bad.json         -> rc 70, the same TypeError.\nFor comparison, the same loader refuses with rc 2 and one line: a missing file, a folder, an empty file, text that is not JSON, {} (\"missing required key(s): nodes\"), a list or a string at the top level, a budgeted view (\"wrong view\").\n\nMECHANISM. The loader of a survey checks the top-level type, the required keys and the view, not that `nodes` and `edges` are lists of objects. Each command then walks them.\n\nEXTENT. Two commands tried. Such a file comes from a hand edit or a cut-off write, never from `survey`. NOT CHECKED: the other read commands; a node that is an object with the wrong types in its fields.\n\nCLOSE WHEN: both files give rc 2 and a line that says the file is not a survey, on split-suggest and on search, with a test through main().\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # 8db8
     fields: {}  # 8db8
+- op: update  # 3329
+  at: '2026-12-24T20:15:41Z'  # 3329
+  by: agent  # 3329
+  actor: jgstern_agent  # 3329
+  clock: 2  # 3329
+  nonce: '3329'  # 3329
+  set:  # 3329
+    status: needs_human_review  # 3329
+- op: discuss  # 9bc2
+  at: '2026-12-24T20:15:41Z'  # 9bc2
+  by: agent  # 9bc2
+  actor: jgstern_agent  # 9bc2
+  clock: 3  # 9bc2
+  nonce: 9bc2  # 9bc2
+  message: "PARKED (owner, 2026-12-24, in session): the split-suggest workstream is parked. The command is off dev (PR #2789) and kept on branch jgstern-agent/feat/split-suggest-archive. Every open item that touches it is set to needs_human_review at the owner's word; nothing here is worked until the owner reopens the workstream.\nRESIDUAL MOVED to WI-hohik-zofik-gifah-gahut-rorot-hunat-jurul-movan: the same two files on the read commands that are on dev, re-run on dev 1a305ce48: search, symbols, routes, explain, slice, sketch and dead-code-maybe each exit 70 on both files. What stays here is the split-suggest half of the repro and of the close condition (split_suggest/units.py::file_units)."  # 9bc2
