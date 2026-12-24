@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """dead-code-maybe lists what each community framework file in the user's
-channel keeps reachable (ADR-0068, owner ruling of 2026-12-20)."""
+channel keeps reachable (ADR-0069, owner ruling of 2026-12-20)."""
 # covers: packages/hypergumbo-core/src/hypergumbo_core/community_framework_effects.py
 
 from __future__ import annotations

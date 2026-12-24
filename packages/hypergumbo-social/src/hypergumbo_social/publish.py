@@ -69,7 +69,7 @@ __all__ = [
 #: The size cap relays enforce by default; publish refuses anything larger
 #: rather than sending it to be refused.
 MAX_ENVELOPE_BYTES = 64 * 1024
-#: The smaller cap for evidence records (ADR-0068 answer 6).
+#: The smaller cap for evidence records (ADR-0069 answer 6).
 MAX_EVIDENCE_BYTES = 8 * 1024
 
 

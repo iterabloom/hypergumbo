@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Evidence records: one signed report of one experiment about one assertion.
 
-ADR-0068 section 3. A record never changes the assertion it is about; it sits
+ADR-0069 section 3. A record never changes the assertion it is about; it sits
 beside it in the mirrors at ``evidence/<subject>/<record hash>.json`` and a
 reader weighs it with their own policy. Besides the common fields
 (``envelope.py``) a record has exactly these::
@@ -35,7 +35,7 @@ sanitized     exact   yes           yes          yes           null        named
 full          exact   yes           yes          null          yes         named
 ============  ======  ============  ===========  ============  ==========  =========
 
-COUNTS ARE ROUNDED BEFORE SIGNING (ADR-0068 answer 4). A signed exact number
+COUNTS ARE ROUNDED BEFORE SIGNING (ADR-0069 answer 4). A signed exact number
 on an append-only relay can never be taken back, so at ``quantitative`` and
 ``contextual`` every count is put in a 1-2-5 bucket here, before the record
 is signed: ``[0, 0]``, ``[1, 2]``, ``[3, 5]``, ``[6, 10]``, ``[11, 20]`` ... up
@@ -60,7 +60,7 @@ installed besides the subject. ``counted`` gives only how many files of each
 family and tier, because the named list is a fingerprint: the community
 files say whom the signer follows, and a hash of one of their own files is
 the same under every key they sign with, which would link the separate keys
-ADR-0068 answer 4 recommends for separate private repositories. No level
+ADR-0069 answer 4 recommends for separate private repositories. No level
 carries a file's name or path. ``files: []`` says the run read no channel
 file, which ``null`` (not disclosed) does not. The subject's own file is
 not listed: the second run adds it to these.

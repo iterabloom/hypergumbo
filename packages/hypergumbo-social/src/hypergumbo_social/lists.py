@@ -25,7 +25,7 @@ is named (tests and the chutney job use it). Plain ``http://`` is refused:
 reads leave Tor, so the only thing protecting a reader is TLS.
 
 ADOPTED (``adopted.toml``) lists assertions the user installed one by one
-with ``social adopt``, whoever signed them (ADR-0068 section 7). Each entry
+with ``social adopt``, whoever signed them (ADR-0069 section 7). Each entry
 keeps the assertion's hash, the basis ``suggest`` showed for it (what the
 match rested on, so a name-only match can be checked again once versions are
 read) and the UTC day. ``pull`` keeps adopted assertions installed.

@@ -10755,7 +10755,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
     # also seeded — the WI-jufih dead-code-vs-coverage contradiction, disclosed
     # rather than silently absorbed.
     production_keys = set(production_symbols)
-    # ADR-0068 (owner ruling, 2026-12-20): a community framework file in the
+    # ADR-0069 (owner ruling, 2026-12-20): a community framework file in the
     # user's channel takes effect, and this lists, per file, the callables
     # reached only because it is installed, so a wrong row is easy to see.
     community_frameworks: "list[dict[str, Any]]" = []
@@ -11207,7 +11207,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                     1 for n in dead_candidates if not hangs_off[n["id"]]
                 ),
                 "withheld_reached_from_withheld": len(withheld_from_withheld),
-                # ADR-0068: callables reached only because a community
+                # ADR-0069: callables reached only because a community
                 # framework file in the user's channel is installed.
                 # Together, not summed per file: two files marking the same
                 # callable each keep nothing alone.
@@ -11319,7 +11319,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for n in withheld_from_withheld
             ],
-            # ADR-0068. ALWAYS PRESENT, empty when the user's frameworks.d
+            # ADR-0069. ALWAYS PRESENT, empty when the user's frameworks.d
             # holds no community file; one entry per such file otherwise,
             # with an empty list when it keeps nothing reachable.
             "community_frameworks": [
@@ -11334,7 +11334,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
                 }
                 for f in community_frameworks
             ],
-            # ADR-0068. ALWAYS PRESENT: what the community framework files
+            # ADR-0069. ALWAYS PRESENT: what the community framework files
             # keep reachable as a whole, including what two of them keep
             # alive between them and neither keeps alone.
             "community_frameworks_together": [
@@ -11392,7 +11392,7 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
             "  withheld, reached only from withheld code: "
             f"{len(withheld_from_withheld)}"
         )
-        # ADR-0068: shown whenever such a file is installed, so a wrong row
+        # ADR-0069: shown whenever such a file is installed, so a wrong row
         # in a file someone else wrote is easy to spot and remove.
         groups = [
             (f"community file frameworks.d/{f['file']} ({f['framework']})",

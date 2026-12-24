@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
-# ADR-0068: Shared Catalogue Knowledge Is Organized Around Assertions and Their Evidence
+# ADR-0069: Shared Catalogue Knowledge Is Organized Around Assertions and Their Evidence
 
 Status: Accepted — with the proposed answers to its open questions (owner, 2026-12-20); built in the rollout order of section 10, see "As built"
 Related: [ADR-0047](0047-catalogue-scope-and-user-visible-homes.md), [ADR-0061](0061-catalogue-tiers-for-every-family.md), `packages/hypergumbo-social/` (the envelope format in `envelope.py`)

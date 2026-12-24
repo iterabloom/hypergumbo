@@ -12,7 +12,7 @@ sits (the field and its line), and the user edits it out and runs the command
 again. The matched text itself is not printed.
 
 WHEN GITLEAKS IS MISSING (owner asked for a default, 2026-12-20; recorded in
-ADR-0068). A scan that did not happen (gitleaks not installed, could not run,
+ADR-0069). A scan that did not happen (gitleaks not installed, could not run,
 or timed out) refuses too, and says to run ``hypergumbo install-gitleaks``.
 The user can pass ``--without-secret-scan`` to publish unchecked; the command
 line then says so in the preview. The default is to refuse because publishing

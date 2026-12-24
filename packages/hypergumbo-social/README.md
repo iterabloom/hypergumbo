@@ -33,7 +33,7 @@ keeping this package separate keeps hypergumbo itself usable there.
   every relay in your relay list. A gitleaks finding refuses, naming the rule
   and the line; so does a missing gitleaks (`hypergumbo install-gitleaks`),
   unless you pass `--without-secret-scan`.
-- **Assertions and evidence** (ADR-0068). A published overlay is an
+- **Assertions and evidence** (ADR-0069). A published overlay is an
   *assertion*: its rows plus where they hold (`--applies-to`, repeatable:
   `package:ECOSYSTEM:NAME[:VERSIONS]`, `runtime:LANGUAGE[:VERSIONS]`,
   `receiver:LANGUAGE:TYPE`, `convention:LANGUAGE` or `fingerprint:SHA256`).

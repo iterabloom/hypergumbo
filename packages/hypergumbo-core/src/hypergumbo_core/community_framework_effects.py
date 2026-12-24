@@ -6,7 +6,7 @@ its whole call tree out of ``dead-code-maybe``. A shipped file is reviewed
 before it ships; a file in the user's ``frameworks.d`` that declares
 ``provenance: community`` usually came from someone else (``hypergumbo social
 pull`` installs them so). A wrong or hostile row there could mark real dead
-code as live and hide it. The owner's ruling (ADR-0068, 2026-12-20): such a
+code as live and hide it. The owner's ruling (ADR-0069, 2026-12-20): such a
 file takes effect, and ``dead-code-maybe`` lists, per file, the callables that
 would be unreached without it, so a bad row is easy to see and undo. This is
 ADR-0061's "disclosed, not withheld" for frameworks, made concrete for the one

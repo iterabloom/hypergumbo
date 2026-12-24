@@ -61,7 +61,7 @@ For goals that were considered and rejected, see [Appendix D](#appendix-d-capsul
 
 ## 2) Non-goals
 * No deep type-resolution / interprocedural dataflow correctness guarantees for all languages. Per ADR-0017, structural taint-flow analysis (call-graph BFS, labeled `approximate`) is available for all languages; DDG-backed precision extractors are added per-language where demand justifies it.
-* No accounts that hold personally identifying information, and no ratings of people or of what they contribute. (Owner ruling, 2026-12-20: the optional `hypergumbo-social` package shares catalogue knowledge under bare public keys and is within scope; see ADR-0068.)
+* No accounts that hold personally identifying information, and no ratings of people or of what they contribute. (Owner ruling, 2026-12-20: the optional `hypergumbo-social` package shares catalogue knowledge under bare public keys and is within scope; see ADR-0069.)
 * No automatic PR fixing, no code editing, no CI annotations beyond "export JSON."
 * No attempt to support every language *deeply*—broad coverage via tree-sitter (100+ languages; see [LANGUAGES.md](LANGUAGES.md)), deep call-graph extraction for a smaller set. See [§4 Supported stacks](#4-supported-stacks).
 * No incremental analysis daemon (full re-analysis is acceptable).

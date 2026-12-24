@@ -49,11 +49,11 @@ rejects it, naming the reason. There is no half-trusted state.
 DATES ARE THE SIGNERS' OWN. ``created_day`` is self-reported, so expiry bounds
 what an honest agent signs, not what a thief with the agent's key can backdate.
 Expiry is a limit on careless reuse; withdrawing a delegation early needs the
-retraction kind, defined and not yet built (ADR-0068 answer 3).
+retraction kind, defined and not yet built (ADR-0069 answer 3).
 
 THE SIGNATURE ALGORITHM IS NAMED (``sig_alg``) on every record and every
 delegation. Version 1 accepts only ``ed25519``; a later version can add or
-switch algorithms without guessing how an old record was signed (ADR-0068,
+switch algorithms without guessing how an old record was signed (ADR-0069,
 "If elliptic curves break").
 """
 

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The reader's own install policy (ADR-0068 sections 5 and 6, rollout step 3).
+"""The reader's own install policy (ADR-0069 sections 5 and 6, rollout step 3).
 
 ``$XDG_CONFIG_HOME/hypergumbo/social/policy.toml`` says which assertions
 ``pull`` installs besides those signed by followed keys. Without the file, or
 with an empty one, ``pull`` installs what followed keys sign and nothing else:
-today's behaviour, and the default ADR-0068 answer 1 chose. Following is still
+today's behaviour, and the default ADR-0069 answer 1 chose. Following is still
 the trusted-keys input and keeps its meaning; the policy can only add to it.
 
 THE FILE::
@@ -41,7 +41,7 @@ limit.
 
 Evidence from keys outside ``evidence_keys`` is shown by ``pull`` and
 ``suggest`` and counts for nothing here, because keys cost nothing to make
-(ADR-0068 section 8). Everything installed is still stamped
+(ADR-0069 section 8). Everything installed is still stamped
 ``provenance: community``; the policy decides what enters the community tier,
 never what is vouched for.
 """

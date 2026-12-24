@@ -27,4 +27,4 @@ The DbCL is not on the SPDX license list, so headers name it
 
 What `hypergumbo social` shares is catalogue data too, so its records are
 offered the same way, the database under ODbL-1.0 and its contents under
-DbCL-1.0 (ADR-0068).
+DbCL-1.0 (ADR-0069).

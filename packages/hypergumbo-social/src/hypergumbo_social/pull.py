@@ -25,18 +25,18 @@ mirror directory and :func:`collect_evidence` walks
 ``evidence/<subject>/<hash>.json``. A file whose record does not verify, or does
 not sit at the path its own content names, is rejected and counted; symlinks
 and oversized files are skipped unread. Retractions are not read: the kind is
-defined but not honoured yet (ADR-0068 answer 3). Assertions from several
+defined but not honoured yet (ADR-0069 answer 3). Assertions from several
 mirrors merge by ``(author, assertion hash)`` and evidence by its own hash, so a
 record that reached several relays counts once (:func:`merge`).
 
-EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0068 rollout step 1). Installation is
+EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0069 rollout step 1). Installation is
 unchanged: followed authors' assertions install, whatever evidence says. For
 each installed assertion the command line lists its evidence records one per
 line, by their observations (``evidence.describe``); nothing is counted,
 summed or ranked. Every valid record read, followed or not, is also kept in a
 local store (:func:`keep`) under the cache, so ``suggest`` can work offline.
 
-BEYOND FOLLOWS (ADR-0068 rollout step 3). ``install`` also takes ``extra``:
+BEYOND FOLLOWS (ADR-0069 rollout step 3). ``install`` also takes ``extra``:
 assertions the reader's policy admits on evidence (``policy.py``) or that the
 reader adopted one by one (``social adopt``), whoever signed them. The command
 line decides over the local store, not only what this pull read, so an

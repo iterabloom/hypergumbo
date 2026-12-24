@@ -2151,7 +2151,7 @@ def declared_dependency_names(repo_root: Path) -> dict[str, set[str]]:
 
     This is the profile's dependency reading made public for hypergumbo-social
     (``suggest`` matches shared assertions to a repository by these names,
-    ADR-0068 answer 5). It adds nothing to :class:`RepoProfile`, so the
+    ADR-0069 answer 5). It adds nothing to :class:`RepoProfile`, so the
     profile's schema does not change.
     """
     maven = _collect_parsed_deps(repo_root, "pom.xml", _parse_pom_xml_deps)

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The ``dead-code-before-after`` experiment behind ``social evidence dead-code``.
 
-ADR-0068 section 9: the expensive part of a contribution is an investigation
+ADR-0069 section 9: the expensive part of a contribution is an investigation
 someone has already done, so the rest should cost one command. This module
 does what the first bakeoff did by hand: run ``hypergumbo dead-code-maybe`` on
 one repository twice, without and with one assertion installed, and report

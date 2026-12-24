@@ -8,7 +8,7 @@ WHAT IT ACCEPTS (:meth:`RelayStore.accept`), cheapest check first:
 2. a v1 record whose hash and signature verify
    (:func:`hypergumbo_social.envelope.parse`);
 3. an assertion or an evidence record. Retractions are defined in the format
-   but not accepted yet (ADR-0068 answer 3: built when first needed), so a
+   but not accepted yet (ADR-0069 answer 3: built when first needed), so a
    relay refuses them rather than storing what no reader honours;
 4. for an assertion, a family hypergumbo lets users extend and a payload that
    parses as a YAML mapping (the relay does not run the family loaders:
@@ -16,7 +16,7 @@ WHAT IT ACCEPTS (:meth:`RelayStore.accept`), cheapest check first:
    schema versions); for evidence, at most ``evidence_max_bytes`` (8 KiB);
 5. under the author's daily cap (UTC): ``daily_cap`` (20) new assertions, and
    separately ``evidence_daily_cap`` (50) new evidence records, at most
-   ``evidence_subject_cap`` (5) of them about any one assertion (ADR-0068
+   ``evidence_subject_cap`` (5) of them about any one assertion (ADR-0069
    answer 6: evidence is small but frequent, and a shared cap would let it
    crowd out assertions). The caps stand in for proof-of-work and bound what
    each key adds to the mirror every reader downloads whole. They reset at
