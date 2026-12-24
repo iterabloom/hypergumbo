@@ -1,0 +1,24 @@
+Original commit body from 97b1d14ff7c84da1da4e7c50978c53798c7d8c24:
+
+Removes the four GitHub Actions workflow files that do not run, and the tests that only kept them in step with the pipelines that do. Owner's decision, 2026-12-24, governance files included.
+
+**Why they are dead.** GitHub's run list, read with `ci-debug runs --actions` on 2026-12-24: no run of `ci.yml`; the newest runs of `full-suite.yml` and `nightly.yml` are of 2026-07-23 and of `tracker-ci.yml` of 2026-06-29, each cancelled. What runs is `.woodpecker/*.yml` and `.github/workflows/release.yml`, which stays.
+
+**Commits**
+1. The per-CVE reasons for the six audit pins and the two audit ignores existed in full only in `ci.yml`; both live files pointed there. The text moves above the audit step of `.woodpecker/woodpecker.yml`, and `release.yml` points to it. No step changes.
+2. The four files are deleted. A test of a file that runs nowhere stays green when the live pipeline loses the property, so those tests go too: one whole file, five tests of `ci.yml`'s own steps, and one test or list entry in six more files. Sentences the removal made false are corrected in AGENTS.md, the ci-debug playbook, two hooks' text, `validation_ratchet.py`, `scripts/prepr`, two script comments, the token-rotation procedure and seven test docstrings.
+3. Test manifest.
+
+**Evidence**
+- `scripts/prepr`: DONE; 14,806 passed, 9 skipped, 2 xfailed (a change under `.github/` selects the whole top-level suite).
+- `tests/test_audit_ignore_lists.py` now compares `release.yml` against the per-PR pipeline: with one id added to `release.yml`'s list it fails (1 failed, 2 passed), then restored.
+- `ruff check tests/`: clean.
+
+**Not changed, each still naming a removed file**
+- `scripts/per_package_fallback.py`'s docstring gives as its reason a manifest check "in ci.yml"; whether the per-PR pipeline has that check was not established. To be filed.
+- Past-tense incident notes in `scripts/smart-test` and `scripts/catalogue_gate_terms.py`; "ported from" history in the Woodpecker files.
+- The design text of ADR-0010, ADR-0011 and ADR-0013.
+- The directory tree shown in `README.md` and `packages/hypergumbo/README.md`, and the dated capture in `docs/example-output.md`.
+- `scripts/lib/forgejo-api.sh` still matches a workflow id of `ci.yml` in the dormant Forgejo backend's answers.
+
+**Not established:** why GitHub starts no run of `ci.yml`.
