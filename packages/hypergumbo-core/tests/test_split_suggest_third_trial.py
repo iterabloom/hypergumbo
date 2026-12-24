@@ -286,3 +286,89 @@ def test_a_type_goes_to_the_facade_when_its_members_stay_in_the_file() -> None:
     d = report.build({"nodes": [*nodes, *small], "edges": edges}, "e.rs")
     part_of = {u["id"]: p["id"] for p in d["parts"] for u in p["units"]}
     assert part_of[small[0]["id"]] == "facade" and part_of[n["holder"]["id"]] == "facade"
+
+
+# ---------------------------------------------------------------- a call the survey ties elsewhere
+
+
+def unbound(src: dict[str, Any], callee: str, line: int, meta: dict[str, Any] | None = None,
+            module_path: str | None = None) -> dict[str, Any]:
+    e = {"src": src["id"], "dst": f"x:external:0-0:{callee}:external_symbol", "type": "calls",
+         "line": line, "is_resolved": False, "meta": {"callee_name": callee, **(meta or {})}}
+    if module_path is not None:
+        e["dst_ref"] = {"name": callee, "module_path": module_path}
+    return e
+
+
+def go_file() -> tuple[list[dict], dict[str, dict]]:
+    n = {"New": node("New", 10, 20, lang="go", path="viper.go"),
+         "caller": node("Viper.SafeWriteConfig", 100, 200, kind="method", lang="go", path="viper.go"),
+         "debug": node("Viper.Debug", 300, 310, kind="method", lang="go", path="viper.go"),
+         "expect": node("Parser.expect", 400, 420, kind="method", lang="go", path="viper.go")}
+    return list(n.values()), n
+
+
+@pytest.mark.parametrize(("callee", "meta", "module_path"), [
+    ("New", {"qualifier": "errors"}, "errors"),                 # errors.New(...): viper.go line 1704
+    ("New", {"qualifier": "slog"}, None),
+    ("Debug", {}, "log/slog.Logger"),                           # v.logger.Debug(...)
+    ("expect", {"receiver_type_hint": "Lexer"}, None),          # just parser.rs line 1562
+    ("expect", {"receiver_type_hint": "std::result::Result<T, E>"}, None),
+])
+def test_a_call_the_survey_ties_to_another_module_or_type_names_no_definition_here(
+        callee: str, meta: dict[str, Any], module_path: str | None) -> None:
+    """Half of the calls listed on the third trial (651 of 1,268) carried such a
+    field naming none of the candidates. They are counted, not listed, and not
+    flagged as possibly crossing."""
+    nodes, n = go_file()
+    d = report.build({"nodes": nodes, "edges": [unbound(n["caller"], callee, 150, meta, module_path)]},
+                     "viper.go")
+    calls = d["unresolved_calls"]
+    assert (calls["unresolved_calls"], calls["naming_a_definition_here"], calls["may_cross"]) == (1, 0, 0)
+    assert calls["tied_elsewhere_by_the_survey"] == 1 and calls["calls"] == []
+    assert d["summary"]["unresolved_tied_elsewhere"] == 1
+    assert "1 more shares a name with a definition here" in text.render(d)
+
+
+@pytest.mark.parametrize(("callee", "meta", "module_path", "candidate"), [
+    ("expect", {"receiver_type_hint": "Parser"}, None, "expect"),          # the candidate's own type
+    ("expect", {"receiver_type_hint": "crate::parse::Parser<'a>"}, None, "expect"),
+    ("New", {"qualifier": "viper"}, None, "New"),                          # the file's own module
+    ("New", {}, "github.com/spf13/viper", "New"),
+    ("New", {"qualifier": "Self"}, None, "New"),                           # names no other module
+    ("Debug", {"qualifier": "self"}, None, "debug"),
+    ("New", {}, None, "New"),                                              # the survey says nothing
+    ("New", {"stdlib_member_name": True}, None, "New"),                    # a shared name, not a target
+])
+def test_a_call_whose_hint_fits_a_candidate_or_says_nothing_is_still_listed(
+        callee: str, meta: dict[str, Any], module_path: str | None, candidate: str) -> None:
+    nodes, n = go_file()
+    d = report.build({"nodes": nodes, "edges": [unbound(n["caller"], callee, 150, meta, module_path)]},
+                     "viper.go")
+    calls = d["unresolved_calls"]
+    assert calls["tied_elsewhere_by_the_survey"] == 0
+    assert [c["candidates"] for c in calls["calls"]] == [[n[candidate]["id"]]]
+
+
+def test_a_hint_keeps_the_candidates_it_fits_and_drops_the_others() -> None:
+    """Two definitions share the name; the receiver's type names one owner."""
+    nodes, n = go_file()
+    other = node("Lexer.expect", 500, 520, kind="method", lang="go", path="viper.go")
+    d = report.build({"nodes": [*nodes, other], "edges": [
+        unbound(n["caller"], "expect", 150, {"receiver_type_hint": "Lexer"})]}, "viper.go")
+    (call,) = d["unresolved_calls"]["calls"]
+    assert call["candidates"] == [other["id"]]
+
+
+def test_a_method_inside_a_type_is_matched_by_its_own_owner() -> None:
+    """The candidate is a unit (the class); the hint is read against the node
+    that carries the name (its method)."""
+    cls = node("Client", 1, 90, kind="class")
+    method = node("Client.send", 10, 20, kind="method")
+    caller = node("run", 100, 120)
+    yes = report.build({"nodes": [cls, method, caller], "edges": [
+        unbound(caller, "send", 105, {"receiver_type_hint": "Client"})]}, F)
+    no = report.build({"nodes": [cls, method, caller], "edges": [
+        unbound(caller, "send", 105, {"receiver_type_hint": "socket.socket"})]}, F)
+    assert [c["candidates"] for c in yes["unresolved_calls"]["calls"]] == [[cls["id"]]]
+    assert no["unresolved_calls"]["calls"] == [] and no["unresolved_calls"]["tied_elsewhere_by_the_survey"] == 1

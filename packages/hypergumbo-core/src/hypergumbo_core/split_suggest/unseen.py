@@ -21,6 +21,24 @@ method of a top-level type stays one. An edge marked ``meta.superseded_by`` is
 the twin a second resolver pass leaves beside a resolved edge; it is skipped
 and counted.
 
+WHAT THE SURVEY ALREADY SAYS OF THE TARGET. "Not resolved" covers two things:
+a call the run could tie to nothing, and a call it tied to a symbol outside
+the repository (``errors.New`` ends at ``go:errors:0-0:New:external_symbol``).
+Three fields of the edge say what the call is on: ``dst_ref.module_path``
+(the module or type the target belongs to), ``meta.receiver_type_hint`` (the
+receiver's type) and ``meta.qualifier`` (what was written before the name).
+When one is present, a candidate stays only if the field's last name is the
+candidate's own name, its owning type, or the file's own module; a word
+that names no module (``self``, ``Self``, ``this``, ``cls``, ``super``,
+``crate``) rules nothing out. A call left with no candidate is counted
+(``tied_elsewhere_by_the_survey``) and not listed. On the third trial 651 of
+the 1,268 calls listed on 256 files were such (``errors.New`` as naming the
+file's ``New``), 504 of the 857 flagged as possibly crossing. A receiver
+typed as a base type declared elsewhere rules out an override in this file:
+that is the cost, and the count says how many calls were set aside.
+``meta.stdlib_member_name`` only says the name is also a standard one, and
+rules nothing out.
+
 KIND 2, USES NO EDGE RECORDS. Getattr dispatch, a table of callbacks, a
 string handed to a registry, a read of a module-level variable (outside
 Python): none of these is an edge, so the graph cannot count them. From the
@@ -38,7 +56,9 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, Sequence
 
-from ..member_names import member_short_name
+from pathlib import PurePosixPath
+
+from ..member_names import member_owner, member_short_name
 from .graph import CALLABLE_KINDS, Link
 from .units import FileUnits, span_of, strictly_inside
 
@@ -84,6 +104,37 @@ def _callee(edge: Mapping[str, Any]) -> str:
     return name if isinstance(name, str) else ""
 
 
+#: Words before a name that point at this file's own code, or at none.
+_NO_OTHER_MODULE: frozenset[str] = frozenset({"self", "Self", "this", "cls", "super", "crate"})
+
+
+def _last_name(dotted: str) -> str:
+    """The last name of a module path, a type or a qualifier, type arguments
+    and a package's directories aside (``log/slog.Logger`` -> ``Logger``)."""
+    return member_short_name(dotted.split("<", 1)[0].rsplit("/", 1)[-1])
+
+
+def _target(edge: Mapping[str, Any]) -> str | None:
+    """What the survey says the call is on (module docstring), if it says."""
+    ref = edge.get("dst_ref")
+    meta = edge.get("meta")
+    for said in ((ref or {}).get("module_path") if isinstance(ref, Mapping) else None,
+                 *((meta.get("receiver_type_hint"), meta.get("qualifier"))
+                   if isinstance(meta, Mapping) else ())):
+        if isinstance(said, str) and said:
+            return _last_name(said)
+    return None
+
+
+def _fits(target: str, name: str, path: str) -> bool:
+    """Whether a definition called ``name`` in file ``path`` can be what a call
+    on ``target`` reaches."""
+    owner = member_owner(name)
+    return (target in _NO_OTHER_MODULE or target == member_short_name(name)
+            or (owner is not None and target == _last_name(owner))
+            or target == PurePosixPath(path).stem)
+
+
 def inside_a_callable(nodes: Sequence[Mapping[str, Any]], fu: FileUnits) -> set[str]:
     """Ids of the file's nodes whose lines lie inside a function or method."""
     spans = {
@@ -100,14 +151,14 @@ def unresolved_calls(
     fu: FileUnits, part_of: Mapping[str, str],
 ) -> dict[str, Any]:
     """Kind 1: the file's unresolved calls, and those naming a definition here."""
-    names: dict[str, set[str]] = {}
+    names: dict[str, set[tuple[str, str]]] = {}
     unreachable = inside_a_callable(nodes, fu)
     for n in nodes:
         unit = fu.unit_of.get(str(n.get("id")))
         name = n.get("name")
         if unit is not None and isinstance(name, str) and str(n.get("id")) not in unreachable:
-            names.setdefault(short_name(name), set()).add(unit)
-    total = superseded = 0
+            names.setdefault(short_name(name), set()).add((name, unit))
+    total = superseded = elsewhere = 0
     calls: list[dict[str, Any]] = []
     for edge in edges:
         if edge.get("type") not in CALL_FAMILY or edge.get("is_resolved") is not False:
@@ -121,8 +172,15 @@ def unresolved_calls(
             continue
         total += 1
         callee = _callee(edge)
-        candidates = sorted(names.get(short_name(callee), set()) - {caller})
+        named = {(name, unit) for name, unit in names.get(short_name(callee), set())
+                 if unit != caller}
+        if not named:
+            continue
+        target = _target(edge)
+        candidates = sorted({unit for name, unit in named
+                             if target is None or _fits(target, name, fu.path)})
         if not candidates:
+            elsewhere += 1
             continue
         line = edge.get("line")
         calls.append({
@@ -135,6 +193,7 @@ def unresolved_calls(
         "unresolved_calls": total,
         "superseded_skipped": superseded,
         "naming_a_definition_here": len(calls),
+        "tied_elsewhere_by_the_survey": elsewhere,
         "may_cross": sum(1 for c in calls if c["may_cross"]),
         "calls": calls,
     }
