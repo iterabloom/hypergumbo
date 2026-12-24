@@ -1,0 +1,20 @@
+- op: create  # 78b9
+  at: '2026-12-24T03:59:38Z'  # 78b9
+  by: agent  # 78b9
+  actor: jgstern_agent  # 78b9
+  clock: 1  # 78b9
+  nonce: 78b9  # 78b9
+  data:  # 78b9
+    kind: work_item  # 78b9
+    title: "Cache eviction ranks an entry by when it was last written: a survey read today goes before one written later and never read"  # 78b9
+    status: todo_hard  # 78b9
+    priority: 4  # 78b9
+    parent:  # 78b9
+    tags:  # 78b9
+    - cache  # 78b9
+    isbefore: []  # 78b9
+    duplicate_of: []  # 78b9
+    not_duplicate_of: []  # 78b9
+    pr_ref:  # 78b9
+    description: "PURPOSE\nThe cache is bounded by soft-deleting \"least-recently-used\" entries (cli._maybe_evict_cache). What it ranks by is when an entry was last WRITTEN. A survey that read commands use every day is, for eviction, as old as the day it was made, and goes before one made later that nothing ever read.\n\nREPRO (dev 50fc02110; ~/hg_wt_scratch/split_uat_1223c/bin/lru_repro.py, which builds three entries of one repository in a scratch cache and calls cli._maybe_evict_cache with room for two)\n  entry \"read-daily\": written 3 days ago, its survey.json read a moment before the eviction\n  entry \"never-read\": written yesterday\n  entry \"newest\": written 2 hours ago (the repository's newest, never a candidate)\nObserved: \"read a moment ago, written 3 days ago: EVICTED\", \"never read, written yesterday: kept\".\n\nMECHANISM\ncli._entry_contents takes an entry's time from the modification times of the entry's folder and of what is in it. A read changes none of them, and no read command records that it used an entry (cli._discover_input_file only looks). Access times are not a substitute: most systems mount with relatime or noatime.\n\nEXTENT\nOne mechanism, every read command (they all find the survey through _discover_input_file). Not measured: how often a user's most-read survey is not also among the latest written; the repository's newest entry is never evicted, so the case needs an edited tree (each edit makes a new entry) and a return to an earlier state, or `--input` on a cached survey.\nA fix writes on a read path (a time stamp on the entry): os.utime is in scripts/check-io-allowlist's list and the write goes through safety_zones, so it is a ruled change, not a one-liner; it must not fail a read on a read-only cache.\n\nCLOSE WHEN: the repro reads \"read a moment ago ...: kept\" and \"never read ...: EVICTED\", a read command that finds a cached survey leaves a trace that eviction orders by, and a read on a cache it cannot write to still exits 0."  # 78b9
+    fields: {}  # 78b9
