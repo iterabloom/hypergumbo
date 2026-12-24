@@ -17,6 +17,14 @@ units, as do nodes whose survey carries no columns. Counted as two units, a
 variable and its function landed in different parts on two files of the
 third trial, and their lines were counted twice.
 
+Two names that each hold a value (:data:`VALUE_KINDS`) never hold each other.
+``_OPENERS, _CLOSERS = "([{<", ")]}>"`` gives each name a span that runs to
+the end of the statement, so the second lies within the first by columns,
+and they are still two definitions. On the trial's surveys that is 123
+pairs of Python variables and one of Vue props; every other pair nested by
+columns is a holder and what it holds (a type and its member, a name and
+the function assigned to it, a function and a callback in it).
+
 CONTAINERS ARE NOT UNITS. A node of kind ``file``, ``module``, ``package`` or
 ``namespace`` spans the file (or a block of it) and holds definitions rather
 than being one: its children are the units. A C# file is often one namespace
@@ -150,7 +158,13 @@ def strictly_inside(inner: tuple[int, int], outer: tuple[int, int]) -> bool:
     return outer[0] <= inner[0] and inner[1] <= outer[1] and inner != outer
 
 
-Cols = Mapping[str, tuple[int, int]]
+#: Kinds that name a value, not code and not a type: one never holds another
+#: on its own lines (module docstring, THE VERY SAME LINES).
+VALUE_KINDS: frozenset[str] = frozenset(
+    {"variable", "constant", "field", "property", "prop", "parameter"})
+
+#: Node id -> its first column, its last, and whether its kind names a value.
+Cols = Mapping[str, tuple[int, int, bool]]
 
 
 def _nested(inner: str, outer: str, spans: Mapping[str, tuple[int, int]], cols: Cols) -> bool:
@@ -159,7 +173,9 @@ def _nested(inner: str, outer: str, spans: Mapping[str, tuple[int, int]], cols: 
     if spans[inner] != spans[outer]:
         return strictly_inside(spans[inner], spans[outer])
     a, b = cols.get(inner), cols.get(outer)
-    return a is not None and b is not None and a != b and b[0] <= a[0] and a[1] <= b[1]
+    if a is None or b is None or (a[2] and b[2]):
+        return False
+    return a[:2] != b[:2] and b[0] <= a[0] and a[1] <= b[1]
 
 
 def _roots(ids: Sequence[str], spans: Mapping[str, tuple[int, int]], cols: Cols) -> list[str]:
@@ -169,7 +185,7 @@ def _roots(ids: Sequence[str], spans: Mapping[str, tuple[int, int]], cols: Cols)
     the ones it holds are found nested; the sort keeps the order fixed.
     """
     def key(i: str) -> tuple[int, int, int, int, str]:
-        first, last = cols.get(i, (0, 0))
+        first, last = cols.get(i, (0, 0, False))[:2]
         return (spans[i][0], -spans[i][1], first, -last, i)
 
     roots: list[str] = []
@@ -194,7 +210,7 @@ def file_units(nodes: Sequence[Mapping[str, Any]], path: str) -> FileUnits:
     """Cut the nodes of ``path`` into units (module docstring)."""
     by_id: dict[str, Mapping[str, Any]] = {}
     spans: dict[str, tuple[int, int]] = {}
-    cols: dict[str, tuple[int, int]] = {}
+    cols: dict[str, tuple[int, int, bool]] = {}
     no_span = 0
     stand_ins = 0
     language: str | None = None
@@ -215,7 +231,7 @@ def file_units(nodes: Sequence[Mapping[str, Any]], path: str) -> FileUnits:
         spans[node_id] = span
         first, last = (node.get("span") or {}).get("start_col"), (node.get("span") or {}).get("end_col")
         if isinstance(first, int) and isinstance(last, int):
-            cols[node_id] = (first, last)
+            cols[node_id] = (first, last, node.get("kind") in VALUE_KINDS)
         if language is None and node.get("language"):
             language = str(node.get("language"))
 

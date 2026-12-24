@@ -37,17 +37,20 @@ THE STEPS, in order.
    every group is a part.
 4. ORPHANS. A unit with no same-file link is placed after the small parts
    merge and the groups below the floor leave, so a lone orphan never keeps a
-   part alive. A TYPE whose members are units of their own (Rust, Go: a
-   method is written outside its type's lines, :mod:`.members`) goes where
-   most of its placed members are (ties: the earlier part, then the facade,
-   then the base), marked ``placed_by: members``: the struct belongs with
-   its methods before it belongs with the outside files that name it, and
-   this reads no link and moves no linked unit, so the one objective stands.
-   Any other orphan is placed by its outside fingerprint (:mod:`.graph`):
-   into the part whose units' fingerprints share the most with it (Jaccard
-   over the union; ties: the earlier part), marked ``placed_by:
-   fingerprint``. With nothing shared it goes to the ``unconnected`` part,
-   marked ``placed_by: none``.
+   part alive. An orphan that holds no unit is placed by its outside
+   fingerprint (:mod:`.graph`): into the part whose linked units'
+   fingerprints share the most with it (Jaccard over the union; ties: the
+   earlier part), marked ``placed_by: fingerprint``. With nothing shared it
+   goes to the ``unconnected`` part, marked ``placed_by: none``. A TYPE
+   whose members are units of their own (Rust, Go: a method is written
+   outside its type's lines, :mod:`.members`) is asked after those, when
+   its members are where they will be, and after a type it holds: it goes
+   where most of its placed members are (ties: the earlier part, then the
+   facade, then the base), marked ``placed_by: members``. The struct
+   belongs with its methods before it belongs with the outside files that
+   name it, and this reads no link and moves no linked unit, so the one
+   objective stands. Only a type none of whose members was placed goes by
+   its own fingerprint.
 
 Parts are numbered by their first unit's line; each is named after its
 largest unit, a hint for the reader, not a proposal of a module name.
@@ -242,15 +245,11 @@ def place(
     homes: list[tuple[tuple[int, int, int], set[str]]] = [
         ((0, first_line(m), g), m) for g, m in groups.items()]
     homes += [((1, 0, 0), facade), ((2, 0, 0), base)]
-    for unit in sorted(u.id for u in fu.units if u.id not in placed_by and u.id in (held or {})):
-        most = sorted(((-len(m & (held or {})[unit]), rank) for rank, m in homes))[0]
-        if most[0] < 0:
-            next(m for rank, m in homes if rank == most[1]).add(unit)
-            placed_by[unit] = "members"
     fingerprint_of = {g: frozenset().union(*(graph.fingerprints.get(u, frozenset()) for u in m))
                       for g, m in groups.items()}
     unconnected: set[str] = set()
-    for unit in sorted(u.id for u in fu.units if u.id not in placed_by):
+
+    def by_outside_files(unit: str) -> None:
         own = graph.fingerprints.get(unit, frozenset())
         scored = sorted(((jaccard(own, fingerprint_of[g]), g) for g in groups), key=lambda t: (-t[0], t[1]))
         if scored and scored[0][0] > 0:
@@ -259,6 +258,29 @@ def place(
         else:
             unconnected.add(unit)
             placed_by[unit] = "none"
+
+    members_of = held or {}
+    orphans = sorted(u.id for u in fu.units if u.id not in placed_by)
+    for unit in orphans:
+        if not members_of.get(unit):
+            by_outside_files(unit)
+    # A type is asked once its members are where they will be, and again
+    # after a type it holds has been placed.
+    waiting = [unit for unit in orphans if members_of.get(unit)]
+    while waiting:
+        still: list[str] = []
+        for unit in waiting:
+            most = sorted(((-len(m & members_of[unit]), rank) for rank, m in homes))[0]
+            if most[0] < 0:
+                next(m for rank, m in homes if rank == most[1]).add(unit)
+                placed_by[unit] = "members"
+            else:
+                still.append(unit)
+        if len(still) == len(waiting):
+            break
+        waiting = still
+    for unit in waiting:
+        by_outside_files(unit)
 
     parts: list[Part] = []
     for n, g in enumerate(sorted(groups, key=lambda g: (first_line(groups[g]), g)), start=1):

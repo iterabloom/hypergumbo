@@ -175,6 +175,22 @@ def test_two_fields_declared_on_one_line_stay_two_units() -> None:
     assert [u.name for u in units.file_units([a, b], F).units] == ["T._cpu", "T._os"]
 
 
+def test_names_bound_by_one_statement_stay_two_units() -> None:
+    """``_OPENERS, _CLOSERS = "([{<", ")]}>"`` (analyze/base.py): each name's
+    span runs to the end of the statement, so the second lies within the
+    first by columns. Neither holds the other: a name that holds a value
+    holds no other such name."""
+    first = cols(node("_OPENERS", 2400, 2400, kind="variable"), 0, 35)
+    second = cols(node("_CLOSERS", 2400, 2400, kind="variable"), 10, 35)
+    fu = units.file_units([first, second], F)
+    assert sorted(u.name for u in fu.units) == ["_CLOSERS", "_OPENERS"]
+    assert fu.unit_of[second["id"]] == second["id"]
+    # a function assigned to one of two fields on a line is still that field's
+    holder = cols(node("T.a", 8, 8, kind="field", lang="typescript"), 2, 40)
+    callback = cols(node("_cb_map", 8, 8, lang="typescript"), 10, 39)
+    assert [u.name for u in units.file_units([holder, callback], F).units] == ["T.a"]
+
+
 def test_same_lines_without_columns_stay_two_units() -> None:
     """A survey with no columns cannot say which holds which."""
     a, b = node("a", 5, 9, kind="variable"), node("b", 5, 9)
@@ -286,6 +302,72 @@ def test_a_type_goes_to_the_facade_when_its_members_stay_in_the_file() -> None:
     d = report.build({"nodes": [*nodes, *small], "edges": edges}, "e.rs")
     part_of = {u["id"]: p["id"] for p in d["parts"] for u in p["units"]}
     assert part_of[small[0]["id"]] == "facade" and part_of[n["holder"]["id"]] == "facade"
+
+
+def _used_by_the_user_of(nodes: list[dict], target: dict, *units: dict) -> list[dict]:
+    """Edges from one outside file into ``target`` and into each of ``units``:
+    the units share that file with ``target``'s part and are placed there."""
+    user = node("user", 1, 5, lang="rust", path="user.rs")
+    nodes.append(user)
+    return [edge(user, x) for x in (target, *units)]
+
+
+def test_a_type_follows_members_the_outside_files_placed() -> None:
+    """ripgrep sink.rs: SinkFinish had no link and its two methods none
+    either; the methods went to part-1 by the outside files that use them
+    and the struct stayed ``unconnected``, asked before they were placed."""
+    nodes, edges, n = rust_type()
+    sink = node("Sink", 2000, 2003, kind="struct", lang="rust", path="e.rs")
+    methods = [node(f"Sink::m{i}", 2010 + i * 10, 2019 + i * 10, kind="method", lang="rust",
+                    path="e.rs") for i in range(2)]
+    edges += [edge(sink, m, "contains") for m in methods]
+    edges += _used_by_the_user_of(nodes, n["b"][0], *methods)
+    d = report.build({"nodes": [*nodes, sink, *methods], "edges": edges}, "e.rs")
+    by = {u["id"]: (p["id"], u["placed_by"]) for p in d["parts"] for u in p["units"]}
+    assert by[methods[0]["id"]] == by[methods[1]["id"]] == ("part-2", "fingerprint")
+    assert by[sink["id"]] == ("part-2", "members")
+    assert d["types_apart"]["types"] == [t for t in d["types_apart"]["types"] if t["name"] == "Engine"]
+
+
+def test_members_the_outside_files_placed_count_toward_where_the_type_goes() -> None:
+    """caddy httptransport.go: HTTPTransport sat in the facade with 5 of its
+    methods while 8 were in part-1, four of them placed after it was."""
+    nodes, edges, n = rust_type()                    # three members in each part: a tie
+    more = [node(f"Engine::late{i}", 3000 + i * 10, 3009 + i * 10, kind="method", lang="rust",
+                 path="e.rs") for i in range(2)]
+    edges += [edge(n["holder"], m, "contains") for m in more]
+    edges += _used_by_the_user_of(nodes, n["b"][0], *more)
+    d = report.build({"nodes": [*nodes, *more], "edges": edges}, "e.rs")
+    by = {u["id"]: (p["id"], u["placed_by"]) for p in d["parts"] for u in p["units"]}
+    # (the type's first line makes its part the first one)
+    assert by[n["holder"]["id"]] == (by[n["b"][0]["id"]][0], "members")
+    assert by[n["holder"]["id"]][0] != by[n["a"][0]["id"]][0]
+
+
+def test_a_type_inside_a_type_is_placed_before_the_one_that_holds_it() -> None:
+    """The outer type is asked first (its id sorts first) and has no placed
+    member yet; once the inner one is with its method, the outer follows."""
+    nodes, edges, n = rust_type()
+    outer = node("Outer", 5, 6, kind="struct", lang="rust", path="e.rs")
+    inner = node("Outer::Inner", 7, 8, kind="struct", lang="rust", path="e.rs")
+    method = node("Outer::Inner::run", 5000, 5099, kind="method", lang="rust", path="e.rs")
+    assert outer["id"] < inner["id"]
+    edges += [edge(outer, inner, "contains"), edge(inner, method, "contains"),
+              edge(method, n["b"][0])]
+    d = report.build({"nodes": [*nodes, outer, inner, method], "edges": edges}, "e.rs")
+    by = {u["id"]: (p["id"], u["placed_by"]) for p in d["parts"] for u in p["units"]}
+    assert by[inner["id"]] == by[outer["id"]] == (by[method["id"]][0], "members")
+
+
+def test_a_type_whose_members_are_nowhere_goes_by_its_own_outside_files() -> None:
+    nodes, edges, n = rust_type()
+    lone = node("Lone", 2000, 2003, kind="struct", lang="rust", path="e.rs")
+    member = node("Lone::m", 2010, 2019, kind="method", lang="rust", path="e.rs")
+    edges += [edge(lone, member, "contains")]
+    edges += _used_by_the_user_of(nodes, n["b"][0], lone)
+    d = report.build({"nodes": [*nodes, lone, member], "edges": edges}, "e.rs")
+    by = {u["id"]: (p["id"], u["placed_by"]) for p in d["parts"] for u in p["units"]}
+    assert by[lone["id"]] == ("part-2", "fingerprint") and by[member["id"]] == ("unconnected", "none")
 
 
 # ---------------------------------------------------------------- a call the survey ties elsewhere
