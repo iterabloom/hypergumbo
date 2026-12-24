@@ -627,7 +627,7 @@ def extract_linker_howto() -> str:
         "```python\n"
         f"{code_block}\n"
         "```\n\n"
-        "3. Import the module in `cli.py`'s block of side-effect imports "
+        "3. Import the module in `hypergumbo_core/all_linkers.py` "
         "(`import hypergumbo_core.linkers.<name> as _<name>_linker  # noqa: F401`); "
         "the decorator runs only when something imports the module\n"
         "4. Add tests in `packages/hypergumbo-core/tests/test_<name>_linker.py`"

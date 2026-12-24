@@ -212,12 +212,26 @@ def test_edge_rct_critical_fields_present() -> None:
 
 
 def test_run_behavior_map_canonical_import_path() -> None:
-    """``run_behavior_map`` is importable from ``hypergumbo_core.cli``."""
+    """``run_behavior_map`` is importable from ``hypergumbo_core.cli``.
+
+    The import path is the surface the variants attach by. The function is
+    DEFINED in ``hypergumbo_core.commands.survey`` (as ``run_survey``, of
+    which ``run_behavior_map`` is the alias) and ``cli`` re-exports it: both
+    names, from either module, are one object.
+    """
+    from hypergumbo_core import cli
     from hypergumbo_core.cli import run_behavior_map
-    assert run_behavior_map.__module__ == "hypergumbo_core.cli", (
+    from hypergumbo_core.commands import survey
+    assert run_behavior_map is cli.run_survey, (
+        "hypergumbo_core.cli.run_behavior_map is no longer the driver "
+        "cli.run_survey; RCT variants drive analysis through this name. "
+        "Coordinate before merging."
+    )
+    assert run_behavior_map is survey.run_survey is survey.run_behavior_map
+    assert run_behavior_map.__module__ == "hypergumbo_core.commands.survey", (
         f"run_behavior_map moved to {run_behavior_map.__module__!r}; "
-        "RCT variants drive analysis through this function. Coordinate "
-        "before merging the relocation."
+        "RCT variants drive analysis through this function, imported from "
+        "hypergumbo_core.cli. Coordinate before merging the relocation."
     )
 
 

@@ -89,8 +89,8 @@ Roles live on ``meta["framework_role"]``, not ``Symbol.kind``
 
 Why This Design
 ---------------
-- Adding a new linker needs the linker file plus one side-effect import
-  line in cli.py's linker-import block (registration happens at import
+- Adding a new linker needs the linker file plus one import line in
+  ``hypergumbo_core/all_linkers.py`` (registration happens at import
   time; nothing discovers linker modules automatically)
 - No need to edit run_survey(): dispatch loops over whatever registered
 - Linkers can specify their own ordering priority and gating
@@ -138,11 +138,11 @@ In a linker module:
         return LinkerResult(symbols=symbols, edges=edges, run=run)
 
 The decorator runs only when the module is imported: add it to
-``cli.py``'s block of side-effect linker imports.
+``hypergumbo_core/all_linkers.py``.
 
-In cli.py:
+In ``commands/survey.py``:
 
-    from .linkers.registry import get_all_linkers, run_all_linkers, LinkerContext
+    from ..linkers.registry import get_all_linkers, run_all_linkers, LinkerContext
 
     ctx = LinkerContext(repo_root=repo_root, symbols=all_symbols, ...)
     results = run_all_linkers(ctx)
@@ -1191,7 +1191,7 @@ def run_all_linkers(
     # Lift the analyzer skip codes once, so a silent linker can tell a
     # prerequisite that was ABSENT FROM THE REPO from one that was BLOCKED BY
     # THE TOOLCHAIN (WI-dabup / ADR-0056 W3). run_all_analyzers has fully
-    # populated `limits` by the time linkers dispatch (cli.py runs them in
+    # populated `limits` by the time linkers dispatch (``run_survey`` runs them in
     # that order), so this map is complete rather than racing the passes it
     # describes. Falls back to the caller's own map when no Limits sink was
     # supplied, so a direct caller can still exercise the path.

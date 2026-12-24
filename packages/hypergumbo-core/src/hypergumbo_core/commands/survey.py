@@ -89,6 +89,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, TYPE_CHECKING, TypeVar, cast
 
+from .. import all_linkers  # noqa: F401 - registers the linkers run_survey runs
 from .. import run_status
 from ..analyze.all_analyzers import run_all_analyzers
 from ..analyze.base import (
@@ -1415,5 +1416,3 @@ def run_survey(
 # window-close. Assignment (not a wrapper) so the
 # signature and introspection stay identical.
 run_behavior_map = run_survey
-# Its public path, which tests/test_rct_public_api_pinned.py holds it to.
-run_behavior_map.__module__ = "hypergumbo_core.cli"
