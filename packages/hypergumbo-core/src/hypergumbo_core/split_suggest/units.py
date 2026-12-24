@@ -7,6 +7,16 @@ span (a method in its class, a field in its struct, a nested function) rolls
 up to the outermost node that holds it, because moving a member without its
 type is not a split of the file, it is a change of the type.
 
+THE VERY SAME LINES. Two nodes can cover exactly the same lines: a variable
+and the function assigned to it (``const ajax = (() => { ... })()``), an enum
+written on one line and its values. Lines cannot say which holds which, so
+the columns do: the node whose columns lie within the other's is nested in
+it, and they are one unit, named after the outer one. Two nodes on the same
+lines whose columns do not nest (two fields declared on one line) stay two
+units, as do nodes whose survey carries no columns. Counted as two units, a
+variable and its function landed in different parts on two files of the
+third trial, and their lines were counted twice.
+
 CONTAINERS ARE NOT UNITS. A node of kind ``file``, ``module``, ``package`` or
 ``namespace`` spans the file (or a block of it) and holds definitions rather
 than being one: its children are the units. A C# file is often one namespace
@@ -26,14 +36,29 @@ sits, including a route the materializer gives the whole file's span.
 THE ONE-TYPE FILE. In Java, C# and PHP a file is usually one class, so the
 file has one unit and nothing to cut. When one unit covers at least
 :data:`DOMINANT_SHARE` of the lines the units cover, is of a kind that holds
-members (:func:`openable_kinds`) and holds at least two direct children, the
-type is opened: its direct children become units, and the type itself stays
-as a unit of its own (its declaration, its header lines). A split then
-proposes moving members into new types, which is the only split such a file
-has. The opened types are reported (``opened_types``), because that proposal
-changes a type, not a module, and every unit that came out of one is tied to
-the outermost type it came out of (``owner_of``). The test repeats until no
-unit dominates (a class whose one inner class holds everything opens twice).
+members (:func:`openable_kinds`) and holds at least two direct children that
+could move, the type is opened: those children become units, and the type
+itself stays as a unit of its own (its declaration, its header lines). A
+split then proposes moving members into new types, which is the only split
+such a file has. The opened types are reported (``opened_types``), because
+that proposal changes a type, not a module, and every unit that came out of
+one is tied to the outermost type it came out of (``owner_of``). The test
+repeats until no unit dominates (a class whose one inner class holds
+everything opens twice).
+
+A CONSTRUCTOR DOES NOT COME OUT. The code that runs on construction
+(:func:`..symbol_kinds.is_initializer`: the ``constructor`` kind, a method
+with the language's reserved name, in C++ the member named after its class)
+cannot move to a helper type: it is what makes the type. It stays in the
+opened type's own unit, with its lines and its links. Listed as a member it
+sat in another part than its type for 554 of 1,969 constructors on the third
+trial's files.
+
+DOMINANT IS SAID OVER THE LINES IN DEFINITIONS, the total the report prints
+it against: once a type is opened its own lines (its span less its members)
+count in that total, so a member that holds 80% of the members' lines and
+half of the lines in definitions is not named. Tested over the members
+alone, 73 of 7,288 files of the third trial named one below the threshold.
 
 A FUNCTION IS NEVER OPENED, whatever share of the file it covers: a nested
 function reads its enclosing function's locals and cannot move to another
@@ -52,7 +77,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
-from ..symbol_kinds import container_kind_names
+from ..symbol_kinds import container_kind_names, is_initializer
 
 #: Kinds that hold definitions rather than being one.
 CONTAINER_KINDS: frozenset[str] = frozenset({"file", "module", "package", "namespace"})
@@ -125,29 +150,51 @@ def strictly_inside(inner: tuple[int, int], outer: tuple[int, int]) -> bool:
     return outer[0] <= inner[0] and inner[1] <= outer[1] and inner != outer
 
 
-def _roots(ids: Sequence[str], spans: Mapping[str, tuple[int, int]]) -> list[str]:
-    """The ids not nested inside another id's span, in line order.
+Cols = Mapping[str, tuple[int, int]]
 
-    Two nodes with the same span (an analyzer that records a decorated
-    function and its decorator line together) are both roots; the sort keeps
-    the order fixed.
+
+def _nested(inner: str, outer: str, spans: Mapping[str, tuple[int, int]], cols: Cols) -> bool:
+    """Whether ``inner`` lies inside ``outer``: by lines, and for two nodes on
+    the very same lines by columns (module docstring)."""
+    if spans[inner] != spans[outer]:
+        return strictly_inside(spans[inner], spans[outer])
+    a, b = cols.get(inner), cols.get(outer)
+    return a is not None and b is not None and a != b and b[0] <= a[0] and a[1] <= b[1]
+
+
+def _roots(ids: Sequence[str], spans: Mapping[str, tuple[int, int]], cols: Cols) -> list[str]:
+    """The ids not nested inside another id, in line order.
+
+    Among nodes on the very same lines the widest by columns comes first, so
+    the ones it holds are found nested; the sort keeps the order fixed.
     """
-    ordered = sorted(ids, key=lambda i: (spans[i][0], -spans[i][1], i))
+    def key(i: str) -> tuple[int, int, int, int, str]:
+        first, last = cols.get(i, (0, 0))
+        return (spans[i][0], -spans[i][1], first, -last, i)
+
     roots: list[str] = []
-    for node_id in ordered:
-        if not any(strictly_inside(spans[node_id], spans[r]) for r in roots):
+    for node_id in sorted(ids, key=key):
+        if not any(_nested(node_id, r, spans, cols) for r in roots):
             roots.append(node_id)
     return roots
 
 
-def _members(root: str, ids: Sequence[str], spans: Mapping[str, tuple[int, int]]) -> list[str]:
-    return [i for i in ids if strictly_inside(spans[i], spans[root])]
+def _members(root: str, ids: Sequence[str], spans: Mapping[str, tuple[int, int]],
+             cols: Cols) -> list[str]:
+    return [i for i in ids if i != root and _nested(i, root, spans, cols)]
+
+
+def _makes_its_type(node: Mapping[str, Any]) -> bool:
+    """Whether the node is the code that runs on construction (module docstring)."""
+    return is_initializer(
+        str(node.get("kind") or ""), str(node.get("name") or ""), str(node.get("language") or ""))
 
 
 def file_units(nodes: Sequence[Mapping[str, Any]], path: str) -> FileUnits:
     """Cut the nodes of ``path`` into units (module docstring)."""
     by_id: dict[str, Mapping[str, Any]] = {}
     spans: dict[str, tuple[int, int]] = {}
+    cols: dict[str, tuple[int, int]] = {}
     no_span = 0
     stand_ins = 0
     language: str | None = None
@@ -166,36 +213,44 @@ def file_units(nodes: Sequence[Mapping[str, Any]], path: str) -> FileUnits:
             continue
         by_id[node_id] = node
         spans[node_id] = span
+        first, last = (node.get("span") or {}).get("start_col"), (node.get("span") or {}).get("end_col")
+        if isinstance(first, int) and isinstance(last, int):
+            cols[node_id] = (first, last)
         if language is None and node.get("language"):
             language = str(node.get("language"))
 
     ids = sorted(spans)
-    pending = _roots(ids, spans)
+    pending = _roots(ids, spans, cols)
     leaders: dict[str, list[str]] = {}
     opened: list[str] = []
+    #: Opened type -> its constructors, which stay in its own unit.
+    kept: dict[str, set[str]] = {}
     owner_of: dict[str, str] = {}
     dominant: str | None = None
     openable = openable_kinds()
     while True:
-        groups = {r: _members(r, ids, spans) for r in pending}
+        groups = {r: _members(r, ids, spans, cols) for r in pending}
         total = sum(spans[r][1] - spans[r][0] + 1 for r in pending)
         big = max(pending, key=lambda r: (spans[r][1] - spans[r][0], r), default=None)
         if big is None:
             break
         big_lines = spans[big][1] - spans[big][0] + 1
-        children = _roots(groups[big], spans)
+        children = _roots(groups[big], spans, cols)
+        makes = [c for c in children if _makes_its_type(by_id[c])]
+        moving = [c for c in children if c not in makes]
         dominates = big_lines / total >= DOMINANT_SHARE
-        if not dominates or by_id[big].get("kind") not in openable or len(children) < 2:
+        if not dominates or by_id[big].get("kind") not in openable or len(moving) < 2:
             if dominates:
                 dominant = big
             for root in pending:
                 leaders[root] = [root] + groups[root]
             break
         opened.append(big)
-        leaders[big] = [big]
+        kept[big] = set(makes)
+        leaders[big] = [big] + [n for c in makes for n in [c] + _members(c, ids, spans, cols)]
         owner = owner_of.setdefault(big, big)
-        owner_of.update(dict.fromkeys(children, owner))
-        pending = [r for r in pending if r != big] + children
+        owner_of.update(dict.fromkeys(moving, owner))
+        pending = [r for r in pending if r != big] + moving
 
     units: list[Unit] = []
     unit_of: dict[str, str] = {}
@@ -207,7 +262,7 @@ def file_units(nodes: Sequence[Mapping[str, Any]], path: str) -> FileUnits:
         if is_opened:
             covered = sum(
                 spans[c][1] - spans[c][0] + 1
-                for c in _roots(_members(root, ids, spans), spans)
+                for c in _roots(_members(root, ids, spans, cols), spans, cols) if c not in kept[root]
             )
             lines = max(1, lines - covered)
         unit = Unit(
@@ -218,6 +273,14 @@ def file_units(nodes: Sequence[Mapping[str, Any]], path: str) -> FileUnits:
         units.append(unit)
         for node_id in leaders[root]:
             unit_of[node_id] = root
+    # One denominator for "dominant": the lines in definitions, the opened
+    # types' own lines among them. The loop above tests the roots still
+    # pending, which is the right total for opening a type and the wrong one
+    # for the sentence the report prints (ADR-0068 section 2).
+    in_definitions = sum(u.lines for u in units)
+    if dominant is not None and next(
+            u.lines for u in units if u.id == dominant) / in_definitions < DOMINANT_SHARE:
+        dominant = None
     return FileUnits(
         path=path, language=language, units=units, unit_of=unit_of,
         opened_types=[str(by_id[o].get("name") or o) for o in opened], no_span=no_span,

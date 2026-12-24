@@ -392,10 +392,10 @@ def test_members_apart_reads_only_contains_edges_from_a_type_that_is_a_unit() ->
              edge(holder, node("far", 1, 2, path="other.rs"), "contains"),
              edge(holder, holder, "contains"),
              {"src": 3, "dst": None, "type": "contains"}]
-    got = members.apart(edges + noise, fu, part_of)
+    got = members.apart(members.held(edges + noise, fu), fu, part_of)
     assert [(t["name"], t["members"], t["members_elsewhere"]) for t in got] == [("Parser", 6, 1)]
     fu.units[0].opened = True
-    assert members.apart(edges, fu, part_of) == []
+    assert members.apart(members.held(edges, fu), fu, part_of) == []
 
 
 # ---------------------------------------------------------------- the members of one opened type
@@ -423,8 +423,9 @@ def test_a_cycle_between_members_of_one_opened_type_is_no_import_cycle() -> None
     assert owners["Executor"] is None
     assert set(owners.values()) == {None, nodes[0]["id"]}
     out = text.render(payload)
-    assert ("Opened into their members: Executor. A part that holds members of an opened "
-            "type would be a new type (a helper, a mixin), not a module.") in out
+    assert ("Opened into their members: Executor. Its own declaration and constructors stay in "
+            "the file (the facade), with what uses them. A part that holds members of an opened "
+            "type would be a new type (a helper, a mixin).\n") in out
 
 
 def test_a_cycle_that_also_runs_through_a_module_level_function_keeps_the_modules_cost() -> None:
@@ -442,7 +443,7 @@ def test_where_a_part_is_a_type_already_the_report_adds_nothing() -> None:
     payload = report.build({"nodes": nodes, "edges": edges}, F)
     assert payload["cycles"][0]["consequence"] == "none"
     out = text.render(payload)
-    assert "Opened into their members: Executor.\n" in out and "would be a new type" not in out
+    assert "with what uses them.\n" in out and "would be a new type" not in out
 
 
 def test_a_type_opened_inside_an_opened_type_belongs_to_the_outer_one() -> None:

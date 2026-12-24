@@ -303,8 +303,9 @@ def test_text_report_lists_opened_types_long_lists_and_escapes_names() -> None:
         f"m{i}\x1b" for i in range(12))
     edges = [unresolved(nodes[1], "Big"), unresolved(nodes[2], "q")]
     payload = report.build({"nodes": nodes, "edges": edges}, F, source=source)
-    payload["parts"][0]["units"][0]["costs"]["outside_user_files"] = 1
-    for u in payload["parts"][0]["units"][:10]:
+    members = next(p for p in payload["parts"] if p["role"] == "unconnected")["units"]
+    members[0]["costs"]["outside_user_files"] = 1
+    for u in members[:10]:
         u["costs"]["decorators"] = 1
     out = text.render(payload)
     assert "Opened into their members: Big." in out
