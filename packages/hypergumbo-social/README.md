@@ -63,6 +63,9 @@ keeping this package separate keeps hypergumbo itself usable there.
   catalogue home as `community`-tier files. Under each installed assertion it
   lists the evidence records about it, one line each. Every valid record it
   read is also kept in `$XDG_CACHE_HOME/hypergumbo/social/store/`.
+- **Git sources.** `pull` also reads ordinary Git repositories that hold signed
+  records, with no relay and no onion address involved. See
+  [Git sources](#git-sources) below.
 
 ## Network behaviour: everything this package sends, and to where
 
@@ -73,17 +76,20 @@ command named.
 | Command | Sends | To | Over |
 |---|---|---|---|
 | `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, your role (and, for an agent key, the delegations to its person), the parent hashes, where it applies (`--applies-to`), the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
-| `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list | HTTPS (or `file://` for local tests) |
+| `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list and each Git source you listed (`social sources list`) | HTTPS (or `file://` for local tests) |
 | `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
-| `social init`, `whoami`, `follow`, `unfollow`, `following`, `relays ...` | Nothing | — | No network |
+| `social init`, `whoami`, `follow`, `unfollow`, `following`, `relays ...`, `sources ...` | Nothing | — | No network |
 
 What is **never** sent: anything from the repository you analyse, any survey,
-sketch or behavior map, your follow list, your relay list, your private key,
-any file other than the one overlay you named, and your IP address to a relay
-(publishing only goes over Tor).
+sketch or behavior map, your follow list, your relay list, your list of Git
+sources, your private key, any file other than the one overlay you named, and
+your IP address to a relay (publishing only goes over Tor). Reading does not go
+over Tor: the host of a mirror or Git source sees your IP address, as with any
+`git clone`.
 
-No relay address and no mirror URL ships in this package: there is no default
-relay list. Relays come only from your own `social relays add`. A shipped list
+No relay address, mirror URL or Git source ships in this package: there is no
+default list of either. Relays come only from your own `social relays add`, and
+Git sources only from your own `social sources add`. A shipped relay list
 would be hard-coded onion addresses, and would make its author an authority in
 a network meant to have none. The PyPI release is never used to host overlays.
 
@@ -127,6 +133,9 @@ hypergumbo social following
 hypergumbo social relays add <56-char>.onion [--mirror https://...]
 hypergumbo social relays remove <address>
 hypergumbo social relays list
+hypergumbo social sources add https://... [--label TEXT]
+hypergumbo social sources remove <url>
+hypergumbo social sources list
 hypergumbo social init --agent              # an agent key, for a person to delegate to
 hypergumbo social delegate AGENT_KEY [--days N] [--out FILE]
 hypergumbo social accept-delegation FILE
@@ -222,6 +231,56 @@ and stays in both runs. Core's `dead-code-maybe` already lists
 `community_frameworks_together` in one run, for framework rows that match a
 definition; this second run also covers `usage:` rows and community files in
 the other analysis channels. Shipped community rows load in both runs.
+
+## Git sources
+
+A Git source is an ordinary Git repository that holds signed records, for
+example one that a project keeps on a forge and that people add to by pull
+request. The records sit at the same paths as in a relay's mirror, from the top
+of the repository: `feeds/<author>/<assertion hash>.json` and
+`evidence/<assertion hash>/<record hash>.json`. Other files are ignored.
+
+**List one and pull from it.** You need no relay for this:
+
+```
+hypergumbo social sources add https://example.org/project/overlays.git --label "project X"
+hypergumbo social follow <pubkey>
+hypergumbo social pull --from-git
+```
+
+The URL must be `https://` (or `file://` for a repository on your own
+machine). `pull --from-git` reads every relay mirror and every Git source you
+listed, and goes ahead with those that answered. It reads the branch the
+repository's `HEAD` names.
+
+**Listing a source trusts nobody.** Its records are checked exactly as those
+from a relay's mirror are (signature, path, size), and only what your follows,
+your adoptions and your policy admit is installed. That the project merged a
+record does not count as a reason. If a source's history is rewritten, `pull`
+refuses it and says which cached copy to delete if you accept the new history.
+
+**Contribute to one.** hypergumbo never pushes to a Git source. Write the signed
+record into your own checkout of the repository, then follow the project's own
+review process:
+
+```
+hypergumbo social publish overlay.yaml --family frameworks \
+    --applies-to "package:pypi:django:>=4" --to-dir path/to/checkout
+cd path/to/checkout
+git add feeds                              # evidence, for an evidence record
+git commit
+```
+
+`--to-dir` needs no relay and sends nothing. Everything else is as for
+`--via-tor`: the overlay is checked, scanned with gitleaks, shown to you with
+the statement you sign, and written only if you agree.
+`social evidence dead-code ... --to-dir path/to/checkout` does the same for an
+evidence record.
+
+Contributing this way is **not anonymous**: your commit carries your Git name
+and email address, and a pull request your account on the forge, next to your
+public key. That links the key to you everywhere else it is used. Use a separate
+key, or `--via-tor`, if that matters to you.
 
 ## Running a relay
 

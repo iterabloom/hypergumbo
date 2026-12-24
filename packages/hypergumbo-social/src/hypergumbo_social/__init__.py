@@ -9,7 +9,9 @@ relay list. Each relay is a small program anyone can run
 batches, to a git repository it pushes to an ordinary clearnet mirror. A
 reader clones every listed mirror whole, keeps the envelopes of the authors
 they follow, and installs them into their catalogue home as community-tier
-files that can add detections but never vouch for anything.
+files that can add detections but never vouch for anything. A reader can also
+list plain Git repositories that hold such envelopes (Git sources), which are
+read the same way and never published to.
 
 WHY IT IS SHAPED THIS WAY. Tor carries only writes, so Tor's load grows with
 the number of writers and not readers; readers fetch whole mirrors, so a fetch

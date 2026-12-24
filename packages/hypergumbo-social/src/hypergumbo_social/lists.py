@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The user's two lists: authors they follow, and relays they use.
+"""The user's lists: authors they follow, relays and Git sources they use,
+assertions they adopted.
 
 FOLLOWS (``follows.toml``) is the MVP's only trust allowlist. ``pull`` installs
 overlays from followed keys and ignores everything else in a mirror. A key is
@@ -15,13 +16,21 @@ package: a shipped list would be hard-coded onion addresses, which supply-chain
 scanners flag, and would make whoever wrote it a de facto authority in a
 network meant to have none. Users add relays by hand.
 
+SOURCES (``sources.toml``) are ordinary Git repositories that ``pull`` reads
+and nothing else: a project that keeps signed records in a repository on a
+forge, say, contributed by pull request. Each entry is the repository's URL
+and, optionally, the user's own label for it. A source holds records at the
+same paths as a relay's mirror, and is read exactly like one; it needs no onion
+address, because this tool never publishes to a source. Being listed grants no
+trust: a source says where to read, FOLLOWS says whom to believe.
+
 ONION ADDRESSES ARE CHECKED IN FULL, not only for length: a v3 address is the
 base32 of ``pubkey (32) | checksum (2) | version (1)``, with the checksum being
 the first two bytes of ``SHA3-256(".onion checksum" | pubkey | version)``.
 Checking it turns a mistyped address into an error at ``relays add`` instead of
-a silent publish failure later. Mirror URLs must be ``https://``; ``file://``
-is accepted too, because it never leaves the machine and is how a local mirror
-is named (tests and the chutney job use it). Plain ``http://`` is refused:
+a silent publish failure later. Mirror and source URLs must be ``https://``;
+``file://`` is accepted too, because it never leaves the machine and is how a
+local one is named (tests and the chutney job use it). Plain ``http://`` is refused:
 reads leave Tor, so the only thing protecting a reader is TLS.
 
 ADOPTED (``adopted.toml``) lists assertions the user installed one by one
@@ -58,17 +67,21 @@ __all__ = [
     "Follow",
     "ListError",
     "Relay",
+    "Source",
     "add_adopted",
     "add_follow",
     "add_relay",
+    "add_source",
     "is_onion_v3",
     "onion_address_for",
     "read_adopted",
     "read_follows",
     "read_relays",
+    "read_sources",
     "remove_adopted",
     "remove_follow",
     "remove_relay",
+    "remove_source",
 ]
 
 
@@ -93,6 +106,12 @@ class Adopted:
 class Relay:
     address: str
     mirror: str = ""  # "" means publish-only
+
+
+@dataclass(frozen=True)
+class Source:
+    url: str
+    label: str = ""  # the user's own note about the repository
 
 
 def _read_table(path: Path, table: str) -> List[Dict[str, str]]:
@@ -228,9 +247,9 @@ def is_onion_v3(address: str) -> bool:
     return version == b"\x03" and checksum == _onion_checksum(pubkey, version)
 
 
-def _check_mirror(url: str) -> None:
+def _check_url(url: str, what: str = "mirror") -> None:
     if not (url.startswith("https://") or url.startswith("file://")):
-        raise ListError(f"mirror {url!r} must be an https:// (or local file://) URL")
+        raise ListError(f"{what} {url!r} must be an https:// (or local file://) URL")
 
 
 def read_relays(path: Path) -> List[Relay]:
@@ -242,7 +261,7 @@ def read_relays(path: Path) -> List[Relay]:
             raise ListError(f"{path}: malformed onion address {address!r}")
         mirror = str(row.get("mirror", ""))
         if mirror:
-            _check_mirror(mirror)
+            _check_url(mirror)
         out.append(Relay(address, mirror))
     return out
 
@@ -259,7 +278,7 @@ def add_relay(path: Path, address: str, mirror: Optional[str] = None) -> bool:
             f"with a valid checksum)")
     mirror = (mirror or "").strip()
     if mirror:
-        _check_mirror(mirror)
+        _check_url(mirror)
     relays = read_relays(path)
     existing = next((r for r in relays if r.address == address), None)
     if existing == Relay(address, mirror):
@@ -280,3 +299,44 @@ def remove_relay(path: Path, address: str) -> None:
         raise ListError(f"relay {address!r} is not in the relay list")
     _write_table(path, "relay", [{"address": r.address, "mirror": r.mirror}
                                  for r in relays if r.address != address])
+
+
+# -- sources ---------------------------------------------------------------
+
+def read_sources(path: Path) -> List[Source]:
+    """The Git sources, in the order they were added."""
+    out = []
+    for row in _read_table(path, "source"):
+        url = str(row.get("url", ""))
+        _check_url(url, "source")
+        out.append(Source(url, str(row.get("label", ""))))
+    return out
+
+
+def add_source(path: Path, url: str, label: str = "") -> bool:
+    """List a Git source; True if it was new, False if already listed.
+
+    Re-adding a listed URL with a new label replaces the label.
+    """
+    url = url.strip()
+    _check_url(url, "source")
+    sources = read_sources(path)
+    existing = next((s for s in sources if s.url == url), None)
+    if existing and (not label or label == existing.label):
+        return False
+    if existing is None:
+        sources.append(Source(url, label))
+    else:
+        sources = [Source(url, label) if s.url == url else s for s in sources]
+    _write_table(path, "source", [{"url": s.url, "label": s.label} for s in sources])
+    return existing is None
+
+
+def remove_source(path: Path, url: str) -> None:
+    """Remove a Git source; :class:`ListError` if it was not listed."""
+    url = url.strip()
+    sources = read_sources(path)
+    if not any(s.url == url for s in sources):
+        raise ListError(f"source {url!r} is not in the source list")
+    _write_table(path, "source",
+                 [{"url": s.url, "label": s.label} for s in sources if s.url != url])

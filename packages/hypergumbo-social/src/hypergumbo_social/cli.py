@@ -6,14 +6,14 @@ hypergumbo-core hands every argument after the word ``social`` to :func:`main`
 core's parser never sees these flags.
 
 EXIT CODES: 0 done; 1 the command ran and failed (no relay accepted, no mirror
-answered, an overlay was refused, the user declined, an experiment's analysis
-failed); 2 bad input (argparse,
-a malformed key, address or file).
+or source answered, an overlay was refused, the user declined, an experiment's
+analysis failed); 2 bad input (argparse, a malformed key, address, URL or file).
 
 EXPLICIT, NEVER IMPLICIT. Each command writes only what it names: ``init`` the
 key, ``follow``/``unfollow`` the follow list, ``relays`` the relay list,
-``pull`` the installed overlays. Analysis never calls any of this, so nothing
-reaches the user's catalogue home unless they ran ``pull`` (ADR-0047 ruling 4).
+``sources`` the list of Git sources, ``pull`` the installed overlays. Analysis
+never calls any of this, so nothing reaches the user's catalogue home unless they
+ran ``pull`` (ADR-0047 ruling 4).
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="hypergumbo social",
         description="Share catalogue overlays anonymously: publish over Tor, "
-                    "read from relay mirrors. Nothing here runs during analysis.")
+                    "read from relay mirrors and Git sources. Nothing here runs during analysis.")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
     ini = sub.add_parser("init", help="create your signing identity (once)")
@@ -97,6 +97,16 @@ def _parser() -> argparse.ArgumentParser:
     rr = rsub.add_parser("remove", help="remove a relay")
     rr.add_argument("address")
     rsub.add_parser("list", help="list relays")
+
+    so = sub.add_parser("sources", help="manage your Git sources (read by pull, "
+                                        "never published to)")
+    sosub = so.add_subparsers(dest="sources_cmd", required=True, metavar="ACTION")
+    sa = sosub.add_parser("add", help="add a Git repository that holds signed records")
+    sa.add_argument("url", help="https:// URL of the repository (or a local file:// one)")
+    sa.add_argument("--label", default="", help="your own note about this source")
+    sr = sosub.add_parser("remove", help="remove a Git source")
+    sr.add_argument("url")
+    sosub.add_parser("list", help="list Git sources")
 
     pub = sub.add_parser("publish", help="sign an overlay and publish it")
     pub.add_argument("overlay", type=Path)
@@ -172,7 +182,8 @@ def _parser() -> argparse.ArgumentParser:
     src.add_argument("--from-dir", type=Path, action="append",
                      help="read envelopes from this directory (repeatable)")
     src.add_argument("--from-git", action="store_true",
-                     help="clone or fetch every relay mirror in your relay list")
+                     help="clone or fetch every mirror in your relay list and every Git "
+                          "source you listed")
     return p
 
 
@@ -304,6 +315,20 @@ def _cmd_relays(args: argparse.Namespace) -> int:
     else:
         for relay in lists.read_relays(path):
             _out(f"{relay.address}  {relay.mirror or '(publish-only)'}")
+    return EXIT_OK
+
+
+def _cmd_sources(args: argparse.Namespace) -> int:
+    path = paths.sources_path()
+    if args.sources_cmd == "add":
+        new = lists.add_source(path, args.url, args.label)
+        _out("added" if new else "already listed")
+    elif args.sources_cmd == "remove":
+        lists.remove_source(path, args.url)
+        _out("removed")
+    else:
+        for source in lists.read_sources(path):
+            _out(f"{source.url}  {source.label}".rstrip())
     return EXIT_OK
 
 
@@ -602,15 +627,18 @@ def _cmd_pull(args: argparse.Namespace) -> int:
     report = PullReport()
     if args.from_git:
         relays = lists.read_relays(paths.relays_path())
-        if not any(r.mirror for r in relays):
-            _err("no relay in your relay list has a mirror URL")
+        sources = lists.read_sources(paths.sources_path())
+        if not sources and not any(r.mirror for r in relays):
+            _err("nothing to pull from: add a Git source with `hypergumbo social "
+                 "sources add URL`, or a relay that has a mirror with `hypergumbo "
+                 "social relays add ADDRESS --mirror URL`")
             return EXIT_USAGE
-        results, ok = mirrors.sync_all(relays, paths.cache_dir())
+        results, ok = mirrors.sync_all(relays, paths.cache_dir(), sources)
         for result in results:
             if result.path is None:
-                _err(f"mirror {result.url}: {result.detail}")
+                _err(f"could not fetch {result.url}: {result.detail}")
         if not ok:
-            _err("no mirror could be fetched; nothing installed")
+            _err("no mirror or source could be fetched; nothing installed")
             return EXIT_FAILED
         roots = [r.path for r in results if r.path is not None]
     else:
@@ -760,7 +788,8 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
             "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
             "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,
             "unfollow": _cmd_unfollow, "following": _cmd_following,
-            "relays": _cmd_relays, "pull": _cmd_pull, "suggest": _cmd_suggest,
+            "relays": _cmd_relays, "sources": _cmd_sources,
+            "pull": _cmd_pull, "suggest": _cmd_suggest,
             "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
             "dead-code": _cmd_dead_code,
         }[args.cmd]

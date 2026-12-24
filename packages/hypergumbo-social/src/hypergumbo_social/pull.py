@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pulling: read envelopes from mirrors, keep followed authors, install them.
+"""Pulling: read envelopes from mirrors and Git sources, keep followed
+authors, install them.
 
 THE INSTALL RULE (the security property this package exists to keep). Every
 file :func:`install` writes is passed through
@@ -24,8 +25,9 @@ WHAT IS READ. :func:`collect` walks ``feeds/<author>/<hash>.json`` under a
 mirror directory and :func:`collect_evidence` walks
 ``evidence/<subject>/<hash>.json``. A file whose record does not verify, or does
 not sit at the path its own content names, is rejected and counted; symlinks
-and oversized files are skipped unread. Retractions are not read: the kind is
-defined but not honoured yet (ADR-0069 answer 3). Assertions from several
+and oversized files are skipped unread. A Git source is a mirror directory here
+like any other: its records pass the same checks. Retractions are not read: the
+kind is defined but not honoured yet (ADR-0069 answer 3). Assertions from several
 mirrors merge by ``(author, assertion hash)`` and evidence by its own hash, so a
 record that reached several relays counts once (:func:`merge`).
 

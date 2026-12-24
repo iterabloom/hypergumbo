@@ -22,8 +22,10 @@ before anything is signed; a finding, or a scan that could not run, refuses.
 TWO DESTINATIONS.
 
 * :func:`write_to_dir` stores the record at its mirror path
-  under a local directory: the offline stand-in for a relay, used by tests and
-  by anyone moving overlays by hand. Re-publishing the same overlay is a no-op.
+  under a local directory: the offline stand-in for a relay, used by tests, by
+  anyone moving overlays by hand, and to add a record to a checkout of a Git
+  source, whose own review process takes it from there. Re-publishing the same
+  overlay is a no-op.
 * :func:`send_via_tor` POSTs it to ``http://<onion>/envelope`` on every relay in
   the user's relay list, through the local tor daemon's SOCKS port. One
   connection per relay, each with its own stream-isolation credentials, so each
