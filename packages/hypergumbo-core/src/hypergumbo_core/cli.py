@@ -9421,10 +9421,19 @@ def cmd_split_suggest(args: argparse.Namespace) -> int:
     if survey is None:
         from datetime import datetime
 
-        from .sketch_embeddings import surveys_of_other_states
+        from .sketch_embeddings import surveys_of_other_states, surveys_under_other_settings
 
         earlier = surveys_of_other_states(repo_root)
-        if earlier:
+        others = surveys_under_other_settings(repo_root)
+        if others:
+            settings = others[0].parent.parent.name[16:] or "no backend, default settings"
+            print(f"hypergumbo split-suggest: no survey of {visible(str(repo_root))} made with "
+                  "this command's backends and settings. One of the repository as it is now, "
+                  f"made with others ({visible(settings)}), is in the cache:\n"
+                  f"  {visible(str(others[0]))}\n"
+                  "Pass it with --input, or run 'hypergumbo survey' with the same --backend "
+                  "flags as this command.", file=sys.stderr)
+        elif earlier:
             made = datetime.fromtimestamp(earlier[0].stat().st_mtime).strftime("%Y-%m-%d %H:%M")
             print(f"hypergumbo split-suggest: no survey of {visible(str(repo_root))} as it is "
                   f"now. The newest one in the cache was made {made}, and a file of the "
