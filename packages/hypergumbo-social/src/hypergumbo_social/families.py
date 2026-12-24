@@ -43,6 +43,7 @@ __all__ = [
     "VALIDATORS",
     "OverlayError",
     "accepted_families",
+    "plain_data",
     "shipped_state_sha256",
     "stamp_community",
     "validate_overlay",
@@ -183,20 +184,37 @@ def validate_overlay(family: str, text: str) -> None:
             raise OverlayError(f"{family} overlay does not load: {exc}") from exc
 
 
-def stamp_community(text: str) -> str:
-    """``text`` re-emitted with ``provenance: community`` at the top level.
-
-    Raises :class:`OverlayError` for a document that is not a mapping, which no
-    family's loader accepts anyway.
-    """
+def _mapping(text: str) -> "Dict[str, object]":
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise OverlayError(f"overlay is not YAML ({exc})") from exc
     if not isinstance(data, dict):
         raise OverlayError("overlay is not a YAML mapping")
-    stamped = {"provenance": COMMUNITY}
+    return data
+
+
+def plain_data(text: str) -> str:
+    """``text`` re-emitted from its parsed form: the data and nothing else.
+
+    What ``publish`` sends. Comments, blank lines, quoting style, anchors and
+    tags exist only in the author's file, and a comment can hold a name, an
+    email address or an internal path; none of them leaves the machine. Keys
+    keep their order. Raises :class:`OverlayError` for a document that is not
+    a mapping.
+    """
+    return str(yaml.safe_dump(_mapping(text), sort_keys=False, allow_unicode=True))
+
+
+def stamp_community(text: str) -> str:
+    """``text`` re-emitted with ``provenance: community`` at the top level.
+
+    Raises :class:`OverlayError` for a document that is not a mapping, which no
+    family's loader accepts anyway.
+    """
+    data = _mapping(text)
+    stamped: Dict[str, object] = {"provenance": COMMUNITY}
     stamped.update((k, v) for k, v in data.items() if k != "provenance")
     header = "# Installed by `hypergumbo social pull`. Delete the provenance line\n" \
              "# below only if you have read these rows and vouch for them.\n"
-    return header + yaml.safe_dump(stamped, sort_keys=False, allow_unicode=True)
+    return header + str(yaml.safe_dump(stamped, sort_keys=False, allow_unicode=True))

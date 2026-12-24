@@ -16,7 +16,7 @@ from hypergumbo_social.relay import server as relay_server
 from hypergumbo_social.relay.server import RelayStore, make_server
 
 from .fake_socks import FakeSocks
-from .helpers import new_identity, onion, summary_overlay
+from .helpers import APPLIES, new_identity, onion, summary_overlay
 
 DAY = 86400.0
 
@@ -31,7 +31,7 @@ class Clock:
 
 def _env(ident=None, fn="zz.f", family="function_summaries", payload=None):
     return build_envelope(ident or new_identity(), family, payload or summary_overlay(fn),
-                          origin="agent", parents=["ab" * 32])
+                          applies_to=APPLIES, parents=["ab" * 32])
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ def test_batching_commits_once_per_flush_not_per_upload(store):
     assert store.flush() == 2
     log = _git(store.repo, "log", "--format=%an <%ae> %cn <%ce> %s").splitlines()
     fixed = "hypergumbo-social-relay <relay@hypergumbo-social.invalid>"
-    assert log == [f"{fixed} {fixed} batch: 2 envelope(s)"]
+    assert log == [f"{fixed} {fixed} batch: 2 record(s)"]
     assert store.flush() == 0
 
 
@@ -265,3 +265,45 @@ def test_server_error_log_lines_never_carry_the_address(store):
     store.logs.clear()
     _Handler.log_message(SimpleNamespace(store=store), "code %d, message %s", 400, "Bad")
     assert store.logs == ["relay: code 400, message Bad"]
+
+
+def test_a_failed_commit_keeps_the_batch_for_the_next_flush(store, monkeypatch):
+    store.accept(serialize(_env(fn="zz.a")))
+    real = store._git
+
+    def broken(*args):
+        if args[0] == "commit":
+            raise OSError("disk full")
+        return real(*args)
+
+    monkeypatch.setattr(store, "_git", broken)
+    with pytest.raises(OSError, match="disk full"):
+        store.flush()
+    monkeypatch.setattr(store, "_git", real)
+    store.accept(serialize(_env(fn="zz.b")))
+    assert store.flush() == 2
+    assert _git(store.repo, "status", "--porcelain") == ""
+
+
+def test_a_restarted_relay_commits_what_the_last_one_accepted(tmp_path):
+    first = RelayStore(tmp_path / "r", log=lambda _: None)
+    first.accept(serialize(_env(fn="zz.a")))
+    # The process dies before its batch: a new store on the same repository.
+    second = RelayStore(tmp_path / "r", log=lambda _: None)
+    assert second.flush() == 1
+    assert _git(second.repo, "ls-files").strip().endswith(".json")
+    assert not list((second.repo / ".git").glob("incoming-*"))
+
+
+def test_a_failed_push_is_retried_with_no_new_upload(tmp_path):
+    bare = tmp_path / "mirror.git"
+    logs = []
+    s = RelayStore(tmp_path / "r", mirror_remote=str(bare), log=logs.append)
+    s.accept(serialize(_env()))
+    s.flush()                                  # the mirror does not exist yet
+    assert any("failed" in line for line in logs)
+    subprocess.run(["git", "init", "--quiet", "--bare", str(bare)], check=True)
+    assert s.flush() == 0                      # nothing new, but it pushes
+    assert "batch" in _git(bare, "log", "--format=%s", "--all")
+    logs.clear()
+    assert s.flush() == 0 and logs == []       # pushed: nothing to retry

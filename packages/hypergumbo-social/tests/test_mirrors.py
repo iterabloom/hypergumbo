@@ -12,7 +12,7 @@ from hypergumbo_social.envelope import build_envelope, mirror_path, serialize
 from hypergumbo_social.lists import Relay
 from hypergumbo_social.mirrors import mirror_cache, sync_all, sync_mirror
 
-from .helpers import new_identity, onion, summary_overlay
+from .helpers import APPLIES, new_identity, onion, summary_overlay
 
 
 def _run(cwd, *args):
@@ -46,7 +46,7 @@ def add_commit(work, envelopes, push_to=None):
 
 def _env(fn):
     return build_envelope(new_identity(), "function_summaries", summary_overlay(fn),
-                          origin="human", parents=["ab" * 32])
+                          applies_to=APPLIES, parents=["ab" * 32])
 
 
 def test_first_clone_then_incremental_fetch(tmp_path):

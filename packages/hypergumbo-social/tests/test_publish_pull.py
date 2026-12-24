@@ -10,20 +10,20 @@ import yaml
 
 from hypergumbo_core.catalogue_home import analysis_channel_token, user_channel_files
 from hypergumbo_core.function_summaries import clear_summary_cache, load_function_summaries
-from hypergumbo_social.envelope import build_envelope, mirror_path, serialize
+from hypergumbo_social.envelope import assertion_sha256, build_envelope, mirror_path, serialize
 from hypergumbo_social.families import OverlayError
 from hypergumbo_social.paths import catalogue_home
 from hypergumbo_social.publish import PublishError, prepare, write_to_dir
 from hypergumbo_social.pull import PREFIX, PullReport, collect, install, installed_name, merge
 
 from .conftest import SAMPLE_FILES, sample_overlay
-from .helpers import new_identity, summary_overlay
+from .helpers import APPLIES, clean_scan, new_identity, summary_overlay
 
 
 def _publish(tmp_path, ident, family, text, name="o.yaml"):
     src = tmp_path / name
     src.write_text(text)
-    return prepare(ident, family, src, origin="human")
+    return prepare(ident, family, src, applies_to=APPLIES, scan=clean_scan)
 
 
 def _pull(roots, followed, home):
@@ -53,7 +53,7 @@ def test_publish_refuses_malformed_yaml_and_unreadable_and_oversized(tmp_path, m
     with pytest.raises(OverlayError):
         _publish(tmp_path, ident, "frameworks", "id: [unclosed\n")
     with pytest.raises(PublishError, match="cannot read"):
-        prepare(ident, "frameworks", tmp_path / "missing.yaml", origin="human")
+        prepare(ident, "frameworks", tmp_path / "missing.yaml", applies_to=APPLIES, scan=clean_scan)
     monkeypatch.setattr("hypergumbo_social.publish.MAX_ENVELOPE_BYTES", 10)
     with pytest.raises(PublishError, match="at most 10"):
         _publish(tmp_path, ident, "function_summaries", summary_overlay("x.f"))
@@ -65,14 +65,15 @@ def test_default_parent_is_the_shipped_catalogue_and_explicit_parents_win(tmp_pa
     ident = new_identity()
     env = _publish(tmp_path, ident, "function_summaries", summary_overlay("x.f"))
     assert env["parents"] == [shipped_state_sha256("function_summaries")]
-    assert env["origin"] == "human"
+    assert env["role"] == "person"
     src = tmp_path / "p.yaml"
     src.write_text(summary_overlay("x.g"))
-    chained = prepare(ident, "function_summaries", src, origin="agent",
-                      parents=[env["payload_sha256"]])
-    assert chained["parents"] == [env["payload_sha256"]]
+    chained = prepare(ident, "function_summaries", src, applies_to=APPLIES,
+                      scan=clean_scan, parents=[assertion_sha256(env)])
+    assert chained["parents"] == [assertion_sha256(env)]
     with pytest.raises(PublishError, match="parents"):
-        prepare(ident, "function_summaries", src, origin="agent", parents=["nothex"])
+        prepare(ident, "function_summaries", src, applies_to=APPLIES,
+                scan=clean_scan, parents=["nothex"])
 
 
 def test_shipped_state_hash_is_stable_and_differs_by_family():
@@ -154,7 +155,8 @@ def test_payload_that_stops_loading_once_stamped_is_rejected(xdg, tmp_path, monk
 
 def test_unshareable_family_in_a_signed_envelope_is_rejected(xdg, tmp_path):
     ident = new_identity()
-    env = build_envelope(ident, "cfg_nodes", "a: 1\n", origin="human", parents=["ab" * 32])
+    env = build_envelope(ident, "cfg_nodes", "a: 1\n", applies_to=APPLIES,
+                         parents=["ab" * 32])
     write_to_dir(env, tmp_path / "m")
     report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
     assert "cannot be shared" in report.rejected[0]
@@ -273,3 +275,43 @@ def test_pulled_files_of_every_family_named_by_key_are_read(xdg, tmp_path):
 def test_publish_refuses_a_file_that_does_not_say_what_it_is_for(tmp_path, family, text, key):
     with pytest.raises(OverlayError, match=f"'{key}:'"):
         _publish(tmp_path, new_identity(), family, text)
+
+
+def test_a_pulled_file_the_user_vouched_for_is_not_restamped(xdg, tmp_path):
+    """The README says: delete the provenance line to vouch for a pulled file.
+    The next pull must keep that file, not stamp it community again."""
+    ident = new_identity()
+    write_to_dir(_publish(tmp_path, ident, "function_summaries", summary_overlay("zz.v")),
+                 tmp_path / "m")
+    report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    (path,) = report.installed
+    vouched = path.read_text().replace("provenance: community\n", "")
+    path.write_text(vouched)
+    again = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
+    assert again.installed == [] and again.unchanged == 1
+    assert path.read_text() == vouched
+
+
+@pytest.mark.parametrize("damage", ["# stale header\n", "key: [unclosed\n"])
+def test_an_installed_file_that_still_says_community_is_refreshed(xdg, tmp_path, damage):
+    ident = new_identity()
+    write_to_dir(_publish(tmp_path, ident, "function_summaries", summary_overlay("zz.r")),
+                 tmp_path / "m")
+    (path,) = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home()).installed
+    fresh = path.read_text()
+    path.write_text(damage + fresh if damage.startswith("#") else damage)
+    assert _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home()).installed == [path]
+    assert path.read_text() == fresh
+
+
+def test_publish_sends_the_data_without_comments_or_formatting(tmp_path):
+    import yaml
+
+    text = ("# Written by Jo Example <jo@corp.example>, see /home/jo/notes\n"
+            "summaries:\n"
+            "  - function: \"zz.f\"   # from ticket CORP-123\n"
+            "    param_to_return: {0: true}\n")
+    env = _publish(tmp_path, new_identity(), "function_summaries", text)
+    for leak in ("Jo Example", "jo@corp.example", "/home/jo", "CORP-123", "#"):
+        assert leak not in env["payload"]
+    assert yaml.safe_load(env["payload"]) == yaml.safe_load(text)

@@ -11,9 +11,14 @@ injectable for the same reason core's are: tests never touch the real
 Layout::
 
     $XDG_CONFIG_HOME/hypergumbo/social/identity.key   signing key (0600)
+    $XDG_CONFIG_HOME/hypergumbo/social/role           "person" (default) or "agent"
+    $XDG_CONFIG_HOME/hypergumbo/social/delegation.json an agent key's delegations
     $XDG_CONFIG_HOME/hypergumbo/social/follows.toml   followed author keys
     $XDG_CONFIG_HOME/hypergumbo/social/relays.toml    the user's relay list
+    $XDG_CONFIG_HOME/hypergumbo/social/policy.toml    the install policy (optional)
+    $XDG_CONFIG_HOME/hypergumbo/social/adopted.toml   assertions adopted one by one
     $XDG_CACHE_HOME/hypergumbo/social/mirrors/        cloned relay mirrors
+    $XDG_CACHE_HOME/hypergumbo/social/store/          every valid record pulled
 """
 
 from __future__ import annotations
@@ -25,12 +30,17 @@ from typing import Mapping, Optional
 from hypergumbo_core.catalogue_home import user_catalogue_home
 
 __all__ = [
+    "adopted_path",
     "cache_dir",
     "catalogue_home",
+    "delegation_path",
     "follows_path",
     "identity_path",
+    "policy_path",
     "relays_path",
+    "role_path",
     "social_dir",
+    "store_dir",
 ]
 
 Env = Optional[Mapping[str, str]]
@@ -38,7 +48,7 @@ Env = Optional[Mapping[str, str]]
 
 def catalogue_home(environ: Env = None, home: Optional[Path] = None) -> Path:
     """``$XDG_CONFIG_HOME/hypergumbo/``: where the ``<family>.d/`` channels live."""
-    return user_catalogue_home(environ, home)
+    return Path(user_catalogue_home(environ, home))
 
 
 def social_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
@@ -67,3 +77,28 @@ def cache_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
     base = env.get("XDG_CACHE_HOME")
     root = Path(base) if base else (home or Path.home()) / ".cache"
     return root / "hypergumbo" / "social"
+
+
+def store_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The local store of pulled records, laid out like a mirror."""
+    return cache_dir(environ, home) / "store"
+
+
+def policy_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The install policy."""
+    return social_dir(environ, home) / "policy.toml"
+
+
+def adopted_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The list of adopted assertions."""
+    return social_dir(environ, home) / "adopted.toml"
+
+
+def role_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The role this key signs in."""
+    return social_dir(environ, home) / "role"
+
+
+def delegation_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """An agent key's delegation chain."""
+    return social_dir(environ, home) / "delegation.json"

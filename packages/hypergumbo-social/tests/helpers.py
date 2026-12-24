@@ -11,6 +11,15 @@ from hypergumbo_social.identity import Identity
 from hypergumbo_social.lists import onion_address_for
 
 
+#: A domain every test assertion can use: about Python, tied to no library.
+APPLIES = [{"kind": "convention", "language": "python"}]
+
+
+def clean_scan(text: str) -> list:
+    """A secret scanner that ran and found nothing (no gitleaks in tests)."""
+    return []
+
+
 def onion() -> str:
     """A random, well-formed v3 onion address."""
     return onion_address_for(os.urandom(32))

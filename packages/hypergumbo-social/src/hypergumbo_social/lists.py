@@ -24,7 +24,13 @@ is accepted too, because it never leaves the machine and is how a local mirror
 is named (tests and the chutney job use it). Plain ``http://`` is refused:
 reads leave Tor, so the only thing protecting a reader is TLS.
 
-FILE FORMAT. Both files are small TOML arrays of tables, written whole on each
+ADOPTED (``adopted.toml``) lists assertions the user installed one by one
+with ``social adopt``, whoever signed them (ADR-0068 section 7). Each entry
+keeps the assertion's hash, the basis ``suggest`` showed for it (what the
+match rested on, so a name-only match can be checked again once versions are
+read) and the UTC day. ``pull`` keeps adopted assertions installed.
+
+FILE FORMAT. The files are small TOML arrays of tables, written whole on each
 change (to a temporary file, then renamed) and read with ``tomllib``. Strings are
 written with JSON escaping, which TOML's basic strings accept.
 """
@@ -48,15 +54,19 @@ else:  # pragma: no cover - exercised on 3.10 only
     import tomli as tomllib
 
 __all__ = [
+    "Adopted",
     "Follow",
     "ListError",
     "Relay",
+    "add_adopted",
     "add_follow",
     "add_relay",
     "is_onion_v3",
     "onion_address_for",
+    "read_adopted",
     "read_follows",
     "read_relays",
+    "remove_adopted",
     "remove_follow",
     "remove_relay",
 ]
@@ -70,6 +80,13 @@ class ListError(ValueError):
 class Follow:
     key: str
     label: str = ""  # the user's own note about the author
+
+
+@dataclass(frozen=True)
+class Adopted:
+    hash: str
+    basis: str = ""
+    day: str = ""
 
 
 @dataclass(frozen=True)
@@ -141,6 +158,43 @@ def remove_follow(path: Path, key: str) -> None:
         raise ListError(f"not following {key!r}")
     _write_table(path, "follow",
                  [{"key": f.key, "label": f.label} for f in follows if f.key != key])
+
+
+# -- adopted ---------------------------------------------------------------
+
+def read_adopted(path: Path) -> List[Adopted]:
+    """The adopted assertions, in the order they were adopted."""
+    out = []
+    for row in _read_table(path, "adopted"):
+        sha = row.get("hash")
+        if not isinstance(sha, str) or len(sha) != 64 or not _is_hex(sha):
+            raise ListError(f"{path}: malformed assertion hash {sha!r}")
+        out.append(Adopted(sha, str(row.get("basis", "")), str(row.get("day", ""))))
+    return out
+
+
+def _is_hex(text: str) -> bool:
+    return all(c in "0123456789abcdef" for c in text)
+
+
+def add_adopted(path: Path, entry: Adopted) -> bool:
+    """Adopt an assertion; True if it was new."""
+    adopted = read_adopted(path)
+    if any(a.hash == entry.hash for a in adopted):
+        return False
+    adopted.append(entry)
+    _write_table(path, "adopted",
+                 [{"hash": a.hash, "basis": a.basis, "day": a.day} for a in adopted])
+    return True
+
+
+def remove_adopted(path: Path, sha: str) -> None:
+    """Stop adopting ``sha``; :class:`ListError` if it was not adopted."""
+    adopted = read_adopted(path)
+    if not any(a.hash == sha for a in adopted):
+        raise ListError(f"{sha} is not adopted")
+    _write_table(path, "adopted", [{"hash": a.hash, "basis": a.basis, "day": a.day}
+                                   for a in adopted if a.hash != sha])
 
 
 # -- relays ----------------------------------------------------------------

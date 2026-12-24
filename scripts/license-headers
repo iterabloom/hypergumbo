@@ -2,9 +2,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Check and repair SPDX license headers on source files in the repository.
 
-Hypergumbo uses dual licensing:
-  - AGPL-3.0-or-later: everything except the tracker package
+Hypergumbo's files are under three licenses (LICENSING.md):
+  - AGPL-3.0-or-later: the code, and everything not listed below
   - MPL-2.0: packages/hypergumbo-tracker/
+  - ODbL-1.0 AND LicenseRef-DbCL-1.0: the shipped catalogue data, the YAML
+    files in the catalogue directories of hypergumbo-core (CATALOGUE_DIRS
+    below; owner rulings, 2026-12-20). The database is under the Open Database
+    License, its individual contents under the Database Contents License,
+    which the SPDX list does not name, hence the LicenseRef. Code beside them
+    (``__init__.py``) and prose (``.md``) stay AGPL.
 
 Supported file types:
   - Python (.py):    # SPDX-License-Identifier: ...
@@ -27,6 +33,17 @@ from pathlib import Path
 AGPL_HASH = "# SPDX-License-Identifier: AGPL-3.0-or-later"
 MPL_HASH = "# SPDX-License-Identifier: MPL-2.0"
 AGPL_HTML = "<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->"
+ODBL_HASH = "# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0"
+
+# The shipped catalogue directories: hypergumbo_core.yaml_catalogs.YAML_CATALOGS'
+# directories. A test keeps this list equal to that registry.
+CATALOGUE_ROOT = "packages/hypergumbo-core/src/hypergumbo_core/"
+CATALOGUE_DIRS = (
+    "agent_instructions", "cfg_nodes", "dataflow_patterns", "frameworks",
+    "function_summaries", "io_primitives", "io_primitives_overlays",
+    "library_signatures", "taint_sanitizers", "taint_sinks", "taint_sources",
+    "url_folding",
+)
 MPL_HTML = "<!-- SPDX-License-Identifier: MPL-2.0 -->"
 
 # File extensions we handle, mapped to comment style
@@ -105,9 +122,18 @@ def _comment_style(filepath: Path) -> str | None:
     return None
 
 
+def is_catalogue_data(rel: str) -> bool:
+    """Whether a repository-relative path is shipped catalogue data (ODbL)."""
+    if not rel.startswith(CATALOGUE_ROOT) or not rel.endswith((".yaml", ".yml")):
+        return False
+    return rel[len(CATALOGUE_ROOT):].split("/", 1)[0] in CATALOGUE_DIRS
+
+
 def expected_header(filepath: Path, root: Path, style: str) -> str:
     """Return the correct SPDX header for a given file path and comment style."""
     rel = _rel_str(filepath, root)
+    if is_catalogue_data(rel):
+        return ODBL_HASH
     is_tracker = rel.startswith(TRACKER_PREFIX)
 
     if style == "html":

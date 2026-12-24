@@ -1,33 +1,50 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The relay: accept signed envelopes, keep them in git, push in batches.
+"""The relay: accept signed records, keep them in git, push in batches.
 
 WHAT IT ACCEPTS (:meth:`RelayStore.accept`), cheapest check first:
 
 1. size at most ``max_bytes`` (64 KiB by default; refused from the
    ``Content-Length`` header before the body is read);
-2. a v1 envelope whose hash and signature verify
+2. a v1 record whose hash and signature verify
    (:func:`hypergumbo_social.envelope.parse`);
-3. a family hypergumbo lets users extend;
-4. a payload that parses as a YAML mapping (the relay does not run the family
-   loaders: readers do that before installing, and the relay need not track
-   core's schema versions);
-5. fewer than ``daily_cap`` new envelopes from this author today (UTC). The cap
-   stands in for proof-of-work in the MVP and resets at midnight UTC. Counts are
-   kept in memory, so a restart resets them; that is the trade for keeping no
-   per-author records on disk beyond the envelopes themselves.
+3. an assertion or an evidence record. Retractions are defined in the format
+   but not accepted yet (ADR-0068 answer 3: built when first needed), so a
+   relay refuses them rather than storing what no reader honours;
+4. for an assertion, a family hypergumbo lets users extend and a payload that
+   parses as a YAML mapping (the relay does not run the family loaders:
+   readers do that before installing, and the relay need not track core's
+   schema versions); for evidence, at most ``evidence_max_bytes`` (8 KiB);
+5. under the author's daily cap (UTC): ``daily_cap`` (20) new assertions, and
+   separately ``evidence_daily_cap`` (50) new evidence records, at most
+   ``evidence_subject_cap`` (5) of them about any one assertion (ADR-0068
+   answer 6: evidence is small but frequent, and a shared cap would let it
+   crowd out assertions). The caps stand in for proof-of-work and bound what
+   each key adds to the mirror every reader downloads whole. They reset at
+   midnight UTC and are kept in memory, so a restart resets them; that is the
+   trade for keeping no per-author records on disk beyond the records
+   themselves.
 
-An envelope already stored is answered 200 "duplicate" and does not count
-against the cap: the same overlay reaching many relays, or being re-sent, is
+A record already stored is answered 200 "duplicate" and does not count
+against any cap: the same record reaching many relays, or being re-sent, is
 normal.
 
-BATCHED COMMITS. Accepted envelopes are written to ``feeds/<author>/<sha>.json``
-at once but committed only by :meth:`RelayStore.flush`, which the server runs on
+BATCHED COMMITS. Accepted records are written to their mirror path
+(``feeds/<author>/<hash>.json`` or ``evidence/<subject>/<hash>.json``) at once but committed only by :meth:`RelayStore.flush`, which the server runs on
 a timer (hourly by default) and once at shutdown. One commit per batch, never
 one per upload, so the mirror's commit times do not reveal when anyone uploaded.
 Commits use a fixed author ("hypergumbo-social-relay") so the repository holds
-nothing about the operator's machine either. After each commit the repository
-is pushed to the configured mirror remote; a failed push is logged and retried
-at the next batch.
+nothing about the operator's machine either.
+
+THE BATCH IS WHAT GIT SEES, not a list kept in memory. ``flush`` stages
+everything under ``feeds/`` and ``evidence/`` and commits what is staged, so an envelope accepted
+before a failed commit, a crash or a restart is in the next batch: nothing
+accepted is left on disk uncommitted. Each envelope is written to a temporary
+file inside ``.git`` and renamed into place, so a crash mid-write leaves no
+half-written envelope to commit.
+
+PUSHING. After a commit, and at every later flush until a push succeeds, the
+repository is pushed to the configured mirror remote; a failed push is logged
+and tried again at the next flush, whether or not new envelopes arrived.
 
 NO CLIENT ADDRESSES. Behind Tor a relay sees only its own tor daemon, but the
 code must not record what it is given: the request handler's ``log_message``
@@ -54,11 +71,12 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import yaml
 
-from ..envelope import EnvelopeError, mirror_path, parse, serialize
+from ..envelope import KIND, KIND_EVIDENCE, Envelope, EnvelopeError, mirror_path, parse, serialize
 from ..families import accepted_families
 
 __all__ = ["RelayStore", "main", "make_server"]
 
+_STORED = ("feeds", "evidence")
 _COMMIT_IDENTITY = ("hypergumbo-social-relay", "relay@hypergumbo-social.invalid")
 
 
@@ -67,19 +85,23 @@ class RelayStore:
 
     def __init__(
         self, repo: Path, *, max_bytes: int = 64 * 1024, daily_cap: int = 20,
-        mirror_remote: Optional[str] = None, clock: Callable[[], float] = time.time,
+        evidence_max_bytes: int = 8 * 1024, evidence_daily_cap: int = 50,
+        evidence_subject_cap: int = 5, mirror_remote: Optional[str] = None, clock: Callable[[], float] = time.time,
         log: Callable[[str], None] = lambda line: print(line, file=sys.stderr),
     ) -> None:
         self.repo = repo
         self.max_bytes = max_bytes
         self.daily_cap = daily_cap
+        self.evidence_max_bytes = evidence_max_bytes
+        self.evidence_daily_cap = evidence_daily_cap
+        self.evidence_subject_cap = evidence_subject_cap
         self.mirror_remote = mirror_remote
         self._clock = clock
         self._log = log
         self._lock = threading.Lock()
         self._day = ""
-        self._counts: Dict[str, int] = {}
-        self._pending: List[str] = []
+        self._counts: Dict[Tuple[str, ...], int] = {}
+        self._unpushed = False
         self._families = frozenset(accepted_families())
         self._init_repo()
 
@@ -105,14 +127,7 @@ class RelayStore:
     def _today(self) -> str:
         return datetime.fromtimestamp(self._clock(), timezone.utc).strftime("%Y-%m-%d")
 
-    def accept(self, body: bytes) -> Tuple[int, str]:
-        """Check and store one envelope; (HTTP status, short reason)."""
-        if len(body) > self.max_bytes:
-            return 413, f"envelope larger than {self.max_bytes} bytes"
-        try:
-            envelope = parse(body)
-        except EnvelopeError as exc:
-            return 400, f"invalid envelope: {exc}"
+    def _check_assertion(self, envelope: Envelope) -> Optional[Tuple[int, str]]:
         if envelope["family"] not in self._families:
             return 422, f"family {envelope['family']!r} cannot be shared"
         try:
@@ -121,40 +136,83 @@ class RelayStore:
             parsed = None
         if not isinstance(parsed, dict):
             return 422, "payload is not a YAML mapping"
-        rel = mirror_path(envelope)
-        target = self.repo / rel
+        return None
+
+    def _caps(self, envelope: Envelope) -> List[Tuple[Tuple[str, ...], int, str]]:
+        """The counters this record adds to: (key, cap, what the cap is)."""
+        author = envelope["author"]
+        if envelope["kind"] == KIND:
+            return [(("assertion", author), self.daily_cap,
+                     f"daily cap of {self.daily_cap} assertions")]
+        return [(("evidence", author), self.evidence_daily_cap,
+                 f"daily cap of {self.evidence_daily_cap} evidence records"),
+                (("subject", author, envelope["subject"]), self.evidence_subject_cap,
+                 f"daily cap of {self.evidence_subject_cap} evidence records "
+                 "about one assertion")]
+
+    def accept(self, body: bytes) -> Tuple[int, str]:
+        """Check and store one record; (HTTP status, short reason)."""
+        if len(body) > self.max_bytes:
+            return 413, f"record larger than {self.max_bytes} bytes"
+        try:
+            envelope = parse(body)
+        except EnvelopeError as exc:
+            return 400, f"invalid record: {exc}"
+        if envelope["kind"] == KIND:
+            refused = self._check_assertion(envelope)
+            if refused:
+                return refused
+        elif envelope["kind"] == KIND_EVIDENCE:
+            if len(body) > self.evidence_max_bytes:
+                return 413, f"evidence record larger than {self.evidence_max_bytes} bytes"
+        else:
+            return 422, "retractions are not accepted yet"
+        target = self.repo / mirror_path(envelope)
         with self._lock:
             if target.is_file():
                 return 200, "duplicate"
             day = self._today()
             if day != self._day:
                 self._day, self._counts = day, {}
-            author = envelope["author"]
-            if self._counts.get(author, 0) >= self.daily_cap:
-                return 429, f"daily cap of {self.daily_cap} envelopes reached for this author"
+            caps = self._caps(envelope)
+            for key, cap, what in caps:
+                if self._counts.get(key, 0) >= cap:
+                    return 429, f"{what} reached for this author"
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(serialize(envelope))
-            self._counts[author] = self._counts.get(author, 0) + 1
-            self._pending.append(rel)
+            tmp = self.repo / ".git" / f"incoming-{os.getpid()}-{threading.get_ident()}"
+            tmp.write_bytes(serialize(envelope))
+            os.replace(tmp, target)
+            for key, _cap, _what in caps:
+                self._counts[key] = self._counts.get(key, 0) + 1
         return 202, "accepted"
 
     # -- batching -------------------------------------------------------------
 
     def flush(self) -> int:
-        """Commit (and push) everything accepted since the last flush; the count."""
+        """Commit every record not yet committed, then push; the count committed.
+
+        Raises OSError when git fails to stage or commit; whatever was not
+        committed stays on disk and goes into the next flush.
+        """
+        count = 0
         with self._lock:
-            pending, self._pending = self._pending, []
-            if not pending:
-                return 0
-            self._git("add", "--", *pending)
-            self._git("commit", "--quiet", "-m", f"batch: {len(pending)} envelope(s)")
-        self._log(f"committed a batch of {len(pending)}")
-        if self.mirror_remote:
+            present = [d for d in _STORED if (self.repo / d).is_dir()]
+            if present:
+                self._git("add", "--", *present)
+                staged = self._git("diff", "--cached", "--name-only", "--", *present).split()
+                if staged:
+                    self._git("commit", "--quiet", "-m", f"batch: {len(staged)} record(s)")
+                    count, self._unpushed = len(staged), True
+        if count:
+            self._log(f"committed a batch of {count}")
+        if self.mirror_remote and self._unpushed:
             try:
                 self._git("push", "--quiet", self.mirror_remote, "HEAD")
             except OSError as exc:
                 self._log(f"push to {self.mirror_remote} failed, will retry next batch: {exc}")
-        return len(pending)
+            else:
+                self._unpushed = False
+        return count
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -213,7 +271,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     """Run a relay until interrupted."""
     p = argparse.ArgumentParser(
         prog="hypergumbo-social-relay",
-        description="Accept signed hypergumbo-social envelopes and keep them in git.")
+        description="Accept signed hypergumbo-social records and keep them in git.")
     p.add_argument("--repo", required=True, type=Path, help="git repository to store envelopes in")
     p.add_argument("--host", default="127.0.0.1", help="address to bind (default 127.0.0.1)")
     p.add_argument("--port", type=int, default=8080)
@@ -222,8 +280,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--batch-seconds", type=float, default=3600.0)
     p.add_argument("--daily-cap", type=int, default=20)
     p.add_argument("--max-bytes", type=int, default=64 * 1024)
+    p.add_argument("--evidence-daily-cap", type=int, default=50)
+    p.add_argument("--evidence-subject-cap", type=int, default=5)
+    p.add_argument("--evidence-max-bytes", type=int, default=8 * 1024)
     args = p.parse_args(argv)
     store = RelayStore(args.repo, max_bytes=args.max_bytes, daily_cap=args.daily_cap,
+                       evidence_max_bytes=args.evidence_max_bytes,
+                       evidence_daily_cap=args.evidence_daily_cap,
+                       evidence_subject_cap=args.evidence_subject_cap,
                        mirror_remote=args.mirror_remote)
     server = make_server(store, args.host, args.port)
     stop = threading.Event()

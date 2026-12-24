@@ -6,7 +6,8 @@ hypergumbo-core hands every argument after the word ``social`` to :func:`main`
 core's parser never sees these flags.
 
 EXIT CODES: 0 done; 1 the command ran and failed (no relay accepted, no mirror
-answered, an overlay was refused, the user declined); 2 bad input (argparse,
+answered, an overlay was refused, the user declined, an experiment's analysis
+failed); 2 bad input (argparse,
 a malformed key, address or file).
 
 EXPLICIT, NEVER IMPLICIT. Each command writes only what it names: ``init`` the
@@ -20,12 +21,16 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
 from . import attestation, lists, paths
-from .envelope import ORIGINS
+from .applies_to import format_spec, parse_spec
+from .evidence import ADJUDICATION_METHODS, CONCLUSIONS, DISCLOSURE
 from .families import OverlayError, accepted_families
 from .identity import IdentityError, create_identity, load_identity
+
+if TYPE_CHECKING:  # pragma: no cover
+    from .roles import Signer
 
 __all__ = ["main"]
 
@@ -42,6 +47,19 @@ def _socks(text: str) -> Tuple[str, int]:
     return host, int(port)
 
 
+def _destination(p: argparse.ArgumentParser) -> None:
+    dest = p.add_mutually_exclusive_group(required=True)
+    dest.add_argument("--to-dir", type=Path, help="write the record under this directory")
+    dest.add_argument("--via-tor", action="store_true",
+                      help="send to every relay in your relay list over Tor")
+    p.add_argument("--socks", type=_socks, default=_socks(DEFAULT_SOCKS),
+                   help=f"tor's SOCKS port (default {DEFAULT_SOCKS})")
+    p.add_argument("--timeout", type=float, default=120.0)
+    p.add_argument("--yes", action="store_true", help="do not ask before publishing")
+    p.add_argument("--without-secret-scan", action="store_true",
+                   help="publish even though gitleaks cannot check the text first")
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="hypergumbo social",
@@ -49,8 +67,19 @@ def _parser() -> argparse.ArgumentParser:
                     "read from relay mirrors. Nothing here runs during analysis.")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
-    sub.add_parser("init", help="create your signing identity (once)")
-    sub.add_parser("whoami", help="print your public key")
+    ini = sub.add_parser("init", help="create your signing identity (once)")
+    ini.add_argument("--agent", action="store_true",
+                     help="this key acts for a person (or another agent), who must "
+                          "delegate to it before it can publish")
+    sub.add_parser("whoami", help="print your public key and role")
+    dg = sub.add_parser("delegate", help="let an agent key act for you")
+    dg.add_argument("agent_key")
+    dg.add_argument("--days", type=int, default=365, help="how long it lasts (default 365)")
+    dg.add_argument("--out", type=Path, default=None,
+                    help="write the delegation here (default: print it)")
+    acc = sub.add_parser("accept-delegation",
+                         help="store the delegation a person (or agent) made for this key")
+    acc.add_argument("file", type=Path)
 
     f = sub.add_parser("follow", help="trust an author's overlays")
     f.add_argument("key")
@@ -72,20 +101,71 @@ def _parser() -> argparse.ArgumentParser:
     pub = sub.add_parser("publish", help="sign an overlay and publish it")
     pub.add_argument("overlay", type=Path)
     pub.add_argument("--family", required=True, choices=accepted_families())
-    pub.add_argument("--origin", required=True, choices=ORIGINS,
-                     help="who produced the overlay; signed into the envelope")
+    pub.add_argument("--applies-to", action="append", required=True, metavar="CONDITION",
+                     dest="applies_to",
+                     help="where the overlay holds, e.g. package:pypi:pydantic:>=2,<3, "
+                          "runtime:python:>=3.10, receiver:python:builtins.list, "
+                          "convention:python or fingerprint:SHA256 (repeatable)")
     pub.add_argument("--parent", action="append", default=[], metavar="SHA256",
                      help="hash of a catalogue state the overlay builds on, such as "
-                          "another envelope's payload_sha256 (repeatable; default: "
+                          "another assertion's hash (repeatable; default: "
                           "this install's shipped catalogue for the family)")
-    dest = pub.add_mutually_exclusive_group(required=True)
-    dest.add_argument("--to-dir", type=Path, help="write the envelope under this directory")
-    dest.add_argument("--via-tor", action="store_true",
-                      help="send to every relay in your relay list over Tor")
-    pub.add_argument("--socks", type=_socks, default=_socks(DEFAULT_SOCKS),
-                     help=f"tor's SOCKS port (default {DEFAULT_SOCKS})")
-    pub.add_argument("--timeout", type=float, default=120.0)
-    pub.add_argument("--yes", action="store_true", help="do not ask before publishing")
+    _destination(pub)
+
+    ev = sub.add_parser("evidence", help="publish evidence about an assertion")
+    evsub = ev.add_subparsers(dest="evidence_cmd", required=True, metavar="METHOD")
+    dc = evsub.add_parser(
+        "dead-code", help="run dead-code-maybe without and with an assertion, and "
+                          "publish what changed")
+    dc.add_argument("repo", type=Path, help="the repository to run it on")
+    dc.add_argument("--assertion", required=True, metavar="HASH",
+                    help="the assertion's hash, or its first 8+ hex digits "
+                         "(it must be in your local store: pull or publish it first)")
+    dc.add_argument("--seeds", default="entrypoints",
+                    choices=["production", "entrypoints", "tests", "exports", "all"],
+                    help="dead-code-maybe's seed view (default: entrypoints, the strict view)")
+    dc.add_argument("--disclosure", required=True, choices=list(DISCLOSURE),
+                    help="how much the record says; see the package README")
+    dc.add_argument("--conclusion", choices=CONCLUSIONS,
+                    help="your reading of this run (asked if not given)")
+    dc.add_argument("--adjudication", choices=ADJUDICATION_METHODS,
+                    help="how removed and added candidates were judged (asked if not given)")
+    dc.add_argument("--detail", default=None,
+                    help="the rule, or the model, used to judge them (asked if not given)")
+    dc.add_argument("--true-findings-lost", type=int, default=None, metavar="N",
+                    help="removed candidates judged really dead (asked if not given)")
+    dc.add_argument("--reviewed", type=int, default=None, metavar="N",
+                    help="removed and added candidates looked at one by one (asked if not given)")
+    dc.add_argument("--limitations", default=None,
+                    help="what the run does not show, at most 500 characters")
+    dc.add_argument("--reproduction", type=Path, default=None, metavar="FILE",
+                    help="a small made-up reproduction (sanitized disclosure only)")
+    dc.add_argument("--repository-url", default=None,
+                    help="the repository's public URL (full disclosure only)")
+    dc.add_argument("--commit", default=None, help="the commit run on (full disclosure only)")
+    dc.add_argument("--confirm-full", action="store_true",
+                    help="agree in advance to naming the repository (full disclosure)")
+    _destination(dc)
+
+    dk = sub.add_parser(
+        "dead-code", help="run dead-code-maybe without and with the community files in "
+                          "your catalogue home, and list what they change (publishes nothing)")
+    dk.add_argument("repo", type=Path, help="the repository to run it on")
+    dk.add_argument("--seeds", default="entrypoints",
+                    choices=["production", "entrypoints", "tests", "exports", "all"],
+                    help="dead-code-maybe's seed view (default: entrypoints, the strict view)")
+    dk.add_argument("--format", choices=["text", "json"], default="text")
+
+    sg = sub.add_parser("suggest", help="list stored assertions that apply to a repository, "
+                                        "with their evidence (installs nothing)")
+    sg.add_argument("repo", nargs="?", type=Path, default=Path("."))
+    ad = sub.add_parser("adopt", help="install one stored assertion, whoever signed it")
+    ad.add_argument("assertion", metavar="HASH")
+    ad.add_argument("--repo", type=Path, default=None,
+                    help="record what the assertion matched in this repository")
+    un = sub.add_parser("unadopt", help="stop installing an adopted assertion")
+    un.add_argument("assertion", metavar="HASH")
+    sub.add_parser("policy", help="show the install policy in effect")
 
     pl = sub.add_parser("pull", help="install followed authors' overlays")
     src = pl.add_mutually_exclusive_group(required=True)
@@ -106,13 +186,92 @@ def _err(text: str) -> None:
 
 def _cmd_init(args: argparse.Namespace) -> int:
     ident = create_identity(paths.identity_path())
-    _out(f"created {paths.identity_path()}")
+    role = "agent" if args.agent else "person"
+    paths.role_path().write_text(role + "\n", encoding="utf-8")
+    _out(f"created {paths.identity_path()} ({role} key)")
     _out(ident.public_key_hex)
+    if args.agent:
+        _out("before it can publish, the person it acts for runs "
+             f"`hypergumbo social delegate {ident.public_key_hex}` and you run "
+             "`hypergumbo social accept-delegation FILE`")
     return EXIT_OK
 
 
+def _signer() -> "Signer":
+    from .roles import load_signer
+
+    return load_signer(load_identity(paths.identity_path()), paths.role_path(),
+                       paths.delegation_path())
+
+
+def _signing() -> Dict[str, Any]:
+    """The role and delegation to sign with; refuses an undelegated agent."""
+    signer = _signer()
+    signer.require_chain()
+    return {"role": signer.role, "delegation": signer.chain}
+
+
+def _describe_signer(record: Dict[str, Any]) -> str:
+    from .roles import answerable
+
+    if record["role"] == "person":
+        return f"{record['author']}, as a person who answers for it"
+    return f"{record['author']}, as an agent acting for the person {answerable(record)}"
+
+
 def _cmd_whoami(args: argparse.Namespace) -> int:
-    _out(load_identity(paths.identity_path()).public_key_hex)
+    from datetime import datetime, timezone
+
+    from .roles import check_chain
+
+    signer = _signer()
+    _out(signer.identity.public_key_hex)
+    if signer.role == "person":
+        _out("role: person")
+    elif not signer.chain:
+        _out("role: agent, with no delegation yet")
+    else:
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        person = check_chain(signer.identity.public_key_hex, signer.chain, today)
+        _out(f"role: agent for {person} (delegation expires "
+             f"{signer.chain[0]['expires_day']})")
+    return EXIT_OK
+
+
+def _cmd_delegate(args: argparse.Namespace) -> int:
+    import json
+
+    from .roles import delegate
+
+    signer = _signer()
+    signer.require_chain()
+    statement = delegate(signer.identity, signer.role, args.agent_key.strip().lower(),
+                         days=args.days)
+    text = json.dumps([statement, *signer.chain], indent=2) + "\n"
+    if args.out is None:
+        _out(text.rstrip("\n"))
+    else:
+        args.out.write_text(text, encoding="utf-8")
+        _out(f"wrote {args.out}; give it to the agent key's holder")
+    return EXIT_OK
+
+
+def _cmd_accept_delegation(args: argparse.Namespace) -> int:
+    import json
+    from datetime import datetime, timezone
+
+    from .roles import check_chain, read_chain
+
+    signer = _signer()
+    if signer.role != "agent":
+        _err("this is a person key; only an agent key accepts a delegation "
+             "(`social init --agent` makes one)")
+        return EXIT_USAGE
+    chain = read_chain(args.file)
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    person = check_chain(signer.identity.public_key_hex, chain, today)
+    paths.delegation_path().write_text(json.dumps(chain, indent=2) + "\n", encoding="utf-8")
+    _out(f"this key now acts for the person {person} until {chain[0]['expires_day']}")
     return EXIT_OK
 
 
@@ -155,30 +314,33 @@ def _confirm(prompt: str, ask: Callable[[str], str]) -> bool:
         return False
 
 
-def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
-    from .publish import prepare, send_via_tor, write_to_dir
+def _relays(args: argparse.Namespace) -> Optional[List[lists.Relay]]:
+    """The relays to send to: [] for --to-dir, None when --via-tor has none."""
+    if not args.via_tor:
+        return []
+    relays = lists.read_relays(paths.relays_path())
+    if not relays:
+        _err("your relay list is empty; add one with `hypergumbo social relays add`")
+        return None
+    return relays
 
-    relays = []
-    if args.via_tor:
-        relays = lists.read_relays(paths.relays_path())
-        if not relays:
-            _err("your relay list is empty; add one with `hypergumbo social relays add`")
-            return EXIT_USAGE
-    envelope = prepare(load_identity(paths.identity_path()), args.family, args.overlay,
-                       origin=args.origin, parents=args.parent)
-    where = (f"{len(relays)} relay(s) over Tor" if args.via_tor
-             else f"directory {args.to_dir}")
-    _out(f"This exact text will be published as a {args.family} overlay, signed by "
-         f"{envelope['author']}, to {where}:")
-    _out("-" * 72)
-    _out(envelope["payload"].rstrip("\n"))
-    _out("-" * 72)
-    _out(f"origin: {envelope['origin']}; parents: {', '.join(envelope['parents'])}")
-    _out("By publishing, you sign this statement:")
-    _out(attestation.ACCEPTED[envelope["attestation_sha256"]].rstrip("\n"))
-    if not args.yes and not _confirm("Publish it? [y/N] ", ask):
-        _err("not published")
-        return EXIT_FAILED
+
+def _scanner(args: argparse.Namespace) -> Optional[Callable[[str], Any]]:
+    from . import secret_scan
+
+    return None if args.without_secret_scan else secret_scan.gitleaks_scan
+
+
+def _where(args: argparse.Namespace, relays: List[lists.Relay]) -> str:
+    return (f"{len(relays)} relay(s) over Tor" if args.via_tor
+            else f"directory {args.to_dir}")
+
+
+def _deliver(envelope: Dict[str, Any], args: argparse.Namespace,
+             relays: List[lists.Relay]) -> int:
+    from .publish import send_via_tor, write_to_dir
+
+    write_to_dir(envelope, paths.store_dir())
     if not args.via_tor:
         path, written = write_to_dir(envelope, args.to_dir)
         _out(f"{'wrote' if written else 'already present'}: {path}")
@@ -187,13 +349,255 @@ def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     for result in results:
         _out(f"{'accepted' if result.accepted else 'FAILED  '}  {result.relay}  {result.detail}")
     accepted = sum(r.accepted for r in results)
-    _out(f"{accepted} of {len(results)} relay(s) accepted the envelope")
+    _out(f"{accepted} of {len(results)} relay(s) accepted the record")
     return EXIT_OK if accepted else EXIT_FAILED
+
+
+def _cmd_publish(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
+    from .envelope import assertion_sha256
+    from .publish import prepare
+
+    relays = _relays(args)
+    if relays is None:
+        return EXIT_USAGE
+
+    conditions = [parse_spec(spec) for spec in args.applies_to]
+    envelope = prepare(load_identity(paths.identity_path()), args.family, args.overlay,
+                       applies_to=conditions, parents=args.parent,
+                       scan=_scanner(args), **_signing())
+    _out(f"This exact text will be published as a {args.family} overlay, signed by "
+         f"{_describe_signer(envelope)}, to {_where(args, relays)}. It is your file's data alone; its "
+         f"comments and formatting are not sent:")
+    _out("-" * 72)
+    _out(envelope["payload"].rstrip("\n"))
+    _out("-" * 72)
+    _out(f"parents: {', '.join(envelope['parents'])}")
+    _out("applies to: " + "; ".join(format_spec(c) for c in envelope["applies_to"]))
+    _out("secret scan: " + ("SKIPPED (--without-secret-scan)" if args.without_secret_scan
+                            else "gitleaks found nothing"))
+    _out("By publishing, you sign this statement:")
+    _out(attestation.ACCEPTED[envelope["attestation_sha256"]].rstrip("\n"))
+    if not args.yes and not _confirm("Publish it? [y/N] ", ask):
+        _err("not published")
+        return EXIT_FAILED
+    _out(f"assertion {assertion_sha256(envelope)}")
+    return _deliver(envelope, args, relays)
+
+
+def _ask_value(given: Any, prompt: str, ask: Callable[[str], str],
+               parse: Callable[[str], Any]) -> Any:
+    """``given``, or the answer to ``prompt`` read by ``parse``."""
+    if given is not None:
+        return given
+    try:
+        answer = ask(prompt)
+    except EOFError:
+        raise ValueError(f"no answer to {prompt.strip()!r}; give it as a flag") from None
+    return parse(answer.strip())
+
+
+def _choice(options: Tuple[str, ...]) -> Callable[[str], str]:
+    def parse(text: str) -> str:
+        if text not in options:
+            raise ValueError(f"answer one of {', '.join(options)}")
+        return text
+    return parse
+
+
+def _count(text: str) -> int:
+    if not text.isdigit():
+        raise ValueError(f"{text!r} is not a count")
+    return int(text)
+
+
+def _cmd_evidence(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
+    import json
+
+    from hypergumbo_core import __version__
+
+    from . import experiment
+    from .families import shipped_state_sha256
+    from .evidence import evidence_body, privacy_warnings
+    from .publish import prepare_evidence
+    from .pull import channel, find_assertion, installed_name
+
+    relays = _relays(args)
+    if relays is None:
+        return EXIT_USAGE
+    level = args.disclosure
+    if level == "full" and not (args.repository_url and args.commit):
+        _err("full disclosure names the repository: give --repository-url and --commit")
+        return EXIT_USAGE
+    if level == "sanitized" and args.reproduction is None:
+        _err("sanitized disclosure carries a made-up reproduction: give --reproduction FILE")
+        return EXIT_USAGE
+    if not args.repo.is_dir():
+        _err(f"{args.repo} is not a directory")
+        return EXIT_USAGE
+    reproduction = (args.reproduction.read_text(encoding="utf-8")
+                    if args.reproduction is not None else None)
+    subject = find_assertion(paths.store_dir(), args.assertion)
+    _out(f"running dead-code-maybe --seeds {args.seeds} on {args.repo} without, "
+         f"then with, the assertion...")
+    outcome = experiment.before_after(
+        subject, args.repo, paths.catalogue_home(), str(channel(subject["family"])),
+        installed_name(subject), args.seeds, runner=experiment.run_dead_code,
+        known=_installed_texts())
+    removed, added = outcome.removed, outcome.added
+    _out(f"before {len(outcome.before)}, after {len(outcome.after)}: "
+         f"{len(removed)} removed, {len(added)} added")
+    for _id, label in removed:
+        _out(f"  removed  {label}")
+    for _id, label in added:
+        _out(f"  added    {label}")
+    lost = _ask_value(args.true_findings_lost,
+                      "How many removed candidates are really dead (true findings lost)? ",
+                      ask, _count)
+    reviewed = _ask_value(args.reviewed,
+                          "How many removed and added candidates did you look at one by one? ",
+                          ask, _count)
+    if lost > len(removed) or reviewed > len(removed) + len(added):
+        _err("those counts are larger than the candidates the run changed")
+        return EXIT_USAGE
+    adjudication = _ask_value(args.adjudication,
+                              f"How were they judged ({', '.join(ADJUDICATION_METHODS)})? ",
+                              ask, _choice(ADJUDICATION_METHODS))
+    detail = _ask_value(args.detail, "The rule, or the model, used (one line): ", ask, str)
+    conclusion = _ask_value(args.conclusion,
+                            f"Your reading of this run ({', '.join(CONCLUSIONS)})? ",
+                            ask, _choice(CONCLUSIONS))
+    limitations = args.limitations or ""
+    deps, languages = experiment.repo_facts(args.repo)
+    from .applies_to import match
+
+    body = evidence_body(
+        subject, disclosure=level, conclusion=conclusion, executed=True,
+        counts={"before": len(outcome.before), "after": len(outcome.after),
+                "removed": len(removed), "added": len(added), "true_findings_lost": lost,
+                "reviewed": reviewed, "reviewed_of": len(removed) + len(added)},
+        adjudication=adjudication, adjudication_detail=detail, limitations=limitations,
+        environment={"hypergumbo_version": __version__,
+                     "catalogue_state": shipped_state_sha256(subject["family"]),
+                     "command": f"dead-code-maybe --format json --seeds {args.seeds}"},
+        observed=[m.condition for m in match(subject["applies_to"], deps, languages)],
+        reproduction=reproduction,
+        repository=({"url": args.repository_url, "commit": args.commit}
+                    if level == "full" else None),
+        catalogue=outcome.catalogue)
+    record = prepare_evidence(load_identity(paths.identity_path()), body,
+                              scan=_scanner(args), **_signing())
+    _out(f"This exact record will be published, signed by {_describe_signer(record)}, to "
+         f"{_where(args, relays)}:")
+    _out("-" * 72)
+    _out(json.dumps({k: v for k, v in record.items() if k != "sig"}, indent=2,
+                    ensure_ascii=False))
+    _out("-" * 72)
+    for warning in privacy_warnings(limitations):
+        _out(f"warning: limitations holds {warning}; edit it if that is not meant to be public")
+    _out("secret scan: " + ("SKIPPED (--without-secret-scan)" if args.without_secret_scan
+                            else "gitleaks found nothing"))
+    if level == "full" and not args.confirm_full and not _confirm(
+            f"This record names {args.repository_url} at {args.commit}. "
+            "Publish the repository's name? [y/N] ", ask):
+        _err("not published")
+        return EXIT_FAILED
+    if not args.yes and not _confirm("Publish it? [y/N] ", ask):
+        _err("not published")
+        return EXIT_FAILED
+    return _deliver(record, args, relays)
+
+
+def _installed_texts() -> Dict[str, str]:
+    """sha256 of the text ``pull`` installs for each stored assertion -> its hash,
+    so a run's catalogue files name the assertions they are."""
+    import hashlib
+
+    from .envelope import assertion_sha256
+    from .families import stamp_community
+
+    stored, _evidence = _stored()
+    known: Dict[str, str] = {}
+    for envelope in stored.values():
+        try:
+            text = stamp_community(envelope["payload"])
+        except OverlayError:  # pragma: no cover - a stored record verified
+            continue
+        known[hashlib.sha256(text.encode("utf-8")).hexdigest()] = assertion_sha256(envelope)
+    return known
+
+
+def _cmd_dead_code(args: argparse.Namespace) -> int:
+    import json
+
+    from . import experiment
+
+    if not args.repo.is_dir():
+        _err(f"{args.repo} is not a directory")
+        return EXIT_USAGE
+    home = paths.catalogue_home()
+    text = args.format == "text"
+    if text:
+        _out(f"running dead-code-maybe --seeds {args.seeds} on {args.repo} without, then "
+             f"with, the community files in {home}...")
+    outcome = experiment.without_community(args.repo, home, args.seeds,
+                                           runner=experiment.run_dead_code)
+    hidden, added = outcome.removed, outcome.added
+    if not text:
+        _out(json.dumps({
+            "seeds": args.seeds,
+            "left_out": outcome.left_out,
+            "without": [{"id": i, "label": label} for i, label in sorted(outcome.before.items())],
+            "hidden_by_them": [{"id": i, "label": label} for i, label in hidden],
+            "added_by_them": [{"id": i, "label": label} for i, label in added],
+        }, indent=2))
+        return EXIT_OK
+    if not outcome.left_out:
+        _out("no file in your catalogue home declares provenance: community; nothing ran")
+        return EXIT_OK
+    _out(f"left out of the first run ({len(outcome.left_out)}):")
+    for name in outcome.left_out:
+        _out(f"  {name}")
+    _out(f"without them {len(outcome.before)} candidates, with them {len(outcome.after)}: "
+         f"{len(hidden)} hidden by them, {len(added)} added by them")
+    for _id, label in hidden:
+        _out(f"  hidden   {label}")
+    for _id, label in added:
+        _out(f"  added    {label}")
+    return EXIT_OK
+
+
+def _stored() -> Tuple[Dict[Tuple[str, str], Dict[str, Any]], Dict[str, Dict[str, Any]]]:
+    from .pull import PullReport, collect, collect_evidence
+
+    report = PullReport()  # the store holds only records this client wrote
+    return collect(paths.store_dir(), report), collect_evidence(paths.store_dir(), report)
+
+
+def _reasons(stored: Dict[Tuple[str, str], Dict[str, Any]],
+             evidence: Dict[str, Dict[str, Any]], followed: Set[str]) -> Dict[str, str]:
+    """Assertion hash -> why it installs although no followed key signed it."""
+    from .policy import decide, load_policy
+
+    reasons = {a.hash: f"adopted ({a.basis})" if a.basis else "adopted"
+               for a in lists.read_adopted(paths.adopted_path())}
+    for sha, why in decide(load_policy(paths.policy_path()), stored, evidence,
+                           followed).items():
+        reasons.setdefault(sha, why)
+    return reasons
 
 
 def _cmd_pull(args: argparse.Namespace) -> int:
     from . import mirrors
-    from .pull import PullReport, collect, install, merge
+    from .evidence import describe
+    from .pull import (
+        PullReport,
+        collect,
+        collect_evidence,
+        evidence_by_subject,
+        install,
+        keep,
+        merge,
+    )
 
     report = PullReport()
     if args.from_git:
@@ -211,18 +615,133 @@ def _cmd_pull(args: argparse.Namespace) -> int:
         roots = [r.path for r in results if r.path is not None]
     else:
         roots = list(args.from_dir)
-    envelopes = merge(collect(root, report) for root in roots)
+    keep(paths.store_dir(), merge(collect(root, report) for root in roots),
+         merge(collect_evidence(root, report) for root in roots))
+    stored, evidence = _stored()
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
-    install(envelopes, followed, paths.catalogue_home(), report)
+    install(stored, followed, paths.catalogue_home(), report,
+            _reasons(stored, evidence, followed))
     for path in report.installed:
         _out(f"installed {path}")
+    grouped = evidence_by_subject(evidence)
+    for label, sha in report.present:
+        if sha in report.because:
+            _out(f"because   {label}: {report.because[sha]}")
+        for record in grouped.get(sha, []):
+            _out(f"evidence  {label}: {describe(record)}")
     for path in report.removed:
-        _out(f"removed   {path} (author no longer followed)")
+        _out(f"removed   {path} (no longer followed, adopted or admitted by your policy)")
     for reason in report.rejected:
         _err(f"rejected {reason}")
     _out(f"{len(report.installed)} installed, {report.unchanged} unchanged, "
          f"{len(report.removed)} removed, {report.not_followed} from authors you do "
          f"not follow, {len(report.rejected)} rejected")
+    return EXIT_OK
+
+
+def _cmd_suggest(args: argparse.Namespace) -> int:
+    from . import experiment
+    from .applies_to import format_spec, match
+    from .evidence import describe
+    from .policy import load_policy
+    from .pull import evidence_by_subject, is_followed
+    from .roles import signed_by
+
+    if not args.repo.is_dir():
+        _err(f"{args.repo} is not a directory")
+        return EXIT_USAGE
+    deps, languages = experiment.repo_facts(args.repo)
+    stored, evidence = _stored()
+    followed = {f.key for f in lists.read_follows(paths.follows_path())}
+    policy = load_policy(paths.policy_path())
+    reasons = _reasons(stored, evidence, followed)
+    grouped = evidence_by_subject(evidence)
+    authors: Dict[str, List[str]] = {}
+    first: Dict[str, Dict[str, Any]] = {}
+    for (author, sha), envelope in sorted(stored.items()):
+        authors.setdefault(sha, []).append(author)
+        first.setdefault(sha, envelope)
+    shown = 0
+    for sha in sorted(first, key=lambda s: (first[s]["family"], s)):
+        envelope = first[sha]
+        found = match(envelope["applies_to"], deps, languages)
+        if not found:
+            continue
+        shown += 1
+        signers = authors[sha]
+        if any(is_followed(stored[(a, sha)], followed) for a in signers):
+            status = "installed: you follow its author"
+        elif sha in reasons:
+            status = f"installed: {reasons[sha]}"
+        else:
+            status = "not installed"
+        _out(f"{sha[:16]}  {envelope['family']}  by "
+             f"{', '.join(signed_by(stored[(a, sha)]) for a in signers)}  "
+             f"[{status}]")
+        matched = [m.condition for m in found]
+        _out("    applies here: " + "; ".join(
+            f"{format_spec(m.condition)} ({m.basis})" for m in found))
+        rest = [c for c in envelope["applies_to"] if c not in matched]
+        if rest:
+            _out("    not seen here: " + "; ".join(format_spec(c) for c in rest))
+        for record in grouped.get(sha, []):
+            counted = policy.counts_evidence_from(record, followed)
+            _out(f"    evidence: {describe(record)}"
+                 + ("" if counted else "  (not from one of your evidence keys)"))
+    _out(f"{shown} stored assertion(s) apply to {args.repo}; nothing was installed. "
+         "Install one with `hypergumbo social adopt HASH --repo REPO`.")
+    return EXIT_OK
+
+
+def _cmd_adopt(args: argparse.Namespace) -> int:
+    from datetime import datetime, timezone
+
+    from . import experiment
+    from .applies_to import format_spec, match
+    from .envelope import assertion_sha256
+    from .pull import PullReport, find_assertion, install
+
+    envelope = find_assertion(paths.store_dir(), args.assertion)
+    sha = assertion_sha256(envelope)
+    if args.repo is None:
+        basis = "adopted by hash; no repository checked"
+    else:
+        found = match(envelope["applies_to"], *experiment.repo_facts(args.repo))
+        basis = ("; ".join(f"{format_spec(m.condition)}: {m.basis}" for m in found)
+                 or "nothing it names was seen in the repository")
+    report = install({(envelope["author"], sha): envelope}, set(), paths.catalogue_home(),
+                     PullReport(), {sha: "adopted"}, remove=False)
+    if report.rejected:
+        _err(f"rejected {report.rejected[0]}")
+        return EXIT_FAILED
+    day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    new = lists.add_adopted(paths.adopted_path(), lists.Adopted(sha, basis, day))
+    for path in report.installed:
+        _out(f"installed {path}")
+    _out(f"{'adopted' if new else 'already adopted'} {sha} ({basis})")
+    return EXIT_OK
+
+
+def _cmd_unadopt(args: argparse.Namespace) -> int:
+    matches = [a for a in lists.read_adopted(paths.adopted_path())
+               if a.hash.startswith(args.assertion)]
+    if len(matches) != 1 or len(args.assertion) < 8:
+        _err(f"{args.assertion!r} does not name exactly one adopted assertion "
+             "(give at least 8 hex digits)")
+        return EXIT_USAGE
+    lists.remove_adopted(paths.adopted_path(), matches[0].hash)
+    _out("unadopted; the next pull removes it unless you follow its author or your "
+         "policy admits it")
+    return EXIT_OK
+
+
+def _cmd_policy(args: argparse.Namespace) -> int:
+    from .policy import describe_policy, load_policy
+
+    path = paths.policy_path()
+    _out(f"{path}{'' if path.is_file() else ' (absent: the default applies)'}")
+    for line in describe_policy(load_policy(path)):
+        _out(line)
     return EXIT_OK
 
 
@@ -235,12 +754,23 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
     try:
         if args.cmd == "publish":
             return _cmd_publish(args, ask)
+        if args.cmd == "evidence":
+            return _cmd_evidence(args, ask)
         handler = {
             "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
+            "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,
             "unfollow": _cmd_unfollow, "following": _cmd_following,
-            "relays": _cmd_relays, "pull": _cmd_pull,
+            "relays": _cmd_relays, "pull": _cmd_pull, "suggest": _cmd_suggest,
+            "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
+            "dead-code": _cmd_dead_code,
         }[args.cmd]
         return handler(args)
     except (IdentityError, lists.ListError, OverlayError, ValueError) as exc:
         _err(str(exc))
         return EXIT_USAGE
+    except OSError as exc:
+        _err(str(exc))
+        return EXIT_USAGE
+    except RuntimeError as exc:  # the experiment could not run
+        _err(str(exc))
+        return EXIT_FAILED
