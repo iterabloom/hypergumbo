@@ -1,0 +1,15 @@
+Original commit body from f88020606498665b5de93ec465ae5d08744f46fc:
+
+Three statements that had drifted from what runs, corrected.
+
+**`scripts/contribute`**: with no token set, the message named `HG_GITHUB_TOKEN` whatever the upstream. A Forgejo upstream reads only `FORGEJO_TOKEN`. The message now names the setting the detected upstream reads. Two tests; the Forgejo one failed before the change.
+
+**`scripts/auto-pr`**: its header, two comments and two lines of `--help` said the default merge is a fast-forward. That is the dormant Forgejo backend. On GitHub it is a rebase merge (commit ids change), then a merge commit when GitHub refuses it. Only comments and help text change.
+
+**`AGENTS.md` and the ci-debug playbook** named `ci.yml`, `full-suite.yml` and `nightly.yml` as the CI workflows. The pipelines that run are the three files under `.woodpecker/`, with `.github/workflows/release.yml` on GitHub Actions. From GitHub's run list on 2026-12-24 (`ci-debug runs --actions`): no run of `ci.yml` is listed; the newest runs of `full-suite.yml` and `nightly.yml` are of 2026-07-23 and of `tracker-ci.yml` of 2026-06-29, each cancelled.
+
+**Governance files touched:** `AGENTS.md`, `scripts/auto-pr`, `scripts/contribute`, one playbook under `.agent/` (owner approved, 2026-12-24).
+
+**Not in this pull request:** the four non-running workflow files and the tests that hold them in step are unchanged here; their removal is approved and follows separately. Why `ci.yml` starts no run although it triggers on push and pull_request was not established.
+
+Local evidence: the pre-PR run ended DONE with 5,986 passed, 4 skipped, 2 expected failures.
