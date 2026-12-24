@@ -82,6 +82,34 @@ in 632 lines" of a 631-line file), and a file of 150 route registrations read
 as 150 definitions; a file that holds only such nodes is now refused, with
 their count. Six same-file links on 276 trial files ran through such a node.
 
+Third trial (2026-12-23), four rules on what a unit is and where a type goes:
+
+- **A constructor does not come out of an opened type.** The code that runs
+  on construction (`symbol_kinds.is_initializer`: the `constructor` kind, a
+  method with the language's reserved name, in C++ the member named after its
+  class) cannot move to a helper type. It stays in the type's own unit, with
+  its lines and links, and a type opens only when two members besides
+  constructors could move.
+- **An opened type stays.** Its own unit is in the facade whatever its links
+  say, never in the base, marked `placed_by: opened_type`, with every unit
+  that uses it (the facade's rule for a hub). Measured on the 2,673 trial
+  files with an opened type: as it was, the own unit sat in `unconnected` in
+  2,384 and 564 constructors were in another part than their type. Moving
+  the own unit alone left 1,824 constructors behind; joining the
+  constructors to it and no more made every method that builds the type
+  import the facade (cycles 8 to 27); with the units that use it, cut links
+  stayed level (2,623 to 2,606), cycles went 8 to 11 and 17 verdicts
+  changed: 12 files newly read `split` or `weak_structure` because the class
+  left behind now counts as a part reaching the floor, and 5 no longer do
+  because one of their two parts was the class itself.
+- **Two nodes on the very same lines are one unit** when one's columns lie
+  within the other's (a variable and the function assigned to it, an enum
+  on one line and its values), named after the outer one. Two that do not
+  nest by columns stay two.
+- **`dominant_unit` is tested over the lines in definitions**, the total the
+  report prints it against. Tested over an opened type's members alone, 73
+  of 7,288 files named one below the 80% (one at 43%).
+
 The links are the
 resolved edges between two units of the file: `calls`, `instantiates`,
 `references`, `decorated_by`, `extends`, `inherits`, `implements`,
@@ -121,6 +149,15 @@ into a group that reached the floor; on a Rust file whose 983 definitions
 had 9 links, 761 of them had been placed into a linked group of 22 lines
 and shown as a part of 4,082, and are now `unconnected`.
 
+A type with no same-file link whose members are units of their own (Rust, Go)
+is placed where most of its placed members are, marked `placed_by: members`,
+before the fingerprint is asked: the struct belongs with its methods before
+it belongs with the outside files that name it. This reads no link and moves
+no linked unit, so the partition and its one objective are untouched. On the
+third trial 61 of the 174 types listed "apart from their members" were
+themselves `unconnected`, 20 of them with every member in one part; a type
+or a member in `unconnected` is no longer listed as apart.
+
 The summary carries a `verdict`, so a file with nothing to split does not
 read as a proposal: `no_split` when fewer than two parts (the facade and the
 base count, `unconnected` does not) reach the floor; `weak_structure` when
@@ -145,6 +182,14 @@ with the consequence for fingerprint placement stated above); the verdict
 level (kept as a borrowed convention, not measured on source files); and
 `SPLIT_SUGGEST_SCHEMA_VERSION` stays 0.1.0 until the first release that
 ships the command, whatever fields are added before then.
+
+Owner rulings, 2026-12-23, after the third trial (points I to P of the
+trial's note): the orphan type goes with its members; the opened type's
+constructors and own unit, by the measurement above; a partly parsed file is
+said to be one, with no verdict withheld and no grading by damage size; a
+definition is named with its first line; the report names its survey's date
+and backends; one change of wording (a legend, the headline, cycle costs in
+words); and the small ones of section 6.
 
 ### 3. Cycles between parts are reported, never merged
 
@@ -185,6 +230,23 @@ mixin, a helper type). Each such unit names its type (`member_of`), and where
 a part is not already a type the report says that a part holding members of
 an opened type would be a new type, not a module.
 
+A Python annotation is not a use like another. No edge says "this is an
+annotation", and the two backends err in opposite directions: the
+scip-python map records `uses: tuple[Use, ...]` in a class body as a
+`references` edge from the class, a load-time link by its source, though
+under `from __future__ import annotations` nothing evaluates it; the
+tree-sitter analyzer records some annotations and not others, so one that
+Python does read while the class body runs can be no link at all. The
+command parses the file's own text (`ast`) and binds a `references` link
+whose line holds the name only in an annotation as Python reads it:
+`annotation` (never evaluated) under the future import or inside a function
+body, `load` at module and class level and in a signature defined there. An
+annotation read at load that names another definition and has no link is
+listed (`annotations.read_at_load_without_link`) and, when it crosses parts,
+named under the cycles; no link is made from the text. Python 3.14
+evaluates every annotation lazily; the survey does not say which Python the
+code is for, and the command reads as 3.13 does.
+
 `acyclic` is said over what was seen (`acyclic_over:
 "resolved_same_file_links"`): an edge the analyzer never recorded (getattr
 dispatch, a table of callbacks) can hide a cycle.
@@ -205,6 +267,15 @@ Python files only 9 of 1,655 unresolved calls had a same-name candidate in the
 file; one of them, `GroupedSubcommandHelpFormatter -> _format_action`, names a
 method that argparse also defines, and a weak link would have bound it to the
 file's own.
+
+An unresolved edge can still say what the call is on: `dst_ref.module_path`,
+`meta.receiver_type_hint`, `meta.qualifier` (`errors.New` ends at an external
+symbol of module `errors`). A candidate stays only when that name is its own,
+its owning type's, or the file's module; a call left with none is counted
+(`tied_elsewhere_by_the_survey`) and not listed. On the third trial 651 of
+1,268 listed calls were such, 504 of the 857 flagged as possibly crossing. A
+receiver typed as a base declared elsewhere rules out an override in this
+file: not measured.
 
 Calls never recorded cannot be counted from the graph. The report states the
 language's limit (section 7) and counts, from the file's text, the units
@@ -250,6 +321,25 @@ in no definition, and the report read as a proposal for the whole file. The
 text report states the count, and how many definitions each placement rule
 placed (on a Rust file 968 of 983 were placed by the outside files that use
 them and 13 by links).
+
+The payload says what the survey could not give. `parse` is
+`{complete, reason}` from `limits.failed_files` (a file read through
+tree-sitter's error recovery), null when the survey carries no such list;
+the text says the file was read only in part. On one C++ file the three
+largest functions (677 lines) were in no unit and the report read "40%
+outside every definition" and "Cycles: None". `survey` holds when the survey
+was made, by which version, and which backends ran beside the tree-sitter
+analyzers (null when it lists no runs): on 52 files of this repository the
+default backends and tree-sitter alone gave the same grouping in 14.
+
+The text report names a definition with its first line (`parse_set:1351`):
+overloads share a name, and a callback carries one the analyzer made up
+(`_cb_describe`, on 1,291 of 7,288 files) that occurs nowhere in the file.
+Its headline counts the parts that would be files (`unconnected` is said in
+the placement sentence), a cycle's cost is said in words with the identifier
+in brackets, and it ends with the words it used (part, facade, base,
+unconnected, modularity): three readers given a report and the help text
+could define none of them.
 
 6a. Move costs, per unit: how many outside files use it (each needs a
 re-export or a new import), for Python the test files that name it in a
@@ -364,6 +454,12 @@ edges grouped by file).
   (2026-12-23: 257 proposals on 15 repositories, 52 on this one) ran ten
   languages without a failure; in C# and PHP every file read `no_split`
   (none above 660 lines), so no split in either was read.
+- A third trial (2026-12-23) recomputed every document from its survey (308
+  through the command, 10,326 built from every file of 16 surveys): units,
+  links, cut links, break sets (199 cycles, each the smallest) and
+  `types_apart` agree. Of nine proposals three readers were given, they
+  would carry out one, with changes. C# did not split at any floor tried,
+  PHP only at 67 lines; Kotlin and Scala had no file.
 
 ## Consequences
 

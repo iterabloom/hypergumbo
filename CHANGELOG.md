@@ -20,6 +20,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - It says when a file has no real split (and what a floor three times smaller or larger would say), how much of the file its definitions cover, and how each was placed.
   - It counts only definitions (not route or event markers), opens types but never a function, names the links to cut so that no cycle is left, and says whose the cut links are and which types sit apart from their methods.
   - With no survey of the tree as it is now, it names the newest earlier one in the cache, for `--input`.
+  - An opened type's own declaration and constructors stay in the file, and a type with no link goes with its methods.
+  - It says when the survey read the file only in part, and which backends made the survey.
+  - What a cycle costs reads Python annotations as Python does; unresolved calls the survey ties to another module are counted, not listed.
+  - The text names each definition with its first line, says a cycle's cost in words, and ends by explaining its own terms.
 
 ### Fixed
 
