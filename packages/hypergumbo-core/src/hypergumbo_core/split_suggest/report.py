@@ -51,9 +51,10 @@ checks say they were not made.
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
-from . import costs, cycles, graph, members, units, unseen
+from ..backend_selection import BACKEND_NAMES
+from . import annotation_uses, costs, cycles, graph, members, units, unseen
 from .partition import (
     BASE,
     FACADE,
@@ -137,6 +138,60 @@ def lines_in_definitions(fu: units.FileUnits, file_lines: int) -> int:
     return covered
 
 
+def survey_facts(behavior_map: Mapping[str, Any]) -> dict[str, Any]:
+    """What the survey says of itself: when it was made, by which version, and
+    which backends ran beside the tree-sitter analyzers.
+
+    The backend set changes the proposal (on 52 files of this repository the
+    default backends and tree-sitter alone gave the same grouping in 14: the
+    second holds a median 78% of the first's same-file links), so the report
+    names it. ``backends`` is None when the survey lists no runs: not known,
+    which is not "none ran".
+    """
+    runs = behavior_map.get("analysis_runs")
+    limits = behavior_map.get("limits")
+    made = behavior_map.get("generated_at")
+    version = limits.get("analyzer_version") if isinstance(limits, Mapping) else None
+    return {
+        "generated_at": made if isinstance(made, str) else None,
+        "analyzer_version": version if isinstance(version, str) else None,
+        "backends": sorted({str(r.get("pass")) for r in runs if isinstance(r, Mapping)
+                            and r.get("pass") in BACKEND_NAMES})
+        if isinstance(runs, list) else None,
+    }
+
+
+def parse_state(behavior_map: Mapping[str, Any], path: str) -> dict[str, Any] | None:
+    """Whether the survey read ``path`` whole: ``limits.failed_files`` lists a
+    file it read in part (tree-sitter's error recovery), with the reason.
+
+    None when the survey carries no such list: not known. A partly read file
+    still gets its proposal (13 of one C repository's 16 files are such), and
+    the damage is not graded (its size did not tell good from bad, WI-vufur):
+    the report says the one thing the reader cannot see, that definitions may
+    be missing. On one C++ file of the third trial the three largest
+    functions (677 lines) were in no unit and the report read "40% outside
+    every definition" and "Cycles: None".
+    """
+    limits = behavior_map.get("limits")
+    failed = limits.get("failed_files") if isinstance(limits, Mapping) else None
+    if not isinstance(failed, list):
+        return None
+    for entry in failed:
+        if isinstance(entry, Mapping) and entry.get("path") == path:
+            return {"complete": False, "reason": str(entry.get("reason") or "")}
+    return {"complete": True, "reason": None}
+
+
+def _binds(noted: annotation_uses.Annotations) -> Callable[[int, str], str | None]:
+    def annotated(line: int, name: str) -> str | None:
+        use = noted.only(line, name)
+        if use is None:
+            return None
+        return "annotation" if use.when == annotation_uses.NEVER else use.when
+    return annotated
+
+
 def build(
     behavior_map: Mapping[str, Any], path: str, min_part_lines: int = MIN_PART_LINES,
     source: str | None = None, read_text: costs.ReadText | None = None,
@@ -148,7 +203,8 @@ def build(
     if not fu.units:
         raise SplitError(
             f"the survey holds no definitions with a line span in {path!r}", fu.stand_ins)
-    fg = graph.build(nodes, edges, fu)
+    noted = annotation_uses.read(source) if fu.language == "python" else None
+    fg = graph.build(nodes, edges, fu, None if noted is None else _binds(noted))
     grouping = group(fg, frozenset(u.id for u in fu.units if u.opened))
     elsewhere = []
     held = members.held(edges, fu)
@@ -168,6 +224,9 @@ def build(
     into_base = sum(1 for link in cut if role_of[proposal.part_of[link.dst_unit]] == BASE
                     and role_of[proposal.part_of[link.src_unit]] != FACADE)
     apart = members.apart(held, fu, proposal.part_of)
+    unlinked = (None if noted is None else
+                annotation_uses.without_link(noted, fu, fg.links, proposal.part_of))
+    parsed = parse_state(behavior_map, path)
     by_unit = {u.id: u for u in fu.units}
     dominant = by_unit.get(fu.dominant or "")
     unit_lines = sum(u.lines for u in fu.units)
@@ -208,6 +267,8 @@ def build(
         "language": fu.language,
         "objective": OBJECTIVE,
         "split_unit": cycles.split_unit(fu.language),
+        "survey": survey_facts(behavior_map),
+        "parse": parsed,
         "settings": {
             "min_part_lines": min_part_lines, "hub_parts": HUB_PARTS,
             "dominant_share": units.DOMINANT_SHARE,
@@ -248,6 +309,9 @@ def build(
             "unresolved_may_cross": calls["may_cross"],
             "unresolved_tied_elsewhere": calls["tied_elsewhere_by_the_survey"],
             "mentioned_without_link": len(not_seen["units"]) if not_seen["checked"] else None,
+            "partly_parsed": None if parsed is None else not parsed["complete"],
+            "annotations_at_load_crossing_without_link": (
+                None if unlinked is None else sum(1 for u in unlinked if u["crosses"])),
         },
         "opened_types": fu.opened_types,
         "dominant_unit": None if dominant is None else {
@@ -255,6 +319,8 @@ def build(
             "lines": dominant.lines, "share": round(dominant.lines / unit_lines, 4),
         },
         "types_apart": {"cost": members.cost(cycles.split_unit(fu.language)), "types": apart},
+        "annotations": (None if noted is None or unlinked is None else
+                        {"deferred": noted.deferred, "read_at_load_without_link": unlinked}),
         "parts": parts,
         "cut_links": [link.as_dict() for link in cut],
         "cycles": found,

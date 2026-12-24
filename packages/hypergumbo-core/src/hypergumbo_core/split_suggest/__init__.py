@@ -19,6 +19,8 @@ The modules, in the order data flows through them:
 * :mod:`.graph` reads the same-file edges between units (what decides the
   parts), whether each binds at load time or call time, and each unit's
   outside-file fingerprint (what places a unit with no same-file edge).
+* :mod:`.annotation_uses` reads a Python file's own text for the names that
+  are only annotations and when Python evaluates each, which no edge says.
 * :mod:`.louvain` partitions a weighted graph deterministically.
 * :mod:`.partition` runs it and moves hubs to a facade or a base module
   (``group``), then merges parts below a line floor, keeps what is still
@@ -27,7 +29,11 @@ The modules, in the order data flows through them:
 * :mod:`.cycles` finds the parts that would import each other in a cycle and
   says what that costs in the file's language. Cycles are reported, never
   merged (ADR-0068 ruling 3).
-* :mod:`.report` builds the ``split_suggest`` payload the CLI wraps.
+* :mod:`.members` lists the types that sit apart from members of their own,
+  :mod:`.unseen` the calls and uses that never became links, :mod:`.costs`
+  what moving each unit would touch outside the file.
+* :mod:`.report` builds the ``split_suggest`` payload the CLI wraps, and
+  :mod:`.text` renders it for a reader.
 
 Only the standard library is used.
 """
