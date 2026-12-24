@@ -142,17 +142,24 @@ def render(payload: Mapping[str, Any]) -> str:
         "Placed by their links inside the file: "
         f"{_n(s['placed_by_same_file_links'], 'definition')}; by the outside files that use "
         f"them: {s['placed_by_fingerprint']}; not placed (unconnected): {s['placed_by_none']}.")
+    if s["placed_by_members"]:
+        out.append(f"{_n(s['placed_by_members'], 'type')} with no link of "
+                   f"{'its' if s['placed_by_members'] == 1 else 'their'} own "
+                   f"{'is' if s['placed_by_members'] == 1 else 'are'} placed where most of "
+                   f"{'its' if s['placed_by_members'] == 1 else 'their'} members are.")
     if s["placed_by_below_floor"]:
         out.append(f"{s['placed_by_below_floor']} more are in groups below {floor} lines that "
                    "link to no other part; they stay in the file (the facade).")
     if payload["opened_types"]:
-        a_part = PART_IS.get(payload["split_unit"])
+        one = len(payload["opened_types"]) == 1
         out.append(
             "Opened into their members: "
-            + ", ".join(visible(t) for t in payload["opened_types"]) + "."
+            + ", ".join(visible(t) for t in payload["opened_types"]) + ". "
+            + ("Its own declaration" if one else "Their own declarations")
+            + " and constructors stay in the file (the facade), with what uses them."
             + ("" if payload["split_unit"] == "type_same_package" else
                " A part that holds members of an opened type would be a new type (a helper, "
-               "a mixin)" + (f", not {a_part}." if a_part else ".")))
+               "a mixin)."))
     if (big := payload["dominant_unit"]) is not None:
         out.append(
             f"One definition, {visible(big['name'])} ({big['kind']}), holds {big['lines']:,} of "

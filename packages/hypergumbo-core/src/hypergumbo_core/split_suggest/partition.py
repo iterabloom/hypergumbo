@@ -14,6 +14,16 @@ THE STEPS, in order.
    imports no part. Hubs are only looked for when Louvain found at least
    :data:`HUB_PARTS` parts. A unit that is both goes to the base; if that
    leaves the base and the facade in a cycle, :mod:`.cycles` says so.
+2a. AN OPENED TYPE STAYS. When a type was opened into its members
+   (:mod:`.units`), the facade is that type: its own unit (its declaration,
+   its constructors) is in the facade whatever its links say, never in the
+   base, marked ``placed_by: opened_type``, and every unit that uses it comes
+   with it, as for a hub. Measured on the 2,673 files of the third trial that
+   have an opened type: with the own unit moved alone, 1,824 constructors
+   were left in another part; with constructors joined to it and no more,
+   every method that builds the type imported the facade (cycles 8 to 27);
+   with the units that use it, cut links stayed level (2,623 to 2,606), cycles
+   went 8 to 11, and 17 verdicts changed.
 3. SMALL PARTS. A part with fewer than ``min_part_lines`` lines merges into
    the part it has the most links with (ties: the earlier part), smallest
    first, until none is left or none can merge. The facade and the base never
@@ -25,13 +35,19 @@ THE STEPS, in order.
    gave lists of two-line modules (a setter and its wrapper), and staying
    cuts nothing new: nothing outside the facade uses it. With a floor of 0
    every group is a part.
-4. ORPHANS. A unit with no same-file link is placed by its outside
-   fingerprint (:mod:`.graph`): into the part whose units' fingerprints share
-   the most with it (Jaccard over the union; ties: the earlier part), marked
-   ``placed_by: fingerprint``. With nothing shared it goes to the
-   ``unconnected`` part, marked ``placed_by: none``. Orphans are placed after
-   the small parts merge and the groups below the floor leave, so a lone
-   orphan never keeps a part alive.
+4. ORPHANS. A unit with no same-file link is placed after the small parts
+   merge and the groups below the floor leave, so a lone orphan never keeps a
+   part alive. A TYPE whose members are units of their own (Rust, Go: a
+   method is written outside its type's lines, :mod:`.members`) goes where
+   most of its placed members are (ties: the earlier part, then the facade,
+   then the base), marked ``placed_by: members``: the struct belongs with
+   its methods before it belongs with the outside files that name it, and
+   this reads no link and moves no linked unit, so the one objective stands.
+   Any other orphan is placed by its outside fingerprint (:mod:`.graph`):
+   into the part whose units' fingerprints share the most with it (Jaccard
+   over the union; ties: the earlier part), marked ``placed_by:
+   fingerprint``. With nothing shared it goes to the ``unconnected`` part,
+   marked ``placed_by: none``.
 
 Parts are numbered by their first unit's line; each is named after its
 largest unit, a hint for the reader, not a proposal of a module name.
@@ -116,16 +132,18 @@ def _closure(start: set[str], step: Mapping[str, set[str]], exclude: set[str]) -
 
 def _hubs(
     group: dict[str, int], uses: Mapping[str, set[str]], used_by: Mapping[str, set[str]],
+    stays: frozenset[str] = frozenset(),
 ) -> tuple[set[str], set[str]]:
-    """(base, facade) unit sets, closures included (module docstring, step 2)."""
-    if len(set(group.values())) < HUB_PARTS:
-        return set(), set()
-    in_hubs = {u for u in group
-               if len({group[s] for s in used_by.get(u, set()) if group[s] != group[u]}) >= HUB_PARTS}
-    out_hubs = {u for u in group
-                if len({group[d] for d in uses.get(u, set()) if group[d] != group[u]}) >= HUB_PARTS}
-    base = _closure(in_hubs, uses, set())
-    facade = _closure(out_hubs - base, used_by, base)
+    """(base, facade) unit sets, closures included (module docstring, steps 2 and 2a)."""
+    in_hubs: set[str] = set()
+    out_hubs: set[str] = set()
+    if len(set(group.values())) >= HUB_PARTS:
+        in_hubs = {u for u in group if u not in stays and len(
+            {group[s] for s in used_by.get(u, set()) if group[s] != group[u]}) >= HUB_PARTS}
+        out_hubs = {u for u in group if len(
+            {group[d] for d in uses.get(u, set()) if group[d] != group[u]}) >= HUB_PARTS}
+    base = _closure(in_hubs, uses, set(stays))
+    facade = _closure((out_hubs | stays) - base, used_by, base)
     return base, facade
 
 
@@ -167,16 +185,21 @@ class Grouping:
     groups: Mapping[int, frozenset[str]]
     base: frozenset[str]
     facade: frozenset[str]
+    #: The opened types' own units: in ``facade``, linked or not.
+    stays: frozenset[str]
     modularity: float
     louvain_parts: int
 
 
-def group(graph: FileGraph) -> Grouping:
-    """Louvain over the linked units, then the hubs (module docstring, steps 1-2)."""
+def group(graph: FileGraph, stays: frozenset[str] = frozenset()) -> Grouping:
+    """Louvain over the linked units, then the hubs (module docstring, steps 1-2a).
+
+    ``stays``: the opened types' own units.
+    """
     linked = sorted({link.src_unit for link in graph.links} | {link.dst_unit for link in graph.links})
     community = louvain.partition(linked, graph.weights)
     uses, used_by = _directed(graph)
-    base, facade = _hubs(community, uses, used_by)
+    base, facade = _hubs(community, uses, used_by, stays)
     groups: dict[int, set[str]] = defaultdict(set)
     for unit, c in community.items():
         if unit not in base and unit not in facade:
@@ -184,7 +207,7 @@ def group(graph: FileGraph) -> Grouping:
     return Grouping(
         linked=tuple(linked),
         groups={c: frozenset(members) for c, members in groups.items()},
-        base=frozenset(base), facade=frozenset(facade),
+        base=frozenset(base), facade=frozenset(facade), stays=stays,
         modularity=louvain.modularity(graph.weights, community),
         louvain_parts=len(set(community.values())),
     )
@@ -192,8 +215,12 @@ def group(graph: FileGraph) -> Grouping:
 
 def place(
     fu: FileUnits, graph: FileGraph, grouping: Grouping, min_part_lines: int = MIN_PART_LINES,
+    held: Mapping[str, set[str]] | None = None,
 ) -> Proposal:
-    """Steps 3 to 4 at one floor, on a copy of ``grouping`` (which is left as it was)."""
+    """Steps 3 to 4 at one floor, on a copy of ``grouping`` (which is left as it was).
+
+    ``held``: per type, the units that are its members (:func:`.members.held`).
+    """
     linked = grouping.linked
     base, facade = set(grouping.base), set(grouping.facade)
     lines = {u.id: u.lines for u in fu.units}
@@ -203,11 +230,23 @@ def place(
 
     by_id = {u.id: u for u in fu.units}
     placed_by = dict.fromkeys(linked, "same_file_links")
+    placed_by.update(dict.fromkeys(grouping.stays, "opened_type"))
     for g in sorted(g for g, members in groups.items()
                     if sum(lines[u] for u in members) < min_part_lines):
         staying = groups.pop(g)
         facade |= staying
         placed_by.update(dict.fromkeys(staying, "below_floor"))
+    def first_line(units: set[str]) -> int:
+        return min(by_id[u].start_line for u in units)
+
+    homes: list[tuple[tuple[int, int, int], set[str]]] = [
+        ((0, first_line(m), g), m) for g, m in groups.items()]
+    homes += [((1, 0, 0), facade), ((2, 0, 0), base)]
+    for unit in sorted(u.id for u in fu.units if u.id not in placed_by and u.id in (held or {})):
+        most = sorted(((-len(m & (held or {})[unit]), rank) for rank, m in homes))[0]
+        if most[0] < 0:
+            next(m for rank, m in homes if rank == most[1]).add(unit)
+            placed_by[unit] = "members"
     fingerprint_of = {g: frozenset().union(*(graph.fingerprints.get(u, frozenset()) for u in m))
                       for g, m in groups.items()}
     unconnected: set[str] = set()
@@ -220,9 +259,6 @@ def place(
         else:
             unconnected.add(unit)
             placed_by[unit] = "none"
-
-    def first_line(units: set[str]) -> int:
-        return min(by_id[u].start_line for u in units)
 
     parts: list[Part] = []
     for n, g in enumerate(sorted(groups, key=lambda g: (first_line(groups[g]), g)), start=1):

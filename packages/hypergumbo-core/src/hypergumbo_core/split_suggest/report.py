@@ -149,16 +149,17 @@ def build(
         raise SplitError(
             f"the survey holds no definitions with a line span in {path!r}", fu.stand_ins)
     fg = graph.build(nodes, edges, fu)
-    grouping = group(fg)
+    grouping = group(fg, frozenset(u.id for u in fu.units if u.opened))
     elsewhere = []
+    held = members.held(edges, fu)
     for floor in other_floors(min_part_lines):
-        reached = reaching_floor(place(fu, fg, grouping, floor), floor)
+        reached = reaching_floor(place(fu, fg, grouping, floor, held), floor)
         elsewhere.append({
             "min_part_lines": floor,
             "verdict": verdict(reached, floor, grouping.modularity),
             "parts_reaching_floor": len(reached),
         })
-    proposal = place(fu, fg, grouping, min_part_lines)
+    proposal = place(fu, fg, grouping, min_part_lines, held)
     cut = cycles.cut_links(fg.links, proposal.part_of)
     lines_of = {p.id: p.lines for p in proposal.parts}
     found = cycles.find(cut, proposal.part_of, fu.language, lines_of, fu.owner_of)
@@ -166,7 +167,7 @@ def build(
     from_facade = sum(1 for link in cut if role_of[proposal.part_of[link.src_unit]] == FACADE)
     into_base = sum(1 for link in cut if role_of[proposal.part_of[link.dst_unit]] == BASE
                     and role_of[proposal.part_of[link.src_unit]] != FACADE)
-    apart = members.apart(edges, fu, proposal.part_of)
+    apart = members.apart(held, fu, proposal.part_of)
     by_unit = {u.id: u for u in fu.units}
     dominant = by_unit.get(fu.dominant or "")
     unit_lines = sum(u.lines for u in fu.units)
@@ -236,7 +237,9 @@ def build(
             "placed_by_same_file_links": placed["same_file_links"],
             "placed_by_below_floor": placed["below_floor"],
             "placed_by_fingerprint": placed["fingerprint"],
+            "placed_by_members": placed["members"],
             "placed_by_none": placed["none"],
+            "placed_by_opened_type": placed["opened_type"],
             "nodes_without_span": fu.no_span,
             "stand_in_nodes": fu.stand_ins,
             "types_apart_from_members": len(apart),
