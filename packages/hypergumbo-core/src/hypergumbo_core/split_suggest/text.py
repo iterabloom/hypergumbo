@@ -54,8 +54,9 @@ PART_IS: dict[str, str] = {
 #: What a member in another part than its type costs, in words, by the
 #: payload's ``types_apart.cost`` identifier (:func:`..members.cost`).
 MEMBER_COST: dict[str, str] = {
-    "wider_field_visibility": "In Rust a method in another module reaches its type's private "
-                              "fields only if they are made pub(super) or wider.",
+    "wider_field_visibility": "In Rust a method in a sibling module reaches its type's private "
+                              "fields only if they are made pub(super) or wider; in a child "
+                              "module of the type's own it needs nothing.",
     "none": "Files of one package share its names, so this costs nothing.",
     "unknown": "What that costs in this language is not known to this command.",
 }
@@ -64,8 +65,10 @@ MEMBER_COST: dict[str, str] = {
 #: (:func:`..cycles.consequence`), which the line keeps in brackets.
 CYCLE_COST: dict[str, str] = {
     "none": "costs nothing in this language",
-    "lazy_import_fixes": "works once one side imports the other inside the function that needs "
-                         "it, or imports the module and not the name",
+    "lazy_import_fixes": "works once the side that needs the other only when its functions run "
+                         "imports it inside those functions, or imports the module and not the "
+                         "name (the other side's uses happen at load time and keep their import "
+                         "at the top)",
     "load_failure": "fails at import: each side needs the other while it loads",
     "load_order_hazard": "works only when the side with the load-time use is loaded second",
     "needs_forward_declaration": "needs forward declarations",
@@ -87,6 +90,11 @@ def _word(count: int, word: str) -> str:
 def _n(count: int, word: str) -> str:
     """``1 file``, ``2 files``."""
     return f"{count} {_word(count, word)}"
+
+
+def _last(name: str) -> str:
+    """The last segment of a dotted or scoped name."""
+    return re.split(r"[.:#\\]+", name)[-1]
 
 
 def _at(unit: Mapping[str, Any]) -> str:
@@ -160,14 +168,24 @@ def _legend(payload: Mapping[str, Any]) -> list[str]:
     roles = {p["role"] for p in payload["parts"]}
     hub = payload["settings"]["hub_parts"]
     out = ["", "How to read this",
+           "  definition: a function, type, method or variable the survey records, with the "
+           "code inside it. link: one use of a definition by another of this file that the "
+           "survey resolved (a call, a base class, a reference).",
            "  part: definitions that would move together. Each row names its three longest, "
            "each with its first line; every definition of every part is in --format json."]
     if "facade" in roles:
         out.append(f"  facade: what stays at the file's path: code that uses {hub} or more "
-                   "parts with what uses it, an opened type's own declaration, groups too "
-                   "small to move.")
+                   "of the groups the links fall into, with what uses it; an opened type's own "
+                   "declaration; groups too small to move. Small groups merge afterwards, so "
+                   "fewer rows than that may show an import.")
     if "base" in roles:
-        out.append(f"  base: code that {hub} or more parts use, with what it uses.")
+        out.append(f"  base: code that {hub} or more of those groups use, with what it uses.")
+    if payload["opened_types"]:
+        out.append("  opened: a type that holds most of the file is not one definition here; "
+                   "each of its members is.")
+    if payload["cycles"]:
+        out.append("  at load time: the use happens while the file is loaded (a base class, a "
+                   "decorator, a call at the top level), not when a function runs.")
     if "unconnected" in roles:
         out.append("  unconnected: no link to other code of the file and no outside file in "
                    "common with a part. The proposal does not say where these go.")
@@ -213,8 +231,8 @@ def render(payload: Mapping[str, Any]) -> str:
         first = True
         said = []
         for other in s["verdict_at_other_floors"]:
-            lead = (f"With --min-part-lines {other['min_part_lines']} this would read"
-                    if first else f"With {other['min_part_lines']}")
+            lead = (f"This is at --min-part-lines {floor}. With {other['min_part_lines']} it "
+                    "would read" if first else f"With {other['min_part_lines']}")
             first = False
             said.append(
                 f"{lead}: no split." if other["verdict"] == "no_split" else
@@ -236,7 +254,9 @@ def render(payload: Mapping[str, Any]) -> str:
     out.append(
         "Placed by their links inside the file: "
         f"{_n(s['placed_by_same_file_links'], 'definition')}; by the outside files that use "
-        f"them: {s['placed_by_fingerprint']}; not placed (unconnected): {s['placed_by_none']}.")
+        f"them: {s['placed_by_fingerprint']}; not placed (unconnected): {s['placed_by_none']}"
+        + (f"; an opened type's own declaration, which stays: {s['placed_by_opened_type']}"
+           if s["placed_by_opened_type"] else "") + ".")
     if s["placed_by_members"]:
         out.append(f"{_n(s['placed_by_members'], 'type')} with no link of "
                    f"{'its' if s['placed_by_members'] == 1 else 'their'} own "
@@ -251,10 +271,9 @@ def render(payload: Mapping[str, Any]) -> str:
             "Opened into their members: "
             + ", ".join(visible(t) for t in payload["opened_types"]) + ". "
             + ("Its own declaration" if one else "Their own declarations")
-            + " and constructors stay in the file (the facade), with what uses them."
-            + ("" if payload["split_unit"] == "type_same_package" else
-               " A part that holds members of an opened type would be a new type (a helper, "
-               "a mixin)."))
+            + " and constructors stay in the file (the facade), with what uses them. A part "
+            "that holds members of an opened type would be a new type (a helper, a mixin), "
+            "and its members reach what stays behind through an instance.")
     if (big := payload["dominant_unit"]) is not None:
         out.append(
             f"One definition, {_at(units[big['id']])} ({big['kind']}), holds {big['lines']:,} "
@@ -313,7 +332,9 @@ def render(payload: Mapping[str, Any]) -> str:
                "or receiver type." if tied else "")]
     crossing_calls = [c for c in calls["calls"] if c["may_cross"]]
     for c in crossing_calls[:SHOWN]:
-        cands = " or ".join(f"{_at(units[u])} ({part_of[u]})" for u in c["candidates"])
+        cands = " or ".join(
+            ("" if _last(units[u]["name"]) == _last(c["callee"]) else "a definition in ")
+            + f"{_at(units[u])} ({part_of[u]})" for u in c["candidates"])
         out.append(f"  - line {c['line']} in {_at(units[c['caller_unit']])} "
                    f"({part_of[c['caller_unit']]}): {visible(c['callee'])} shares its name "
                    f"with {cands}")

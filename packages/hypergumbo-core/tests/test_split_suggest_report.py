@@ -576,8 +576,8 @@ def test_report_says_the_bottom_line_at_a_third_and_at_three_times_the_floor() -
         {"min_part_lines": 67, "verdict": "split", "parts_reaching_floor": 4},
         {"min_part_lines": 600, "verdict": "no_split", "parts_reaching_floor": 0},
     ]
-    assert ("With --min-part-lines 67 this would read: a split, 4 parts reach it. With 600: "
-            "no split.") in text.render(payload)
+    assert ("This is at --min-part-lines 200. With 67 it would read: a split, 4 parts reach it. "
+            "With 600: no split.") in text.render(payload)
     # Asking about other floors leaves the answer for this one as it was.
     assert [(p["role"], p["lines"]) for p in payload["parts"]] == [("facade", 320)]
 
@@ -591,8 +591,8 @@ def test_other_floors_for_a_file_that_splits_at_the_floor_asked() -> None:
         {"min_part_lines": 67, "verdict": "split", "parts_reaching_floor": 2},
         {"min_part_lines": 600, "verdict": "no_split", "parts_reaching_floor": 1},
     ]
-    assert ("With --min-part-lines 67 this would read: a split, 2 parts reach it. With 600: "
-            "no split.") in text.render(payload)
+    assert ("This is at --min-part-lines 200. With 67 it would read: a split, 2 parts reach it. "
+            "With 600: no split.") in text.render(payload)
 
 
 def test_a_weak_grouping_is_weak_at_every_floor_and_one_part_is_one_part() -> None:
@@ -603,18 +603,19 @@ def test_a_weak_grouping_is_weak_at_every_floor_and_one_part_is_one_part() -> No
         {"min_part_lines": 100, "verdict": "weak_structure", "parts_reaching_floor": 2},
         {"min_part_lines": 900, "verdict": "no_split", "parts_reaching_floor": 0},
     ]
-    assert ("With --min-part-lines 100 this would read: a split, 2 parts reach it."
+    assert ("This is at --min-part-lines 300. With 100 it would read: a split, 2 parts reach it."
             ) in text.render(payload)
     one, one_edges = clique("a", 1)
     alone = report.build({"nodes": one, "edges": one_edges}, F, min_part_lines=900)
     assert alone["summary"]["verdict_at_other_floors"][0] == {
         "min_part_lines": 300, "verdict": "no_split", "parts_reaching_floor": 1}
-    assert "With --min-part-lines 300 this would read: no split." in text.render(alone)
+    assert ("This is at --min-part-lines 900. With 300 it would read: no split."
+            ) in text.render(alone)
 
 
 def test_no_other_floors_at_a_floor_of_zero() -> None:
     nodes, edges = two_features()
     payload = report.build({"nodes": nodes, "edges": edges}, F, min_part_lines=0)
     assert payload["summary"]["verdict_at_other_floors"] == []
-    assert "this would read" not in text.render(payload)
+    assert "it would read" not in text.render(payload)
 
