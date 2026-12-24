@@ -105,7 +105,11 @@ Third trial (2026-12-23), four rules on what a unit is and where a type goes:
 - **Two nodes on the very same lines are one unit** when one's columns lie
   within the other's (a variable and the function assigned to it, an enum
   on one line and its values), named after the outer one. Two that do not
-  nest by columns stay two.
+  nest by columns stay two, and so do two names that each hold a value
+  (`a, b = 1, 2`: each name's span runs to the end of the statement, so the
+  second lies within the first): 123 pairs of Python variables on the
+  trial's surveys, and every other pair nested by columns was a holder and
+  what it holds.
 - **`dominant_unit` is tested over the lines in definitions**, the total the
   report prints it against. Tested over an opened type's members alone, 73
   of 7,288 files named one below the 80% (one at 43%).
@@ -156,7 +160,13 @@ it belongs with the outside files that name it. This reads no link and moves
 no linked unit, so the partition and its one objective are untouched. On the
 third trial 61 of the 174 types listed "apart from their members" were
 themselves `unconnected`, 20 of them with every member in one part; a type
-or a member in `unconnected` is no longer listed as apart.
+or a member in `unconnected` is no longer listed as apart. The type is
+asked after the orphans among its members have been placed by their outside
+files, and after a type it holds: asked before, one struct stayed
+`unconnected` with both its methods in one part, and another sat in the
+facade with 5 members while 8 were in a part. On the trial's 7,288 outside
+files 218 types are placed this way and the types listed apart went from
+448 to 91.
 
 The summary carries a `verdict`, so a file with nothing to split does not
 read as a proposal: `no_split` when fewer than two parts (the facade and the
@@ -460,6 +470,16 @@ edges grouped by file).
   `types_apart` agree. Of nine proposals three readers were given, they
   would carry out one, with changes. C# did not split at any floor tried,
   PHP only at 67 lines; Kotlin and Scala had no file.
+  The rules that trial led to were run on the same files, each document
+  recomputed from its survey again: on the 7,288 outside files 14 verdicts
+  changed (12 newly `split` or `weak_structure`, 2 no longer), cut links
+  went from 5,150 to 5,220 and cycles from 38 to 39; 133 types are no
+  longer opened (fewer than two members besides constructors); calls listed
+  as naming a definition of the file went from 3,335 to 2,075; on Python,
+  100 annotations read at load cross parts with no link, in 26 of 882
+  files. On this repository's 3,038 files 1,078 cut links are annotations
+  nothing evaluates and one of two cycles that read `load_failure` no
+  longer does.
 
 ## Consequences
 
