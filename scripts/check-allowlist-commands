@@ -959,6 +959,13 @@ _FIXTURE = {
 _GIT = ["git", "-c", "user.name=fx", "-c", "user.email=fx@example.invalid", "-c", "protocol.file.allow=always"]
 
 
+#: The backends that run a repository's own code, and so ask first, switched off:
+#: what a run of a command with no terminal sets, on a machine that may have either
+#: installed. The trace sets it, and so does the test that runs one of the trace's
+#: commands by itself (tests/test_check_allowlist_commands.py).
+NO_TERMINAL_ENV = {"HYPERGUMBO_RUST_ANALYZER": "0", "HYPERGUMBO_SCIP_JAVA": "0"}
+
+
 def _make_fixtures(scratch: Path) -> tuple[Path, Path]:
     fix = scratch / "fixture"
     for rel, text in _FIXTURE.items():
@@ -1001,9 +1008,9 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
         for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT",
                   "HYPERGUMBO_SCIP_JAVA"):
             base.pop(k, None)
-        # No terminal here: a run on a machine with rust-analyzer would stop to be
-        # told whether it may run the fixture's code. The --backend variants say yes.
-        base["HYPERGUMBO_RUST_ANALYZER"] = base["HYPERGUMBO_SCIP_JAVA"] = "0"
+        # No terminal here: a run on a machine with one of these backends would stop
+        # to be told whether it may run the fixture's code. The --backend variants say yes.
+        base.update(NO_TERMINAL_ENV)
 
         def xdg(dirpath: Path) -> dict:
             for d in ("cache", "state", "config"):
