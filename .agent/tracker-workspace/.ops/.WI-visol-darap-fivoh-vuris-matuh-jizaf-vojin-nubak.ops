@@ -1,0 +1,21 @@
+- op: create  # 0a30
+  at: '2026-12-23T23:48:13Z'  # 0a30
+  by: agent  # 0a30
+  actor: jgstern_agent  # 0a30
+  clock: 1  # 0a30
+  nonce: 0a30  # 0a30
+  data:  # 0a30
+    kind: work_item  # 0a30
+    title: "go: building a type (new(T), a composite literal, a var, make) emits no edge to the type, and a conversion T(x) emits a calls edge"  # 0a30
+    status: todo_hard  # 0a30
+    priority: 3  # 0a30
+    parent:  # 0a30
+    tags:  # 0a30
+    - analysis_quality  # 0a30
+    - go  # 0a30
+    isbefore: []  # 0a30
+    duplicate_of: []  # 0a30
+    not_duplicate_of: []  # 0a30
+    pr_ref:  # 0a30
+    description: "PURPOSE\nIn Go a type is tied to the code that builds it by no edge, so every consumer that reads edges into a type sees none: split-suggest leaves the type with no same-file link (viper.go: the struct Viper, built by `v := new(Viper)` at line 159, is placed by the outside files that use it, apart from the code that builds it), and dead-code and slices lose the same uses. Seen in the third split-suggest trial (2026-12-23); swept by construction form at the owner's word.\n\nREPRO (dev 9b606b186, tree-sitter survey of one file; ~/hg_wt_scratch/split_uat_1223c/go_probe/repo/a.go)\n  type Thing struct { n int }\n  func byNew() *Thing { return new(Thing) }\n  func byAddrLiteral() *Thing { return &Thing{n: 1} }\n  func byLiteral() Thing { return Thing{n: 2} }\n  func byVar() Thing { var t Thing; return t }\n  func byMake() []Thing { return make([]Thing, 0) }\n  func bySliceLiteral() []Thing { return []Thing{{n: 3}} }\n  func byConversion(o Other) Thing { return Thing(o.t) }\nEdges into the node Thing, `contains` aside: one, from byConversion, of type `calls` (a conversion is not a call). None from the other six functions.\n\nMECHANISM\nNot read in the analyzer: this item states what the survey holds. The Go analyzer emits no `instantiates` (or `references`) edge for a composite literal, `&T{}`, `new(T)`, a `var` of the type, `make` of a slice of it or a slice literal of it, and records a conversion as a call.\n\nEXTENT\nThe seven forms above, same file. Not checked: a type of another file or package (pkg.T{}), a generic instantiation, a struct embedded in another, map and channel types, the scip backends, and how many sites each form has on a real repository (viper.go has no edge into Viper from its own file).\n\nCLOSE WHEN: on the probe file each of new(T), &T{}, T{} has a resolved `instantiates` edge from its function to Thing and the conversion is no `calls` edge, with a ruling recorded here on var, make and slice literals (an edge, or stated as not one), and the count of new edges is measured on one Go repository."  # 0a30
+    fields: {}  # 0a30
