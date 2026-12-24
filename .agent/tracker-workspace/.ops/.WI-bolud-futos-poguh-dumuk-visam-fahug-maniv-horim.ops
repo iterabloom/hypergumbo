@@ -1,0 +1,27 @@
+- op: create  # 71f4
+  at: '2026-12-24T18:43:09Z'  # 71f4
+  by: agent  # 71f4
+  actor: jgstern_agent  # 71f4
+  clock: 1  # 71f4
+  nonce: 71f4  # 71f4
+  data:  # 71f4
+    kind: work_item  # 71f4
+    title: "Five tests pass or fail by whether scip-java is installed on the machine: four read the home directory's backends folder, one copies half of the trace's no-terminal environment"  # 71f4
+    status: todo_hard  # 71f4
+    priority: 2  # 71f4
+    parent:  # 71f4
+    tags:  # 71f4
+    - flaky_test  # 71f4
+    isbefore: []  # 71f4
+    duplicate_of: []  # 71f4
+    not_duplicate_of: []  # 71f4
+    pr_ref:  # 71f4
+    description: "Five tests failed on a machine where `hypergumbo install-backend scip-java` had been run, and passed where it had not. Owner's order, 2026-12-24: the suite is green with the optional backend and without.\n\nRepro: `hypergumbo install-backend scip-java`, then `scripts/smart-test --full`: 3 failed + (in the first two files, found earlier the same day) 4 failed.\n\nMechanism 1 (four tests): `tool_path.outside_path` ends the PATH it builds with hypergumbo's own backend programs (`backend_tools_root(environ) / \"bin\"`) when that folder exists, and `backend_tools_root` reads `XDG_DATA_HOME` from the environment it is GIVEN, else the home directory. A test that hands it an environment without `XDG_DATA_HOME` (or sets only PATH) and then asserts the exact PATH, or that a program is not found, reads the home directory of whoever runs it.\nMembers (the whole suite run with the backend installed; no other failed):\n- packages/hypergumbo-core/tests/test_probe_trap_repositories.py::TestTheProbesRunFromAScratchDirectory::test_the_launch (3 cases)\n- packages/hypergumbo-core/tests/test_scip_typescript_install.py::TestTheProbeRunsNothingOfTheRepository::test_the_probe_runs_outside_the_repository_with_an_outside_path\n- packages/hypergumbo-lang-scip-typescript/tests/test_scip_typescript_invoke.py::TestTheRun::test_the_child_runs_with_the_path_outside_the_repository\n- packages/hypergumbo-lang-scip-java/tests/test_scip_java_analyzer.py::test_the_default_indexer_is_the_launch_code\nNot checked: tests that pass such an environment and assert nothing the folder changes (they pass in both states, and would start failing only with a new assertion); a machine with other programs in that folder (rust-analyzer installed by hypergumbo, not by rustup); the product itself, which behaves as designed.\n\nMechanism 2 (one test): tests/test_check_allowlist_commands.py::test_verify_claims_on_the_traces_own_fixture_exits_with_a_counted_code runs a command of the allowlist trace \"as the trace\" does, and had copied one of the two variables the trace sets for a run with no terminal (HYPERGUMBO_RUST_ANALYZER=0, not HYPERGUMBO_SCIP_JAVA=0). The fixture has a Maven build, so with scip-java installed the command exited 2 asking for consent.\n\nCLOSE WHEN: with scip-java installed `scripts/smart-test --full` passes, and with hypergumbo's backends folder absent it passes too."  # 71f4
+    fields: {}  # 71f4
+- op: discuss  # f5a8
+  at: '2026-12-24T19:55:06Z'  # f5a8
+  by: agent  # f5a8
+  actor: jgstern_agent  # f5a8
+  clock: 2  # f5a8
+  nonce: f5a8  # f5a8
+  message: "Merged as PR #2793, dev SHA 67c556166b3a."  # f5a8
