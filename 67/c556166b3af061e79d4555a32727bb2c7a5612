@@ -1,0 +1,17 @@
+Original commit body from f789c946d21e71cf1fe806b40b73b7161fa4b8f2:
+
+Five tests passed or failed by whether the optional scip-java backend is installed on the machine. No production code changes.
+
+Mechanism 1 (four tests): outside_path() appends the installed backends' bin folder when it exists, and finds it from XDG_DATA_HOME in the environ it is given, else from the home folder. A test that expected an exact outside PATH passed an environ without XDG_DATA_HOME, so it read this machine's folder. Each such test now names its own backends folder under tmp_path, and test_the_launch runs both with that folder present and absent.
+  - packages/hypergumbo-core/tests/test_probe_trap_repositories.py
+  - packages/hypergumbo-core/tests/test_scip_typescript_install.py
+  - packages/hypergumbo-lang-scip-typescript/tests/test_scip_typescript_invoke.py
+  - packages/hypergumbo-lang-scip-java/tests/test_scip_java_analyzer.py
+
+Mechanism 2 (one test): scripts/check-allowlist-commands traces each command with the terminal-owning backends switched off, and its test ran the same command without those settings. The settings are now one constant, NO_TERMINAL_ENV, used by the trace and by the test.
+
+Evidence: smart-test --full with scip-java installed: 53,694 passed, 0 failed. The same run with the backends folder moved aside (add-extras --check showed scip-java not installed): 53,694 passed, 0 failed. Before the change, with scip-java installed: 3 failed in the whole suite plus the four first reported. Pre-PR check: DONE, 2,397 passed.
+
+Not checked: other optional backends that install into the same folder (none is installed here besides scip-java).
+
+Addresses WI-bolud-futos-poguh-dumuk-visam-fahug-maniv-horim
