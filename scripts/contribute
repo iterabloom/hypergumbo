@@ -13,8 +13,9 @@
 #   1. Fork the repo to your account
 #   2. Clone YOUR fork (not upstream)
 #   3. Add upstream remote: git remote add upstream <upstream-url>
-#   4. Set FORGEJO_USER (fork owner) plus the credential the UPSTREAM forge
-#      needs: HG_GITHUB_TOKEN for a github upstream, FORGEJO_TOKEN otherwise
+#   4. Set HG_GITHUB_USER (your GitHub username, the fork owner) and
+#      HG_GITHUB_TOKEN. FORGEJO_USER is still read when HG_GITHUB_USER is
+#      unset, and FORGEJO_TOKEN when HG_GITHUB_TOKEN is.
 #
 # The script will:
 #   1. Push your branch to your fork (origin)
@@ -81,8 +82,8 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Prerequisites:"
             echo "  - 'upstream' remote pointing at the upstream repo"
-            echo "  - FORGEJO_USER set to your fork owner"
-            echo "  - HG_GITHUB_TOKEN (github upstream) or FORGEJO_TOKEN in .env"
+            echo "  - HG_GITHUB_USER set to your GitHub username"
+            echo "  - HG_GITHUB_TOKEN set to a GitHub token (in .env or exported)"
             exit 0
             ;;
         *)
@@ -97,15 +98,16 @@ done
 # Validate environment
 # ------------------------------------------------------------------
 # USER is the FORK owner and is needed by the fork-push credential helper on
-# either backend, so it is guarded here. The TOKEN guard is NOT: contribute's
-# credential belongs to the UPSTREAM forge, which is not known until
-# detect_forge_backend "$UPSTREAM_URL" runs further down — guarding here would
-# resolve against the wrong backend (C9).
-USER="${FORGEJO_USER:-}"
+# either backend, so it is guarded here. HG_GITHUB_USER is the name the docs
+# give; FORGEJO_USER, its older name, is still honoured when it is unset.
+# The TOKEN guard is NOT: contribute's credential belongs to the UPSTREAM
+# forge, which is not known until detect_forge_backend "$UPSTREAM_URL" runs
+# further down — guarding here would resolve against the wrong backend (C9).
+USER="${HG_GITHUB_USER:-${FORGEJO_USER:-}}"
 
 if [[ -z "$USER" ]]; then
-    echo -e "${RED}Error: FORGEJO_USER not set${NC}"
-    echo "Set it in .env or export FORGEJO_USER=your-username"
+    echo -e "${RED}Error: HG_GITHUB_USER not set${NC}"
+    echo "Set it in .env or export HG_GITHUB_USER=your-github-username"
     exit 1
 fi
 
@@ -126,11 +128,10 @@ if [[ -z "$UPSTREAM_URL" ]]; then
     echo -e "${RED}Error: No 'upstream' remote found${NC}"
     echo ""
     echo "Fork-based workflow requires:"
-    echo "  1. Fork the repo on the upstream forge"
+    echo "  1. Fork the repo on GitHub"
     echo "  2. Clone YOUR fork"
-    echo "  3. Add the upstream remote, e.g.:"
+    echo "  3. Add the upstream remote:"
     echo "       git remote add upstream https://github.com/iterabloom/hypergumbo.git"
-    echo "       git remote add upstream https://codeberg.org/iterabloom/hypergumbo.git"
     echo "     (see CONTRIBUTING.md)"
     echo ""
     echo "Your current origin: $ORIGIN_URL"
@@ -157,7 +158,7 @@ resolve_forge_token
 TOKEN="${FORGE_TOKEN:-}"
 if [[ -z "$TOKEN" ]]; then
     echo -e "${RED}Error: no forge credential${NC}"
-    echo "Set HG_GITHUB_TOKEN (github upstream) or FORGEJO_TOKEN in .env"
+    echo "Set HG_GITHUB_TOKEN in .env or export it"
     exit 1
 fi
 

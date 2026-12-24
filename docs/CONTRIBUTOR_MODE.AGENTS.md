@@ -23,7 +23,7 @@ python3 -m venv .venv && source .venv/bin/activate
 
 # 5. Credentials for ./scripts/contribute (in .env, which is git-ignored, or exported)
 export HG_GITHUB_TOKEN=your-github-token   # can push to your fork and open PRs upstream
-export FORGEJO_USER=your-github-username   # older name the script still reads; your GitHub username
+export HG_GITHUB_USER=your-github-username
 ```
 
 The code and its pull requests are on GitHub. `scripts/contribute` pushes your branch to your fork and
