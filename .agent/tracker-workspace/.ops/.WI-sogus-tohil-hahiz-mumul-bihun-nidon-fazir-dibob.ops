@@ -1,0 +1,20 @@
+- op: create  # 9c87
+  at: '2026-12-24T09:22:09Z'  # 9c87
+  by: agent  # 9c87
+  actor: jgstern_agent  # 9c87
+  clock: 1  # 9c87
+  nonce: 9c87  # 9c87
+  data:  # 9c87
+    kind: work_item  # 9c87
+    title: "test_jank_history.py::TestAPartialClone::test_the_way_out_it_names_works fails under a loaded full run (object still missing after a successful refetch); passes alone"  # 9c87
+    status: todo_hard  # 9c87
+    priority: 2  # 9c87
+    parent:  # 9c87
+    tags:  # 9c87
+    - flaky_test  # 9c87
+    isbefore: []  # 9c87
+    duplicate_of: []  # 9c87
+    not_duplicate_of: []  # 9c87
+    pr_ref:  # 9c87
+    description: "Observed 2026-12-24 in a pre-PR run (`PREPR_FINAL=1 scripts/prepr`, the self-selected run under xdist, 16,553 tests, load about 6): 1 failed, 16,552 passed.\n\nFAILED packages/hypergumbo-core/tests/test_jank_history.py::TestAPartialClone::test_the_way_out_it_names_works\n\nThe test runs `git fetch -q --refetch --no-filter origin` in a partial clone (exit 0), then `history.read_history(partial)`, which raised HistoryError: \"warning: lazy fetching disabled; some objects may not be available / fatal: could not fetch 6046f50a942d73caa13d2055c54fef686110e1bc from promisor remote\". So after a refetch that reported success, one object was still missing when the log was read.\n\nRepro attempts: the file run alone three times on the same commit (07f5ee41b, a branch that touches no jank code): 18 passed each time. Not reproduced outside the loaded run.\n\nMechanism: NOT KNOWN. Not checked: whether `git fetch` starts a detached `git maintenance run --auto` whose repack overlaps the read; whether the fixture's clones are shared between xdist workers; the git version's behaviour for `--refetch` on a local-path remote.\n\nWhy it matters beyond the test: the test is the check that the remedy the jank refusal prints (\"run `git fetch --refetch --no-filter`\") works. If the failure is real and not an artefact of the test, the remedy is unreliable.\n\nCLOSE WHEN: the mechanism is named with a repro that fails on demand, and either the test no longer depends on it or the product's remedy text is corrected; 20 consecutive loaded runs of the file pass."  # 9c87
+    fields: {}  # 9c87
