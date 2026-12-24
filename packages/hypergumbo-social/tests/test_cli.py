@@ -11,10 +11,10 @@ from hypergumbo_social import cli
 from hypergumbo_social.paths import catalogue_home, identity_path
 from hypergumbo_social.relay.server import RelayStore, make_server
 
-from .conftest import sample_overlay
-from .fake_socks import FakeSocks
-from .helpers import clean_scan, onion, summary_overlay
-from .test_mirrors import make_mirror
+from social_helpers import sample_overlay
+from fake_socks import FakeSocks
+from social_helpers import clean_scan, onion, summary_overlay
+from test_mirrors import make_mirror
 
 APPLY = ("--applies-to", "convention:python")
 
@@ -208,7 +208,7 @@ def test_pull_lists_each_installed_assertions_evidence(xdg, tmp_path, capsys):
     from hypergumbo_social.evidence import evidence_body
     from hypergumbo_social.publish import prepare_evidence, write_to_dir
 
-    from .helpers import new_identity
+    from social_helpers import new_identity
 
     run(capsys, "init")
     me = run(capsys, "whoami")[1].splitlines()[0]

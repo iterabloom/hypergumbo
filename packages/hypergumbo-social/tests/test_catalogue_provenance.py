@@ -27,8 +27,8 @@ from hypergumbo_social.families import stamp_community
 from hypergumbo_social.paths import catalogue_home, store_dir
 from hypergumbo_social.pull import find_assertion, installed_name
 
-from .conftest import sample_overlay
-from .helpers import APPLIES, clean_scan, new_identity, summary_overlay
+from social_helpers import sample_overlay
+from social_helpers import APPLIES, clean_scan, new_identity, summary_overlay
 
 IDENT = new_identity()
 SUBJECT = build_envelope(IDENT, "function_summaries", summary_overlay("x.f"),

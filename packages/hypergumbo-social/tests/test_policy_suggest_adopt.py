@@ -13,7 +13,7 @@ from hypergumbo_social.policy import Policy, Rule, decide, describe_policy, load
 from hypergumbo_social.publish import prepare_evidence, write_to_dir
 from hypergumbo_social.pull import PREFIX, PullReport, install
 
-from .helpers import clean_scan, new_identity, summary_overlay
+from social_helpers import clean_scan, new_identity, summary_overlay
 
 PYDANTIC = {"kind": "package", "ecosystem": "pypi", "name": "pydantic", "versions": ">=2"}
 GO = {"kind": "convention", "language": "go"}

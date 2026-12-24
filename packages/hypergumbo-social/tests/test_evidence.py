@@ -33,7 +33,7 @@ from hypergumbo_social.evidence import (
     privacy_warnings,
 )
 
-from .helpers import APPLIES, new_identity, summary_overlay
+from social_helpers import APPLIES, new_identity, summary_overlay
 
 IDENT = new_identity()
 PYDANTIC = {"kind": "package", "ecosystem": "pypi", "name": "pydantic", "versions": ">=2"}

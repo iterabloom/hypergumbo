@@ -16,8 +16,8 @@ from hypergumbo_social.paths import catalogue_home
 from hypergumbo_social.publish import PublishError, prepare, write_to_dir
 from hypergumbo_social.pull import PREFIX, PullReport, collect, install, installed_name, merge
 
-from .conftest import SAMPLE_FILES, sample_overlay
-from .helpers import APPLIES, clean_scan, new_identity, summary_overlay
+from social_helpers import SAMPLE_FILES, sample_overlay
+from social_helpers import APPLIES, clean_scan, new_identity, summary_overlay
 
 
 def _publish(tmp_path, ident, family, text, name="o.yaml"):

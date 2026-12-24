@@ -27,7 +27,7 @@ from hypergumbo_social.pull import (
 from hypergumbo_social.relay.server import RelayStore
 from hypergumbo_social.secret_scan import SecretScanError, check
 
-from .helpers import APPLIES, clean_scan, new_identity, summary_overlay
+from social_helpers import APPLIES, clean_scan, new_identity, summary_overlay
 
 DAY = 86400.0
 

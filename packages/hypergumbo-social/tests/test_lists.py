@@ -18,7 +18,7 @@ from hypergumbo_social.lists import (
     remove_relay,
 )
 
-from .helpers import onion
+from social_helpers import onion
 
 KEY_A, KEY_B = "a" * 64, "b" * 64
 

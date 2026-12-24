@@ -1,32 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Shared fixtures: an isolated XDG home and real shipped overlays as samples."""
+"""Shared fixtures: an isolated XDG home and a fresh identity in it.
+
+This folder is not a Python package: the tracker's test folder is one, named
+``tests``, and two packages of that name cannot be collected in one pytest run.
+Shared helpers and samples are in ``social_helpers.py``, imported by that name.
+"""
 
 from __future__ import annotations
 
-from pathlib import Path
-
-import hypergumbo_core
 import pytest
-
-_CORE = Path(hypergumbo_core.__file__).parent
-
-#: A shipped file per family that its own loader accepts (the families test
-#: pins that each one validates, so a renamed file fails loudly).
-SAMPLE_FILES = {
-    "dataflow_patterns": "dataflow_patterns/python.yaml",
-    "frameworks": "frameworks/flask.yaml",
-    "function_summaries": "function_summaries/python_django.yaml",
-    "io_primitives": "io_primitives_overlays/go-web-frameworks.yaml",
-    "library_signatures": "library_signatures/go.yaml",
-    "taint_sanitizers": "taint_sanitizers/encryption.yaml",
-    "taint_sinks": "taint_sinks/code_execution.yaml",
-    "taint_sources": "taint_sources/crypto.yaml",
-}
-
-
-def sample_overlay(family: str) -> str:
-    """The text of a shipped, loadable overlay for ``family``."""
-    return (_CORE / SAMPLE_FILES[family]).read_text(encoding="utf-8")
 
 
 @pytest.fixture

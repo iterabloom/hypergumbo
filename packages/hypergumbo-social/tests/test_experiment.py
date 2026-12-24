@@ -12,8 +12,8 @@ from hypergumbo_social.envelope import assertion_sha256, parse
 from hypergumbo_social.paths import catalogue_home, store_dir
 from hypergumbo_social.pull import channel, find_assertion, installed_name
 
-from .conftest import sample_overlay
-from .helpers import clean_scan
+from social_helpers import sample_overlay
+from social_helpers import clean_scan
 
 CANDIDATES = [{"id": "a", "path": "m.py", "name": "a"}, {"id": "b", "path": "m.py", "name": "b"},
               {"id": "c", "path": "n.py", "name": "c"}]

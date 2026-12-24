@@ -15,8 +15,8 @@ from hypergumbo_social.publish import send_via_tor
 from hypergumbo_social.relay import server as relay_server
 from hypergumbo_social.relay.server import RelayStore, make_server
 
-from .fake_socks import FakeSocks
-from .helpers import APPLIES, new_identity, onion, summary_overlay
+from fake_socks import FakeSocks
+from social_helpers import APPLIES, new_identity, onion, summary_overlay
 
 DAY = 86400.0
 
