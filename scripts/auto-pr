@@ -28,7 +28,9 @@ set -Eeuo pipefail
 #   3 = hung (no CI jobs started; retries exhausted)
 #
 # Merge Strategy:
-#   Default: fast-forward merge (preserves commit bodies + DCO sign-offs)
+#   Default: on GitHub a rebase merge (keeps each commit's body and DCO
+#   sign-off; the commit ids change), a merge commit when GitHub refuses it.
+#   On the dormant Forgejo backend, a fast-forward merge.
 #   If diverged: prompts to rebase first
 #   --squash: fallback that preserves body via git notes, adds [from <sha>] to subject
 #
@@ -852,7 +854,8 @@ _autopr_post_merge() {
 # Problem (see WI-mokak): when the agent resolves a tracker item via
 # auto-pr, it previously had to manually record a pre-merge discussion
 # entry citing the feature-branch commit SHA. That SHA is fragile —
-# fast-forward preserves it, but rebase-before-merge and --squash change
+# a fast-forward preserves it, but GitHub's rebase merge, a rebase before
+# the merge and --squash change
 # it, so readers have no guaranteed-durable identifier to follow.
 #
 # Fix: if the caller passes --tracker-id <FULL_ID>, auto-pr appends a
@@ -1940,7 +1943,8 @@ Individual commits are preserved in the history."
 		exit 1
 	fi
 
-	# Merge PR using fast-forward (default) or squash (if --squash flag)
+	# Merge PR by the backend's default (GitHub: rebase merge, then a merge
+	# commit; Forgejo: fast-forward) or squash (if --squash flag)
 	echo "---------------------------------------------------"
 	echo "🔀 Merging PR #$PR_NUM..."
 
@@ -2930,7 +2934,8 @@ do_pr() {
 		exit 1
 	fi
 
-	# Merge PR using fast-forward (default) or squash (if --squash flag)
+	# Merge PR by the backend's default (GitHub: rebase merge, then a merge
+	# commit; Forgejo: fast-forward) or squash (if --squash flag)
 	echo "---------------------------------------------------"
 	echo "🔀 Merging PR #$PR_NUM..."
 
@@ -3272,7 +3277,7 @@ help | --help | -h)
 	echo "  --description TEXT  PR description. Alternative to positional \$2; flag form wins if both."
 	echo ""
 	echo "Commands:"
-	echo "  (default)       Push branch as PR (uses fast-forward merge by default)"
+	echo "  (default)       Push branch as PR (merged by GitHub's rebase merge by default)"
 	echo "  list            Show queued vPRs (annotates stale entries)"
 	echo "  flush           Push all vPRs as single atomic PR"
 	echo "  status          Show queue status and recommended next steps"
@@ -3288,7 +3293,8 @@ help | --help | -h)
 	echo "  2  Timeout (CI still pending after deadline)"
 	echo ""
 	echo "Merge Strategy:"
-	echo "  Default: fast-forward merge (preserves commit bodies and DCO sign-offs)"
+	echo "  Default: GitHub's rebase merge (keeps commit bodies and DCO sign-offs; commit ids change),"
+	echo "           a merge commit when GitHub refuses it"
 	echo "  If branch has diverged: you'll be prompted to rebase first"
 	echo "  --squash: emergency fallback (preserves body via git notes)"
 	echo ""
