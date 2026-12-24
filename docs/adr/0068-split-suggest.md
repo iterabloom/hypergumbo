@@ -249,8 +249,8 @@ tree-sitter analyzer records some annotations and not others, so one that
 Python does read while the class body runs can be no link at all. The
 command parses the file's own text (`ast`) and binds a `references` link
 whose line holds the name only in an annotation as Python reads it:
-`annotation` (never evaluated) under the future import or inside a function
-body, `load` at module and class level and in a signature defined there. An
+`annotation` (never evaluated) under the future import, inside a function
+body or inside quotes, `load` at module and class level and in a signature defined there. An
 annotation read at load that names another definition and has no link is
 listed (`annotations.read_at_load_without_link`) and, when it crosses parts,
 named under the cycles; no link is made from the text. Python 3.14
@@ -477,7 +477,7 @@ edges grouped by file).
   longer opened (fewer than two members besides constructors); calls listed
   as naming a definition of the file went from 3,335 to 2,075; on Python,
   100 annotations read at load cross parts with no link, in 26 of 882
-  files. On this repository's 3,038 files 1,078 cut links are annotations
+  files. On this repository's 3,038 files 1,167 cut links are annotations
   nothing evaluates and one of two cycles that read `load_failure` no
   longer does.
 
