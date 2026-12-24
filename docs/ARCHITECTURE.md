@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **476** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 188 other core modules (11 of them analyzer infrastructure under `analyze/`), 4 CLI, 43 tracker
-- **82728** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20549, of which 11671 are functions, methods or classes
-- **336724** edges, test code included, by type:
-  - calls: 187237
-  - contains: 76918
-  - imports: 30864
-  - references: 19822
-  - instantiates: 15953
-  - module_attr_ref: 3374
-  - other: 2556
+- **506** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 189 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **82777** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20583, of which 11673 are functions, methods or classes
+- **337666** edges, test code included, by type:
+  - calls: 187292
+  - contains: 76935
+  - imports: 31699
+  - references: 19848
+  - instantiates: 15956
+  - module_attr_ref: 3379
+  - other: 2557
 
 ## Package Architecture
 
@@ -66,7 +66,7 @@ separate install:
 
 ## Analysis Pipeline
 
-`cli.run_survey()` runs the pipeline; `sketch` and `slice` build on its result.
+`run_survey()` (`commands/survey.py`) runs the pipeline; `sketch` and `slice` build on its result.
 The stages below are its `run_status` phases, in order:
 
 ```
@@ -282,14 +282,14 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2401.7 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2439.9 | hypergumbo_core/ir.py |
 | `node_text` | function | 1867.5 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1207.0 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 1083.2 | hypergumbo_core/tree_walk.py |
-| `Edge` | class | 952.1 | hypergumbo_core/ir.py |
-| `AnalysisRun` | class | 893.5 | hypergumbo_core/ir.py |
+| `Edge` | class | 973.9 | hypergumbo_core/ir.py |
+| `AnalysisRun` | class | 897.8 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 730.3 | hypergumbo_core/analyze/base.py |
 | `find_files` | function | 651.8 | hypergumbo_core/discovery.py |
@@ -628,7 +628,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
     return LinkerResult(symbols=symbols, edges=edges, run=run)
 ```
 
-3. Import the module in `cli.py`'s block of side-effect imports (`import hypergumbo_core.linkers.<name> as _<name>_linker  # noqa: F401`); the decorator runs only when something imports the module
+3. Import the module in `hypergumbo_core/all_linkers.py` (`import hypergumbo_core.linkers.<name> as _<name>_linker  # noqa: F401`); the decorator runs only when something imports the module
 4. Add tests in `packages/hypergumbo-core/tests/test_<name>_linker.py`
 
 ## Module Reference (auto)
@@ -636,6 +636,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 ### Core
 
 - **`hypergumbo_core.agent_instructions`**: Files a coding-agent tool loads as instructions: found, listed, nev...
+- **`hypergumbo_core.all_linkers`**: Every linker module, imported once so that each registers itself.
 - **`hypergumbo_core.analyzer_disclosure`**: Dated per-language declarations of whether an analyzer emits the ex...
 - **`hypergumbo_core.analyzer_identity`**: Compute a hash representing the analyzer's identity (WI-panih).
 - **`hypergumbo_core.anchor_execution`**: When anchored code runs: the one contract reachability consumers sh...
@@ -1075,6 +1076,35 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 - **`hypergumbo_core.__main__`**: (no docstring)
 - **`hypergumbo_core.cli`**: Command-line interface for hypergumbo.
+- **`hypergumbo_core.cli_arguments`**: Argument types and shared flags of the ``hypergumbo`` command line.
+- **`hypergumbo_core.cli_help`**: How ``hypergumbo --help`` is laid out.
+- **`hypergumbo_core.cli_parser`**: The ``hypergumbo`` argument parser: every subcommand, its flags and...
+- **`hypergumbo_core.commands.backends`**: The commands about type-checker backends: install, trust, compare.
+- **`hypergumbo_core.commands.cache`**: ``hypergumbo cache-status`` and ``hypergumbo cache-clear``.
+- **`hypergumbo_core.commands.cache_housekeeping`**: The size of the on-disk cache, and what keeps it bounded.
+- **`hypergumbo_core.commands.catalogs`**: The commands that show or set up what an analysis reads: passes, ca...
+- **`hypergumbo_core.commands.compact`**: ``hypergumbo compact``: the compact projection of a survey.
+- **`hypergumbo_core.commands.coverage`**: ``hypergumbo test-coverage``: which functions a survey's tests reach.
+- **`hypergumbo_core.commands.dead_code`**: ``hypergumbo dead-code-maybe``: production callables no entry point...
+- **`hypergumbo_core.commands.dead_code_evidence`**: What ``dead-code-maybe`` weighs before it reports a callable.
+- **`hypergumbo_core.commands.explain`**: ``hypergumbo explain``: one symbol, its source, its callers and its...
+- **`hypergumbo_core.commands.extras`**: Installing and removing the optional parts: grammars, gitleaks, emb...
+- **`hypergumbo_core.commands.handler_slices`**: Handler slices: the per-route-handler forward slices a survey writes.
+- **`hypergumbo_core.commands.io_boundaries`**: ``hypergumbo io-boundaries``: where a repository's code reaches the...
+- **`hypergumbo_core.commands.io_catalogs`**: Which I/O catalogues and overlays a run uses, and what it says abou...
+- **`hypergumbo_core.commands.jank`**: ``hypergumbo jank``: churn over the commit history, joined to a sur...
+- **`hypergumbo_core.commands.output`**: What the commands share when they report their result.
+- **`hypergumbo_core.commands.repeat_finder`**: ``hypergumbo repeat-finder``: groups of structurally identical code.
+- **`hypergumbo_core.commands.routes`**: ``hypergumbo routes``: list the API routes of a survey.
+- **`hypergumbo_core.commands.search`**: ``hypergumbo search``: find symbols of a survey by name.
+- **`hypergumbo_core.commands.sketch`**: ``hypergumbo sketch``: the token-budgeted Markdown overview (the de...
+- **`hypergumbo_core.commands.slice`**: ``hypergumbo slice``: the subgraph reachable from an entry point.
+- **`hypergumbo_core.commands.substrate`**: How a read command gets the survey it works from.
+- **`hypergumbo_core.commands.supply_chain_summary`**: The supply-chain part of a survey: each symbol's tier and the summa...
+- **`hypergumbo_core.commands.survey`**: ``hypergumbo survey``: run the full analysis and write the behavior...
+- **`hypergumbo_core.commands.symbols`**: ``hypergumbo symbols``: the ranked table of a survey's symbols.
+- **`hypergumbo_core.commands.taint_coverage`**: What a taint verdict of ``verify-claims`` can and cannot see.
+- **`hypergumbo_core.commands.verify_claims`**: ``hypergumbo verify-claims``: check a claims file against a survey.
 - **`hypergumbo_core.schema`**: Schema versioning and behavior map factory.
 - **`hypergumbo_core.sketch`**: Token-budgeted Markdown sketch generation.
 
@@ -1128,8 +1158,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: cd468c6ec08e
-  commit_count: 12027
+  commit: ffad0c2fe2d1
+  commit_count: 12035
   hypergumbo: 11.5.2
   python: 3.12.3
 -->
