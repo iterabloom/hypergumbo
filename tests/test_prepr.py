@@ -157,10 +157,12 @@ def _commit(repo: Path, change: dict[str, str | None]) -> str:
 def _run(repo: Path, tmp_path: Path, *args: str, **env: str) -> tuple[int, list[str], list[str]]:
     calls = tmp_path / "calls.txt"
     calls.write_text("")
+    # COVERAGE_CORE: the each-package-alone stage of a real pre-PR run sets it for the tests
+    # it runs, these among them, and the tests below tell that stage's calls by it.
     full_env = {k: v for k, v in os.environ.items()
                 if not k.startswith("PREPR_") and k not in ("FAIL_ON", "REFUSE_ON", "PYTHONPATH", "TOUCH_ON", "TOUCH",
                               "MANIFEST_EXTRA", "PKG_RED", "COMMIT_ON", "EDIT_ON",
-                              "EDIT")}
+                              "EDIT", "COVERAGE_CORE")}
     full_env.update(CALLS=str(calls), **env)
     proc = subprocess.run(["bash", str(repo / "scripts" / "prepr"), *args], cwd=tmp_path,
                           env=full_env, capture_output=True, text=True, timeout=120)
