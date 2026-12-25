@@ -26,7 +26,9 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   (ADR-0047; ``default_overlays``, ``load_catalog(include_defaults=True)``,
   off via ``--no-default-overlays``) beneath any project-local ones. Their rows
   are stamped ``IoPrimitive.unvouched``: they can add a detection but never
-  count as examined for a clean verdict, and a shipped default may not declare
+  count as examined for a clean verdict, never replace a row that already
+  holds the same qualified name (``load_catalog``; the run counts the rows
+  not applied, ``community_rows_not_applied``), and a shipped default may not declare
   ``module_completeness`` (``validate_default_overlays``). The stamp follows the
   FILE's ``provenance: community`` line wherever the file sits (ADR-0061,
   ``overlay_declares_community``), so a copy seeded into the user's
@@ -2617,7 +2619,8 @@ def load_catalog(
     a third state, distinct from both the stdlib rows it stands behind and the
     user rows the user stands behind. They sit lowest in precedence so a user
     entry displaces one on a qualified-name collision, and the caller can turn
-    them off entirely. Every run that loads one is required to say so; see
+    them off entirely. A community file's row, shipped or the user's copy,
+    never displaces another row: it applies only to a name no row holds. Every run that loads one is required to say so; see
     ``commands.io_catalogs._warn_default_overlays``.
 
     ``overlay_paths`` layers project-local overlays on top (INV-fotav), in
@@ -2758,8 +2761,21 @@ def load_catalog(
             # unvouched file's word. (No verify-claims verdict depends on it:
             # the unclassified-module coverage signal is computed apart from
             # those chains.)
+            #
+            # NOR DOES A COMMUNITY ROW REPLACE A ROW THAT IS ALREADY THERE
+            # (INV-vijat). ``merge`` below is overlay-over-catalogue, so a
+            # community row with the qualified name of a built-in row, of a
+            # row of the user's own or of an earlier community row would take
+            # its place, and whatever the new category is, the finding in the
+            # old one is gone: ``os.remove`` listed under ``logging`` made
+            # "writes nothing to the file system" ``confirmed``. A community
+            # row applies only where no row holds the name. The user's own
+            # overlay (no provenance line) still replaces, here and when it
+            # comes later in ``_paths``.
+            _held = {prim.qualified_name for prim in catalog.primitives}
             overlay = replace(overlay, primitives=[
                 replace(prim, unvouched=True) for prim in overlay.primitives
+                if prim.qualified_name not in _held
             ], module_completeness={}, stdlib_other=frozenset())
         # A COMMUNITY ROW IS NOT PART OF THE STDLIB ENUMERATION, so it must not
         # restate what the catalogue claims about it. ``status:
@@ -2797,6 +2813,32 @@ def load_catalog(
             catalog = replace(catalog, overlay_only=True)
 
     return catalog
+
+
+def community_rows_not_applied(overlay_paths: Sequence[Path]) -> dict[Path, int]:
+    """Per community overlay, the rows :func:`load_catalog` does not apply.
+
+    A community row applies only where no row holds its qualified name
+    (INV-vijat); this replays the load, in the order given, and counts for each
+    file that declares ``provenance: community`` the rows that found the name
+    held. A COUNT, never the names: they are the file's own text, and a file
+    someone else wrote does not get to put text into a notice. A file with no
+    such row is absent from the result.
+    """
+    out: dict[Path, int] = {}
+    paths = [Path(p) for p in overlay_paths]
+    for index, path in enumerate(paths):
+        if not overlay_declares_community(path):
+            continue
+        overlay = load_overlay_catalog(path)
+        held = {
+            prim.qualified_name
+            for prim in load_catalog(overlay.language, paths[:index]).primitives
+        }
+        count = sum(1 for prim in overlay.primitives if prim.qualified_name in held)
+        if count:
+            out[path] = count
+    return out
 
 
 def overlay_declares_community(path: Path) -> bool:

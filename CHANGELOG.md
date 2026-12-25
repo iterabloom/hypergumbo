@@ -14,6 +14,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Fixed
 
+- **A community catalogue file can no longer turn a violated claim into a confirmed one.** A `provenance: community` I/O row that names a call another row already classifies is not applied (it used to replace that row), and the run says how many were not.
 - **A survey no longer moves its own result out of the cache.** It did when the entry's folder was over an hour old and the repository had a newer one. A command that only looks for a survey leaves no empty folder behind.
 - **A non-numeric worker setting now stops the command** with exit 2, naming it; it used to drop languages silently.
 - **A full disk, a refused write or a read-only file system is named as that** and exits 74; it used to read "internal error ... This is a bug" (exit 70, or 120 when stdout was the full device). Ctrl-C prints one line and exits 130.

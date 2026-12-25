@@ -521,7 +521,8 @@ def _disclose_io_overlays(paths: "list[Path]") -> None:
             f"shipped catalogues: "
             f"{', '.join(str(p) for p in paths)}. Overlay entries override "
             f"built-in catalog entries on qualified-name match; later paths "
-            f"override earlier ones.",
+            f"override earlier ones. A file that declares provenance: "
+            f"community overrides nothing.",
             file=sys.stderr,
         )
     _warn_community_overlays(paths)
@@ -540,6 +541,7 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
     Returns the community paths named (for testability).
     """
     from ..io_boundary import (
+        community_rows_not_applied,
         load_overlay_catalog,
         load_yaml_strict,
         overlay_declares_community,
@@ -548,8 +550,8 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
     named: "list[Path]" = []
     described: "list[str]" = []
     withheld_lines: "list[str]" = []
+    paths = [Path(p) for p in paths]
     for path in paths:
-        path = Path(path)
         # A missing or malformed file is the REAL load's to report, loudly and
         # with its own exit code; this notice only describes a file that loads.
         if not path.is_file():
@@ -567,6 +569,12 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
                 f"   {path.name}: module_completeness grant(s) for "
                 f"{', '.join(withheld)} are withheld."
             )
+    for path, count in community_rows_not_applied(
+            [p for p in paths if p.is_file()]).items():
+        withheld_lines.append(
+            f"   {path.name}: {count} row(s) not applied: another row already "
+            f"classifies the same call, and a community row never replaces one."
+        )
     if named:
         # ONE line for the set, not one per file: init-catalogs seeds a file
         # per community overlay, and a warning per file on every run is how a
