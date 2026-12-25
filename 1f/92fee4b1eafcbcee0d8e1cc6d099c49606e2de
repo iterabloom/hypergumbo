@@ -1,0 +1,22 @@
+Original commit body from 1d00ff2fd7fd062937c47167436d6deecdf7fc83:
+
+A `provenance: community` I/O row could make a verdict cleaner, which ADR-0061 ruling 2 forbids. Queued first by the owner (2026-12-25).
+
+**The defect, reproduced on dev `d8d4cc986`**
+- `repo/a.py` calls `os.remove`; the claim is `{boundary: fs_write, must_not_exist: true}`.
+- With no overlay: `violated`.
+- With a file in `io_primitives.d` holding `provenance: community` and `logging: [{module: os, functions: [remove]}]`: `confirmed`.
+
+**Cause.** The catalogue merges an overlay over what is loaded, name by name. A community file's row therefore replaced a built-in row, a row of the user's own, or an earlier community row with the same qualified name, and the finding in the old category went with it.
+
+**Fix.** A community row is applied only where no row holds its qualified name. The user's own overlay (no provenance line) still replaces, in either order. The notice that names community overlays gains one line per file with the count of rows not applied; it never prints the rows' text.
+
+**Evidence**
+- New `test_community_io_row_keeps_builtin.py`, 12 tests: the catalogue level (built-in, the user's row in both orders, an earlier community row, a new name still applies, the count) and the filed repro through `verify-claims` with its two controls (no file: `violated`; the user's own file: `confirmed`).
+- Red before the fix; with the fix mutated away (nothing counted as held), five tests fail, the verdict test among them.
+- Measured: no shipped community row has the name of a built-in row in any language with a catalogue, so a run with only shipped files loads the same rows as before.
+- `scripts/prepr`: DONE; 29,016 passed, 8 skipped, 29 xfailed.
+
+**Not asserted** (INV-vijat stays open for these): the same replacement in `library_signatures.d`, `taint_sources.d`, `taint_sinks.d`, `function_summaries.d`; a community frameworks file for a shipped id dropping the shipped `evidence`/`imports`. An in-repo I/O overlay without the user's opt-in is not loaded at all (by reading, not run).
+
+Addresses INV-vijat (its I/O member).
