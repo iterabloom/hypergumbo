@@ -535,13 +535,14 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
     community file loaded from the user's io_primitives.d -- where
     ``init-catalogs`` seeds copies of the shipped overlays -- is still
     community: its rows add detections but never count as examined, and its
-    ``module_completeness`` grants are withheld. The run says so, names the
-    withheld modules, and says how to vouch: delete the line.
+    ``module_completeness`` grants are withheld. The run says so, says how
+    many grants each file loses, and says how to vouch: delete the line.
 
-    The notice is printed whether or not a row of the file matched anything,
-    and the file may be a stranger's: its ``retrieved`` value is shown only as
-    a calendar day (``yaml_catalogs.displayed_retrieved``) and rows not
-    applied are counted. The withheld modules' names ARE the file's text.
+    WHAT IS PRINTED OF THE FILE. The notice is printed whether or not a row of
+    the file matched anything, and the file may be a stranger's, so nothing of
+    its text is printed but its path: ``retrieved`` only as a calendar day
+    (``yaml_catalogs.displayed_retrieved``), withheld grants and rows not
+    applied as counts.
 
     Returns the community paths named (for testability).
     """
@@ -566,18 +567,20 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
             continue
         named.append(path)
         # The file may be a stranger's and this notice is printed whether or
-        # not a row of it matched: its date is shown as a day or not at all.
+        # not a row of it matched: its date is shown as a day or not at all,
+        # and its withheld grants are counted, never named (their module
+        # names are the file's own text).
         retrieved = displayed_retrieved((load_yaml_strict(
             path.read_text(encoding="utf-8"), origin=str(path),
         ) or {}).get("retrieved"))
         described.append(
             f"{path} (retrieved: {retrieved})" if retrieved == NOT_A_DATE
             else f"{path} (retrieved {retrieved})")
-        withheld = sorted(load_overlay_catalog(path).module_completeness)
+        withheld = len(load_overlay_catalog(path).module_completeness)
         if withheld:
             withheld_lines.append(
-                f"   {path.name}: module_completeness grant(s) for "
-                f"{', '.join(withheld)} are withheld."
+                f"   {path.name}: {withheld} module_completeness grant(s) are "
+                f"withheld (the file lists them)."
             )
     for path, count in community_rows_not_applied(
             [p for p in paths if p.is_file()]).items():
