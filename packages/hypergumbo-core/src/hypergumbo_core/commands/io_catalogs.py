@@ -538,6 +538,11 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
     ``module_completeness`` grants are withheld. The run says so, names the
     withheld modules, and says how to vouch: delete the line.
 
+    The notice is printed whether or not a row of the file matched anything,
+    and the file may be a stranger's: its ``retrieved`` value is shown only as
+    a calendar day (``yaml_catalogs.displayed_retrieved``) and rows not
+    applied are counted. The withheld modules' names ARE the file's text.
+
     Returns the community paths named (for testability).
     """
     from ..io_boundary import (
@@ -546,6 +551,7 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
         load_yaml_strict,
         overlay_declares_community,
     )
+    from ..yaml_catalogs import NOT_A_DATE, displayed_retrieved
 
     named: "list[Path]" = []
     described: "list[str]" = []
@@ -559,10 +565,14 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
         if not overlay_declares_community(path):
             continue
         named.append(path)
-        retrieved = (load_yaml_strict(
+        # The file may be a stranger's and this notice is printed whether or
+        # not a row of it matched: its date is shown as a day or not at all.
+        retrieved = displayed_retrieved((load_yaml_strict(
             path.read_text(encoding="utf-8"), origin=str(path),
-        ) or {}).get("retrieved", "undated")
-        described.append(f"{path} (retrieved {retrieved})")
+        ) or {}).get("retrieved"))
+        described.append(
+            f"{path} (retrieved: {retrieved})" if retrieved == NOT_A_DATE
+            else f"{path} (retrieved {retrieved})")
         withheld = sorted(load_overlay_catalog(path).module_completeness)
         if withheld:
             withheld_lines.append(

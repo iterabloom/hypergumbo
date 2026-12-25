@@ -56,7 +56,9 @@ every family.
 from __future__ import annotations
 
 import copy
+import datetime
 import os
+import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -334,6 +336,35 @@ def declares_community(data: object) -> bool:
     2), so the loaders that merge by key ask this of each shipped file.
     """
     return isinstance(data, dict) and data.get("provenance") == PROVENANCE_COMMUNITY
+
+
+#: What stands in for a ``retrieved:`` value that is not a calendar day.
+NOT_A_DATE = "not a date"
+
+_ISO_DAY = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
+
+
+def displayed_retrieved(value: object, missing: str = "undated") -> str:
+    """How a catalogue file's ``retrieved:`` value is shown: as a day, or not at all.
+
+    The value is the file author's, no loader checks its shape, and a run
+    prints it whether or not a row of the file matched anything: for a file
+    that declares ``provenance: community`` that is text from a stranger in
+    output people and agents read. So only a calendar day is shown: a YAML
+    date, or a string of the form ``YYYY-MM-DD`` in ASCII digits and nothing
+    else. A value that is absent or empty is ``missing``. Anything else (other
+    text, a number, a list or mapping, which ``str()`` would expand alias by
+    alias) is :data:`NOT_A_DATE`, a fixed phrase that holds none of it.
+    """
+    if value is None or value == "":
+        return missing
+    if isinstance(value, datetime.datetime):
+        return value.date().isoformat()
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    if isinstance(value, str) and _ISO_DAY.match(value):
+        return value
+    return NOT_A_DATE
 
 
 class CatalogueError(Exception):
