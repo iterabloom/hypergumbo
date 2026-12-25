@@ -64,3 +64,39 @@ def test_the_wheel_is_configured_to_hold_exactly_the_scanned_tree():
         "targets": {"wheel": {"packages": ["src/hypergumbo_social"]}}}
     assert SRC == PKG / "src" / "hypergumbo_social"
     assert (SRC / "relay" / "server.py").is_file()
+
+
+#: The last released core that LACKS what this package calls: the
+#: ``user_config`` wrappers of ``hypergumbo_core.safety_zones`` and the plugin
+#: dispatch of ``hypergumbo social``. Core on the development branch still
+#: carries this number, so "the next release" has no number to pin yet.
+_LAST_CORE_WITHOUT_THE_WRAPPERS = (11, 5, 2)
+
+
+def _numbers(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def _floor_holds(core_version: str, declared_minimum: str) -> bool:
+    """Whether this package's minimum for core is one that has the wrappers,
+    or core has no such version yet."""
+    return (_numbers(core_version) <= _LAST_CORE_WITHOUT_THE_WRAPPERS
+            or _numbers(declared_minimum) > _LAST_CORE_WITHOUT_THE_WRAPPERS)
+
+
+def test_the_core_minimum_is_raised_when_core_is_next_released():
+    """``pip install hypergumbo-social`` beside core 11.5.2 would install and
+    then fail at the first command. The release that gives core its next
+    number turns this red until the minimum in pyproject.toml follows it."""
+    from hypergumbo_core.profile import _load_toml
+
+    core = _load_toml((PKG.parent / "hypergumbo-core" / "pyproject.toml").read_text(
+        encoding="utf-8"))["project"]["version"]
+    wanted = [d for d in _load_toml((PKG / "pyproject.toml").read_text(
+        encoding="utf-8"))["project"]["dependencies"] if d.startswith("hypergumbo-core")]
+    assert len(wanted) == 1 and wanted[0].startswith("hypergumbo-core>=")
+    assert _floor_holds(core, wanted[0].partition(">=")[2])
+    # The rule itself, on both sides of the release.
+    assert _floor_holds("11.5.2", "11.1.0")
+    assert not _floor_holds("11.6.0", "11.1.0") and not _floor_holds("11.5.3", "11.5.2")
+    assert _floor_holds("11.6.0", "11.6.0") and _floor_holds("12.0.0", "11.5.3")
