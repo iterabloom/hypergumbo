@@ -243,12 +243,18 @@ def test_a_retraction_is_defined_and_verifies():
 @pytest.mark.parametrize("over,message", [
     ({"withdrawn": []}, "withdrawn"),
     ({"replaced_by": ["x"]}, "replaced_by"),
-    ({"reason": "x" * 201}, "reason"),
+    ({"reason": "it broke"}, "reason"),
+    ({"reason": ["wrong"]}, "reason"),
     ({"reason": 5}, "reason"),
 ])
 def test_malformed_retractions_are_refused(over, message):
     with pytest.raises(EnvelopeError, match=message):
         _retraction(**over)
+
+
+@pytest.mark.parametrize("reason", ["", "wrong", "replaced"])
+def test_a_retractions_reason_is_a_word_of_a_closed_list(reason):
+    assert _retraction(reason=reason)["reason"] == reason
 
 
 def test_an_unknown_kind_is_refused():

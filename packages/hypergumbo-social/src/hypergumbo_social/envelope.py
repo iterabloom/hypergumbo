@@ -5,8 +5,8 @@ THREE KINDS (ADR-0069). An **assertion** (``kind: catalogue-overlay``) is one
 overlay and the domain it claims to hold in. An **evidence** record
 (``kind: evidence``, its fields in ``evidence.py``) reports one experiment
 about one assertion. A **retraction** (``kind: retraction``) withdraws records
-its own author signed; the format is defined so version 1 can be frozen with
-it, but nothing publishes or honours one yet (ADR-0069 answer 3).
+the same key signed (ADR-0069 answer 3); ``pull.py`` says what a reader does
+with one.
 
 COMMON FIELDS, on every kind::
 
@@ -36,8 +36,10 @@ THE ASSERTION adds::
     payload         the overlay YAML, as text
 
 A RETRACTION adds ``withdrawn`` (1 to 16 hashes of records by the same
-author), ``replaced_by`` (0 to 16 assertion hashes) and ``reason`` (at most
-200 characters).
+author), ``replaced_by`` (0 to 16 assertion hashes) and ``reason`` (empty, or a
+word of :data:`RETRACTION_REASONS`). The reason is a closed list because a
+retraction is read before anybody has decided to trust its signer: a sentence
+there would be a stranger's text in every reader's store.
 
 CANONICAL JSON is sorted keys, no whitespace, UTF-8 (non-ASCII kept as is):
 :func:`canonical_bytes`. The signature covers the canonical form, so two
@@ -126,7 +128,9 @@ __all__ = [
     "KIND_RETRACTION",
     "LICENSE",
     "MAX_PARENTS",
+    "MAX_RETRACTION_BYTES",
     "RETRACTION_FIELDS",
+    "RETRACTION_REASONS",
     "VERSION",
     "EnvelopeError",
     "assertion_sha256",
@@ -149,7 +153,12 @@ KIND_EVIDENCE = "evidence"
 KIND_RETRACTION = "retraction"
 LICENSE = "ODbL-1.0 AND LicenseRef-DbCL-1.0"
 MAX_PARENTS = 16
-MAX_REASON = 200
+#: Why a record was withdrawn: not said, its content is wrong, or
+#: ``replaced_by`` names what to use instead.
+RETRACTION_REASONS = ("", "wrong", "replaced")
+#: The size cap for a retraction, on relays and in ``pull``. Every field is
+#: bounded, and the largest valid one is under it (a test builds that one).
+MAX_RETRACTION_BYTES = 8 * 1024
 COMMON_FIELDS = frozenset({
     "v", "kind", "author", "created_day", "license", "attestation_sha256",
     "role", "delegation", "sig_alg", "sig",
@@ -337,9 +346,9 @@ def _check_assertion(envelope: Envelope) -> None:
 def _check_retraction(envelope: Envelope) -> None:
     _hash_list(envelope["withdrawn"], "withdrawn", 1)
     _hash_list(envelope["replaced_by"], "replaced_by", 0)
-    reason = envelope["reason"]
-    if not isinstance(reason, str) or len(reason) > MAX_REASON:
-        raise EnvelopeError(f"reason must be text of at most {MAX_REASON} characters")
+    if envelope["reason"] not in RETRACTION_REASONS:
+        raise EnvelopeError(
+            f"reason must be empty or one of {', '.join(RETRACTION_REASONS[1:])}")
 
 
 def assertion_sha256(envelope: Mapping[str, Any]) -> str:
