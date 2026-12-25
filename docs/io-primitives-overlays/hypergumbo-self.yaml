@@ -375,6 +375,9 @@ net_listen:
       and arranges a crossing whose bytes arrive through accept / recv /
       recvfrom, which stay net_recv in the shipped catalogue. A socket of
       either medium stays net_listen (WI-gaziv).
+  - module: _socket.socket
+    methods: [bind, listen]
+    notes: "WI-zufis: scip-python's label for these calls on socket.socket, whose typeshed stub declares them at _socket.socket. The socket.socket row above carries the reasoning."
   - module: http.server
     functions: [HTTPServer, ThreadingHTTPServer]
     notes: >-
@@ -525,6 +528,9 @@ net_recv:
       SOCIAL, agent-reviewed 2026-12-25, not yet checked by the owner. Both
       write peer-chosen bytes into the caller's buffer, as recv_into does
       (the shipped catalogue rows both for ssl.SSLSocket).
+  - module: _socket.socket
+    methods: [recvfrom_into]
+    notes: "WI-zufis: scip-python's label for this call on socket.socket, whose typeshed stub declares it at _socket.socket. The socket.socket row above carries the reasoning; recvmsg_into is rowed at _socket.socket in the shipped catalogue."
   - module: socket.socket
     methods: [makefile]
     boundary_ruling: call_site_undecidable
@@ -1560,3 +1566,45 @@ module_completeness:
       exception in the target is reported by threading.excepthook on
       sys.stderr, the interpreter's own error report. Reached from the
       relay, which commits batches on a second thread.
+  # THE SAME SLOTS UNDER THE NAMES THE TYPED MAP USES (WI-zufis). scip-python
+  # labels a call by the class whose typeshed stub DECLARES the method, so a
+  # call on a socket.socket arrives as _socket.socket.<method>, and
+  # server_close on an http.server.ThreadingHTTPServer as
+  # socketserver.ThreadingMixIn.server_close. The entries above are keyed by
+  # the receiver's class, which is what the default map sees; without these
+  # two the typed map found both slots unclassified and every self-claim read
+  # inconclusive on it.
+  - module: _socket.socket
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. The C base class
+      of socket.socket. Its 31 public names (dir() on CPython 3.12.3) are
+      every one a name of socket.socket too (the set difference is empty)
+      and are adjudicated in that entry. ROWED at this slot: connect /
+      connect_ex / send / sendall / sendto / sendmsg (net_send) and recv /
+      recv_into / recvfrom / recvmsg / recvmsg_into (net_recv) in the shipped
+      catalogue; bind / listen (net_listen) and recvfrom_into (net_recv) in
+      this file. NOT ROWED, for the reasons the socket.socket entry gives:
+      close / detach / fileno / shutdown, getsockopt / setsockopt /
+      setblocking / getblocking / settimeout / gettimeout, getsockname /
+      getpeername, sendmsg_afalg, and the attributes family / type / proto /
+      timeout. accept, dup, makefile, sendfile and the two inheritable
+      methods are declared on socket.socket itself and are not names of
+      this class.
+  - module: socketserver.ThreadingMixIn
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. The mixin's own
+      names, listed from the live class (CPython 3.12.3 socketserver.py,
+      read): daemon_threads and block_on_close (settings), server_close
+      (calls the next class's server_close, which closes the listening
+      socket, then joins the handler threads: descriptor lifecycle, no
+      payload), process_request and process_request_thread (the serve
+      loop's own hooks: each hands one already-accepted request to the
+      handler class on a new thread and crosses no boundary itself; no
+      shipped source calls either). The serve loop that calls
+      process_request is the serve_forever / handle_request LAUNCH row of
+      the shipped catalogue. Reached from the relay (relay/server.py,
+      server_close).
