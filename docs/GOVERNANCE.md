@@ -82,7 +82,8 @@ Trust is continuous, not discrete, but for practical purposes:
 - Extended history of trust-building behavior
 - Can approve PRs from others
 - Cannot approve their own PRs
-- Can trigger releases (with co-sign from another maintainer)
+- Prepares a release but does not make one: releases are the admin's (see [Release Process](#release-process))
+- May be an AI agent working under an admin's instructions. An agent maintainer is held to this document like any other, and what it may merge without a person is written in `AGENTS.md`
 
 ### Admin
 - Repository owner(s)
@@ -183,6 +184,10 @@ The stop hook includes a circuit breaker that prevents death spirals when the ag
 The circuit breaker measures actual file changes rather than tracker status updates, ensuring that cosmetic tracker edits alone cannot keep a stuck agent running indefinitely.
 
 ## Release Process
+
+**Releases are the admin's.** A maintainer, person or agent, prepares a release: the version, the changelog, and the `dev` → `main` pull request. Only an admin merges that pull request and creates the signed tag that publishes it.
+
+**Merged into `dev` is not released.** A change on `dev` has passed review and CI, and nothing more. It reaches users only in a tagged release. Until then it can change or be reverted, and `CHANGELOG.md` lists it under `[Unreleased]`.
 
 Releases merge `dev` → `main` and require:
 
