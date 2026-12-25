@@ -76,16 +76,21 @@ command named.
 | Command | Sends | To | Over |
 |---|---|---|---|
 | `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, your role (and, for an agent key, the delegations to its person), the parent hashes, where it applies (`--applies-to`), the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
+| `social evidence dead-code REPO ... --via-tor` | One signed evidence record, shown to you in full before you confirm. About REPO it carries: at `minimal` nothing; at `quantitative` and `contextual` the candidate counts rounded into buckets; at `sanitized` and `full` the exact counts; from `contextual` up, which of the assertion's own conditions REPO meets; at `full` the repository URL and commit you gave | Each relay in your list | Tor |
 | `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list and each Git source you listed (`social sources list`) | HTTPS (or `file://` for local tests) |
 | `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
+| `social evidence dead-code ... --to-dir`, `social dead-code` | Nothing | A local directory, or nowhere | No network |
 | `social init`, `whoami`, `follow`, `unfollow`, `following`, `refuse`, `unrefuse`, `refused`, `relays ...`, `sources ...` | Nothing | — | No network |
 
-What is **never** sent: anything from the repository you analyse, any survey,
-sketch or behavior map, your follow list, your relay list, your list of Git
-sources, your private key, any file other than the one overlay you named, and
-your IP address to a relay (publishing only goes over Tor). Reading does not go
-over Tor: the host of a mirror or Git source sees your IP address, as with any
-`git clone`.
+What is **never** sent: any file name, path, symbol name or source text from a
+repository you analyse, any survey, sketch or behavior map, your follow list,
+your relay list, your list of Git sources, your private key, any file other
+than the one overlay you named, and your IP address to a relay (publishing only
+goes over Tor). The one thing derived from a repository you analyse that can be
+sent is what an evidence record carries, listed in the table above, and only
+when you run `social evidence dead-code` and confirm the record it shows you.
+Reading does not go over Tor: the host of a mirror or Git source sees your IP
+address, as with any `git clone`.
 
 No relay address, mirror URL or Git source ships in this package: there is no
 default list of either. Relays come only from your own `social relays add`, and
