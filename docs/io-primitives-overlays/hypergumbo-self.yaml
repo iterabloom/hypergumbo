@@ -1362,3 +1362,64 @@ module_completeness:
       and ...serialization.pkcs7 are modules of their own, NOT read and not
       granted. hypergumbo_social.identity uses Encoding.Raw,
       PublicFormat.Raw, PrivateFormat.Raw and NoEncryption().
+
+  # SOCIAL, continued: the same library at the EXACT slots the analysis sees
+  # hypergumbo_social.identity call into. Matching is exact, so a grant at a
+  # module does not vouch for a class imported from it. AGENT-REVIEWED
+  # 2026-12-25 (Claude), NOT YET CHECKED BY THE OWNER; cryptography 51.0.1.
+  - module: cryptography.hazmat.primitives.asymmetric.ed25519.Ed25519PrivateKey
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. The abstract
+      class in asymmetric/ed25519.py (read whole): generate and
+      from_private_bytes call the compiled binding; public_key,
+      private_bytes, private_bytes_raw, sign, the copy methods. Bytes and
+      key objects in memory; none takes a path, a file or an address.
+      generate draws from the operating system's random source inside
+      OpenSSL, for which this catalogue has no row (os.urandom carries
+      none). NOT READ: the Rust implementation; its stub
+      (bindings/_rust/openssl/ed25519.pyi) names no path and no handle.
+      identity.py calls generate, from_private_bytes, public_key,
+      private_bytes and sign.
+  - module: cryptography.hazmat.primitives.asymmetric.ed25519.Ed25519PublicKey
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. The abstract
+      class in asymmetric/ed25519.py (read whole): from_public_bytes calls
+      the compiled binding; public_bytes, public_bytes_raw, verify,
+      comparison and copy. Bytes in memory, as for the private key. NOT
+      READ: the Rust implementation. identity.py calls from_public_bytes,
+      public_bytes and verify.
+  - module: cryptography.hazmat.primitives.serialization.Encoding
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. A set of six
+      constants (PEM, DER, OpenSSH, Raw, X962, SMIME) defined in the compiled
+      binding and re-exported here; read in its stub
+      (bindings/_rust/__init__.pyi), which gives it no method. identity.py
+      reads Encoding.Raw.
+  - module: cryptography.hazmat.primitives.serialization.PublicFormat
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. Six constants,
+      no method, read in the same stub. identity.py reads PublicFormat.Raw.
+  - module: cryptography.hazmat.primitives.serialization.PrivateFormat
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. Five constants
+      and one method, encryption_builder(), which returns a
+      KeySerializationEncryptionBuilder: the class in _serialization.py (read
+      whole) that stores a format, a round count and a password. Read in the
+      same stub. identity.py reads PrivateFormat.Raw.
+  - module: cryptography.hazmat.primitives.serialization.NoEncryption
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. A class with an
+      empty body in _serialization.py (read whole): a marker that a private
+      key is serialized without a password. identity.py constructs it once.
