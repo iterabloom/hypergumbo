@@ -698,3 +698,45 @@ The envelope's `license` stays one fixed value, now
 catalogue files' SPDX lines say the same. The publisher statement says the
 contributor offers the database under ODbL and its contents under DbCL. The
 format stays version 1.
+
+### Inside hypergumbo's own security claims (owner ruling, 2026-12-25)
+
+Found when the package was first judged on the typed map of the tree: with it
+in scope, "data the analysed repository chose does not reach a network send"
+read violated, and rightly. `social evidence dead-code REPO --via-tor` sends a
+record derived from REPO: the counts section 3 defines, and which of the
+assertion's conditions REPO meets. The package's README said at the time that
+nothing from an analysed repository is ever sent.
+
+The owner's ruling: the package stays INSIDE the claims `SECURITY.md` states,
+with declared zones and reworded claims, and does not merge until that is
+done. Narrowing the claims' scope to released packages was the alternative
+and was not taken: `hypergumbo social` is part of the command the claims say
+they cover. As for `repo_inspection` (2026-08-11), the capability is declared
+through wrappers; a claim is not merely reworded.
+
+As built:
+
+- `hypergumbo_social/zones.py` holds the only functions of the package (the
+  relay aside) that send or launch, one zone each: `social_record_send` (one
+  signed record to a relay's onion address through Tor's SOCKS proxy),
+  `social_nested_run` (hypergumbo's own `dead-code-maybe` as a child) and
+  `social_mirror_fetch` (git cloning or fetching a mirror). Each refuses,
+  before it sends or launches, whatever is outside its bound: a record whose
+  signature does not verify, an address that is not a v3 onion address, a
+  seed view outside the fixed choices, a git subcommand outside four. The
+  wrappers live in the package because core may not name it.
+- The commands are declared sources, in three groups, with twelve claims: the
+  raw boundaries per group, and one claim for every zone a group is not
+  permitted, because a claim that prohibits `network` does not see a crossing
+  into a declared zone (measured by declaring `publish` and `pull` local).
+- `repo-content-no-network` states the exception in its own text, with the
+  fields an evidence record takes from the repository. A test builds two
+  repositories that differ in every name and in all content and agree in
+  counts, and requires byte-identical records at every disclosure level.
+- The relay is a separate program and is stated as not covered.
+
+Not asserted: what a relay does with a record; in which argument a value
+arrives inside a permitted zone (the matcher is zone-granular); what the
+`dead-code-maybe` child itself launches, which is the runtime commands'
+claims' subject.

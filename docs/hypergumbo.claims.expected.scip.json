@@ -159,9 +159,10 @@
     "caveats": [
       "opaque_boundary",
       "unknown_receiver_scope",
-      "untyped_receiver"
+      "untyped_receiver",
+      "user_supplied_sanitizer"
     ],
-    "credited_flows": "zero",
+    "credited_flows": "nonzero",
     "verdict": "confirmed_with_caveats"
   },
   "repo-content-no-subprocess": {
@@ -209,6 +210,111 @@
     "verdict": "confirmed_with_caveats"
   },
   "runtime-cli-no-subprocess": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-cli-no-host-fs": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-local-no-mirror-fetch": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-local-no-network": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-local-no-record-send": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-local-no-subprocess": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-pull-no-nested-run": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-pull-no-network": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-pull-no-record-send": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-pull-no-subprocess": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-send-no-mirror-fetch": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope"
+    ],
+    "credited_flows": "zero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-send-no-network": {
+    "caveats": [
+      "opaque_boundary",
+      "unknown_receiver_scope",
+      "untyped_receiver",
+      "user_supplied_sanitizer"
+    ],
+    "credited_flows": "nonzero",
+    "verdict": "confirmed_with_caveats"
+  },
+  "social-send-no-subprocess": {
     "caveats": [
       "opaque_boundary",
       "unknown_receiver_scope",

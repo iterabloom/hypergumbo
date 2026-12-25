@@ -41,6 +41,7 @@ IO_ALLOWLIST_PATH = REPO_ROOT / "docs" / "hypergumbo.io-allowlist.yaml"
 IO_FAMILIES = ("fs_write", "process", "network", "server", "code_exec",
                "deserialize", "native", "dynamic_import", "env_write")
 EXPECTED_VERDICTS_PATH = REPO_ROOT / "docs" / "hypergumbo.claims.expected.json"
+TYPED_VERDICTS_PATH = REPO_ROOT / "docs" / "hypergumbo.claims.expected.scip.json"
 
 # How the measured verdicts reach this document. The snapshot is the SAME file
 # `scripts/check-self-claims` diffs the live run against, so the prose here and
@@ -79,13 +80,42 @@ def _load_expected_verdicts() -> dict[str, str]:
     so the gate can pin more than the verdict. This document badges the
     verdict only, so both flatten to the same thing here.
     """
-    if not EXPECTED_VERDICTS_PATH.is_file():
+    return _snapshot_verdicts(EXPECTED_VERDICTS_PATH)
+
+
+def _snapshot_verdicts(path: Path) -> dict[str, str]:
+    """``claim_id -> verdict`` from one snapshot file, either format; empty
+    when the file is absent."""
+    if not path.is_file():
         return {}
-    raw = json.loads(EXPECTED_VERDICTS_PATH.read_text())
+    raw = json.loads(path.read_text())
     return {
         cid: (entry["verdict"] if isinstance(entry, dict) else entry)
         for cid, entry in raw.items()
     }
+
+
+def _typed_verdicts_phrase(typed: dict[str, str], default: dict[str, str]) -> str:
+    """How the typed map's verdicts read beside the default map's: a clause
+    for the sentence that points at the typed snapshot.
+
+    Derived from the two snapshots because it was once written by hand ("all
+    ``confirmed_with_caveats`` as well") and nothing would have corrected it
+    the day one typed verdict differed: the gate that judges the typed map
+    compares verdicts with the snapshot, not with this sentence.
+    """
+    if not typed:
+        return "the typed map's verdicts"
+    counts: dict[str, int] = {}
+    for verdict in typed.values():
+        counts[verdict] = counts.get(verdict, 0) + 1
+    if len(counts) == 1:
+        (only,) = counts
+        same = bool(default) and set(default.values()) == {only}
+        return (f"the typed map's verdicts, all ``{only}``"
+                + (" as well" if same else "") + ",")
+    listed = ", ".join(f"{n} ``{v}``" for v, n in sorted(counts.items()))
+    return f"the typed map's verdicts ({listed}),"
 
 
 def _render_measured_status(verdicts: dict[str, str]) -> list[str]:
@@ -204,6 +234,15 @@ def _render_scope_section() -> list[str]:
     lines.append("|---|---|---|")
     lines.append(
         "| `pip install` then run the CLI | `packages/*/src` only | **yes** |"
+    )
+    lines.append(
+        "| `hypergumbo social ...`, when the optional hypergumbo-social "
+        "package is installed | its commands, by the `social-*` claims; the "
+        "three places it sends or launches are declared zones | **yes** |"
+    )
+    lines.append(
+        "| `hypergumbo-social-relay` | the relay, a separate program of that "
+        "package: an HTTP server that commits and pushes with git | no |"
     )
     lines.append(
         "| `pytest` inside the repo | every `conftest.py`, every test, and "
@@ -570,8 +609,10 @@ def _render_claims_section(
         "(both measured 2026-12-15 on the shipped-artifact scope; each "
         "figure is the `unknown_receiver_scope` caveat's own count). The "
         "table above records the tree-sitter map's verdicts and the first "
-        "figure bounds them; the typed map's verdicts, all "
-        "``confirmed_with_caveats`` as well, are pinned in "
+        "figure bounds them; "
+        + _typed_verdicts_phrase(_snapshot_verdicts(TYPED_VERDICTS_PATH),
+                                 _load_expected_verdicts())
+        + " are pinned in "
         "``docs/hypergumbo.claims.expected.scip.json`` and bounded by the "
         "second. And a language "
         "that emits even ONE call edge passes the coverage check while the "
