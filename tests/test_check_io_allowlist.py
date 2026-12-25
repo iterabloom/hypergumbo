@@ -15,7 +15,7 @@ every call site of a risky primitive in ``packages/*/src`` must be listed in
   plus a positive control showing an unlisted ``subprocess.run`` fails it.
 """
 
-# covers: scripts/check-io-allowlist, docs/hypergumbo.io-allowlist.yaml, .woodpecker/*.yml, .github/workflows/*.yml
+# covers: scripts/check-io-allowlist, docs/hypergumbo.io-allowlist.yaml, .woodpecker/*.yml
 from __future__ import annotations
 
 import importlib.machinery
@@ -724,11 +724,3 @@ def test_cron_pipeline_runs_the_gate_unconditionally():
     step = _step(REPO_ROOT / ".woodpecker" / "full-suite.yml", "io-allowlist")
     assert any("scripts/check-io-allowlist" in c for c in step["commands"])
     assert "when" not in step and not step.get("failure")
-
-
-def test_github_workflows_run_the_gate():
-    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    assert "io-allowlist-gate:" in ci and "./scripts/check-io-allowlist" in ci
-    assert "needs.io-allowlist-gate.result }}\" == \"failure\"" in ci
-    full = (REPO_ROOT / ".github" / "workflows" / "full-suite.yml").read_text()
-    assert "./scripts/check-io-allowlist" in full

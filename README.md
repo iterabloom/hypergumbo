@@ -292,6 +292,7 @@ packages/
 ├── hypergumbo-core/           # CLI, IR, slice, sketch, linkers
 │   └── src/hypergumbo_core/
 │       ├── cli.py             # Entry point
+│       ├── commands/          # One module per subcommand
 │       ├── ir.py              # Symbol, Edge, Span
 │       ├── sketch.py          # Token-budgeted Markdown
 │       ├── slice.py           # Subgraph extraction

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Woodpecker nightly workflow — cross-Python matrix + integration tests.
-# Port of .github/workflows/nightly.yml. Runs on a Woodpecker cron named
+# Ported from the GitHub Actions nightly.yml, which has been removed. Runs on a Woodpecker cron named
 # "nightly" (configured in the repo's Woodpecker settings, NOT here — intended
 # schedule 30 5 * * *). This is the multi-Python verification the Phase-4 release
 # path relies on, so it MUST be live before release.

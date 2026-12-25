@@ -17,7 +17,7 @@ respecting exclude patterns. Also provides:
   sub-directory request is answered from the index, filtered to that
   sub-directory), ``find_files`` matches patterns against the index (applying
   only ``max_files``, the size limit and the running analyzer's file budget --
-  the ``excludes`` argument is not re-checked) and never walks the tree. ``cli.run_survey`` installs one built from a single ``os.walk``
+  the ``excludes`` argument is not re-checked) and never walks the tree. ``commands.survey.run_survey`` installs one built from a single ``os.walk``
   (``FileIndex.build``) and clears it on every exit path; ``sketch`` installs
   a map-scoped ``FileIndex.from_paths`` for the ``--input`` / warm-map case
   (INV-jumim), so ``find_files`` then yields only the map's files. With no
@@ -107,7 +107,7 @@ respecting exclude patterns. Also provides:
   ``trace_deps`` config key opts in — wholesale (``all``) or per package, in
   which case ``content_rule_prunes`` keeps only the traced packages' paths
   inside the directory (and the directories on the way to them). The policy
-  the walk applies lives in process state set by ``cli.run_survey``
+  the walk applies lives in process state set by ``commands.survey.run_survey``
   (``set_active_trace_deps``), like the file index, because the walkers are
   reached from every analyzer without a parameter path; the flag's value is
   recorded by ``cli.main`` (``set_trace_deps_override``) and
@@ -2101,7 +2101,7 @@ class TraceDeps:
 _trace_deps_override: TraceDeps | None = None
 
 #: What the walk in progress applies, and the root it applies under. Set by
-#: ``cli.run_survey`` for the duration of one analysis; empty otherwise, so
+#: ``commands.survey.run_survey`` for the duration of one analysis; empty otherwise, so
 #: every other caller of :func:`find_files` / :func:`is_excluded` prunes all
 #: installed dependency source.
 _active_trace: TraceDeps = TraceDeps()
@@ -2148,7 +2148,7 @@ def exclude_cache_token(extra_excludes: "Iterable[str] | None") -> str:
 
 
 def set_active_trace_deps(value: TraceDeps, repo_root: Path | None) -> None:
-    """Install the policy the next walks apply (``cli.run_survey``)."""
+    """Install the policy the next walks apply (``commands.survey.run_survey``)."""
     global _active_trace, _active_trace_root
     _active_trace = value
     _active_trace_root = repo_root

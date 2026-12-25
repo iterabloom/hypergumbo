@@ -1,0 +1,35 @@
+- op: create  # 7f88
+  at: '2026-12-23T19:07:27Z'  # 7f88
+  by: agent  # 7f88
+  actor: jgstern_agent  # 7f88
+  clock: 1  # 7f88
+  nonce: 7f88  # 7f88
+  data:  # 7f88
+    kind: work_item  # 7f88
+    title: "split-suggest counts a node that marks a site (a route, an event subscriber, an HTTP call) as a definition of the file"  # 7f88
+    status: todo_hard  # 7f88
+    priority: 3  # 7f88
+    parent:  # 7f88
+    tags:  # 7f88
+    - refactoring_leads  # 7f88
+    isbefore: []  # 7f88
+    duplicate_of: []  # 7f88
+    not_duplicate_of: []  # 7f88
+    pr_ref:  # 7f88
+    description: "REPRO (dev ffcc7295e, tree-sitter surveys; everything in ~/hg_wt_scratch/split_uat_1223b/):\n- express lib/application.js (631 lines): \"23 definitions in 632 lines\", \"Opened into their members: ALL /.\" The unit `ALL /` is javascript:lib/application.js:1-632:ALL /:function, origin route-materializer, meta.materialized_from = the file node, and it carries the file node's span, one line past the file's end. A second unit is `event_subscriber:error` (origin event-sourcing-linker, line 603). The coverage sentence is absent, because the file's span counts as covered.\n- koel routes/api.base.php: \"(unknown language; one part is not known for this language)\", \"150 definitions in 165 lines\". Every unit is a route (`DELETE /favorites`; origin php, language null, meta.framework_role route).\n- mitmproxy mitmproxy/utils/emoji.py: one of its two units is `GET https://api.github.com/emojis` (origin http-linker, kind call_site).\n\nMECHANISM. split_suggest/units.py::file_units takes every node of the path that has a span and whose kind is not file, module, package or namespace. A survey also holds nodes that mark a SITE, not a definition: a route registration, an event subscriber or publisher, a message sender or handler, an HTTP or subprocess call. Inside a definition such a node rolls up into it and changes nothing. At the top level of the file, or with the file's own span, it becomes a unit: it is counted as a definition, it can be the dominant unit that gets opened, and its lines count as covered.\n\nEXTENT. Documents: 3 of 257 on the 15 outside repositories (the three above, all no_split). Nodes with a span that a linker or materializer made, in those 15 surveys: 1,057 (event-sourcing-linker 554, message-dispatch-linker 319, message-queue-linker 43, openapi-linker 40, grpc-linker 40, http-linker 29 call_site, subprocess-linker 28 call_site, view-template-linker 3, route-materializer 1), plus 167 route nodes the php analyzer makes in koel. NOT CHECKED: hypergumbo's own survey by origin; analyzers other than php that make route nodes; which meta.framework_role values also sit on real definitions (a handler function may carry one), so the role alone may not be the test.\n\nCLOSE WHEN: on the three files above no unit is a site marker (express lib/application.js names no `ALL /` and no unit past line 631), with a test on a built fixture for each origin listed above, and a test that a real handler function carrying a framework role is still a unit.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # 7f88
+    fields: {}  # 7f88
+- op: update  # 0aef
+  at: '2026-12-23T21:59:26Z'  # 0aef
+  by: agent  # 0aef
+  actor: jgstern_agent  # 0aef
+  clock: 2  # 0aef
+  nonce: 0aef  # 0aef
+  set:  # 0aef
+    status: done  # 0aef
+- op: discuss  # 3922
+  at: '2026-12-23T21:59:26Z'  # 3922
+  by: agent  # 3922
+  actor: jgstern_agent  # 3922
+  clock: 3  # 3922
+  nonce: '3922'  # 3922
+  message: "Fixed in PR #2783 (dev f7a3b9f58, 2026-12-23). Root cause: split_suggest/units.py took every node with a span as a unit. Fix: a node with a truthy protocol_origin (the ADR-0031 Class B mark the spec validator ties to a stand-in both ways; cli.py's dead-code filter already keys on it) is counted (summary.stand_in_nodes) and is no unit, covers no line and gives no link. meta.framework_role is not the test.\nTHE FILED REPRO, RE-RUN ON MERGED dev against the trial's saved surveys:\n- express lib/application.js: rc 0, \"21 definitions in 85 lines -> 2 parts\"; no `ALL /`, no `event_subscriber` in the text; the last unit ends at line 631 of 631; stand_in_nodes 4.\n- koel routes/api.base.php: rc 2, \"'routes/api.base.php' is there, and the survey records 150 route, event or call-site markers in it, which declare nothing a split could move\".\n- mitmproxy mitmproxy/utils/emoji.py: \"1 definition in 1,845 lines\"; the HTTP call is not in the text.\nTests (test_split_suggest_reading.py): one parametrized fixture per origin named in this item (route-materializer, php route, event-sourcing, message-dispatch, message-queue, openapi, grpc, http call_site, subprocess call_site), at the top level, with the whole file's span, and inside a definition; a proto rpc that carries a framework role stays a unit; a file of markers alone is refused with their count. Reverting the rule reds them.\nNOT ASSERTED: that every node which is no definition carries a protocol_origin. A view-template-linker `template` node (3 in koel) and a grpc-linker `interface` node have a language and no protocol_origin and stay units; whether they should was not examined. hypergumbo's own survey was not swept by origin (3 of its 52 trial files hold stand-ins; no summary changed).\nRESIDUAL: none filed. A stand-in inside a definition no longer lends its edges to that definition: 6 same-file links on 276 trial files (4 files) were of that kind, all `uses` edges an event linker drew; recorded on WI-zufaj as decided without a ruling."  # 3922

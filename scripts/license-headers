@@ -40,8 +40,8 @@ ODBL_HASH = "# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0"
 CATALOGUE_ROOT = "packages/hypergumbo-core/src/hypergumbo_core/"
 CATALOGUE_DIRS = (
     "agent_instructions", "cfg_nodes", "dataflow_patterns", "frameworks",
-    "function_summaries", "io_primitives", "io_primitives_overlays",
-    "library_signatures", "taint_sanitizers", "taint_sinks", "taint_sources",
+    "function_summaries", "io_primitives", "io_primitives_overlays", "library_signatures",
+    "taint_sanitizers", "taint_sinks", "taint_sources", "taint_value_flow",
     "url_folding",
 )
 MPL_HTML = "<!-- SPDX-License-Identifier: MPL-2.0 -->"

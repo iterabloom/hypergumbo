@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The reader's own install policy (ADR-0068 sections 5 and 6, rollout step 3).
+"""The reader's own install policy (ADR-0069 sections 5 and 6, rollout step 3).
 
 ``$XDG_CONFIG_HOME/hypergumbo/social/policy.toml`` says which assertions
 ``pull`` installs besides those signed by followed keys. Without the file, or
 with an empty one, ``pull`` installs what followed keys sign and nothing else:
-today's behaviour, and the default ADR-0068 answer 1 chose. Following is still
+today's behaviour, and the default ADR-0069 answer 1 chose. Following is still
 the trusted-keys input and keeps its meaning; the policy can only add to it.
 
 THE FILE::
@@ -41,17 +41,16 @@ limit.
 
 Evidence from keys outside ``evidence_keys`` is shown by ``pull`` and
 ``suggest`` and counts for nothing here, because keys cost nothing to make
-(ADR-0068 section 8). Everything installed is still stamped
+(ADR-0069 section 8). Everything installed is still stamped
 ``provenance: community``; the policy decides what enters the community tier,
 never what is vouched for.
 """
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
+from typing import AbstractSet, Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from .envelope import Envelope, record_sha256
 from .evidence import CONCLUSIONS, DISCLOSURE, METHODS
@@ -59,9 +58,9 @@ from .identity import is_public_key_hex
 from .lists import ListError
 from .roles import answerable, signed_by
 
-if sys.version_info >= (3, 11):
+try:
     import tomllib
-else:  # pragma: no cover - exercised on 3.10 only
+except ImportError:  # pragma: no cover - py3.10 fallback
     import tomli as tomllib
 
 __all__ = ["Policy", "Rule", "decide", "describe_policy", "load_policy", "passes"]
@@ -174,19 +173,24 @@ def _lost_a_true_finding(record: Envelope) -> bool:
 def decide(
     policy: Policy, assertions: Mapping[Tuple[str, str], Envelope],
     evidence: Mapping[str, Envelope], followed: Set[str],
+    refused: AbstractSet[str] = frozenset(),
 ) -> Dict[str, str]:
     """Assertion hash -> why the policy installs it, for every assertion an
     evidence rule admits. Followed keys are not listed here; ``pull`` installs
-    their assertions as it always has."""
-    from .pull import evidence_by_subject
+    their assertions as it always has.
+
+    A key in ``refused`` (``lists.py``, REFUSED) takes no part: its evidence
+    neither admits nor vetoes, and an assertion is admitted only through a
+    copy that no refused key signed."""
+    from .pull import evidence_by_subject, is_refused
 
     counted = {h: r for h, r in evidence.items()
-               if policy.counts_evidence_from(r, followed)}
+               if policy.counts_evidence_from(r, followed) and not is_refused(r, refused)}
     grouped = evidence_by_subject(counted)
     chosen: Dict[str, str] = {}
     for (_author, sha), assertion in sorted(assertions.items()):
         records = grouped.get(sha, [])
-        if sha in chosen or not records:
+        if sha in chosen or not records or is_refused(assertion, refused):
             continue
         for number, rule in enumerate(policy.rules, 1):
             if rule.veto_true_findings_lost and any(map(_lost_a_true_finding, records)):

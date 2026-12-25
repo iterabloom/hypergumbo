@@ -19,10 +19,8 @@ This test greps every workflow for a shell line that starts with the bare
 the class of regression cannot silently reappear in a periodic-only job that
 push CI never exercises.
 
-It scans BOTH the live pipelines (``.woodpecker/``) and the dormant GitHub
-workflows. Until INV-hokin it scanned only ``.github/workflows/`` while its
-``covers:`` line named ``.woodpecker/*.yml``, and its positive lock read the
-dormant GitHub full-suite: the live self-tree step was pinned by nothing.
+It scans the Woodpecker pipelines (``.woodpecker/``) and the GitHub Actions
+release workflow (``.github/workflows/``).
 """
 
 # covers: .woodpecker/*.yml, .github/workflows/*.yml

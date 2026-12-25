@@ -104,13 +104,10 @@ class TestSentinelOnlyInIrModule:
     """
 
     # Files where the literal string is allowed to appear. The sentinel
-    # is defined in ir.py and may legitimately appear in additional
-    # consumer-side deserialization paths that load older behavior maps
-    # (e.g. cli.py's ``cmd_dead_code_maybe`` rebuilds Edges from a saved
-    # behavior map and uses the same sentinel pattern as Edge.from_dict).
+    # is defined in ir.py, which also holds the one deserialization path
+    # that stamps it (``Edge.from_dict``).
     _ALLOWLIST_BASENAMES: ClassVar[set[str]] = {
         "ir.py",
-        "cli.py",  # consumer-side dead-code maybe path
         "spec_validator.py",  # validator:F2 origin_run_id FK — read-only
         # comparison to EXEMPT the sentinel, never a stamp (the invariant
         # guards against producers *writing* it into fresh maps).

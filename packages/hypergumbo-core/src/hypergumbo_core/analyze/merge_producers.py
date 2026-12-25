@@ -37,7 +37,7 @@ WHAT IT READS, AND FROM WHERE. Nothing here is Rust-shaped:
   built-in, ``BUILTIN_POLICY``, is ADR-0057 §5's incumbent-first default
   (:func:`~.registry.incumbent_first`). ``config.toml``'s
   ``[merge] prefer`` / ``[merge.prefer_by_attribute]`` can change it
-  (WI-hukuf); cli.py passes ``policy_from_config(...)``. Where the incumbent did not observe an
+  (WI-hukuf); commands/survey.py passes ``policy_from_config(...)``. Where the incumbent did not observe an
   attribute and the other producer did (``signature``, ``docstring``,
   ``qualified_name``, ...), the merged record takes the value that exists —
   disjoint coverage is one value with one provenance (§1).

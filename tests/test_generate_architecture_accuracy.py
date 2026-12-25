@@ -144,7 +144,7 @@ def test_linker_howto_is_runnable_python(mod):
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert {"LinkerActivation", "LinkerRequirement"} <= used
     assert used <= imported | {"link_ipc"}
-    assert "cli.py" in howto  # the side-effect import that registers it
+    assert "all_linkers.py" in howto  # the side-effect import that registers it
 
 
 def test_module_inventory_skips_private_directories(mod):
@@ -159,9 +159,25 @@ def test_module_inventory_skips_private_directories(mod):
 
 
 def test_cli_bucket_names_only_modules_that_exist(mod):
-    cli = [n.rsplit(".", 1)[1] for n, _ in mod.categorize_modules()["CLI & I/O"]]
+    names = [n for n, _ in mod.categorize_modules()["CLI & I/O"]]
+    by_name = {n.rsplit(".", 1)[1] for n in names if ".commands." not in n}
 
-    assert set(cli) == set(mod.CLI_MODULE_NAMES)
+    assert set(mod.CLI_MODULE_NAMES) <= by_name
+    assert by_name - set(mod.CLI_MODULE_NAMES) == {"cli_arguments", "cli_help", "cli_parser"}
+
+
+def test_cli_bucket_holds_every_command_module(mod):
+    """The command line is one bucket: ``cli``, its ``cli_*`` siblings and ``commands/``."""
+    categories = mod.categorize_modules()
+    commands = {n for n, _ in categories["CLI & I/O"] if ".commands." in n}
+
+    on_disk = {
+        f"hypergumbo_core.commands.{p.stem}"
+        for p in (mod.REPO_ROOT / "packages/hypergumbo-core/src/hypergumbo_core/commands").glob("*.py")
+        if p.stem != "__init__"
+    }
+    assert commands == on_disk and len(commands) > 20
+    assert not [n for n, _ in categories["Core"] if ".commands." in n or ".cli_" in n]
 
 
 def test_python_script_without_shebang_uses_its_docstring(mod, tmp_path):

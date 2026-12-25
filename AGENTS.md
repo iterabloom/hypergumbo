@@ -199,11 +199,11 @@ Before every commit: verify git identity (user.name/user.email), run tests with 
   3. Commit with sign-off: `git commit -s -m "feat: description"`
   4. Choose a PR method:
      - **`auto-pr` (recommended):** Runs `./scripts/auto-pr` which pushes, polls CI, and auto-merges. Creates `.git/PR_PENDING` gate file. **Run it detached, never in the foreground** — see the budget rule below.
-     - **Manual:** Push via `git push origin "HEAD:refs/for/dev/<branch>" -o title="..." -o description="..."`, then manually poll CI and merge.
+     - **Manual:** Push the branch (`git push -u origin <branch>`), open the pull request against `dev` on GitHub, then `./scripts/merge-pr <N> --wait-for-ci`.
   5. **CI Check:** Wait for remote CI to pass.
   6. **Merge:** If CI is Green, merge immediately. Do not wait for human review unless you are unsure of architecture or PR touches governance files.
 - **Merge Strategy (auto-pr):**
-  - **Default:** Fast-forward merge — preserves full commit bodies and DCO sign-offs.
+  - **Default:** GitHub's rebase merge — keeps each commit's message, body and DCO sign-off; the commit ids change. If GitHub refuses it, a merge commit.
   - **If diverged:** Prompts to rebase first (`git rebase origin/dev && ./scripts/auto-pr`).
   - **`--squash` fallback:** Discouraged, but available for edge cases. Preserves body via git notes, adds `[from <sha>]` to subject.
 - **Git Notes:** Historical commits (Jan 9-22 2026) have bodies restored via git notes. Fetch with `git fetch origin refs/notes/*:refs/notes/*`. View with `git log --show-notes`.
@@ -214,6 +214,8 @@ Before every commit: verify git identity (user.name/user.email), run tests with 
   ```
   You will not get to forget this: with no terminal, `auto-pr` **refuses to start** unless you pass `--detach` or `--foreground`, because exit 0 means different things in the two modes. `--detach` re-execs `auto-pr` as a `setsid` watcher that outlives your turn, writes `.git/AUTOPR_WATCH.json`, and records `detached_watching`. `wait` is three-valued on purpose: **0** = the watcher finished (it prints the outcome), **2** = still working, call again next turn, **1** = no watcher, or it *vanished* mid-poll (a dead pid with no result — do not read that as success). **Never wrap `auto-pr` in `timeout`.** A kill records `terminated_sigterm` rather than the `unknown` that is INV-rahib's violation signal, so it is no longer *invisible* — but it is still a run that died with the merge unfinished.
 
+- **A pull request into a branch other than `dev` or `main`** (a long-lived feature branch): `BASE_BRANCH=<branch> ./scripts/auto-pr --detach --title "..."`. There `auto-pr` pushes, opens the pull request, polls CI once if the workflow builds that target (it says when it does not: CI builds `dev` and `main` only), and stops: it never merges, rebases, closes or re-pushes, keeps no `PR_PENDING`, and never queues it offline. A human merges it in the web UI, with a merge commit when the branch holds one; `merge-pr` refuses such a pull request, and `./scripts/auto-pr gov-cleanup <N>` afterwards deletes the merged local branch without checking the target out. With no CI, the evidence for such a pull request is a local test run, stated in its description. A branch that holds a merge commit is never rebased, whatever its target. (The questions each step asks: `scripts/lib/pr-target.sh`.)
+
 - **PR Pending Gate (auto-pr only):**
   - `auto-pr` creates `.git/PR_PENDING` while CI runs. It removes the file after merge.
   - Before starting new work: `test -f .git/PR_PENDING && echo "WAIT"`
@@ -222,7 +224,7 @@ Before every commit: verify git identity (user.name/user.email), run tests with 
   - Manual PRs do not create this gate; use `./scripts/ci-debug status` to check CI.
 - **A red scheduled run stops merges.** `auto-pr` asks `scripts/scheduled-gate` before it pushes and again before it merges. While the last full-suite verdict on `origin/badges` is red it refuses, unless a commit of the branch carries the trailer `Fixes-scheduled-run: <red step>` (the fix or the revert names what it fixes), or commits already on dev since the red commit name every red step, or the change is tracker data alone. Green and "not known" pass, each said in one line. A blocked run records `blocked_scheduled_red` and exits 1; a pull request it had opened stays open. `merge-pr` does not ask the gate: do not use it to merge past a red run. (The rule, and what it does not cover, is the docstring of `scripts/scheduled-gate`.)
 - **vPR Queue (offline resilience):** When remote is unavailable, `auto-pr` queues virtual PRs in `.git/PR_QUEUE` as a linear chain. Flush pushes all as a single atomic PR. Commands: `auto-pr list`, `auto-pr status`, `auto-pr flush`. To add changes while queue is non-empty, branch from the queue tip. (For more explanation, please read `hypergumbo/.agent/agent_playbooks_protocols_sops_skills/vpr-usage.md`.)
-- **CI Interaction Policy:** NEVER write bash loops that poll CI or call the Forgejo API directly. All CI/API interaction goes through approved scripts only: `auto-pr`, `merge-pr`, `ci-debug`, `contribute`. When `auto-pr` exits non-zero, recover per the exit-code table in `.agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md` (covers exit 0/1/2/3 and the CI-stuck Scenario B).
+- **CI Interaction Policy:** NEVER write bash loops that poll CI or call the GitHub API directly. All CI/API interaction goes through approved scripts only: `auto-pr`, `merge-pr`, `ci-debug`, `contribute`. When `auto-pr` exits non-zero, recover per the exit-code table in `.agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md` (covers exit 0/1/2/3 and the CI-stuck Scenario B).
 - **Fixing Build:** If `dev` breaks, **revert first**, then fix.
 - **Fast Feedback:** During development, run only relevant tests (e.g., `pytest tests/test_cli.py`) to move fast.
 
@@ -233,7 +235,7 @@ External contributors: see `docs/CONTRIBUTOR_MODE.AGENTS.md` for fork-based work
 Agent runs `prepare-release VERSION` (bumps version, updates changelog, runs release-check, creates dev-to-main PR). Human merges the PR and runs `tag-release VERSION` to create a GPG-signed tag, triggering the release CI workflow. Separation ensures branch protection and human authorization. (For more explanation, please read `.agent/agent_playbooks_protocols_sops_skills/release-workflow.md`.)
 
 ## CI Debugging Protocol
-When CI fails but tests pass locally, use `ci-debug runs/status/analyze-deps`; for a red scheduled run, `ci-debug trace` names the commits and PRs to look at, per failure. Four CI workflows: ci.yml (per-PR smart-test), full-suite (three times daily at 01:00, 09:00 and 21:00 UTC), nightly (multi-Python matrix + integration), release (on tag). Common root causes: missing pyproject.toml deps, version mismatches, platform differences. Never poll CI manually. (For more explanation, please read `.agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md`.)
+When CI fails but tests pass locally, use `ci-debug runs/status/analyze-deps`; for a red scheduled run, `ci-debug trace` names the commits and PRs to look at, per failure. Four CI workflows: `.woodpecker/woodpecker.yml` (per-PR smart-test), `.woodpecker/full-suite.yml` (three times daily at 01:00, 09:00 and 21:00 UTC) and `.woodpecker/nightly.yml` (multi-Python matrix + integration) run on Woodpecker; `.github/workflows/release.yml` (on tag) runs on GitHub Actions. Common root causes: missing pyproject.toml deps, version mismatches, platform differences. Never poll CI manually. (For more explanation, please read `.agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md`.)
 
 ## Testing Optional Dependencies
 For PyPI-available tree-sitter grammars: add to pyproject.toml, write real tests, no mocking. For build-from-source grammars (built via `scripts/build-source-grammars`): write real tests calling the analyzer directly, plus a mock test only for the unavailability code path. Never use `pytest.mark.skipif` as an escape hatch. (For more explanation, please read `.agent/agent_playbooks_protocols_sops_skills/optional-dependency-testing-playbook.md`.)

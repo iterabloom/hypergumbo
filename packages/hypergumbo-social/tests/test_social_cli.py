@@ -11,10 +11,10 @@ from hypergumbo_social import cli
 from hypergumbo_social.paths import catalogue_home, identity_path
 from hypergumbo_social.relay.server import RelayStore, make_server
 
-from .conftest import sample_overlay
-from .fake_socks import FakeSocks
-from .helpers import clean_scan, onion, summary_overlay
-from .test_mirrors import make_mirror
+from social_helpers import sample_overlay
+from fake_socks import FakeSocks
+from social_helpers import clean_scan, onion, summary_overlay
+from test_mirrors import make_mirror
 
 APPLY = ("--applies-to", "convention:python")
 
@@ -154,7 +154,7 @@ def test_pull_from_dir_and_from_git(xdg, tmp_path, capsys):
     assert run(capsys, "pull", "--from-git")[0] == 2
     run(capsys, "relays", "add", onion(), "--mirror", f"file://{tmp_path}/gone.git")
     code, _, err = run(capsys, "pull", "--from-git")
-    assert code == 1 and "no mirror could be fetched" in err
+    assert code == 1 and "no mirror or source could be fetched" in err
     import shutil
     shutil.copytree(tmp_path / "m" / "feeds", tmp_path / "feeds-copy")
     (tmp_path / "m" / "feeds" / me / ("0" * 64 + ".json")).unlink()
@@ -208,7 +208,7 @@ def test_pull_lists_each_installed_assertions_evidence(xdg, tmp_path, capsys):
     from hypergumbo_social.evidence import evidence_body
     from hypergumbo_social.publish import prepare_evidence, write_to_dir
 
-    from .helpers import new_identity
+    from social_helpers import new_identity
 
     run(capsys, "init")
     me = run(capsys, "whoami")[1].splitlines()[0]

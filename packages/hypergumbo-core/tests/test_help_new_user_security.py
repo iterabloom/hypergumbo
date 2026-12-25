@@ -149,6 +149,8 @@ def test_run_time_messages_cite_no_design_record_or_tracker_item() -> None:
         name: hits for name in (
             "verify_claims.py", "cli.py", "io_boundary.py", "taint.py",
             "security_help.py", "security_show.py",
+            "cli_arguments.py", "cli_help.py", "cli_parser.py",
+            *sorted(f"commands/{p.name}" for p in (_SRC / "commands").glob("*.py")),
         )
         if (hits := _ids_in_runtime_strings(_SRC / name))
     }

@@ -507,17 +507,17 @@ def test_cli_has_no_bare_rename_calls() -> None:
     """
     import ast
 
-    src = Path(__file__).resolve().parents[1] / "src" / "hypergumbo_core" / "cli.py"
-    tree = ast.parse(src.read_text())
+    core = Path(__file__).resolve().parents[1] / "src" / "hypergumbo_core"
     bare = [
-        node.lineno
-        for node in ast.walk(tree)
+        f"{src.name}:{node.lineno}"
+        for src in (core / "cli.py", *sorted((core / "commands").glob("*.py")))
+        for node in ast.walk(ast.parse(src.read_text()))
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == "rename"
     ]
     assert bare == [], (
-        f"bare .rename() call(s) in cli.py at line(s) {bare} — route "
+        f"bare .rename() call(s) in the CLI at {bare} — route "
         f"cache-internal renames through safety_zones.cache_rename so the "
         f"zone-barrier sanitizer applies"
     )

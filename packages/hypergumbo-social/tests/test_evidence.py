@@ -6,7 +6,7 @@ from __future__ import annotations
 import copy
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import given, HealthCheck, settings
 from hypothesis import strategies as st
 
 from hypergumbo_social import envelope as env
@@ -33,7 +33,7 @@ from hypergumbo_social.evidence import (
     privacy_warnings,
 )
 
-from .helpers import APPLIES, new_identity, summary_overlay
+from social_helpers import APPLIES, new_identity, summary_overlay
 
 IDENT = new_identity()
 PYDANTIC = {"kind": "package", "ecosystem": "pypi", "name": "pydantic", "versions": ">=2"}
@@ -73,7 +73,8 @@ def test_buckets_are_1_2_5_with_zero_exact():
         bucket(-1)
 
 
-@settings(max_examples=80, deadline=None)
+@settings(max_examples=80, deadline=None,
+          suppress_health_check=[HealthCheck.too_slow])
 @given(st.integers(min_value=0, max_value=50_000))
 def test_every_count_falls_in_its_bucket(n):
     low, high = bucket(n)

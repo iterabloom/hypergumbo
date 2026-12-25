@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Where an assertion holds: the ``applies_to`` conditions (ADR-0068 section 2).
+"""Where an assertion holds: the ``applies_to`` conditions (ADR-0069 section 2).
 
 An assertion states the domain it claims to hold in as a non-empty list of
 conditions. Each condition is one of five kinds, chosen by what the assertion
@@ -15,7 +15,7 @@ kind            fields                                      example
 ``fingerprint`` ``sha256``                                  one vendored file
 ==============  ==========================================  ======================
 
-VERSIONS ARE OPAQUE (ADR-0068 answer 2). ``versions`` is the ecosystem's own
+VERSIONS ARE OPAQUE (ADR-0069 answer 2). ``versions`` is the ecosystem's own
 range syntax, copied as the author wrote it, or the empty string for "any
 version". Nothing evaluates it yet: the profile reads dependency names, not
 versions, so a match on a ``package`` condition is a name match and says so.
@@ -24,7 +24,7 @@ MATCHING (:func:`match`) compares a condition against what a repository
 declares: ``package`` by (ecosystem, normalized name), ``runtime``,
 ``receiver`` and ``convention`` by language. ``fingerprint`` needs file
 contents and never matches here. Each match carries its basis, which
-``suggest`` shows and ``adopt`` records (ADR-0068 answer 5).
+``suggest`` shows and ``adopt`` records (ADR-0069 answer 5).
 
 ON THE COMMAND LINE (:func:`parse_spec`) a condition is written
 ``kind:field:field...``, splitting on the first colons only so a version range
@@ -44,8 +44,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 __all__ = [
+    "CONDITION_FIELDS",
     "ECOSYSTEMS",
-    "KINDS",
     "AppliesToError",
     "Match",
     "format_spec",
@@ -56,7 +56,7 @@ __all__ = [
 ]
 
 #: kind -> its fields, in order (the order :func:`parse_spec` reads them).
-KINDS: Dict[str, Tuple[str, ...]] = {
+CONDITION_FIELDS: Dict[str, Tuple[str, ...]] = {
     "package": ("ecosystem", "name", "versions"),
     "runtime": ("language", "versions"),
     "receiver": ("language", "type"),
@@ -81,9 +81,9 @@ def _check(condition: Any) -> None:
     if not isinstance(condition, dict) or "kind" not in condition:
         raise AppliesToError("a condition must be a mapping with a 'kind'")
     kind = condition["kind"]
-    if kind not in KINDS:
-        raise AppliesToError(f"unknown condition kind {kind!r}; one of {', '.join(KINDS)}")
-    fields = KINDS[kind]
+    if kind not in CONDITION_FIELDS:
+        raise AppliesToError(f"unknown condition kind {kind!r}; one of {', '.join(CONDITION_FIELDS)}")
+    fields = CONDITION_FIELDS[kind]
     if set(condition) != {"kind", *fields}:
         raise AppliesToError(f"a {kind} condition has exactly the fields {', '.join(fields)}")
     for name in fields:
@@ -114,9 +114,9 @@ def validate(conditions: Any) -> None:
 def parse_spec(spec: str) -> Dict[str, str]:
     """``kind:field:...`` from the command line, as a checked condition."""
     kind, _, rest = spec.partition(":")
-    fields = KINDS.get(kind)
+    fields = CONDITION_FIELDS.get(kind)
     if fields is None:
-        raise AppliesToError(f"unknown condition kind {kind!r}; one of {', '.join(KINDS)}")
+        raise AppliesToError(f"unknown condition kind {kind!r}; one of {', '.join(CONDITION_FIELDS)}")
     parts = rest.split(":", len(fields) - 1) if rest else []
     if fields[-1] == "versions" and len(parts) == len(fields) - 1:
         parts.append("")
@@ -130,8 +130,8 @@ def parse_spec(spec: str) -> Dict[str, str]:
 def format_spec(condition: Mapping[str, str]) -> str:
     """A condition written back the way :func:`parse_spec` reads it."""
     kind = condition["kind"]
-    values = [condition[f] for f in KINDS[kind]]
-    if values[-1] == "" and KINDS[kind][-1] == "versions":
+    values = [condition[f] for f in CONDITION_FIELDS[kind]]
+    if values[-1] == "" and CONDITION_FIELDS[kind][-1] == "versions":
         values.pop()
     return ":".join([kind, *values])
 

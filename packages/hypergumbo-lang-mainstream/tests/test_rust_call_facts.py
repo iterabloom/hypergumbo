@@ -11,6 +11,8 @@ The analyzer binds a call only on evidence Rust itself uses and that it holds:
 * a path rooted where the module layout reads it (``crate::`` / ``self::`` /
   ``super::`` / an in-tree crate), followed to the file that declares the
   item (``qualified``);
+* a path that starts at an inline ``mod m { }`` of the caller's own module
+  (``m::f()``, the item ``self::m::f()`` names; ``qualified``);
 * a method of the receiver's known type declared in this file
   (``receiver_type`` / ``own_type``);
 * the one-trait rule: every method of the name in the tree is one trait's
@@ -395,6 +397,86 @@ def test_a_rooted_path_is_followed_to_the_file_that_declares_the_item(tmp_path: 
         ("rust:src/db.rs:6-6:connect:function", "qualified"),
         ("rust:src/user.rs:1-6:run:function", "qualified"),
     ]
+
+
+_INLINE = (
+    "pub fn run() {\n    convert::to_len();\n    convert::deep::deeper();\n"
+    "    convert::Thing::make();\n    convert::Wrapper(1);\n    convert::missing();\n}\n"
+    "mod convert {\n"
+    "    pub fn to_len() {}\n"
+    "    pub struct Thing;\n"
+    "    impl Thing { pub fn make() {} }\n"
+    "    pub struct Wrapper(pub u8);\n"
+    "    pub mod deep { pub fn deeper() {} }\n"
+    "    pub fn inside() { deep::deeper(); }\n"
+    "}\n"
+)
+
+
+def test_a_path_that_starts_at_an_inline_module_of_the_callers_module(tmp_path: Path) -> None:
+    """``mod convert { }`` is in scope in the module that declares it, by its
+    declaration: ``convert::f()`` names what ``self::convert::f()`` names. No
+    ``use`` is involved, so the import table has no binding to hand the
+    shared pass, and the path used to go out unresolved (ripgrep's
+    ``flags/defs.rs``: 28 calls into its own ``mod convert``)."""
+    files = {"src/lib.rs": _INLINE}
+    edges = _calls(tmp_path, files, "run")
+    assert sorted(_bound(edges)) == [
+        ("rust:src/lib.rs:11-11:Thing..make:method", "qualified"),
+        ("rust:src/lib.rs:13-13:deeper:function", "qualified"),
+        ("rust:src/lib.rs:9-9:to_len:function", "qualified"),
+    ]
+    built = [e for e in analyze_rust(tmp_path).edges
+             if e.edge_type == "instantiates" and e.is_resolved]
+    assert [(e.dst, e.resolved_by) for e in built] == [
+        ("rust:src/lib.rs:12-12:Wrapper:struct", "qualified")]
+    # The module is there, the item is not: reported, as before.
+    assert [e.meta["qualifier"] for e in edges if not e.is_resolved] == ["convert"]
+    # Written inside ``convert``, ``deep`` is that module's own inline module.
+    assert _bound(_calls(tmp_path, files, "inside")) == [
+        ("rust:src/lib.rs:13-13:deeper:function", "qualified")]
+
+
+def test_an_inline_module_is_in_scope_only_in_the_module_that_declares_it(tmp_path: Path) -> None:
+    """``convert`` declared inside ``outer`` is ``outer::convert``: a path
+    ``convert::f()`` written at the file's root does not name it, and neither
+    does one written in a sibling module."""
+    files = {"src/lib.rs": (
+        "pub fn at_root() { convert::f(); }\n"
+        "mod outer {\n    pub mod convert { pub fn f() {} }\n}\n"
+        "mod sibling {\n    pub fn in_sibling() { convert::f(); }\n}\n"
+    )}
+    assert _bound(_calls(tmp_path, files, "at_root")) == []
+    assert _bound(_calls(tmp_path, files, "in_sibling")) == []
+
+
+def test_a_use_in_the_callers_block_takes_the_name_from_the_inline_module(tmp_path: Path) -> None:
+    """A ``use`` in a block binds its name in that block, and wins there over
+    the module's own item of the same name: ``convert::f()`` under ``use
+    crate::other as convert;`` is not the inline module's ``f``."""
+    files = {
+        "src/lib.rs": (
+            "pub mod other;\n"
+            "pub fn shadowed() {\n    use crate::other as convert;\n    convert::f();\n}\n"
+            "pub fn plain() { convert::f(); }\n"
+            "mod convert { pub fn f() {} }\n"
+        ),
+        "src/other.rs": "pub fn f() {}\n",
+    }
+    inline_f = "rust:src/lib.rs:7-7:f:function"
+    assert _bound(_calls(tmp_path, files, "plain")) == [(inline_f, "qualified")]
+    assert inline_f not in [dst for dst, _ in _bound(_calls(tmp_path, files, "shadowed"))]
+
+
+def test_a_type_of_the_callers_module_is_not_taken_for_an_inline_module(tmp_path: Path) -> None:
+    """The rule reads ``mod name { }``, not any item under the name: a path
+    through a type keeps the route and the mark it had."""
+    files = {"src/lib.rs": (
+        "pub fn run() { Thing::make(); }\n"
+        "pub struct Thing;\nimpl Thing { pub fn make() {} }\n"
+    )}
+    before = _bound(_calls(tmp_path, files, "run"))
+    assert before == [("rust:src/lib.rs:3-3:Thing..make:method", "qualified")]
 
 
 def test_a_path_through_a_use_or_mod_binding_is_reported(tmp_path: Path) -> None:

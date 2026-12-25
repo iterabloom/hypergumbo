@@ -31,6 +31,10 @@ _FORGEJO_API_LOADED=1
 source "${BASH_SOURCE[0]%/*}/secret-args.sh"
 # shellcheck source=scripts/lib/github-api.sh
 source "${BASH_SOURCE[0]%/*}/github-api.sh"
+# What the branch a pull request merges into allows (trunk or not, built by CI
+# or not) and whether the branch being pushed holds a merge commit.
+# shellcheck source=scripts/lib/pr-target.sh
+source "${BASH_SOURCE[0]%/*}/pr-target.sh"
 
 # WI-sidot: the vendor-attribution scrub. Every script that publishes text to
 # the forge sources THIS file, so wiring the scrub here is what makes one
@@ -1499,8 +1503,8 @@ _manifest_union() {
 	# CHANGED_SOURCE_FILES section -- but it also copies the regen's own
 	# "# Selected tests:" count, which describes a body this function just
 	# replaced. After a docs-only union the file reads "Selected tests: 0"
-	# over three real paths. Nothing consumes the count today (ci.yml
-	# recomputes it from the body it is about to run), so this is a manifest
+	# over three real paths. Nothing consumes the count today (the
+	# per-PR pipeline recomputes it from the body it is about to run), so this is a manifest
 	# that LIES rather than one that breaks -- but "CI runs nothing while
 	# reporting success" is the precise failure the fail-safe above exists to
 	# prevent, and a header already reading 0 is that failure pre-staged for
@@ -1706,6 +1710,17 @@ do_merge() {
 
 			if [[ -z "$cur_branch" || "$cur_branch" == "HEAD" ]]; then
 				echo "❌ Cannot determine current branch for local rebase"
+				rm -f "$tmp_file"
+				return 1
+			fi
+
+			# A branch that holds a merge commit is never rebased: the
+			# rebase replays both sides of the merge as single commits, and
+			# the force-push below would publish that in place of the merge.
+			git fetch origin "$base_branch" --quiet 2>/dev/null || true
+			if pr_branch_has_merges "origin/$base_branch"; then
+				echo "❌ Not rebasing: $cur_branch holds a merge commit, which a rebase would flatten."
+				echo "   Merge origin/$base_branch into it again, then re-run."
 				rm -f "$tmp_file"
 				return 1
 			fi

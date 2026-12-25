@@ -1377,7 +1377,7 @@ def synthesize_file_anchors_for_node_bearing_paths(
     — no separate ``contains``-edge emission is needed here.
 
     SAFETY: these paths already carry content nodes, so they are already in the
-    Additional-Files exclusion set (``content_source_paths`` in cli.py) and minting their
+    Additional-Files exclusion set (``content_source_paths`` in commands/survey.py) and minting their
     anchors cannot empty that surface. Nodeless files (yaml/markdown/config files
     with zero nodes) are deliberately NOT anchored here;
     :func:`synthesize_file_anchors_for_paths` mints those for the candidates the

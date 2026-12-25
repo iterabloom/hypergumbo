@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The signed, content-addressed records of hypergumbo-social (format v1).
 
-THREE KINDS (ADR-0068). An **assertion** (``kind: catalogue-overlay``) is one
+THREE KINDS (ADR-0069). An **assertion** (``kind: catalogue-overlay``) is one
 overlay and the domain it claims to hold in. An **evidence** record
 (``kind: evidence``, its fields in ``evidence.py``) reports one experiment
 about one assertion. A **retraction** (``kind: retraction``) withdraws records
 its own author signed; the format is defined so version 1 can be frozen with
-it, but nothing publishes or honours one yet (ADR-0068 answer 3).
+it, but nothing publishes or honours one yet (ADR-0069 answer 3).
 
 COMMON FIELDS, on every kind::
 

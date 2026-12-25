@@ -12,7 +12,7 @@ Status: Accepted — design adopted by the owner 2026-09-18 in session; implemen
 
 ### Two backends already run for Rust, and nothing reconciles them
 
-When the rust-analyzer SCIP backend is enabled it runs **alongside** the tree-sitter analyzer, by design (WI-gojum). Both emit a `Symbol` for every Rust declaration and edges from it. `run_all_analyzers` concatenates their symbols with no key of any kind and dedups edges only by `id` (`analyze/all_analyzers.py:449`); the first consumer, `refine_frameworks` (`cli.py:11305`), and every linker after it read both records. WI-gojum's 2026-09-18 note established by `git log -S` that a cross-backend merge was **never written** — the "stable_id parity" offered as readiness for one measures 0 of 52 on production input (INV-dolud, retracted in #1044).
+When the rust-analyzer SCIP backend is enabled it runs **alongside** the tree-sitter analyzer, by design (WI-gojum). Both emit a `Symbol` for every Rust declaration and edges from it. `run_all_analyzers` concatenates their symbols with no key of any kind and dedups edges only by `id` (`analyze/all_analyzers.py:449`); the first consumer, `refine_frameworks` (`commands/survey.py`), and every linker after it read both records. WI-gojum's 2026-09-18 note established by `git log -S` that a cross-backend merge was **never written** — the "stable_id parity" offered as readiness for one measures 0 of 52 on production input (INV-dolud, retracted in #1044).
 
 ### What the two backends actually see, measured
 

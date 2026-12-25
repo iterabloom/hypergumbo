@@ -157,10 +157,12 @@ def _commit(repo: Path, change: dict[str, str | None]) -> str:
 def _run(repo: Path, tmp_path: Path, *args: str, **env: str) -> tuple[int, list[str], list[str]]:
     calls = tmp_path / "calls.txt"
     calls.write_text("")
+    # COVERAGE_CORE: the each-package-alone stage of a real pre-PR run sets it for the tests
+    # it runs, these among them, and the tests below tell that stage's calls by it.
     full_env = {k: v for k, v in os.environ.items()
                 if not k.startswith("PREPR_") and k not in ("FAIL_ON", "REFUSE_ON", "PYTHONPATH", "TOUCH_ON", "TOUCH",
                               "MANIFEST_EXTRA", "PKG_RED", "COMMIT_ON", "EDIT_ON",
-                              "EDIT")}
+                              "EDIT", "COVERAGE_CORE")}
     full_env.update(CALLS=str(calls), **env)
     proc = subprocess.run(["bash", str(repo / "scripts" / "prepr"), *args], cwd=tmp_path,
                           env=full_env, capture_output=True, text=True, timeout=120)
@@ -1300,22 +1302,17 @@ def test_help_says_what_to_run_again_after_which_fix(flag: str) -> None:
         assert phrase in flat, phrase
 
 
-def test_what_prepr_says_of_pull_request_ci_is_what_the_two_workflow_files_show() -> None:
-    """The comment at the claims steps named a backstop as "PR CI (Woodpecker)" (the code
-    review's M4). Both workflow files exist; the comment says what each holds, and which of
-    them is the live pull-request CI is not its to say."""
+def test_what_prepr_says_of_pull_request_ci_is_what_the_workflow_file_shows() -> None:
+    """The comment at the claims steps says what the per-PR pipeline's file holds: a
+    claims-coverage step and no self-claims step. It is checked against that file."""
     root = PREPR.parent.parent
     text = " ".join(line.lstrip("# ") for line in PREPR.read_text().splitlines())
     woodpecker = (root / ".woodpecker" / "woodpecker.yml").read_text()
-    github = (root / ".github" / "workflows" / "ci.yml").read_text()
     assert "PR CI (Woodpecker)" not in text and "PR CI runs it too: Woodpecker" not in text
     assert ".woodpecker/woodpecker.yml has a claims-coverage step" in text
     assert "- name: claims-coverage" in woodpecker
-    assert ".github/workflows/ci.yml has none." in text and "check-claims-coverage" not in github
     assert ".woodpecker/woodpecker.yml has no self-claims step" in text
     assert "check-self-claims" not in woodpecker
-    assert ".github/workflows/ci.yml has one (its self-claims-gate job" in text
-    assert "\n  self-claims-gate:\n" in github and "./scripts/check-self-claims" in github
 
 
 def test_no_text_that_states_prepr_s_order_puts_the_typed_self_map_first() -> None:

@@ -321,6 +321,10 @@ def _base_env(bindir: Path | None, repo: Path, fixtures: list | None) -> tuple[d
         "SELFHOSTED_FORGEJO_TOKEN",
         "HYPERGUMBO_FORGE_BACKEND",
         "HG_GITHUB_TOKEN",
+        # The fork owner ``contribute`` reads; a caller's own value must not
+        # decide whether its guard passes.
+        "HG_GITHUB_USER",
+        "FORGEJO_USER",
         # ``gh`` reads none of the four above; it reads these. Left set, a
         # live, privileged token reaches any real gh a harnessed script can
         # resolve.

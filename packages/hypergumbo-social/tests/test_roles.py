@@ -25,7 +25,7 @@ from hypergumbo_social.roles import (
     signed_by,
 )
 
-from .helpers import APPLIES, clean_scan, new_identity, summary_overlay
+from social_helpers import APPLIES, clean_scan, new_identity, summary_overlay
 
 DAY = "2026-12-20"
 

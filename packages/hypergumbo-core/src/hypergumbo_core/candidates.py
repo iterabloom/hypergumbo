@@ -36,7 +36,8 @@ every site agrees.
 A REACH ONLY FOR ONE CALLABLE'S OVERLOADS. A list whose candidates are all
 declarations of one qualified name is a call left tied among the overloads
 of one callable, the owner known (ADR-0064 ruling 4): the call runs one of
-them, and ``dead-code-maybe`` reaches each (``cli.tied_overload_hops``).
+them, and ``dead-code-maybe`` reaches each
+(``commands.dead_code_evidence.tied_overload_hops``).
 A linker with no evidence the analyzer lacked does not answer such a stub
 (``inherited_calls``, in a language whose overloads it does not judge by
 their parameters' types; ``method_call_recovery``), rather than pick among
@@ -75,8 +76,8 @@ def of_one_callable(ids: object, qualified_name_of: Callable[[str], str | None])
     the overloads of one callable, its owner known (ADR-0064 ruling 4)?
 
     Such a list says the call runs one of them. A reader that asks what MAY
-    run reaches each (``cli.tied_overload_hops``), and a linker asks which
-    callables a stub is tied among (:func:`tied_callables`). A list of declarations of different
+    run reaches each (``commands.dead_code_evidence.tied_overload_hops``), and a
+    linker asks which callables a stub is tied among (:func:`tied_callables`). A list of declarations of different
     qualified names (two packages that each supply a name) is the weaker
     statement of the module docstring: which owner is meant was not known.
     Fewer than two ids, or an id with no qualified name: no."""

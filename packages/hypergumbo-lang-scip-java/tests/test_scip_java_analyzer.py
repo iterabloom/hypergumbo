@@ -235,8 +235,14 @@ def test_the_default_indexer_is_the_launch_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With no indexer injected, the analyzer calls ``run_scip_java_index``:
-    here with no launcher on PATH, so it is the launch code's own refusal."""
+    here with no launcher on PATH, so it is the launch code's own refusal.
+
+    The launcher is also looked for among hypergumbo's own backend programs
+    (under ``XDG_DATA_HOME``), where ``install-backend scip-java`` puts it: that
+    folder is named here, and empty, so a machine with the backend installed
+    gets the same refusal."""
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     logged: List[str] = []
     result = analyze_jvm_with_scip_impl(tmp_path, gate=lambda **kw: True, log=logged.append)
     assert result.skip_reason_code == DEPENDENCY_UNAVAILABLE

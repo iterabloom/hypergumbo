@@ -1276,7 +1276,7 @@ def community_channel_framework_files() -> "list[tuple[Path, FrameworkPatternDef
     """Every file in the user's ``frameworks.d`` that declares
     ``provenance: community``, each read as its own definition, in channel
     order. ``dead-code-maybe`` uses them to say what each one keeps reachable
-    (ADR-0068, ruling of 2026-12-20)."""
+    (ADR-0069, ruling of 2026-12-20)."""
     from .catalogue_home import user_channel_files
     from .yaml_catalogs import declares_community
 

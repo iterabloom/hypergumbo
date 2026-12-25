@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/repeat_finder.py, packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py
 """Which callables of each language carry no ``shape_id`` (WI-gifak, stage 1).
 
 ``repeat-finder`` compares the nodes :func:`hypergumbo_core.cli._repeat_compares`

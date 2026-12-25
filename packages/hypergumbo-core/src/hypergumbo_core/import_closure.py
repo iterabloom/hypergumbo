@@ -42,10 +42,11 @@ it runs. In a source module (a file under ``packages/<pkg>/src``) an import
 inside a function that is not known to run at import does not count. The root ``conftest.py`` imports ``hypergumbo_core.analyze.registry``
 inside a fixture; that runs ``hypergumbo_core/__init__.py``, which imports
 ``ir`` at module level; ``ir`` imports ``catalog`` inside a function and
-``catalog`` imports ``cli`` inside a function. With those two counted, every
-test file loaded everything ``cli`` imports, and one changed constant in
-``schema.py`` selected all 1,423 test files. Without them it selects 314,
-the test of the case above among them.
+``catalog`` imports ``all_linkers``, which is every linker, inside a function.
+With those two counted, every test file loads every linker and what the
+linkers import, and one changed constant in ``schema.py`` selects nearly every
+test file. Without them it selects the tests that load ``schema.py`` as they
+are imported, the test of the case above among them.
 
 Counted with them:
 

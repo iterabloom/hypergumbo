@@ -14,7 +14,7 @@ from hypergumbo_social.families import (
     validate_overlay,
 )
 
-from .conftest import SAMPLE_FILES, sample_overlay
+from social_helpers import SAMPLE_FILES, sample_overlay
 
 
 def test_every_accepted_family_has_a_validator_and_a_sample():

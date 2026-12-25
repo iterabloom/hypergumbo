@@ -136,23 +136,23 @@ class Cut:
         return "*" in self.scope or root in self.scope
 
 
-_EXTRAS_INSTALL = ("hypergumbo_core.cli:_install_grammars", "hypergumbo_core.gitleaks:install_gitleaks",
-                   "hypergumbo_core.cli:_install_embeddings_impl")
-_EXTRAS_UNINSTALL = ("hypergumbo_core.cli:_uninstall_grammars", "hypergumbo_core.gitleaks:uninstall_gitleaks",
-                     "hypergumbo_core.cli:_uninstall_embeddings_impl")
+_EXTRAS_INSTALL = ("hypergumbo_core.commands.extras:_install_grammars", "hypergumbo_core.gitleaks:install_gitleaks",
+                   "hypergumbo_core.commands.extras:_install_embeddings_impl")
+_EXTRAS_UNINSTALL = ("hypergumbo_core.commands.extras:_uninstall_grammars", "hypergumbo_core.gitleaks:uninstall_gitleaks",
+                     "hypergumbo_core.commands.extras:_uninstall_embeddings_impl")
 
 #: Judged over-reaches. Each was contradicted by a traced run (the cron re-checks
 #: that) and is a runtime condition the graph cannot read.
 CUTS: tuple[Cut, ...] = (
-    *(Cut(("remove-extras",), "hypergumbo_core.cli:_extras_components", dst,
+    *(Cut(("remove-extras",), "hypergumbo_core.commands.extras:_extras_components", dst,
           "remove-extras calls each table row's UNINSTALL column, never its install")
       for dst in _EXTRAS_INSTALL),
-    *(Cut(("add-extras",), "hypergumbo_core.cli:_extras_components", dst,
+    *(Cut(("add-extras",), "hypergumbo_core.commands.extras:_extras_components", dst,
           "add-extras calls each table row's INSTALL column, never its uninstall")
       for dst in _EXTRAS_UNINSTALL),
-    Cut(("remove-extras",), "hypergumbo_core.cli:_backend_row", "hypergumbo_core.backend_install:install_backend",
+    Cut(("remove-extras",), "hypergumbo_core.commands.extras:_backend_row", "hypergumbo_core.backend_install:install_backend",
         "remove-extras calls each table row's UNINSTALL column, never its install"),
-    *(Cut(("add-extras",), "hypergumbo_core.cli:_backend_row", dst,
+    *(Cut(("add-extras",), "hypergumbo_core.commands.extras:_backend_row", dst,
           "add-extras calls each table row's INSTALL column, never its uninstall")
       for dst in ("hypergumbo_core.backend_install:remove_backend",
                   "hypergumbo_core.rust_analyzer_install:uninstall_rust_analyzer")),
@@ -162,17 +162,17 @@ CUTS: tuple[Cut, ...] = (
     Cut(("<main>",), "hypergumbo_core.backend_selection:_resolve_preference_optin",
         "hypergumbo_core.backend_selection:_config_tier",
         "the config tiers are read only with a repo_root, and main's --backend pre-scan passes none"),
-    Cut(("cache-status",), "hypergumbo_core.cli:_maybe_evict_cache", "hypergumbo_core.cli:_archive_entry",
+    Cut(("cache-status",), "hypergumbo_core.commands.cache_housekeeping:_maybe_evict_cache", "hypergumbo_core.commands.cache_housekeeping:_archive_entry",
         "cache-status calls _maybe_evict_cache(dry_run=True), which writes nothing"),
-    Cut(("cache-status",), "hypergumbo_core.cli:_maybe_evict_cache", "hypergumbo_core.safety_zones:cache_rmtree",
+    Cut(("cache-status",), "hypergumbo_core.commands.cache_housekeeping:_maybe_evict_cache", "hypergumbo_core.safety_zones:cache_rmtree",
         "cache-status calls _maybe_evict_cache(dry_run=True), which writes nothing"),
-    Cut(("cache-status",), "hypergumbo_core.cli:_prune_soft_deleted", "hypergumbo_core.safety_zones:cache_unlink",
+    Cut(("cache-status",), "hypergumbo_core.commands.cache_housekeeping:_prune_soft_deleted", "hypergumbo_core.safety_zones:cache_unlink",
         "cache-status calls _maybe_evict_cache(dry_run=True), which writes nothing"),
     Cut(("catalog-inventory",), "hypergumbo_core.io_boundary:_is_known_overlay_language",
         "hypergumbo_core.catalog:all_known_languages",
         "catalog-inventory loads the shipped catalogue languages only, and every shipped overlay names a "
         "language with a shipped catalogue, so the check returns before the analyzer set is asked"),
-    Cut(("*",), "hypergumbo_core.cli:run_survey", "hypergumbo_core.safety_zones:user_out_open_json_dump_gzip",
+    Cut(("*",), "hypergumbo_core.commands.survey:run_survey", "hypergumbo_core.safety_zones:user_out_open_json_dump_gzip",
         "gzip_output is set only by survey's --gzip; every other caller of run_survey leaves it False",
         except_=("survey",)),
 )
@@ -670,8 +670,10 @@ def compare_static(entries, graph: Graph, commands: dict[str, str], *, cli_modul
             return False
         return cut
 
+    handlers = {u.partition(":")[2]: u for u in graph.units if ":cmd_" in u}
+
     def is_cmd(v):
-        return v.startswith(f"{cli_module}:cmd_")
+        return v in handlers.values()
 
     def reach_from_main(command=None):
         main_cut = cutter("<main>", command)
@@ -683,7 +685,7 @@ def compare_static(entries, graph: Graph, commands: dict[str, str], *, cli_modul
     for_all = reach_from_main()
     exempt = {name for c in cuts if c.applies("<main>") for name in c.except_}
     main_reaches = {c: reach_from_main(c) if c in exempt else for_all for c in commands}
-    per_cmd = {c: reach(graph.edges, [f"{cli_module}:{fn}"], cut=cutter(c))
+    per_cmd = {c: reach(graph.edges, [handlers[fn]], cut=cutter(c))
                for c, fn in commands.items()}
     report = Report()
     for e in entries:
@@ -712,7 +714,7 @@ def compare_static(entries, graph: Graph, commands: dict[str, str], *, cli_modul
 
 def check_static(root: Path, *, graph: Graph | None = None,
                  allowlist: Path | None = None) -> Report:
-    cli_path = root / "packages" / "hypergumbo-core" / "src" / "hypergumbo_core" / "cli.py"
+    cli_path = root / "packages" / "hypergumbo-core" / "src" / "hypergumbo_core" / "cli_parser.py"
     return compare_static(load_entries(allowlist or root / "docs" / "hypergumbo.io-allowlist.yaml"),
                           graph or build_graph(root), subcommands(cli_path),
                           cli_module=CLI_MODULE, cuts=CUTS)
@@ -957,6 +959,13 @@ _FIXTURE = {
 _GIT = ["git", "-c", "user.name=fx", "-c", "user.email=fx@example.invalid", "-c", "protocol.file.allow=always"]
 
 
+#: The backends that run a repository's own code, and so ask first, switched off:
+#: what a run of a command with no terminal sets, on a machine that may have either
+#: installed. The trace sets it, and so does the test that runs one of the trace's
+#: commands by itself (tests/test_check_allowlist_commands.py).
+NO_TERMINAL_ENV = {"HYPERGUMBO_RUST_ANALYZER": "0", "HYPERGUMBO_SCIP_JAVA": "0"}
+
+
 def _make_fixtures(scratch: Path) -> tuple[Path, Path]:
     fix = scratch / "fixture"
     for rel, text in _FIXTURE.items():
@@ -999,9 +1008,9 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
         for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT",
                   "HYPERGUMBO_SCIP_JAVA"):
             base.pop(k, None)
-        # No terminal here: a run on a machine with rust-analyzer would stop to be
-        # told whether it may run the fixture's code. The --backend variants say yes.
-        base["HYPERGUMBO_RUST_ANALYZER"] = base["HYPERGUMBO_SCIP_JAVA"] = "0"
+        # No terminal here: a run on a machine with one of these backends would stop
+        # to be told whether it may run the fixture's code. The --backend variants say yes.
+        base.update(NO_TERMINAL_ENV)
 
         def xdg(dirpath: Path) -> dict:
             for d in ("cache", "state", "config"):
@@ -1080,7 +1089,7 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
                     observed[unit_of[site]][cmd].append(label)
         if record:
             record.write_text(json.dumps({"variants": per_variant, "not_run": not_run}, indent=1))
-        cli_path = root / "packages" / "hypergumbo-core" / "src" / "hypergumbo_core" / "cli.py"
+        cli_path = root / "packages" / "hypergumbo-core" / "src" / "hypergumbo_core" / "cli_parser.py"
         report = compare_trace(load_entries(root / "docs" / "hypergumbo.io-allowlist.yaml"),
                                observed, set(subcommands(cli_path)))
         report.notes += notes

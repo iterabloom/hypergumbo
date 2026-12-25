@@ -11,7 +11,7 @@ How It Works
 1. :func:`build_catalog_from_registries` triggers analyzer entry-point
    discovery (``ensure_discovered()``) so every language package registers
    its analyzers. Linkers are not discovered this way: they register when
-   their modules are imported (``hypergumbo_core.cli`` imports them), so a
+   their modules are imported (``hypergumbo_core.all_linkers`` imports them), so a
    caller that has not imported them gets an analyzer-only catalog.
 2. For each registered pass it constructs a :class:`Pass` whose ``id`` is
    the bare registration name, with no version suffix (INV-morag).
@@ -795,15 +795,15 @@ def all_known_pass_ids() -> frozenset[str]:
 
 
 def _register_linkers() -> None:
-    """Register every linker, as running the CLI does.
+    """Register every linker, as running an analysis does.
 
-    Linkers register when ``hypergumbo_core.cli`` imports their modules, and
-    nothing else imports them. A catalogue that reads the linker registry
-    without this sees only the analyzers in a process that has not imported
-    the CLI, so its answer would change on the first call that does: the
+    Linkers register when :mod:`hypergumbo_core.all_linkers` imports their
+    modules, and nothing else imports them. A catalogue that reads the linker
+    registry without this sees only the analyzers in a process that has run
+    no analysis, so its answer would change on the first call that does: the
     spec validator judged every linker pass id unknown on its first call in a
     fresh process and not on its second."""
-    import hypergumbo_core.cli  # noqa: F401 - registers the linkers (import side effect)
+    import hypergumbo_core.all_linkers  # noqa: F401 - registers the linkers (import side effect)
 
 
 def all_linker_pass_ids() -> frozenset[str]:

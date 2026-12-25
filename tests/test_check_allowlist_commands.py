@@ -262,7 +262,7 @@ def test_live_tree_positive_control():
     """One extra edge -- catalog calling the sketch cache write -- must fail the
     live comparison, naming both: a null from the live test means clean, not blind."""
     g = gate.build_graph(REPO_ROOT)
-    g.edges["hypergumbo_core.cli:cmd_catalog"].add("hypergumbo_core.safety_zones:cache_write")
+    g.edges["hypergumbo_core.commands.catalogs:cmd_catalog"].add("hypergumbo_core.safety_zones:cache_write")
     report = gate.check_static(REPO_ROOT, graph=g)
     assert not report.ok
     text = report.render()
@@ -418,7 +418,7 @@ def test_verify_claims_on_the_traces_own_fixture_exits_with_a_counted_code(tmp_p
     claims = REPO_ROOT / "docs" / "example-claims" / "generic-taint-claims.yaml"
     env = {k: v for k, v in os.environ.items() if not k.startswith("HYPERGUMBO_")}
     env["XDG_CACHE_HOME"] = str(tmp_path / "cache")
-    env["HYPERGUMBO_RUST_ANALYZER"] = "0"  # as the trace: there is no terminal to ask
+    env.update(gate.NO_TERMINAL_ENV)  # as the trace: there is no terminal to ask
     done = subprocess.run(
         [sys.executable, "-m", "hypergumbo_core", "verify-claims", "--claims", str(claims), "."],
         cwd=fixture, env=env, capture_output=True, text=True)

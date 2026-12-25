@@ -1,0 +1,36 @@
+- op: create  # 46bd
+  at: '2026-12-23T09:11:57Z'  # 46bd
+  by: agent  # 46bd
+  actor: jgstern_agent  # 46bd
+  clock: 1  # 46bd
+  nonce: 46bd  # 46bd
+  data:  # 46bd
+    kind: work_item  # 46bd
+    title: "--out into a folder that does not exist fails (rc 70) on jank, split-suggest and backend-agreement; survey, sketch, slice and compact create the folder"  # 46bd
+    status: todo_hard  # 46bd
+    priority: 3  # 46bd
+    parent:  # 46bd
+    tags:  # 46bd
+    - cli  # 46bd
+    - error_handling  # 46bd
+    isbefore: []  # 46bd
+    duplicate_of: []  # 46bd
+    not_duplicate_of: []  # 46bd
+    pr_ref:  # 46bd
+    description: "REPRO (dev 58de1ce88 + branch jgstern-agent/fix/split-suggest-uat, 2026-12-23; any repository with a cached survey):\n  hypergumbo split-suggest FILE --out /path/with/no/such/folder/x.txt   -> rc 70\n  hypergumbo jank . --out /path/with/no/such/folder/j.json              -> rc 70\nboth print \"hypergumbo: internal error: FileNotFoundError: [Errno 2] No such file or directory: '...' / This is a bug; re-run with --debug for a full traceback.\" The same --out with the folder present -> rc 0.\n\nMECHANISM. A command that writes a file the user named creates the file's parent folder first in four places and not in three. cli.py call sites of the user_out writers:\n- WITH `user_out_mkdir(out.parent, parents=True, exist_ok=True)` before the write: sketch (-o), slice (--out), compact (--out), survey / run (--out).\n- WITHOUT it: backend-agreement (`user_out_write(Path(args.out), text)`), jank (`user_out_write(Path(args.out), json.dumps(...))`), split-suggest (`user_out_write(Path(args.out), rendered)`).\nSo the same flag behaves two ways across commands, and the three fail through the top-level safety net.\n\nEXTENT. Found by enumerating every call of user_out_write / user_out_open_json_dump / user_out_open_json_dump_gzip in packages/hypergumbo-core/src (2026-12-23): the seven commands above. jank and split-suggest verified live; backend-agreement by reading only. NOT CHECKED: writers outside those three helpers; packages other than hypergumbo-core; a parent path that exists as a file.\n\nNOT THIS ITEM. That the failure is worded \"internal error ... This is a bug\" is WI-huhip (the safety net misreports environment conditions); a note there records this instance.\n\nCLOSE WHEN: `--out <missing folder>/x` on jank, split-suggest and backend-agreement behaves as it does on survey (the folder is created and the file written, rc 0), each shown by a test through main(), and a test or gate keeps a new --out writer from skipping the step."  # 46bd
+    fields: {}  # 46bd
+- op: update  # c131
+  at: '2026-12-23T12:58:57Z'  # c131
+  by: agent  # c131
+  actor: jgstern_agent  # c131
+  clock: 2  # c131
+  nonce: c131  # c131
+  set:  # c131
+    status: done  # c131
+- op: discuss  # 299d
+  at: '2026-12-23T12:58:57Z'  # 299d
+  by: agent  # 299d
+  actor: jgstern_agent  # 299d
+  clock: 3  # 299d
+  nonce: 299d  # 299d
+  message: "DONE in PR #2776 (dev 3c147e104, 2026-12-23).\n\nCLOSE CONDITION, POINT BY POINT.\n- jank, split-suggest and backend-agreement behave as survey does: each writes through cli._write_out_file, which creates the folder (user_out_mkdir) and then writes. Tests through main(), red before (rc 70 on all three; backend-agreement is thereby verified by behaviour, where the description had it by reading only) and green after: test_cli_out_creates_its_folder.py.\n- Live on merged dev: `hypergumbo --backend tree-sitter jank ~/curriculum_repos/viper --out <scratch>/new/dir/j.json` -> rc 0, the file is there (rc 70 before).\n- A gate keeps a new writer from skipping the step: test_every_function_that_writes_a_user_named_file_creates_its_folder parses cli.py and fails when a function calls user_out_write / user_out_open_json_dump / user_out_open_json_dump_gzip without calling user_out_mkdir (it asserts it reaches at least five such functions).\n- The I/O allowlist lists the three commands on the user_out_mkdir entry; check-allowlist-commands OK.\n\nNOT ASSERTED: writers outside those three helpers; packages other than hypergumbo-core; a parent path that exists as a file (that is an OSError the safety net reports: ENOTDIR stays an internal error under WI-huhip's rule). The gate reads cli.py only.\nRESIDUAL: none filed."  # 299d

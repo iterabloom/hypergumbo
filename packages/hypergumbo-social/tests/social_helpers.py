@@ -3,6 +3,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import hypergumbo_core
+
 import os
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -35,3 +39,24 @@ def summary_overlay(function: str, provenance: str = "") -> str:
     return (head + "summaries:\n"
             f"  - function: \"{function}\"\n"
             "    param_to_return: {0: true}\n")
+
+
+_CORE = Path(hypergumbo_core.__file__).parent
+
+#: A shipped file per family that its own loader accepts (the families test
+#: pins that each one validates, so a renamed file fails loudly).
+SAMPLE_FILES = {
+    "dataflow_patterns": "dataflow_patterns/python.yaml",
+    "frameworks": "frameworks/flask.yaml",
+    "function_summaries": "function_summaries/python_django.yaml",
+    "io_primitives": "io_primitives_overlays/go-web-frameworks.yaml",
+    "library_signatures": "library_signatures/go.yaml",
+    "taint_sanitizers": "taint_sanitizers/encryption.yaml",
+    "taint_sinks": "taint_sinks/code_execution.yaml",
+    "taint_sources": "taint_sources/crypto.yaml",
+}
+
+
+def sample_overlay(family: str) -> str:
+    """The text of a shipped, loadable overlay for ``family``."""
+    return (_CORE / SAMPLE_FILES[family]).read_text(encoding="utf-8")

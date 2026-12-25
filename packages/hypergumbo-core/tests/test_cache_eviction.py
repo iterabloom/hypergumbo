@@ -60,9 +60,15 @@ def _make_entry(
     entry = cache_dir / repo / "results" / state / "analyzer0"
     entry.mkdir(parents=True, exist_ok=True)
     (entry / "survey.json").write_bytes(b"x" * size)
-    state_dir = entry.parent
+    return _aged(entry.parent, age_seconds)
+
+
+def _aged(state_dir: Path, age_seconds: float) -> Path:
+    """Set everything in the entry, and the entry, to one time: an entry is
+    as recent as the newest thing in it."""
     when = time.time() - age_seconds
-    os.utime(state_dir, (when, when))
+    for path in [*state_dir.rglob("*"), state_dir]:
+        os.utime(path, (when, when))
     return state_dir
 
 
@@ -444,10 +450,7 @@ def _make_realistic_entry(
     slices = entry / "survey.slices"
     slices.mkdir(exist_ok=True)
     (slices / "slice.handler.GET.api.json").write_text('{"h":1}')
-    state_dir = entry.parent
-    when = time.time() - age_seconds
-    os.utime(state_dir, (when, when))
-    return state_dir
+    return _aged(entry.parent, age_seconds)
 
 
 def test_an_evicted_entry_is_recoverable_not_destroyed(monkeypatch, cache_dir):
@@ -870,3 +873,91 @@ def test_run_exits_zero_when_eviction_raises(monkeypatch, tmp_path, capsys):
     assert rc == 0
     assert out.exists()
     assert "cache housekeeping skipped" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# A run keeps what it has just written (WI-dojot)
+# ---------------------------------------------------------------------------
+
+
+def test_an_entry_is_as_recent_as_the_newest_file_in_it(monkeypatch, cache_dir):
+    """A directory's own time changes only when something is added to it or
+    taken from it. A survey written into an analyzer folder that already
+    existed left the entry "last used" two hours ago, and the run that wrote
+    it moved it out of the cache."""
+    rewritten = _make_entry(cache_dir, "repoA", "old", size=4000, age_seconds=7200)
+    _make_entry(cache_dir, "repoA", "newer", size=4000, age_seconds=5000)
+    (rewritten / "analyzer0" / "survey.json").write_bytes(b"y" * 4000)   # written now
+    assert rewritten.stat().st_mtime < time.time() - 7000                # the folder does not say so
+    monkeypatch.setenv("HYPERGUMBO_CACHE_MAX_GB", "0.000001")
+    cli._maybe_evict_cache(cache_dir)
+    assert (rewritten / "analyzer0" / "survey.json").exists()
+
+
+def test_a_folder_with_no_file_in_it_is_no_entry(monkeypatch, cache_dir):
+    """A read command that found no survey used to leave its empty folder
+    behind. Such a folder holds nothing to reclaim and nothing a run would
+    miss: it is not the repository's newest entry, so the one real entry
+    still is, however old."""
+    real = _make_entry(cache_dir, "repoA", "real", size=4000, age_seconds=7200)
+    (cache_dir / "repoA" / "results" / "asked-for" / "analyzer0").mkdir(parents=True)
+    monkeypatch.setenv("HYPERGUMBO_CACHE_MAX_GB", "0.000001")
+    entries, _ = cli._collect_evictable_entries(cache_dir)
+    assert [e["path"] for e in entries] == [real]
+    assert cli._maybe_evict_cache(cache_dir) == 0 and real.exists()
+
+
+def test_housekeeping_never_takes_an_entry_it_is_told_to_keep(monkeypatch, cache_dir):
+    old = _make_entry(cache_dir, "repoA", "old", size=4000, age_seconds=9000)
+    other = _make_entry(cache_dir, "repoA", "other", size=4000, age_seconds=8000)
+    _make_entry(cache_dir, "repoA", "newest", size=4000, age_seconds=7000)
+    monkeypatch.setenv("HYPERGUMBO_CACHE_MAX_GB", "0.000001")
+    cli._housekeep_cache(cache_dir, keep={old})
+    assert old.exists() and not other.exists()
+
+
+def test_the_entries_of_the_files_a_run_wrote(cache_dir, tmp_path):
+    entry = cache_dir / "repoA" / "results" / "state" / "analyzer0"
+    assert cli._cache_entries_of(
+        [entry / "survey.json", entry / "survey.slices" / "s.json", tmp_path / "out.json",
+         cache_dir / "loose.json"], cache_dir) == {entry.parent}
+
+
+def test_a_survey_keeps_the_entry_it_has_just_written(monkeypatch, tmp_path, capsys):
+    """Through the command: the folder existed before the run, the repository
+    has a newer entry, the cache is over its cap, and every entry is past the
+    grace period. The run's own entry is still not among those it evicts."""
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("def hi():\n    return 1\n")
+    args = ["survey", str(repo), "--backend", "tree-sitter", "--no-sketch-fan-out"]
+    assert cli.main(args) == 0
+    (survey,) = (cache / "hypergumbo").glob("*/results/*/*/survey.json")
+    state_dir = survey.parent.parent
+    _aged(state_dir, 7200)
+    newer = state_dir.parent / ("f" * 16 + state_dir.name[16:]) / "id0"
+    newer.mkdir(parents=True)
+    (newer / "survey.json").write_text("{}")
+    _aged(newer.parent, -3600)                                # newer than anything a run writes
+    monkeypatch.setenv("HYPERGUMBO_CACHE_MAX_GB", "0.0000001")
+    monkeypatch.setattr(cli, "_EVICTION_GRACE_SECONDS", -10**9)   # every entry is past it
+    capsys.readouterr()
+    assert cli.main(args) == 0
+    assert survey.exists()
+    assert str(survey) in capsys.readouterr().out
+
+
+def test_a_read_command_that_finds_no_survey_leaves_no_folder(monkeypatch, tmp_path):
+    from hypergumbo_core import sketch_embeddings
+
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("x = 1\n")
+    assert cli._discover_input_file(repo) is None
+    assert not list(cache.rglob("results"))
+    made = sketch_embeddings._get_results_cache_dir(repo)
+    assert made.is_dir() and made == sketch_embeddings._get_results_cache_dir(repo, create=False)

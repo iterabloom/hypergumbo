@@ -15,9 +15,10 @@ Layout::
     $XDG_CONFIG_HOME/hypergumbo/social/delegation.json an agent key's delegations
     $XDG_CONFIG_HOME/hypergumbo/social/follows.toml   followed author keys
     $XDG_CONFIG_HOME/hypergumbo/social/relays.toml    the user's relay list
+    $XDG_CONFIG_HOME/hypergumbo/social/sources.toml   the user's Git sources
     $XDG_CONFIG_HOME/hypergumbo/social/policy.toml    the install policy (optional)
     $XDG_CONFIG_HOME/hypergumbo/social/adopted.toml   assertions adopted one by one
-    $XDG_CACHE_HOME/hypergumbo/social/mirrors/        cloned relay mirrors
+    $XDG_CACHE_HOME/hypergumbo/social/mirrors/        cloned relay mirrors and Git sources
     $XDG_CACHE_HOME/hypergumbo/social/store/          every valid record pulled
 """
 
@@ -40,6 +41,7 @@ __all__ = [
     "relays_path",
     "role_path",
     "social_dir",
+    "sources_path",
     "store_dir",
 ]
 
@@ -71,6 +73,11 @@ def relays_path(environ: Env = None, home: Optional[Path] = None) -> Path:
     return social_dir(environ, home) / "relays.toml"
 
 
+def sources_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The list of Git sources."""
+    return social_dir(environ, home) / "sources.toml"
+
+
 def cache_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
     """``$XDG_CACHE_HOME/hypergumbo/social/``, or ``~/.cache/...`` without it."""
     env = os.environ if environ is None else environ
@@ -82,6 +89,11 @@ def cache_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
 def store_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
     """The local store of pulled records, laid out like a mirror."""
     return cache_dir(environ, home) / "store"
+
+
+def refused_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The refused-keys list (``refused.toml``), beside the follow list."""
+    return follows_path(environ, home).with_name("refused.toml")
 
 
 def policy_path(environ: Env = None, home: Optional[Path] = None) -> Path:

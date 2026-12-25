@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pulling: read envelopes from mirrors, keep followed authors, install them.
+"""Pulling: read envelopes from mirrors and Git sources, keep followed
+authors, install them.
 
 THE INSTALL RULE (the security property this package exists to keep). Every
 file :func:`install` writes is passed through
@@ -24,19 +25,20 @@ WHAT IS READ. :func:`collect` walks ``feeds/<author>/<hash>.json`` under a
 mirror directory and :func:`collect_evidence` walks
 ``evidence/<subject>/<hash>.json``. A file whose record does not verify, or does
 not sit at the path its own content names, is rejected and counted; symlinks
-and oversized files are skipped unread. Retractions are not read: the kind is
-defined but not honoured yet (ADR-0068 answer 3). Assertions from several
+and oversized files are skipped unread. A Git source is a mirror directory here
+like any other: its records pass the same checks. Retractions are not read: the
+kind is defined but not honoured yet (ADR-0069 answer 3). Assertions from several
 mirrors merge by ``(author, assertion hash)`` and evidence by its own hash, so a
 record that reached several relays counts once (:func:`merge`).
 
-EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0068 rollout step 1). Installation is
+EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0069 rollout step 1). Installation is
 unchanged: followed authors' assertions install, whatever evidence says. For
 each installed assertion the command line lists its evidence records one per
 line, by their observations (``evidence.describe``); nothing is counted,
 summed or ranked. Every valid record read, followed or not, is also kept in a
 local store (:func:`keep`) under the cache, so ``suggest`` can work offline.
 
-BEYOND FOLLOWS (ADR-0068 rollout step 3). ``install`` also takes ``extra``:
+BEYOND FOLLOWS (ADR-0069 rollout step 3). ``install`` also takes ``extra``:
 assertions the reader's policy admits on evidence (``policy.py``) or that the
 reader adopted one by one (``social adopt``), whoever signed them. The command
 line decides over the local store, not only what this pull read, so an
@@ -46,6 +48,15 @@ carrying it.
 FOLLOWING A PERSON TRUSTS THEIR AGENTS (ADR-0067). An assertion signed by an
 agent key installs when the reader follows the agent key or the person its
 delegation chain ends at (:func:`is_followed`).
+
+REFUSED KEYS COME FIRST (``lists.py``, REFUSED). :func:`is_refused` is asked
+before anything else about a record: a refused key's assertion is not
+installed though the reader follows the key, though the policy admits it and
+though the reader adopted it, and a file it had installed is removed. The
+same rows signed by a key that is not refused install as that key's. A key
+is refused when it signed the record, when it is the person the record
+answers to, or when it stands anywhere in the record's delegation chain, so
+refusing a person refuses what their agents sign.
 
 UNFOLLOW. A pull removes installed files whose author is no longer followed
 (matched by the ``00-social--<author8>--`` prefix) and that no follow, adoption
@@ -59,7 +70,18 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple, TypeVar
+from typing import (
+    AbstractSet,
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+    TypeVar,
+)
 
 import yaml
 
@@ -88,6 +110,7 @@ __all__ = [
     "install",
     "installed_name",
     "is_followed",
+    "is_refused",
     "keep",
     "merge",
 ]
@@ -106,6 +129,10 @@ class PullReport:
     not_followed: int = 0
     rejected: List[str] = field(default_factory=list)
     removed: List[Path] = field(default_factory=list)
+    #: the members of ``removed`` that went because a refused key signed them
+    removed_refused: List[Path] = field(default_factory=list)
+    #: assertions not installed because a refused key signed them
+    refused: int = 0
     #: (label, assertion hash) of every assertion now installed
     present: List[Tuple[str, str]] = field(default_factory=list)
     #: assertion hash -> why it is installed, for those no followed key signed
@@ -155,19 +182,22 @@ def collect_evidence(root: Path, report: PullReport) -> Dict[str, Envelope]:
             for e in _read(root, "evidence", KIND_EVIDENCE, MAX_EVIDENCE_BYTES, report)}
 
 
-def find_assertion(store: Path, ref: str) -> Envelope:
+def find_assertion(store: Path, ref: str,
+                   refused: AbstractSet[str] = frozenset()) -> Envelope:
     """The stored assertion whose hash starts with ``ref`` (8 to 64 hex digits).
 
     Raises ValueError when ``ref`` is malformed, names nothing, or names
     several assertions. The same assertion signed by two authors is the same
-    rows for the same domain, so either copy serves.
+    rows for the same domain, so either copy serves, except that a copy no key
+    in ``refused`` signed is returned when there is one.
     """
     if not _REF_RE.match(ref):
         raise ValueError(f"{ref!r} is not an assertion hash (give at least 8 hex digits)")
     found: Dict[str, Envelope] = {}
     for (_author, sha), envelope in sorted(collect(store, PullReport()).items()):
-        if sha.startswith(ref):
-            found.setdefault(sha, envelope)
+        if sha.startswith(ref) and (
+                sha not in found or is_refused(found[sha], refused)):
+            found[sha] = envelope
     if not found:
         raise ValueError(f"no assertion {ref} in the local store; pull or publish it first")
     if len(found) > 1:
@@ -207,18 +237,24 @@ def channel(family: str) -> Optional[str]:
 def install(
     envelopes: Mapping[Key, Envelope], followed: Set[str], home: Path,
     report: PullReport, extra: Optional[Mapping[str, str]] = None,
-    remove: bool = True,
+    remove: bool = True, refused: AbstractSet[str] = frozenset(),
 ) -> PullReport:
     """Install, as community files in ``home``'s channels, the assertions of
     followed authors and those whose hash is in ``extra`` (hash -> why: the
     policy admitted it, or the user adopted it). An ``extra`` assertion signed
     by several unfollowed keys is the same rows for the same domain, so it is
-    installed once."""
+    installed once. Nothing a key in ``refused`` signed is installed, and what
+    such a key had installed is removed, whatever the other arguments say."""
     extra = extra or {}
     families = set(accepted_families())
     placed: Set[str] = set()
     admitted: Set[str] = set()
+    banned: Set[str] = set()
     for (_author, sha), envelope in sorted(envelopes.items()):
+        if is_refused(envelope, refused):
+            report.refused += 1
+            banned.add(installed_name(envelope))
+            continue
         trusted = is_followed(envelope, followed)
         if not trusted and (sha not in extra or sha in placed):
             report.not_followed += 1
@@ -254,7 +290,7 @@ def install(
         report.installed.append(target)
         report.present.append((label, sha))
     if remove:
-        _remove_unfollowed(followed, admitted, home, report)
+        _remove_unfollowed(followed, admitted, home, report, banned)
     return report
 
 
@@ -262,6 +298,16 @@ def is_followed(record: Envelope, followed: Set[str]) -> bool:
     """Whether the reader follows the record's author or the person it is for:
     following a person trusts what their agents sign (ADR-0067's ``for``)."""
     return record["author"] in followed or answerable(record) in followed
+
+
+def is_refused(record: Envelope, refused: AbstractSet[str]) -> bool:
+    """Whether a refused key signed the record, answers for it, or delegated
+    to its signer at any step of its chain."""
+    if not refused:
+        return False
+    keys = {record["author"], answerable(record)}
+    keys.update(step["principal"] for step in record.get("delegation") or ())
+    return not keys.isdisjoint(refused)
 
 
 def _still_community(text: str) -> bool:
@@ -275,12 +321,18 @@ def _still_community(text: str) -> bool:
 
 
 def _remove_unfollowed(followed: Set[str], admitted: Set[str], home: Path,
-                       report: PullReport) -> None:
+                       report: PullReport, banned: AbstractSet[str] = frozenset()) -> None:
     keep = {key[:8] for key in followed}
     for family in accepted_families():
         directory = home / str(channel(family))
         for path in sorted(directory.glob(f"{PREFIX}*.yaml")):
             author8 = path.name[len(PREFIX):].partition("--")[0]
-            if author8 not in keep and path.name not in admitted:
+            # A file a refused key signed goes even when its author prefix is a
+            # followed key's (an agent the reader follows, for a person refused).
+            if path.name in banned and path.name not in admitted:
+                path.unlink()
+                report.removed.append(path)
+                report.removed_refused.append(path)
+            elif author8 not in keep and path.name not in admitted:
                 path.unlink()
                 report.removed.append(path)

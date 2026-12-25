@@ -1,5 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Fetching relay mirrors: whole git repositories, over HTTPS, never over Tor.
+"""Fetching relay mirrors and Git sources: whole git repositories, over HTTPS,
+never over Tor.
+
+ONE PATH FOR BOTH. A Git source (``sources.toml``) is an ordinary repository
+that holds signed records at the paths a relay's mirror does, with no relay
+behind it. It goes through the same :func:`sync_mirror` as a relay's mirror, so
+everything below that says "mirror" holds for a source too. A repository listed
+both ways, or by several relays, is fetched once. Both are only read: nothing
+here pushes.
 
 WHOLE MIRRORS ONLY. A reader clones a relay's mirror once and fetches it after
 that, always the whole repository and never one author's path, so the fetch
@@ -7,11 +15,12 @@ says nothing about whom the reader follows. This is also why reads do not need
 Tor: what a reader downloads is the same for every reader. Clones are cached
 under ``$XDG_CACHE_HOME/hypergumbo/social/mirrors/<sha256(url)[:16]>/``.
 
-ANY ONE MIRROR IS ENOUGH. :func:`sync_all` tries every listed mirror and reports
-each failure; the pull goes ahead with whichever mirrors answered, and fails
-only when none did.
+ANY ONE MIRROR IS ENOUGH. :func:`sync_all` tries every listed mirror and source
+and reports each failure; the pull goes ahead with whichever answered, and
+fails only when none did.
 
-REWRITTEN HISTORY IS REFUSED. A relay only ever appends commits. When a fetched
+REWRITTEN HISTORY IS REFUSED. A relay only ever appends commits, and a source's
+published branch is held to the same rule. When a fetched
 mirror's head does not descend from the cached head, its history was rewritten,
 which can mean a mirror quietly dropping posts. That mirror is refused for the
 run (reported, not merged) and the cache is left as it was; a user who trusts
@@ -36,7 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-from .lists import Relay
+from .lists import Relay, Source
 
 __all__ = ["MirrorResult", "mirror_cache", "sync_all", "sync_mirror"]
 
@@ -95,16 +104,18 @@ def sync_mirror(url: str, cache_root: Path) -> Path:
     return path
 
 
-def sync_all(relays: Sequence[Relay], cache_root: Path) -> Tuple[List[MirrorResult], int]:
-    """Sync every relay's mirror; (results, number that succeeded)."""
+def sync_all(relays: Sequence[Relay], cache_root: Path,
+             sources: Sequence[Source] = ()) -> Tuple[List[MirrorResult], int]:
+    """Sync every relay's mirror, then every Git source, each distinct URL once;
+    (results, number that succeeded)."""
+    urls = [relay.mirror for relay in relays if relay.mirror]
+    urls += [source.url for source in sources]
     results = []
-    for relay in relays:
-        if not relay.mirror:
-            continue
+    for url in dict.fromkeys(urls):
         try:
-            path = sync_mirror(relay.mirror, cache_root)
+            path = sync_mirror(url, cache_root)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            results.append(MirrorResult(relay.mirror, None, str(exc)))
+            results.append(MirrorResult(url, None, str(exc)))
         else:
-            results.append(MirrorResult(relay.mirror, path, "ok"))
+            results.append(MirrorResult(url, path, "ok"))
     return results, sum(1 for r in results if r.path is not None)

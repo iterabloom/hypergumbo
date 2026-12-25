@@ -12,7 +12,7 @@ from hypergumbo_social.envelope import build_envelope, mirror_path, serialize
 from hypergumbo_social.lists import Relay
 from hypergumbo_social.mirrors import mirror_cache, sync_all, sync_mirror
 
-from .helpers import APPLIES, new_identity, onion, summary_overlay
+from social_helpers import APPLIES, new_identity, onion, summary_overlay
 
 
 def _run(cwd, *args):

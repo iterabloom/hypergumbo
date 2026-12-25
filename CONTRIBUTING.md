@@ -9,28 +9,39 @@ Use `git commit -s` to add this automatically.
 
 ## Pull Request Workflow
 
-We use **Safe Trunk Based Development**. Direct pushes to `main` are blocked.
+The code and its pull requests live on GitHub, at
+[github.com/iterabloom/hypergumbo](https://github.com/iterabloom/hypergumbo);
+CI runs on Woodpecker and reports its result on each pull request.
+Work on a branch off `dev`, and open your pull request against `dev`. Direct
+pushes to `main` and `dev` are blocked (we use **Safe Trunk Based Development**).
+
+To report a problem you do not plan to fix, record it as a tracker item and
+promote it in a pull request (see [Tracker & Fork Workflow](#tracker--fork-workflow)):
+tracker items take the place of GitHub issues here.
 
 ### External Contributors (Fork Workflow)
 
-If you don't have write access to the repo, use the fork-based workflow:
+If you don't have write access to the repo, work from your own fork.
+
+**One-time setup:**
 
 ```bash
-# 1. Fork the repo on GitHub to your account
+# 1. Fork iterabloom/hypergumbo on GitHub to your account
 
 # 2. Clone YOUR fork (not upstream)
 git clone https://github.com/YOUR-USER/hypergumbo.git
 cd hypergumbo
 
-# 3. Add upstream remote
+# 3. Add the upstream remote
 git remote add upstream https://github.com/iterabloom/hypergumbo.git
 
-# 4. Set credentials (in .env or exported)
-export FORGEJO_USER=your-username
-export FORGEJO_TOKEN=your-token
+# 4. Install the packages, git hooks and test wrapper (dev-install needs an
+#    active virtualenv)
+python3 -m venv .venv && source .venv/bin/activate
+./scripts/dev-install
 ```
 
-Then for each contribution:
+**For each contribution:**
 
 ```bash
 # Sync with upstream
@@ -38,22 +49,52 @@ git fetch upstream
 git checkout dev
 git merge upstream/dev
 
-# Create feature branch
+# Create a feature branch off dev
 git checkout -b yourname/feat/description
 
-# Make changes, commit with sign-off
+# Make changes, run the tests, commit with sign-off
 git commit -s -m "feat: description"
+```
 
-# Create PR to upstream
+Then open the pull request in either of two ways.
+
+**Plain GitHub.** Push the branch to your fork and open a PR against
+`iterabloom/hypergumbo`'s `dev` branch, on github.com or with the
+[GitHub CLI](https://cli.github.com/):
+
+```bash
+git push -u origin yourname/feat/description
+gh pr create --repo iterabloom/hypergumbo --base dev
+```
+
+If your agent wrote tracker items to `.agent/tracker-workspace/`, leave those
+files out of the PR (see [Tracker & Fork Workflow](#tracker--fork-workflow)).
+
+**The `contribute` script.** It does the same push and PR, and also strips your
+`.agent/tracker-workspace/` files from what goes upstream. It needs two settings,
+in a `.env` file in the repo root (copy `.env.template`; `.env` is git-ignored)
+or exported in your shell:
+
+```bash
+HG_GITHUB_TOKEN=your-github-token   # can push to your fork and open PRs upstream
+HG_GITHUB_USER=your-github-username
+```
+
+A classic personal access token with the `public_repo` scope covers both.
+Then, from your feature branch:
+
+```bash
 ./scripts/contribute
 ```
 
-The `contribute` script pushes to your fork and creates a PR to upstream. Unlike `auto-pr`, it does **not** auto-merge—you'll need to wait for maintainer review.
+If the GitHub CLI is installed and works with that token, the script uses it;
+otherwise it calls the GitHub API directly. It does **not** merge: a maintainer
+reviews your PR and merges it once CI passes.
 
 | Aspect | Maintainer (`auto-pr`) | Contributor (`contribute`) |
 |--------|------------------------|---------------------------|
-| Push target | Upstream directly | Your fork |
-| PR creation | refs/for/dev/branch | Fork → upstream/dev PR |
+| Push target | A branch on upstream | A branch on your fork |
+| PR creation | Upstream branch → `dev` | Your fork's branch → upstream `dev` |
 | CI polling | Waits and auto-merges | Exits after PR creation |
 | Merge | Automatic on CI pass | Requires maintainer approval |
 
@@ -65,6 +106,10 @@ git fetch upstream
 git merge upstream/dev
 git push origin dev
 ```
+
+If you get stuck: `HG_GITHUB_USER not set` means the script is missing your GitHub
+username, and `no forge credential` means it is missing `HG_GITHUB_TOKEN`.
+`./scripts/contribute --help` lists its options.
 
 ### Tracker & Fork Workflow
 
@@ -111,19 +156,16 @@ We provide a script that handles pushing, waiting for CI, and merging automatica
 
 See [auto-pr Documentation](#auto-pr-documentation) below for details.
 
-### Maintainers: The Manual "Pure Git" Way
-If you prefer manual control without installing CLI tools like `tea`:
-
-1. **Commit changes** to a feature branch.
-2. **Push via AGit:**
+### Maintainers: The Manual Way
+1. **Commit changes** to a feature branch off `dev`.
+2. **Push the branch and open a PR** against `dev`:
    ```bash
-   # Replace 'feature-branch' with your actual branch name
-   git push origin HEAD:refs/for/dev/feature-branch \
-     -o title="feat: description" \
-     -o description="Extended details..."
+   git push -u origin feature-branch
+   gh pr create --base dev --title "feat: description"
    ```
-3. **Wait for CI** (Status check: `CI / pytest (pull_request)`).
-4. **Merge** via the Codeberg web UI.
+3. **Wait for CI.** The required check is `ci/woodpecker/pr/woodpecker`.
+4. **Merge** with `./scripts/merge-pr <PR_NUM>`, or with **Rebase and merge** on
+   GitHub, which keeps each commit's message and `Signed-off-by` line.
 
 ## Licensing
 
@@ -150,7 +192,10 @@ or for the tracker package:
 **DCO covers all three licenses.** Your `Signed-off-by` line certifies you have the right to submit under the license of each file you change: for a catalogue `.yaml` file, that you offer your contribution to the database under ODbL-1.0 and its contents under DbCL-1.0. No CLA is required.
 
 ## Canonical forge
-GitHub is the source of truth for issues and PRs. A self-hosted Forgejo is retained only as a CI failover (see [docs/sops/CI_FAILOVER.md](docs/sops/CI_FAILOVER.md)).
+GitHub is the only forge: the code and its pull requests live there, and CI
+(Woodpecker) reports each run's result on the pull request. Some scripts
+still carry code and names from the project's earlier Codeberg setup; as a
+contributor you need none of it beyond what this page tells you to set.
 
 ## Testing
 
@@ -319,20 +364,21 @@ The `scripts/auto-pr` script automates the entire PR lifecycle: push, CI polling
 
 ### What it does
 
-1. **Push** — Pushes your branch using Forgejo's AGit workflow (`refs/for/dev/<branch>`)
-2. **Create PR** — The push automatically creates a PR on Codeberg
-3. **Poll CI** — Waits for CI status checks to complete (polls every 10 seconds)
-4. **Merge** — Uses **fast-forward merge** by default (preserves commit bodies + DCO)
+1. **Push** — Pushes your branch to `origin` (GitHub)
+2. **Create PR** — Opens a PR against `dev` through the GitHub API
+3. **Poll CI** — Waits for the required CI check to complete (polls every 10 seconds)
+4. **Merge** — Uses GitHub's **rebase merge** by default (keeps each commit's message, body and DCO sign-off)
 5. **Cleanup** — Switches back to `dev`, pulls, and deletes the local feature branch
 
 If the remote is unavailable (503 errors, network issues), the PR is **queued locally** and can be pushed later with `./scripts/auto-pr flush`.
 
 ### Merge Strategy
 
-**Default: Fast-forward merge** — Your original commits are preserved exactly as-is, including:
+**Default: Rebase merge** — Your commits land on `dev` one by one, keeping:
 - Full commit message bodies
 - DCO `Signed-off-by` lines
-- Commit SHAs remain unchanged
+
+GitHub rewrites the commit SHAs when it rebases. If rebase merge is refused, the script falls back to a merge commit.
 
 **If branch has diverged:** The script will prompt you to rebase first:
 ```bash
@@ -341,7 +387,7 @@ git rebase origin/dev
 ./scripts/auto-pr
 ```
 
-**Emergency fallback: `--squash`** — Only if fast-forward fails, rebasing fails, and it's an emergency:
+**Emergency fallback: `--squash`** — Only if the normal merge fails, rebasing fails, and it's an emergency:
 ```bash
 ./scripts/auto-pr --squash
 ```
@@ -353,7 +399,7 @@ This will:
 
 ### Git Notes (for historical commits)
 
-Some historical commits (Jan 9-22 2026) were squash-merged before fast-forward was the default.
+Some historical commits (Jan 9-22 2026) were squash-merged before that stopped being the default.
 Their original bodies are preserved as git notes.
 
 ```bash
@@ -373,14 +419,14 @@ git notes show <sha>
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `FORGEJO_USER` | Yes | Your Codeberg username |
-| `FORGEJO_TOKEN` | Yes | Codeberg API token with repo write access |
+| `HG_GITHUB_TOKEN` | Yes | GitHub token with write access to `iterabloom/hypergumbo` |
 
 You can create a `.env` file (git-ignored) in the repo root:
 ```bash
-FORGEJO_USER=your_username
-FORGEJO_TOKEN=your_token_here
+HG_GITHUB_TOKEN=your_token_here
 ```
+
+The push goes through your `origin` remote, which for maintainers is normally the SSH URL `git@github.com:iterabloom/hypergumbo.git`.
 
 If a token ever lands in a transcript or log, rotate it: see [docs/sops/TOKEN_ROTATION_SOP.md](docs/sops/TOKEN_ROTATION_SOP.md).
 
@@ -401,7 +447,7 @@ If a token ever lands in a transcript or log, rotate it: see [docs/sops/TOKEN_RO
 # Custom title and description
 ./scripts/auto-pr "feat: add new feature" "Detailed description here"
 
-# Force squash merge (emergency only - use only if fast-forward and rebasing both fail)
+# Force squash merge (emergency only - use only if the normal merge and rebasing both fail)
 ./scripts/auto-pr --squash
 
 # Queue management (when remote is unavailable)
@@ -441,7 +487,7 @@ git add . && git commit -s -m "feat: my change"
 
 ### Offline Resilience (vPR Queue)
 
-When Codeberg is unavailable, `auto-pr` automatically:
+When GitHub is unavailable, `auto-pr` automatically:
 1. Retries up to 3 times with 10-second delays
 2. If still failing, queues as a **vPR (virtual PR)** in `.git/PR_QUEUE`
 3. Exits cleanly so you can continue working
@@ -449,29 +495,19 @@ When Codeberg is unavailable, `auto-pr` automatically:
 **vPR workflow:**
 - vPRs form a linear chain (each branches from the previous)
 - To add more changes: `git checkout -b new-branch $(./scripts/auto-pr status | grep tip | awk '{print $3}')`
-- When Codeberg is back: `./scripts/auto-pr flush`
+- When GitHub is back: `./scripts/auto-pr flush`
 - Flush pushes ALL vPRs as a **single atomic PR** (individual commits preserved)
 
 ### Troubleshooting
 
 | Error | Cause | Solution |
 |-------|-------|----------|
-| `FORGEJO_USER not set` | Missing env var | Add to `.env` or export in shell |
+| `no forge credential` | `HG_GITHUB_TOKEN` not set | Add to `.env` or export in shell |
 | `You are on 'main'` | Must use feature branch | `git checkout -b feature-name` |
-| `Could not find open PR` | API timing issue | Wait and retry, or check Codeberg UI |
+| `Could not find open PR` | API timing issue | Wait and retry, or check the PR on GitHub |
 | `CI Failed` | Tests/linting failed | Fix issues, amend commit, re-run |
-| `Merge failed` | Conflicts or permissions | Check PR on Codeberg for details |
+| `Merge failed` | Conflicts or permissions | Check the PR on GitHub for details |
 | `PR queued locally` | Remote unavailable | Run `./scripts/auto-pr flush` when remote is back |
-
-### How AGit Works
-
-This script uses Forgejo's AGit flow, which creates PRs via specially-formatted push refs:
-
-```bash
-git push origin HEAD:refs/for/dev/<branch-name> -o title="..." -o description="..."
-```
-
-This is different from GitHub's flow where you push a branch and then create a PR separately. With AGit, the push *is* the PR creation.
 
 ---
 

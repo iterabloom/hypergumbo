@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""follows.toml and relays.toml: add, duplicate, remove, unknown, malformed, list."""
+"""follows.toml, relays.toml and sources.toml: add, duplicate, remove, unknown, malformed, list."""
 
 from __future__ import annotations
 
@@ -9,16 +9,20 @@ from hypergumbo_social.lists import (
     Follow,
     ListError,
     Relay,
+    Source,
     add_follow,
     add_relay,
+    add_source,
     is_onion_v3,
     read_follows,
     read_relays,
+    read_sources,
     remove_follow,
     remove_relay,
+    remove_source,
 )
 
-from .helpers import onion
+from social_helpers import onion
 
 KEY_A, KEY_B = "a" * 64, "b" * 64
 
@@ -102,3 +106,31 @@ def test_relay_file_with_bad_mirror_is_refused(tmp_path):
     path.write_text(f"[[relay]]\naddress = \"{onion()}\"\nmirror = \"http://x\"\n")
     with pytest.raises(ListError, match="https"):
         read_relays(path)
+
+
+def test_source_add_duplicate_relabel_remove_and_list(tmp_path):
+    path = tmp_path / "sources.toml"
+    a, b = "https://example.org/a.git", "file:///srv/b.git"
+    assert read_sources(path) == []
+    assert add_source(path, a) is True
+    assert add_source(path, f" {a} ") is False                 # same URL, listed once
+    assert add_source(path, b, "bee") is True
+    assert add_source(path, a, "the a project") is False       # relabel, not new
+    assert add_source(path, a) is False                        # no label: label kept
+    assert read_sources(path) == [Source(a, "the a project"), Source(b, "bee")]
+    remove_source(path, a)
+    assert read_sources(path) == [Source(b, "bee")]
+    with pytest.raises(ListError, match="not in the source list"):
+        remove_source(path, a)
+
+
+@pytest.mark.parametrize("url", ["http://example.org/x.git", "git://x/y", "ssh://x/y",
+                                 "git@x:y", "ext::sh -c id", "/srv/x.git", ""])
+def test_a_source_url_must_be_https_or_file(tmp_path, url):
+    path = tmp_path / "sources.toml"
+    with pytest.raises(ListError, match=r"source .* must be an https"):
+        add_source(path, url)
+    assert not path.exists()
+    path.write_text(f"[[source]]\nurl = \"{url}\"\n")          # edited by hand
+    with pytest.raises(ListError, match=r"source .* must be an https"):
+        read_sources(path)

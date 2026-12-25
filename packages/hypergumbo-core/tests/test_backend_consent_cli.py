@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import ast
-import inspect
 from pathlib import Path
 
 import pytest
 
 from hypergumbo_core import backend_consent, backend_selection, cli
+
+from test_cli_module_surface import cli_source_trees
 
 ENTRY_POINTS = {"_get_or_run_analysis", "run_survey", "generate_sketch"}
 
@@ -16,7 +17,7 @@ ENTRY_POINTS = {"_get_or_run_analysis", "run_survey", "generate_sketch"}
 def test_every_command_that_analyses_asks_first() -> None:
     """Derived from the source, so a new command cannot analyse without asking."""
     analysing = set()
-    for node in ast.parse(inspect.getsource(cli)).body:
+    for node in [n for tree in cli_source_trees() for n in tree.body]:
         if isinstance(node, ast.FunctionDef) and node.name.startswith("cmd_"):
             called = {n.func.id for n in ast.walk(node) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
             if called & ENTRY_POINTS:

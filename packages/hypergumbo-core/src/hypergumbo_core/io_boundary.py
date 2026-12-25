@@ -56,7 +56,7 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   not analysed -- installed dependency source is not parsed by default -- and
   that no row classifies. Each chain carries ``dst_ecosystem``, the ADR-0041
   §3 stamp already on the boundary node (``module_ecosystem`` is its one
-  predicate, shared with ``cli._make_ecosystem_classifier``), and
+  predicate, shared with ``commands.supply_chain_summary._make_ecosystem_classifier``), and
   ``untraced_modules`` groups the modules by it: ``third_party`` is an
   untraced dependency, ``stdlib`` a runtime module the catalogue has not
   enumerated, ``unknown`` a language whose standard library is not enumerated
@@ -248,7 +248,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # The ``io-boundaries`` JSON envelope is a *separate* wire contract from
 # the behavior-map envelope (which has its own ``schema_version`` value
-# starting at 0.1.0, emitted by ``cli.py`` at the run/sketch/slice
+# starting at 0.1.0, emitted by the ``commands`` modules at the run/sketch/slice
 # sites). This constant versions the top-level envelope shape produced
 # by :meth:`BoundaryMap.to_dict` (and by the filtered-output path in
 # ``cmd_io_boundaries``).
@@ -1081,7 +1081,7 @@ class IoBoundaryCatalog:
     # project-local overlay (WI-guhuv). Such a catalogue classifies (is_supported)
     # but declares no stdlib, cites no provenance and dates no module the user
     # did not date, so it must never read as a curated catalogue; the CLI says
-    # so on stderr (``cli._warn_overlay_only_catalogs``).
+    # so on stderr (``commands.io_catalogs._warn_overlay_only_catalogs``).
     overlay_only: bool = False
     # Catalog status, named for what is CHECKED (INV-titih).
     # ``"provenance_declared"`` means the catalog cites its stdlib source
@@ -1478,7 +1478,7 @@ class IoBoundaryCatalog:
 
         RECOGNITION, NOT EXAMINATION — and the distinction is load-bearing.
         This answers "does this name ship with the interpreter", which is what
-        the supply-chain ecosystem classifier (``cli.py``'s
+        the supply-chain ecosystem classifier (``commands/supply_chain_summary.py``'s
         ``_make_ecosystem_classifier``) and the Python dependency manifest
         filter (``py_deps.py``) need. It says NOTHING about whether this
         catalogue enumerated the module's I/O: most enumerated stdlib modules
@@ -2618,7 +2618,7 @@ def load_catalog(
     user rows the user stands behind. They sit lowest in precedence so a user
     entry displaces one on a qualified-name collision, and the caller can turn
     them off entirely. Every run that loads one is required to say so; see
-    ``cli._warn_default_overlays``.
+    ``commands.io_catalogs._warn_default_overlays``.
 
     ``overlay_paths`` layers project-local overlays on top (INV-fotav), in
     ASCENDING precedence — the last path wins a qualified-name collision, so a
@@ -4113,7 +4113,7 @@ def module_ecosystem(catalog: IoBoundaryCatalog, module: str) -> Optional[str]:
     """``"stdlib"`` / ``"third_party"`` for ``module`` under ``catalog``, or None.
 
     THE ONE HOME of the ADR-0041 §3 ecosystem predicate. Both the
-    boundary-node stamp (``cli._make_ecosystem_classifier``) and
+    boundary-node stamp (``commands.supply_chain_summary._make_ecosystem_classifier``) and
     ``verify_claims``'s raw-edge walk ask it (WI-pogar); a second copy of "is
     this a dependency" is how the stamp and the verdict would come to disagree
     about one module.
