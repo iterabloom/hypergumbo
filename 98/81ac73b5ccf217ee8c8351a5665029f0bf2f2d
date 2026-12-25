@@ -1,0 +1,11 @@
+Original commit body from ca568b04cd2d089cad77f2cc79010031e772873e:
+
+Three statements the owner agreed on 2026-12-25, written into `docs/GOVERNANCE.md` where each belongs. Documentation only.
+
+- **Under "Maintainer":** a maintainer may be an AI agent working under an admin's instructions, held to the document like any other; what it may merge without a person is written in `AGENTS.md`.
+- **The Maintainer bullet "Can trigger releases (with co-sign from another maintainer)"** said the opposite of the release workflow as it is run (an agent prepares; the owner merges and tags). It now says a maintainer prepares a release and does not make one.
+- **At the head of "Release Process":** releases are the admin's, and merged into `dev` is not released.
+
+Left as it was, and seen while there (none was part of what was agreed): "Cannot approve their own PRs" beside `AGENTS.md`'s self-merge on green CI; the security-sensitive list naming `.github/workflows/*` and not `.woodpecker/*`; the Release Process list's multi-platform CI.
+
+`scripts/prepr`: DONE.
