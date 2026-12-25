@@ -1,0 +1,21 @@
+- op: create  # 8e45
+  at: '2026-12-25T00:45:44Z'  # 8e45
+  by: agent  # 8e45
+  actor: jgstern_agent  # 8e45
+  clock: 1  # 8e45
+  nonce: '8e45'  # 8e45
+  data:  # 8e45
+    kind: work_item  # 8e45
+    title: "cryptography has a grant or rows in the self overlay or the gate's inventory"  # 8e45
+    status: todo_hard  # 8e45
+    priority: 2  # 8e45
+    parent:  # 8e45
+    tags:  # 8e45
+    - hypergumbo_social  # 8e45
+    - social_dev_guards  # 8e45
+    isbefore: []  # 8e45
+    duplicate_of: []  # 8e45
+    not_duplicate_of: []  # 8e45
+    pr_ref:  # 8e45
+    description: "Found 2026-12-24/25 on branch jgstern-agent/feat/social-batch-1 (the social branch merged with dev d8d4cc986), by smart-test --full: 54,095 passed, 18 failed. Log: ~/hg_wt_scratch/social_sync_logs/full.log.\ntests/test_third_party_import_heads.py fails: cryptography (cryptography.exceptions, cryptography.hazmat.primitives.asymmetric.ed25519, cryptography.hazmat.primitives.serialization) is imported under packages/hypergumbo-social/src and neither scripts/check-io-allowlist's inventory nor docs/io-primitives-overlays/hypergumbo-self.yaml says anything about it. The test asks for each library's surface to be read and a grant or rows written. Not written by me: a grant states that a library does no I/O, which is a claim to check against the three modules, not to assume.\nCLOSE WHEN: the test passes on the social branch with a grant or rows for cryptography whose text says what was read."  # 8e45
+    fields: {}  # 8e45

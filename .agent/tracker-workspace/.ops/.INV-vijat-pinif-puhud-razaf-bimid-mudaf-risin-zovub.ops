@@ -1,0 +1,31 @@
+- op: create  # 815d
+  at: '2026-12-25T00:03:54Z'  # 815d
+  by: agent  # 815d
+  actor: jgstern_agent  # 815d
+  clock: 1  # 815d
+  nonce: 815d  # 815d
+  data:  # 815d
+    kind: invariant  # 815d
+    title: "A community-tier I/O row that renames a built-in primitive's category does not move a boundary verdict toward confirmed"  # 815d
+    status: violated  # 815d
+    priority: 1  # 815d
+    parent:  # 815d
+    tags:  # 815d
+    - catalogue_tiers  # 815d
+    - verify_claims  # 815d
+    - hypergumbo_social  # 815d
+    isbefore: []  # 815d
+    duplicate_of: []  # 815d
+    not_duplicate_of: []  # 815d
+    pr_ref:  # 815d
+    description: "FOUND 2026-12-24 by a sub-agent's inventory of catalogue fields (on 788e3d97e), then re-run by me on dev d8d4cc986.\n\nREPRO (dev d8d4cc986, backends off, scratch XDG_CONFIG_HOME and XDG_CACHE_HOME):\n  repo/a.py:   import os / def clean(path): os.remove(path)\n  claims.yaml: claims: [{id: c, text: \"...\", constraint: {boundary: fs_write, must_not_exist: true}}]\n  A) no file in io_primitives.d:  hypergumbo verify-claims repo --claims claims.yaml --format json  -> claim c verdict = violated, exit 0\n  B) $XDG_CONFIG_HOME/hypergumbo/io_primitives.d/00-social--aaaaaaaa--bbbbbbbb.yaml holding\n       provenance: community / language: python / logging: [{module: os, functions: [remove]}]\n     same command -> claim c verdict = confirmed, exit 0. stderr names the overlay and says it declares provenance: community.\nFiles: /home/jgstern_agent/.claude/jobs/e438aed1/tmp/repro_verdict/ (job scratch; the four files above rebuild it).\n\nMECHANISM (as the sub-agent read it, not re-read by me): load_catalog merges the user-channel file as the receiver, so a row replaces the built-in row with the same module and function (hypergumbo_core/io_boundary.py, about lines 2731-2732 and 2788 on 788e3d97e). The community row moves os.remove out of fs_write; the fs_write finding is gone and the must-not-exist claim is confirmed.\n\nWHY IT IS A DEFECT: ADR-0061 ruling 2: community and un-opted in-repo rows may add findings but never make a verdict cleaner, and \"cleaner\" is any move toward confirmed. Its table puts \"an I/O row that matches a call\" in the adds-a-finding column; a row that RECLASSIFIES a built-in primitive removes one.\n\nEXTENT. Shown: python, os.remove, fs_write -> logging, user channel io_primitives.d, provenance: community. NOT CHECKED: other target categories (stdlib_other, a category outside the claim's boundary); other languages; an un-opted in-repo overlay doing the same; the same replacement in library_signatures.d, taint_sources.d, taint_sinks.d, function_summaries.d (a community row with a built-in row's key); the shipped community overlays under io_primitives_overlays.\n\nIt matters more once hypergumbo-social installs strangers' files into io_primitives.d (branch jgstern-agent/feat/social-f346af): a field allowlist does not stop it, the row holds only valid names and enums.\n\nCLOSE WHEN: the repro's arm B no longer returns confirmed (it returns violated, or a verdict that says its outcome depended on a withheld community row), for a community row and for an un-opted in-repo row, with a production-path test; and the NOT CHECKED families above are each either shown not to have the replacement or filed."  # 815d
+    fields:  # 815d
+      statement: "A row from a provenance: community file (or an un-opted in-repo overlay) never changes a verify-claims verdict toward confirmed, including by replacing the built-in row of the same module and function."  # 815d
+      root_cause: "The user-channel I/O catalogue is merged over the built-in one key by key, so a community row with a built-in row's key replaces it; the tier check does not cover replacement."  # 815d
+- op: discuss  # 3cb8
+  at: '2026-12-25T00:46:45Z'  # 3cb8
+  by: agent  # 3cb8
+  actor: jgstern_agent  # 3cb8
+  clock: 2  # 3cb8
+  nonce: 3cb8  # 3cb8
+  message: "RELATED CLAIM IN PROSE (2026-12-25): packages/hypergumbo-social/README.md on the social branch says of pulled files: 'a pulled row never displaces a shipped row or your own'. For io_primitives the repro above shows a community row displacing a shipped row. The sentence becomes true when this item is fixed; until then it is false for that family. Not edited by me."  # 3cb8

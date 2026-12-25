@@ -1,0 +1,21 @@
+- op: create  # 58a6
+  at: '2026-12-25T00:45:59Z'  # 58a6
+  by: agent  # 58a6
+  actor: jgstern_agent  # 58a6
+  clock: 1  # 58a6
+  nonce: 58a6  # 58a6
+  data:  # 58a6
+    kind: work_item  # 58a6
+    title: "The owner rules whether a plugin command may run before the analysis root is declared"  # 58a6
+    status: needs_human_review  # 58a6
+    priority: 1  # 58a6
+    parent:  # 58a6
+    tags:  # 58a6
+    - hypergumbo_social  # 58a6
+    - social_dev_guards  # 58a6
+    isbefore: []  # 58a6
+    duplicate_of: []  # 58a6
+    not_duplicate_of: []  # 58a6
+    pr_ref:  # 58a6
+    description: "Found 2026-12-24/25 on branch jgstern-agent/feat/social-batch-1 (the social branch merged with dev d8d4cc986), by smart-test --full: 54,095 passed, 18 failed. Log: ~/hg_wt_scratch/social_sync_logs/full.log.\npackages/hypergumbo-core/tests/test_probe_trap_repositories.py::TestTheRootIsDeclaredBeforeAnythingStarts::test_nothing_above_the_declaration_in_main_can_start_a_program fails with extra names 'plugin' and 'plugin_command'. hypergumbo_core.cli._main looks up an installed package's command (hypergumbo.commands entry points; today hypergumbo-social's \"social\") and hands it the rest of the argv BEFORE set_analysis_root is called. dev added the rule that every call above that declaration is read and known to start no program. A plugin command starts programs: social pull runs git, social evidence dead-code runs this interpreter.\nThis is a design choice with security weight, not a list to extend: either the plugin dispatch moves below the declaration (the root would have to be known for a command core does not parse), or a plugin command is declared its own program surface that must declare its own root, with a test that it does. By the owner's standing rule such a choice gets an Opus review in light of the ADRs and the owner rules. Nothing was changed by me.\nCLOSE WHEN: the owner has ruled which of the two holds, and the test passes on the social branch under that ruling."  # 58a6
+    fields: {}  # 58a6
