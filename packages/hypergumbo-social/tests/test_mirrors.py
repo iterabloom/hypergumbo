@@ -28,6 +28,10 @@ def make_mirror(tmp_path, name, envelopes):
     add_commit(work, envelopes)
     bare = tmp_path / f"{name}.git"
     _run(tmp_path, "clone", "--quiet", "--bare", str(work), str(bare))
+    # A machine may create every repository with non-fast-forward pushes
+    # denied (a template or a system setting). These tests rewrite a mirror's
+    # history on purpose, so the mirror says for itself that it allows it.
+    _run(bare, "config", "receive.denyNonFastForwards", "false")
     return work, bare, f"file://{bare}"
 
 
