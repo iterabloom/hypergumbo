@@ -111,6 +111,7 @@ Usage
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import re
@@ -1240,16 +1241,19 @@ def _read_framework_patterns(
             shipped, what="framework pattern file")) if shipped.exists() else None)
     # ADR-0061 ruling 2 for frameworks: a COMMUNITY file never replaces a
     # definition. Its rows are added after the definition's own (the user's
-    # or the shipped one), so they can add a match and never remove one. With
-    # no definition at all, the community files together are the definition.
+    # or the shipped one), so they can add a match and never remove one, and
+    # every other field stays the definition's: ``evidence:`` and ``imports:``
+    # say what counts as evidence of the framework for ALL its rows, so taking
+    # them from the community file, or resetting them, changes which of the
+    # shipped rows match. With no definition at all, the community files
+    # together are the definition, under the first one's fields.
     for path, data in community:
         extra = _framework_def(path, data)
         if pattern_def is None:
             pattern_def = extra
         else:
-            pattern_def = FrameworkPatternDef(
-                id=pattern_def.id, language=pattern_def.language,
-                patterns=[*pattern_def.patterns, *extra.patterns])
+            pattern_def = dataclasses.replace(
+                pattern_def, patterns=[*pattern_def.patterns, *extra.patterns])
     return pattern_def
 
 
