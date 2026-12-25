@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import copy
 import hashlib
-from pathlib import Path
 
 import pytest
 
@@ -189,14 +188,12 @@ def _publish(capsys, tmp_path, name, text):
 
 def test_the_record_names_the_other_pulled_overlays_the_run_had(xdg, tmp_path, capsys,
                                                                 monkeypatch):
-    import hypergumbo_core
-
     monkeypatch.setattr("hypergumbo_social.secret_scan.gitleaks_scan", clean_scan)
     monkeypatch.setattr(experiment, "run_dead_code",
                         lambda repo, config, seeds: [{"id": "a", "path": "m.py", "name": "a"}])
     monkeypatch.setattr(experiment, "repo_facts", lambda repo: ({}, {"python"}))
     assert cli.main(["init"]) == 0
-    bottle = (Path(hypergumbo_core.__file__).parent / "frameworks" / "bottle.yaml").read_text()
+    bottle = sample_overlay("frameworks").replace("id: flask", "id: bottle")
     subject = _publish(capsys, tmp_path, "subject", sample_overlay("frameworks"))
     other = _publish(capsys, tmp_path, "other", bottle)
     # both installed as pull installs them, and one file of the user's own

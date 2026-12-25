@@ -105,11 +105,11 @@ def _canonical(obj: Any) -> bytes:
 
 def _day(text: Any, name: str) -> date:
     if not isinstance(text, str) or not _DAY_RE.match(text):
-        raise DelegationError(f"malformed {name} {text!r}")
+        raise DelegationError(f"malformed {name}")
     try:
         return date.fromisoformat(text)
-    except ValueError as exc:
-        raise DelegationError(f"malformed {name} {text!r}") from exc
+    except ValueError:
+        raise DelegationError(f"malformed {name}") from None
 
 
 def delegate(
@@ -143,7 +143,7 @@ def _check_statement(statement: Any) -> None:
             or statement["kind"] != "delegation":
         raise DelegationError("unsupported delegation version or kind")
     if statement["sig_alg"] not in SIG_ALGS:
-        raise DelegationError(f"unsupported signature algorithm {statement['sig_alg']!r}")
+        raise DelegationError("unsupported signature algorithm")
     if statement["principal_role"] not in ROLES:
         raise DelegationError("principal_role must be person or agent")
     for name in ("agent", "principal"):

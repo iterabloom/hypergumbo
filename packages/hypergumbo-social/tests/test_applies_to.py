@@ -24,8 +24,8 @@ SHA = "ab" * 32
      {"kind": "package", "ecosystem": "pypi", "name": "pydantic", "versions": ">=2,<3"}),
     ("package:npm:@scope/x", {"kind": "package", "ecosystem": "npm", "name": "@scope/x",
                               "versions": ""}),
-    ("package:go:a/b:v1.2:rc", {"kind": "package", "ecosystem": "go", "name": "a/b",
-                                "versions": "v1.2:rc"}),
+    ("package:go:a/b:v1.2-rc", {"kind": "package", "ecosystem": "go", "name": "a/b",
+                                "versions": "v1.2-rc"}),
     ("runtime:python:>=3.10", {"kind": "runtime", "language": "python", "versions": ">=3.10"}),
     ("runtime:python", {"kind": "runtime", "language": "python", "versions": ""}),
     ("receiver:python:builtins.list",
@@ -47,6 +47,7 @@ def test_parse_spec_and_format_spec_round_trip(spec, condition):
     ("convention:Python", "malformed language"),
     ("fingerprint:AB", "lower-case hex"),
     ("runtime:python:" + "x" * 201, "at most 200"),
+    ("package:maven:org.foo:bar:1.0", "versions must be"),
 ])
 def test_parse_spec_refuses_by_name(spec, message):
     with pytest.raises(AppliesToError, match=message):
@@ -105,7 +106,7 @@ def test_match_names_its_basis_and_never_matches_a_fingerprint():
 
 @settings(max_examples=60, deadline=None,
           suppress_health_check=[HealthCheck.too_slow])
-@given(st.text(min_size=1, max_size=40).filter(lambda t: "\x00" not in t))
-def test_any_versions_text_survives_the_command_line_form(versions):
+@given(st.from_regex(r"\A[0-9A-Za-z.,<>=!~^*+-]{1,64}\Z"))
+def test_any_versions_range_survives_the_command_line_form(versions):
     condition = {"kind": "package", "ecosystem": "pypi", "name": "x", "versions": versions}
     assert parse_spec(format_spec(condition)) == condition

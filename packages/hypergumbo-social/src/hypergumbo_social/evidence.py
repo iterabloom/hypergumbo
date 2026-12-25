@@ -349,7 +349,7 @@ def check_body(envelope: Envelope) -> None:
     if not is_sha256(envelope["subject"]):
         raise EnvelopeError("subject must be an assertion's sha256")
     if envelope["evidence_v"] != EVIDENCE_VERSION or isinstance(envelope["evidence_v"], bool):
-        raise EnvelopeError(f"unsupported evidence_v {envelope['evidence_v']!r}")
+        raise EnvelopeError("unsupported evidence_v")
     if envelope["method"] not in METHODS:
         raise EnvelopeError(f"method must be one of {', '.join(METHODS)}")
     if envelope["conclusion"] not in CONCLUSIONS:
@@ -423,7 +423,7 @@ def _check_catalogue(cat: Any, level: str) -> None:
     files = cat["files"]
     if form == "named" and len(files) > MAX_CATALOGUE_FILES:
         raise EnvelopeError(f"a record names at most {MAX_CATALOGUE_FILES} catalogue files")
-    for f in files:
+    for number, f in enumerate(files, 1):
         if not isinstance(f, dict):
             raise EnvelopeError("each catalogue file is an object")
         ident = set(f) - {"family", "tier"}
@@ -436,7 +436,7 @@ def _check_catalogue(cat: Any, level: str) -> None:
         if (not ok or not isinstance(f.get("family"), str)
                 or not _FAMILY_RE.match(f["family"])
                 or f.get("tier") not in CATALOGUE_FILE_TIERS):
-            raise EnvelopeError(f"catalogue file {f!r} is not a valid {form} entry")
+            raise EnvelopeError(f"catalogue file number {number} is not a valid {form} entry")
     keys = [(f["family"], f["tier"]) if form == "counted" else _file_key(f) for f in files]
     if keys != sorted(set(keys)):
         raise EnvelopeError("catalogue files must be sorted and listed once each")

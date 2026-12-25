@@ -62,7 +62,10 @@ to one file.
 STRICT ON READ. :func:`verify_envelope` rejects an unknown ``v`` or ``kind``,
 any missing or extra field, any license but the one v1 allows, and any record
 whose hash or signature does not check out. It never guesses: a record from a
-newer client is refused, not half-read.
+newer client is refused, not half-read. An error names the field that is wrong
+and never repeats its value or an extra field's name: ``pull`` prints these
+errors for records of authors nobody follows, before the signature is checked,
+and an AI agent may read them.
 
 PARENTS. A parent names a catalogue state by hash: the shipped catalogue of
 the publisher's hypergumbo-core for that family
@@ -251,7 +254,7 @@ def _fields_for(kind: Any) -> "frozenset[str]":
         return COMMON_FIELDS | EVIDENCE_FIELDS
     if kind == KIND_RETRACTION:
         return RETRACTION_FIELDS
-    raise EnvelopeError(f"unsupported envelope kind {kind!r}")
+    raise EnvelopeError("unsupported envelope kind")
 
 
 def verify_envelope(envelope: Any) -> Envelope:
@@ -266,22 +269,22 @@ def verify_envelope(envelope: Any) -> Envelope:
     fields = _fields_for(envelope.get("kind"))
     keys = set(envelope)
     if keys != fields:
-        missing, extra = sorted(fields - keys), sorted(keys - fields)
-        raise EnvelopeError(f"envelope fields wrong (missing {missing}, extra {extra})")
+        raise EnvelopeError(f"envelope fields wrong (missing {sorted(fields - keys)}, "
+                            f"{len(keys - fields)} extra)")
     if envelope["v"] != VERSION or isinstance(envelope["v"], bool):
-        raise EnvelopeError(f"unsupported envelope version {envelope['v']!r}")
+        raise EnvelopeError(f"unsupported envelope version; this client reads v{VERSION}")
     if envelope["license"] != LICENSE:
         raise EnvelopeError(
-            f"license {envelope['license']!r} is not accepted; v1 allows only {LICENSE}")
+            f"the record's license is not accepted; v1 allows only {LICENSE}")
     if not is_public_key_hex(envelope["author"]):
         raise EnvelopeError("author is not a 64-hex-character public key")
     created = envelope["created_day"]
     if not isinstance(created, str) or not _DAY_RE.match(created):
-        raise EnvelopeError(f"malformed created_day {created!r}")
+        raise EnvelopeError("malformed created_day")
     if envelope["attestation_sha256"] not in attestation.ACCEPTED:
         raise EnvelopeError("attestation_sha256 names no attestation this client accepts")
     if envelope["sig_alg"] not in SIG_ALGS:
-        raise EnvelopeError(f"unsupported signature algorithm {envelope['sig_alg']!r}")
+        raise EnvelopeError("unsupported signature algorithm")
     _check_role(envelope)
     if envelope["kind"] == KIND:
         _check_assertion(envelope)
@@ -317,7 +320,7 @@ def _check_assertion(envelope: Envelope) -> None:
 
     family = envelope["family"]
     if not isinstance(family, str) or not _FAMILY_RE.match(family):
-        raise EnvelopeError(f"malformed family {family!r}")
+        raise EnvelopeError("malformed family")
     _hash_list(envelope["parents"], "parents", 1)
     try:
         validate(envelope["applies_to"])
@@ -362,12 +365,21 @@ def serialize(envelope: Envelope) -> bytes:
 
 
 def parse(data: bytes) -> Envelope:
-    """Parse and verify stored bytes; raise :class:`EnvelopeError` on anything else."""
+    """Parse and verify stored bytes; raise :class:`EnvelopeError` on anything else.
+
+    Anything else includes JSON on which a check itself raises: a list where a
+    word belongs (``TypeError``, unhashable), a lone surrogate, which has no
+    UTF-8 form, a day after which there is no day. One such record in a mirror
+    is one rejected record, not the end of the ``pull`` that reads it.
+    """
     try:
         obj = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise EnvelopeError(f"not a JSON document ({exc})") from exc
-    return verify_envelope(obj)
+    except (ValueError, RecursionError):
+        raise EnvelopeError("not a JSON document") from None
+    try:
+        return verify_envelope(obj)
+    except (TypeError, UnicodeEncodeError, OverflowError):
+        raise EnvelopeError("a field holds a value of the wrong kind") from None
 
 
 def mirror_path(envelope: Envelope) -> str:

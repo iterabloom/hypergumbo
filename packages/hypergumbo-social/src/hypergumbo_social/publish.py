@@ -8,10 +8,12 @@ loader first, so a malformed overlay never leaves the machine. What is signed
 and sent is the file re-emitted from its parsed form
 (:func:`~hypergumbo_social.families.plain_data`): comments and formatting stay
 behind, because a comment can carry a name, an email address or an internal
-path. The command line shows that exact rewritten text and asks before anything
-is written or sent. That is the main defence against
-deanonymisation by content, and the reason the package does not behave like the
-data thieves supply-chain scanners look for.
+path. A file may hold only the keys and value shapes of ``fields.py``, the ones
+a reader's ``pull`` accepts, so an author learns here, not from silence, that
+free text such as ``notes:`` is refused. The command line shows that exact
+rewritten text and asks before anything is written or sent. That is the main
+defence against deanonymisation by content, and the reason the package does not
+behave like the data thieves supply-chain scanners look for.
 
 SCANNED BEFORE SIGNING. The rewritten text and its ``applies_to``, or an
 evidence record's free text, go through the secret scan (``secret_scan.py``)
@@ -118,9 +120,9 @@ def prepare(
         text = overlay.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise PublishError(f"cannot read {overlay}: {exc}") from exc
-    validate_overlay(family, text)
+    validate_overlay(family, text, own_file=True)
     text = plain_data(text)
-    validate_overlay(family, text)
+    validate_overlay(family, text, own_file=True)
     _scan([("the overlay", text),
            ("applies_to", "\n".join(canonical_bytes(c).decode() for c in applies_to))],
           scan)

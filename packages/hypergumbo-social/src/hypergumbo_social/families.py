@@ -20,6 +20,17 @@ library_signatures' ``_rows_from``): they are the only per-file entry points
 those families have, and the tests here call them for real, so a rename in core
 fails this package's tests rather than passing a bad overlay.
 
+WHAT A FILE MAY HOLD comes first (``fields.py``): the loaders accept any text
+in most fields and quote what they refuse, so :func:`validate_overlay` runs the
+field allowlist before the loader. The loader's own refusal is quoted only for
+the author's own file (``own_file``, which ``publish`` passes). For a file
+someone else wrote, the caller learns that it does not load and nothing the
+file says: that message is output an AI agent may read. :func:`community_text`
+is the one way from another person's payload to the text ``pull`` installs and
+the experiment runs on. It checks the payload as signed, because a duplicate
+key or an alias is gone once the text is re-emitted, and then the stamped text,
+because that is what the loader will read.
+
 THE TIER STAMP. :func:`stamp_community` rewrites an overlay so its top-level
 ``provenance:`` says ``community``. The loaders take a file's trust tier from
 that line (ADR-0061 ruling 3): community rows can add a detection but never
@@ -35,7 +46,7 @@ from __future__ import annotations
 import hashlib
 import tempfile
 from pathlib import Path
-from typing import Callable, Dict, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 import yaml
 
@@ -43,8 +54,10 @@ __all__ = [
     "VALIDATORS",
     "OverlayError",
     "accepted_families",
+    "community_text",
     "plain_data",
     "shipped_state_sha256",
+    "shown_family",
     "stamp_community",
     "validate_overlay",
 ]
@@ -61,6 +74,13 @@ def accepted_families() -> Tuple[str, ...]:
     from hypergumbo_core.yaml_catalogs import YAML_CATALOGS
 
     return tuple(sorted(s.directory for s in YAML_CATALOGS if s.user_channel))
+
+
+def shown_family(family: str) -> str:
+    """``family`` as a message may print it: its name when it is one that can
+    be shared, else a fixed phrase. A record states its family in words of the
+    signer's own choosing, and this client accepts one it does not know."""
+    return family if family in accepted_families() else "a family that cannot be shared"
 
 
 def shipped_state_sha256(family: str) -> str:
@@ -100,17 +120,13 @@ def _frameworks(path: Path) -> None:
 
 
 def _dataflow_patterns(path: Path) -> None:
-    from hypergumbo_core.yaml_catalogs import CatalogueError, read_catalogue_yaml
+    from hypergumbo_core.yaml_catalogs import read_catalogue_yaml
 
     # The loader reads only ``library_patterns`` from a user file
     # (dataflow._with_user_library_patterns) and refuses it unless it is a
-    # list of mappings; the same check, the same refusal.
-    data = read_catalogue_yaml(path, what="dataflow pattern file")
-    _names_its_target(data, "language", path)
-    rows = data.get("library_patterns") or []
-    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
-        raise CatalogueError(
-            f"dataflow pattern file {path}: 'library_patterns:' must be a list of mappings.")
+    # list of mappings, which ``fields.check_fields`` has already required.
+    _names_its_target(read_catalogue_yaml(path, what="dataflow pattern file"),
+                      "language", path)
 
 
 def _io_primitives(path: Path) -> None:
@@ -166,22 +182,49 @@ VALIDATORS: Dict[str, Callable[[Path], None]] = {
 }
 
 
-def validate_overlay(family: str, text: str) -> None:
-    """Raise :class:`OverlayError` unless ``text`` is a loadable ``family`` overlay."""
+def validate_overlay(family: str, text: str, *, own_file: bool = False) -> None:
+    """Raise :class:`OverlayError` unless ``text`` is a ``family`` overlay that
+    may be shared (``fields.check_fields``) and loads.
+
+    ``own_file`` says the person running this wrote ``text``: only then does the
+    error carry the loader's message, which quotes the text it refuses, and
+    the family's name when it is not one core knows.
+    """
+    from .fields import check_fields
+
     if family not in accepted_families():
-        raise OverlayError(
-            f"family {family!r} cannot be shared; shareable families: "
-            f"{', '.join(accepted_families())}")
+        named = f"family {family!r}" if own_file else "a file of that family"
+        raise OverlayError(f"{named} cannot be shared; shareable families: "
+                           f"{', '.join(accepted_families())}")
     validator = VALIDATORS.get(family)
     if validator is None:  # pragma: no cover - pinned by test_every_family_has_a_validator
         raise OverlayError(f"no validator for family {family!r}")
+    check_fields(family, text)
+    refusal: Optional[Exception] = None
     with tempfile.TemporaryDirectory(prefix="hg-social-") as tmp:
         path = Path(tmp) / "overlay.yaml"
         path.write_text(text, encoding="utf-8")
         try:
             validator(path)
         except Exception as exc:  # every loader refusal, whatever its type
-            raise OverlayError(f"{family} overlay does not load: {exc}") from exc
+            refusal = exc
+    if refusal is None:
+        return
+    if own_file:
+        raise OverlayError(f"{family} overlay does not load: {refusal}") from refusal
+    # Raised outside the except block, so the loader's exception is not its context.
+    raise OverlayError(f"{family} overlay does not load: its family's loader refuses it")
+
+
+def community_text(family: str, payload: str) -> str:
+    """What ``pull`` installs for another person's ``payload``, checked.
+
+    Raises :class:`OverlayError`, whose message holds nothing of ``payload``.
+    """
+    validate_overlay(family, payload)
+    text = stamp_community(payload)
+    validate_overlay(family, text)
+    return text
 
 
 def _mapping(text: str) -> "Dict[str, object]":

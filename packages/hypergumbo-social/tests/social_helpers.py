@@ -3,10 +3,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-import hypergumbo_core
-
 import os
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -41,22 +37,107 @@ def summary_overlay(function: str, provenance: str = "") -> str:
             "    param_to_return: {0: true}\n")
 
 
-_CORE = Path(hypergumbo_core.__file__).parent
-
-#: A shipped file per family that its own loader accepts (the families test
-#: pins that each one validates, so a renamed file fails loudly).
-SAMPLE_FILES = {
-    "dataflow_patterns": "dataflow_patterns/python.yaml",
-    "frameworks": "frameworks/flask.yaml",
-    "function_summaries": "function_summaries/python_django.yaml",
-    "io_primitives": "io_primitives_overlays/go-web-frameworks.yaml",
-    "library_signatures": "library_signatures/go.yaml",
-    "taint_sanitizers": "taint_sanitizers/encryption.yaml",
-    "taint_sinks": "taint_sinks/code_execution.yaml",
-    "taint_sources": "taint_sources/crypto.yaml",
+#: One small overlay per family that uses every key a shared file of the family
+#: may hold (``hypergumbo_social.fields``) and that the family's own loader in
+#: core accepts. The shipped files are not the samples: most hold a key a shared
+#: file may not (``retrieved:``, ``notes:``, dataflow's grammar sections).
+SAMPLE_OVERLAYS = {
+    "frameworks": r"""
+id: flask
+language: python
+patterns:
+  - concept: route
+    decorator: '^zz_app\.route$'
+    extract_path: 'args[0]|kwargs.rule'
+    extract_method: kwargs.methods
+  - concept: controller
+    base_class: '^ZzView$'
+    parent_base_class: '^ZzBase$'
+  - concept: middleware
+    annotation: '^@ZzFilter$'
+    parameter_type: '^ZzRequest$'
+    adopts: '^Zz\.Plug$'
+  - concept: route
+    usage:
+      kind: '^call$'
+      name: '^zz_app\.add_url_rule$'
+      position: '^args\[1\]$'
+    extract:
+      path: metadata.route_path
+      method: metadata.methods
+""",
+    "dataflow_patterns": r"""
+language: python
+library_patterns:
+  - match: '\.zz_append\('
+    access_mode: mutate
+""",
+    "function_summaries": """
+summaries:
+  - function: zz.models.filter
+    param_to_return: {0: true, 1: true}
+    param_to_self: {0: false}
+    mutates_self: false
+    side_effect: true
+""",
+    "io_primitives": """
+language: go
+net_send:
+  - module: github.com/zz/web.Context
+    methods: [JSON, String]
+    functions: [Push]
+    attributes: [Writer]
+    simultaneous: false
+    boundary_ruling: unruled
+    requires_target_kind: net_stream
+    resource_naming:
+      Push: {names: [0], content: [1], danger: true}
+env_read:
+  - module: github.com/zz/web
+    functions: [Opener]
+    abstains_to: env_read
+    returns_handle: true
+""",
+    "library_signatures": """
+language: go
+signatures:
+  zz.Dial: zz.Conn
+package_variables:
+  zz.Default: zz.Conn
+tuple_returns:
+  zz.Open: zz.Reader,zz.Writer
+member_types:
+  zz.Conn.Out: zz.Writer
+""",
+    "taint_sanitizers": """
+transforms:
+  - input_taint: plaintext
+    output_taint: ciphertext
+    functions:
+      go: [github.com/zz/box.Seal]
+""",
+    "taint_sinks": """
+zone: code_execution
+sinks:
+  python:
+    - module: zz.engine
+      functions: [run]
+      methods: [Engine.run]
+""",
+    "taint_sources": """
+taint_label: plaintext
+sources:
+  go:
+    - module: github.com/zz/box
+      functions: [Open]
+      methods: [Box.Open]
+      return_tainted: true
+      argument_tainted: [0]
+      start_at: caller
+""",
 }
 
 
 def sample_overlay(family: str) -> str:
-    """The text of a shipped, loadable overlay for ``family``."""
-    return (_CORE / SAMPLE_FILES[family]).read_text(encoding="utf-8")
+    """A small overlay of ``family`` that may be shared and that loads."""
+    return SAMPLE_OVERLAYS[family].lstrip("\n")
