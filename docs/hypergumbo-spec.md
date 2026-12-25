@@ -61,7 +61,7 @@ For goals that were considered and rejected, see [Appendix D](#appendix-d-capsul
 
 ## 2) Non-goals
 * No deep type-resolution / interprocedural dataflow correctness guarantees for all languages. Per ADR-0017, structural taint-flow analysis (call-graph BFS, labeled `approximate`) is available for all languages; DDG-backed precision extractors are added per-language where demand justifies it.
-* No accounts, ratings, or social features.
+* No accounts that hold personally identifying information, and no ratings of people or of what they contribute. (Owner ruling, 2026-12-20: the optional `hypergumbo-social` package shares catalogue knowledge under bare public keys and is within scope; see ADR-0069.)
 * No automatic PR fixing, no code editing, no CI annotations beyond "export JSON."
 * No attempt to support every language *deeply*—broad coverage via tree-sitter (100+ languages; see [LANGUAGES.md](LANGUAGES.md)), deep call-graph extraction for a smaller set. See [§4 Supported stacks](#4-supported-stacks).
 * No incremental analysis daemon (full re-analysis is acceptable).
@@ -170,7 +170,7 @@ Finds production callables unreachable from entrypoints (`dead = production −
 reachable`, the same `production_callables` denominator `test-coverage` uses).
 Each candidate carries a `reachability` field (`test_only` / `unreachable` / null)
 with both denominators published. Its JSON envelope has its own
-`DEAD_CODE_MAYBE_SCHEMA_VERSION` (0.7.0), not the shared `READ_VIEW_SCHEMA_VERSION`.
+`DEAD_CODE_MAYBE_SCHEMA_VERSION` (0.8.0), not the shared `READ_VIEW_SCHEMA_VERSION`.
 An unreached callable is reported only where the run can see callers of its
 kind: at least one `calls` or `instantiates` edge must land on some in-repo
 callable of the same language and kind (function or method). Where none does,
@@ -2750,7 +2750,7 @@ Output carries version numbers along **three deliberately independent axes** (WI
 1. **Top-level format version** — `schema_version` (currently `0.29.2`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
 2. **Tool/package version** — `__version__`, surfaced under **three** names that are **not** schema versions: `reproducibility_context.hypergumbo_version` (bare, e.g. `7.0.0`), `analysis_runs[].version` (bare, e.g. `7.0.0`), and `limits.analyzer_version` (prefixed, `hypergumbo-<__version__>`). Increments every release; says nothing about output format. **Only `limits.analyzer_version` carries the `hypergumbo-` prefix**, and that is deliberate — it is the one surface that names the *producing tool* rather than reporting the version of a record the tool is already the author of. Consumers joining these for an equality check must strip the prefix from `analyzer_version`; they are the same underlying `__version__` (WI-tinul, which recorded the three-way disagreement and the failed join).
 3. **Per-view / per-sub-schema versions** — several JSON surfaces version their own wire shape independently of axes 1–2:
-   - The CLI **read-view** envelopes (`routes`, `test-coverage`, `config`, `catalog`, `cache-status`) share `READ_VIEW_SCHEMA_VERSION` (currently `0.1.0`), a single placeholder for the views that have not needed to evolve independently. A view that does need to promotes to its own named constant, and two already have: `dead-code-maybe` carries `DEAD_CODE_MAYBE_SCHEMA_VERSION` (currently `0.7.0`) and `repeat-finder` `REPEAT_FINDER_SCHEMA_VERSION` (currently `0.2.0`), not the shared placeholder.
+   - The CLI **read-view** envelopes (`routes`, `test-coverage`, `config`, `catalog`, `cache-status`) share `READ_VIEW_SCHEMA_VERSION` (currently `0.1.0`), a single placeholder for the views that have not needed to evolve independently. A view that does need to promotes to its own named constant, and two already have: `dead-code-maybe` carries `DEAD_CODE_MAYBE_SCHEMA_VERSION` (currently `0.8.0`) and `repeat-finder` `REPEAT_FINDER_SCHEMA_VERSION` (currently `0.2.0`), not the shared placeholder.
    - `jank` carries `JANK_SCHEMA_VERSION` (`0.1.0`).
    - `io-boundaries` carries `IO_BOUNDARIES_SCHEMA_VERSION` (`2.6`), `verify-claims` carries `VERIFY_CLAIMS_SCHEMA_VERSION` (`3.3`), and the embedded `validation_report` block carries `VALIDATION_REPORT_SCHEMA_VERSION` (`0.6`) — each with its own changelog. A change to one of these bumps only that surface's version, **not** the top-level `schema_version`. (So `validation_report.schema_version` legitimately differs from the enclosing map's `schema_version` — they are different schemas.)
 

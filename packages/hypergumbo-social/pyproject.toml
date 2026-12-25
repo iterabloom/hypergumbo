@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "hypergumbo-social"
+version = "0.1.0"
+description = "Share hypergumbo catalogue overlays anonymously: signed envelopes published over Tor, read from clearnet git mirrors"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "AGPL-3.0-or-later" }
+authors = [{ name = "Hypergumbo contributors" }]
+keywords = ["static-analysis", "tor", "catalogue", "overlay", "anonymous"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+]
+# Versioned on its own (like hypergumbo-tracker): this is an opt-in package,
+# not part of the lockstep release of core and the language packages.
+dependencies = [
+  # Where the catalogue channels live, and each family's own loader, which
+  # validates an overlay before it is published or installed.
+  "hypergumbo-core>=11.1.0",
+  # ed25519 signing and verification; the standard library has neither.
+  "cryptography>=42",
+  "pyyaml~=6.0.3",
+  'tomli~=2.0; python_version < "3.11"',
+]
+# No SOCKS library: hypergumbo_social.socks5 speaks the one SOCKS5 request the
+# Tor transport needs (CONNECT by host name), so the package has no third
+# dependency to audit.
+
+[project.optional-dependencies]
+dev = [
+  "pytest~=9.0.2",
+  "pytest-cov~=7.0.0",
+  "hypothesis>=6",
+]
+
+# `hypergumbo social ...`: hypergumbo-core dispatches the word to this entry
+# point without importing or naming this package (hypergumbo_core.plugin_commands).
+[project.entry-points."hypergumbo.commands"]
+social = "hypergumbo_social.cli:main"
+
+[project.scripts]
+hypergumbo-social-relay = "hypergumbo_social.relay.server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/hypergumbo_social"]
+
+[tool.coverage.run]
+source = ["hypergumbo_social"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 100

@@ -97,7 +97,7 @@ steps:
       # container/interpreter interaction and INV-libib's per-leg logs are
       # the next prerequisite. Independent of the experiment, the two
       # whole-suite pipelines should not silently differ in install set.
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,serve]" -e packages/hypergumbo -c .ci/constraints.txt
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,serve]" -e packages/hypergumbo-social -e packages/hypergumbo -c .ci/constraints.txt
       - pip install --no-deps pytest-textual-snapshot==1.1.0 syrupy==4.8.0 -c .ci/constraints.txt
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
       - |
@@ -116,6 +116,7 @@ steps:
           --cov=packages/hypergumbo-lang-scip-python/src \
           --cov=packages/hypergumbo-lang-scip-typescript/src \
           --cov=packages/hypergumbo-lang-scip-java/src \
+          --cov=packages/hypergumbo-social/src \
           --cov=packages/hypergumbo-tracker/src \
           --cov-report=term-missing \
           --cov-report=json:.git/scheduled-verdict/coverage.json \

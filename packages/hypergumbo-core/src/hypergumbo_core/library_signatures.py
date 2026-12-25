@@ -158,8 +158,15 @@ def _load_section(lang: str, section: str) -> dict[str, str]:
     included, so a user's java.yaml row reaches kotlin and scala too. The
     child's built-in and user rows replace them key by key; a child's community
     row still only ADDS, so it never displaces a row the parent ships.
+
+    A user-channel file applies to ``lang`` when its file name or its
+    ``language:`` key names it, so a file whose name says nothing about the
+    language (one a tool installed under a name of its own) is read too. One
+    that declares ``provenance: community`` only ADDS, like a shipped
+    community companion; the user's own files still replace.
     """
     from hypergumbo_core.catalogue_home import user_channel_files
+    from hypergumbo_core.yaml_catalogs import declares_community, read_catalogue_yaml
 
     parent = ROW_PARENTS.get(lang)
     out: dict[str, str] = _load_section(parent, section) if parent else {}
@@ -169,9 +176,18 @@ def _load_section(lang: str, section: str) -> dict[str, str]:
     for companion in _community_companions(lang):
         for key, value in _rows_from(companion, section).items():
             out.setdefault(key, value)
+    own: "list[Path]" = []
     for user_file in user_channel_files("library_signatures"):
-        if user_file.stem == lang:
-            out.update(_rows_from(user_file, section))
+        data = read_catalogue_yaml(user_file, what=_WHAT)
+        if lang not in (user_file.stem, data.get("language")):
+            continue
+        if declares_community(data):
+            for key, value in _rows_from(user_file, section).items():
+                out.setdefault(key, value)
+        else:
+            own.append(user_file)
+    for user_file in own:
+        out.update(_rows_from(user_file, section))
     return out
 
 

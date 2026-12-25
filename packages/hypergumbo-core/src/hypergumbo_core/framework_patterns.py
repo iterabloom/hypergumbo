@@ -19,8 +19,11 @@ Also provides:
   that ``enrich_symbols`` applies on every repo regardless of framework
   detection.
 - A user-channel override: a file in the user's ``frameworks.d`` channel whose
-  stem matches a framework id (or its alias) replaces the shipped YAML whole
-  rather than merging into it (ADR-0047 ruling 10, ``load_framework_patterns``).
+  stem or ``id:`` matches a framework id (or its alias) replaces the shipped
+  YAML whole rather than merging into it (ADR-0047 ruling 10,
+  ``load_framework_patterns``). A file that declares ``provenance: community``
+  never replaces a definition: its patterns are added after the definition's
+  own (ADR-0061 ruling 2), or stand alone for a framework nothing else defines.
 - Route-marker hygiene at enrichment: on a symbol that already carries a
   route marker, a redundant path-less ``route`` concept is dropped and its
   framework lifted onto ``route_framework`` (``_dedup_route_marker_concepts``,
@@ -1225,29 +1228,78 @@ def _read_framework_patterns(
     # framework id replaces the shipped one entirely, which is also the only
     # sensible reading for the case this channel exists for: an IN-HOUSE
     # framework hypergumbo has never heard of.
+    # A file in the channel names its framework by its ``id:`` or by its
+    # file name, so a file whose name says nothing about the framework (one a
+    # tool installed under a name of its own) is read too.
+    own, community = _user_framework_files({framework_id, resolved_id})
+    if own:
+        pattern_def: FrameworkPatternDef | None = _framework_def(*own[0])
+    else:
+        shipped = frameworks_dir / f"{resolved_id}.yaml"
+        pattern_def = (_framework_def(shipped, read_catalogue_yaml(
+            shipped, what="framework pattern file")) if shipped.exists() else None)
+    # ADR-0061 ruling 2 for frameworks: a COMMUNITY file never replaces a
+    # definition. Its rows are added after the definition's own (the user's
+    # or the shipped one), so they can add a match and never remove one. With
+    # no definition at all, the community files together are the definition.
+    for path, data in community:
+        extra = _framework_def(path, data)
+        if pattern_def is None:
+            pattern_def = extra
+        else:
+            pattern_def = FrameworkPatternDef(
+                id=pattern_def.id, language=pattern_def.language,
+                patterns=[*pattern_def.patterns, *extra.patterns])
+    return pattern_def
+
+
+def _user_framework_files(
+    wanted: "set[str]",
+) -> "tuple[list[tuple[Path, dict[str, Any]]], list[tuple[Path, dict[str, Any]]]]":
+    """``(yours, community)``: the user-channel files whose name or ``id:``
+    is in ``wanted``, read once, split by their provenance line, each list
+    in channel order. A broken file is refused naming it, whatever its name."""
     from .catalogue_home import user_channel_files
+    from .yaml_catalogs import declares_community
 
-    user_path = next(
-        (path for path in user_channel_files("frameworks")
-         if path.stem in (framework_id, resolved_id)),
-        None,
-    )
-    yaml_path = user_path or frameworks_dir / f"{resolved_id}.yaml"
-    if not yaml_path.exists():
-        return None
+    own: "list[tuple[Path, dict[str, Any]]]" = []
+    community: "list[tuple[Path, dict[str, Any]]]" = []
+    for path in user_channel_files("frameworks"):
+        data = read_catalogue_yaml(path, what="framework pattern file")
+        declared = data.get("id")
+        if path.stem in wanted or (isinstance(declared, str) and declared in wanted):
+            (community if declares_community(data) else own).append((path, data))
+    return own, community
 
+
+def community_channel_framework_files() -> "list[tuple[Path, FrameworkPatternDef]]":
+    """Every file in the user's ``frameworks.d`` that declares
+    ``provenance: community``, each read as its own definition, in channel
+    order. ``dead-code-maybe`` uses them to say what each one keeps reachable
+    (ADR-0069, ruling of 2026-12-20)."""
+    from .catalogue_home import user_channel_files
+    from .yaml_catalogs import declares_community
+
+    found: "list[tuple[Path, FrameworkPatternDef]]" = []
+    for path in user_channel_files("frameworks"):
+        data = read_catalogue_yaml(path, what="framework pattern file")
+        if declares_community(data):
+            found.append((path, _framework_def(path, data)))
+    return found
+
+
+def _framework_def(path: Path, data: "dict[str, Any]") -> FrameworkPatternDef:
+    """``data``, read from ``path``, as a definition; refused naming the file."""
     # A broken file -- the user's or shipped -- is refused naming it
     # (CatalogueError -> exit 2), never a raw parser or AttributeError that
     # surfaces as an internal error with exit 1.
-    data = read_catalogue_yaml(yaml_path, what="framework pattern file")
     try:
-        pattern_def = FrameworkPatternDef.from_dict(data)
+        return FrameworkPatternDef.from_dict(data)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise CatalogueError(
-            f"framework pattern file {yaml_path} could not be read "
+            f"framework pattern file {path} could not be read "
             f"({type(exc).__name__}: {exc})."
         ) from exc
-    return pattern_def
 
 
 def match_patterns(
@@ -1299,7 +1351,11 @@ def _call_usage_rows(
     from .catalogue_home import user_channel_files
 
     stems = {path.stem for path in Path(frameworks_dir).glob("*.yaml")}
-    stems |= {path.stem for path in user_channel_files("frameworks")}
+    for path in user_channel_files("frameworks"):
+        stems.add(path.stem)
+        declared = read_catalogue_yaml(path, what="framework pattern file").get("id")
+        if isinstance(declared, str):
+            stems.add(declared)
     loaded = [d for d in map(load_framework_patterns, sorted(stems)) if d is not None]
     return tuple(
         (_usage_languages(pattern_def), spec._name_re, spec._position_re)

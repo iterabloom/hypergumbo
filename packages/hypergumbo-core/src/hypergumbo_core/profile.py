@@ -2116,6 +2116,60 @@ def _collect_python_deps(repo_root: Path) -> set[str]:
     return deps
 
 
+def _collect_json_manifest_deps(
+    repo_root: Path, filename: str, keys: tuple[str, ...],
+) -> set[str]:
+    """The keys of each mapping named in ``keys`` across every ``filename``
+    manifest under ``repo_root`` (``package.json``'s ``dependencies``,
+    ``composer.json``'s ``require`` and so on). A manifest that is not a JSON
+    object, or a section that is not a mapping, adds nothing."""
+    deps: set[str] = set()
+    for manifest in _find_manifest_files(repo_root, filename):
+        try:
+            data = json.loads(manifest.read_text(errors="ignore"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key in keys:
+            section = data.get(key)
+            if isinstance(section, dict):
+                deps.update(section)
+    return deps
+
+
+def declared_dependency_names(repo_root: Path) -> dict[str, set[str]]:
+    """The dependency names ``repo_root``'s manifests declare, per package
+    ecosystem, as the manifest parsers above return them.
+
+    Keys are ecosystem names (``pypi``, ``npm``, ``cargo``, ``go``,
+    ``packagist``, ``maven``, ``rubygems``); an ecosystem with no manifest maps
+    to an empty set. Development and build dependencies are included and not
+    told apart. Maven names come as ``group``, ``artifact`` and
+    ``group:artifact``. Only names are read, never versions, and nothing is
+    resolved: transitive dependencies are absent.
+
+    This is the profile's dependency reading made public for hypergumbo-social
+    (``suggest`` matches shared assertions to a repository by these names,
+    ADR-0069 answer 5). It adds nothing to :class:`RepoProfile`, so the
+    profile's schema does not change.
+    """
+    maven = _collect_parsed_deps(repo_root, "pom.xml", _parse_pom_xml_deps)
+    maven |= _collect_parsed_deps(repo_root, "build.gradle", _parse_gradle_deps)
+    maven |= _collect_parsed_deps(repo_root, "build.gradle.kts", _parse_gradle_deps)
+    return {
+        "pypi": _collect_python_deps(repo_root),
+        "npm": _collect_json_manifest_deps(
+            repo_root, "package.json", ("dependencies", "devDependencies")),
+        "cargo": _collect_parsed_deps(repo_root, "Cargo.toml", _parse_cargo_toml_deps),
+        "go": _collect_parsed_deps(repo_root, "go.mod", _parse_go_mod_deps),
+        "packagist": _collect_json_manifest_deps(
+            repo_root, "composer.json", ("require", "require-dev")),
+        "maven": maven,
+        "rubygems": _collect_parsed_deps(repo_root, "Gemfile", _parse_gemfile_deps),
+    }
+
+
 def _detect_python_frameworks(repo_root: Path) -> list[str]:
     """Detect Python frameworks from dependency files.
 
@@ -2145,20 +2199,8 @@ def _detect_js_frameworks(repo_root: Path) -> list[str]:
     (e.g., frontend/package.json in monorepos).
     """
     detected = []
-    deps: set[str] = set()
-
-    # Find all package.json files recursively
-    for package_json in _find_manifest_files(repo_root, "package.json"):
-        try:
-            content = package_json.read_text(errors="ignore")
-            data = json.loads(content)
-            # Skip non-dict package.json files (e.g., string or array at top level)
-            if not isinstance(data, dict):
-                continue
-            deps.update(data.get("dependencies", {}).keys())
-            deps.update(data.get("devDependencies", {}).keys())
-        except (OSError, IOError, json.JSONDecodeError):
-            pass
+    deps = _collect_json_manifest_deps(
+        repo_root, "package.json", ("dependencies", "devDependencies"))
 
     for framework, patterns in JS_FRAMEWORKS.items():
         for pattern in patterns:
@@ -2215,20 +2257,7 @@ def _detect_php_frameworks(repo_root: Path) -> list[str]:
     Scans recursively up to 3 levels deep to find manifests in subdirectories.
     """
     detected = []
-    deps: set[str] = set()
-
-    # Find all composer.json files recursively
-    for composer_json in _find_manifest_files(repo_root, "composer.json"):
-        try:
-            content = composer_json.read_text(errors="ignore")
-            data = json.loads(content)
-            # Skip non-dict composer.json files
-            if not isinstance(data, dict):
-                continue
-            deps.update(data.get("require", {}).keys())
-            deps.update(data.get("require-dev", {}).keys())
-        except (OSError, IOError, json.JSONDecodeError):
-            pass
+    deps = _collect_json_manifest_deps(repo_root, "composer.json", ("require", "require-dev"))
 
     for framework, patterns in PHP_FRAMEWORKS.items():
         for pattern in patterns:

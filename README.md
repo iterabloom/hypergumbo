@@ -348,7 +348,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for PR workflow (including fork-based wor
 
 ## License
 
-[AGPL-3.0-or-later](https://github.com/iterabloom/hypergumbo/blob/dev/LICENSE)
+The code is [AGPL-3.0-or-later](https://github.com/iterabloom/hypergumbo/blob/dev/LICENSE). The shipped catalogue data (the YAML files in hypergumbo-core's catalogue directories) is [ODbL-1.0](packages/hypergumbo-core/src/hypergumbo_core/ODbL-1.0.txt), with its entries under the [Database Contents License](packages/hypergumbo-core/src/hypergumbo_core/LicenseRef-DbCL-1.0.txt), and the tracker package is MPL-2.0; [LICENSING.md](LICENSING.md) says which file is which.
 
 ![Hypergumbo logo](https://raw.githubusercontent.com/iterabloom/hypergumbo/dev/docs/hypergumbo%20FINAL%20halfres.jpg)
 

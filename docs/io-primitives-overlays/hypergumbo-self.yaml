@@ -1302,3 +1302,63 @@ module_completeness:
       Checkbox and its Changed message: two properties that return the
       widget the message came from. No I/O. tui.py reads Changed.checkbox
       and Changed.value in its search pane's handler.
+
+  # SOCIAL: the three cryptography modules hypergumbo-social imports
+  # (identity.py only). AGENT-REVIEWED 2026-12-25 (Claude), NOT YET CHECKED BY
+  # THE OWNER: read against cryptography 51.0.1 as installed. What every one
+  # of them rests on, and what was NOT read, is the compiled extension
+  # cryptography.hazmat.bindings._rust (Rust over OpenSSL): only its Python
+  # wrappers and its type stubs are readable here.
+  - module: cryptography.exceptions
+    completeness: complete
+    retrieved: "2026-12-25"
+    types_read: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner.
+      cryptography/exceptions.py (51.0.1, read whole, 52 lines): eight
+      exception classes (UnsupportedAlgorithm, AlreadyFinalized,
+      AlreadyUpdated, NotYetFinalized, InvalidTag, InvalidSignature,
+      InternalError, InvalidKey); the only methods are two __init__ that
+      store their arguments. No I/O. Importing it loads the compiled
+      extension, as importing any module of the library does.
+      hypergumbo_social.identity catches InvalidSignature.
+  - module: cryptography.hazmat.primitives.asymmetric.ed25519
+    completeness: complete
+    retrieved: "2026-12-25"
+    types_read: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner.
+      cryptography/hazmat/primitives/asymmetric/ed25519.py (51.0.1, read
+      whole, 116 lines): two abstract classes, Ed25519PublicKey and
+      Ed25519PrivateKey. Their three class methods (from_public_bytes,
+      generate, from_private_bytes) call the compiled binding; the others
+      (public_bytes, public_bytes_raw, verify, public_key, private_bytes,
+      private_bytes_raw, sign, comparison and copy) are abstract here and
+      implemented in it. Every one takes and returns bytes or key objects in
+      memory: none takes a path, a file or an address. generate draws the
+      key from the operating system's random source inside OpenSSL; this
+      catalogue has no row for a randomness read (os.urandom carries none),
+      so none is written. NOT READ: the Rust source behind the binding; its
+      stub (bindings/_rust/openssl/ed25519.pyi, read whole) names no path
+      and no handle.
+  - module: cryptography.hazmat.primitives.serialization
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner.
+      cryptography/hazmat/primitives/serialization/__init__.py (51.0.1,
+      read whole, 89 lines) and what it re-exports at this name. From
+      _serialization.py (read whole, 136 lines): the option classes
+      Encoding, PublicFormat, PrivateFormat, ParameterFormat, NoEncryption,
+      BestAvailableEncryption, KeySerializationEncryption, which hold
+      values. From base.py (read whole, 16 lines): six load_pem_* and
+      load_der_* functions bound to the compiled binding, each taking the
+      key's BYTES, never a path. From ssh.py (1,823 lines; SEARCHED for
+      open(, os., socket and subprocess, NOT read line by line): the
+      load_ssh_* functions, ssh_key_fingerprint and the SSH certificate
+      classes, which take bytes; its only use of os is os.urandom, three
+      calls. No I/O found. No types_read: every type reachable here is
+      defined in another module. The child modules ...serialization.pkcs12
+      and ...serialization.pkcs7 are modules of their own, NOT read and not
+      granted. hypergumbo_social.identity uses Encoding.Raw,
+      PublicFormat.Raw, PrivateFormat.Raw and NoEncryption().

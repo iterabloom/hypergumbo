@@ -184,9 +184,23 @@ def _planted_module_ran(cmd: list[str], kwargs: dict[str, Any], typed_in: Path) 
     return marker.exists(), done.returncode
 
 
+#: A function of another package that starts this interpreter, and the test
+#: file of ITS package that plants a module and starts its launch. Driving it
+#: from here would make core's tests import that package, and core's tests run
+#: alone too. The entry is checked: the file exists and names the function.
+_DRIVEN_IN_THEIR_OWN_PACKAGE = {
+    "experiment.run_dead_code":
+        "packages/hypergumbo-social/tests/test_social_launch_and_root.py",
+}
+
+
 def test_every_function_that_starts_this_interpreter_is_reached_by_a_command_below() -> None:
     reached = {name for _drive, functions in _COMMANDS.values() for name in functions}
-    assert reached == _functions_naming_this_interpreter()
+    for name, test_file in _DRIVEN_IN_THEIR_OWN_PACKAGE.items():
+        text = (REPO_ROOT / test_file).read_text(encoding="utf-8")
+        assert name.split(".")[-1] in text and "planted" in text, (name, test_file)
+    assert reached | set(_DRIVEN_IN_THEIR_OWN_PACKAGE) == _functions_naming_this_interpreter()
+    assert not reached & set(_DRIVEN_IN_THEIR_OWN_PACKAGE)
 
 
 @pytest.mark.parametrize("command", sorted(_COMMANDS))

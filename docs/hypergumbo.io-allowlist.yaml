@@ -466,6 +466,25 @@ modules:
       primitive: importlib.import_module[dynamic]
       family: dynamic_import
       count: 1
+  hypergumbo_core.plugin_commands:
+    sites:
+    - function: plugin_command
+      primitive: importlib.metadata.entry_points
+      family: dynamic_import
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. Cli._main dispatches before it declares an analysis root; by the owner's
+        ruling of 2026-12-25 a plugin command declares its own.
+      zone: in_process
+      commands:
+      - <any>
+      purpose: 'SOCIAL: cli._main calls this for every command; for a built-in first word
+        it returns at once and nothing is listed or loaded. For any other first word it lists
+        the installed distributions'' entry points in the group hypergumbo.commands and loads
+        (imports) the one of that name, and cli._main hands it the rest of the argv. hypergumbo-social''s
+        `social` is the only one this repository registers. The import runs code of whatever
+        installed package registered the name: what is installed decides what runs, and core
+        checks nothing about it. Only the matching entry point is loaded'
   hypergumbo_core.run_status:
     sites:
     - function: _write_fd
@@ -1325,6 +1344,556 @@ modules:
       count: 1
       purpose: import the first-party module named in an internal table to compare a Literal
         against its documented values
+  hypergumbo_social.cli:
+    sites:
+    - function: _cmd_accept_delegation
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: user_config
+      commands:
+      - social accept-delegation FILE
+      purpose: 'SOCIAL: write the delegation chain read from FILE to <catalogue home>/social/delegation.json,
+        after check_chain found it names this agent key and is in date; it replaces the chain
+        accepted before'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+    - function: _cmd_delegate
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - social delegate AGENT_KEY --out FILE
+      purpose: 'SOCIAL: write the delegation this key has just signed for an agent key (JSON:
+        the new statement, then this key''s own chain; public keys, days and signatures, no
+        private key) to the file named with --out. An existing file is replaced without a
+        question. Without --out the text goes to stdout and nothing is written'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+    - function: _cmd_init
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      zone: user_config
+      commands:
+      - social init
+      purpose: 'SOCIAL: write the word person or agent to <catalogue home>/social/role, beside
+        the key create_identity has just made; create_identity raises first when a key already
+        exists, so this runs only for a new key'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+  hypergumbo_social.experiment:
+    sites:
+    - function: _copy_catalogue
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: tmp_artifact
+      commands:
+      - social dead-code REPO
+      - social evidence dead-code REPO
+      purpose: 'SOCIAL: make the directory `hypergumbo` inside the experiment''s temporary
+        directory: the catalogue home the child run reads'
+    - function: _copy_catalogue
+      primitive: shutil.copy2
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: tmp_artifact
+      commands:
+      - social dead-code REPO
+      - social evidence dead-code REPO
+      purpose: 'SOCIAL: copy each top-level regular file of the user''s catalogue home into
+        the temporary copy, unless it is one the experiment leaves out'
+    - function: _copy_catalogue
+      primitive: shutil.copytree
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. Copytree is called with symlinks=False, so a symlink BELOW the top level
+        is followed and its target's content is copied into the temporary directory (removed
+        afterwards); the function's docstring says symlinks are left out. By reading, not
+        run; not filed.
+      zone: tmp_artifact
+      commands:
+      - social dead-code REPO
+      - social evidence dead-code REPO
+      purpose: 'SOCIAL: copy each directory of the user''s catalogue home into that temporary
+        copy, leaving out `social/` (it holds the private key), top-level symlinks, and the
+        files the experiment is about'
+    - function: before_after
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: tmp_artifact
+      commands:
+      - social evidence dead-code REPO
+      purpose: 'SOCIAL: make the family''s channel directory inside the temporary copy'
+    - function: before_after
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: tmp_artifact
+      commands:
+      - social evidence dead-code REPO
+      purpose: 'SOCIAL: write the assertion under test, stamped provenance: community, into
+        the temporary copy under the name pull would install it as, for the after run; the
+        user''s catalogue home is not written'
+    - function: before_after
+      primitive: tempfile.TemporaryDirectory
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: tmp_artifact
+      commands:
+      - social evidence dead-code REPO
+      purpose: 'SOCIAL: the temporary directory (prefix hypergumbo-social-) holding the copy
+        of the catalogue home for the before and after runs; removed when the with block ends,
+        on an error too'
+    - function: run_dead_code
+      primitive: subprocess.run
+      family: process
+      count: 1
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: repo_inspection says read-only launches against the analysed
+        repo, and this child also writes the user''s cache; no zone names a nested hypergumbo
+        run.'
+      zone: repo_inspection
+      commands:
+      - social dead-code REPO
+      - social evidence dead-code REPO
+      purpose: 'SOCIAL: run hypergumbo''s own dead-code-maybe on the repository the user named,
+        twice per command (without, then with, the community files or the one assertion),
+        each time against a temporary copy of the catalogue home so the user''s own is not
+        changed. The child is a whole hypergumbo run: it reads the repository, writes hypergumbo''s
+        caches and starts whatever dead-code-maybe starts (those sites are listed under hypergumbo_core).
+        It starts in / because python -m puts the working directory first on sys.path'
+      target: <sys.executable> -m hypergumbo_core dead-code-maybe <REPO, made absolute> --format
+        json --seeds <SEEDS>; started in / (tool_path.neutral_directory), the environment
+        inherited with XDG_CONFIG_HOME set to the temporary copy
+    - function: without_community
+      primitive: tempfile.TemporaryDirectory
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: tmp_artifact
+      commands:
+      - social dead-code REPO
+      purpose: 'SOCIAL: the temporary directory (prefix hypergumbo-social-) holding two copies
+        of the catalogue home, one without the files that declare provenance: community and
+        one with them; removed when the with block ends'
+  hypergumbo_social.families:
+    sites:
+    - function: validate_overlay
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. The family loaders themselves were not re-read for this entry.
+      zone: tmp_artifact
+      commands:
+      - social publish
+      - social pull
+      - social adopt HASH
+      purpose: 'SOCIAL: write an overlay''s text to overlay.yaml in that temporary directory
+        so that hypergumbo''s own loader for the family reads it; the text is refused when
+        the loader refuses it. From pull and adopt the text is another person''s'
+    - function: validate_overlay
+      primitive: tempfile.TemporaryDirectory
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: tmp_artifact
+      commands:
+      - social publish
+      - social pull
+      - social adopt HASH
+      purpose: 'SOCIAL: a temporary directory (prefix hg-social-) for one file, removed when
+        the check ends'
+  hypergumbo_social.identity:
+    sites:
+    - function: create_identity
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_config
+      commands:
+      - social init
+      purpose: 'SOCIAL: make <catalogue home>/social with mode 0700 (and missing parents)'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+    - function: create_identity
+      primitive: os.fdopen[w]
+      family: fs_write
+      count: 1
+      zone: user_config
+      commands:
+      - social init
+      purpose: 'SOCIAL: write the new Ed25519 private key''s 32-byte seed, as hex, to that
+        file. The key is stored unencrypted: the file mode is its only protection'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+    - function: create_identity
+      primitive: os.open
+      family: fs_write
+      count: 1
+      zone: user_config
+      commands:
+      - social init
+      purpose: 'SOCIAL: create <catalogue home>/social/identity.key with O_CREAT|O_EXCL and
+        mode 0600; an existing key is never replaced (the function raises before this line,
+        and O_EXCL refuses again)'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+  hypergumbo_social.lists:
+    sites:
+    - function: _write_table
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: user_config
+      commands:
+      - social follow
+      - social unfollow
+      - social refuse (it also takes the key out of follows.toml)
+      - social unrefuse
+      - social relays add|remove
+      - social sources add|remove
+      - social adopt
+      - social unadopt
+      purpose: 'SOCIAL: make <catalogue home>/social with mode 0700 where missing'
+    - function: _write_table
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. The temporary name is fixed (<list>.tmp) and there is no lock: two social
+        commands writing the same list at once would share it. By reading; not filed.'
+      zone: user_config
+      commands:
+      - social follow
+      - social unfollow
+      - social refuse (it also takes the key out of follows.toml)
+      - social unrefuse
+      - social relays add|remove
+      - social sources add|remove
+      - social adopt
+      - social unadopt
+      purpose: 'SOCIAL: write the whole new list to a sibling file with the suffix .tmp; the
+        list is one of follows.toml, refused.toml, adopted.toml, relays.toml, sources.toml
+        in <catalogue home>/social. Each value is written with json.dumps, so a label cannot
+        start another table'
+    - function: _write_table
+      primitive: os.replace
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: user_config
+      commands:
+      - social follow
+      - social unfollow
+      - social refuse (it also takes the key out of follows.toml)
+      - social unrefuse
+      - social relays add|remove
+      - social sources add|remove
+      - social adopt
+      - social unadopt
+      purpose: 'SOCIAL: move the .tmp file over the list, so a reader sees the old list or
+        the new one, never half of one'
+  hypergumbo_social.mirrors:
+    sites:
+    - function: _git
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: user_cache
+      commands:
+      - social pull --from-git
+      purpose: 'SOCIAL: fetch the records of the relay mirrors and Git sources the user listed
+        into the cache; the only site of the package that contacts a remote during pull. The
+        system and global git configuration are switched off, as are hooks, submodules and
+        the terminal prompt, and every protocol but https and file; a rewritten upstream history
+        is refused. git is resolved by mirrors.outside_git (core''s tool_path: a PATH without
+        relative entries) and, given no directory, started in /'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. INV-raram: before 02d9ad5d6 this launch named git by bare name, and
+        a run showed a git planted in a relative PATH entry of the typed-in directory being
+        started. STILL OPEN there: a PATH entry that is absolute and inside the typed-in directory,
+        for pull, which declares no repository. ZONE QUESTION: the launch reaches the network
+        as well as the cache; no zone says ''a remote the user listed''.'
+      target: 'git (resolved outside, by absolute path) -c protocol.allow=never -c protocol.https.allow=always
+        -c protocol.file.allow=always -c submodule.recurse=false -c core.hooksPath=/dev/null,
+        then one of: clone --quiet --no-recurse-submodules -- <URL> <cache>/mirrors/<hash>.partial;
+        fetch --quiet origin HEAD; merge-base --is-ancestor HEAD FETCH_HEAD; reset --quiet
+        --hard FETCH_HEAD. Remote: each https:// or file:// URL in relays.toml (mirror) and
+        sources.toml'
+    - function: sync_mirror
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_cache
+      commands:
+      - social pull --from-git
+      purpose: 'SOCIAL: make $XDG_CACHE_HOME/hypergumbo/social/mirrors where missing'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+    - function: sync_mirror
+      primitive: os.replace
+      family: fs_write
+      count: 1
+      zone: user_cache
+      commands:
+      - social pull --from-git
+      purpose: 'SOCIAL: move the finished clone from .partial to its place, so a half clone
+        is never read as a mirror'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+    - function: sync_mirror
+      primitive: shutil.rmtree
+      family: fs_write
+      count: 1
+      zone: user_cache
+      commands:
+      - social pull --from-git
+      purpose: 'SOCIAL: remove a leftover <cache>/mirrors/<16 hex of the URL''s SHA-256>.partial
+        from an interrupted clone before cloning again. The path is built from the cache root
+        and a hash, never from the URL''s text'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+  hypergumbo_social.publish:
+    sites:
+    - function: write_to_dir
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - social publish --to-dir DIR
+      - social evidence dead-code REPO --to-dir DIR
+      - social publish and social evidence dead-code, --via-tor too (a copy in the local store)
+      - social pull (the local store)
+      purpose: 'SOCIAL: make the record''s directory under the root given: feeds/<author key>/
+        or evidence/<assertion hash>/. Both names are checked to be 64 hex characters before
+        a record gets here (envelope.py and evidence.py, by reading)'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: one site, two zones. The root is the directory the user
+        named with --to-dir (user_out, which the entry carries) or the local store $XDG_CACHE_HOME/hypergumbo/social/store
+        (user_cache).'
+    - function: write_to_dir
+      primitive: '*.write_bytes'
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - social publish --to-dir DIR
+      - social evidence dead-code REPO --to-dir DIR
+      - social publish and social evidence dead-code, --via-tor too (a copy in the local store)
+      - social pull (the local store)
+      purpose: 'SOCIAL: write one signed record as <its SHA-256>.json in that directory, unless
+        the same bytes are already there. Two roots reach this site: the directory the user
+        named with --to-dir, and the local store, where publish keeps a copy and pull keeps
+        every record its collection accepted'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: one site, two zones, as for the mkdir beside it (--to-dir
+        is user_out; the store $XDG_CACHE_HOME/hypergumbo/social/store is user_cache).'
+  hypergumbo_social.pull:
+    sites:
+    - function: _remove_unfollowed
+      primitive: '*.unlink'
+      family: fs_write
+      count: 2
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. The keep rule compares the first 8 hex characters of the author key,
+        a prefix and not the key, and a file is matched by its name alone: one the user made
+        with such a name, or one whose provenance line the user removed to vouch for it, is
+        deleted like any other. By reading, not run; not filed.'
+      zone: user_config
+      commands:
+      - social pull
+      purpose: 'SOCIAL: delete installed files named 00-social--*.yaml from the family channel
+        directories of the catalogue home: those a refused key signed, and those whose author
+        prefix is no followed key''s, unless the policy or an adoption admits them. Only that
+        name pattern in those directories is touched'
+    - function: install
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+      zone: user_config
+      commands:
+      - social pull
+      - social adopt HASH
+      purpose: 'SOCIAL: make the family''s channel directory in the catalogue home (io_primitives.d,
+        for one) where missing'
+    - function: install
+      primitive: '*.write_text'
+      family: fs_write
+      count: 1
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. This is the site through which other people's text reaches the analysis.
+        WI-hudap (a field allowlist per family) is the open work on what that text may hold.
+      zone: user_config
+      commands:
+      - social pull
+      - social adopt HASH
+      purpose: 'SOCIAL: install an overlay another person signed: write its text, stamped
+        provenance: community, to <catalogue home>/<channel>/00-social--<author, 8 hex>--<assertion,
+        8 hex>.yaml, after validate_overlay loaded it and the policy admitted it (pull) or
+        the user named it by hash (adopt). From then on every hypergumbo analysis on this
+        machine loads that file as a community file: it may add findings and may not make
+        a verdict cleaner (ADR-0061 ruling 2). A file of that name whose provenance line the
+        user removed is left as it is'
+  hypergumbo_social.relay.server:
+    sites:
+    - function: RelayStore._git
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: user_out
+      commands:
+      - hypergumbo-social-relay (the relay operator's program; no `hypergumbo` subcommand
+        reaches it)
+      purpose: 'SOCIAL: keep the relay''s accepted records in a git repository (init once,
+        then add and commit each batch) and push each batch to the remote the operator named
+        with --mirror-remote. git is resolved by mirrors.outside_git and started in the store,
+        with the operator''s own git configuration (the push needs its credentials)'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. INV-raram: before 02d9ad5d6 this launch named git by bare name. ZONE
+        QUESTION: no zone describes a relay operator''s store or its listening socket; user_out
+        is the nearest (the directory the operator named with --repo).'
+      target: 'git (resolved outside, by absolute path) -c user.name=<fixed> -c user.email=<fixed>
+        -c commit.gpgsign=false, then one of: init --quiet; add -- feeds evidence; diff --cached
+        --name-only -- feeds evidence; commit --quiet -m ''batch: N record(s)''; push --quiet
+        <--mirror-remote> HEAD; all in the --repo directory'
+    - function: RelayStore._init_repo
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - hypergumbo-social-relay (the relay operator's program; no `hypergumbo` subcommand
+        reaches it)
+      purpose: 'SOCIAL: make the directory the operator named with --repo where missing; git
+        init follows when it holds no .git'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: no zone describes a relay operator''s store or its listening
+        socket; user_out is the nearest (the directory the operator named with --repo).'
+    - function: RelayStore.accept
+      primitive: '*.mkdir'
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - hypergumbo-social-relay (the relay operator's program; no `hypergumbo` subcommand
+        reaches it)
+      purpose: 'SOCIAL: make feeds/<author key>/ or evidence/<assertion hash>/ in the store,
+        for a record that passed the relay''s checks and its size and daily caps'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: no zone describes a relay operator''s store or its listening
+        socket; user_out is the nearest (the directory the operator named with --repo).'
+    - function: RelayStore.accept
+      primitive: '*.write_bytes'
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - hypergumbo-social-relay (the relay operator's program; no `hypergumbo` subcommand
+        reaches it)
+      purpose: 'SOCIAL: write the accepted record first to .git/incoming-<pid>-<thread id>
+        in the store, where the batch commit does not look'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: no zone describes a relay operator''s store or its listening
+        socket; user_out is the nearest (the directory the operator named with --repo).'
+    - function: RelayStore.accept
+      primitive: os.replace
+      family: fs_write
+      count: 1
+      zone: user_out
+      commands:
+      - hypergumbo-social-relay (the relay operator's program; no `hypergumbo` subcommand
+        reaches it)
+      purpose: 'SOCIAL: move the record to its place under feeds/ or evidence/, so the batch
+        commit never stages a half-written one'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: no zone describes a relay operator''s store or its listening
+        socket; user_out is the nearest (the directory the operator named with --repo).'
+    - function: main
+      primitive: '*.serve_forever'
+      family: server
+      count: 1
+      zone: user_out
+      commands:
+      - hypergumbo-social-relay (the relay operator's program; no `hypergumbo` subcommand
+        reaches it)
+      purpose: 'SOCIAL: serve until interrupted; a second thread commits and pushes a batch
+        every --batch-seconds (3600 unless given)'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: no zone describes a relay operator''s store or its listening
+        socket; user_out is the nearest (the directory the operator named with --repo).'
+    - function: make_server
+      primitive: http.server.ThreadingHTTPServer
+      family: server
+      count: 1
+      zone: user_out
+      commands:
+      - hypergumbo-social-relay (the relay operator's program; no `hypergumbo` subcommand
+        reaches it)
+      purpose: 'SOCIAL: bind an HTTP server to --host and --port (127.0.0.1:8080 unless the
+        operator says otherwise). It answers POST /envelope with a status and one line and
+        every GET with 404; its log lines hold the request line and the status, never the
+        client''s address'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: no zone describes a relay operator''s store or its listening
+        socket; user_out is the nearest (the directory the operator named with --repo). That
+        an onion service stands in front of it is the operator''s setup, which this code does
+        not check.'
+  hypergumbo_social.socks5:
+    sites:
+    - function: <module>
+      primitive: http.client.HTTPConnection
+      family: network
+      count: 1
+      zone: in_process
+      commands:
+      - import of hypergumbo_social.socks5 (social publish, social evidence dead-code)
+      purpose: 'SOCIAL: the class statement of SocksHTTPConnection, a subclass of http.client.HTTPConnection
+        whose connect() calls open_tunnel; the statement opens no connection, and an instance
+        connects only through open_tunnel, listed beside it. Plain HTTP inside the tunnel:
+        the onion connection is what encrypts and authenticates, and the record is signed'
+      note: agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner.
+    - function: open_tunnel
+      primitive: socket.create_connection
+      family: network
+      count: 1
+      zone: user_out
+      commands:
+      - social publish --via-tor
+      - social evidence dead-code REPO --via-tor
+      purpose: 'SOCIAL: open a TCP connection to the SOCKS5 proxy and ask it to connect to
+        one relay the user listed; the signed record is then POSTed through it. The relay''s
+        name goes to the proxy as a name (no DNS lookup of it here), with a fresh random username
+        and password so that Tor uses a circuit of its own. Nothing is sent without --via-tor'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. ZONE QUESTION: data leaves the machine for relays the user listed, and
+        no zone says that; user_out is the nearest.'
+      target: the SOCKS5 proxy named with --socks (127.0.0.1:9050, Tor's, unless given), and
+        through it port 80 of each onion address in relays.toml
   hypergumbo_tracker.cache:
     zone: dev_zone
     commands:

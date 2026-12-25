@@ -14,7 +14,8 @@ answers the question mechanically, in two halves with opposite blind spots.
 
 ``--static`` (per PR, ~5 s; stdlib + PyYAML, imports nothing from hypergumbo,
 like the allowlist gate): an AST call graph over ``packages/*/src`` (the
-tracker package excluded: its entries name tracker commands). For each entry,
+tracker package and the social plugin excluded: their entries name commands of
+their own, see :data:`EXCLUDED_PACKAGES`). For each entry,
 the subcommands whose graph reaches the entry's function must equal the ones
 the entry lists. It sees branches no run takes; it cannot see a runtime
 condition (a flag value, ``dry_run=True``), so where the graph over-reaches a
@@ -93,7 +94,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ALLOWLIST = REPO_ROOT / "docs" / "hypergumbo.io-allowlist.yaml"
 TRACE_SUPPORT = REPO_ROOT / "scripts" / "allowlist_trace"
 CLI_MODULE = "hypergumbo_core.cli"
-EXCLUDED_PACKAGES = ("hypergumbo-tracker",)
+#: Packages with commands of their own, which the core parser does not hold
+#: and whose code core never imports: the tracker (``hypergumbo-tracker X``)
+#: and the social plugin (``hypergumbo social X``, reached only through an
+#: entry point, which no static graph follows). They are left out of the
+#: graph, and their entries' ``commands`` are a reviewed statement this gate
+#: does not judge. Left in, a method either defines under a rare name is where
+#: every such call in core on an unknown receiver resolves (``x.flush()`` to
+#: the relay store's ``flush``), and every core command "reaches" its sites.
+EXCLUDED_PACKAGES = ("hypergumbo-tracker", "hypergumbo-social")
+EXCLUDED_MODULES = tuple(name.replace("-", "_") for name in EXCLUDED_PACKAGES)
 
 ANALYSIS = frozenset(
     "sketch survey slice search routes explain symbols test-coverage "
@@ -586,7 +596,7 @@ def load_entries(path: Path) -> list[Entry]:
     doc = yaml.safe_load(path.read_text(encoding="utf-8"))
     out = []
     for module, block in doc["modules"].items():
-        if not module.startswith("hypergumbo") or module.startswith("hypergumbo_tracker"):
+        if not module.startswith("hypergumbo") or module.startswith(EXCLUDED_MODULES):
             continue
         for site in block.get("sites", []):
             out.append(Entry(module=module, function=site["function"], primitive=site["primitive"],
