@@ -21,3 +21,19 @@
     fields:  # a1a4
       statement: "Installing a provenance: community frameworks file for an id hypergumbo ships never removes a match the shipped definition made."  # a1a4
       root_cause: "The merge rebuilds the definition from id, language and patterns and drops evidence and imports (as read by a sub-agent; not re-read)."  # a1a4
+- op: update  # 0254
+  at: '2026-12-25T01:42:17Z'  # 0254
+  by: agent  # 0254
+  actor: jgstern_agent  # 0254
+  clock: 2  # 0254
+  nonce: '0254'  # 0254
+  set: {}  # 0254
+  add:  # 0254
+    duplicate_of: [INV-vijat-pinif-puhud-razaf-bimid-mudaf-risin-zovub]  # 0254
+- op: discuss  # 6967
+  at: '2026-12-25T01:42:17Z'  # 6967
+  by: agent  # 6967
+  actor: jgstern_agent  # 6967
+  clock: 3  # 6967
+  nonce: '6967'  # 6967
+  message: "FOLDED into INV-vijat-pinif-puhud-razaf-bimid-mudaf-risin-zovub by the owner's decision of 2026-12-25, as its second member; its text and close condition are carried in a note there. An invariant has no wont_do status and only a person may set deleted, so this copy stays open with the duplicate link until the owner deletes it. Do not work on it here."  # 6967

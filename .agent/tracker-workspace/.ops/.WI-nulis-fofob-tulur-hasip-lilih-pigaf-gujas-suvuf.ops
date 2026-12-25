@@ -18,3 +18,12 @@
     pr_ref:  # 54d7
     description: "REPRO (2026-12-24, social branch merged with dev; scripts/license-headers differs from dev's only by its catalogue list): ./scripts/license-headers --fix rewrote the first line of docs/DEPLOYMENT.md and docs/adr/0021-tracker-federation.md from \"<!-- SPDX-License-Identifier: MPL-2.0 -->\" to \"<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->\" (I reverted both). Those are tracker documents and the tracker package is MPL-2.0. Not checked: whether dev's copy of the script does the same, and whether the check mode reports them.\nCLOSE WHEN: --fix leaves those two files unchanged (the script knows which documents belong to the tracker), with a test."  # 54d7
     fields: {}  # 54d7
+- op: update  # 8668
+  at: '2026-12-25T01:41:30Z'  # 8668
+  by: agent  # 8668
+  actor: jgstern_agent  # 8668
+  clock: 2  # 8668
+  nonce: '8668'  # 8668
+  set: {}  # 8668
+  add:  # 8668
+    tags: [splitting_hairs]  # 8668

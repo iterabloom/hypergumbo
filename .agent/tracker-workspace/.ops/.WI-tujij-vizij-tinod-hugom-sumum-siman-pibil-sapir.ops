@@ -18,3 +18,12 @@
     pr_ref:  # 7fb5
     description: "Two tests of packages/hypergumbo-social/tests cannot pass on the development machine, for reasons of the machine:\n- test_mirrors.py::test_rewritten_history_is_refused_and_cache_kept builds a rewritten mirror with git push --force into a bare repository in tmp_path. Every repository created on this machine has receive.denyNonFastForwards true (seen in a scratch repository's own config after git init), so the push is refused (exit 1). Left alone: that setting reads as a deliberate guard against forced pushes.\n- test_hygiene.py::test_built_wheel_contains_no_onion_address runs pip wheel --no-build-isolation; the venv has no hatchling.\nSo on this machine the code those tests hold (the refusal of a rewritten mirror; the wheel's contents) is not exercised, and a full-suite run of the social branch is never green here.\nCLOSE WHEN: each test either passes on this machine or is shown to run and pass somewhere that is recorded (the scheduled pipeline, once the branch is on dev), with the place named in the test's docstring."  # 7fb5
     fields: {}  # 7fb5
+- op: update  # 449b
+  at: '2026-12-25T01:41:30Z'  # 449b
+  by: agent  # 449b
+  actor: jgstern_agent  # 449b
+  clock: 2  # 449b
+  nonce: 449b  # 449b
+  set: {}  # 449b
+  add:  # 449b
+    tags: [splitting_hairs]  # 449b
