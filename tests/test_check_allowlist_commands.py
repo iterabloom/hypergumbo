@@ -145,6 +145,44 @@ def test_a_common_method_name_on_an_unknown_receiver_is_dropped_and_counted(tmp_
     assert g.dropped["run"] == 1
 
 
+def test_a_package_with_commands_of_its_own_is_outside_the_graph(tmp_path):
+    """The tracker and the social plugin name their own commands, and core imports
+    neither. Left in the graph, a method one of them defines under a rare name
+    (``flush``) is where every ``x.flush()`` in core on an unknown receiver
+    resolves, and each core command then "reaches" that package's sites."""
+    core = tmp_path / "packages" / "p" / "src" / "pkg"
+    core.mkdir(parents=True)
+    (core / "__init__.py").write_text("")
+    (core / "a.py").write_text("def entry(x):\n    x.flush()\n")
+    for package, name in (("hypergumbo-social", "hypergumbo_social"),
+                          ("hypergumbo-tracker", "hypergumbo_tracker")):
+        src = tmp_path / "packages" / package / "src" / name
+        src.mkdir(parents=True)
+        (src / "__init__.py").write_text("")
+        (src / "store.py").write_text("class Store:\n    def flush(self):\n        pass\n")
+    g = gate.build_graph(tmp_path)
+    reached = gate.reach(g.edges, ["pkg.a:entry"])
+    assert not any(unit.startswith(("hypergumbo_social", "hypergumbo_tracker"))
+                   for unit in reached), reached
+
+
+def test_the_entries_of_such_a_package_are_not_judged_here(tmp_path):
+    allow = tmp_path / "allow.yaml"
+    allow.write_text(textwrap.dedent("""\
+        modules:
+          hypergumbo_core.x:
+            sites:
+            - {function: f, primitive: p, commands: [sketch]}
+          hypergumbo_social.cli:
+            sites:
+            - {function: g, primitive: p, commands: [social init]}
+          hypergumbo_tracker.cli:
+            sites:
+            - {function: h, primitive: p, commands: ['tracker:add']}
+        """))
+    assert [e.module for e in gate.load_entries(allow)] == ["hypergumbo_core.x"]
+
+
 # --- subcommands and command strings ------------------------------------------
 
 

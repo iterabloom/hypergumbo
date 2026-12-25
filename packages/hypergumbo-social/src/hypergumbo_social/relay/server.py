@@ -73,6 +73,7 @@ import yaml
 
 from ..envelope import KIND, KIND_EVIDENCE, Envelope, EnvelopeError, mirror_path, parse, serialize
 from ..families import accepted_families
+from ..mirrors import outside_git
 
 __all__ = ["RelayStore", "main", "make_server"]
 
@@ -109,10 +110,12 @@ class RelayStore:
 
     def _git(self, *args: str) -> str:
         name, email = _COMMIT_IDENTITY
-        done = subprocess.run(  # noqa: S603  # nosec B603 B607 - fixed argv, no shell
-            ["git", "-c", f"user.name={name}", "-c", f"user.email={email}",  # noqa: S607
+        # Resolved outside the store, never by bare name: see mirrors.outside_git.
+        git, env = outside_git(os.environ)
+        done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
+            [git, "-c", f"user.name={name}", "-c", f"user.email={email}",
              "-c", "commit.gpgsign=false", *args],
-            cwd=self.repo, capture_output=True, text=True, check=False)
+            cwd=self.repo, env=env, capture_output=True, text=True, check=False)
         if done.returncode != 0:
             raise OSError((done.stderr or done.stdout).strip())
         return done.stdout
