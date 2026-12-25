@@ -1094,7 +1094,7 @@ modules:
       zone: user_config
       commands:
       - social init
-      purpose: 'SOCIAL: user_config wrapper: create <catalogue home>/social/identity.key with
+      purpose: 'SOCIAL: user_config wrapper: create <catalogue home>/social/identity.private.key with
         O_CREAT|O_EXCL and mode 0600 in one call; an existing key is never replaced (identity.create_identity
         raises before this line, and O_EXCL refuses again) and a symlink there is not followed'
       note: 'agent-reviewed 2026-12-25 (Claude worker, from the code as written with this
