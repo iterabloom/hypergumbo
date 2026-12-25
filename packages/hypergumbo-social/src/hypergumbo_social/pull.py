@@ -346,8 +346,6 @@ def install(
             banned.add(installed_name(envelope))
             continue
         target = home / str(channel(envelope["family"])) / installed_name(envelope)
-        if (author, sha) in withdrawn:
-            gone.add(target)
         trusted = is_followed(envelope, followed)
         if not trusted and (sha not in extra or sha in placed):
             report.not_followed += 1
@@ -355,6 +353,14 @@ def install(
         family = envelope["family"]
         label = f"{signed_by(envelope)}/{sha[:8]} ({shown_family(family)})"
         if (author, sha) in withdrawn:
+            # Only here, after follow, adoption or policy admitted it: the
+            # retraction is then the one reason its file goes or, vouched for,
+            # stays. A withdrawn record nothing admits is not in ``gone``, and
+            # its file is treated as any unfollowed author's is. Put in
+            # ``gone`` before that test, a retraction KEPT a vouched-for file
+            # of an author the reader had unfollowed, which unfollowing alone
+            # removes: a record from the network deciding that a file stays.
+            gone.add(target)
             report.withdrawn.append(label)
             continue
         placed.add(sha)
