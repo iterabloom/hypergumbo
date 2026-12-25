@@ -64,7 +64,9 @@ try:
 except ImportError:  # pragma: no cover - py3.10 fallback
     import tomli as tomllib
 
-__all__ = ["Policy", "Rule", "decide", "describe_policy", "load_policy", "passes"]
+__all__ = [
+    "Policy", "Rule", "contradicts", "decide", "describe_policy", "load_policy", "passes",
+]
 
 LEVELS = tuple(DISCLOSURE)  # minimal ... full, in order
 
@@ -169,6 +171,12 @@ def passes(rule: Rule, record: Envelope, assertion: Envelope) -> bool:
 def _lost_a_true_finding(record: Envelope) -> bool:
     counts = record["observations"]["counts"]
     return counts is not None and counts["true_findings_lost"][0] >= 1
+
+
+def contradicts(record: Envelope) -> bool:
+    """Whether a record speaks against its assertion: its signer concluded so,
+    or it observed a true finding lost."""
+    return record["conclusion"] == "contradicts" or _lost_a_true_finding(record)
 
 
 def decide(
