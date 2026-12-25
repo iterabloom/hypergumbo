@@ -35,7 +35,7 @@ def home(xdg):
     home = catalogue_home()
     (home / "frameworks.d").mkdir(parents=True)
     (home / "social").mkdir()
-    (home / "social" / "identity.key").write_text("secret\n")
+    (home / "social" / "identity.private.key").write_text("secret\n")
     (home / "frameworks.d" / "00-social--aaaaaaaa--pulled.yaml").write_text(PULLED)
     (home / "frameworks.d" / "00-social--bbbbbbbb--vouched.yaml").write_text(VOUCHED)
     (home / "frameworks.d" / "mine.yaml").write_text("id: mine\n")

@@ -8,7 +8,7 @@ import threading
 import pytest
 
 from hypergumbo_social import cli
-from hypergumbo_social.paths import catalogue_home, identity_path
+from hypergumbo_social.paths import catalogue_home, identity_path, public_key_path
 from hypergumbo_social.relay.server import RelayStore, make_server
 
 from social_helpers import sample_overlay
@@ -38,6 +38,44 @@ def test_init_whoami_and_second_init(xdg, capsys):
     assert run(capsys, "whoami")[1].splitlines()[0] == key
     code, _, err = run(capsys, "init")
     assert code == 2 and "already exists" in err
+
+
+def test_init_says_which_file_is_private_and_writes_the_public_one(xdg, capsys):
+    code, out, _ = run(capsys, "init")
+    lines = out.splitlines()
+    key = lines[-1]
+    assert code == 0 and len(key) == 64
+    assert str(identity_path()) in lines[0] and "PRIVATE" in lines[0] and "never" in lines[0]
+    assert str(public_key_path()) in lines[1] and "public" in lines[1]
+    assert public_key_path().read_text(encoding="ascii") == key + "\n"
+    assert identity_path().read_text(encoding="ascii").strip() not in out
+
+
+def test_an_agent_init_names_both_files_too(xdg, capsys):
+    code, out, _ = run(capsys, "init", "--agent")
+    lines = out.splitlines()
+    assert code == 0 and "PRIVATE" in lines[0] and "(agent key)" in lines[0]
+    assert public_key_path().read_text(encoding="ascii").strip() == lines[2]
+    assert "accept-delegation" in lines[-1]
+
+
+def test_every_command_that_needs_the_key_refuses_one_under_the_old_name(xdg, capsys):
+    run(capsys, "init")
+    new = identity_path()
+    old = new.with_name("identity.key")
+    new.rename(old)
+    public_key_path().unlink()
+    before = old.read_bytes()
+    for argv in (["whoami"], ["init"], ["init", "--agent"],
+                 ["delegate", "ab" * 32]):
+        code, out, err = run(capsys, *argv)
+        assert code == 2, argv
+        assert f"mv {old} {new}" in err, argv
+        assert before.decode().strip() not in out + err, argv
+    assert old.read_bytes() == before
+    assert not new.exists() and not public_key_path().exists()
+    old.rename(new)
+    assert run(capsys, "whoami")[0] == 0
 
 
 def test_whoami_without_identity_is_a_usage_error(xdg, capsys):
