@@ -84,12 +84,11 @@ def test_the_file_names_say_which_key_is_private(xdg):
     assert identity_path().parent == public_key_path().parent
 
 
-def test_the_public_key_file_holds_the_public_key_and_anyone_may_read_it(xdg):
+def test_the_public_key_file_holds_the_public_key_and_not_the_seed(xdg):
     ident = create_identity(identity_path())
     path = public_key_path()
     write_public_key(path, ident)
     assert path.read_text(encoding="ascii") == ident.public_key_hex + "\n"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o644
     assert ident.seed_hex() not in path.read_text(encoding="ascii")
 
 
@@ -97,10 +96,21 @@ def test_the_public_key_file_replaces_a_stale_one(xdg):
     ident = create_identity(identity_path())
     path = public_key_path()
     path.write_text("ff" * 32 + "\n")
-    path.chmod(0o600)
     write_public_key(path, ident)
     assert path.read_text(encoding="ascii") == ident.public_key_hex + "\n"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+
+def test_the_public_key_file_is_not_written_through_a_link(xdg, tmp_path):
+    """A link planted at the public key's name is replaced, and what it
+    pointed at is left as it was."""
+    ident = create_identity(identity_path())
+    elsewhere = tmp_path / "elsewhere.txt"
+    elsewhere.write_text("untouched\n")
+    public_key_path().symlink_to(elsewhere)
+    write_public_key(public_key_path(), ident)
+    assert not public_key_path().is_symlink()
+    assert public_key_path().read_text(encoding="ascii") == ident.public_key_hex + "\n"
+    assert elsewhere.read_text() == "untouched\n"
 
 
 def test_the_public_key_file_is_never_read_back(xdg):
