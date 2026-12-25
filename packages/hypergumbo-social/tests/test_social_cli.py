@@ -100,7 +100,7 @@ def test_publish_refuses_a_malformed_overlay(xdg, tmp_path, capsys):
     src.write_text("- not a mapping\n")
     code, _, err = run(capsys, "publish", str(src), "--family", "frameworks", *APPLY,
                        "--to-dir", str(tmp_path / "m"), "--yes")
-    assert code == 2 and "does not load" in err
+    assert code == 2 and "bad-shape" in err
 
 
 def test_publish_via_tor_needs_relays_then_reports_each(xdg, tmp_path, capsys):

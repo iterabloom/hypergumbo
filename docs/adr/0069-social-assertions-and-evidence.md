@@ -532,6 +532,43 @@ unchanged.
   Readers reject a malformed or unsorted list, a duplicate, a tier other than
   `community`, `yours` or `in_repo`, and any key besides the ones above.
 
+### What a shared file may hold (2026-12-24)
+
+Approved by the owner as "a field allowlist per shared catalogue family". The
+publisher is the attacker: text in a pulled file can reach output an AI agent
+reads, and so can an error that quotes the file. `fields.py` holds the
+allowlist as data. A key that is not in it, or a value without the shape
+written there, refuses the whole file; nothing is stripped, because the
+assertion's hash covers the payload as signed.
+
+| Family | Keys a shared file may hold (besides `provenance`) |
+| --- | --- |
+| `frameworks` | `id` (a shipped framework file's, not a convention file's), `language`, `patterns`: `concept` (one the shipped files use), `decorator`, `base_class`, `parent_base_class`, `annotation`, `parameter_type`, `adopts`, `extract_path`, `extract_method`, `usage` (`kind`, `name`, `position`), `extract` (`path`, `method`; no `literal:`) |
+| `dataflow_patterns` | `language`, `library_patterns`: `match`, `access_mode` |
+| `library_signatures` | `language`, `signatures`, `package_variables`, `tuple_returns`, `member_types` |
+| `function_summaries` | `summaries`: `function`, `param_to_return`, `param_to_self`, `mutates_self`, `side_effect` |
+| `taint_sources` | `taint_label` (a shipped one), `sources`: `module`, `functions`, `methods`, `return_tainted`, `argument_tainted`, `start_at` |
+| `taint_sinks` | `zone` (a shipped one), `sinks`: `module`, `functions`, `methods` |
+| `taint_sanitizers` | `transforms`: `input_taint`, `output_taint` (shipped labels), `functions` |
+| `io_primitives` | `language`, the boundary names, and in a row `module`, `functions`, `methods`, `attributes`, `simultaneous`, `boundary_ruling`, `abstains_to`, `requires_target_kind`, `returns_handle`, `resource_naming` |
+
+- **Every string** is printable ASCII without whitespace: a name of at most 80
+  characters, a pattern of at most 200 that compiles and repeats no group that
+  holds a repetition, or a word of a closed vocabulary read from core.
+- **Every document** is one YAML document without anchors, aliases, duplicate
+  keys, non-string keys (but the argument indices of `function_summaries`) or
+  tags beyond YAML's core ones, with a bounded size and depth.
+- **A refusal holds nothing of the file**: the family, a reason code, a fixed
+  sentence, and a location made of allowlisted key names and counts. The
+  loader's own message is shown only to the author, at `publish`.
+- **Where it holds**: inside `families.validate_overlay`, so `publish`, `pull`,
+  `adopt` and `evidence dead-code` all pass through it. `pull` checks the
+  payload as signed, before re-emitting it hides a duplicate key or an alias.
+- **What it does not close**: a name or a pattern can still spell words, no
+  name is tied to the package in `applies_to`, and a file copied into the
+  catalogue home by hand, or installed before this rule, is read by core
+  without it.
+
 ### Rollout step 4
 
 Measuring (who contributes, how much evidence accumulates, how often it

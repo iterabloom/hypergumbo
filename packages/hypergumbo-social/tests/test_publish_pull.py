@@ -16,7 +16,7 @@ from hypergumbo_social.paths import catalogue_home
 from hypergumbo_social.publish import PublishError, prepare, write_to_dir
 from hypergumbo_social.pull import PREFIX, PullReport, collect, install, installed_name, merge
 
-from social_helpers import SAMPLE_FILES, sample_overlay
+from social_helpers import SAMPLE_OVERLAYS, sample_overlay
 from social_helpers import APPLIES, clean_scan, new_identity, summary_overlay
 
 
@@ -32,7 +32,7 @@ def _pull(roots, followed, home):
     return install(envelopes, set(followed), home, report)
 
 
-@pytest.mark.parametrize("family", sorted(SAMPLE_FILES))
+@pytest.mark.parametrize("family", sorted(SAMPLE_OVERLAYS))
 def test_publish_each_family_and_republish_is_a_noop(tmp_path, family):
     ident = new_identity()
     env = _publish(tmp_path, ident, family, sample_overlay(family))
@@ -145,10 +145,10 @@ def test_payload_that_stops_loading_once_stamped_is_rejected(xdg, tmp_path, monk
     env = _publish(tmp_path, ident, "function_summaries", summary_overlay("zz.x"))
     write_to_dir(env, tmp_path / "m")
 
-    def refuse(family, text):
+    def refuse(family, payload):
         raise OverlayError("nope")
 
-    monkeypatch.setattr("hypergumbo_social.pull.validate_overlay", refuse)
+    monkeypatch.setattr("hypergumbo_social.pull.community_text", refuse)
     report = _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
     assert report.installed == [] and "nope" in report.rejected[0]
 
@@ -198,7 +198,7 @@ def test_pull_changes_the_survey_cache_key(xdg, tmp_path):
     assert analysis_channel_token() != before
 
 
-@pytest.mark.parametrize("family", sorted(SAMPLE_FILES))
+@pytest.mark.parametrize("family", sorted(SAMPLE_OVERLAYS))
 def test_pulled_files_sort_before_the_users_own(xdg, tmp_path, family):
     """The landing ruling rests on this: lowest precedence first, so the user wins."""
     ident = new_identity()
@@ -235,17 +235,18 @@ def test_pulled_files_of_every_family_named_by_key_are_read(xdg, tmp_path):
     _config_cache.clear()
     load_library_signatures.cache_clear()
     shipped_flask = framework_patterns.load_framework_patterns("flask")
+    shipped_bottle = framework_patterns.load_framework_patterns("bottle")
     shipped_rows = len(get_dataflow_config("python").library_patterns)
     framework_patterns.clear_pattern_cache()
     _config_cache.clear()
 
     ident = new_identity()
     overlays = [
-        ("frameworks", sample_overlay("frameworks").replace("id: flask", "id: zzsocialfw")),
+        ("frameworks", sample_overlay("frameworks").replace("id: flask", "id: bottle")),
         ("frameworks", "id: flask\nlanguage: python\npatterns:\n"
-                       "  - concept: zz_pulled\n    decorator: '^zz$'\n"),
+                       "  - concept: middleware\n    decorator: '^zz$'\n"),
         ("dataflow_patterns", "language: python\nlibrary_patterns:\n"
-                              "  - pattern: 'zz_social'\n    access_mode: mutate\n"),
+                              "  - match: 'zz_social'\n    access_mode: mutate\n"),
         ("library_signatures", "language: go\nsignatures:\n  zz.Social: zz.T\n"),
     ]
     for i, (family, text) in enumerate(overlays):
@@ -253,13 +254,15 @@ def test_pulled_files_of_every_family_named_by_key_are_read(xdg, tmp_path):
         write_to_dir(env, tmp_path / "m")
     _pull([tmp_path / "m"], {ident.public_key_hex}, catalogue_home())
     try:
-        assert framework_patterns.load_framework_patterns("zzsocialfw") is not None
+        bottle = framework_patterns.load_framework_patterns("bottle")
+        assert bottle is not None and shipped_bottle is not None
+        assert len(bottle.patterns) > len(shipped_bottle.patterns)
         flask = framework_patterns.load_framework_patterns("flask")
         assert flask is not None and shipped_flask is not None
-        assert [p.concept for p in flask.patterns] == [
-            *(p.concept for p in shipped_flask.patterns), "zz_pulled"]
+        assert [p.decorator for p in flask.patterns] == [
+            *(p.decorator for p in shipped_flask.patterns), "^zz$"]
         rows = get_dataflow_config("python").library_patterns
-        assert len(rows) == shipped_rows + 1 and rows[-1]["pattern"] == "zz_social"
+        assert len(rows) == shipped_rows + 1 and rows[-1]["match"] == "zz_social"
         assert load_library_signatures("go")["zz.Social"] == "zz.T"
     finally:
         framework_patterns.clear_pattern_cache()

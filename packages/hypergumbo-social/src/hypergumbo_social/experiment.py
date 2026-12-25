@@ -12,7 +12,7 @@ temporary ``XDG_CONFIG_HOME`` whose catalogue home is a copy of the user's own
 (every ``<family>.d`` channel and file, minus the ``social/`` directory, which
 holds the signing key and is not a catalogue). The copy leaves out the file
 ``pull`` would install for this assertion, if the user has it; the second run
-adds it back exactly as ``pull`` installs it (``families.stamp_community``,
+adds it back exactly as ``pull`` installs it (``families.community_text``,
 named by ``pull.installed_name``). The user's real catalogue home is never
 written. The results cache is the user's own: its key covers the channel
 files, so the two runs cannot share an entry by mistake.
@@ -69,7 +69,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
 
 from .applies_to import normalize_name
 from .envelope import Envelope
-from .families import stamp_community
+from .families import community_text
 
 __all__ = [
     "ExperimentError",
@@ -233,8 +233,10 @@ def before_after(
     ``home`` is the user's catalogue home, ``channel`` the family's channel
     directory name in it and ``file_name`` the name ``pull`` installs the
     assertion under. ``known`` names stored assertions by the sha256 of their
-    installed text, for :func:`catalogue_files`.
+    installed text, for :func:`catalogue_files`. A payload ``pull`` would
+    refuse raises ``families.OverlayError`` before anything runs.
     """
+    text = community_text(assertion["family"], assertion["payload"])
     outcome = Outcome()
     with tempfile.TemporaryDirectory(prefix="hypergumbo-social-") as tmp:
         config = Path(tmp) / "config"
@@ -245,7 +247,7 @@ def before_after(
         outcome.before = _labels(runner(repo, config, seeds))
         target = catalogue / channel / file_name
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(stamp_community(assertion["payload"]), encoding="utf-8")
+        target.write_text(text, encoding="utf-8")
         outcome.after = _labels(runner(repo, config, seeds))
     return outcome
 

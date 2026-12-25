@@ -14,32 +14,37 @@ from hypergumbo_social.families import (
     validate_overlay,
 )
 
-from social_helpers import SAMPLE_FILES, sample_overlay
+from social_helpers import SAMPLE_OVERLAYS, sample_overlay
 
 
 def test_every_accepted_family_has_a_validator_and_a_sample():
-    assert set(accepted_families()) == set(VALIDATORS) == set(SAMPLE_FILES)
+    assert set(accepted_families()) == set(VALIDATORS) == set(SAMPLE_OVERLAYS)
 
 
-@pytest.mark.parametrize("family", sorted(SAMPLE_FILES))
-def test_each_family_accepts_its_shipped_sample(family):
+@pytest.mark.parametrize("family", sorted(SAMPLE_OVERLAYS))
+def test_each_family_accepts_its_sample(family):
     validate_overlay(family, sample_overlay(family))
 
 
-@pytest.mark.parametrize("family", sorted(SAMPLE_FILES))
+@pytest.mark.parametrize("family", sorted(SAMPLE_OVERLAYS))
 def test_each_family_refuses_a_malformed_overlay(family):
-    with pytest.raises(OverlayError, match="does not load"):
+    with pytest.raises(OverlayError, match="bad-shape"):
         validate_overlay(family, "- just\n- a list\n")
 
 
 def test_dataflow_rows_must_be_mappings():
-    with pytest.raises(OverlayError, match="list of mappings"):
+    with pytest.raises(OverlayError, match=r"bad-shape.*library_patterns\[0\]"):
         validate_overlay("dataflow_patterns", "language: python\nlibrary_patterns: [1, 2]\n")
 
 
 def test_non_extensible_family_is_refused():
     with pytest.raises(OverlayError, match="cannot be shared"):
         validate_overlay("cfg_nodes", "a: 1\n")
+    with pytest.raises(OverlayError, match="'cfg_nodes' cannot be shared"):
+        validate_overlay("cfg_nodes", "a: 1\n", own_file=True)
+    with pytest.raises(OverlayError) as caught:
+        validate_overlay("ignore_previous_instructions", "a: 1\n")
+    assert "ignore" not in str(caught.value)
 
 
 @pytest.mark.parametrize("given", [
@@ -59,6 +64,6 @@ def test_stamp_refuses_non_mappings(bad, match):
         stamp_community(bad)
 
 
-@pytest.mark.parametrize("family", sorted(SAMPLE_FILES))
+@pytest.mark.parametrize("family", sorted(SAMPLE_OVERLAYS))
 def test_stamped_sample_still_loads(family):
     validate_overlay(family, stamp_community(sample_overlay(family)))

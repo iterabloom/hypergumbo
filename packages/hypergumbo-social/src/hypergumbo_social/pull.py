@@ -3,14 +3,16 @@
 authors, install them.
 
 THE INSTALL RULE (the security property this package exists to keep). Every
-file :func:`install` writes is passed through
-:func:`~hypergumbo_social.families.stamp_community` first, so it declares
+file :func:`install` writes comes from
+:func:`~hypergumbo_social.families.community_text`. That refuses, whole, a
+payload holding a key or a value outside the field allowlist (``fields.py``),
+with an error that repeats none of it, and stamps the rest, so it declares
 ``provenance: community`` whatever the publisher wrote. A payload claiming
 ``builtin`` and a payload with no provenance line are both REWRITTEN to
 community rather than refused: refusing would throw away a useful overlay
 because of one line the reader is about to overwrite anyway, and rewriting
 leaves no path by which a network peer vouches on the reader's behalf. The
-stamped text is then checked with the family's loader again, so what lands on
+stamped text is then checked, with the family's loader too, so what lands on
 disk is exactly what the loader will accept.
 
 WHERE FILES LAND (owner ruling, 2026-12-05). Straight into the existing
@@ -95,7 +97,7 @@ from .envelope import (
     parse,
     record_id,
 )
-from .families import OverlayError, accepted_families, stamp_community, validate_overlay
+from .families import OverlayError, accepted_families, community_text
 from .publish import MAX_ENVELOPE_BYTES, MAX_EVIDENCE_BYTES, write_to_dir
 from .roles import answerable, signed_by
 
@@ -269,8 +271,7 @@ def install(
             report.rejected.append(f"{label}: family cannot be shared")
             continue
         try:
-            text = stamp_community(envelope["payload"])
-            validate_overlay(family, text)
+            text = community_text(family, envelope["payload"])
         except OverlayError as exc:
             report.rejected.append(f"{label}: {exc}")
             continue
