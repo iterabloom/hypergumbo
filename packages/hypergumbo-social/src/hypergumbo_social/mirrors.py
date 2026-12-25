@@ -118,7 +118,8 @@ def _git(*args: str, cwd: Optional[Path] = None, timeout: float = 300.0) -> str:
 
 
 def sync_mirror(url: str, cache_root: Path) -> Path:
-    """Clone or fast-forward ``url``'s cache; return the checkout. Raises OSError."""
+    """Clone or fast-forward ``url``'s cache; return the checkout. Raises OSError,
+    or SafetyZoneViolation when a leftover ``.partial`` leads out of ``mirrors/``."""
     path = mirror_cache(cache_root, url)
     if not (path / ".git").is_dir():
         mirrors = cache_root / "mirrors"
