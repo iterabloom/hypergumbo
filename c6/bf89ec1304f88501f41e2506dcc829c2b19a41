@@ -1,0 +1,21 @@
+Original commit body from 29913c782b052bd9257074aee21b7f836a10bf1d:
+
+First core part of the queued work "no free text of a pulled catalogue file reaches output" (WI-hudap): the inventory's finding 1.
+
+**The defect**
+- A file that declares `provenance: community` may be a stranger's.
+- Two places printed its `retrieved:` value on every run that loaded the file, whether or not a row of it matched anything:
+  - `verify-claims --format json`, in `catalog_provenance.tiers.community[]`, for every catalogue family;
+  - the notice that names community I/O overlays, on stderr of `io-boundaries`, `verify-claims` and `slice --io-boundary`.
+- No loader checks the value's shape: it could be any text an agent then reads, or a YAML structure that `str()` expands alias by alias.
+
+**Fix.** `yaml_catalogs.displayed_retrieved` shows a calendar day (a YAML date, or a string `YYYY-MM-DD` in ASCII digits and nothing else), the caller's word for a missing value, and the fixed phrase `not a date` for anything else. Both places use it. A shipped overlay's date is hypergumbo's own text and is printed as before.
+
+**Evidence**
+- `test_community_file_text_not_printed.py`, 21 tests: the rule by table; the notice and the tiers report with a marker and with an aliased structure; `verify-claims --format json` through the command with a community file in the user's channel, where the marker is in nothing the run prints. Controls: a real date is still printed; the file is shown to have been loaded.
+- 14 red before the change. With the rule mutated back to `str()`: 12 fail, the notice, tiers and command tests among them.
+- `scripts/prepr`: DONE; the change selected the whole suite: 53,703 passed, 13 skipped, 31 xfailed.
+
+**Not covered, and why.** The command test found a path the inventory did not list: the module names of a community file's `module_completeness` entries are printed with no match by the same notice AND by the report's `withheld_completeness_grants` block (JSON and text). That block names them on purpose and is part of the report's schema, so what it shows instead is the owner's decision; it is written on the tracker item.
+
+Addresses WI-hudap (stage 2, first part).
