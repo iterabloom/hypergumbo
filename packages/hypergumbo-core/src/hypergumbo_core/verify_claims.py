@@ -2689,7 +2689,12 @@ def catalogue_tiers(
     succeeded or already failed loudly).
     """
     from .in_repo_catalogues import git_state, is_inside
-    from .yaml_catalogs import declares_builtin, declares_community, safe_load_once
+    from .yaml_catalogs import (
+        declares_builtin,
+        declares_community,
+        displayed_retrieved,
+        safe_load_once,
+    )
 
     out: dict[str, list[dict[str, str]]] = {tier: [] for tier in CATALOGUE_TIERS}
     seen: set[tuple[str, str]] = set()
@@ -2709,7 +2714,9 @@ def catalogue_tiers(
         community = declares_community(data) or (
             item.shipped and not declares_builtin(data))
         if community:
-            entry["retrieved"] = str((data or {}).get("retrieved", ""))
+            # A stranger's file: its date is shown as a day or not at all.
+            entry["retrieved"] = displayed_retrieved(
+                data.get("retrieved") if isinstance(data, dict) else None, missing="")
         inside = (
             not item.shipped and repo_root is not None
             and is_inside(repo_root, item.path)
