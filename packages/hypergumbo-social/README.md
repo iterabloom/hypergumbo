@@ -321,8 +321,9 @@ hypergumbo-social-relay --repo /srv/hg-relay --port 8080 --mirror-remote origin
    `feeds/<author>/<assertion hash>.json`. For an evidence record it checks an
    8 KiB size cap and its own caps (50 a day per author, 5 a day per author
    about any one assertion), and stores it at
-   `evidence/<assertion hash>/<record hash>.json`. Retractions are refused
-   until readers honour them. It commits and pushes once per batch
+   `evidence/<assertion hash>/<record hash>.json`. A retraction (8 KiB
+   cap) is stored at `retractions/<author>/<record hash>.json` and counts
+   against its author's daily cap for assertions. It commits and pushes once per batch
    interval, never once per upload, so commit times do not reveal upload
    times. It never records a client address.
 
