@@ -9,6 +9,7 @@ import os
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from hypergumbo_social.envelope import KIND_RETRACTION, sign_record, signed_bytes
 from hypergumbo_social.identity import Identity
 
 
@@ -147,3 +148,21 @@ sources:
 def sample_overlay(family: str) -> str:
     """A small overlay of ``family`` that may be shared and that loads."""
     return SAMPLE_OVERLAYS[family].lstrip("\n")
+
+
+def retraction(identity: Identity, *hashes: str, **over) -> dict:
+    """A signed retraction of the records with these hashes, by ``identity``.
+
+    ``reason`` and ``replaced_by`` replace those fields; ``role``,
+    ``delegation`` and ``created_day`` go to ``sign_record``."""
+    body = {"withdrawn": list(hashes), "replaced_by": over.pop("replaced_by", []),
+            "reason": over.pop("reason", "")}
+    return sign_record(identity, KIND_RETRACTION, body, **over)
+
+
+def resigned(identity: Identity, record: dict, **change) -> dict:
+    """``record`` with fields changed and a signature that verifies, unchecked:
+    what a client with other rules could put in a mirror."""
+    altered = {**record, **change}
+    altered["sig"] = identity.sign(signed_bytes(altered))
+    return altered

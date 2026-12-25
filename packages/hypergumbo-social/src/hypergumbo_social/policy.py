@@ -41,7 +41,8 @@ limit.
 
 Evidence from keys outside ``evidence_keys`` is shown by ``pull`` and
 ``suggest`` and counts for nothing here, because keys cost nothing to make
-(ADR-0069 section 8). Everything installed is still stamped
+(ADR-0069 section 8). A record its signer has withdrawn is left out before
+:func:`decide` is asked (``pull.standing``): it admits and vetoes nothing. Everything installed is still stamped
 ``provenance: community``; the policy decides what enters the community tier,
 never what is vouched for.
 """
