@@ -1138,10 +1138,14 @@ modules:
       - social sources add|remove
       - social adopt
       - social unadopt
-      purpose: 'SOCIAL: user_config wrapper: write the whole new list to a sibling file with
-        the suffix .tmp; the list is one of follows.toml, refused.toml, adopted.toml, relays.toml,
-        sources.toml in <catalogue home>/social. lists._write_table writes each value with
-        json.dumps, so a label cannot start another table'
+      - social init (identity.public.key)
+      - social pull (offers.toml, and follows.toml when the one-time question is answered yes)
+      purpose: 'SOCIAL: user_config wrapper: write the whole new file to a sibling with the
+        suffix .tmp. The file is one of the lists follows.toml, refused.toml, adopted.toml,
+        relays.toml, sources.toml, offers.toml in <catalogue home>/social (lists._write_table
+        writes each value with json.dumps, so a label cannot start another table), or identity.public.key
+        there: the public half of the key, 64 hex characters, a copy for people that no command
+        reads back'
       note: 'agent-reviewed 2026-12-25 (Claude worker, from the code as written with this
         entry); not yet checked by the owner. Not zone-enforced. The temporary name is fixed
         (<list>.tmp) and there is no lock: two social commands writing the same list at once
@@ -1160,8 +1164,11 @@ modules:
       - social sources add|remove
       - social adopt
       - social unadopt
-      purpose: 'SOCIAL: user_config wrapper: move the .tmp file over the list, so a reader
-        sees the old list or the new one, never half of one'
+      - social init (identity.public.key)
+      - social pull (offers.toml, and follows.toml when the one-time question is answered yes)
+      purpose: 'SOCIAL: user_config wrapper: move the .tmp file over the file, so a reader
+        sees the old one or the new one, never half of one; a symlink at that name is replaced,
+        not written through'
       note: agent-reviewed 2026-12-25 (Claude worker, from the code as written with this entry);
         not yet checked by the owner. Both ends are in one directory by construction (path.with_suffix).
     - function: user_config_unlink

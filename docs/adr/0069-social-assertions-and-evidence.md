@@ -771,3 +771,27 @@ Not asserted: what a relay does with a record; in which argument a value
 arrives inside a permitted zone (the matcher is zone-granular); what the
 `dead-code-maybe` child itself launches, which is the runtime commands'
 claims' subject.
+
+### The project's key is offered, never followed unasked (owner ruling, 2026-12-24)
+
+A reader who follows nobody gets nothing from `pull`, so the first run shows an
+empty network. Shipping the package with the project's key already followed
+would fix that and break the design: whoever ships the package would be an
+authority in a network meant to have none, for the reason no relay address
+ships either, and readers would trust a key they never saw.
+
+So it is a question. The first `social pull` that finds the follow list empty
+names the project's key, says what following it does, and asks once. Enter
+means no. The answer is remembered either way (`offers.toml`), and a yes is one
+ordinary line of the follow list, shown by `social following` and removed by
+`social unfollow`. It is asked only of a person at a terminal: a script, a
+pipe or an agent's shell is not asked and nothing is remembered for them, so
+the person is asked later. It is never asked at install time, and not while
+the reader refuses that key or already follows another.
+
+Nothing is offered about evidence. Which keys' evidence admits an assertion
+stays the reader's own policy file (section 5).
+
+The key is a person key, the owner's, and the project's agents sign under its
+delegation (the persons-and-agents section above); following it trusts what
+they sign for as long as each delegation holds.

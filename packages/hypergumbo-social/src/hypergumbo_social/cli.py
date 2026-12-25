@@ -662,7 +662,39 @@ def _reasons(stored: Dict[Tuple[str, str], Dict[str, Any]],
     return reasons
 
 
-def _cmd_pull(args: argparse.Namespace) -> int:
+def _is_terminal() -> bool:
+    """Whether a person is at both ends: the question can be read and answered."""
+    return sys.stdin.isatty() and sys.stdout.isatty()
+
+
+def _offer_project_key(ask: Callable[[str], str]) -> None:
+    """Put, at most once, the question whether to follow the project's key.
+
+    Only when the follow list is empty, the question was never answered, the
+    reader does not refuse that key, and a person is at a terminal: a script,
+    a pipe or an agent's shell is never asked, and nothing is remembered for
+    them, so the person is still asked later. Why this is a question and not
+    a default: ``lists.py``, OFFERS."""
+    follows, offers = paths.follows_path(), paths.offers_path()
+    if (lists.read_follows(follows)
+            or lists.OFFER_PROJECT_KEY in lists.read_offers(offers)
+            or lists.PROJECT_KEY in _refused() or not _is_terminal()):
+        return
+    _out("You follow no key yet, so pull installs nothing.")
+    _out("The hypergumbo project signs its own catalogue additions with the key")
+    _out(f"  {lists.PROJECT_KEY}")
+    _out("Following it installs what that key, and the agents it delegates to, sign:")
+    _out("as community files, which can add findings and never remove one.")
+    _out("This is asked once. `hypergumbo social follow KEY` and `unfollow KEY` "
+         "change it later.")
+    accepted = _confirm("Follow the project's key? [y/N] ", ask)
+    if accepted:
+        lists.add_follow(follows, lists.PROJECT_KEY, lists.PROJECT_LABEL)
+    lists.record_offer(offers, lists.OFFER_PROJECT_KEY, accepted)
+    _out("following the project's key" if accepted else "not followed")
+
+
+def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     from . import mirrors
     from .evidence import describe
     from .pull import (
@@ -678,7 +710,6 @@ def _cmd_pull(args: argparse.Namespace) -> int:
         reject_foreign,
         standing,
     )
-
     report = PullReport()
     if args.from_git:
         relays = lists.read_relays(paths.relays_path())
@@ -702,6 +733,7 @@ def _cmd_pull(args: argparse.Namespace) -> int:
     keep(paths.store_dir(), merge(collect(root, report) for root in roots),
          merge(collect_evidence(root, report) for root in roots), retractions)
     stored, evidence = _stored()
+    _offer_project_key(ask)
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
     refused = _refused()
     reject_foreign(retractions, [*stored.values(), *evidence.values()], report, refused)
@@ -930,13 +962,15 @@ def _dispatch(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         return _cmd_publish(args, ask)
     if args.cmd == "evidence":
         return _cmd_evidence(args, ask)
+    if args.cmd == "pull":
+        return _cmd_pull(args, ask)
     handler = {
         "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
         "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,
         "unfollow": _cmd_unfollow, "following": _cmd_following,
         "refuse": _cmd_refuse, "unrefuse": _cmd_unrefuse, "refused": _cmd_refused,
         "relays": _cmd_relays, "sources": _cmd_sources,
-        "pull": _cmd_pull, "suggest": _cmd_suggest,
+        "suggest": _cmd_suggest,
         "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
         "dead-code": _cmd_dead_code,
     }[args.cmd]
