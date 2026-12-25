@@ -60,9 +60,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import subprocess  # nosec B404 - runs hypergumbo itself
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
@@ -75,6 +72,7 @@ from hypergumbo_core.safety_zones import (
     tmp_artifact_write_bytes,
 )
 
+from . import zones
 from .applies_to import normalize_name
 from .envelope import Envelope
 from .families import community_text
@@ -119,23 +117,12 @@ class Outcome:
 def run_dead_code(
     repo: Path, config_home: Path, seeds: str,
 ) -> List[Mapping[str, Any]]:
-    """``hypergumbo dead-code-maybe REPO --format json --seeds SEEDS`` in a child
-    process whose catalogue home is under ``config_home``.
-
-    THE CHILD STARTS IN NO REPOSITORY (``tool_path.neutral_directory``).
-    ``python -m`` puts the working directory first on ``sys.path``, and an
-    inherited one is wherever the user typed the command, very often the
-    repository being analysed: a ``hypergumbo_core`` package planted there
-    would run in place of this one. So the two paths the child is given are
-    made absolute first; relative, they would name other directories there.
-    """
-    from hypergumbo_core.tool_path import neutral_directory
-
-    env = dict(os.environ, XDG_CONFIG_HOME=str(config_home.resolve()))
-    done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
-        [sys.executable, "-m", "hypergumbo_core", "dead-code-maybe", str(repo.resolve()),
-         "--format", "json", "--seeds", seeds],
-        env=env, cwd=neutral_directory(), capture_output=True, text=True, check=False)
+    """The candidates ``hypergumbo dead-code-maybe REPO --format json --seeds
+    SEEDS`` reports, run as a child process whose catalogue home is under
+    ``config_home``. The launch is ``zones.run_own_dead_code``, the declared
+    zone for it, which says what it refuses and why the child starts in no
+    repository; this function reads the result."""
+    done = zones.run_own_dead_code(repo, config_home, seeds)
     if done.returncode != 0:
         raise ExperimentError(f"dead-code-maybe failed: {done.stderr.strip()[-500:]}")
     try:

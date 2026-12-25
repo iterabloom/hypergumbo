@@ -32,7 +32,7 @@ from pathlib import Path
 import pytest
 
 from hypergumbo_core import tool_path
-from hypergumbo_social import cli, experiment
+from hypergumbo_social import cli, experiment, zones
 
 _REAL_RUN = subprocess.run
 
@@ -45,7 +45,7 @@ def _recorded_launch(monkeypatch: pytest.MonkeyPatch, repo: Path, config: Path):
         seen.append((list(cmd), kwargs))
         return subprocess.CompletedProcess(cmd, 0, '{"dead_candidates": []}', "")
 
-    monkeypatch.setattr(experiment.subprocess, "run", record)
+    monkeypatch.setattr(zones.subprocess, "run", record)
     assert experiment.run_dead_code(repo, config, "production") == []
     ((cmd, kwargs),) = seen
     return cmd, kwargs
@@ -103,7 +103,7 @@ def test_a_relative_repository_still_names_the_same_directory(tmp_path, monkeypa
 def test_a_child_that_fails_or_prints_no_result_is_an_error(
         tmp_path, monkeypatch, returncode, stdout, message):
     monkeypatch.setattr(
-        experiment.subprocess, "run",
+        zones.subprocess, "run",
         lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, returncode, stdout, "why"))
     with pytest.raises(experiment.ExperimentError, match=message):
         experiment.run_dead_code(tmp_path, tmp_path / "config", "production")

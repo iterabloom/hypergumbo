@@ -175,12 +175,14 @@ def test_relay_http_errors(relays):
 def test_send_reports_refusals_and_unreachable_relays():
     env = _env()
 
+    down, up = onion(), onion()
+
     def poster(proxy, host, path, body, creds, timeout):
-        if host == "down":
+        if host == down:
             raise OSError("connection refused")
         return 422, "nope\n"
 
-    results = send_via_tor(env, [Relay("down"), Relay("up")], ("h", 1), poster=poster)
+    results = send_via_tor(env, [Relay(down), Relay(up)], ("h", 1), poster=poster)
     assert [r.accepted for r in results] == [False, False]
     assert "unreachable" in results[0].detail and results[1].detail == "422 nope"
 

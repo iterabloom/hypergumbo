@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from hypergumbo_social import cli, mirrors
+from hypergumbo_social import cli, mirrors, zones
 from hypergumbo_social.envelope import build_envelope, mirror_path, serialize
 from hypergumbo_social.lists import Relay, Source
 from hypergumbo_social.mirrors import mirror_cache, sync_all
@@ -156,8 +156,8 @@ def test_records_from_a_source_are_verified_like_a_mirrors(xdg, tmp_path, capsys
 def test_a_source_is_only_ever_read(xdg, tmp_path, capsys, monkeypatch):
     work, bare, url = make_mirror(tmp_path, "s", [_env("zz.a")])
     commands = []
-    real = mirrors._git
-    monkeypatch.setattr(mirrors, "_git",
+    real = zones.mirror_git
+    monkeypatch.setattr(zones, "mirror_git",
                         lambda *a, **k: commands.append(a[0]) or real(*a, **k))
     before = _refs(bare)
     run(capsys, "sources", "add", url)

@@ -23,6 +23,7 @@ from social_helpers import APPLIES, clean_scan, new_identity, sample_overlay
 
 import hypergumbo_social
 from hypergumbo_social import cli, experiment, families, identity, lists, mirrors, publish, pull
+from hypergumbo_social import zones as launch_zones
 from hypergumbo_social.publish import prepare, write_to_dir, write_to_store
 from hypergumbo_social.relay import server
 
@@ -142,7 +143,7 @@ def test_a_leftover_partial_clone_is_removed_before_cloning(tmp_path, monkeypatc
         (partial / ".git").mkdir(parents=True)
         return ""
 
-    monkeypatch.setattr(mirrors, "_git", clone)
+    monkeypatch.setattr(launch_zones, "mirror_git", clone)
     assert mirrors.sync_mirror(url, cache) == final
     assert (final / ".git").is_dir() and not partial.exists()
     assert [name for name, _ in zones] == ["cache_mkdir", "cache_rmtree", "cache_rename"]
@@ -173,7 +174,7 @@ def test_a_mirrors_directory_linked_to_another_disk_still_works(tmp_path, monkey
         Path(args[-1], ".git").mkdir(parents=True)
         return ""
 
-    monkeypatch.setattr(mirrors, "_git", clone)
+    monkeypatch.setattr(launch_zones, "mirror_git", clone)
     path = mirrors.sync_mirror("https://example.invalid/x.git", cache)
     assert (path / ".git").is_dir()
     assert [p.name for p in disk.iterdir()] == [path.name]

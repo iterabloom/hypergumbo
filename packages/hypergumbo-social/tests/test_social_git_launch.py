@@ -20,16 +20,19 @@ from __future__ import annotations
 
 import ast
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from hypergumbo_core import tool_path
-from hypergumbo_social import mirrors
+from hypergumbo_social import mirrors, zones
 from hypergumbo_social.relay.server import RelayStore
 
 _REAL_RUN = subprocess.run
+#: Found before any test plants a `git` on PATH.
+_REAL_GIT = shutil.which("git")
 SRC = Path(__file__).resolve().parents[1] / "src" / "hypergumbo_social"
 
 
@@ -52,8 +55,13 @@ def planted(tmp_path, monkeypatch):
     return marker
 
 
-def test_pull_does_not_start_a_git_planted_where_the_command_is_typed(planted):
-    assert mirrors._git("--version").startswith("git version")
+def test_pull_does_not_start_a_git_planted_where_the_command_is_typed(planted, tmp_path):
+    """A real launch of a subcommand the fetch zone permits: the real git
+    answers (a clone of an empty local repository), the planted one never runs."""
+    origin = tmp_path / "origin"
+    _REAL_RUN([_REAL_GIT, "init", "--quiet", str(origin)], check=True, capture_output=True)
+    zones.mirror_git("clone", "--quiet", "--", str(origin), str(tmp_path / "copy"))
+    assert (tmp_path / "copy" / ".git").is_dir(), "the real git did not run"
     assert not planted.exists()
 
 
@@ -83,8 +91,8 @@ def test_the_child_gets_a_path_without_relative_entries(planted, monkeypatch):
         seen.update(cmd=cmd, **kwargs)
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
-    monkeypatch.setattr(mirrors.subprocess, "run", record)
-    mirrors._git("clone", "--", "https://example.invalid/x.git", "somewhere")
+    monkeypatch.setattr(zones.subprocess, "run", record)
+    zones.mirror_git("clone", "--", "https://example.invalid/x.git", "somewhere")
     assert os.path.isabs(seen["cmd"][0])
     entries = seen["env"]["PATH"].split(os.pathsep)
     assert entries and all(os.path.isabs(entry) for entry in entries)
@@ -101,7 +109,7 @@ def test_a_clone_is_told_where_to_put_the_cache_by_an_absolute_path(tmp_path, mo
         raise OSError("stop here")
 
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(mirrors, "_git", record)
+    monkeypatch.setattr(zones, "mirror_git", record)
     with pytest.raises(OSError, match="stop here"):
         mirrors.sync_mirror("https://example.invalid/x.git", Path("cache"))
     (args, cwd), = seen
@@ -112,7 +120,7 @@ def test_a_clone_is_told_where_to_put_the_cache_by_an_absolute_path(tmp_path, mo
 def test_no_git_on_the_path_is_one_plain_error(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(OSError, match="git was not found"):
-        mirrors._git("--version")
+        zones.mirror_git("clone")
     with pytest.raises(OSError, match="git was not found"):
         RelayStore(tmp_path / "store")
 
@@ -130,7 +138,7 @@ def test_a_git_inside_the_declared_repository_is_refused(tmp_path, monkeypatch):
     previous = tool_path.set_analysis_root(repo)
     try:
         with pytest.raises(OSError, match="git was not found"):
-            mirrors._git("--version")
+            zones.mirror_git("clone")
     finally:
         tool_path.restore_analysis_root(previous)
     assert not marker.exists()

@@ -10,6 +10,7 @@
 # zone/purpose/commands/target are defaults its sites inherit.
 # Zones: user_cache user_out user_config user_state developer_checkout
 #        tmp_artifact install_artifact repo_inspection install analyser_backend
+#        social_record_send social_nested_run social_mirror_fetch
 #        dev_zone dev_ui in_process; analysed_repo is always a finding
 #        (ADR-0047 ruling 9). The script's ZONES table defines each.
 # `finding: <tracker id>` marks a site that is a known problem, not a blessing.
@@ -1606,56 +1607,6 @@ modules:
       count: 1
       purpose: import the first-party module named in an internal table to compare a Literal
         against its documented values
-  hypergumbo_social.experiment:
-    sites:
-    - function: run_dead_code
-      primitive: subprocess.run
-      family: process
-      count: 1
-      zone: repo_inspection
-      target: <sys.executable> -m hypergumbo_core dead-code-maybe <REPO, made absolute> --format
-        json --seeds <SEEDS>; started in / (tool_path.neutral_directory), the environment
-        inherited with XDG_CONFIG_HOME set to the temporary copy
-      commands:
-      - social dead-code REPO
-      - social evidence dead-code REPO
-      purpose: 'SOCIAL: run hypergumbo''s own dead-code-maybe on the repository the user named,
-        twice per command (without, then with, the community files or the one assertion),
-        each time against a temporary copy of the catalogue home so the user''s own is not
-        changed. The child is a whole hypergumbo run: it reads the repository, writes hypergumbo''s
-        caches and starts whatever dead-code-maybe starts (those sites are listed under hypergumbo_core).
-        It starts in / because python -m puts the working directory first on sys.path'
-      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
-        by the owner. ZONE QUESTION: repo_inspection says read-only launches against the analysed
-        repo, and this child also writes the user''s cache; no zone names a nested hypergumbo
-        run.'
-  hypergumbo_social.mirrors:
-    sites:
-    - function: _git
-      primitive: subprocess.run
-      family: process
-      count: 1
-      zone: user_cache
-      target: 'git (resolved outside, by absolute path) -c protocol.allow=never -c protocol.https.allow=always
-        -c protocol.file.allow=always -c submodule.recurse=false -c core.hooksPath=/dev/null,
-        then one of: clone --quiet --no-recurse-submodules -- <URL> <cache>/mirrors/<hash>.partial;
-        fetch --quiet origin HEAD; merge-base --is-ancestor HEAD FETCH_HEAD; reset --quiet
-        --hard FETCH_HEAD. Remote: each https:// or file:// URL in relays.toml (mirror) and
-        sources.toml'
-      commands:
-      - social pull --from-git
-      purpose: 'SOCIAL: fetch the records of the relay mirrors and Git sources the user listed
-        into the cache; the only site of the package that contacts a remote during pull. The
-        system and global git configuration are switched off, as are hooks, submodules and
-        the terminal prompt, and every protocol but https and file; a rewritten upstream history
-        is refused. git is resolved by mirrors.outside_git (core''s tool_path: a PATH without
-        relative entries) and, given no directory, started in /'
-      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
-        by the owner. INV-raram: before 02d9ad5d6 this launch named git by bare name, and
-        a run showed a git planted in a relative PATH entry of the typed-in directory being
-        started. STILL OPEN there: a PATH entry that is absolute and inside the typed-in directory,
-        for pull, which declares no repository. ZONE QUESTION: the launch reaches the network
-        as well as the cache; no zone says ''a remote the user listed''.'
   hypergumbo_social.relay.server:
     sites:
     - function: RelayStore._git
@@ -1727,7 +1678,7 @@ modules:
       primitive: socket.create_connection
       family: network
       count: 1
-      zone: user_out
+      zone: social_record_send
       commands:
       - social publish --via-tor
       - social evidence dead-code REPO --via-tor
@@ -1736,10 +1687,62 @@ modules:
         name goes to the proxy as a name (no DNS lookup of it here), with a fresh random username
         and password so that Tor uses a circuit of its own. Nothing is sent without --via-tor'
       note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
-        by the owner. ZONE QUESTION: data leaves the machine for relays the user listed, and
-        no zone says that; user_out is the nearest.'
+        by the owner. Reached only through the wrapper zones.send_record,
+        which refuses a record whose signature does not verify and an address that is not
+        a v3 onion address. ZONE QUESTION ANSWERED (owner, 2026-12-25): its own declared zone,
+        social_record_send.'
       target: the SOCKS5 proxy named with --socks (127.0.0.1:9050, Tor's, unless given), and
         through it port 80 of each onion address in relays.toml
+  hypergumbo_social.zones:
+    sites:
+    - function: mirror_git
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: social_mirror_fetch
+      target: 'git (resolved outside, by absolute path) -c protocol.allow=never -c protocol.https.allow=always
+        -c protocol.file.allow=always -c submodule.recurse=false -c core.hooksPath=/dev/null,
+        then one of: clone --quiet --no-recurse-submodules -- <URL> <cache>/mirrors/<hash>.partial;
+        fetch --quiet origin HEAD; merge-base --is-ancestor HEAD FETCH_HEAD; reset --quiet
+        --hard FETCH_HEAD. Remote: each https:// or file:// URL in relays.toml (mirror) and
+        sources.toml'
+      commands:
+      - social pull --from-git
+      purpose: 'SOCIAL: fetch the records of the relay mirrors and Git sources the user listed
+        into the cache; the only site of the package that contacts a remote during pull. The
+        system and global git configuration are switched off, as are hooks, submodules and
+        the terminal prompt, and every protocol but https and file; a rewritten upstream history
+        is refused. git is resolved by zones.outside_git (core''s tool_path: a PATH without
+        relative entries) and, given no directory, started in /'
+      note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
+        by the owner. INV-raram: before 02d9ad5d6 this launch named git by bare name, and
+        a run showed a git planted in a relative PATH entry of the typed-in directory being
+        started. STILL OPEN there: a PATH entry that is absolute and inside the typed-in directory,
+        for pull, which declares no repository. The launch moved from mirrors._git to the wrapper zones.mirror_git,
+        which refuses every subcommand but clone, fetch, merge-base and reset. ZONE QUESTION
+        ANSWERED (owner, 2026-12-25): its own declared zone, social_mirror_fetch.'
+    - function: run_own_dead_code
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: social_nested_run
+      target: <sys.executable> -m hypergumbo_core dead-code-maybe <REPO, made absolute> --format
+        json --seeds <SEEDS>; started in / (tool_path.neutral_directory), the environment
+        inherited with XDG_CONFIG_HOME set to the temporary copy
+      commands:
+      - social dead-code REPO
+      - social evidence dead-code REPO
+      purpose: 'SOCIAL: run hypergumbo''s own dead-code-maybe on the repository the user named,
+        twice per command (without, then with, the community files or the one assertion),
+        each time against a temporary copy of the catalogue home so the user''s own is not
+        changed. The child is a whole hypergumbo run: it reads the repository, writes hypergumbo''s
+        caches and starts whatever dead-code-maybe starts (those sites are listed under hypergumbo_core).
+        It starts in / because python -m puts the working directory first on sys.path'
+      note: 'agent-reviewed 2026-12-25 (Claude); not yet checked by the owner. The launch
+        moved from experiment.run_dead_code to the wrapper zones.run_own_dead_code, which
+        refuses a seed view outside its five choices and a path that is not a directory.
+        ZONE QUESTION ANSWERED (owner, 2026-12-25): its own declared zone, social_nested_run;
+        the child''s own writes and launches are the runtime commands'' claims'' subject.'
   hypergumbo_tracker.cache:
     zone: dev_zone
     commands:

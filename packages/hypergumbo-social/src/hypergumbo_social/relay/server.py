@@ -79,7 +79,7 @@ from hypergumbo_core.safety_zones import (
 
 from ..envelope import KIND, KIND_EVIDENCE, Envelope, EnvelopeError, mirror_path, parse, serialize
 from ..families import accepted_families
-from ..mirrors import outside_git
+from ..zones import outside_git
 
 __all__ = ["RelayStore", "main", "make_server"]
 
@@ -116,7 +116,7 @@ class RelayStore:
 
     def _git(self, *args: str) -> str:
         name, email = _COMMIT_IDENTITY
-        # Resolved outside the store, never by bare name: see mirrors.outside_git.
+        # Resolved outside the store, never by bare name: see zones.outside_git.
         git, env = outside_git(os.environ)
         done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
             [git, "-c", f"user.name={name}", "-c", f"user.email={email}",

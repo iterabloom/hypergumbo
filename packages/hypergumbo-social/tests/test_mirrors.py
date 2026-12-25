@@ -7,7 +7,7 @@ import subprocess
 
 import pytest
 
-from hypergumbo_social import mirrors
+from hypergumbo_social import mirrors, zones
 from hypergumbo_social.envelope import build_envelope, mirror_path, serialize
 from hypergumbo_social.lists import Relay
 from hypergumbo_social.mirrors import mirror_cache, sync_all, sync_mirror
@@ -102,6 +102,6 @@ def test_git_error_without_output_still_says_which_command(tmp_path, monkeypatch
     class Done:
         returncode, stdout, stderr = 1, "", ""
 
-    monkeypatch.setattr(mirrors.subprocess, "run", lambda *a, **k: Done())
+    monkeypatch.setattr(zones.subprocess, "run", lambda *a, **k: Done())
     with pytest.raises(OSError, match="git clone failed"):
-        mirrors._git("clone")
+        zones.mirror_git("clone")

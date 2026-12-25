@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tupl
 
 from hypergumbo_core.safety_zones import user_config_write, user_out_write
 
-from . import attestation, lists, paths
+from . import attestation, lists, paths, zones
 from .applies_to import format_spec, parse_spec
 from .evidence import ADJUDICATION_METHODS, CONCLUSIONS, DISCLOSURE
 from .families import OverlayError, accepted_families, shown_family
@@ -141,7 +141,7 @@ def _parser() -> argparse.ArgumentParser:
                     help="the assertion's hash, or its first 8+ hex digits "
                          "(it must be in your local store: pull or publish it first)")
     dc.add_argument("--seeds", default="entrypoints",
-                    choices=["production", "entrypoints", "tests", "exports", "all"],
+                    choices=list(zones.SEED_VIEWS),
                     help="dead-code-maybe's seed view (default: entrypoints, the strict view)")
     dc.add_argument("--disclosure", required=True, choices=list(DISCLOSURE),
                     help="how much the record says; see the package README")
@@ -171,7 +171,7 @@ def _parser() -> argparse.ArgumentParser:
                           "your catalogue home, and list what they change (publishes nothing)")
     dk.add_argument("repo", type=Path, help="the repository to run it on")
     dk.add_argument("--seeds", default="entrypoints",
-                    choices=["production", "entrypoints", "tests", "exports", "all"],
+                    choices=list(zones.SEED_VIEWS),
                     help="dead-code-maybe's seed view (default: entrypoints, the strict view)")
     dk.add_argument("--format", choices=["text", "json"], default="text")
 

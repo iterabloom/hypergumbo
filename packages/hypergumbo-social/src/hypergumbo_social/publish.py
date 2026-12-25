@@ -55,7 +55,7 @@ from hypergumbo_core.safety_zones import (
     user_out_write_bytes,
 )
 
-from . import socks5
+from . import socks5, zones
 from .envelope import (
     KIND_EVIDENCE,
     Envelope,
@@ -197,15 +197,18 @@ Poster = Callable[..., Tuple[int, str]]
 
 def send_via_tor(
     envelope: Envelope, relays: Sequence[Relay], proxy: Tuple[str, int],
-    timeout: float = 120.0, poster: Poster = socks5.post,
+    timeout: float = 120.0, poster: Optional[Poster] = None,
 ) -> List[RelayResult]:
-    """POST the envelope to every relay; one result per relay, in list order."""
-    body = serialize(envelope)
+    """POST the envelope to every relay, each through the declared send zone
+    (``zones.send_record``); one result per relay, in list order. ``poster``
+    stands in for the SOCKS client in tests; this module names no sender of
+    its own, so the zone is the one way a record leaves."""
     results = []
     for relay in relays:
         try:
-            status, text = poster(proxy, relay.address, "/envelope", body,
-                                  socks5.isolation_credentials(), timeout=timeout)
+            status, text = zones.send_record(
+                envelope, relay.address, proxy, socks5.isolation_credentials(),
+                timeout=timeout, poster=poster)
         except OSError as exc:
             results.append(RelayResult(relay.address, False, f"unreachable: {exc}"))
             continue

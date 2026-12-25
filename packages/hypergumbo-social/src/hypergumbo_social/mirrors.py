@@ -43,10 +43,9 @@ from __future__ import annotations
 
 import hashlib
 import os
-import subprocess  # nosec B404 - git is the transport for mirrors
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from hypergumbo_core.safety_zones import (
     SafetyZoneViolation,
@@ -55,18 +54,11 @@ from hypergumbo_core.safety_zones import (
     cache_rmtree,
 )
 
+from . import zones
 from .lists import Relay, Source
+from .zones import outside_git
 
 __all__ = ["MirrorResult", "mirror_cache", "outside_git", "sync_all", "sync_mirror"]
-
-_GIT_SAFETY = (
-    "-c", "protocol.allow=never",
-    "-c", "protocol.https.allow=always",
-    "-c", "protocol.file.allow=always",
-    "-c", "submodule.recurse=false",
-    "-c", "core.hooksPath=/dev/null",
-)
-
 
 @dataclass(frozen=True)
 class MirrorResult:
@@ -80,43 +72,6 @@ def mirror_cache(cache_root: Path, url: str) -> Path:
     return cache_root / "mirrors" / hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
 
-def outside_git(environ: Mapping[str, str]) -> Tuple[str, Dict[str, str]]:
-    """The git to start, by its absolute path, and the environment to start it in.
-
-    THE PROGRAM IS NEVER TAKEN FROM WHERE THE COMMAND IS TYPED. Started by its
-    bare name, git is whatever the inherited ``PATH`` finds first, and a
-    relative entry (``bin``, ``.``) is looked up from the working directory:
-    the directory the user typed the command in, or the relay's store. So the
-    program is resolved the way core resolves every program it starts
-    (``hypergumbo_core.tool_path``): over a ``PATH`` without relative entries
-    and without entries inside a repository the run has declared, and the
-    child is given that same ``PATH``. Raises OSError when no git is left.
-    """
-    from hypergumbo_core.tool_path import outside_environment, resolve_outside
-
-    git, refused = resolve_outside("git", None, environ)
-    if git is None:
-        raise OSError("git was not found on PATH" + (f" ({refused})" if refused else ""))
-    return git, outside_environment(None, environ)
-
-
-def _git(*args: str, cwd: Optional[Path] = None, timeout: float = 300.0) -> str:
-    """Run git; with no ``cwd``, in no repository (``tool_path.neutral_directory``),
-    so a path such a call names must be absolute."""
-    from hypergumbo_core.tool_path import neutral_directory
-
-    git, env = outside_git(os.environ)
-    env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
-               GIT_CONFIG_GLOBAL=os.devnull)
-    done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
-        [git, *_GIT_SAFETY, *args],
-        cwd=neutral_directory() if cwd is None else cwd, env=env, timeout=timeout,
-        capture_output=True, text=True, check=False)
-    if done.returncode != 0:
-        raise OSError((done.stderr or done.stdout).strip() or f"git {args[0]} failed")
-    return done.stdout.strip()
-
-
 def sync_mirror(url: str, cache_root: Path) -> Path:
     """Clone or fast-forward ``url``'s cache; return the checkout. Raises OSError,
     or SafetyZoneViolation when a leftover ``.partial`` leads out of ``mirrors/``."""
@@ -126,18 +81,18 @@ def sync_mirror(url: str, cache_root: Path) -> Path:
         cache_mkdir(mirrors, parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".partial")
         cache_rmtree(tmp, mirrors, missing_ok=True)
-        _git("clone", "--quiet", "--no-recurse-submodules", "--", url,
+        zones.mirror_git("clone", "--quiet", "--no-recurse-submodules", "--", url,
              os.path.abspath(tmp))
         cache_rename(tmp, path, mirrors)
         return path
-    _git("fetch", "--quiet", "origin", "HEAD", cwd=path)
+    zones.mirror_git("fetch", "--quiet", "origin", "HEAD", cwd=path)
     try:
-        _git("merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD", cwd=path)
+        zones.mirror_git("merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD", cwd=path)
     except OSError as exc:
         raise OSError(
             f"history was rewritten upstream; refusing it (delete {path} to accept "
             f"the new history)") from exc
-    _git("reset", "--quiet", "--hard", "FETCH_HEAD", cwd=path)
+    zones.mirror_git("reset", "--quiet", "--hard", "FETCH_HEAD", cwd=path)
     return path
 
 
@@ -151,7 +106,7 @@ def sync_all(relays: Sequence[Relay], cache_root: Path,
     for url in dict.fromkeys(urls):
         try:
             path = sync_mirror(url, cache_root)
-        except (OSError, subprocess.TimeoutExpired, SafetyZoneViolation) as exc:
+        except (OSError, zones.MirrorTimeout, SafetyZoneViolation) as exc:
             results.append(MirrorResult(url, None, str(exc)))
         else:
             results.append(MirrorResult(url, path, "ok"))
