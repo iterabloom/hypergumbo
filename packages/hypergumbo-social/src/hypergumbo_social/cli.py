@@ -29,7 +29,7 @@ from . import attestation, lists, paths, zones
 from .applies_to import format_spec, parse_spec
 from .evidence import ADJUDICATION_METHODS, CONCLUSIONS, DISCLOSURE
 from .families import OverlayError, accepted_families, shown_family
-from .identity import IdentityError, create_identity, load_identity
+from .identity import IdentityError, create_identity, load_identity, write_public_key
 
 if TYPE_CHECKING:  # pragma: no cover
     from .roles import Signer
@@ -208,7 +208,9 @@ def _cmd_init(args: argparse.Namespace) -> int:
     ident = create_identity(paths.identity_path())
     role = "agent" if args.agent else "person"
     user_config_write(paths.role_path(), role + "\n")
-    _out(f"created {paths.identity_path()} ({role} key)")
+    write_public_key(paths.public_key_path(), ident)
+    _out(f"created {paths.identity_path()} ({role} key): PRIVATE, never share or paste it")
+    _out(f"your public key, the one to give out (also in {paths.public_key_path()}):")
     _out(ident.public_key_hex)
     if args.agent:
         _out("before it can publish, the person it acts for runs "

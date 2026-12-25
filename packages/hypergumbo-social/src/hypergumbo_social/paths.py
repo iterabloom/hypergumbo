@@ -10,7 +10,8 @@ injectable for the same reason core's are: tests never touch the real
 
 Layout::
 
-    $XDG_CONFIG_HOME/hypergumbo/social/identity.key   signing key (0600)
+    $XDG_CONFIG_HOME/hypergumbo/social/identity.private.key  signing key (0600): never shared
+    $XDG_CONFIG_HOME/hypergumbo/social/identity.public.key   its public half, a copy for people to read
     $XDG_CONFIG_HOME/hypergumbo/social/role           "person" (default) or "agent"
     $XDG_CONFIG_HOME/hypergumbo/social/delegation.json an agent key's delegations
     $XDG_CONFIG_HOME/hypergumbo/social/follows.toml   followed author keys
@@ -31,6 +32,9 @@ from typing import Mapping, Optional
 from hypergumbo_core.catalogue_home import user_catalogue_home
 
 __all__ = [
+    "OLD_PRIVATE_KEY_NAME",
+    "PRIVATE_KEY_NAME",
+    "PUBLIC_KEY_NAME",
     "adopted_path",
     "cache_dir",
     "catalogue_home",
@@ -38,6 +42,7 @@ __all__ = [
     "follows_path",
     "identity_path",
     "policy_path",
+    "public_key_path",
     "relays_path",
     "role_path",
     "social_dir",
@@ -46,6 +51,15 @@ __all__ = [
 ]
 
 Env = Optional[Mapping[str, str]]
+
+#: The two key files. A private seed and a public key are both 64 hex
+#: characters on one line, so the NAME is what tells a person which of the two
+#: may be given out.
+PRIVATE_KEY_NAME = "identity.private.key"
+PUBLIC_KEY_NAME = "identity.public.key"
+#: What the private key file was called before it said so. A folder holding
+#: only this name is refused with the rename to run (``identity.py``).
+OLD_PRIVATE_KEY_NAME = "identity.key"
 
 
 def catalogue_home(environ: Env = None, home: Optional[Path] = None) -> Path:
@@ -59,8 +73,14 @@ def social_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
 
 
 def identity_path(environ: Env = None, home: Optional[Path] = None) -> Path:
-    """The signing key file."""
-    return social_dir(environ, home) / "identity.key"
+    """The signing key file: the PRIVATE half, which never leaves the machine."""
+    return social_dir(environ, home) / PRIVATE_KEY_NAME
+
+
+def public_key_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The public key, written once by ``social init`` for people to copy.
+    Nothing reads it: the public key is always derived from the private one."""
+    return social_dir(environ, home) / PUBLIC_KEY_NAME
 
 
 def follows_path(environ: Env = None, home: Optional[Path] = None) -> Path:
