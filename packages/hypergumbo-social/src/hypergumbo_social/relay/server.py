@@ -7,14 +7,15 @@ WHAT IT ACCEPTS (:meth:`RelayStore.accept`), cheapest check first:
    ``Content-Length`` header before the body is read);
 2. a v1 record whose hash and signature verify
    (:func:`hypergumbo_social.envelope.parse`);
-3. an assertion or an evidence record. Retractions are defined in the format
-   but not accepted yet (ADR-0069 answer 3: built when first needed), so a
-   relay refuses them rather than storing what no reader honours;
-4. for an assertion, a family hypergumbo lets users extend and a payload that
+3. for an assertion, a family hypergumbo lets users extend and a payload that
    parses as a YAML mapping (the relay does not run the family loaders:
    readers do that before installing, and the relay need not track core's
-   schema versions); for evidence, at most ``evidence_max_bytes`` (8 KiB);
-5. under the author's daily cap (UTC): ``daily_cap`` (20) new assertions, and
+   schema versions); for evidence, at most ``evidence_max_bytes`` (8 KiB); for
+   a retraction, at most ``MAX_RETRACTION_BYTES`` (8 KiB). Whether a retraction
+   names records of its own signer is not checked: the relay need not hold them,
+   and readers check it (``pull.py``);
+4. under the author's daily cap (UTC): ``daily_cap`` (20) new assertions and
+   retractions together (ADR-0069 answer 3), and
    separately ``evidence_daily_cap`` (50) new evidence records, at most
    ``evidence_subject_cap`` (5) of them about any one assertion (ADR-0069
    answer 6: evidence is small but frequent, and a shared cap would let it
@@ -29,16 +30,17 @@ against any cap: the same record reaching many relays, or being re-sent, is
 normal.
 
 BATCHED COMMITS. Accepted records are written to their mirror path
-(``feeds/<author>/<hash>.json`` or ``evidence/<subject>/<hash>.json``) at once but committed only by :meth:`RelayStore.flush`, which the server runs on
-a timer (hourly by default) and once at shutdown. One commit per batch, never
-one per upload, so the mirror's commit times do not reveal when anyone uploaded.
+(``envelope.mirror_path``) at once but committed only by
+:meth:`RelayStore.flush`, which the server runs on a timer (hourly by default) and
+once at shutdown. One commit per batch, never one per upload, so the mirror's
+commit times do not reveal when anyone uploaded.
 Commits use a fixed author ("hypergumbo-social-relay") so the repository holds
 nothing about the operator's machine either.
 
 THE BATCH IS WHAT GIT SEES, not a list kept in memory. ``flush`` stages
-everything under ``feeds/`` and ``evidence/`` and commits what is staged, so an envelope accepted
-before a failed commit, a crash or a restart is in the next batch: nothing
-accepted is left on disk uncommitted. Each envelope is written to a temporary
+everything under ``feeds/``, ``evidence/`` and ``retractions/`` and commits what
+is staged, so an envelope accepted before a failed commit, a crash or a restart
+is in the next batch: nothing accepted is left on disk uncommitted. Each envelope is written to a temporary
 file inside ``.git`` and renamed into place, so a crash mid-write leaves no
 half-written envelope to commit. The rename is core's
 ``safety_zones.user_out_rename``, which refuses either end outside the store.
@@ -77,13 +79,22 @@ from hypergumbo_core.safety_zones import (
     user_out_write_bytes,
 )
 
-from ..envelope import KIND, KIND_EVIDENCE, Envelope, EnvelopeError, mirror_path, parse, serialize
+from ..envelope import (
+    KIND,
+    KIND_EVIDENCE,
+    MAX_RETRACTION_BYTES,
+    Envelope,
+    EnvelopeError,
+    mirror_path,
+    parse,
+    serialize,
+)
 from ..families import accepted_families
 from ..zones import outside_git
 
 __all__ = ["RelayStore", "main", "make_server"]
 
-_STORED = ("feeds", "evidence")
+_STORED = ("feeds", "evidence", "retractions")
 _COMMIT_IDENTITY = ("hypergumbo-social-relay", "relay@hypergumbo-social.invalid")
 
 
@@ -150,9 +161,9 @@ class RelayStore:
     def _caps(self, envelope: Envelope) -> List[Tuple[Tuple[str, ...], int, str]]:
         """The counters this record adds to: (key, cap, what the cap is)."""
         author = envelope["author"]
-        if envelope["kind"] == KIND:
+        if envelope["kind"] != KIND_EVIDENCE:
             return [(("assertion", author), self.daily_cap,
-                     f"daily cap of {self.daily_cap} assertions")]
+                     f"daily cap of {self.daily_cap} assertions and retractions")]
         return [(("evidence", author), self.evidence_daily_cap,
                  f"daily cap of {self.evidence_daily_cap} evidence records"),
                 (("subject", author, envelope["subject"]), self.evidence_subject_cap,
@@ -174,8 +185,8 @@ class RelayStore:
         elif envelope["kind"] == KIND_EVIDENCE:
             if len(body) > self.evidence_max_bytes:
                 return 413, f"evidence record larger than {self.evidence_max_bytes} bytes"
-        else:
-            return 422, "retractions are not accepted yet"
+        elif len(body) > MAX_RETRACTION_BYTES:
+            return 413, f"retraction larger than {MAX_RETRACTION_BYTES} bytes"
         target = self.repo / mirror_path(envelope)
         with self._lock:
             if target.is_file():

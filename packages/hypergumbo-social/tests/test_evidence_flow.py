@@ -5,13 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from hypergumbo_social.envelope import (
-    KIND_RETRACTION,
-    assertion_sha256,
-    mirror_path,
-    serialize,
-    sign_record,
-)
+from hypergumbo_social.envelope import assertion_sha256, mirror_path, serialize
 from hypergumbo_social.evidence import evidence_body
 from hypergumbo_social.paths import catalogue_home, store_dir
 from hypergumbo_social.publish import PublishError, prepare, prepare_evidence, write_to_dir
@@ -27,7 +21,7 @@ from hypergumbo_social.pull import (
 from hypergumbo_social.relay.server import RelayStore
 from hypergumbo_social.secret_scan import SecretScanError, check
 
-from social_helpers import APPLIES, clean_scan, new_identity, summary_overlay
+from social_helpers import APPLIES, clean_scan, new_identity, retraction, summary_overlay
 
 DAY = 86400.0
 
@@ -157,12 +151,36 @@ def test_evidence_has_its_own_caps_and_size_limit(relay, tmp_path):
     assert status == 413 and "evidence record" in why
 
 
-def test_relays_refuse_retractions_for_now(relay, tmp_path):
+def test_relay_stores_retractions_at_their_path_and_commits_them(relay):
+    record = retraction(new_identity(), "ab" * 32)
+    assert relay.accept(serialize(record)) == (202, "accepted")
+    assert relay.accept(serialize(record)) == (200, "duplicate")
+    assert (relay.repo / mirror_path(record)).is_file()
+    assert relay.flush() == 1
+
+
+def test_a_retraction_counts_against_the_assertion_cap(tmp_path):
+    """ADR-0069 answer 3: retractions count against the relay's cap."""
+    store = RelayStore(tmp_path / "relay", clock=Clock(), log=lambda _: None, daily_cap=2)
     ident = new_identity()
-    subject = _assertion(tmp_path, ident)
-    retraction = sign_record(ident, KIND_RETRACTION, {
-        "withdrawn": [assertion_sha256(subject)], "replaced_by": [], "reason": ""})
-    assert relay.accept(serialize(retraction)) == (422, "retractions are not accepted yet")
+    assert store.accept(serialize(_assertion(tmp_path, ident)))[0] == 202
+    assert store.accept(serialize(retraction(ident, "ab" * 32)))[0] == 202
+    late = serialize(retraction(ident, "cd" * 32))
+    status, why = store.accept(late)
+    assert status == 429 and "2 assertions and retractions" in why
+    # The evidence budget is separate, and so is another author's.
+    assert store.accept(serialize(_evidence(_assertion(tmp_path, ident), ident)))[0] == 202
+    assert store.accept(serialize(retraction(new_identity(), "cd" * 32)))[0] == 202
+    store._clock.t += DAY
+    assert store.accept(late) == (202, "accepted")
+
+
+def test_a_retraction_larger_than_any_real_one_is_refused(relay):
+    """Padding is legal JSON, so only the size check can refuse this one."""
+    data = serialize(retraction(new_identity(), "ab" * 32))
+    status, why = relay.accept(data + b" " * (8 * 1024))
+    assert status == 413 and "retraction" in why
+    assert relay.accept(data + b" ")[0] == 202
 
 
 # -- pull -------------------------------------------------------------------------
