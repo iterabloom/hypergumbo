@@ -206,6 +206,33 @@ def test_a_file_the_reader_vouched_for_is_kept_and_reported(run, pulled):
     assert not path.exists()
 
 
+def test_a_retraction_does_not_keep_a_file_that_unfollowing_removes(run, pulled):
+    """Unfollowing removes an author's file whether or not the reader vouched
+    for it. A retraction by that author must not change that: it is a record
+    from the network, and it may not be the reason a file stays."""
+    def vouched_file(author):
+        record = _assertion(author)
+        run("follow", author.public_key_hex)
+        pulled(record)
+        path = catalogue_home() / "function_summaries.d" / _name(record)
+        path.write_text(path.read_text().replace("provenance: community\n", ""))
+        return record, path
+
+    # Control: unfollowed, no retraction. The vouched-for file goes.
+    plain = new_identity()
+    record, path = vouched_file(plain)
+    run("unfollow", plain.public_key_hex)
+    pulled(record)
+    assert not path.exists()
+    # The same, with the author's retraction of it arriving in that pull.
+    author = new_identity()
+    record, path = vouched_file(author)
+    run("unfollow", author.public_key_hex)
+    out, _ = pulled(record, retraction(author, assertion_sha256(record)))
+    assert not path.exists()
+    assert "you vouched for it" not in out
+
+
 def test_a_retraction_touches_no_file_pull_did_not_name(run, pulled):
     author = new_identity()
     record = _assertion(author)
@@ -391,6 +418,85 @@ def test_retractions_reach_a_reader_from_git_mirrors_too(run, tmp_path):
     add_commit(work, [retraction(author, assertion_sha256(record))], push_to=bare)
     out = run("pull", "--from-git")[1]
     assert _installed() == [] and "(withdrawn by its author)" in out
+
+
+# -- records that are not the author's valid retraction ---------------------------------
+
+def _place(root, rel, data):
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def _forged(kind, author, stranger, target, root):
+    """Put in ``root`` something that is not ``author``'s valid retraction of
+    ``target`` and would withdraw it if one check were missing."""
+    real = retraction(author, target)
+    place = f"retractions/{author.public_key_hex}/{record_sha256(real)}.json"
+    if kind == "another signer under the author's name":
+        _place(root, place, serialize(
+            {**retraction(stranger, target), "author": author.public_key_hex}))
+    elif kind == "the target changed after signing":
+        _place(root, place, serialize({**retraction(author, "cd" * 32), "withdrawn": [target]}))
+    elif kind == "a stranger's, stored in the author's folder":
+        theirs = retraction(stranger, target)
+        _place(root, f"retractions/{author.public_key_hex}/{record_sha256(theirs)}.json",
+               serialize(theirs))
+    elif kind == "stored among the assertions":
+        _place(root, f"feeds/{author.public_key_hex}/{record_sha256(real)}.json", serialize(real))
+    elif kind == "larger than the cap":
+        _place(root, place, serialize(real) + b" " * env.MAX_RETRACTION_BYTES)
+    elif kind == "a link to the real one":
+        elsewhere = root.parent / f"{root.name}-elsewhere.json"
+        elsewhere.write_bytes(serialize(real))
+        (root / place).parent.mkdir(parents=True)
+        (root / place).symlink_to(elsewhere)
+    else:
+        assert kind == "a retraction of the retraction"
+        _place(root, place, serialize(real))
+        undo = retraction(author, record_sha256(real))
+        _place(root, f"retractions/{author.public_key_hex}/{record_sha256(undo)}.json",
+               serialize(undo))
+
+
+@pytest.mark.parametrize("kind", [
+    "another signer under the author's name",
+    "the target changed after signing",
+    "a stranger's, stored in the author's folder",
+    "stored among the assertions",
+    "larger than the cap",
+    "a link to the real one",
+])
+def test_what_is_not_the_authors_valid_retraction_withdraws_nothing(kind, run, pulled, tmp_path):
+    author, stranger = new_identity(), new_identity()
+    record = _assertion(author)
+    target = assertion_sha256(record)
+    run("follow", author.public_key_hex)
+    pulled(record)
+    root = tmp_path / "forged"
+    root.mkdir()
+    _forged(kind, author, stranger, target, root)
+    code, out, err = run("pull", "--from-dir", str(root))
+    assert code == 0 and _installed() == [_name(record)], kind
+    assert "0 withdrawn" in out and "0 removed" in out
+    assert not list((store_dir() / "retractions").glob("*/*.json")), "it was kept"
+    # Control: the author's own retraction, from a mirror, does withdraw it.
+    pulled(retraction(author, target))
+    assert _installed() == []
+
+
+def test_a_retraction_of_a_retraction_restores_nothing(run, pulled, tmp_path):
+    author = new_identity()
+    record = _assertion(author)
+    run("follow", author.public_key_hex)
+    pulled(record)
+    root = tmp_path / "forged"
+    root.mkdir()
+    _forged("a retraction of the retraction", author, author, assertion_sha256(record), root)
+    code, out, _ = run("pull", "--from-dir", str(root))
+    assert code == 0 and _installed() == []
+    pulled(record)
+    assert _installed() == []
 
 
 # -- refused keys -------------------------------------------------------------------
