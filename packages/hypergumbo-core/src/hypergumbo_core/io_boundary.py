@@ -239,6 +239,9 @@ from .yaml_catalogs import (
     declares_community,
     parse_yaml_once,
     reject_unknown_keys,
+    unquoted_if_community,
+    COMMUNITY_TEXT_WITHHELD,
+    text_declares_community,
 )
 
 if TYPE_CHECKING:
@@ -2324,11 +2327,17 @@ def _read_overlay_yaml(path: Path) -> Any:
     exception before the load runs. A repeated key is refused here too, under
     the same type.
     """
+    text = path.read_text(encoding="utf-8")
     try:
-        return load_yaml_strict(
-            path.read_text(encoding="utf-8"), origin=str(path),
-        )
+        return load_yaml_strict(text, origin=str(path))
     except (yaml.YAMLError, DuplicateYamlKeyError) as exc:
+        if text_declares_community(text):
+            # The parser's message quotes a line of the file, and a repeated
+            # key is named: neither is printed for a community file.
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} is not valid YAML "
+                f"({type(exc).__name__}). " + COMMUNITY_TEXT_WITHHELD,
+            ) from None
         raise IoPrimitiveOverlayError(
             f"I/O primitive overlay {path} is not valid YAML: {exc}",
         ) from exc
@@ -2372,70 +2381,72 @@ def load_overlay_catalog(path: Path) -> IoBoundaryCatalog:
             f"I/O primitive overlay {path} must be a mapping at the top level, "
             f"got {type(data).__name__}.",
         )
-    status = data.get("status")
-    if status == "provenance_declared":
-        raise IoPrimitiveOverlayError(
-            f"I/O primitive overlay {path} declares status: "
-            f"'provenance_declared', which is a claim about a language's "
-            f"stdlib citation and is not available to an overlay. Omit "
-            f"`status`.",
-        )
-    if status not in (None, _LEGACY_OVERLAY_STATUS):
-        raise IoPrimitiveOverlayError(
-            f"I/O primitive overlay {path} declares status: {status!r}. "
-            f"`status` is a shipped catalogue's completeness claim and an "
-            f"overlay makes none, so omit the key (to say a module's rows "
-            f"are complete, use `module_completeness`).",
-        )
-    # THE SPELLING IS REFUSED; THE DECLARATION IS NOT.
-    # An overlay describes THIRD-PARTY modules, so a key named ``stdlib_*`` in
-    # one is a claim about a stdlib the overlay is not describing — misleading
-    # in the file the user actually reads. The message steers rather than just
-    # rejects, because the author's intent is legitimate and only their key is
-    # wrong.
-    if data.get("stdlib_module_completeness"):
-        raise IoPrimitiveOverlayError(
-            f"I/O primitive overlay {path} declares "
-            f"stdlib_module_completeness; an overlay describes third-party "
-            f"modules, so that name asserts something about a stdlib it is "
-            f"not describing. Use `module_completeness` instead — same "
-            f"meaning, honest name, and available here.",
-        )
-    # Hand ``_from_dict`` a status it accepts. ``in_progress`` (partial) is
-    # what an overlay's own row set is, and it must not reach the
-    # stdlib-provenance validator, which exists for the shipped catalogues. It
-    # stays on the overlay object: ``load_catalog`` does not let it lower the
-    # catalogue it merges into (WI-donod).
-    #
-    # WHAT A COMPLETENESS ENTRY COSTS. It is the single grant of
-    # confirmability (INV-buzab), so it is the most powerful thing a user can
-    # write here: an overlay with zero primitive rows and one completeness
-    # entry for ``telnetlib`` turns the INV-buzab exfiltration fixture — which
-    # opens a telnet session and writes ``os.environ["API_KEY"]`` into it —
-    # from ``inconclusive`` rc 4 to ``confirmed`` rc 0, disclosed by nothing
-    # but a stderr line naming the overlay path.
-    #
-    # It is permitted anyway: overlays are where third-party goes, the user is
-    # the authority on their own dependencies, and without this a dependency
-    # could never leave the uncatalogued set no matter how carefully it was
-    # described — so `verify-claims` could never confirm anything for a repo
-    # that has dependencies. Two things keep the grant honest rather than
-    # blanket: ``retrieved:`` is MANDATORY, so an entry is an audit record
-    # with a date rather than a switch; and it does not promote the module
-    # into ``stdlib_modules`` (see ``_from_dict``), so vouching for a
-    # dependency's I/O never restates it as provenance. Known gap: the stderr
-    # disclosure names the overlay PATH but not which modules it vouched for.
-    payload = dict(data)
-    payload["status"] = "in_progress"
-    payload.pop("stdlib_modules", None)
-    payload.pop("stdlib_prefixes", None)
-    try:
-        catalog = IoBoundaryCatalog._from_dict(payload)
-    except ValueError as exc:
-        raise IoPrimitiveOverlayError(
-            f"I/O primitive overlay {path} is invalid: {exc}",
-        ) from exc
-    return catalog
+    with unquoted_if_community(
+            path, data, what="I/O primitive overlay", error=IoPrimitiveOverlayError):
+        status = data.get("status")
+        if status == "provenance_declared":
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} declares status: "
+                f"'provenance_declared', which is a claim about a language's "
+                f"stdlib citation and is not available to an overlay. Omit "
+                f"`status`.",
+            )
+        if status not in (None, _LEGACY_OVERLAY_STATUS):
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} declares status: {status!r}. "
+                f"`status` is a shipped catalogue's completeness claim and an "
+                f"overlay makes none, so omit the key (to say a module's rows "
+                f"are complete, use `module_completeness`).",
+            )
+        # THE SPELLING IS REFUSED; THE DECLARATION IS NOT.
+        # An overlay describes THIRD-PARTY modules, so a key named ``stdlib_*`` in
+        # one is a claim about a stdlib the overlay is not describing — misleading
+        # in the file the user actually reads. The message steers rather than just
+        # rejects, because the author's intent is legitimate and only their key is
+        # wrong.
+        if data.get("stdlib_module_completeness"):
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} declares "
+                f"stdlib_module_completeness; an overlay describes third-party "
+                f"modules, so that name asserts something about a stdlib it is "
+                f"not describing. Use `module_completeness` instead — same "
+                f"meaning, honest name, and available here.",
+            )
+        # Hand ``_from_dict`` a status it accepts. ``in_progress`` (partial) is
+        # what an overlay's own row set is, and it must not reach the
+        # stdlib-provenance validator, which exists for the shipped catalogues. It
+        # stays on the overlay object: ``load_catalog`` does not let it lower the
+        # catalogue it merges into (WI-donod).
+        #
+        # WHAT A COMPLETENESS ENTRY COSTS. It is the single grant of
+        # confirmability (INV-buzab), so it is the most powerful thing a user can
+        # write here: an overlay with zero primitive rows and one completeness
+        # entry for ``telnetlib`` turns the INV-buzab exfiltration fixture — which
+        # opens a telnet session and writes ``os.environ["API_KEY"]`` into it —
+        # from ``inconclusive`` rc 4 to ``confirmed`` rc 0, disclosed by nothing
+        # but a stderr line naming the overlay path.
+        #
+        # It is permitted anyway: overlays are where third-party goes, the user is
+        # the authority on their own dependencies, and without this a dependency
+        # could never leave the uncatalogued set no matter how carefully it was
+        # described — so `verify-claims` could never confirm anything for a repo
+        # that has dependencies. Two things keep the grant honest rather than
+        # blanket: ``retrieved:`` is MANDATORY, so an entry is an audit record
+        # with a date rather than a switch; and it does not promote the module
+        # into ``stdlib_modules`` (see ``_from_dict``), so vouching for a
+        # dependency's I/O never restates it as provenance. Known gap: the stderr
+        # disclosure names the overlay PATH but not which modules it vouched for.
+        payload = dict(data)
+        payload["status"] = "in_progress"
+        payload.pop("stdlib_modules", None)
+        payload.pop("stdlib_prefixes", None)
+        try:
+            catalog = IoBoundaryCatalog._from_dict(payload)
+        except ValueError as exc:
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} is invalid: {exc}",
+            ) from exc
+        return catalog
 
 
 # ---------------------------------------------------------------------------

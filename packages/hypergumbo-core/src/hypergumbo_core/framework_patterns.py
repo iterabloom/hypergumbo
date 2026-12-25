@@ -142,7 +142,13 @@ from .reference_candidates import (
     two_tier_name_table,
 )
 from .type_visibility import without_type_arguments
-from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_keys
+from .yaml_catalogs import (
+    LOAD_FAILURES,
+    CatalogueError,
+    read_catalogue_yaml,
+    reject_unknown_keys,
+    unquoted_if_community,
+)
 
 # Note for YAML authors: if your framework's canonical usage is manifest-declared
 # but never imported in app code (Rails-style autoload-by-convention), also add
@@ -1297,13 +1303,16 @@ def _framework_def(path: Path, data: "dict[str, Any]") -> FrameworkPatternDef:
     # A broken file -- the user's or shipped -- is refused naming it
     # (CatalogueError -> exit 2), never a raw parser or AttributeError that
     # surfaces as an internal error with exit 1.
-    try:
-        return FrameworkPatternDef.from_dict(data)
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        raise CatalogueError(
-            f"framework pattern file {path} could not be read "
-            f"({type(exc).__name__}: {exc})."
-        ) from exc
+    # ``re.error`` is in LOAD_FAILURES and is not a ValueError: a pattern that
+    # does not compile used to pass this net and exit as an internal error.
+    with unquoted_if_community(path, data, what="framework pattern file"):
+        try:
+            return FrameworkPatternDef.from_dict(data)
+        except LOAD_FAILURES as exc:
+            raise CatalogueError(
+                f"framework pattern file {path} could not be read "
+                f"({type(exc).__name__}: {exc})."
+            ) from exc
 
 
 def match_patterns(

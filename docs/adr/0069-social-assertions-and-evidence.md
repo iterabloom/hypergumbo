@@ -573,6 +573,14 @@ assertion's hash covers the payload as signed.
   name is tied to the package in `applies_to`, and a file copied into the
   catalogue home by hand, or installed before this rule, is read by core
   without it.
+- **What core does for such a file**, whatever put it there. Core does not
+  refuse a community file for holding free text (the overlays it seeds hold a
+  date and notes). It does not PRINT that text, and does not let it become a
+  name in the output: a refusal of a community file names the file and the
+  kind of failure and quotes nothing of it, in every family
+  (`yaml_catalogs.unquoted_if_community`). A reader who wants a hand-copied
+  file quoted in full deletes its provenance line, which is how a file becomes
+  theirs.
 
 ### Retractions (2026-12-25)
 

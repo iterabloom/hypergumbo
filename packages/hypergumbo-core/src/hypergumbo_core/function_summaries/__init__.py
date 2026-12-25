@@ -65,6 +65,7 @@ from ..yaml_catalogs import (
     declares_community,
     read_catalogue_yaml,
     reject_unknown_keys,
+    unquoted_if_community,
 )
 
 logger = logging.getLogger(__name__)
@@ -294,50 +295,51 @@ def _read_summary_file(
     refusal a reader cannot reproduce.
     """
     data: dict[str, Any] = read_catalogue_yaml(path, what=_WHAT)
-    # WI-hapon: a key nothing reads is refused naming the file -- a
-    # ``summary:`` typo read as a file with no summaries.
-    reject_unknown_keys(
-        data, _FILE_KEYS, origin=f"{_WHAT} {path}", where="top-level",
-    )
-    entries = data.get("summaries")
-    if entries is None:
-        return data, []
-    if not isinstance(entries, list):
-        raise CatalogueError(
-            f"{_WHAT} {path}: 'summaries:' must be a list, got "
-            f"{type(entries).__name__}."
-        )
-    parsed: list[FunctionSummary] = []
-    for number, entry in enumerate(entries, start=1):
-        if not isinstance(entry, dict):
-            raise CatalogueError(
-                f"{_WHAT} {path}: summary {number} must be a mapping, got "
-                f"{type(entry).__name__}."
-            )
+    with unquoted_if_community(path, data, what=_WHAT):
+        # WI-hapon: a key nothing reads is refused naming the file -- a
+        # ``summary:`` typo read as a file with no summaries.
         reject_unknown_keys(
-            entry, _ENTRY_KEYS, origin=f"{_WHAT} {path}",
-            where=f"summary {number}",
+            data, _FILE_KEYS, origin=f"{_WHAT} {path}", where="top-level",
         )
-        if isinstance(entry.get("callback"), dict):
-            reject_unknown_keys(
-                entry["callback"], _CALLBACK_KEYS, origin=f"{_WHAT} {path}",
-                where=f"summary {number} callback",
-            )
-        if isinstance(entry.get("sanitizes"), dict):
-            for value in entry["sanitizes"].values():
-                if isinstance(value, dict):
-                    reject_unknown_keys(
-                        value, _SANITIZE_KEYS, origin=f"{_WHAT} {path}",
-                        where=f"summary {number} sanitizes",
-                    )
-        try:
-            parsed.append(_parse_summary(entry))
-        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        entries = data.get("summaries")
+        if entries is None:
+            return data, []
+        if not isinstance(entries, list):
             raise CatalogueError(
-                f"{_WHAT} {path}: summary {number} could not be read "
-                f"({type(exc).__name__}: {exc})."
-            ) from exc
-    return data, parsed
+                f"{_WHAT} {path}: 'summaries:' must be a list, got "
+                f"{type(entries).__name__}."
+            )
+        parsed: list[FunctionSummary] = []
+        for number, entry in enumerate(entries, start=1):
+            if not isinstance(entry, dict):
+                raise CatalogueError(
+                    f"{_WHAT} {path}: summary {number} must be a mapping, got "
+                    f"{type(entry).__name__}."
+                )
+            reject_unknown_keys(
+                entry, _ENTRY_KEYS, origin=f"{_WHAT} {path}",
+                where=f"summary {number}",
+            )
+            if isinstance(entry.get("callback"), dict):
+                reject_unknown_keys(
+                    entry["callback"], _CALLBACK_KEYS, origin=f"{_WHAT} {path}",
+                    where=f"summary {number} callback",
+                )
+            if isinstance(entry.get("sanitizes"), dict):
+                for value in entry["sanitizes"].values():
+                    if isinstance(value, dict):
+                        reject_unknown_keys(
+                            value, _SANITIZE_KEYS, origin=f"{_WHAT} {path}",
+                            where=f"summary {number} sanitizes",
+                        )
+            try:
+                parsed.append(_parse_summary(entry))
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                raise CatalogueError(
+                    f"{_WHAT} {path}: summary {number} could not be read "
+                    f"({type(exc).__name__}: {exc})."
+                ) from exc
+        return data, parsed
 
 
 def split_community_summary_files(

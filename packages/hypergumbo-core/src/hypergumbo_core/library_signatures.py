@@ -108,26 +108,28 @@ def _rows_from(path: "Path", section: str = "signatures") -> dict[str, str]:
         CatalogueError,
         read_catalogue_yaml,
         reject_unknown_keys,
+        unquoted_if_community,
     )
 
     raw: dict[str, Any] = read_catalogue_yaml(path, what=_WHAT)
-    # WI-hapon: a ``signature:`` typo read as no rows at all, and
-    # ``module_completeness: partial`` sat in five shipped files with no reader
-    # (deleted). ``provenance`` / ``retrieved`` feed the ADR-0061 tier.
-    reject_unknown_keys(
-        raw, _FILE_KEYS, origin=f"{_WHAT} {path}", where="top-level",
-    )
-    rows: Any = raw.get(section) or {}
-    if not isinstance(rows, dict):
-        raise CatalogueError(f"{path}: '{section}' must be a mapping")
-    out: dict[str, str] = {}
-    for key, value in rows.items():
-        if not isinstance(key, str) or not isinstance(value, str) or not value:
-            raise CatalogueError(
-                f"{path}: row {key!r} must map a string key to a non-empty type"
-            )
-        out[key] = value
-    return out
+    with unquoted_if_community(path, raw, what=_WHAT):
+        # WI-hapon: a ``signature:`` typo read as no rows at all, and
+        # ``module_completeness: partial`` sat in five shipped files with no reader
+        # (deleted). ``provenance`` / ``retrieved`` feed the ADR-0061 tier.
+        reject_unknown_keys(
+            raw, _FILE_KEYS, origin=f"{_WHAT} {path}", where="top-level",
+        )
+        rows: Any = raw.get(section) or {}
+        if not isinstance(rows, dict):
+            raise CatalogueError(f"{path}: '{section}' must be a mapping")
+        out: dict[str, str] = {}
+        for key, value in rows.items():
+            if not isinstance(key, str) or not isinstance(value, str) or not value:
+                raise CatalogueError(
+                    f"{path}: row {key!r} must map a string key to a non-empty type"
+                )
+            out[key] = value
+        return out
 
 
 def _community_companions(lang: str) -> "list[Path]":
