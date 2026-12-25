@@ -639,6 +639,13 @@ def _stored() -> Tuple[Dict[Tuple[str, str], Dict[str, Any]], Dict[str, Dict[str
     return collect(paths.store_dir(), report), collect_evidence(paths.store_dir(), report)
 
 
+def _withdrawn() -> Set[Tuple[str, str]]:
+    """What the stored retractions withdraw, as (key, record hash)."""
+    from .pull import PullReport, collect_retractions, withdrawn_by
+
+    return withdrawn_by(collect_retractions(paths.store_dir(), PullReport()))
+
+
 def _reasons(stored: Dict[Tuple[str, str], Dict[str, Any]],
              evidence: Dict[str, Dict[str, Any]], followed: Set[str],
              refused: Set[str]) -> Dict[str, str]:
@@ -660,11 +667,14 @@ def _cmd_pull(args: argparse.Namespace) -> int:
         PullReport,
         collect,
         collect_evidence,
+        collect_retractions,
         evidence_by_subject,
         install,
         is_refused,
         keep,
         merge,
+        reject_foreign,
+        standing,
     )
 
     report = PullReport()
@@ -686,13 +696,18 @@ def _cmd_pull(args: argparse.Namespace) -> int:
         roots = [r.path for r in results if r.path is not None]
     else:
         roots = list(args.from_dir)
+    retractions = merge(collect_retractions(root, report) for root in roots)
     keep(paths.store_dir(), merge(collect(root, report) for root in roots),
-         merge(collect_evidence(root, report) for root in roots))
+         merge(collect_evidence(root, report) for root in roots), retractions)
     stored, evidence = _stored()
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
     refused = _refused()
+    reject_foreign(retractions, [*stored.values(), *evidence.values()], report, refused)
+    withdrawn = _withdrawn()
+    evidence = standing(evidence, withdrawn, refused)
     install(stored, followed, paths.catalogue_home(), report,
-            _reasons(stored, evidence, followed, refused), refused=refused)
+            _reasons(standing(stored, withdrawn, refused), evidence, followed, refused),
+            refused=refused, withdrawn=withdrawn)
     for path in report.installed:
         _out(f"installed {path}")
     grouped = evidence_by_subject(evidence)
@@ -705,10 +720,15 @@ def _cmd_pull(args: argparse.Namespace) -> int:
                 hidden += 1
             else:
                 _out(f"evidence  {label}: {describe(record)}")
+    for label in report.withdrawn:
+        _out(f"withdrawn {label}: withdrawn by its author")
     for path in report.removed:
         _out(f"removed   {path} "
              + ("(signed by a key you refuse)" if path in report.removed_refused else
+                "(withdrawn by its author)" if path in report.removed_withdrawn else
                 "(no longer followed, adopted or admitted by your policy)"))
+    for path in report.kept_vouched:
+        _out(f"kept      {path} (withdrawn by its author, but you vouched for it)")
     for reason in report.rejected:
         _err(f"rejected {reason}")
     if hidden:
@@ -716,6 +736,7 @@ def _cmd_pull(args: argparse.Namespace) -> int:
     _out(f"{len(report.installed)} installed, {report.unchanged} unchanged, "
          f"{len(report.removed)} removed, {report.not_followed} from authors you do "
          f"not follow, {report.refused} from keys you refuse, "
+         f"{len(report.withdrawn)} withdrawn by their authors, "
          f"{len(report.rejected)} rejected")
     return EXIT_OK
 
@@ -725,17 +746,20 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
     from .applies_to import format_spec, match
     from .evidence import describe
     from .policy import load_policy
-    from .pull import evidence_by_subject, is_followed, is_refused
+    from .pull import evidence_by_subject, is_followed, is_refused, standing
     from .roles import signed_by
 
     if not args.repo.is_dir():
         _err(f"{args.repo} is not a directory")
         return EXIT_USAGE
     deps, languages = experiment.repo_facts(args.repo)
-    stored, evidence = _stored()
+    everything, evidence = _stored()
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
     policy = load_policy(paths.policy_path())
     refused = _refused()
+    withdrawn = _withdrawn()
+    stored = standing(everything, withdrawn, refused)
+    evidence = standing(evidence, withdrawn, refused)
     reasons = _reasons(stored, evidence, followed, refused)
     grouped = evidence_by_subject(evidence)
     authors: Dict[str, List[str]] = {}
@@ -750,6 +774,9 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
     # An assertion signed only by refused keys is not offered at all.
     skipped = sum(1 for sha, envelope in left_out.items() if sha not in first
                   and match(envelope["applies_to"], deps, languages))
+    offered = {sha for _author, sha in stored}
+    gone = {sha for (_author, sha), envelope in everything.items() if sha not in offered
+            and match(envelope["applies_to"], deps, languages)}
     shown = 0
     for sha in sorted(first, key=lambda s: (first[s]["family"], s)):
         envelope = first[sha]
@@ -781,6 +808,8 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
                  + ("" if counted else "  (not from one of your evidence keys)"))
     if skipped:
         _out(f"{skipped} left out: signed only by keys you refuse")
+    if gone:
+        _out(f"{len(gone)} left out: withdrawn by their authors")
     _out(f"{shown} stored assertion(s) apply to {args.repo}; nothing was installed. "
          "Install one with `hypergumbo social adopt HASH --repo REPO`.")
     return EXIT_OK
@@ -795,10 +824,14 @@ def _cmd_adopt(args: argparse.Namespace) -> int:
     from .pull import PullReport, find_assertion, install, is_refused
 
     refused = _refused()
-    envelope = find_assertion(paths.store_dir(), args.assertion, refused)
+    withdrawn = _withdrawn()
+    envelope = find_assertion(paths.store_dir(), args.assertion, refused, withdrawn)
     sha = assertion_sha256(envelope)
     if is_refused(envelope, refused):
         _err("that assertion is signed only by a key you refuse; nothing was installed")
+        return EXIT_FAILED
+    if (envelope["author"], sha) in withdrawn:
+        _err("that assertion was withdrawn by its author; nothing was installed")
         return EXIT_FAILED
     if args.repo is None:
         basis = "adopted by hash; no repository checked"

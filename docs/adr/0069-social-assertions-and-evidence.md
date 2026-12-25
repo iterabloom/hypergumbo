@@ -383,9 +383,8 @@ These need an owner ruling before rollout step 1; none is decided here.
 - **Format.** `applies_to` is a required field of every assertion
   (`applies_to.py`); the assertion's hash covers its payload and `applies_to`
   together, and installed files are named by it. The `evidence` kind
-  (`evidence.py`) and the `retraction` kind are both in format version 1. A
-  retraction verifies, but relays refuse it and `pull` does not read it, until
-  someone first needs to withdraw something (answer 3).
+  (`evidence.py`) and the `retraction` kind are both in format version 1. What
+  a reader and a relay do with a retraction is under "Retractions" below.
 - **What each disclosure level carries** (answer 4 asked for this table). A
   field a level does not carry is null, so the field set never varies:
 
@@ -413,9 +412,9 @@ These need an owner ruling before rollout step 1; none is decided here.
   **When gitleaks is missing or cannot run, publishing refuses too** and says
   to run `hypergumbo install-gitleaks`. `--without-secret-scan` publishes
   unchecked, and the preview then says the scan was skipped. Reason: a signed
-  record cannot be withdrawn from an append-only relay, and installing
-  gitleaks is one command; the opt-out keeps a machine where gitleaks cannot
-  run from being shut out. The warnings on contact details and paths in
+  record stays on an append-only relay, a retraction takes no copy back, and
+  installing gitleaks is one command; the opt-out keeps a machine where
+  gitleaks cannot run from being shut out. The warnings on contact details and paths in
   `limitations` stay as section 3 describes.
 - **pull** reads `evidence/` from every mirror, lists under each installed
   assertion the records about it (one line each, by their observations and
@@ -575,6 +574,38 @@ assertion's hash covers the payload as signed.
   catalogue home by hand, or installed before this rule, is read by core
   without it.
 
+### Retractions (2026-12-25)
+
+Answer 3, built for readers and relays. No command publishes a retraction yet.
+
+- **Who.** A retraction withdraws the records it names that its own signing key
+  signed. The person behind an agent key cannot withdraw what the agent signed,
+  nor the agent what its person signed. The same rows signed by two keys are two
+  records, withdrawn one key at a time. A retraction naming a record that only
+  other keys signed has no effect on it, and `pull` reports it as rejected.
+- **What `pull` does.** It reads `retractions/` from every mirror and keeps the
+  valid ones in the local store. A withdrawn assertion is not installed, whether
+  followed, adopted or admitted by the policy, and its installed file is
+  removed: "withdrawn by its author". Withdrawn evidence neither admits nor
+  vetoes and is not shown. `suggest` leaves a withdrawn assertion out and `adopt`
+  refuses it, unless another key's copy stands.
+- **The reader's own files.** A file whose provenance line the reader deleted to
+  vouch for it stays, and `pull` says that its author withdrew it.
+- **Final.** Dates are not compared. A retraction may arrive before its target,
+  and cannot itself be retracted. The same key signing the same rows for the
+  same domain again makes the same hash, which stays withdrawn, so publishing the
+  content again takes another key or other rows. The local store is what
+  remembers: when the cache is deleted, a retraction holds again once a mirror
+  supplies it, and an installed file is removed only while its record is
+  in the store too.
+- **Refused keys.** Refusal is asked first. While a key is refused, `pull` prints
+  and installs the same with and without that key's retractions.
+- **No text.** `reason` is empty, `wrong` or `replaced`; any other value makes the
+  record invalid. `pull` prints neither it nor `replaced_by`.
+- **Relays** accept retractions at `retractions/<author>/<record hash>.json`, at
+  most 8 KiB each, counted with the author's assertions against the one daily cap
+  (20). A relay does not check whose records a retraction names.
+
 ### Rollout step 4
 
 Measuring (who contributes, how much evidence accumulates, how often it
@@ -633,8 +664,8 @@ Defaults chosen:
   so a person's own agent is not independent evidence.
 - Expiry is checked against the record's own `created_day`, which the signer
   reports, so it bounds an honest agent's reuse of a delegation, not a thief's
-  backdating. Withdrawing a delegation early needs the retraction kind (answer
-  3), still unbuilt.
+  backdating. Nothing withdraws a delegation early: a retraction withdraws
+  assertions and evidence records ("Retractions").
 
 ### If elliptic curves break
 

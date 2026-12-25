@@ -48,8 +48,10 @@ rejects it, naming the reason. There is no half-trusted state.
 
 DATES ARE THE SIGNERS' OWN. ``created_day`` is self-reported, so expiry bounds
 what an honest agent signs, not what a thief with the agent's key can backdate.
-Expiry is a limit on careless reuse; withdrawing a delegation early needs the
-retraction kind, defined and not yet built (ADR-0069 answer 3).
+Expiry is a limit on careless reuse. Nothing withdraws a delegation early: a
+retraction withdraws assertions and evidence records, and only those its own key
+signed (ADR-0069 answer 3), so a person cannot retract what an agent signed for
+them, nor the delegation. A reader who trusts neither refuses the agent's key.
 
 THE SIGNATURE ALGORITHM IS NAMED (``sig_alg``) on every record and every
 delegation. Version 1 accepts only ``ed25519``; a later version can add or

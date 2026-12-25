@@ -30,10 +30,11 @@ not sit at the path its own content names, is rejected and counted; symlinks
 and oversized files are skipped unread. A rejected file is named only when its
 name has the form of a record's place, two hashes; any other name is text the
 mirror's owner chose, and a fixed phrase stands for it. A Git source is a mirror
-directory here like any other: its records pass the same checks. Retractions are not read: the
-kind is defined but not honoured yet (ADR-0069 answer 3). Assertions from several
-mirrors merge by ``(author, assertion hash)`` and evidence by its own hash, so a
-record that reached several relays counts once (:func:`merge`).
+directory here like any other: its records pass the same checks.
+:func:`collect_retractions` walks ``retractions/<author>/<hash>.json`` the same
+way. Assertions from several mirrors merge by ``(author, assertion hash)``,
+evidence and retractions by their own hash, so a record that reached several
+relays counts once (:func:`merge`).
 
 EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0069 rollout step 1). Installation is
 unchanged: followed authors' assertions install, whatever evidence says. For
@@ -62,11 +63,29 @@ is refused when it signed the record, when it is the person the record
 answers to, or when it stands anywhere in the record's delegation chain, so
 refusing a person refuses what their agents sign.
 
+RETRACTIONS (ADR-0069 answer 3). A retraction withdraws the assertions and the
+evidence records it names that ITS OWN KEY signed (:func:`withdrawn_by`), and
+nothing else: not another key's copy of the same rows, not what an agent signed
+for the retraction's signer, not another retraction. One that names a record
+only other keys signed is reported and has no effect on it
+(:func:`reject_foreign`). A withdrawn assertion does not install, whatever
+follow, adoption or policy says, and its installed file is removed; a withdrawn
+evidence record is neither counted nor shown (:func:`standing`). It is FINAL:
+no date is compared, a retraction may arrive before its target, and it is kept
+in the local store, so the target stays withdrawn when it is signed again or
+read from a mirror that lacks the retraction. The store is a cache: after it is
+deleted, a retraction holds again once some mirror supplies it. A file whose
+provenance line the reader deleted to vouch for it is theirs, and a retraction
+leaves it in place and says so. Refusal is asked first, so while a key is
+refused its retractions change nothing, not even a count. The report
+holds hashes and fixed phrases, never the reason.
+
 UNFOLLOW. A pull removes installed files whose author is no longer followed
 (matched by the ``00-social--<author8>--`` prefix) and that no follow, adoption
 or policy admitted in this run either, so unfollowing, un-adopting or a policy change, then
 pulling, withdraws those rows. Files of followed authors are kept even when a
 mirror no longer carries them: a mirror going quiet is not a retraction.
+Unfollowing and refusing remove a file whether or not the reader vouched for it.
 """
 
 from __future__ import annotations
@@ -97,6 +116,8 @@ from hypergumbo_core.safety_zones import (
 from .envelope import (
     KIND,
     KIND_EVIDENCE,
+    KIND_RETRACTION,
+    MAX_RETRACTION_BYTES,
     Envelope,
     EnvelopeError,
     assertion_sha256,
@@ -114,6 +135,7 @@ __all__ = [
     "channel",
     "collect",
     "collect_evidence",
+    "collect_retractions",
     "evidence_by_subject",
     "find_assertion",
     "install",
@@ -122,6 +144,9 @@ __all__ = [
     "is_refused",
     "keep",
     "merge",
+    "reject_foreign",
+    "standing",
+    "withdrawn_by",
 ]
 
 PREFIX = "00-social--"
@@ -144,6 +169,12 @@ class PullReport:
     removed_refused: List[Path] = field(default_factory=list)
     #: assertions not installed because a refused key signed them
     refused: int = 0
+    #: labels of assertions not installed only because their author withdrew them
+    withdrawn: List[str] = field(default_factory=list)
+    #: the members of ``removed`` that went because their author withdrew them
+    removed_withdrawn: List[Path] = field(default_factory=list)
+    #: withdrawn files left in place because the reader vouched for them
+    kept_vouched: List[Path] = field(default_factory=list)
     #: (label, assertion hash) of every assertion now installed
     present: List[Tuple[str, str]] = field(default_factory=list)
     #: assertion hash -> why it is installed, for those no followed key signed
@@ -194,21 +225,64 @@ def collect_evidence(root: Path, report: PullReport) -> Dict[str, Envelope]:
             for e in _read(root, "evidence", KIND_EVIDENCE, MAX_EVIDENCE_BYTES, report)}
 
 
-def find_assertion(store: Path, ref: str,
-                   refused: AbstractSet[str] = frozenset()) -> Envelope:
+def collect_retractions(root: Path, report: PullReport) -> Dict[str, Envelope]:
+    """Every valid retraction under ``root/retractions``, keyed by its hash."""
+    return {record_id(e): e for e in _read(
+        root, "retractions", KIND_RETRACTION, MAX_RETRACTION_BYTES, report)}
+
+
+def withdrawn_by(retractions: Mapping[str, Envelope]) -> Set[Key]:
+    """What the retractions withdraw, as (key, record hash): each names records
+    of its own signing key and can reach no other's."""
+    return {(r["author"], sha) for r in retractions.values() for sha in r["withdrawn"]}
+
+
+def standing(records: Mapping[K, Envelope], withdrawn: AbstractSet[Key],
+             refused: AbstractSet[str] = frozenset()) -> Dict[K, Envelope]:
+    """``records`` without the withdrawn ones. One a refused key signed stays
+    in, for the caller to treat as refused: refusal comes first."""
+    return {k: e for k, e in records.items()
+            if (e["author"], record_id(e)) not in withdrawn or is_refused(e, refused)}
+
+
+def reject_foreign(retractions: Mapping[str, Envelope], records: Iterable[Envelope],
+                   report: PullReport, refused: AbstractSet[str] = frozenset()) -> None:
+    """Report each retraction that names one of ``records`` which only other
+    keys signed. A refused key's are passed over: the reader wants none of it."""
+    signers: Dict[str, Set[str]] = {}
+    for record in records:
+        signers.setdefault(record_id(record), set()).add(record["author"])
+    for _hash, retraction in sorted(retractions.items()):
+        author = retraction["author"]
+        if not is_refused(retraction, refused) and any(
+                author not in signers.get(sha, {author}) for sha in retraction["withdrawn"]):
+            report.rejected.append(
+                f"{mirror_path(retraction)}: names a record another key signed, "
+                "which only that key can withdraw; ignored")
+
+
+def find_assertion(store: Path, ref: str, refused: AbstractSet[str] = frozenset(),
+                   withdrawn: AbstractSet[Key] = frozenset()) -> Envelope:
     """The stored assertion whose hash starts with ``ref`` (8 to 64 hex digits).
 
     Raises ValueError when ``ref`` is malformed, names nothing, or names
     several assertions. The same assertion signed by two authors is the same
     rows for the same domain, so either copy serves, except that a copy no key
-    in ``refused`` signed is returned when there is one.
+    in ``refused`` signed and its author did not withdraw is returned when there
+    is one.
     """
     if not _REF_RE.match(ref):
         raise ValueError(f"{ref!r} is not an assertion hash (give at least 8 hex digits)")
     found: Dict[str, Envelope] = {}
-    for (_author, sha), envelope in sorted(collect(store, PullReport()).items()):
-        if sha.startswith(ref) and (
-                sha not in found or is_refused(found[sha], refused)):
+    passed_over: Set[str] = set()  # found only as a refused or withdrawn copy
+    for (author, sha), envelope in sorted(collect(store, PullReport()).items()):
+        if not sha.startswith(ref) or (sha in found and sha not in passed_over):
+            continue
+        if is_refused(envelope, refused) or (author, sha) in withdrawn:
+            passed_over.add(sha)
+            found.setdefault(sha, envelope)
+        else:
+            passed_over.discard(sha)
             found[sha] = envelope
     if not found:
         raise ValueError(f"no assertion {ref} in the local store; pull or publish it first")
@@ -250,31 +324,41 @@ def install(
     envelopes: Mapping[Key, Envelope], followed: Set[str], home: Path,
     report: PullReport, extra: Optional[Mapping[str, str]] = None,
     remove: bool = True, refused: AbstractSet[str] = frozenset(),
+    withdrawn: AbstractSet[Key] = frozenset(),
 ) -> PullReport:
     """Install, as community files in ``home``'s channels, the assertions of
     followed authors and those whose hash is in ``extra`` (hash -> why: the
     policy admitted it, or the user adopted it). An ``extra`` assertion signed
     by several unfollowed keys is the same rows for the same domain, so it is
     installed once. Nothing a key in ``refused`` signed is installed, and what
-    such a key had installed is removed, whatever the other arguments say."""
+    such a key had installed is removed, whatever the other arguments say. The
+    same goes for an assertion in ``withdrawn`` (:func:`withdrawn_by`), except
+    that a file the user vouched for is left in place."""
     extra = extra or {}
     families = set(accepted_families())
     placed: Set[str] = set()
     admitted: Set[str] = set()
     banned: Set[str] = set()
-    for (_author, sha), envelope in sorted(envelopes.items()):
+    gone: Set[Path] = set()
+    for (author, sha), envelope in sorted(envelopes.items()):
         if is_refused(envelope, refused):
             report.refused += 1
             banned.add(installed_name(envelope))
             continue
+        target = home / str(channel(envelope["family"])) / installed_name(envelope)
+        if (author, sha) in withdrawn:
+            gone.add(target)
         trusted = is_followed(envelope, followed)
         if not trusted and (sha not in extra or sha in placed):
             report.not_followed += 1
             continue
-        placed.add(sha)
-        admitted.add(installed_name(envelope))
         family = envelope["family"]
         label = f"{signed_by(envelope)}/{sha[:8]} ({shown_family(family)})"
+        if (author, sha) in withdrawn:
+            report.withdrawn.append(label)
+            continue
+        placed.add(sha)
+        admitted.add(installed_name(envelope))
         if not trusted:
             report.because[sha] = extra[sha]
         if family not in families:
@@ -285,8 +369,6 @@ def install(
         except OverlayError as exc:
             report.rejected.append(f"{label}: {exc}")
             continue
-        directory = home / str(channel(family))
-        target = directory / installed_name(envelope)
         if target.is_file():
             current = target.read_text(encoding="utf-8")
             # Unchanged, or the user deleted its provenance line to vouch for
@@ -296,12 +378,12 @@ def install(
                 report.unchanged += 1
                 report.present.append((label, sha))
                 continue
-        user_config_mkdir(directory)
+        user_config_mkdir(target.parent)
         user_config_write(target, text)
         report.installed.append(target)
         report.present.append((label, sha))
     if remove:
-        _remove_unfollowed(followed, admitted, home, report, banned)
+        _remove_unfollowed(followed, admitted, home, report, banned, gone)
     return report
 
 
@@ -332,18 +414,28 @@ def _still_community(text: str) -> bool:
 
 
 def _remove_unfollowed(followed: Set[str], admitted: Set[str], home: Path,
-                       report: PullReport, banned: AbstractSet[str] = frozenset()) -> None:
+                       report: PullReport, banned: AbstractSet[str],
+                       gone: AbstractSet[Path]) -> None:
     keep = {key[:8] for key in followed}
     for family in accepted_families():
         directory = home / str(channel(family))
         for path in sorted(directory.glob(f"{PREFIX}*.yaml")):
+            if path.name in admitted:
+                continue
             author8 = path.name[len(PREFIX):].partition("--")[0]
             # A file a refused key signed goes even when its author prefix is a
             # followed key's (an agent the reader follows, for a person refused).
-            if path.name in banned and path.name not in admitted:
+            if path.name in banned:
                 user_config_unlink(path, home)
                 report.removed.append(path)
                 report.removed_refused.append(path)
-            elif author8 not in keep and path.name not in admitted:
-                user_config_unlink(path, home)
-                report.removed.append(path)
+                continue
+            if path in gone:
+                if not _still_community(path.read_text(encoding="utf-8")):
+                    report.kept_vouched.append(path)
+                    continue
+                report.removed_withdrawn.append(path)
+            elif author8 in keep:
+                continue
+            user_config_unlink(path, home)
+            report.removed.append(path)
