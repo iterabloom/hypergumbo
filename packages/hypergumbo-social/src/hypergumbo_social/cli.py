@@ -852,21 +852,7 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
     except SystemExit as exc:
         return int(exc.code or 0)
     try:
-        if args.cmd == "publish":
-            return _cmd_publish(args, ask)
-        if args.cmd == "evidence":
-            return _cmd_evidence(args, ask)
-        handler = {
-            "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
-            "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,
-            "unfollow": _cmd_unfollow, "following": _cmd_following,
-            "refuse": _cmd_refuse, "unrefuse": _cmd_unrefuse, "refused": _cmd_refused,
-            "relays": _cmd_relays, "sources": _cmd_sources,
-            "pull": _cmd_pull, "suggest": _cmd_suggest,
-            "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
-            "dead-code": _cmd_dead_code,
-        }[args.cmd]
-        return handler(args)
+        return _run(args, ask)
     except (IdentityError, lists.ListError, OverlayError, ValueError) as exc:
         _err(str(exc))
         return EXIT_USAGE
@@ -876,6 +862,48 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
     except RuntimeError as exc:  # the experiment could not run
         _err(str(exc))
         return EXIT_FAILED
+
+
+def _run(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
+    """Run the parsed command with the repository it names declared.
+
+    A PLUGIN COMMAND DECLARES ITS OWN ANALYSIS ROOT (owner's ruling,
+    2026-12-25). ``hypergumbo`` hands ``social ...`` to this package before it
+    has declared one, so this is where it is declared: for every command whose
+    arguments name a repository (``args.repo``), before the command does
+    anything, and until it returns or raises. ``tool_path`` then leaves that
+    repository's directories out of every ``PATH`` it filters for a launch.
+    Asked of the parsed arguments, not listed by command, so a command added
+    with a ``repo`` argument is covered without a line here.
+    """
+    from hypergumbo_core.tool_path import restore_analysis_root, set_analysis_root
+
+    repo = getattr(args, "repo", None)
+    if repo is None:
+        return _dispatch(args, ask)
+    previous = set_analysis_root(repo)
+    try:
+        return _dispatch(args, ask)
+    finally:
+        restore_analysis_root(previous)
+
+
+def _dispatch(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
+    if args.cmd == "publish":
+        return _cmd_publish(args, ask)
+    if args.cmd == "evidence":
+        return _cmd_evidence(args, ask)
+    handler = {
+        "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
+        "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,
+        "unfollow": _cmd_unfollow, "following": _cmd_following,
+        "refuse": _cmd_refuse, "unrefuse": _cmd_unrefuse, "refused": _cmd_refused,
+        "relays": _cmd_relays, "sources": _cmd_sources,
+        "pull": _cmd_pull, "suggest": _cmd_suggest,
+        "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
+        "dead-code": _cmd_dead_code,
+    }[args.cmd]
+    return handler(args)
 
 
 # ``python -m hypergumbo_social.cli`` runs the command, as the entry point does.
