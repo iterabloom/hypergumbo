@@ -27,8 +27,10 @@ WHAT IS READ. :func:`collect` walks ``feeds/<author>/<hash>.json`` under a
 mirror directory and :func:`collect_evidence` walks
 ``evidence/<subject>/<hash>.json``. A file whose record does not verify, or does
 not sit at the path its own content names, is rejected and counted; symlinks
-and oversized files are skipped unread. A Git source is a mirror directory here
-like any other: its records pass the same checks. Retractions are not read: the
+and oversized files are skipped unread. A rejected file is named only when its
+name has the form of a record's place, two hashes; any other name is text the
+mirror's owner chose, and a fixed phrase stands for it. A Git source is a mirror
+directory here like any other: its records pass the same checks. Retractions are not read: the
 kind is defined but not honoured yet (ADR-0069 answer 3). Assertions from several
 mirrors merge by ``(author, assertion hash)`` and evidence by its own hash, so a
 record that reached several relays counts once (:func:`merge`).
@@ -97,7 +99,7 @@ from .envelope import (
     parse,
     record_id,
 )
-from .families import OverlayError, accepted_families, community_text
+from .families import OverlayError, accepted_families, community_text, shown_family
 from .publish import MAX_ENVELOPE_BYTES, MAX_EVIDENCE_BYTES, write_to_dir
 from .roles import answerable, signed_by
 
@@ -118,6 +120,8 @@ __all__ = [
 ]
 
 PREFIX = "00-social--"
+#: A record's place in a mirror, both parts hashes or keys.
+_PLACE_RE = re.compile(r"\A[a-z]+/[0-9a-f]{64}/[0-9a-f]{64}\.json\Z")
 _REF_RE = re.compile(r"\A[0-9a-f]{8,64}\Z")
 
 Key = Tuple[str, str]
@@ -154,19 +158,20 @@ def _read(root: Path, where: str, kind: str, limit: int,
         return found
     for path in sorted(top.glob("*/*.json")):
         rel = path.relative_to(root).as_posix()
+        shown = rel if _PLACE_RE.match(rel) else "a file whose name is not a hash"
         if path.is_symlink() or not path.is_file():
-            report.rejected.append(f"{rel}: not a regular file")
+            report.rejected.append(f"{shown}: not a regular file")
             continue
         if path.stat().st_size > limit:
-            report.rejected.append(f"{rel}: larger than {limit} bytes")
+            report.rejected.append(f"{shown}: larger than {limit} bytes")
             continue
         try:
             envelope = parse(path.read_bytes())
         except EnvelopeError as exc:
-            report.rejected.append(f"{rel}: {exc}")
+            report.rejected.append(f"{shown}: {exc}")
             continue
         if envelope["kind"] != kind or mirror_path(envelope) != rel:
-            report.rejected.append(f"{rel}: stored at the wrong path for its content")
+            report.rejected.append(f"{shown}: stored at the wrong path for its content")
             continue
         found.append(envelope)
     return found
@@ -264,7 +269,7 @@ def install(
         placed.add(sha)
         admitted.add(installed_name(envelope))
         family = envelope["family"]
-        label = f"{signed_by(envelope)}/{sha[:8]} ({family})"
+        label = f"{signed_by(envelope)}/{sha[:8]} ({shown_family(family)})"
         if not trusted:
             report.because[sha] = extra[sha]
         if family not in families:

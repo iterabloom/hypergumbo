@@ -57,6 +57,7 @@ __all__ = [
     "community_text",
     "plain_data",
     "shipped_state_sha256",
+    "shown_family",
     "stamp_community",
     "validate_overlay",
 ]
@@ -73,6 +74,13 @@ def accepted_families() -> Tuple[str, ...]:
     from hypergumbo_core.yaml_catalogs import YAML_CATALOGS
 
     return tuple(sorted(s.directory for s in YAML_CATALOGS if s.user_channel))
+
+
+def shown_family(family: str) -> str:
+    """``family`` as a message may print it: its name when it is one that can
+    be shared, else a fixed phrase. A record states its family in words of the
+    signer's own choosing, and this client accepts one it does not know."""
+    return family if family in accepted_families() else "a family that cannot be shared"
 
 
 def shipped_state_sha256(family: str) -> str:

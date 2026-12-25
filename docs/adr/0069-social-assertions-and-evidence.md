@@ -564,6 +564,12 @@ assertion's hash covers the payload as signed.
 - **Where it holds**: inside `families.validate_overlay`, so `publish`, `pull`,
   `adopt` and `evidence dead-code` all pass through it. `pull` checks the
   payload as signed, before re-emitting it hides a duplicate key or an alias.
+- **Outside the payload**: in `applies_to`, `name` has the characters its
+  ecosystem allows in a package name, `versions` those of a range (at most 64,
+  no space, so npm's `>=1 <2` cannot be stated) and `type` those of a code
+  name. An envelope or evidence error names the field, never its value, and
+  `pull` prints a mirror's file name only when it is two hashes, and a family's
+  name only when that family can be shared.
 - **What it does not close**: a name or a pattern can still spell words, no
   name is tied to the package in `applies_to`, and a file copied into the
   catalogue home by hand, or installed before this rule, is read by core

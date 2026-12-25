@@ -26,9 +26,15 @@ declares: ``package`` by (ecosystem, normalized name), ``runtime``,
 contents and never matches here. Each match carries its basis, which
 ``suggest`` shows and ``adopt`` records (ADR-0069 answer 5).
 
+NO FREE TEXT. ``suggest`` prints the conditions of authors the reader does not
+follow, and an AI agent may read that output. So ``name`` has the characters
+its ecosystem allows in a package name, ``versions`` those of a version range
+and ``type`` those of a code name; none admits a space or a line break. A
+version range written with spaces (npm's ``>=1 <2``) cannot be stated. An
+error names the field and never repeats its value.
+
 ON THE COMMAND LINE (:func:`parse_spec`) a condition is written
-``kind:field:field...``, splitting on the first colons only so a version range
-may contain any character::
+``kind:field:field...``, splitting on the first colons only::
 
     package:pypi:pydantic:>=2,<3
     runtime:python:>=3.10
@@ -42,6 +48,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+
+from .fields import is_name
 
 __all__ = [
     "CONDITION_FIELDS",
@@ -70,6 +78,21 @@ MAX_FIELD = 200
 
 _SHA_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _LANG_RE = re.compile(r"\A[a-z][a-z0-9_+#-]*\Z")
+_WORD = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+#: What a package name may be, by ecosystem. ``maven`` takes a group, an
+#: artifact or both; ``packagist`` also the platform names (``ext-json``).
+_NAME_RES: Dict[str, "re.Pattern[str]"] = {
+    ecosystem: re.compile(rf"\A(?:{pattern})\Z") for ecosystem, pattern in {
+        "cargo": r"[A-Za-z0-9][A-Za-z0-9_-]*",
+        "go": r"[A-Za-z0-9][A-Za-z0-9._~/-]*",
+        "maven": rf"{_WORD}(?::{_WORD})?",
+        "npm": r"(?:@[A-Za-z0-9~-][A-Za-z0-9._~-]*/)?[A-Za-z0-9~-][A-Za-z0-9._~-]*",
+        "packagist": rf"(?:{_WORD}/)?{_WORD}",
+        "pypi": _WORD,
+        "rubygems": _WORD,
+    }.items()
+}
+_VERSIONS_RE = re.compile(r"\A[0-9A-Za-z.,<>=!~^*+-]{0,64}\Z")
 _PEP503 = re.compile(r"[-_.]+")
 
 
@@ -81,8 +104,8 @@ def _check(condition: Any) -> None:
     if not isinstance(condition, dict) or "kind" not in condition:
         raise AppliesToError("a condition must be a mapping with a 'kind'")
     kind = condition["kind"]
-    if kind not in CONDITION_FIELDS:
-        raise AppliesToError(f"unknown condition kind {kind!r}; one of {', '.join(CONDITION_FIELDS)}")
+    if not isinstance(kind, str) or kind not in CONDITION_FIELDS:
+        raise AppliesToError(f"unknown condition kind; one of {', '.join(CONDITION_FIELDS)}")
     fields = CONDITION_FIELDS[kind]
     if set(condition) != {"kind", *fields}:
         raise AppliesToError(f"a {kind} condition has exactly the fields {', '.join(fields)}")
@@ -92,11 +115,20 @@ def _check(condition: Any) -> None:
             raise AppliesToError(f"{kind} {name} must be text of at most {MAX_FIELD} characters")
         if name != "versions" and not value:
             raise AppliesToError(f"{kind} {name} must not be empty")
-    if kind == "package" and condition["ecosystem"] not in ECOSYSTEMS:
-        raise AppliesToError(
-            f"unknown ecosystem {condition['ecosystem']!r}; one of {', '.join(ECOSYSTEMS)}")
+    if kind == "package":
+        if condition["ecosystem"] not in ECOSYSTEMS:
+            raise AppliesToError(f"unknown ecosystem; one of {', '.join(ECOSYSTEMS)}")
+        if not _NAME_RES[condition["ecosystem"]].match(condition["name"]):
+            raise AppliesToError(
+                f"package name must be a {condition['ecosystem']} package's name")
     if "language" in condition and not _LANG_RE.match(condition["language"]):
-        raise AppliesToError(f"malformed language {condition['language']!r}")
+        raise AppliesToError(f"malformed language in a {kind} condition")
+    if "versions" in condition and not _VERSIONS_RE.match(condition["versions"]):
+        raise AppliesToError(
+            f"{kind} versions must be a version range of at most 64 characters, "
+            "without spaces")
+    if "type" in condition and not is_name(condition["type"]):
+        raise AppliesToError(f"{kind} type must be a type's name, without spaces")
     if kind == "fingerprint" and not _SHA_RE.match(condition["sha256"]):
         raise AppliesToError("a fingerprint is a sha256 in lower-case hex")
 

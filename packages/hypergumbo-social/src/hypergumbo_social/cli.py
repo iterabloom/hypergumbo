@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tupl
 from . import attestation, lists, paths
 from .applies_to import format_spec, parse_spec
 from .evidence import ADJUDICATION_METHODS, CONCLUSIONS, DISCLOSURE
-from .families import OverlayError, accepted_families
+from .families import OverlayError, accepted_families, shown_family
 from .identity import IdentityError, create_identity, load_identity
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -762,7 +762,7 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
             status = f"installed: {reasons[sha]}"
         else:
             status = "not installed"
-        _out(f"{sha[:16]}  {envelope['family']}  by "
+        _out(f"{sha[:16]}  {shown_family(envelope['family'])}  by "
              f"{', '.join(signed_by(stored[(a, sha)]) for a in signers)}  "
              f"[{status}]")
         matched = [m.condition for m in found]

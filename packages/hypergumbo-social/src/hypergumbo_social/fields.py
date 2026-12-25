@@ -67,6 +67,7 @@ __all__ = [
     "MAX_TEXT",
     "REASONS",
     "check_fields",
+    "is_name",
 ]
 
 #: The most nodes (keys, values, lists, mappings) of one file.
@@ -411,6 +412,13 @@ REGEX = Scalar(_regex_ok)
 INT = _matching(r"[12]?[0-9]|3[01]", "int")
 BOOL = _matching(r"(?i:true|false|yes|no|on|off)", "bool")
 NAMES = Rows(IDENT)
+
+
+def is_name(text: str) -> bool:
+    """Whether ``text`` has the shape of a code name (``IDENT``), the one a
+    receiver type in ``applies_to`` must have too."""
+    return IDENT.ok(text)
+
 
 #: ``provenance:`` is written by ``stamp_community`` whatever stands there; a
 #: file may carry either of the two words core knows.
