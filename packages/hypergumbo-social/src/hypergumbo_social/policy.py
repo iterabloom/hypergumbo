@@ -51,7 +51,7 @@ from __future__ import annotations
 import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
+from typing import AbstractSet, Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from .envelope import Envelope, record_sha256
 from .evidence import CONCLUSIONS, DISCLOSURE, METHODS
@@ -174,19 +174,24 @@ def _lost_a_true_finding(record: Envelope) -> bool:
 def decide(
     policy: Policy, assertions: Mapping[Tuple[str, str], Envelope],
     evidence: Mapping[str, Envelope], followed: Set[str],
+    refused: AbstractSet[str] = frozenset(),
 ) -> Dict[str, str]:
     """Assertion hash -> why the policy installs it, for every assertion an
     evidence rule admits. Followed keys are not listed here; ``pull`` installs
-    their assertions as it always has."""
-    from .pull import evidence_by_subject
+    their assertions as it always has.
+
+    A key in ``refused`` (``lists.py``, REFUSED) takes no part: its evidence
+    neither admits nor vetoes, and an assertion is admitted only through a
+    copy that no refused key signed."""
+    from .pull import evidence_by_subject, is_refused
 
     counted = {h: r for h, r in evidence.items()
-               if policy.counts_evidence_from(r, followed)}
+               if policy.counts_evidence_from(r, followed) and not is_refused(r, refused)}
     grouped = evidence_by_subject(counted)
     chosen: Dict[str, str] = {}
     for (_author, sha), assertion in sorted(assertions.items()):
         records = grouped.get(sha, [])
-        if sha in chosen or not records:
+        if sha in chosen or not records or is_refused(assertion, refused):
             continue
         for number, rule in enumerate(policy.rules, 1):
             if rule.veto_true_findings_lost and any(map(_lost_a_true_finding, records)):

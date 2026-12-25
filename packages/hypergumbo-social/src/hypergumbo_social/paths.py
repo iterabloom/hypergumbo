@@ -91,6 +91,11 @@ def store_dir(environ: Env = None, home: Optional[Path] = None) -> Path:
     return cache_dir(environ, home) / "store"
 
 
+def refused_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The refused-keys list (``refused.toml``), beside the follow list."""
+    return follows_path(environ, home).with_name("refused.toml")
+
+
 def policy_path(environ: Env = None, home: Optional[Path] = None) -> Path:
     """The install policy."""
     return social_dir(environ, home) / "policy.toml"

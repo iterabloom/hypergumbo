@@ -33,6 +33,17 @@ a silent publish failure later. Mirror and source URLs must be ``https://``;
 local one is named (tests and the chutney job use it). Plain ``http://`` is refused:
 reads leave Tor, so the only thing protecting a reader is TLS.
 
+REFUSED (``refused.toml``) is the mirror of FOLLOWS: keys whose work the
+reader will not take. A refused key's assertions never install and its
+evidence never counts, whatever the follow list, the policy or an earlier
+adoption says (``pull.is_refused`` is the one test). It is the reader's own
+list and is never published: refusing is a decision about what this machine
+installs, not a statement about the key. The command line keeps a key off
+both lists at once (refusing a followed key unfollows it; following a refused
+key is an error that names ``unrefuse``), and ``pull`` does not rely on that.
+Un-refusing a key that is not listed is an error for the reason unfollowing
+is: a typo must not leave the reader believing a key is trusted again.
+
 ADOPTED (``adopted.toml``) lists assertions the user installed one by one
 with ``social adopt``, whoever signed them (ADR-0069 section 7). Each entry
 keeps the assertion's hash, the basis ``suggest`` showed for it (what the
@@ -66,20 +77,24 @@ __all__ = [
     "Adopted",
     "Follow",
     "ListError",
+    "Refused",
     "Relay",
     "Source",
     "add_adopted",
     "add_follow",
+    "add_refused",
     "add_relay",
     "add_source",
     "is_onion_v3",
     "onion_address_for",
     "read_adopted",
     "read_follows",
+    "read_refused",
     "read_relays",
     "read_sources",
     "remove_adopted",
     "remove_follow",
+    "remove_refused",
     "remove_relay",
     "remove_source",
 ]
@@ -93,6 +108,12 @@ class ListError(ValueError):
 class Follow:
     key: str
     label: str = ""  # the user's own note about the author
+
+
+@dataclass(frozen=True)
+class Refused:
+    key: str
+    label: str = ""
 
 
 @dataclass(frozen=True)
@@ -177,6 +198,45 @@ def remove_follow(path: Path, key: str) -> None:
         raise ListError(f"not following {key!r}")
     _write_table(path, "follow",
                  [{"key": f.key, "label": f.label} for f in follows if f.key != key])
+
+
+# -- refused keys -----------------------------------------------------------
+
+def read_refused(path: Path) -> List[Refused]:
+    """The refused-keys list, in the order keys were added."""
+    out = []
+    for row in _read_table(path, "refused"):
+        key = row.get("key")
+        if not is_public_key_hex(key):
+            raise ListError(f"{path}: malformed key {key!r}")
+        out.append(Refused(str(key), str(row.get("label", ""))))
+    return out
+
+
+def _write_refused(path: Path, refused: List[Refused]) -> None:
+    _write_table(path, "refused", [{"key": r.key, "label": r.label} for r in refused])
+
+
+def add_refused(path: Path, key: str, label: str = "") -> bool:
+    """Refuse ``key``; True if it was new or its label changed, False otherwise."""
+    key = key.strip().lower()
+    if not is_public_key_hex(key):
+        raise ListError(f"{key!r} is not a public key (64 hex characters)")
+    refused = read_refused(path)
+    existing = next((r for r in refused if r.key == key), None)
+    if existing and (not label or label == existing.label):
+        return False
+    _write_refused(path, [r for r in refused if r.key != key] + [Refused(key, label)])
+    return True
+
+
+def remove_refused(path: Path, key: str) -> None:
+    """Stop refusing ``key``; :class:`ListError` if it was not refused."""
+    key = key.strip().lower()
+    refused = read_refused(path)
+    if not any(r.key == key for r in refused):
+        raise ListError(f"{key!r} is not on your refused list")
+    _write_refused(path, [r for r in refused if r.key != key])
 
 
 # -- adopted ---------------------------------------------------------------

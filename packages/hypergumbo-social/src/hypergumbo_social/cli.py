@@ -87,6 +87,13 @@ def _parser() -> argparse.ArgumentParser:
     u = sub.add_parser("unfollow", help="stop trusting an author")
     u.add_argument("key")
     sub.add_parser("following", help="list followed authors")
+    rf = sub.add_parser("refuse", help="never install a key's overlays or count its "
+                                       "evidence, whatever else says to")
+    rf.add_argument("key", help="the key's public key (64 hex characters)")
+    rf.add_argument("--label", default="", help="your own note about why")
+    ur = sub.add_parser("unrefuse", help="stop refusing a key")
+    ur.add_argument("key")
+    sub.add_parser("refused", help="list refused keys")
 
     r = sub.add_parser("relays", help="manage your relay list")
     rsub = r.add_subparsers(dest="relays_cmd", required=True, metavar="ACTION")
@@ -286,7 +293,15 @@ def _cmd_accept_delegation(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _refused() -> Set[str]:
+    return {r.key for r in lists.read_refused(paths.refused_path())}
+
+
 def _cmd_follow(args: argparse.Namespace) -> int:
+    if args.key.strip().lower() in _refused():
+        raise lists.ListError(
+            "that key is on your refused list; run `hypergumbo social unrefuse KEY` "
+            "first if you mean to trust it again")
     new = lists.add_follow(paths.follows_path(), args.key, args.label)
     _out("following" if new else "already following")
     return EXIT_OK
@@ -295,6 +310,30 @@ def _cmd_follow(args: argparse.Namespace) -> int:
 def _cmd_unfollow(args: argparse.Namespace) -> int:
     lists.remove_follow(paths.follows_path(), args.key)
     _out("unfollowed; the next pull removes their installed overlays")
+    return EXIT_OK
+
+
+def _cmd_refuse(args: argparse.Namespace) -> int:
+    new = lists.add_refused(paths.refused_path(), args.key, args.label)
+    key = args.key.strip().lower()
+    unfollowed = any(f.key == key for f in lists.read_follows(paths.follows_path()))
+    if unfollowed:
+        lists.remove_follow(paths.follows_path(), key)
+    _out(("refused" if new else "already refused")
+         + ("; it is no longer followed" if unfollowed else "")
+         + "; the next pull removes what it installed and stops counting its evidence")
+    return EXIT_OK
+
+
+def _cmd_unrefuse(args: argparse.Namespace) -> int:
+    lists.remove_refused(paths.refused_path(), args.key)
+    _out("no longer refused; it is not followed either until you follow it")
+    return EXIT_OK
+
+
+def _cmd_refused(args: argparse.Namespace) -> int:
+    for entry in lists.read_refused(paths.refused_path()):
+        _out(f"{entry.key}  {entry.label}".rstrip())
     return EXIT_OK
 
 
@@ -599,14 +638,15 @@ def _stored() -> Tuple[Dict[Tuple[str, str], Dict[str, Any]], Dict[str, Dict[str
 
 
 def _reasons(stored: Dict[Tuple[str, str], Dict[str, Any]],
-             evidence: Dict[str, Dict[str, Any]], followed: Set[str]) -> Dict[str, str]:
+             evidence: Dict[str, Dict[str, Any]], followed: Set[str],
+             refused: Set[str]) -> Dict[str, str]:
     """Assertion hash -> why it installs although no followed key signed it."""
     from .policy import decide, load_policy
 
     reasons = {a.hash: f"adopted ({a.basis})" if a.basis else "adopted"
                for a in lists.read_adopted(paths.adopted_path())}
     for sha, why in decide(load_policy(paths.policy_path()), stored, evidence,
-                           followed).items():
+                           followed, refused).items():
         reasons.setdefault(sha, why)
     return reasons
 
@@ -620,6 +660,7 @@ def _cmd_pull(args: argparse.Namespace) -> int:
         collect_evidence,
         evidence_by_subject,
         install,
+        is_refused,
         keep,
         merge,
     )
@@ -647,23 +688,33 @@ def _cmd_pull(args: argparse.Namespace) -> int:
          merge(collect_evidence(root, report) for root in roots))
     stored, evidence = _stored()
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
+    refused = _refused()
     install(stored, followed, paths.catalogue_home(), report,
-            _reasons(stored, evidence, followed))
+            _reasons(stored, evidence, followed, refused), refused=refused)
     for path in report.installed:
         _out(f"installed {path}")
     grouped = evidence_by_subject(evidence)
+    hidden = 0
     for label, sha in report.present:
         if sha in report.because:
             _out(f"because   {label}: {report.because[sha]}")
         for record in grouped.get(sha, []):
-            _out(f"evidence  {label}: {describe(record)}")
+            if is_refused(record, refused):
+                hidden += 1
+            else:
+                _out(f"evidence  {label}: {describe(record)}")
     for path in report.removed:
-        _out(f"removed   {path} (no longer followed, adopted or admitted by your policy)")
+        _out(f"removed   {path} "
+             + ("(signed by a key you refuse)" if path in report.removed_refused else
+                "(no longer followed, adopted or admitted by your policy)"))
     for reason in report.rejected:
         _err(f"rejected {reason}")
+    if hidden:
+        _out(f"{hidden} evidence record(s) from keys you refuse not shown")
     _out(f"{len(report.installed)} installed, {report.unchanged} unchanged, "
          f"{len(report.removed)} removed, {report.not_followed} from authors you do "
-         f"not follow, {len(report.rejected)} rejected")
+         f"not follow, {report.refused} from keys you refuse, "
+         f"{len(report.rejected)} rejected")
     return EXIT_OK
 
 
@@ -672,7 +723,7 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
     from .applies_to import format_spec, match
     from .evidence import describe
     from .policy import load_policy
-    from .pull import evidence_by_subject, is_followed
+    from .pull import evidence_by_subject, is_followed, is_refused
     from .roles import signed_by
 
     if not args.repo.is_dir():
@@ -682,13 +733,21 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
     stored, evidence = _stored()
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
     policy = load_policy(paths.policy_path())
-    reasons = _reasons(stored, evidence, followed)
+    refused = _refused()
+    reasons = _reasons(stored, evidence, followed, refused)
     grouped = evidence_by_subject(evidence)
     authors: Dict[str, List[str]] = {}
     first: Dict[str, Dict[str, Any]] = {}
+    left_out: Dict[str, Dict[str, Any]] = {}
     for (author, sha), envelope in sorted(stored.items()):
+        if is_refused(envelope, refused):
+            left_out[sha] = envelope
+            continue
         authors.setdefault(sha, []).append(author)
         first.setdefault(sha, envelope)
+    # An assertion signed only by refused keys is not offered at all.
+    skipped = sum(1 for sha, envelope in left_out.items() if sha not in first
+                  and match(envelope["applies_to"], deps, languages))
     shown = 0
     for sha in sorted(first, key=lambda s: (first[s]["family"], s)):
         envelope = first[sha]
@@ -713,9 +772,13 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
         if rest:
             _out("    not seen here: " + "; ".join(format_spec(c) for c in rest))
         for record in grouped.get(sha, []):
+            if is_refused(record, refused):
+                continue
             counted = policy.counts_evidence_from(record, followed)
             _out(f"    evidence: {describe(record)}"
                  + ("" if counted else "  (not from one of your evidence keys)"))
+    if skipped:
+        _out(f"{skipped} left out: signed only by keys you refuse")
     _out(f"{shown} stored assertion(s) apply to {args.repo}; nothing was installed. "
          "Install one with `hypergumbo social adopt HASH --repo REPO`.")
     return EXIT_OK
@@ -727,10 +790,14 @@ def _cmd_adopt(args: argparse.Namespace) -> int:
     from . import experiment
     from .applies_to import format_spec, match
     from .envelope import assertion_sha256
-    from .pull import PullReport, find_assertion, install
+    from .pull import PullReport, find_assertion, install, is_refused
 
-    envelope = find_assertion(paths.store_dir(), args.assertion)
+    refused = _refused()
+    envelope = find_assertion(paths.store_dir(), args.assertion, refused)
     sha = assertion_sha256(envelope)
+    if is_refused(envelope, refused):
+        _err("that assertion is signed only by a key you refuse; nothing was installed")
+        return EXIT_FAILED
     if args.repo is None:
         basis = "adopted by hash; no repository checked"
     else:
@@ -770,6 +837,11 @@ def _cmd_policy(args: argparse.Namespace) -> int:
     _out(f"{path}{'' if path.is_file() else ' (absent: the default applies)'}")
     for line in describe_policy(load_policy(path)):
         _out(line)
+    # Not part of the policy file, and stronger than every line above.
+    refused = len(_refused())
+    _out("refused keys: " + (
+        f"{refused} (their assertions never install, their evidence never counts)"
+        if refused else "none"))
     return EXIT_OK
 
 
@@ -788,6 +860,7 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
             "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
             "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,
             "unfollow": _cmd_unfollow, "following": _cmd_following,
+            "refuse": _cmd_refuse, "unrefuse": _cmd_unrefuse, "refused": _cmd_refused,
             "relays": _cmd_relays, "sources": _cmd_sources,
             "pull": _cmd_pull, "suggest": _cmd_suggest,
             "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,

@@ -78,7 +78,7 @@ command named.
 | `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, your role (and, for an agent key, the delegations to its person), the parent hashes, where it applies (`--applies-to`), the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
 | `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list and each Git source you listed (`social sources list`) | HTTPS (or `file://` for local tests) |
 | `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
-| `social init`, `whoami`, `follow`, `unfollow`, `following`, `relays ...`, `sources ...` | Nothing | — | No network |
+| `social init`, `whoami`, `follow`, `unfollow`, `following`, `refuse`, `unrefuse`, `refused`, `relays ...`, `sources ...` | Nothing | — | No network |
 
 What is **never** sent: anything from the repository you analyse, any survey,
 sketch or behavior map, your follow list, your relay list, your list of Git
@@ -112,6 +112,16 @@ replaces it, and a pulled row never displaces a shipped row or your own.
 `unfollow` followed by `pull` removes the files of authors you no longer
 follow.
 
+**Refusing a key is stronger than not following it.** `social refuse <pubkey>`
+puts a key on your refused list (`refused.toml`, yours alone, never
+published). From then on nothing that key signed installs, whether you
+follow it, your policy admits it or you adopted it earlier; its evidence
+records neither admit nor veto anything and are not shown; and the next
+`pull` removes what it had installed. Refusing a person's key refuses what
+their agents sign. The same rows signed by a key you do not refuse are
+unaffected. `refuse` on a followed key unfollows it; `follow` on a refused
+key is an error until you `unrefuse` it.
+
 **A pulled frameworks file only acts on frameworks hypergumbo detects in the
 repository you analyse**, which means declared in a manifest *and* imported by
 the code (a framework that is declared but never imported is treated as dev- or
@@ -130,6 +140,9 @@ hypergumbo social whoami                    # print your public key
 hypergumbo social follow <pubkey> [--label NAME]
 hypergumbo social unfollow <pubkey>
 hypergumbo social following
+hypergumbo social refuse <pubkey> [--label WHY]
+hypergumbo social unrefuse <pubkey>
+hypergumbo social refused
 hypergumbo social relays add <56-char>.onion [--mirror https://...]
 hypergumbo social relays remove <address>
 hypergumbo social relays list
