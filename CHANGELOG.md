@@ -27,6 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
   - `run_survey` (and its alias `run_behavior_map`) is defined in `hypergumbo_core.commands.survey`.
   - The linker modules are imported by `hypergumbo_core/all_linkers.py`; a new linker adds its line there, not in `cli.py`.
   - A test replaces a name on the module that looks it up (`hypergumbo_core.commands.<module>`); a patch on `hypergumbo_core.cli` is forwarded and still works.
+- **`docs/GOVERNANCE.md` says a maintainer may be an agent, releases are the admin's, and merged into `dev` is not released.**
 
 ### Development tools and CI
 
