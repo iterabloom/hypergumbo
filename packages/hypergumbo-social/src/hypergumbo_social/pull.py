@@ -1,0 +1,338 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Pulling: read envelopes from mirrors and Git sources, keep followed
+authors, install them.
+
+THE INSTALL RULE (the security property this package exists to keep). Every
+file :func:`install` writes is passed through
+:func:`~hypergumbo_social.families.stamp_community` first, so it declares
+``provenance: community`` whatever the publisher wrote. A payload claiming
+``builtin`` and a payload with no provenance line are both REWRITTEN to
+community rather than refused: refusing would throw away a useful overlay
+because of one line the reader is about to overwrite anyway, and rewriting
+leaves no path by which a network peer vouches on the reader's behalf. The
+stamped text is then checked with the family's loader again, so what lands on
+disk is exactly what the loader will accept.
+
+WHERE FILES LAND (owner ruling, 2026-12-05). Straight into the existing
+``$XDG_CONFIG_HOME/hypergumbo/<family>.d/`` directory, named
+``00-social--<author8>--<assertion8>.yaml``. The loaders list a channel with
+``sorted(glob("*.yaml"))``, lowest precedence first, so ``00-`` sorts pulled
+files before the user's own and the user's rows win a clash. No core change is
+needed, and the results cache picks the files up through
+``analysis_channel_token`` like any other channel file.
+
+WHAT IS READ. :func:`collect` walks ``feeds/<author>/<hash>.json`` under a
+mirror directory and :func:`collect_evidence` walks
+``evidence/<subject>/<hash>.json``. A file whose record does not verify, or does
+not sit at the path its own content names, is rejected and counted; symlinks
+and oversized files are skipped unread. A Git source is a mirror directory here
+like any other: its records pass the same checks. Retractions are not read: the
+kind is defined but not honoured yet (ADR-0069 answer 3). Assertions from several
+mirrors merge by ``(author, assertion hash)`` and evidence by its own hash, so a
+record that reached several relays counts once (:func:`merge`).
+
+EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0069 rollout step 1). Installation is
+unchanged: followed authors' assertions install, whatever evidence says. For
+each installed assertion the command line lists its evidence records one per
+line, by their observations (``evidence.describe``); nothing is counted,
+summed or ranked. Every valid record read, followed or not, is also kept in a
+local store (:func:`keep`) under the cache, so ``suggest`` can work offline.
+
+BEYOND FOLLOWS (ADR-0069 rollout step 3). ``install`` also takes ``extra``:
+assertions the reader's policy admits on evidence (``policy.py``) or that the
+reader adopted one by one (``social adopt``), whoever signed them. The command
+line decides over the local store, not only what this pull read, so an
+assertion stays installed while its reason holds even when a mirror stops
+carrying it.
+
+FOLLOWING A PERSON TRUSTS THEIR AGENTS (ADR-0067). An assertion signed by an
+agent key installs when the reader follows the agent key or the person its
+delegation chain ends at (:func:`is_followed`).
+
+REFUSED KEYS COME FIRST (``lists.py``, REFUSED). :func:`is_refused` is asked
+before anything else about a record: a refused key's assertion is not
+installed though the reader follows the key, though the policy admits it and
+though the reader adopted it, and a file it had installed is removed. The
+same rows signed by a key that is not refused install as that key's. A key
+is refused when it signed the record, when it is the person the record
+answers to, or when it stands anywhere in the record's delegation chain, so
+refusing a person refuses what their agents sign.
+
+UNFOLLOW. A pull removes installed files whose author is no longer followed
+(matched by the ``00-social--<author8>--`` prefix) and that no follow, adoption
+or policy admitted in this run either, so unfollowing, un-adopting or a policy change, then
+pulling, withdraws those rows. Files of followed authors are kept even when a
+mirror no longer carries them: a mirror going quiet is not a retraction.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import (
+    AbstractSet,
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+    TypeVar,
+)
+
+import yaml
+
+from .envelope import (
+    KIND,
+    KIND_EVIDENCE,
+    Envelope,
+    EnvelopeError,
+    assertion_sha256,
+    mirror_path,
+    parse,
+    record_id,
+)
+from .families import OverlayError, accepted_families, stamp_community, validate_overlay
+from .publish import MAX_ENVELOPE_BYTES, MAX_EVIDENCE_BYTES, write_to_dir
+from .roles import answerable, signed_by
+
+__all__ = [
+    "PREFIX",
+    "PullReport",
+    "channel",
+    "collect",
+    "collect_evidence",
+    "evidence_by_subject",
+    "find_assertion",
+    "install",
+    "installed_name",
+    "is_followed",
+    "is_refused",
+    "keep",
+    "merge",
+]
+
+PREFIX = "00-social--"
+_REF_RE = re.compile(r"\A[0-9a-f]{8,64}\Z")
+
+Key = Tuple[str, str]
+K = TypeVar("K")
+
+
+@dataclass
+class PullReport:
+    installed: List[Path] = field(default_factory=list)
+    unchanged: int = 0
+    not_followed: int = 0
+    rejected: List[str] = field(default_factory=list)
+    removed: List[Path] = field(default_factory=list)
+    #: the members of ``removed`` that went because a refused key signed them
+    removed_refused: List[Path] = field(default_factory=list)
+    #: assertions not installed because a refused key signed them
+    refused: int = 0
+    #: (label, assertion hash) of every assertion now installed
+    present: List[Tuple[str, str]] = field(default_factory=list)
+    #: assertion hash -> why it is installed, for those no followed key signed
+    because: Dict[str, str] = field(default_factory=dict)
+
+
+def installed_name(envelope: Envelope) -> str:
+    """``00-social--<author8>--<assertion8>.yaml``."""
+    return f"{PREFIX}{envelope['author'][:8]}--{assertion_sha256(envelope)[:8]}.yaml"
+
+
+def _read(root: Path, where: str, kind: str, limit: int,
+          report: PullReport) -> List[Envelope]:
+    found: List[Envelope] = []
+    top = root / where
+    if not top.is_dir():
+        return found
+    for path in sorted(top.glob("*/*.json")):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink() or not path.is_file():
+            report.rejected.append(f"{rel}: not a regular file")
+            continue
+        if path.stat().st_size > limit:
+            report.rejected.append(f"{rel}: larger than {limit} bytes")
+            continue
+        try:
+            envelope = parse(path.read_bytes())
+        except EnvelopeError as exc:
+            report.rejected.append(f"{rel}: {exc}")
+            continue
+        if envelope["kind"] != kind or mirror_path(envelope) != rel:
+            report.rejected.append(f"{rel}: stored at the wrong path for its content")
+            continue
+        found.append(envelope)
+    return found
+
+
+def collect(root: Path, report: PullReport) -> Dict[Key, Envelope]:
+    """Every valid assertion under ``root/feeds``, keyed by (author, hash)."""
+    return {(e["author"], assertion_sha256(e)): e
+            for e in _read(root, "feeds", KIND, MAX_ENVELOPE_BYTES, report)}
+
+
+def collect_evidence(root: Path, report: PullReport) -> Dict[str, Envelope]:
+    """Every valid evidence record under ``root/evidence``, keyed by its hash."""
+    return {record_id(e): e
+            for e in _read(root, "evidence", KIND_EVIDENCE, MAX_EVIDENCE_BYTES, report)}
+
+
+def find_assertion(store: Path, ref: str,
+                   refused: AbstractSet[str] = frozenset()) -> Envelope:
+    """The stored assertion whose hash starts with ``ref`` (8 to 64 hex digits).
+
+    Raises ValueError when ``ref`` is malformed, names nothing, or names
+    several assertions. The same assertion signed by two authors is the same
+    rows for the same domain, so either copy serves, except that a copy no key
+    in ``refused`` signed is returned when there is one.
+    """
+    if not _REF_RE.match(ref):
+        raise ValueError(f"{ref!r} is not an assertion hash (give at least 8 hex digits)")
+    found: Dict[str, Envelope] = {}
+    for (_author, sha), envelope in sorted(collect(store, PullReport()).items()):
+        if sha.startswith(ref) and (
+                sha not in found or is_refused(found[sha], refused)):
+            found[sha] = envelope
+    if not found:
+        raise ValueError(f"no assertion {ref} in the local store; pull or publish it first")
+    if len(found) > 1:
+        raise ValueError(f"{ref} names {len(found)} assertions; give more of the hash")
+    return next(iter(found.values()))
+
+
+def evidence_by_subject(evidence: Mapping[str, Envelope]) -> Dict[str, List[Envelope]]:
+    """Evidence records grouped by the assertion they are about, each group in
+    hash order (a fixed order that says nothing about the records)."""
+    grouped: Dict[str, List[Envelope]] = {}
+    for _hash, record in sorted(evidence.items()):
+        grouped.setdefault(record["subject"], []).append(record)
+    return grouped
+
+
+def keep(store: Path, *sources: Mapping[Any, Envelope]) -> int:
+    """Copy records into the local store at their mirror paths; the count new."""
+    return sum(write_to_dir(e, store)[1] for source in sources for e in source.values())
+
+
+def merge(sources: Iterable[Mapping[K, Envelope]]) -> Dict[K, Envelope]:
+    """Union of several mirrors' records; the same record collapses to one."""
+    merged: Dict[K, Envelope] = {}
+    for source in sources:
+        for key, envelope in source.items():
+            merged.setdefault(key, envelope)
+    return merged
+
+
+def channel(family: str) -> Optional[str]:
+    from hypergumbo_core.yaml_catalogs import YAML_CATALOGS
+
+    return next((s.user_channel for s in YAML_CATALOGS if s.directory == family), None)
+
+
+def install(
+    envelopes: Mapping[Key, Envelope], followed: Set[str], home: Path,
+    report: PullReport, extra: Optional[Mapping[str, str]] = None,
+    remove: bool = True, refused: AbstractSet[str] = frozenset(),
+) -> PullReport:
+    """Install, as community files in ``home``'s channels, the assertions of
+    followed authors and those whose hash is in ``extra`` (hash -> why: the
+    policy admitted it, or the user adopted it). An ``extra`` assertion signed
+    by several unfollowed keys is the same rows for the same domain, so it is
+    installed once. Nothing a key in ``refused`` signed is installed, and what
+    such a key had installed is removed, whatever the other arguments say."""
+    extra = extra or {}
+    families = set(accepted_families())
+    placed: Set[str] = set()
+    admitted: Set[str] = set()
+    banned: Set[str] = set()
+    for (_author, sha), envelope in sorted(envelopes.items()):
+        if is_refused(envelope, refused):
+            report.refused += 1
+            banned.add(installed_name(envelope))
+            continue
+        trusted = is_followed(envelope, followed)
+        if not trusted and (sha not in extra or sha in placed):
+            report.not_followed += 1
+            continue
+        placed.add(sha)
+        admitted.add(installed_name(envelope))
+        family = envelope["family"]
+        label = f"{signed_by(envelope)}/{sha[:8]} ({family})"
+        if not trusted:
+            report.because[sha] = extra[sha]
+        if family not in families:
+            report.rejected.append(f"{label}: family cannot be shared")
+            continue
+        try:
+            text = stamp_community(envelope["payload"])
+            validate_overlay(family, text)
+        except OverlayError as exc:
+            report.rejected.append(f"{label}: {exc}")
+            continue
+        directory = home / str(channel(family))
+        target = directory / installed_name(envelope)
+        if target.is_file():
+            current = target.read_text(encoding="utf-8")
+            # Unchanged, or the user deleted its provenance line to vouch for
+            # it (the README's instruction): either way it stays as it is. A
+            # file that still says community is ours to refresh.
+            if current == text or not _still_community(current):
+                report.unchanged += 1
+                report.present.append((label, sha))
+                continue
+        directory.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        report.installed.append(target)
+        report.present.append((label, sha))
+    if remove:
+        _remove_unfollowed(followed, admitted, home, report, banned)
+    return report
+
+
+def is_followed(record: Envelope, followed: Set[str]) -> bool:
+    """Whether the reader follows the record's author or the person it is for:
+    following a person trusts what their agents sign (ADR-0067's ``for``)."""
+    return record["author"] in followed or answerable(record) in followed
+
+
+def is_refused(record: Envelope, refused: AbstractSet[str]) -> bool:
+    """Whether a refused key signed the record, answers for it, or delegated
+    to its signer at any step of its chain."""
+    if not refused:
+        return False
+    keys = {record["author"], answerable(record)}
+    keys.update(step["principal"] for step in record.get("delegation") or ())
+    return not keys.isdisjoint(refused)
+
+
+def _still_community(text: str) -> bool:
+    """Whether an installed file still declares ``provenance: community``."""
+    from hypergumbo_core.yaml_catalogs import declares_community
+
+    try:
+        return bool(declares_community(yaml.safe_load(text)))
+    except yaml.YAMLError:
+        return True
+
+
+def _remove_unfollowed(followed: Set[str], admitted: Set[str], home: Path,
+                       report: PullReport, banned: AbstractSet[str] = frozenset()) -> None:
+    keep = {key[:8] for key in followed}
+    for family in accepted_families():
+        directory = home / str(channel(family))
+        for path in sorted(directory.glob(f"{PREFIX}*.yaml")):
+            author8 = path.name[len(PREFIX):].partition("--")[0]
+            # A file a refused key signed goes even when its author prefix is a
+            # followed key's (an agent the reader follows, for a person refused).
+            if path.name in banned and path.name not in admitted:
+                path.unlink()
+                report.removed.append(path)
+                report.removed_refused.append(path)
+            elif author8 not in keep and path.name not in admitted:
+                path.unlink()
+                report.removed.append(path)
