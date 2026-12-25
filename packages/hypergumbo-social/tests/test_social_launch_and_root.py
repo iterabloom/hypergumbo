@@ -38,7 +38,8 @@ _REAL_RUN = subprocess.run
 
 
 def _recorded_launch(monkeypatch: pytest.MonkeyPatch, repo: Path, config: Path):
-    """What ``run_dead_code`` hands ``subprocess.run``; nothing is started."""
+    """What ``zones.run_own_dead_code``, reached through ``run_dead_code``,
+    hands ``subprocess.run``; nothing is started."""
     seen = []
 
     def record(cmd, **kwargs):

@@ -189,7 +189,7 @@ def _planted_module_ran(cmd: list[str], kwargs: dict[str, Any], typed_in: Path) 
 #: from here would make core's tests import that package, and core's tests run
 #: alone too. The entry is checked: the file exists and names the function.
 _DRIVEN_IN_THEIR_OWN_PACKAGE = {
-    "experiment.run_dead_code":
+    "zones.run_own_dead_code":
         "packages/hypergumbo-social/tests/test_social_launch_and_root.py",
 }
 
