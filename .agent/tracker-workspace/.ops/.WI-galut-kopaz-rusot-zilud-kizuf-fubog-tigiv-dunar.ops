@@ -19,3 +19,12 @@
     pr_ref:  # 9b5e
     description: "scripts/per_package_fallback.py's module docstring (lines 5-6 on dev d8d4cc986) gives as its reason \"the manifest sanity check in ci.yml requires at least one test under packages/<P>/tests/ for every changed package P\". .github/workflows/ci.yml was removed on 2026-12-24 (PR #2799: it never ran). A sub-agent reading the per-PR pipeline that does run (.woodpecker/woodpecker.yml) reported no such check there (its report: \"one test per changed package: not in the live pipeline\"); I did not find one either, by search, and did not read the whole file for it.\n\nSo either the fallback's stated reason is gone (the script may still be useful, with another reason), or the check exists under a wording neither search matched.\n\nCLOSE WHEN: the docstring states a reason that holds on the tree it is in: it names the step of .woodpecker/woodpecker.yml that requires a test per changed package (with the step found and quoted), or it says what the fallback is for now that nothing requires it, or the fallback is removed with its callers."  # 9b5e
     fields: {}  # 9b5e
+- op: update  # 897b
+  at: '2026-12-25T01:41:31Z'  # 897b
+  by: agent  # 897b
+  actor: jgstern_agent  # 897b
+  clock: 2  # 897b
+  nonce: 897b  # 897b
+  set: {}  # 897b
+  add:  # 897b
+    tags: [splitting_hairs]  # 897b
