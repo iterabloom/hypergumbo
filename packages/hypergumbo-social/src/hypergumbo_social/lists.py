@@ -50,6 +50,19 @@ keeps the assertion's hash, the basis ``suggest`` showed for it (what the
 match rested on, so a name-only match can be checked again once versions are
 read) and the UTC day. ``pull`` keeps adopted assertions installed.
 
+OFFERS (``offers.toml``) holds the answers to questions asked ONCE. The one
+there is: whether to follow the hypergumbo project's key
+(:data:`PROJECT_KEY`), asked by the first ``social pull`` that finds the follow
+list empty, and only of a person at a terminal. WHY AN OFFER AND NOT A DEFAULT.
+A key followed from the start would make whoever ships this package an
+authority in a network meant to have none, exactly as a shipped relay list
+would (RELAYS above), and a reader would be trusting a key they never saw. An
+offer is a question: it names the key, says what following it does, takes no
+for an answer when the reader just presses Enter, and is not put again. A yes
+is one ordinary line in FOLLOWS, where ``social following`` shows it and
+``social unfollow`` removes it. Nothing is offered about evidence: which keys'
+evidence admits an assertion stays the reader's own policy file.
+
 FILE FORMAT. The files are small TOML arrays of tables, written whole on each
 change (to a temporary file, then renamed:
 ``hypergumbo_core.safety_zones.user_config_publish``) and read with ``tomllib``. Strings are
@@ -75,6 +88,10 @@ except ImportError:  # pragma: no cover - py3.10 fallback
     import tomli as tomllib
 
 __all__ = [
+    "OFFER_ANSWERS",
+    "OFFER_PROJECT_KEY",
+    "PROJECT_KEY",
+    "PROJECT_LABEL",
     "Adopted",
     "Follow",
     "ListError",
@@ -89,9 +106,11 @@ __all__ = [
     "is_onion_v3",
     "read_adopted",
     "read_follows",
+    "read_offers",
     "read_refused",
     "read_relays",
     "read_sources",
+    "record_offer",
     "remove_adopted",
     "remove_follow",
     "remove_refused",
@@ -156,6 +175,33 @@ def _write_table(path: Path, table: str, rows: List[Dict[str, str]]) -> None:
         lines.extend(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
                      for k, v in row.items() if v)
     user_config_publish(path, "".join(lines))
+
+
+# -- offers ----------------------------------------------------------------
+
+#: The hypergumbo project's key: a person key, under whose delegation the
+#: project's agents sign. Offered once, never followed unasked (OFFERS above).
+PROJECT_KEY = "b3cfcd32055464b40f10232d119e51066b584d3aa6197df32b3796481e356767"
+#: The label a yes writes beside it in the follow list.
+PROJECT_LABEL = "hypergumbo project"
+#: The name the project-key question is remembered under.
+OFFER_PROJECT_KEY = "follow-project-key"
+#: What an offer can have been answered.
+OFFER_ANSWERS = ("yes", "no")
+
+
+def read_offers(path: Path) -> Dict[str, str]:
+    """Each question already put, and its answer. A row with another answer
+    than yes or no is not an answer, so its question is put again."""
+    return {str(row.get("name")): str(row.get("answer"))
+            for row in _read_table(path, "offer") if row.get("answer") in OFFER_ANSWERS}
+
+
+def record_offer(path: Path, name: str, accepted: bool) -> None:
+    """Remember that the question ``name`` was put, and what was answered."""
+    answers = {**read_offers(path), name: OFFER_ANSWERS[0 if accepted else 1]}
+    _write_table(path, "offer",
+                 [{"name": n, "answer": a} for n, a in sorted(answers.items())])
 
 
 # -- follows ---------------------------------------------------------------

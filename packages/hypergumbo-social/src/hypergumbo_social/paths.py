@@ -41,6 +41,7 @@ __all__ = [
     "delegation_path",
     "follows_path",
     "identity_path",
+    "offers_path",
     "policy_path",
     "public_key_path",
     "relays_path",
@@ -86,6 +87,11 @@ def public_key_path(environ: Env = None, home: Optional[Path] = None) -> Path:
 def follows_path(environ: Env = None, home: Optional[Path] = None) -> Path:
     """The follow list."""
     return social_dir(environ, home) / "follows.toml"
+
+
+def offers_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The answers to the questions ``social`` asks once (``lists.py``, OFFERS)."""
+    return social_dir(environ, home) / "offers.toml"
 
 
 def relays_path(environ: Env = None, home: Optional[Path] = None) -> Path:
