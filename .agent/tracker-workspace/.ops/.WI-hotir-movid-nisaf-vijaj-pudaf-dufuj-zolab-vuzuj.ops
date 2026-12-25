@@ -48,3 +48,18 @@
   clock: 5  # 45db
   nonce: 45db  # 45db
   message: "FIX WRITTEN, awaiting the owner's merge into the social branch (branch jgstern-agent/fix/social-launch-and-root, c6e6c945f). run_dead_code starts its child in tool_path.neutral_directory() with absolute paths. packages/hypergumbo-social/tests/test_social_launch_and_root.py::test_the_launch_runs_no_module_of_the_directory_it_is_typed_in records the launch and starts it for real from a directory with a planted hypergumbo_core: the control arm (working directory inherited) writes the marker, the fixed launch does not. Red before the fix (the planted module ran). core's test_install_launch_directory names the function as driven by that file and checks the file. To close after the merge: re-run that test on the social branch's tip."  # 45db
+- op: update  # 20bd
+  at: '2026-12-25T05:24:37Z'  # 20bd
+  by: agent  # 20bd
+  actor: jgstern_agent  # 20bd
+  clock: 6  # 20bd
+  nonce: 20bd  # 20bd
+  set:  # 20bd
+    status: done  # 20bd
+- op: discuss  # 961f
+  at: '2026-12-25T05:24:37Z'  # 961f
+  by: agent  # 961f
+  actor: jgstern_agent  # 961f
+  clock: 7  # 961f
+  nonce: 961f  # 961f
+  message: "CLOSED on its own condition. Owner merged #2804 and #2805 into the social branch (tip 553de3b2a, the same tree as the commit my full-suite run covered: 54,187 passed, 2 failed, both of this machine). RE-RUN ON THAT TIP, 2026-12-25: test_social_launch_and_root.py, test_social_git_launch.py, core's test_probe_trap_repositories.py and test_install_launch_directory.py, tests/test_check_io_allowlist.py, test_third_party_import_heads.py, test_check_allowlist_commands.py: 227 passed, 0 failed; scripts/check-io-allowlist: OK, 430 sites in 371 entries. The item's test: test_the_launch_runs_no_module_of_the_directory_it_is_typed_in records run_dead_code's launch and starts it for real from a directory holding a planted hypergumbo_core; the control arm (working directory inherited) writes the marker, the launch as built does not. core's test_install_launch_directory names experiment.run_dead_code as driven by that file and checks the file. NOT ASSERTED: the same through an installed 'hypergumbo social dead-code' (the package is not installed in this venv; the test drives the function the command calls). RESIDUAL: none for this item."  # 961f

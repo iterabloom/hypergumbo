@@ -1,0 +1,21 @@
+- op: create  # c847
+  at: '2026-12-25T05:24:28Z'  # c847
+  by: agent  # c847
+  actor: jgstern_agent  # c847
+  clock: 1  # c847
+  nonce: c847  # c847
+  data:  # c847
+    kind: work_item  # c847
+    title: "Decide whether social pull treats the directory it is typed in as a repository when it filters PATH for git"  # c847
+    status: needs_human_review  # c847
+    priority: 3  # c847
+    parent:  # c847
+    tags:  # c847
+    - social  # c847
+    - security  # c847
+    isbefore: []  # c847
+    duplicate_of: []  # c847
+    not_duplicate_of: []  # c847
+    pr_ref:  # c847
+    description: "OWNER'S QUESTION, left open when INV-raram closed. `hypergumbo social pull --from-git` names no repository, so it declares no analysis root, and core's rule (tool_path.resolve_outside) drops only relative PATH entries for it. A PATH entry that is ABSOLUTE and inside the directory the command is typed in (set by direnv, a virtualenv inside the repository, an exported node_modules/.bin) can still supply git.\nTHE CHOICE: (a) leave it: such an entry was put on PATH by the user, and core's rule is about a repository the run was asked to analyse, which pull is not; (b) treat the enclosing repository of the working directory as a root for pull. Cost of (b), by reading tool_path.enclosing_repository: typed in the home directory with no .git, the root is the home directory itself, and ~/.local/bin, pyenv shims and every other per-user bin directory are dropped, so git may not be found.\nNOT RUN: either behaviour. CLOSE WHEN: the owner chooses; under (b), a test in packages/hypergumbo-social/tests plants git in an absolute PATH entry inside the working directory's repository and it does not run, with the home-directory case decided and tested."  # c847
+    fields: {}  # c847

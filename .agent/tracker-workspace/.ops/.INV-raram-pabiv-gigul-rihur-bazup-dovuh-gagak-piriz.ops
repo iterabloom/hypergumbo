@@ -28,3 +28,22 @@
   clock: 2  # e364
   nonce: e364  # e364
   message: "QUEUED BY THE OWNER 2026-12-25 (after WI-donod + WI-hotir). FIX WRITTEN, awaiting the owner's merge into the social branch: branch jgstern-agent/chore/social-io-allowlist, commit 02d9ad5d6. mirrors.outside_git resolves git through tool_path.resolve_outside (a PATH without relative entries, and without entries inside a declared root) and gives the child that PATH; mirrors._git and relay.server.RelayStore._git both use it; a git call given no directory starts in tool_path.neutral_directory() and the clone gets its destination as an absolute path.\nEVIDENCE: packages/hypergumbo-social/tests/test_social_git_launch.py, 8 tests. A git that writes a marker is planted in a relative PATH entry; the control arm (bare-name launch) writes the marker; mirrors._git and RelayStore do not, and reach the real git. For the relay the planted file stands in the store, where its launch looks: my first relay test planted it in the typed-in directory and PASSED BEFORE THE FIX, so it proved nothing and was rewritten. A source scan fails for any subprocess call in the package whose program is a string written in the call. Red before the fix: 6 of 8. Mutant (relay launch back to a bare name): the relay test and the scan fail. Social package: 458 passed, every source file 100%.\nNOT ASSERTED: the same through the installed `hypergumbo social pull --from-git` command (not installed in this venv; the tests drive mirrors._git and RelayStore directly). RESIDUAL, the owner's question, unchanged from the filing: a PATH entry that is ABSOLUTE and inside the directory the command is typed in, for pull, which declares no repository. Treating the typed-in directory as a root would also drop ~/.local/bin for a pull typed in the home directory, which is why it was not done unasked.\nTO CLOSE after the merge: re-run test_social_git_launch.py on the social branch's tip."  # e364
+- op: update  # 7f01
+  at: '2026-12-25T05:24:38Z'  # 7f01
+  by: agent  # 7f01
+  actor: jgstern_agent  # 7f01
+  clock: 3  # 7f01
+  nonce: 7f01  # 7f01
+  set:  # 7f01
+    status: satisfied  # 7f01
+    title: "hypergumbo-social starts git by its resolved path: no relative PATH entry and no entry inside a declared repository supplies the program"  # 7f01
+    fields:  # 7f01
+      statement: "A hypergumbo-social command that starts git resolves the program through tool_path.resolve_outside: over a PATH without relative entries and without entries inside a repository the run has declared, and the child gets that same PATH."  # 7f01
+      root_cause: "mirrors._git and relay.server.RelayStore._git called subprocess.run(['git', ...]) with the inherited environment; both now use mirrors.outside_git."  # 7f01
+- op: discuss  # 300e
+  at: '2026-12-25T05:24:38Z'  # 300e
+  by: agent  # 300e
+  actor: jgstern_agent  # 300e
+  clock: 4  # 300e
+  nonce: 300e  # 300e
+  message: "SATISFIED for the statement as narrowed here (the filed statement also said 'entries inside the typed-in repository', which was listed at filing as NOT CHECKED and the owner's question: it is now WI-lavak-huduh-lobid-fipop-fupov-rataf-gatup-fusaf). Owner merged #2804 and #2805 into the social branch (tip 553de3b2a, the same tree as the commit my full-suite run covered: 54,187 passed, 2 failed, both of this machine). RE-RUN ON THAT TIP, 2026-12-25: test_social_launch_and_root.py, test_social_git_launch.py, core's test_probe_trap_repositories.py and test_install_launch_directory.py, tests/test_check_io_allowlist.py, test_third_party_import_heads.py, test_check_allowlist_commands.py: 227 passed, 0 failed; scripts/check-io-allowlist: OK, 430 sites in 371 entries. The item's tests (test_social_git_launch.py, 8): a git that writes a marker is planted in a relative PATH entry; the control arm, a bare-name launch, writes the marker; mirrors._git and RelayStore do not and reach the real git; a git inside a declared root is refused; a source scan fails for any subprocess call in the package whose program is a string written in the call. NOT ASSERTED: the same through an installed 'hypergumbo social pull --from-git'. RESIDUAL: WI-lavak-huduh-lobid-fipop-fupov-rataf-gatup-fusaf."  # 300e

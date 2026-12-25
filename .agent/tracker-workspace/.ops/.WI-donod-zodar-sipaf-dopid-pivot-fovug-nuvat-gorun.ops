@@ -49,3 +49,18 @@
   clock: 5  # 148d
   nonce: 148d  # 148d
   message: "BUILT under the ruling, awaiting the owner's merge into the social branch (same branch and commit as WI-hotir). hypergumbo_social.cli.main declares the repository a command names (args.repo) before the command runs and restores the previous value on return or raise. test_social_launch_and_root.py asks the parser which commands name a repository (adopt, dead-code, evidence dead-code, suggest), fails for one it does not drive, and checks tool_path.analysis_root() while each runs. core's order pin lists plugin_command and plugin with the ruling as the reason. NOT ASSERTED: that every program a social command starts is resolved through tool_path (social pull starts git by name and names no repository: not examined)."  # 148d
+- op: update  # a760
+  at: '2026-12-25T05:24:37Z'  # a760
+  by: agent  # a760
+  actor: jgstern_agent  # a760
+  clock: 6  # a760
+  nonce: a760  # a760
+  set:  # a760
+    status: done  # a760
+- op: discuss  # db40
+  at: '2026-12-25T05:24:37Z'  # db40
+  by: agent  # db40
+  actor: jgstern_agent  # db40
+  clock: 7  # db40
+  nonce: db40  # db40
+  message: "CLOSED under the owner's ruling A. Owner merged #2804 and #2805 into the social branch (tip 553de3b2a, the same tree as the commit my full-suite run covered: 54,187 passed, 2 failed, both of this machine). RE-RUN ON THAT TIP, 2026-12-25: test_social_launch_and_root.py, test_social_git_launch.py, core's test_probe_trap_repositories.py and test_install_launch_directory.py, tests/test_check_io_allowlist.py, test_third_party_import_heads.py, test_check_allowlist_commands.py: 227 passed, 0 failed; scripts/check-io-allowlist: OK, 430 sites in 371 entries. The item's tests: test_every_command_that_names_a_repository_is_listed_here asks the parser (adopt, dead-code, evidence dead-code, suggest) and fails for a command with a repo argument that the test does not drive; test_the_repository_is_declared_while_the_command_runs reads tool_path.analysis_root() inside each; a failing command restores it; core's order pin lists plugin_command with the ruling as the reason. NOT ASSERTED: that every program a social command starts is resolved through tool_path beyond git (fixed under INV-raram) and the dead-code child (WI-hotir). RESIDUAL: none for this item."  # db40
