@@ -14,7 +14,9 @@ holds the signing key and is not a catalogue). The copy leaves out the file
 ``pull`` would install for this assertion, if the user has it; the second run
 adds it back exactly as ``pull`` installs it (``families.community_text``,
 named by ``pull.installed_name``). The user's real catalogue home is never
-written. The results cache is the user's own: its key covers the channel
+written, and every write here goes through core's ``tmp_artifact`` wrappers,
+which name the zone and, for a copied or written file, refuse a destination
+outside the system's temporary directory. The results cache is the user's own: its key covers the channel
 files, so the two runs cannot share an entry by mistake.
 
 The command runs in a child process (``python -m hypergumbo_core``) so that
@@ -59,13 +61,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import subprocess  # nosec B404 - runs hypergumbo itself
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple
+
+from hypergumbo_core.safety_zones import (
+    tmp_artifact_copy,
+    tmp_artifact_copytree,
+    tmp_artifact_dir,
+    tmp_artifact_mkdir,
+    tmp_artifact_write_bytes,
+)
 
 from .applies_to import normalize_name
 from .envelope import Envelope
@@ -160,7 +168,7 @@ def _copy_catalogue(home: Path, dest: Path,
                     leave_out: Callable[[Path], bool]) -> List[str]:
     """Copy ``home`` to ``dest`` without ``social/``, symlinks and every file
     ``leave_out`` names; return the left-out files, relative to ``home``."""
-    dest.mkdir(parents=True)
+    tmp_artifact_mkdir(dest, parents=True)
     skipped: List[str] = []
     if not home.is_dir():
         return skipped
@@ -178,9 +186,9 @@ def _copy_catalogue(home: Path, dest: Path,
         if entry.name == "social" or entry.is_symlink():
             continue
         if entry.is_dir():
-            shutil.copytree(entry, dest / entry.name, symlinks=False, ignore=ignore)
+            tmp_artifact_copytree(entry, dest / entry.name, ignore=ignore)
         elif not leave_out(entry):
-            shutil.copy2(entry, dest / entry.name)
+            tmp_artifact_copy(entry, dest / entry.name)
         else:
             skipped.append(entry.name)
     return sorted(skipped)
@@ -238,7 +246,7 @@ def before_after(
     """
     text = community_text(assertion["family"], assertion["payload"])
     outcome = Outcome()
-    with tempfile.TemporaryDirectory(prefix="hypergumbo-social-") as tmp:
+    with tmp_artifact_dir(prefix="hypergumbo-social-") as tmp:
         config = Path(tmp) / "config"
         catalogue = config / "hypergumbo"
         outcome.left_out = _copy_catalogue(home, catalogue,
@@ -246,8 +254,8 @@ def before_after(
         outcome.catalogue = catalogue_files(config, known)
         outcome.before = _labels(runner(repo, config, seeds))
         target = catalogue / channel / file_name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        tmp_artifact_mkdir(target.parent, parents=True, exist_ok=True)
+        tmp_artifact_write_bytes(target, text.encode("utf-8"))
         outcome.after = _labels(runner(repo, config, seeds))
     return outcome
 
@@ -263,7 +271,7 @@ def without_community(
     run and both are empty.
     """
     outcome = Outcome()
-    with tempfile.TemporaryDirectory(prefix="hypergumbo-social-") as tmp:
+    with tmp_artifact_dir(prefix="hypergumbo-social-") as tmp:
         without = Path(tmp) / "without"
         outcome.left_out = _copy_catalogue(home, without / "hypergumbo", declares_community)
         if not outcome.left_out:

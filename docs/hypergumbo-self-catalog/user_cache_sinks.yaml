@@ -14,9 +14,8 @@ sinks:
     - module: hypergumbo_core.safety_zones
       functions:
         - cache_write
-        # No caller today: the binary twin of cache_write, kept as the one
-        # door for a non-text cache entry. `verify-claims` lists the row under
-        # `unmatched_user_rows`; it is declared, so nothing is misspelled.
+        # The binary twin of cache_write: the store of signed records that
+        # `social pull` and `social publish` keep.
         - cache_write_bytes
         - cache_rmtree
         - cache_mkdir

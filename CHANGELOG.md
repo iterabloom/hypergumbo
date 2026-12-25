@@ -62,6 +62,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`hypergumbo social dead-code` and `evidence dead-code` run no module of the directory they are typed in**, and every social command that names a repository declares it as the analysis root (unreleased package).
 - **`hypergumbo social refuse KEY`**: a refused key's overlays never install and its evidence never counts, whatever else says to (unreleased package).
 - **`hypergumbo social` refuses shared files holding free text** (unreleased package).
+- **Every file `hypergumbo social` and the relay write goes through hypergumbo-core's safety-zone wrappers** (unreleased package), so hypergumbo's check of its own claims covers them: the signing key, the lists, installed overlays, the caches and the relay's store. What the commands write, and where, is unchanged.
 - **Scheduled CI installs `hypergumbo-social` and measures its coverage**, and `check-package-coverage` checks it alone. The release lists leave it out until it is released, and a test keeps every release list from naming it until all of them do.
 
 ## [11.5.2] - 2026-12-22

@@ -34,6 +34,12 @@ TWO DESTINATIONS.
   relay gets its own circuit; no persistent connection, no retry loop, no
   polling. A relay that refuses or cannot be reached is reported and the rest
   still get the envelope; the publish fails only when no relay accepted it.
+
+Either way a copy goes to the local store under the cache
+(:func:`write_to_store`), so ``suggest`` and ``adopt`` see the user's own
+records. It is laid out as :func:`write_to_dir` lays out a directory, and is a
+function of its own because the two are different places to core's
+``safety_zones``: one the user named, one hypergumbo keeps.
 """
 
 from __future__ import annotations
@@ -41,6 +47,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, List, Mapping, Optional, Sequence, Tuple
+
+from hypergumbo_core.safety_zones import (
+    cache_mkdir,
+    cache_write_bytes,
+    user_out_mkdir,
+    user_out_write_bytes,
+)
 
 from . import socks5
 from .envelope import (
@@ -68,6 +81,7 @@ __all__ = [
     "prepare_evidence",
     "send_via_tor",
     "write_to_dir",
+    "write_to_store",
 ]
 
 #: The size cap relays enforce by default; publish refuses anything larger
@@ -151,16 +165,31 @@ def prepare_evidence(
     return _sized(envelope, MAX_EVIDENCE_BYTES)
 
 
-def write_to_dir(envelope: Envelope, root: Path) -> Tuple[Path, bool]:
-    """Store a record under ``root`` at its mirror path; (path, True) if
-    written, False if already present."""
+def _place(envelope: Envelope, root: Path) -> Tuple[Path, bytes, bool]:
+    """(a record's mirror path under ``root``, its bytes, whether they are
+    already there)."""
     path = root / mirror_path(envelope)
     data = serialize(envelope)
-    if path.is_file() and path.read_bytes() == data:
-        return path, False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    return path, True
+    return path, data, path.is_file() and path.read_bytes() == data
+
+
+def write_to_dir(envelope: Envelope, root: Path) -> Tuple[Path, bool]:
+    """Store a record at its mirror path under ``root``, a directory the user
+    named; (path, True) if written, False if already present."""
+    path, data, present = _place(envelope, root)
+    if not present:
+        user_out_mkdir(path.parent, parents=True, exist_ok=True)
+        user_out_write_bytes(path, data)
+    return path, not present
+
+
+def write_to_store(envelope: Envelope, store: Path) -> Tuple[Path, bool]:
+    """:func:`write_to_dir` for the local store (``paths.store_dir``)."""
+    path, data, present = _place(envelope, store)
+    if not present:
+        cache_mkdir(path.parent, parents=True, exist_ok=True)
+        cache_write_bytes(path, data)
+    return path, not present
 
 
 Poster = Callable[..., Tuple[int, str]]

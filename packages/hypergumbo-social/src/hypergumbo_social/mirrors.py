@@ -13,7 +13,11 @@ WHOLE MIRRORS ONLY. A reader clones a relay's mirror once and fetches it after
 that, always the whole repository and never one author's path, so the fetch
 says nothing about whom the reader follows. This is also why reads do not need
 Tor: what a reader downloads is the same for every reader. Clones are cached
-under ``$XDG_CACHE_HOME/hypergumbo/social/mirrors/<sha256(url)[:16]>/``.
+under ``$XDG_CACHE_HOME/hypergumbo/social/mirrors/<sha256(url)[:16]>/``. A
+clone is made beside its place, as ``.partial``, and renamed into it; that
+rename, and the removal of a ``.partial`` an earlier run left, are core's
+``cache_rename`` and ``cache_rmtree``, which refuse any path outside
+``mirrors/``.
 
 ANY ONE MIRROR IS ENOUGH. :func:`sync_all` tries every listed mirror and source
 and reports each failure; the pull goes ahead with whichever answered, and
@@ -39,11 +43,17 @@ from __future__ import annotations
 
 import hashlib
 import os
-import shutil
 import subprocess  # nosec B404 - git is the transport for mirrors
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional, Sequence, Tuple
+
+from hypergumbo_core.safety_zones import (
+    SafetyZoneViolation,
+    cache_mkdir,
+    cache_rename,
+    cache_rmtree,
+)
 
 from .lists import Relay, Source
 
@@ -111,12 +121,13 @@ def sync_mirror(url: str, cache_root: Path) -> Path:
     """Clone or fast-forward ``url``'s cache; return the checkout. Raises OSError."""
     path = mirror_cache(cache_root, url)
     if not (path / ".git").is_dir():
-        path.parent.mkdir(parents=True, exist_ok=True)
+        mirrors = cache_root / "mirrors"
+        cache_mkdir(mirrors, parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".partial")
-        shutil.rmtree(tmp, ignore_errors=True)
+        cache_rmtree(tmp, mirrors, missing_ok=True)
         _git("clone", "--quiet", "--no-recurse-submodules", "--", url,
              os.path.abspath(tmp))
-        os.replace(tmp, path)
+        cache_rename(tmp, path, mirrors)
         return path
     _git("fetch", "--quiet", "origin", "HEAD", cwd=path)
     try:
@@ -139,7 +150,7 @@ def sync_all(relays: Sequence[Relay], cache_root: Path,
     for url in dict.fromkeys(urls):
         try:
             path = sync_mirror(url, cache_root)
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, SafetyZoneViolation) as exc:
             results.append(MirrorResult(url, None, str(exc)))
         else:
             results.append(MirrorResult(url, path, "ok"))

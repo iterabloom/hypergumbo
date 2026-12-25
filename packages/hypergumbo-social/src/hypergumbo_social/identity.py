@@ -11,8 +11,10 @@ WRITTEN ONLY BY ``social init``. Nothing writes to the user's config during
 analysis (ADR-0047 ruling 4), and a second ``init`` refuses rather than
 overwrites: replacing a key silently would orphan every envelope already
 published under it, and followers would see a stranger. The file is created
-with ``O_EXCL`` and mode 0600 in one call, so there is no moment at which it
-exists with wider permissions, and its directory is created 0700.
+with ``O_EXCL`` and mode 0600 in one call
+(``hypergumbo_core.safety_zones.user_config_create_private``), so there is no
+moment at which it exists with wider permissions, and its directory is created
+0700.
 
 NOT A TOR KEY. This signing key is deliberately not an onion-service key. Onion
 services derive blinded keys from their identity key, and using one key for two
@@ -22,7 +24,6 @@ the two keys will sign each other instead.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from cryptography.exceptions import InvalidSignature
@@ -36,6 +37,7 @@ from cryptography.hazmat.primitives.serialization import (
     PrivateFormat,
     PublicFormat,
 )
+from hypergumbo_core.safety_zones import user_config_create_private, user_config_mkdir
 
 __all__ = [
     "Identity",
@@ -102,12 +104,9 @@ def create_identity(path: Path) -> Identity:
             f"{path} already exists; refusing to replace an identity "
             f"(move it away first if you really mean to start over)."
         )
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    user_config_mkdir(path.parent, mode=0o700)
     identity = Identity(Ed25519PrivateKey.generate())
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-    fd = os.open(path, flags, 0o600)
-    with os.fdopen(fd, "w", encoding="ascii") as handle:
-        handle.write(identity.seed_hex() + "\n")
+    user_config_create_private(path, identity.seed_hex() + "\n")
     return identity
 
 

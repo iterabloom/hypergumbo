@@ -40,7 +40,8 @@ everything under ``feeds/`` and ``evidence/`` and commits what is staged, so an 
 before a failed commit, a crash or a restart is in the next batch: nothing
 accepted is left on disk uncommitted. Each envelope is written to a temporary
 file inside ``.git`` and renamed into place, so a crash mid-write leaves no
-half-written envelope to commit.
+half-written envelope to commit. The rename is core's
+``safety_zones.user_out_rename``, which refuses either end outside the store.
 
 PUSHING. After a commit, and at every later flush until a push succeeds, the
 repository is pushed to the configured mirror remote; a failed push is logged
@@ -70,6 +71,11 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 import yaml
+from hypergumbo_core.safety_zones import (
+    user_out_mkdir,
+    user_out_rename,
+    user_out_write_bytes,
+)
 
 from ..envelope import KIND, KIND_EVIDENCE, Envelope, EnvelopeError, mirror_path, parse, serialize
 from ..families import accepted_families
@@ -121,7 +127,7 @@ class RelayStore:
         return done.stdout
 
     def _init_repo(self) -> None:
-        self.repo.mkdir(parents=True, exist_ok=True)
+        user_out_mkdir(self.repo, parents=True, exist_ok=True)
         if not (self.repo / ".git").exists():
             self._git("init", "--quiet")
 
@@ -181,10 +187,10 @@ class RelayStore:
             for key, cap, what in caps:
                 if self._counts.get(key, 0) >= cap:
                     return 429, f"{what} reached for this author"
-            target.parent.mkdir(parents=True, exist_ok=True)
+            user_out_mkdir(target.parent, parents=True, exist_ok=True)
             tmp = self.repo / ".git" / f"incoming-{os.getpid()}-{threading.get_ident()}"
-            tmp.write_bytes(serialize(envelope))
-            os.replace(tmp, target)
+            user_out_write_bytes(tmp, serialize(envelope))
+            user_out_rename(tmp, target, self.repo)
             for key, _cap, _what in caps:
                 self._counts[key] = self._counts.get(key, 0) + 1
         return 202, "accepted"

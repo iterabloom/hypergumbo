@@ -8,6 +8,10 @@ sinks:
     - module: hypergumbo_core.safety_zones
       functions:
         - user_out_write
+        # A signed record in a directory the user named: `social publish
+        # --to-dir`, and the store of a relay (--repo), which also moves it.
+        - user_out_write_bytes
+        - user_out_rename
         - user_out_open_json_dump
         # INV-zudak (reopened): the mkdir that creates a --out path's parent
         # is an fs-write primitive like the write itself. Declared here so the

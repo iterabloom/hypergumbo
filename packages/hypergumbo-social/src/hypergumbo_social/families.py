@@ -44,11 +44,11 @@ tags or anchors the author wrote; what lands on disk is plain data.
 from __future__ import annotations
 
 import hashlib
-import tempfile
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
 import yaml
+from hypergumbo_core.safety_zones import tmp_artifact_dir, tmp_artifact_write_bytes
 
 __all__ = [
     "VALIDATORS",
@@ -201,9 +201,9 @@ def validate_overlay(family: str, text: str, *, own_file: bool = False) -> None:
         raise OverlayError(f"no validator for family {family!r}")
     check_fields(family, text)
     refusal: Optional[Exception] = None
-    with tempfile.TemporaryDirectory(prefix="hg-social-") as tmp:
+    with tmp_artifact_dir(prefix="hg-social-") as tmp:
         path = Path(tmp) / "overlay.yaml"
-        path.write_text(text, encoding="utf-8")
+        tmp_artifact_write_bytes(path, text.encode("utf-8"))
         try:
             validator(path)
         except Exception as exc:  # every loader refusal, whatever its type

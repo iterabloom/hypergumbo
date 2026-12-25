@@ -23,6 +23,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
 
+from hypergumbo_core.safety_zones import user_config_write, user_out_write
+
 from . import attestation, lists, paths
 from .applies_to import format_spec, parse_spec
 from .evidence import ADJUDICATION_METHODS, CONCLUSIONS, DISCLOSURE
@@ -205,7 +207,7 @@ def _err(text: str) -> None:
 def _cmd_init(args: argparse.Namespace) -> int:
     ident = create_identity(paths.identity_path())
     role = "agent" if args.agent else "person"
-    paths.role_path().write_text(role + "\n", encoding="utf-8")
+    user_config_write(paths.role_path(), role + "\n")
     _out(f"created {paths.identity_path()} ({role} key)")
     _out(ident.public_key_hex)
     if args.agent:
@@ -269,7 +271,7 @@ def _cmd_delegate(args: argparse.Namespace) -> int:
     if args.out is None:
         _out(text.rstrip("\n"))
     else:
-        args.out.write_text(text, encoding="utf-8")
+        user_out_write(args.out, text)
         _out(f"wrote {args.out}; give it to the agent key's holder")
     return EXIT_OK
 
@@ -288,7 +290,7 @@ def _cmd_accept_delegation(args: argparse.Namespace) -> int:
     chain = read_chain(args.file)
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     person = check_chain(signer.identity.public_key_hex, chain, today)
-    paths.delegation_path().write_text(json.dumps(chain, indent=2) + "\n", encoding="utf-8")
+    user_config_write(paths.delegation_path(), json.dumps(chain, indent=2) + "\n")
     _out(f"this key now acts for the person {person} until {chain[0]['expires_day']}")
     return EXIT_OK
 
@@ -402,9 +404,9 @@ def _where(args: argparse.Namespace, relays: List[lists.Relay]) -> str:
 
 def _deliver(envelope: Dict[str, Any], args: argparse.Namespace,
              relays: List[lists.Relay]) -> int:
-    from .publish import send_via_tor, write_to_dir
+    from .publish import send_via_tor, write_to_dir, write_to_store
 
-    write_to_dir(envelope, paths.store_dir())
+    write_to_store(envelope, paths.store_dir())
     if not args.via_tor:
         path, written = write_to_dir(envelope, args.to_dir)
         _out(f"{'wrote' if written else 'already present'}: {path}")

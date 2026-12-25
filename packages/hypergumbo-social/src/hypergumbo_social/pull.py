@@ -88,6 +88,11 @@ from typing import (
 )
 
 import yaml
+from hypergumbo_core.safety_zones import (
+    user_config_mkdir,
+    user_config_unlink,
+    user_config_write,
+)
 
 from .envelope import (
     KIND,
@@ -100,7 +105,7 @@ from .envelope import (
     record_id,
 )
 from .families import OverlayError, accepted_families, community_text, shown_family
-from .publish import MAX_ENVELOPE_BYTES, MAX_EVIDENCE_BYTES, write_to_dir
+from .publish import MAX_ENVELOPE_BYTES, MAX_EVIDENCE_BYTES, write_to_store
 from .roles import answerable, signed_by
 
 __all__ = [
@@ -223,7 +228,7 @@ def evidence_by_subject(evidence: Mapping[str, Envelope]) -> Dict[str, List[Enve
 
 def keep(store: Path, *sources: Mapping[Any, Envelope]) -> int:
     """Copy records into the local store at their mirror paths; the count new."""
-    return sum(write_to_dir(e, store)[1] for source in sources for e in source.values())
+    return sum(write_to_store(e, store)[1] for source in sources for e in source.values())
 
 
 def merge(sources: Iterable[Mapping[K, Envelope]]) -> Dict[K, Envelope]:
@@ -291,8 +296,8 @@ def install(
                 report.unchanged += 1
                 report.present.append((label, sha))
                 continue
-        directory.mkdir(parents=True, exist_ok=True)
-        target.write_text(text, encoding="utf-8")
+        user_config_mkdir(directory)
+        user_config_write(target, text)
         report.installed.append(target)
         report.present.append((label, sha))
     if remove:
@@ -336,9 +341,9 @@ def _remove_unfollowed(followed: Set[str], admitted: Set[str], home: Path,
             # A file a refused key signed goes even when its author prefix is a
             # followed key's (an agent the reader follows, for a person refused).
             if path.name in banned and path.name not in admitted:
-                path.unlink()
+                user_config_unlink(path, home)
                 report.removed.append(path)
                 report.removed_refused.append(path)
             elif author8 not in keep and path.name not in admitted:
-                path.unlink()
+                user_config_unlink(path, home)
                 report.removed.append(path)

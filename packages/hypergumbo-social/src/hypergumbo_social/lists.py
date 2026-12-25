@@ -51,7 +51,8 @@ match rested on, so a name-only match can be checked again once versions are
 read) and the UTC day. ``pull`` keeps adopted assertions installed.
 
 FILE FORMAT. The files are small TOML arrays of tables, written whole on each
-change (to a temporary file, then renamed) and read with ``tomllib``. Strings are
+change (to a temporary file, then renamed:
+``hypergumbo_core.safety_zones.user_config_publish``) and read with ``tomllib``. Strings are
 written with JSON escaping, which TOML's basic strings accept.
 """
 
@@ -60,10 +61,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
+
+from hypergumbo_core.safety_zones import user_config_mkdir, user_config_publish
 
 from .identity import is_public_key_hex
 
@@ -148,15 +150,13 @@ def _read_table(path: Path, table: str) -> List[Dict[str, str]]:
 
 
 def _write_table(path: Path, table: str, rows: List[Dict[str, str]]) -> None:
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    user_config_mkdir(path.parent, mode=0o700)
     lines = [f"# Written by `hypergumbo social`. One [[{table}]] per entry.\n"]
     for row in rows:
         lines.append(f"\n[[{table}]]\n")
         lines.extend(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
                      for k, v in row.items() if v)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text("".join(lines), encoding="utf-8")
-    os.replace(tmp, path)
+    user_config_publish(path, "".join(lines))
 
 
 # -- follows ---------------------------------------------------------------

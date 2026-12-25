@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -36,12 +38,20 @@ from hypergumbo_core.safety_zones import (
     install_artifact_copy,
     install_artifact_mkdir,
     install_artifact_unlink,
+    tmp_artifact_copy,
+    tmp_artifact_copytree,
     tmp_artifact_mkdir,
     tmp_artifact_rmtree,
     tmp_artifact_write,
     tmp_artifact_write_bytes,
+    user_config_create_private,
+    user_config_mkdir,
+    user_config_publish,
+    user_config_unlink,
     user_out_open_json_dump,
+    user_out_rename,
     user_out_write,
+    user_out_write_bytes,
     worker_pipe_write,
 )
 
@@ -813,3 +823,186 @@ def test_worker_pipe_write_refuses_a_descriptor_that_is_not_a_pipe(tmp_path: Pat
     finally:
         os.close(fd)
     assert target.read_bytes() == b""
+
+
+# ------------- the wrappers the sharing package writes through -------------
+
+@pytest.mark.parametrize("wrapper", [
+    tmp_artifact_copy, tmp_artifact_copytree, user_config_create_private,
+    user_config_publish, user_config_unlink, user_out_rename, user_out_write_bytes,
+])
+def test_the_wrapper_is_a_barrier_and_a_declared_sink(wrapper) -> None:
+    """Without the marker the taint walk enters the wrapper's own stdlib call;
+    without the catalogue row the write is in no zone a claim can name."""
+    import ast
+    import inspect
+
+    import yaml
+
+    calls = [n for n in ast.walk(ast.parse(inspect.getsource(wrapper)))
+             if isinstance(n, ast.Call)
+             and getattr(n.func, "id", None) == "_safety_zone_barrier"]
+    assert len(calls) == 1
+    zone = "_".join(wrapper.__name__.split("_")[:2])
+    catalog = Path(__file__).resolve().parents[3] / "docs" / "hypergumbo-self-catalog"
+    doc = yaml.safe_load((catalog / f"{zone}_sinks.yaml").read_text())
+    assert doc["zone"] == zone
+    assert wrapper.__name__ in doc["sinks"]["python"][0]["functions"]
+
+
+def test_tmp_artifact_copies_keep_what_shutil_keeps(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    (src / "sub").mkdir(parents=True)
+    (src / "sub" / "a.yaml").write_text("a")
+    (src / "sub" / "b.yaml").write_text("b")
+    (src / "one").write_text("1")
+    os.utime(src / "one", (1_000_000, 1_000_000))
+    dest = tmp_path / "dest"
+    tmp_artifact_copytree(src, dest, ignore=shutil.ignore_patterns("b.yaml"))
+    assert sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()) == [
+        "one", "sub/a.yaml"]
+    tmp_artifact_copy(src / "one", dest / "two")
+    assert (dest / "two").read_text() == "1"
+    assert (dest / "two").stat().st_mtime == 1_000_000
+
+
+@pytest.mark.parametrize("wrapper", [tmp_artifact_copy, tmp_artifact_copytree])
+def test_a_tmp_artifact_copy_refuses_a_destination_outside_tmp(
+    tmp_path: Path, monkeypatch, wrapper,
+) -> None:
+    fake = tmp_path / "fake_tmp"
+    fake.mkdir()
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(fake))
+    src = tmp_path / "src"
+    if wrapper is tmp_artifact_copy:
+        src.write_text("x")
+    else:
+        src.mkdir()
+    with pytest.raises(SafetyZoneViolation, match="tmp_artifact"):
+        wrapper(src, tmp_path / "elsewhere")
+    assert not (tmp_path / "elsewhere").exists()
+
+
+def test_user_out_write_bytes(tmp_path: Path) -> None:
+    user_out_write_bytes(tmp_path / "r.json", b"\x00\xff\n")
+    assert (tmp_path / "r.json").read_bytes() == b"\x00\xff\n"
+
+
+def test_user_out_rename_replaces_the_destination(tmp_path: Path) -> None:
+    (tmp_path / "in").write_text("new")
+    (tmp_path / "out").write_text("old")
+    user_out_rename(tmp_path / "in", tmp_path / "out", tmp_path)
+    assert (tmp_path / "out").read_text() == "new"
+    assert not (tmp_path / "in").exists()
+
+
+@pytest.mark.parametrize("src,dst", [("store/in", "out"), ("in", "store/out")])
+def test_user_out_rename_refuses_either_end_outside_the_named_directory(
+    tmp_path: Path, src: str, dst: str,
+) -> None:
+    (tmp_path / "store").mkdir()
+    (tmp_path / src).write_text("x")
+    with pytest.raises(SafetyZoneViolation, match="user_out"):
+        user_out_rename(tmp_path / src, tmp_path / dst, tmp_path / "store")
+    assert (tmp_path / src).read_text() == "x"
+    assert not (tmp_path / dst).exists()
+
+
+def test_user_config_mkdir_takes_a_mode(tmp_path: Path) -> None:
+    old_umask = os.umask(0o022)
+    try:
+        user_config_mkdir(tmp_path / "plain")
+        user_config_mkdir(tmp_path / "private", mode=0o700)
+    finally:
+        os.umask(old_umask)
+    assert stat.S_IMODE((tmp_path / "plain").stat().st_mode) == 0o755
+    assert stat.S_IMODE((tmp_path / "private").stat().st_mode) == 0o700
+
+
+def test_a_private_config_file_is_created_0600_in_one_exclusive_call(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """The mode and the refusal to replace are arguments of the one call that
+    creates the file, so it is never there with wider permissions."""
+    opened = []
+    real_open = os.open
+
+    def observing(path, flags, mode=0o777, **kwargs):
+        opened.append((Path(path), flags, mode))
+        return real_open(path, flags, mode, **kwargs)
+
+    monkeypatch.setattr(os, "open", observing)
+    key = tmp_path / "identity.key"
+    old_umask = os.umask(0)
+    try:
+        user_config_create_private(key, "ab" * 32 + "\n")
+    finally:
+        os.umask(old_umask)
+    assert opened == [(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)]
+    assert key.read_bytes() == b"ab" * 32 + b"\n"
+    assert stat.S_IMODE(key.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("dangling", [False, True], ids=["a-file", "a-dangling-link"])
+def test_a_private_config_file_never_replaces_or_follows(
+    tmp_path: Path, dangling: bool,
+) -> None:
+    key = tmp_path / "identity.key"
+    if dangling:
+        key.symlink_to(tmp_path / "elsewhere")
+    else:
+        key.write_text("the first key")
+    with pytest.raises(FileExistsError):
+        user_config_create_private(key, "another")
+    assert not (tmp_path / "elsewhere").exists()
+    assert dangling or key.read_text() == "the first key"
+
+
+def test_user_config_publish_replaces_a_whole_file(tmp_path: Path, monkeypatch) -> None:
+    """The text lands in the sibling ``.tmp`` and is moved over the file: a
+    write that dies leaves the old file whole."""
+    target = tmp_path / "follows.toml"
+    user_config_publish(target, "é\n")
+    assert target.read_bytes() == "é\n".encode("utf-8")
+    assert list(tmp_path.iterdir()) == [target]
+
+    def dying(self: Path, *args, **kwargs):
+        assert self == tmp_path / "follows.tmp"
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", dying)
+    with pytest.raises(OSError, match="disk full"):
+        user_config_publish(target, "new")
+    assert target.read_bytes() == "é\n".encode("utf-8")
+
+
+def test_user_config_unlink_follows_the_users_own_links(tmp_path: Path) -> None:
+    """A channel directory linked in from a dotfiles checkout is still the
+    user's channel: the entry goes, and a linked entry's target stays."""
+    dotfiles = tmp_path / "dotfiles"
+    dotfiles.mkdir()
+    (dotfiles / "a.yaml").write_text("a")
+    (tmp_path / "kept.yaml").write_text("kept")
+    (dotfiles / "b.yaml").symlink_to(tmp_path / "kept.yaml")
+    home = tmp_path / "hypergumbo"
+    home.mkdir()
+    (home / "io_primitives.d").symlink_to(dotfiles)
+    user_config_unlink(home / "io_primitives.d" / "a.yaml", home)
+    user_config_unlink(home / "io_primitives.d" / "b.yaml", home)
+    assert list(dotfiles.iterdir()) == []
+    assert (tmp_path / "kept.yaml").read_text() == "kept"
+
+
+@pytest.mark.parametrize("escape", ["absolute", "upward", "the-home-itself"])
+def test_user_config_unlink_refuses_a_path_not_under_the_home(
+    tmp_path: Path, escape: str,
+) -> None:
+    home = tmp_path / "hypergumbo"
+    home.mkdir()
+    victim = tmp_path / "thesis.txt"
+    victim.write_text("six months of work")
+    path = {"absolute": home / str(victim), "upward": home / ".." / "thesis.txt",
+            "the-home-itself": home}[escape]
+    with pytest.raises(SafetyZoneViolation, match="user_config"):
+        user_config_unlink(path, home)
+    assert victim.read_text() == "six months of work"

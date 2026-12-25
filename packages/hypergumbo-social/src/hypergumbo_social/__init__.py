@@ -24,6 +24,14 @@ socket, starts no process, reads no key and writes no file; every one of
 those happens only inside a command the user runs (a test pins it, because
 supply-chain scanners treat install-time and import-time network activity as
 a sign of malware).
+
+HOW IT WRITES. Only through ``hypergumbo_core.safety_zones``, one wrapper per
+kind of place: the user's catalogue home (``user_config_*``), the cache
+(``cache_*``), a temporary directory (``tmp_artifact_*``) and a directory the
+user named (``user_out_*``, the relay's store included). hypergumbo's check of
+its own claims tells those places apart by the wrapper's name and reports any
+raw write as one to an arbitrary path; ``test_write_zones.py`` refuses a raw
+write here first. What git writes, as a child process, is outside this.
 """
 
 __version__ = "0.1.0"

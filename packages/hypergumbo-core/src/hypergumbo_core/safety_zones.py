@@ -20,11 +20,15 @@ The ZONE-ENFORCED ones are not: :func:`cache_rmtree`, :func:`cache_unlink`,
 every archive member; non-regular tar members refused) and
 :func:`install_artifact_copy`, :func:`install_artifact_chmod`,
 :func:`install_artifact_unlink`, :func:`worker_pipe_write` (the descriptor
-must be a pipe) and the four ``backend_tools_*`` wrappers
-(``dest`` and every archive member for :func:`backend_tools_extract`) first
-resolve the path and raise
+must be a pipe), the four ``backend_tools_*`` wrappers
+(``dest`` and every archive member for :func:`backend_tools_extract`),
+:func:`tmp_artifact_copy` and :func:`tmp_artifact_copytree` (the destination)
+and :func:`user_out_rename` (both endpoints, against the directory the caller
+says the user named) first resolve the path and raise
 :class:`SafetyZoneViolation` if it escapes its zone root (symlinks
-included). That check is a real runtime guard, not a label.
+included). :func:`user_config_unlink` raises the same way on a path not under
+the catalogue home, but compares names and follows no symlink: the links there
+are the user's own. These checks are real runtime guards, not labels.
 
 One launch wrapper is not transparent either. :func:`repo_inspect_git` is
 the one place hypergumbo starts git, and it hardens every run so the analysed
@@ -40,13 +44,14 @@ the repository (``tool_path.resolve_outside``), and runs it from
 ``input``. Its docstring sweeps what each closes; the ``repo_inspection``
 section comment says why.
 
-Three wrappers PUBLISH rather than write in place: :func:`user_out_open_json_dump`,
+Four wrappers PUBLISH rather than write in place: :func:`user_config_publish`
+(a sibling ``.tmp``, for the user's own lists), :func:`user_out_open_json_dump`,
 :func:`user_out_open_json_dump_gzip` and :func:`install_artifact_copy` write a
 hidden sibling and rename it over the target only once it is complete
 (:func:`_publish_when_complete` for the two ``user_out`` ones; the install copy
 does the same in its own zone). Each target is one a reader trusts by its
-existence alone -- the results-cache ``survey.json``, the installed gitleaks --
-so a write that dies part-way must leave the old file whole, never a truncated
+existence alone -- the results-cache ``survey.json``, the installed gitleaks,
+the list of authors a user follows -- so a write that dies part-way must leave the old file whole, never a truncated
 one under the trusted name.
 
 How to use — the full wrapper inventory, by zone:
@@ -56,14 +61,17 @@ How to use — the full wrapper inventory, by zone:
   (soft-delete archives), :func:`cache_rename`, :func:`cache_unlink`,
   :func:`cache_rmtree`.
 - **user_out** (a user-supplied ``--out`` path): :func:`user_out_write`,
+  :func:`user_out_write_bytes`,
   :func:`user_out_open_json_dump` (the ``with open(...) as f:
   json.dump(...)`` pattern), :func:`user_out_open_json_dump_gzip`,
-  :func:`user_out_mkdir`.
+  :func:`user_out_mkdir`; and the zone-enforced :func:`user_out_rename`.
 - **tmp_artifact** (ephemeral ``/tmp/`` — grammar build dirs, the gitleaks
-  download and its extraction): :func:`tmp_artifact_write`,
+  download and its extraction, the throwaway catalogue home an experiment
+  runs against): :func:`tmp_artifact_write`,
   :func:`tmp_artifact_mkdir`, :func:`tmp_artifact_dir` (a context-managed
   scratch directory), and the zone-enforced :func:`tmp_artifact_write_bytes`,
-  :func:`tmp_artifact_rmtree` and :func:`tmp_artifact_extract`.
+  :func:`tmp_artifact_rmtree`, :func:`tmp_artifact_extract`,
+  :func:`tmp_artifact_copy` and :func:`tmp_artifact_copytree`.
 - **install_artifact** (the installed gitleaks binary under ``~/.local/bin``,
   and the programs ``install-backend`` keeps under
   ``tool_path.backend_tools_root()``): :func:`install_artifact_mkdir`, and the
@@ -85,9 +93,13 @@ How to use — the full wrapper inventory, by zone:
 - **user_state** — :func:`user_state_write`, the per-user decisions under
   ``$XDG_STATE_HOME/hypergumbo/``: trust grants, in-repo catalogue grants and
   the repo-tier offer's answer (INV-kuroj).
-- **user_config** — :func:`user_config_mkdir` / :func:`user_config_write`, the
-  catalogue home ``init-catalogs`` seeds (``$XDG_CONFIG_HOME/hypergumbo/`` or
-  ``--home``).
+- **user_config** — the catalogue home (``$XDG_CONFIG_HOME/hypergumbo/``, or
+  the directory ``--home`` names): :func:`user_config_mkdir` /
+  :func:`user_config_write`, which ``init-catalogs`` seeds it through and the
+  sharing package (``hypergumbo-social``) installs overlays through; and, for
+  that package's own files, :func:`user_config_publish` (its lists),
+  :func:`user_config_create_private` (its signing key) and the zone-enforced
+  :func:`user_config_unlink` (an overlay it installed).
 - **developer_checkout** — :func:`developer_checkout_write`, the example tree
   the repo-tier offer places in ``~/hypergumbo`` on a "y" (ADR-0047 ruling 9).
 - **worker_pipe** — :func:`worker_pipe_write`, a forked worker's pickled
@@ -135,7 +147,7 @@ import stat
 # The repo_inspection zone below is built on this; see its section header.
 import subprocess  # nosec B404
 from contextlib import contextmanager
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -214,6 +226,25 @@ def _require_within_zone(path: Path, root: Path, zone: str) -> None:
         raise SafetyZoneViolation(
             f"refusing to operate on {resolved}: outside the {zone!r} safety "
             f"zone rooted at {resolved_root}",
+        )
+
+
+def _require_within_zone_by_name(path: Path, root: Path, zone: str) -> None:
+    """Refuse ``path`` unless it is spelled as something below ``root``.
+
+    :func:`_require_within_zone` for a zone whose symlinks are the user's own.
+    A dotfiles manager links a channel directory of the catalogue home to a
+    checkout elsewhere, and a resolving check would refuse that user's own
+    files. The two escapes that function describes, an absolute right-hand
+    side and a ``..``, are refused here by their spelling. A symlink that
+    leads out is NOT refused, so this is for a directory only the user writes.
+    ``root`` itself is refused too.
+    """
+    below = path.parts[len(root.parts):] if path.is_relative_to(root) else ()
+    if not below or ".." in below:
+        raise SafetyZoneViolation(
+            f"refusing to operate on {path}: not below {root}, the root of "
+            f"the {zone!r} safety zone",
         )
 
 
@@ -395,6 +426,35 @@ def user_out_write(path: Path, content: str) -> None:
     path.write_text(content)
 
 
+def user_out_write_bytes(path: Path, data: bytes) -> None:
+    """Binary version of :func:`user_out_write`. SAFETY ZONE: ``user_out``.
+
+    Used for a signed record, whose bytes are what was hashed, in the
+    directory the user named (``social publish --to-dir``, a relay's
+    ``--repo``).
+    """
+    _safety_zone_barrier()
+    path.write_bytes(data)
+
+
+def user_out_rename(src: Path, dst: Path, zone_root: Path) -> None:
+    """Move a finished file over ``dst``, inside a directory the user named.
+
+    SAFETY ZONE: ``user_out``. Used by the relay, which writes a record it has
+    accepted under ``.git`` in the store its operator named and moves it into
+    place whole, so a batch commit never picks up half of one. ``os.replace``:
+    an existing ``dst`` is replaced.
+
+    ENFORCED: **both** endpoints must lie within ``zone_root`` or
+    :class:`SafetyZoneViolation` is raised, as in :func:`cache_rename`. No
+    default root can exist, since the user names it, so the caller must.
+    """
+    _safety_zone_barrier()
+    _require_within_zone(src, zone_root, "user_out")
+    _require_within_zone(dst, zone_root, "user_out")
+    os.replace(src, dst)
+
+
 def _scratch_sibling(target: Path) -> Path:
     """The hidden name a publishing write uses before renaming onto ``target``.
 
@@ -567,6 +627,38 @@ def tmp_artifact_write_bytes(path: Path, data: bytes) -> None:
     _safety_zone_barrier()
     _require_within_zone(path, _tmp_zone_root(), "tmp_artifact")
     path.write_bytes(data)
+
+
+def tmp_artifact_copy(src: Path, dst: Path) -> None:
+    """Copy one file into the tmp zone (``shutil.copy2``).
+
+    SAFETY ZONE: ``tmp_artifact``. Used by the ``social`` experiments, which
+    run an analysis against a throwaway copy of the user's catalogue home.
+
+    ENFORCED for ``dst``. ``src`` is only read and may be anywhere.
+    """
+    _safety_zone_barrier()
+    _require_within_zone(dst, _tmp_zone_root(), "tmp_artifact")
+    shutil.copy2(src, dst)
+
+
+def tmp_artifact_copytree(
+    src: Path, dst: Path, *,
+    ignore: "Callable[[str, list[str]], Iterable[str]] | None" = None,
+) -> None:
+    """Copy a directory into the tmp zone; ``dst`` must not exist yet.
+
+    SAFETY ZONE: ``tmp_artifact``. :func:`tmp_artifact_copy` for a whole
+    directory. ``ignore`` is ``shutil.copytree``'s: called with each directory
+    and its names, it returns the names to leave out. A symlink inside ``src``
+    is followed and its target's content copied (``symlinks=False``).
+
+    ENFORCED for ``dst``. The names below it are ``src``'s directory entries,
+    which cannot spell a way out.
+    """
+    _safety_zone_barrier()
+    _require_within_zone(dst, _tmp_zone_root(), "tmp_artifact")
+    shutil.copytree(src, dst, symlinks=False, ignore=ignore)
 
 
 def tmp_artifact_mkdir(path: Path, *, parents: bool = False, exist_ok: bool = False) -> None:
@@ -1361,21 +1453,71 @@ def user_state_write(path: Path, content: str, *, private: bool) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def user_config_mkdir(path: Path) -> None:
-    """Create a directory of the user's catalogue home.
+def user_config_mkdir(path: Path, *, mode: int = 0o777) -> None:
+    """Create a directory of the user's catalogue home, parents included.
 
-    SAFETY ZONE: ``user_config``. Only ``init-catalogs`` writes here (ADR-0047
-    ruling 4: never during analysis). Not zone-enforced, because ``--home``
-    lets the user name any directory.
+    SAFETY ZONE: ``user_config``. Written by the commands that manage the
+    catalogue home, ``init-catalogs`` and the ``social`` ones that keep a list
+    or install an overlay (ADR-0047 ruling 4: never during analysis). Not
+    zone-enforced, because ``--home`` lets the user name any directory.
+    ``mode`` is ``Path.mkdir``'s: it applies to ``path`` alone, and only when
+    this call creates it; the umask narrows it.
     """
     _safety_zone_barrier()
-    path.mkdir(parents=True, exist_ok=True)
+    path.mkdir(mode=mode, parents=True, exist_ok=True)
 
 
 def user_config_write(path: Path, content: str) -> None:
     """Write a file into the user's catalogue home. SAFETY ZONE: ``user_config``."""
     _safety_zone_barrier()
     path.write_text(content, encoding="utf-8")
+
+
+def user_config_publish(path: Path, content: str) -> None:
+    """Replace a file of the user's catalogue home whole.
+
+    SAFETY ZONE: ``user_config``. Used for the lists the user keeps with
+    ``social follow``, ``relays add`` and the like: a write that dies part-way
+    leaves the old list, not half of one. The text goes to the sibling with
+    the suffix ``.tmp``, which is then moved over ``path``. That name is fixed,
+    unlike :func:`_scratch_sibling`'s, so two writers of one file at one
+    moment share it. A symlink at ``path`` is replaced, not followed.
+    """
+    _safety_zone_barrier()
+    scratch = path.with_suffix(".tmp")
+    scratch.write_text(content, encoding="utf-8")
+    os.replace(scratch, path)
+
+
+def user_config_create_private(path: Path, content: str) -> None:
+    """Create a file only its owner can read, in the user's catalogue home.
+
+    SAFETY ZONE: ``user_config``. The signing key ``social init`` makes. One
+    ``os.open`` both creates the file and sets ``0o600``, so it never exists
+    with wider permissions. ``O_EXCL`` raises ``FileExistsError`` when anything
+    is at ``path`` already, a dangling symlink included: a key is never
+    replaced, and never written through a link.
+    """
+    _safety_zone_barrier()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(content)
+
+
+def user_config_unlink(path: Path, zone_root: Path) -> None:
+    """Delete one file from the user's catalogue home.
+
+    SAFETY ZONE: ``user_config``. Used by ``social pull`` to remove an overlay
+    it installed whose author is no longer followed.
+
+    ENFORCED, by name (:func:`_require_within_zone_by_name`): ``path`` must be
+    spelled below ``zone_root``, the catalogue home the caller is working in.
+    A channel directory the user linked in from elsewhere still works, and a
+    ``path`` that is itself a symlink loses the link, not its target.
+    """
+    _safety_zone_barrier()
+    _require_within_zone_by_name(path, zone_root, "user_config")
+    path.unlink()
 
 
 def developer_checkout_write(path: Path, content: str) -> None:
