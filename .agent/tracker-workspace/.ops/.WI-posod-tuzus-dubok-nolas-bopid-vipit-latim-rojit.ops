@@ -1,0 +1,21 @@
+- op: create  # 458e
+  at: '2026-12-24T21:18:56Z'  # 458e
+  by: agent  # 458e
+  actor: jgstern_agent  # 458e
+  clock: 1  # 458e
+  nonce: 458e  # 458e
+  data:  # 458e
+    kind: work_item  # 458e
+    title: "hypergumbo-social: the owner creates the project's signing key and records its public key"  # 458e
+    status: needs_human_review  # 458e
+    priority: 1  # 458e
+    parent:  # 458e
+    tags:  # 458e
+    - hypergumbo_social  # 458e
+    - identity  # 458e
+    isbefore: []  # 458e
+    duplicate_of: []  # 458e
+    not_duplicate_of: []  # 458e
+    pr_ref:  # 458e
+    description: "OWNER ACTION. The agent must not do this: a signing identity for the project is the owner's to create and hold.\n\nWHY. Owner ruling, 2026-12-24: hypergumbo-social offers to follow \"the project's key\" as one decision (declined by default, evidence rules stay opt-in). That offer needs a public key to name, and no such key exists: nothing in packages/hypergumbo-social ships a key constant, and the follow list is empty until a user adds to it.\n\nWHAT THE KEY IS. In hypergumbo-social a public key is the whole identity (64 hex characters, ed25519). Whoever holds the private half answers for everything the project signs (roles.py: a person key is \"where responsibility for an act comes to rest\").\n\nWHAT TO DO.\n1. Decide whether the project's key is your own person key or a separate one. `hypergumbo social init` keeps ONE identity per config folder and refuses a second, so a separate project key needs its own config folder (run init with XDG_CONFIG_HOME set to a folder kept for the project).\n2. With the social package installed (it exists only on branch jgstern-agent/feat/social-f346af, not on dev or PyPI), run `hypergumbo social init` (no --agent: this is a person key). It writes the private key to <config>/hypergumbo/social/identity.key, mode 0600, as one line of hex, and prints the public key. `hypergumbo social whoami` prints it again.\n3. Decide where the private key is kept and backed up. A lost key can never withdraw what it signed, and key revocation is out of scope (social ADR-0068, answer 3 on retraction).\n4. Record the PUBLIC key in a discussion message on this item. Never paste the private key anywhere.\n\nWHAT WAITS ON THIS. The feature \"social offers to follow the project's key\" (agreed 2026-12-24, not built, no item yet) cannot name a key until this is done. The other two agreed social features (a refused-keys list; a key's contradicted work shown with no number) do not wait on it.\n\nNOT DECIDED HERE: whether agent sessions may publish under a delegation from this key; where the offer appears (proposed: first `social pull` with an empty follow list, never at install time, per WI-dukup-gupat-vulak-puguj-zilab-gataf-mipiv-gilad).\n\nCLOSE WHEN: a discussion message by the owner on this item gives the project's 64-hex public key and says which machine or store holds the private key."  # 458e
+    fields: {}  # 458e

@@ -1,0 +1,20 @@
+- op: create  # 54d7
+  at: '2026-12-25T00:46:13Z'  # 54d7
+  by: agent  # 54d7
+  actor: jgstern_agent  # 54d7
+  clock: 1  # 54d7
+  nonce: 54d7  # 54d7
+  data:  # 54d7
+    kind: work_item  # 54d7
+    title: "license-headers --fix leaves the tracker's MPL-2.0 documents unchanged"  # 54d7
+    status: todo_hard  # 54d7
+    priority: 3  # 54d7
+    parent:  # 54d7
+    tags:  # 54d7
+    - licensing  # 54d7
+    isbefore: []  # 54d7
+    duplicate_of: []  # 54d7
+    not_duplicate_of: []  # 54d7
+    pr_ref:  # 54d7
+    description: "REPRO (2026-12-24, social branch merged with dev; scripts/license-headers differs from dev's only by its catalogue list): ./scripts/license-headers --fix rewrote the first line of docs/DEPLOYMENT.md and docs/adr/0021-tracker-federation.md from \"<!-- SPDX-License-Identifier: MPL-2.0 -->\" to \"<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->\" (I reverted both). Those are tracker documents and the tracker package is MPL-2.0. Not checked: whether dev's copy of the script does the same, and whether the check mode reports them.\nCLOSE WHEN: --fix leaves those two files unchanged (the script knows which documents belong to the tracker), with a test."  # 54d7
+    fields: {}  # 54d7

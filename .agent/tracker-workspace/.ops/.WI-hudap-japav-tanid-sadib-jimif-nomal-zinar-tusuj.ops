@@ -1,0 +1,21 @@
+- op: create  # 4368
+  at: '2026-12-25T00:46:21Z'  # 4368
+  by: agent  # 4368
+  actor: jgstern_agent  # 4368
+  clock: 1  # 4368
+  nonce: '4368'  # 4368
+  data:  # 4368
+    kind: work_item  # 4368
+    title: "No free text of a pulled catalogue file reaches output: a field allowlist per shared family"  # 4368
+    status: todo_hard  # 4368
+    priority: 1  # 4368
+    parent:  # 4368
+    tags:  # 4368
+    - hypergumbo_social  # 4368
+    - prompt_injection  # 4368
+    isbefore: []  # 4368
+    duplicate_of: []  # 4368
+    not_duplicate_of: []  # 4368
+    pr_ref:  # 4368
+    description: "Owner's go-ahead 2026-12-24: a field allowlist per shared catalogue family, to close the path by which text in a pulled file reaches output an agent reads. A read-and-run inventory by a sub-agent (Opus) on 788e3d97e is at ~/hypergumbo_lab_notebook/social_field_inventory_12242026.md: every key each family's loader accepts, which values are free text, and which reach output, with file:line.\nCounts of free-text keys / of those that reach output: frameworks 30/5, dataflow_patterns 5/2, library_signatures 10/6, function_summaries 6/1, taint_sources 9/6, taint_sinks 10/5, taint_sanitizers 8/3, io_primitives 18/4.\nMost serious, each run by the sub-agent (not re-run by me):\n1. frameworks extract: {path: \"literal:TEXT\", method: \"literal:TEXT\"} becomes a route's name and id: in survey, sketch, explain, search, routes, even a slice file name.\n2. retrieved: of every family is printed by verify-claims --format json with no row matching; for io_primitives also on stderr.\n3. social suggest prints applies_to text (versions, receiver type; up to 200 characters, line breaks kept) of authors the reader does NOT follow; social pull quotes malformed envelope fields and file names of unfollowed authors before checking a signature.\nAlso outside the payload: a retraction's reason (200 characters), labels.\nWhere to enforce (the inventory's reading): pull.install before the write is the binding place; the same check in publish.prepare and experiment.before_after (which validates nothing today); errors must not echo file text.\nThe owner also ruled 2026-12-24 that a pulled frameworks file for an undetected framework stays off unless named, and may switch on by package use only together with a check that its patterns match only names from the package it claims; the inventory's answer: decorator, base_class, parent_base_class, annotation, parameter_type and usage.name can be tied to a package with new import-resolution code; symbol_name, method_name, symbol_path, qualified_name, symbol_kind, framework_role, modifiers, meta_match and is_test_file cannot.\nCLOSE WHEN: for each shareable family a test plants a marker string in every free-text position of a pulled file and finds it in no output of survey, sketch, explain, search, routes, verify-claims, dead-code-maybe, social suggest and social pull, nor in their error messages; and the inventory's NOT ESTABLISHED list (library_signatures through java, rust, kotlin, objc; slice; explain --format json; jank; repeat-finder; social dead-code) is each traced or tested."  # 4368
+    fields: {}  # 4368
