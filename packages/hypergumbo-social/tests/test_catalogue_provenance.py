@@ -10,15 +10,16 @@ import pytest
 
 from hypergumbo_social import cli, experiment
 from hypergumbo_social.envelope import (
+    KIND_EVIDENCE,
     EnvelopeError,
     build_envelope,
     parse,
+    sign_record,
     verify_envelope,
 )
 from hypergumbo_social.evidence import (
     CATALOGUE_FORM,
     MAX_CATALOGUE_FILES,
-    build_evidence,
     describe,
     evidence_body,
 )
@@ -52,7 +53,7 @@ def body(level, files=FILES, **over):
 
 
 def record(level, **over):
-    return build_evidence(IDENT, body(level, **over), created_day="2026-12-23")
+    return sign_record(IDENT, KIND_EVIDENCE, body(level, **over), "2026-12-23")
 
 
 # -- the field at each disclosure level ----------------------------------------------

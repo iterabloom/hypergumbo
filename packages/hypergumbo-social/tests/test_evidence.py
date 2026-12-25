@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 
 from hypergumbo_social import envelope as env
 from hypergumbo_social.envelope import (
+    KIND_EVIDENCE,
     EnvelopeError,
     assertion_sha256,
     build_envelope,
@@ -26,7 +27,6 @@ from hypergumbo_social.evidence import (
     COUNT_KEYS,
     DISCLOSURE,
     bucket,
-    build_evidence,
     describe,
     evidence_body,
     free_text,
@@ -62,7 +62,7 @@ def body(level="contextual", **over):
 
 
 def record(level="contextual", **over):
-    return build_evidence(IDENT, body(level, **over), created_day="2026-12-20")
+    return sign_record(IDENT, KIND_EVIDENCE, body(level, **over), "2026-12-20")
 
 
 def test_buckets_are_1_2_5_with_zero_exact():

@@ -87,7 +87,6 @@ __all__ = [
     "add_relay",
     "add_source",
     "is_onion_v3",
-    "onion_address_for",
     "read_adopted",
     "read_follows",
     "read_refused",
@@ -282,13 +281,6 @@ _ONION_SUFFIX = ".onion"
 
 def _onion_checksum(pubkey: bytes, version: bytes) -> bytes:
     return hashlib.sha3_256(b".onion checksum" + pubkey + version).digest()[:2]
-
-
-def onion_address_for(pubkey: bytes) -> str:
-    """The v3 onion address of a 32-byte ed25519 public key."""
-    version = b"\x03"
-    raw = pubkey + _onion_checksum(pubkey, version) + version
-    return base64.b32encode(raw).decode("ascii").lower() + _ONION_SUFFIX
 
 
 def is_onion_v3(address: str) -> bool:

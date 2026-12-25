@@ -81,15 +81,12 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from .applies_to import AppliesToError
 from .applies_to import validate as validate_applies_to
 from .envelope import (
-    KIND_EVIDENCE,
     Envelope,
     EnvelopeError,
     assertion_sha256,
     is_sha256,
     record_sha256,
-    sign_record,
 )
-from .identity import Identity
 from .roles import signed_by
 
 __all__ = [
@@ -100,7 +97,6 @@ __all__ = [
     "FIELDS",
     "METHODS",
     "bucket",
-    "build_evidence",
     "check_body",
     "describe",
     "evidence_body",
@@ -264,15 +260,6 @@ def _catalogue(form: Optional[str],
 def _file_key(f: Mapping[str, Any]) -> Tuple[str, ...]:
     return (str(f.get("family")), str(f.get("tier")),
             str(f.get("assertion", "")), str(f.get("sha256", "")))
-
-
-def build_evidence(
-    identity: Identity, body: Mapping[str, Any], created_day: Optional[str] = None,
-    *, role: str = "person", delegation: Sequence[Mapping[str, Any]] = (),
-) -> Envelope:
-    """Sign ``body`` (from :func:`evidence_body`) as an evidence record."""
-    return sign_record(identity, KIND_EVIDENCE, body, created_day, role=role,
-                       delegation=delegation)
 
 
 def free_text(body: Mapping[str, Any]) -> List[Tuple[str, str]]:

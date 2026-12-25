@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from hypergumbo_social.identity import Identity
-from hypergumbo_social.lists import onion_address_for
 
 
 #: A domain every test assertion can use: about Python, tied to no library.
@@ -21,8 +22,13 @@ def clean_scan(text: str) -> list:
 
 
 def onion() -> str:
-    """A random, well-formed v3 onion address."""
-    return onion_address_for(os.urandom(32))
+    """A random, well-formed v3 onion address, built from the Tor rule itself
+    (base32 of key, two checksum bytes and the version byte) and not from the
+    package's own code, so ``lists.is_onion_v3`` is checked against a second
+    derivation."""
+    pubkey, version = os.urandom(32), b"\x03"
+    checksum = hashlib.sha3_256(b".onion checksum" + pubkey + version).digest()[:2]
+    return base64.b32encode(pubkey + checksum + version).decode("ascii").lower() + ".onion"
 
 
 def new_identity() -> Identity:
