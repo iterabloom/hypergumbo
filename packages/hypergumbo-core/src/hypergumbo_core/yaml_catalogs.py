@@ -51,6 +51,19 @@ an "internal error" with exit 1, which ``verify-claims`` reserves for
 ``violated``. :func:`read_catalogue_yaml` is the parse-and-shape check the
 loaders share, so the message a reader gets names the file the same way in
 every family.
+
+A community file's own words are not in the refusal. A file that declares
+``provenance: community`` was written by somebody the reader may never have
+heard of, and a refusal is output that people and agents read. The loaders
+quote what they refuse (an unknown key, a bad value, the line a YAML error
+points at), which for such a file prints a stranger's text on stderr of every
+command that loads the family. So each loader reads a file's rows inside
+:func:`unquoted_if_community`, which replaces any refusal raised for a
+community file by one built from the file's path and the kind of failure, and
+:func:`read_catalogue_yaml` does the same for a file that does not parse,
+going by the text (:func:`text_declares_community`), since there is no parsed
+value to ask. The user's own files, and files with no provenance line, are
+quoted as before: removing that line is how a reader says a file is theirs.
 """
 
 from __future__ import annotations
@@ -61,9 +74,10 @@ import os
 import re
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import yaml
 
@@ -378,6 +392,61 @@ class CatalogueError(Exception):
     """
 
 
+#: What a refusal says in place of a community file's own words.
+COMMUNITY_TEXT_WITHHELD = (
+    "The file declares provenance: community, so its own words are not quoted "
+    "here: open it to see what is wrong, or remove it."
+)
+
+_COMMUNITY_LINE = re.compile(
+    r"""^provenance:[ \t]*(?P<q>['"]?)community(?P=q)[ \t]*(?:#.*)?$""", re.MULTILINE)
+
+#: What a loader can raise on a file whose rows are the wrong shape. ``re.error``
+#: is not a ``ValueError``: a pattern that does not compile reached the CLI as
+#: an internal error, quoting the pattern.
+LOAD_FAILURES: "tuple[type[Exception], ...]" = (
+    KeyError, TypeError, ValueError, AttributeError, re.error)
+
+#: Those, and a loader's own refusal: what :func:`unquoted_if_community` replaces.
+_REPLACED: "tuple[type[Exception], ...]" = (CatalogueError, *LOAD_FAILURES)
+
+
+def text_declares_community(text: str) -> bool:
+    """Whether a file's TEXT has a top-level ``provenance: community`` line.
+
+    For a file that does not parse, where there is no value to hand
+    :func:`declares_community`. It errs toward not quoting: a line that only
+    looks like the declaration (inside a block scalar, say) withholds the
+    quoted line of an error and changes nothing else."""
+    return _COMMUNITY_LINE.search(text) is not None
+
+
+@contextmanager
+def unquoted_if_community(
+    path: Path, data: object, *, what: str = "catalogue file",
+    error: "type[CatalogueError]" = CatalogueError,
+) -> "Iterator[None]":
+    """Read one parsed catalogue file's rows inside this.
+
+    For a file that declares ``provenance: community``, any refusal
+    (:class:`CatalogueError`) and any of :data:`LOAD_FAILURES` raised inside
+    is replaced by ``error`` naming ``path`` and the failure's type, with no
+    word of the file and no chained exception (whose message would carry
+    them). For any other file nothing changes: the refusal passes as raised,
+    quoting what it refuses.
+    """
+    if not declares_community(data):
+        yield
+        return
+    try:
+        yield
+    except _REPLACED as exc:
+        raise error(
+            f"{what} {path} was refused ({type(exc).__name__}). "
+            + COMMUNITY_TEXT_WITHHELD
+        ) from None
+
+
 def reject_unknown_keys(
     observed: Any,
     allowed: "frozenset[str] | set[str]",
@@ -495,9 +564,18 @@ def read_catalogue_yaml(
     as-is, for a question (``declares_community``) that has an answer for any
     shape and leaves the shape to the real load.
     """
+    text = path.read_text(encoding="utf-8")
     try:
-        data = safe_load_once(path.read_text(encoding="utf-8"))
+        data = safe_load_once(text)
     except yaml.YAMLError as exc:
+        if text_declares_community(text):
+            mark = getattr(exc, "problem_mark", None)
+            where = (f" at line {mark.line + 1}, column {mark.column + 1}"
+                     if mark is not None else "")
+            raise error(
+                f"could not parse {what} {path}: not valid YAML{where}. "
+                + COMMUNITY_TEXT_WITHHELD
+            ) from None
         raise error(f"could not parse {what} {path}: {exc}") from exc
     if not mapping:
         return data

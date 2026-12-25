@@ -249,7 +249,12 @@ from .io_boundary import (
     target_kinds_cross_no_boundary,
 )
 from .ir import symbol_name_slot, symbol_path_slot, target_module_slot
-from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_keys
+from .yaml_catalogs import (
+    CatalogueError,
+    read_catalogue_yaml,
+    reject_unknown_keys,
+    unquoted_if_community,
+)
 
 if TYPE_CHECKING:
     from .cfg import DdgEdge, DefinitionExposure
@@ -2033,64 +2038,66 @@ def _load_source_yaml(path: Path) -> tuple[str, dict[str, list[TaintSource]]]:
     Returns (taint_label, per-language dict of TaintSource entries).
     """
     data = _safe_load_catalog_yaml(path, "sources", dict)
-    _reject_unknown_catalog_keys(data, _SOURCE_FILE_KEYS, path, "top-level")
-    label = _scalar_field(
-        data.get("taint_label", "unknown"), str, "a string", path, "taint_label")
-    sources_by_lang: dict[str, list[TaintSource]] = {}
+    with unquoted_if_community(
+            path, data, what="taint catalog", error=TaintCatalogError):
+        _reject_unknown_catalog_keys(data, _SOURCE_FILE_KEYS, path, "top-level")
+        label = _scalar_field(
+            data.get("taint_label", "unknown"), str, "a string", path, "taint_label")
+        sources_by_lang: dict[str, list[TaintSource]] = {}
 
-    for lang, entries in (data.get("sources") or {}).items():
-        lang_sources: list[TaintSource] = []
-        rows = _list_field(entries, object, "", path, f"sources.{lang}")
-        for index, entry in enumerate(rows):
-            if not isinstance(entry, dict):
-                continue
-            where = f"sources.{lang}[{index}]"
-            _reject_unknown_catalog_keys(
-                entry, _SOURCE_ENTRY_KEYS, path, f"sources.{lang} entry")
-            module = _scalar_field(
-                entry.get("module", ""), str, "a string", path, f"{where}.module")
-            return_tainted = _scalar_field(
-                entry.get("return_tainted", True), bool, "true or false", path,
-                f"{where}.return_tainted")
-            arg_tainted = tuple(_list_field(
-                entry.get("argument_tainted", []), int, "an integer", path,
-                f"{where}.argument_tainted"))
-            functions = _list_field(
-                entry.get("functions", []), str, "a string", path,
-                f"{where}.functions")
-            methods = _list_field(
-                entry.get("methods", []), str, "a string", path,
-                f"{where}.methods")
-            start_at = entry.get("start_at", "caller")
-            if start_at not in {"caller", "callee"}:
-                raise TaintCatalogError(
-                    f"Invalid start_at={start_at!r} in {path}; "
-                    f"must be 'caller' or 'callee'."
-                )
+        for lang, entries in (data.get("sources") or {}).items():
+            lang_sources: list[TaintSource] = []
+            rows = _list_field(entries, object, "", path, f"sources.{lang}")
+            for index, entry in enumerate(rows):
+                if not isinstance(entry, dict):
+                    continue
+                where = f"sources.{lang}[{index}]"
+                _reject_unknown_catalog_keys(
+                    entry, _SOURCE_ENTRY_KEYS, path, f"sources.{lang} entry")
+                module = _scalar_field(
+                    entry.get("module", ""), str, "a string", path, f"{where}.module")
+                return_tainted = _scalar_field(
+                    entry.get("return_tainted", True), bool, "true or false", path,
+                    f"{where}.return_tainted")
+                arg_tainted = tuple(_list_field(
+                    entry.get("argument_tainted", []), int, "an integer", path,
+                    f"{where}.argument_tainted"))
+                functions = _list_field(
+                    entry.get("functions", []), str, "a string", path,
+                    f"{where}.functions")
+                methods = _list_field(
+                    entry.get("methods", []), str, "a string", path,
+                    f"{where}.methods")
+                start_at = entry.get("start_at", "caller")
+                if start_at not in {"caller", "callee"}:
+                    raise TaintCatalogError(
+                        f"Invalid start_at={start_at!r} in {path}; "
+                        f"must be 'caller' or 'callee'."
+                    )
 
-            for func_name in functions:
-                lang_sources.append(TaintSource(
-                    taint_label=label,
-                    module=module,
-                    name=func_name,
-                    kind=KIND_FUNCTION,
-                    return_tainted=return_tainted,
-                    argument_tainted=arg_tainted,
-                    start_at=start_at,
-                ))
-            for method_name in methods:
-                lang_sources.append(TaintSource(
-                    taint_label=label,
-                    module=module,
-                    name=method_name,
-                    kind=KIND_METHOD,
-                    return_tainted=return_tainted,
-                    argument_tainted=arg_tainted,
-                    start_at=start_at,
-                ))
-        sources_by_lang[lang] = lang_sources
+                for func_name in functions:
+                    lang_sources.append(TaintSource(
+                        taint_label=label,
+                        module=module,
+                        name=func_name,
+                        kind=KIND_FUNCTION,
+                        return_tainted=return_tainted,
+                        argument_tainted=arg_tainted,
+                        start_at=start_at,
+                    ))
+                for method_name in methods:
+                    lang_sources.append(TaintSource(
+                        taint_label=label,
+                        module=module,
+                        name=method_name,
+                        kind=KIND_METHOD,
+                        return_tainted=return_tainted,
+                        argument_tainted=arg_tainted,
+                        start_at=start_at,
+                    ))
+            sources_by_lang[lang] = lang_sources
 
-    return label, sources_by_lang
+        return label, sources_by_lang
 
 
 def _load_sink_yaml(path: Path) -> dict[str, list[TaintSink]]:
@@ -2099,49 +2106,51 @@ def _load_sink_yaml(path: Path) -> dict[str, list[TaintSink]]:
     Returns dict mapping language → list of TaintSink entries.
     """
     data = _safe_load_catalog_yaml(path, "sinks", dict)
-    _reject_unknown_catalog_keys(data, _SINK_FILE_KEYS, path, "top-level")
-    zone = _scalar_field(data.get("zone", "unknown"), str, "a string", path, "zone")
-    trust_level = _scalar_field(
-        data.get("trust_level", "unknown"), str, "a string", path, "trust_level")
-    sinks_by_lang: dict[str, list[TaintSink]] = {}
+    with unquoted_if_community(
+            path, data, what="taint catalog", error=TaintCatalogError):
+        _reject_unknown_catalog_keys(data, _SINK_FILE_KEYS, path, "top-level")
+        zone = _scalar_field(data.get("zone", "unknown"), str, "a string", path, "zone")
+        trust_level = _scalar_field(
+            data.get("trust_level", "unknown"), str, "a string", path, "trust_level")
+        sinks_by_lang: dict[str, list[TaintSink]] = {}
 
-    for lang, entries in (data.get("sinks") or {}).items():
-        lang_sinks: list[TaintSink] = []
-        rows = _list_field(entries, object, "", path, f"sinks.{lang}")
-        for index, entry in enumerate(rows):
-            if not isinstance(entry, dict):
-                continue
-            where = f"sinks.{lang}[{index}]"
-            _reject_unknown_catalog_keys(
-                entry, _SINK_ENTRY_KEYS, path, f"sinks.{lang} entry")
-            module = _scalar_field(
-                entry.get("module", ""), str, "a string", path, f"{where}.module")
-            functions = _list_field(
-                entry.get("functions", []), str, "a string", path,
-                f"{where}.functions")
-            methods = _list_field(
-                entry.get("methods", []), str, "a string", path,
-                f"{where}.methods")
+        for lang, entries in (data.get("sinks") or {}).items():
+            lang_sinks: list[TaintSink] = []
+            rows = _list_field(entries, object, "", path, f"sinks.{lang}")
+            for index, entry in enumerate(rows):
+                if not isinstance(entry, dict):
+                    continue
+                where = f"sinks.{lang}[{index}]"
+                _reject_unknown_catalog_keys(
+                    entry, _SINK_ENTRY_KEYS, path, f"sinks.{lang} entry")
+                module = _scalar_field(
+                    entry.get("module", ""), str, "a string", path, f"{where}.module")
+                functions = _list_field(
+                    entry.get("functions", []), str, "a string", path,
+                    f"{where}.functions")
+                methods = _list_field(
+                    entry.get("methods", []), str, "a string", path,
+                    f"{where}.methods")
 
-            for func_name in functions:
-                lang_sinks.append(TaintSink(
-                    zone=zone,
-                    trust_level=trust_level,
-                    module=module,
-                    name=func_name,
-                    kind=KIND_FUNCTION,
-                ))
-            for method_name in methods:
-                lang_sinks.append(TaintSink(
-                    zone=zone,
-                    trust_level=trust_level,
-                    module=module,
-                    name=method_name,
-                    kind=KIND_METHOD,
-                ))
-        sinks_by_lang[lang] = lang_sinks
+                for func_name in functions:
+                    lang_sinks.append(TaintSink(
+                        zone=zone,
+                        trust_level=trust_level,
+                        module=module,
+                        name=func_name,
+                        kind=KIND_FUNCTION,
+                    ))
+                for method_name in methods:
+                    lang_sinks.append(TaintSink(
+                        zone=zone,
+                        trust_level=trust_level,
+                        module=module,
+                        name=method_name,
+                        kind=KIND_METHOD,
+                    ))
+            sinks_by_lang[lang] = lang_sinks
 
-    return sinks_by_lang
+        return sinks_by_lang
 
 
 def _load_sanitizer_yaml(path: Path) -> dict[str, list[TaintSanitizer]]:
@@ -2150,41 +2159,43 @@ def _load_sanitizer_yaml(path: Path) -> dict[str, list[TaintSanitizer]]:
     Returns dict mapping language → list of TaintSanitizer entries.
     """
     data = _safe_load_catalog_yaml(path, "transforms", list)
-    _reject_unknown_catalog_keys(data, _SANITIZER_FILE_KEYS, path, "top-level")
-    sanitizers_by_lang: dict[str, list[TaintSanitizer]] = {}
+    with unquoted_if_community(
+            path, data, what="taint catalog", error=TaintCatalogError):
+        _reject_unknown_catalog_keys(data, _SANITIZER_FILE_KEYS, path, "top-level")
+        sanitizers_by_lang: dict[str, list[TaintSanitizer]] = {}
 
-    for index, transform in enumerate(data.get("transforms") or []):
-        where = f"transforms[{index}]"
-        if not isinstance(transform, dict):
-            raise _shape_error(path, where, "a mapping", transform)
-        _reject_unknown_catalog_keys(
-            transform, _SANITIZER_ENTRY_KEYS, path, "transforms entry")
-        input_taint = _scalar_field(
-            transform.get("input_taint", "unknown"), str, "a string", path,
-            f"{where}.input_taint")
-        output_taint = _scalar_field(
-            transform.get("output_taint", "unknown"), str, "a string", path,
-            f"{where}.output_taint")
-        functions = transform.get("functions", {})
-        if functions is None:
-            functions = {}
-        if not isinstance(functions, dict):
-            raise _shape_error(
-                path, f"{where}.functions", "a mapping of language to names",
-                functions)
+        for index, transform in enumerate(data.get("transforms") or []):
+            where = f"transforms[{index}]"
+            if not isinstance(transform, dict):
+                raise _shape_error(path, where, "a mapping", transform)
+            _reject_unknown_catalog_keys(
+                transform, _SANITIZER_ENTRY_KEYS, path, "transforms entry")
+            input_taint = _scalar_field(
+                transform.get("input_taint", "unknown"), str, "a string", path,
+                f"{where}.input_taint")
+            output_taint = _scalar_field(
+                transform.get("output_taint", "unknown"), str, "a string", path,
+                f"{where}.output_taint")
+            functions = transform.get("functions", {})
+            if functions is None:
+                functions = {}
+            if not isinstance(functions, dict):
+                raise _shape_error(
+                    path, f"{where}.functions", "a mapping of language to names",
+                    functions)
 
-        for lang, func_names in functions.items():
-            lang_sans = sanitizers_by_lang.setdefault(lang, [])
-            for func_name in _list_field(
-                func_names, str, "a string", path, f"{where}.functions.{lang}",
-            ):
-                lang_sans.append(TaintSanitizer(
-                    input_taint=input_taint,
-                    output_taint=output_taint,
-                    qualified_name=func_name,
-                ))
+            for lang, func_names in functions.items():
+                lang_sans = sanitizers_by_lang.setdefault(lang, [])
+                for func_name in _list_field(
+                    func_names, str, "a string", path, f"{where}.functions.{lang}",
+                ):
+                    lang_sans.append(TaintSanitizer(
+                        input_taint=input_taint,
+                        output_taint=output_taint,
+                        qualified_name=func_name,
+                    ))
 
-    return sanitizers_by_lang
+        return sanitizers_by_lang
 
 
 def load_taint_catalog(
