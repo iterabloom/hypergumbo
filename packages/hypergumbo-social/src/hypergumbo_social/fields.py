@@ -58,6 +58,8 @@ from typing import Callable, Dict, FrozenSet, Iterator, Mapping, Optional, Tuple
 
 import yaml
 
+from hypergumbo_core.framework_patterns import HTTP_VERBS
+
 from .families import OverlayError
 
 __all__ = [
@@ -424,8 +426,10 @@ def is_name(text: str) -> bool:
 #: file may carry either of the two words core knows.
 _PROVENANCE: Dict[str, Shape] = {"provenance": _one_of("builtin", "community")}
 
-#: An HTTP verb, as ``extract.method`` may state one.
-_VERBS = "GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE|CONNECT"
+#: An HTTP verb, as ``extract.method`` may state one: core's own list, written
+#: the way core reads a constant (``literal:GET``). A bare ``GET`` is not an
+#: expression core knows and extracts nothing.
+_VERBS = "literal:(?:" + "|".join(sorted(HTTP_VERBS)) + ")"
 
 _FRAMEWORK_ROW = Keys({
     "concept": _known(_concepts),

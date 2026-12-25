@@ -106,7 +106,8 @@ def test_a_provenance_line_is_accepted_and_replaced(family, claimed):
 @pytest.mark.parametrize("text", [
     "id: flask\nlanguage: [python, javascript]\npatterns: []\n",
     "id: flask\npatterns:\n- {concept: route, extract_method: decorator_suffix}\n",
-    "id: flask\npatterns:\n- {concept: route, extract: {path: context_name, method: GET}}\n",
+    "id: flask\npatterns:\n"
+    "- {concept: route, extract: {path: context_name, method: 'literal:GET'}}\n",
     "id: flask\npatterns:\n- {concept: route, usage: {name: '^a{2,3}?(?:b|c)?(?P<verb>x)$'}}\n",
     r"{id: flask, patterns: [{concept: route, decorator: '[]+*(]\(+'}]}",
     r"{id: flask, patterns: [{concept: route, decorator: '[^]+]{1}\d{x}'}]}",
@@ -270,7 +271,9 @@ def test_a_well_formed_word_is_refused_wherever_the_vocabulary_is_closed(family,
 
 @pytest.mark.parametrize("row,where", [
     ({"extract": {"path": f"literal:{WORD}"}}, "patterns[0].extract.path"),
-    ({"extract": {"method": "literal:GET"}}, "patterns[0].extract.method"),
+    ({"extract": {"method": "GET"}}, "patterns[0].extract.method"),
+    ({"extract": {"method": "literal:ALL"}}, "patterns[0].extract.method"),
+    ({"extract": {"method": f"literal:{WORD}"}}, "patterns[0].extract.method"),
     ({"extract": {"path": f"context_name | split:{WORD}"}}, "patterns[0].extract.path"),
     ({"extract": {"path": "metadata."}}, "patterns[0].extract.path"),
     ({"extract_path": f"args[0]|{WORD}"}, "patterns[0].extract_path"),
@@ -283,6 +286,31 @@ def test_what_a_frameworks_row_may_extract(row, where):
     text = _dump({"id": "flask", "language": "python", "patterns": [row]})
     message = _refusal("frameworks", text)
     assert ("bad-shape" in message or "bad-text" in message) and message.count(where) == 1
+
+
+def test_a_verb_is_written_the_way_core_reads_it():
+    """The gate once took a bare ``GET`` and refused ``literal:GET``: the
+    first is no expression of core's and extracts nothing, the second is how
+    the shipped files state a method. Both sides are held here: every verb
+    the gate takes yields that verb through core, and a row the gate takes is
+    one core's own rule for community files takes."""
+    from hypergumbo_core.framework_patterns import (
+        HTTP_VERBS,
+        community_extract_ok,
+        extract_usage_value,
+    )
+    from hypergumbo_core.ir import Span, UsageContext
+
+    ctx = UsageContext.create(kind="call", context_name="f", position="args[0]",
+                              path="a.py", span=Span(1, 1, 0, 0), metadata={})
+    for verb in sorted(HTTP_VERBS):
+        extract = {"path": "context_name", "method": f"literal:{verb}"}
+        check_fields("frameworks", _dump(
+            {"id": "flask", "language": "python",
+             "patterns": [{"concept": "route", "extract": extract}]}))
+        assert extract_usage_value(ctx, extract["method"]) == verb
+        assert community_extract_ok(extract)
+    assert extract_usage_value(ctx, "GET") is None
 
 
 @pytest.mark.parametrize("wanted", [
