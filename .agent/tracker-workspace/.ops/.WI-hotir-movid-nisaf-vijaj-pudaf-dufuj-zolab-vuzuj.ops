@@ -1,0 +1,28 @@
+- op: create  # 81f6
+  at: '2026-12-25T00:45:51Z'  # 81f6
+  by: agent  # 81f6
+  actor: jgstern_agent  # 81f6
+  clock: 1  # 81f6
+  nonce: 81f6  # 81f6
+  data:  # 81f6
+    kind: work_item  # 81f6
+    title: "A launch-directory test drives hypergumbo_social.experiment.run_dead_code"  # 81f6
+    status: todo_hard  # 81f6
+    priority: 2  # 81f6
+    parent:  # 81f6
+    tags:  # 81f6
+    - hypergumbo_social  # 81f6
+    - social_dev_guards  # 81f6
+    isbefore: []  # 81f6
+    duplicate_of: []  # 81f6
+    not_duplicate_of: []  # 81f6
+    pr_ref:  # 81f6
+    description: "Found 2026-12-24/25 on branch jgstern-agent/feat/social-batch-1 (the social branch merged with dev d8d4cc986), by smart-test --full: 54,095 passed, 18 failed. Log: ~/hg_wt_scratch/social_sync_logs/full.log.\npackages/hypergumbo-core/tests/test_install_launch_directory.py::test_every_function_that_starts_this_interpreter_is_reached_by_a_command_below fails: hypergumbo_social.experiment.run_dead_code starts sys.executable (it runs dead-code-maybe in a child for social evidence dead-code and social dead-code) and no entry of that test's _COMMANDS drives it. The test's sibling checks that a command typed in a directory runs no module of that directory (the planted-module trap). Whether run_dead_code's launch is safe in that sense (its cwd, -I or not, its environment) was NOT examined by me.\nCLOSE WHEN: _COMMANDS has an entry that drives run_dead_code and the planted-module test passes for it, or the launch is changed so that it does."  # 81f6
+    fields: {}  # 81f6
+- op: discuss  # acc5
+  at: '2026-12-25T01:58:56Z'  # acc5
+  by: agent  # acc5
+  actor: jgstern_agent  # acc5
+  clock: 2  # acc5
+  nonce: acc5  # acc5
+  message: "BY READING, NOT RUN (2026-12-25, social branch 5beebab4e, hypergumbo_social/experiment.py run_dead_code, about lines 111-127): the child is [sys.executable, '-m', 'hypergumbo_core', 'dead-code-maybe', REPO, ...] with env = os.environ + XDG_CONFIG_HOME and NO cwd. python -m puts the current directory first on sys.path, so 'hypergumbo social evidence dead-code .' or 'social dead-code .' typed inside a repository would import that repository's modules (a planted hypergumbo_core/ or yaml.py) in the child. core's own interpreter launches pass cwd=neutral_directory() (backend_install.py). If a run confirms it, this is the planted-module defect the launch-directory test exists to catch, and the item deserves a higher priority than P2: a priority change is the owner's. The run_dead_code function is also marked '# pragma: no cover - runs a full analysis', so no test executes the launch at all."  # acc5

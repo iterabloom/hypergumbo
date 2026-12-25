@@ -20,6 +20,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Fixed
 
+- **A community catalogue file can no longer turn a violated claim into a confirmed one.** A `provenance: community` I/O row that names a call another row already classifies is not applied (it used to replace that row), and the run says how many were not.
 - **A survey no longer moves its own result out of the cache.** It did when the entry's folder was over an hour old and the repository had a newer one. A command that only looks for a survey leaves no empty folder behind.
 - **A non-numeric worker setting now stops the command** with exit 2, naming it; it used to drop languages silently.
 - **Pydantic validators and serializers are no longer reported as dead code.** A new shipped framework file marks methods decorated `field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator` or `root_validator` as callbacks pydantic runs, so they and the helpers only they call count as reached once pydantic is detected.
@@ -54,6 +55,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`hypergumbo social publish` sends an overlay's data, not its comments** (unreleased package): the file is re-emitted from its parsed form, and that rewritten text is what the user sees and agrees to, so a comment holding a name, an email address or a path never leaves the machine.
 - **ADR-0069 (proposed)** drafts how shared catalogue knowledge would be organized around assertions and evidence.
 - **`hypergumbo social sources`** lists plain Git repositories to read signed records from; no onion address is needed (unreleased package).
+- **`hypergumbo social dead-code` and `evidence dead-code` run no module of the directory they are typed in**, and every social command that names a repository declares it as the analysis root (unreleased package).
 - **`hypergumbo social refuse KEY`**: a refused key's overlays never install and its evidence never counts, whatever else says to (unreleased package).
 - **Scheduled CI installs `hypergumbo-social` and measures its coverage**, and `check-package-coverage` checks it alone. The release lists leave it out until it is released, and a test keeps every release list from naming it until all of them do.
 
