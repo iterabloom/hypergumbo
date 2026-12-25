@@ -96,6 +96,7 @@ from pathlib import Path
 from typing import (
     AbstractSet,
     Any,
+    Callable,
     Dict,
     Iterable,
     List,
@@ -144,6 +145,7 @@ __all__ = [
     "is_refused",
     "keep",
     "merge",
+    "on_record",
     "reject_foreign",
     "standing",
     "withdrawn_by",
@@ -298,6 +300,37 @@ def evidence_by_subject(evidence: Mapping[str, Envelope]) -> Dict[str, List[Enve
     for _hash, record in sorted(evidence.items()):
         grouped.setdefault(record["subject"], []).append(record)
     return grouped
+
+
+def on_record(
+    person: str, assertions: Mapping[Key, Envelope], evidence: Mapping[str, Envelope],
+    withdrawn: AbstractSet[Key], counts: Callable[[Envelope], bool],
+    apart_from: AbstractSet[str] = frozenset(),
+) -> List[str]:
+    """What this reader's store holds against the assertions ``person``
+    answers for (its own and its agents'), one line an act: the assertion was
+    withdrawn by its signer, or a record ``counts`` accepts (one of the
+    reader's evidence keys) contradicted it. ``apart_from`` are assertion
+    hashes shown elsewhere already.
+
+    THE ACTS, NEVER A NUMBER (owner ruling, 2026-12-24). The lines are listed,
+    in hash order, and nothing counts, sums or ranks them: a figure per key
+    would be a rating, and one that keys, which cost nothing to make, could
+    shed by starting over. What a key did stays readable as what it did."""
+    from .policy import contradicts
+
+    grouped = evidence_by_subject(evidence)
+    lines: List[str] = []
+    for (author, sha), envelope in sorted(assertions.items()):
+        if answerable(envelope) != person or sha in apart_from:
+            continue
+        label = f"{signed_by(envelope)}/{sha[:8]} ({shown_family(envelope['family'])})"
+        if (author, sha) in withdrawn:
+            lines.append(f"{label}: withdrawn by its author")
+        lines.extend(
+            f"{label}: contradicted by evidence {record_id(record)[:8]} by {signed_by(record)}"
+            for record in grouped.get(sha, []) if counts(record) and contradicts(record))
+    return lines
 
 
 def keep(store: Path, *sources: Mapping[Any, Envelope]) -> int:

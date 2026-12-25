@@ -662,6 +662,17 @@ def _reasons(stored: Dict[Tuple[str, str], Dict[str, Any]],
     return reasons
 
 
+def _counted_evidence(followed: Set[str],
+                      refused: Set[str]) -> Callable[[Dict[str, Any]], bool]:
+    """The test for evidence from one of the reader's evidence keys."""
+    from .policy import load_policy
+    from .pull import is_refused
+
+    policy = load_policy(paths.policy_path())
+    return lambda record: (policy.counts_evidence_from(record, followed)
+                           and not is_refused(record, refused))
+
+
 def _is_terminal() -> bool:
     """Whether a person is at both ends: the question can be read and answered."""
     return sys.stdin.isatty() and sys.stdout.isatty()
@@ -704,12 +715,17 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         collect_retractions,
         evidence_by_subject,
         install,
+        installed_name,
         is_refused,
         keep,
         merge,
+        on_record,
         reject_foreign,
         standing,
     )
+    from .envelope import assertion_sha256
+    from .roles import answerable
+
     report = PullReport()
     if args.from_git:
         relays = lists.read_relays(paths.relays_path())
@@ -756,6 +772,18 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
                 _out(f"evidence  {label}: {describe(record)}")
     for label in report.withdrawn:
         _out(f"withdrawn {label}: withdrawn by its author")
+    # Beside new work, what else its person has on record here (the acts,
+    # never a number: ``pull.on_record``).
+    counts = _counted_evidence(followed, refused)
+    by_name = {installed_name(e): e for e in stored.values() if not is_refused(e, refused)}
+    new = [by_name[path.name] for path in report.installed]
+    for person in sorted({answerable(e) for e in new}):
+        lines = on_record(person, stored, evidence, withdrawn, counts,
+                          {assertion_sha256(e) for e in new})
+        if lines:
+            _out(f"on record for {person[:8]}, who answers for new work above:")
+        for line in lines:
+            _out(f"  {line}")
     for path in report.removed:
         _out(f"removed   {path} "
              + ("(signed by a key you refuse)" if path in report.removed_refused else
@@ -780,8 +808,8 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
     from .applies_to import format_spec, match
     from .evidence import describe
     from .policy import load_policy
-    from .pull import evidence_by_subject, is_followed, is_refused, standing
-    from .roles import signed_by
+    from .pull import evidence_by_subject, is_followed, is_refused, on_record, standing
+    from .roles import answerable, signed_by
 
     if not args.repo.is_dir():
         _err(f"{args.repo} is not a directory")
@@ -840,6 +868,10 @@ def _cmd_suggest(args: argparse.Namespace) -> int:
             counted = policy.counts_evidence_from(record, followed)
             _out(f"    evidence: {describe(record)}"
                  + ("" if counted else "  (not from one of your evidence keys)"))
+        for person in sorted({answerable(stored[(a, sha)]) for a in signers}):
+            for line in on_record(person, everything, evidence, withdrawn,
+                                  _counted_evidence(followed, refused), {sha}):
+                _out(f"    on record for {person[:8]}: {line}")
     if skipped:
         _out(f"{skipped} left out: signed only by keys you refuse")
     if gone:

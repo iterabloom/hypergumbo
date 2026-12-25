@@ -66,6 +66,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - A retraction no longer keeps a vouched-for file whose author you unfollowed.
 - A community frameworks file for a shipped framework no longer drops the shipped `evidence:` and `imports:`.
 - `hypergumbo social pull` offers once, at a terminal, to follow the project's key (unreleased package).
+- `social pull` and `suggest` list a key's withdrawn or contradicted assertions beside its new work, with no count (unreleased package).
 - **`hypergumbo social` refuses shared files holding free text** (unreleased package).
 - **Every file `hypergumbo social` and the relay write goes through hypergumbo-core's safety-zone wrappers** (unreleased package), so hypergumbo's check of its own claims covers them: the signing key, the lists, installed overlays, the caches and the relay's store. What the commands write, and where, is unchanged.
 - **The security claims cover `hypergumbo social`** (unreleased package): its commands are declared sources with twelve claims of their own, and the three places it sends or starts a program (one signed record over Tor, hypergumbo's own `dead-code-maybe` as a child, git fetching a mirror) are declared zones whose wrappers refuse anything outside their bounds. `SECURITY.md` and the package's README now say what `social evidence dead-code` sends about the analysed repository: counts, and which of the assertion's conditions it meets.
