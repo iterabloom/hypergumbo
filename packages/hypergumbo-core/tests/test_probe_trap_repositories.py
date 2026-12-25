@@ -608,7 +608,17 @@ class TestTheRootIsDeclaredBeforeAnythingStarts:
         declaration (moving the ``--backend`` check back, say) fails here
         until someone reads it and adds it. What this does not catch: a
         program started inside one of the listed calls (``build_parser``,
-        ``parse_args``), at import time, or in ``main`` around ``_main``."""
+        ``parse_args``), at import time, or in ``main`` around ``_main``.
+
+        ``plugin_command`` and ``plugin`` are the one pair on the list that
+        DOES lead to started programs: a command an installed package
+        registers (``hypergumbo social``) is handed the argv here, before a
+        root is declared. By the owner's ruling of 2026-12-25 a plugin command
+        is its own program and declares the root itself, for every command of
+        its own that names a repository; ``hypergumbo-social`` holds that in
+        ``packages/hypergumbo-social/tests/test_social_launch_and_root.py``.
+        ``plugin_command`` itself only reads entry points and loads the one
+        named."""
         import ast
         import inspect
 
@@ -633,6 +643,7 @@ class TestTheRootIsDeclaredBeforeAnythingStarts:
             "Path", "Call.exists", "difflib.get_close_matches", "sorted", "print",
             "Constant.join", "list", "parser.parse_args", "hasattr", "getattr",
             "parser.print_help", "isinstance", "_unresolvable_path",
+            "plugin_command", "plugin",
         }, above
 
     def _one_line(self, argv: "list[str]", capsys: Any) -> None:

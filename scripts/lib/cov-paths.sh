@@ -38,5 +38,6 @@ COV_PATHS_ALL=(
     "--cov=packages/hypergumbo-lang-scip-python/src"
     "--cov=packages/hypergumbo-lang-scip-typescript/src"
     "--cov=packages/hypergumbo-lang-scip-java/src"
+    "--cov=packages/hypergumbo-social/src"
     "--cov=packages/hypergumbo-tracker/src"
 )

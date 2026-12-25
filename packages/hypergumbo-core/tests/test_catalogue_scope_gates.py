@@ -357,7 +357,12 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
             "2026-11-12 (WI-kamav): ast, tokenize and uuid -- CPython stdlib "
             "modules (sys.stdlib_module_names on 3.12) whose `-m` entry points "
             "(and tokenize.open) are rowed so their completeness grants "
-            "enumerate every I/O callable."
+            "enumerate every I/O callable. ADDED 2026-12-25: http.server at "
+            "the MODULE slot, beside the admitted http.server.HTTPServer -- "
+            "CPython's Lib/http/server.py. The Python analyzer labels a "
+            "constructor call (`ThreadingHTTPServer(addr, handler)`) with "
+            "the module, so the SETUP row for the two server constructors "
+            "lives there."
         ),
         modules=frozenset({
             "cProfile", "cProfile.Profile", "codecs", "ctypes", "ctypes.cdll",
@@ -374,7 +379,7 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
             "builtins", "contextlib", "csv", "datetime.date",
             "datetime.datetime", "dbm", "fcntl", "file", "fileinput",
             "ftplib.FTP", "grp", "gzip", "http.client.HTTPConnection",
-            "http.client.HTTPSConnection", "http.server.HTTPServer",
+            "http.client.HTTPSConnection", "http.server", "http.server.HTTPServer",
             "importlib", "importlib.metadata", "importlib.resources",
             "importlib.util", "inspect", "io", "json", "locale", "logging",
             "multiprocessing.Pipe", "multiprocessing.Queue", "os",

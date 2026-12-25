@@ -286,8 +286,9 @@ How It Works
    ``module_completeness`` grant in a community file is listed under
    ``withheld_completeness_grants`` whatever path loaded it -- CLI flag,
    claims file, config tier or channel directory -- because the load
-   withholds it on every one (INV-lamap); the text names withheld grants
-   whether or not anything was user-supplied. Only files the run LOADED are
+   withholds it on every one (INV-lamap), by count and path and never by
+   module name, which is the community file's own text; the text report
+   lists withheld grants whether or not anything was user-supplied. Only files the run LOADED are
    described: an overlay ``--no-default-overlays`` omitted is listed under
    ``omitted_community_overlays`` (and a text NOTE), never as user-supplied
    input or a withheld grant (INV-dozav); a community taint or
@@ -507,7 +508,16 @@ from .paths import classify_test_file, is_migration_file
 # request handler's own request parameter, WI-surur) joined 3.3 WITHOUT a
 # bump, by the same rule: always present, and no existing key reads
 # differently.
-VERIFY_CLAIMS_SCHEMA_VERSION = "3.3"
+# 3.4 replaces ``modules`` with ``count`` in each record of
+# ``catalog_provenance.withheld_completeness_grants``. A withheld grant comes
+# from a file that declares ``provenance: community``, which may be a
+# stranger's, and the record is reported whether or not a row of the file
+# matched: the module names are that file's own text. The bump is the
+# catalog_provenance paragraph's last sentence: an existing key reads
+# differently, since a consumer that listed a withheld grant's modules now
+# reads how many there are and opens the file at ``path`` for which.
+# ``completeness_grants`` records (grants that applied) keep ``modules``.
+VERIFY_CLAIMS_SCHEMA_VERSION = "3.4"
 
 #: The source boundary of argv's untrusted_input half (WI-zidam). A flow from
 #: it is set aside and counted in ``command_line_flows`` unless the claim sets
@@ -2858,7 +2868,8 @@ def catalog_provenance(
         [{"family", "path", "origin"}], "tiers": {tier: [...]},
         "kind_adjudication": {...}}`` — paths as strings, exactly as the user
         wrote them, so a reader can find the file; one grant record per overlay
-        that vouched for at least one module; and
+        that vouched for at least one module (``modules`` when the grant
+        applied, ``count`` when it was withheld); and
         :func:`~.io_boundary.kind_assertion_census` over ``catalog_languages``,
         which is how much of what the rows ASSERT has been argued for in
         writing. Every key is always present, so a consumer never reads a
@@ -2977,6 +2988,8 @@ def _partition_completeness_grants(
     A file declaring ``provenance: community`` has its grants withheld at load
     for every origin (ADR-0061 ruling 2, INV-lamap), so its records go in the
     second list; the tier is the file's own line, never where it came from.
+    An applied record lists its ``modules``; a withheld one holds their
+    ``count`` instead.
     The declaration is read only when the file vouches for something, and only
     after :func:`_completeness_grants` re-read it successfully, so the read
     cannot raise on a file the describe step had to skip.
@@ -2985,7 +2998,15 @@ def _partition_completeness_grants(
 
     records = _completeness_grants([path], origin)
     if records and overlay_declares_community(path):
-        return [], records
+        # A community file may be a stranger's, and this record is reported
+        # whether or not a row of the file matched: its module names are its
+        # own text, so the record carries their COUNT and the path, and a
+        # reader who wants the names opens the file.
+        return [], [
+            {"path": r["path"], "origin": r["origin"], "language": r["language"],
+             "count": len(r["modules"])}
+            for r in records
+        ]
     return records, []
 
 
@@ -3218,8 +3239,7 @@ def render_catalog_provenance_text(provenance: dict[str, Any]) -> list[str]:
         for grant in withheld:
             label = _grant_origin_label(grant)
             lines.append(
-                f"    {grant.get('language')}: "
-                f"{', '.join(grant.get('modules') or ())}",
+                f"    {grant.get('language')}: {grant.get('count')} grant(s)",
             )
             lines.append(f"      from {grant.get('path')}  [{label}]")
     if not provenance.get("user_supplied"):

@@ -58,6 +58,7 @@ declare -A PACKAGES=(
     ["scip-python"]="packages/hypergumbo-lang-scip-python/tests packages/hypergumbo-lang-scip-python/src"
     ["scip-typescript"]="packages/hypergumbo-lang-scip-typescript/tests packages/hypergumbo-lang-scip-typescript/src"
     ["scip-java"]="packages/hypergumbo-lang-scip-java/tests packages/hypergumbo-lang-scip-java/src"
+    ["social"]="packages/hypergumbo-social/tests packages/hypergumbo-social/src"
     ["tracker"]="packages/hypergumbo-tracker/tests packages/hypergumbo-tracker/src"
 )
 

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # Opt-in overlay: raw memory copies, the sink half of the Gecko IPC overlay.
 #
 # NOT LOADED BY DEFAULT; see taint_sources/overlays/gecko_ipc.yaml for how a run
