@@ -32,7 +32,6 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Changed
 
-- **The Python I/O catalogue adjudicates `socket.socket` in full**: `bind`/`listen` are setup rows, `makefile`, `sendfile` and the `*_into` receives are rowed; `http.server`'s server constructors are setup rows; `threading.Thread` is enumerated.
 - **`dead-code-maybe` names what each community framework file you installed keeps alive.** For every file in `frameworks.d` that declares `provenance: community`, the output lists the callables reached only because that file is installed (`community_frameworks` in the JSON, schema 0.8.0; one line per file in the text view), and what those files keep alive together, which two files marking the same function would otherwise hide between them (`community_frameworks_together`). A wrong row that hides real dead code is easy to spot and remove.
 - **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes, and every name is still importable from `hypergumbo_core.cli`.
   - `run_survey` (and its alias `run_behavior_map`) is defined in `hypergumbo_core.commands.survey`.

@@ -323,6 +323,72 @@ net_send:
     notes: >-
       Read in starlette 1.10.0 (requests.py:346-357). Each sends an ASGI
       message to the client through the `send` channel.
+  # --- standard library, here provisionally: see THREE STANDARD-LIBRARY SLOTS at the head of the completeness section ---
+  - module: socket.socket
+    methods: [sendfile]
+    notes: >-
+      SOCIAL, agent-reviewed 2026-12-25, not yet checked by the owner. Sends
+      an already-open file's bytes to the peer; it opens nothing. Rowed with
+      the socket.socket completeness entry below, which needs every I/O
+      method of the class written down.
+  - module: socket.socket
+    methods: [makefile]
+    boundary_ruling: call_site_undecidable
+    abstains_to: net_recv
+    notes: >-
+      SOCIAL, agent-reviewed 2026-12-25, not yet checked by the owner.
+      Returns a file object over the socket: a handle constructor (ADR-0049
+      ruling 4) whose direction is its mode argument, "r" unless given,
+      which a call site seldom states as a literal. Rowed under both
+      boundaries, undecidable at the call site; an unstamped call abstains
+      to net_recv, the default mode. The net_recv twin is in that section.
+  - module: http.server.BaseHTTPRequestHandler
+    methods: [end_headers, flush_headers, send_error, handle_expect_100]
+    notes: >-
+      SOCIAL, agent-reviewed 2026-12-25, not yet checked by the owner. The
+      four methods of the handler base class that WRITE to the client
+      (CPython 3.12.3 http/server.py, read: flush_headers and send_error
+      call self.wfile.write; end_headers calls flush_headers;
+      handle_expect_100 sends the 100 Continue response). send_response,
+      send_response_only and send_header only append to a buffer and are
+      not rowed. A call `self.end_headers()` inside a subclass is attributed
+      to this slot (measured: on a twelve-line server the claim "never
+      crosses net_send" reads violated with these rows and
+      confirmed_with_caveats without them). This is what makes the relay's
+      replies visible (hypergumbo_social/relay/server.py, _Handler._reply).
+      NOT SEEN BY THE ANALYSIS, rows or no rows: a write made directly with
+      `self.wfile.write(...)`, a read with `self.rfile.read(...)`, and the
+      error responses the base class sends by itself. The relay's _reply
+      calls end_headers before its wfile.write, so the function is marked;
+      its read is disclosed as a handler's arrival, not counted.
+      NO `module_completeness` ENTRY: the class plainly has other I/O.
+
+# ADR-0049 deferred crossings: the call arranges a crossing whose bytes arrive
+# in a scope it does not name.
+net_listen:
+  # --- standard library, here provisionally: see THREE STANDARD-LIBRARY SLOTS at the head of the completeness section ---
+  - module: socket.socket
+    methods: [bind, listen]
+    notes: >-
+      SOCIAL, agent-reviewed 2026-12-25, not yet checked by the owner. SETUP
+      (ADR-0049 ruling 4, the shape of Go's net.Listen): each returns None
+      and arranges a crossing whose bytes arrive through accept / recv /
+      recvfrom, which stay net_recv in the shipped catalogue. A socket of
+      either medium stays net_listen (WI-gaziv).
+  - module: http.server
+    functions: [HTTPServer, ThreadingHTTPServer]
+    notes: >-
+      SOCIAL, agent-reviewed 2026-12-25, not yet checked by the owner. SETUP.
+      Constructing either binds and listens (socketserver.TCPServer.__init__
+      with bind_and_activate left True) and returns the server; the requests
+      reach the handler class it was given. serve_forever / handle_request
+      are LAUNCH rows of the shipped catalogue. Rowed at the module slot the
+      Python analyzer labels the constructor call with. Reached from the
+      relay (relay/server.py, make_server). NEVER WITHOUT THE HANDLER ROWS
+      in net_send above: with the constructor rowed and the handler's writes
+      not, "never crosses net_send" read confirmed_with_caveats on a server
+      that answers its client. NO `module_completeness` ENTRY for
+      http.server.
 
 logging:
   - module: rich.console
@@ -452,6 +518,18 @@ net_recv:
       labels serve.py's `uvicorn.run(...)`. A row matches its own module
       slot, so the `uvicorn` row above does not reach it. No completeness
       entry, for the reason that row gives.
+  # --- standard library, here provisionally: see THREE STANDARD-LIBRARY SLOTS at the head of the completeness section ---
+  - module: socket.socket
+    methods: [recvfrom_into, recvmsg_into]
+    notes: >-
+      SOCIAL, agent-reviewed 2026-12-25, not yet checked by the owner. Both
+      write peer-chosen bytes into the caller's buffer, as recv_into does
+      (the shipped catalogue rows both for ssl.SSLSocket).
+  - module: socket.socket
+    methods: [makefile]
+    boundary_ruling: call_site_undecidable
+    abstains_to: net_recv
+    notes: "The net_recv twin of the net_send socket.socket.makefile row, which carries the reasoning; an unstamped call abstains to this row."
 
 # -------------------------------------------------------------------
 # module_completeness — "and there is nothing else here".
@@ -1423,3 +1501,62 @@ module_completeness:
       SOCIAL, agent-reviewed, not yet checked by the owner. A class with an
       empty body in _serialization.py (read whole): a marker that a private
       key is serialized without a password. identity.py constructs it once.
+
+  # ===================================================================
+  # THREE STANDARD-LIBRARY SLOTS, HERE PROVISIONALLY (2026-12-25)
+  # ===================================================================
+  # The header of this file says "third-party", and the shipped python
+  # catalogue is where standard-library slots belong. socket.socket,
+  # threading.Thread and http.server are here anyway, for one stated reason.
+  # hypergumbo-social reaches all three (its SOCKS5 client; its relay), no
+  # catalogue row classified them, and one unclassified slot withholds every
+  # self-claim verdict. They were first written into python.yaml, and that
+  # was WITHDRAWN before it merged: with the http.server constructor rowed
+  # and nothing else, "never crosses net_send" read confirmed_with_caveats on
+  # a server that answers its client, where the shipped catalogue alone reads
+  # inconclusive. Declared HERE they change hypergumbo's own self-analysis and
+  # no user's. They move to python.yaml when the adjudication below has been
+  # reviewed there, with the handler rows, as a change of its own.
+  #
+  # socket.socket IS THE EXCEPTION to "deliberately short" above: it performs
+  # I/O. It is granted on the standard the shipped catalogue uses for the
+  # `socket` module (every public name adjudicated, every I/O method rowed),
+  # not on the in-memory standard of the entries before it.
+  - module: socket.socket
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. All 37 public
+      names adjudicated against the live class (dir() on CPython 3.12.3, not
+      recall). ROWED: recv / recvfrom / recv_into / recvmsg / accept
+      (net_recv) and send / sendall / sendto / sendmsg / connect / connect_ex
+      (net_send) in the shipped catalogue; recvfrom_into / recvmsg_into,
+      sendfile, makefile (both, a handle constructor) and bind / listen
+      (net_listen, SETUP) in this file. NOT ROWED, each for a stated reason:
+      close / detach / dup / fileno / shutdown (descriptor lifecycle:
+      shutdown ends a direction and transfers no payload); getsockopt /
+      setsockopt / setblocking / getblocking / settimeout / gettimeout /
+      get_inheritable / set_inheritable (settings of this process's
+      descriptor); getsockname / getpeername (the two endpoints' addresses of
+      a connection the program already made or accepted, whose crossing is
+      rowed at connect / accept / bind); sendmsg_afalg (an AF_ALG socket is
+      the kernel's own crypto interface: the bytes reach no file, peer or
+      process); family / type / proto / timeout (attributes). NOT READ:
+      socketmodule.c; the adjudication rests on the documented behaviour of
+      each method. Reached from hypergumbo_social/socks5.py (sendall, recv,
+      close).
+  - module: threading.Thread
+    completeness: complete
+    retrieved: "2026-12-25"
+    notes: >-
+      SOCIAL, agent-reviewed, not yet checked by the owner. All 12 public
+      names, listed from the live class (CPython 3.12.3): start / run / join
+      / is_alive, the name, ident, native_id and daemon properties, and
+      getName / setName / isDaemon / setDaemon. Starting a thread schedules a
+      callable in this process; whatever I/O happens is the callable's own.
+      MEASURED, one case: network bytes passed as args to a Thread whose
+      target runs a subprocess still read violated for "untrusted input
+      never reaches a subprocess", with and without this entry. An uncaught
+      exception in the target is reported by threading.excepthook on
+      sys.stderr, the interpreter's own error report. Reached from the
+      relay, which commits batches on a second thread.

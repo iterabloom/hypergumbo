@@ -814,24 +814,6 @@ db_write:
 net_send:
   - module: socket.socket
     methods: [send, sendto, sendall, sendmsg, connect, connect_ex]
-  - module: socket.socket
-    methods: [sendfile]
-    notes: >-
-      Rowed with the socket.socket grant of 2026-12-25. Sends an already-open
-      file's bytes to the peer; it opens nothing.
-  - module: socket.socket
-    methods: [makefile]
-    boundary_ruling: call_site_undecidable
-    abstains_to: net_recv
-    notes: >-
-      Rowed with the socket.socket grant of 2026-12-25. Returns a file object
-      over the socket: a handle constructor (ADR-0049 ruling 4) whose
-      direction is its mode argument, "r" unless given, which a call site
-      seldom states as a literal. Java rows the two directions as two
-      methods (Socket.getInputStream / getOutputStream); Python has one
-      method, so it is rowed under both boundaries, undecidable at the call
-      site, and an unstamped call abstains to net_recv, the default mode.
-      The net_recv twin is below.
   # 2026-09-06 WI-dupok: the ssl module had ZERO rows (INV-buzab named it as a
   # live false confirm). SSLSocket wraps socket.socket; its own methods are
   # the surface a program calls.
@@ -922,17 +904,6 @@ net_recv:
     notes: "WI-bakik: socket.gethostbyname('localhost') and gethostbyname_ex(socket.gethostname()) -- the same DNS query as the socket rows above, through urllib's cached helpers."
   - module: socket.socket
     methods: [recv, recvfrom, recv_into, recvmsg, accept]
-  - module: socket.socket
-    methods: [recvfrom_into, recvmsg_into]
-    notes: >-
-      Rowed with the socket.socket grant of 2026-12-25. Both write
-      peer-chosen bytes into the caller's buffer, as recv_into does
-      (ssl.SSLSocket has rowed both since WI-dupok).
-  - module: socket.socket
-    methods: [makefile]
-    boundary_ruling: call_site_undecidable
-    abstains_to: net_recv
-    notes: "The net_recv twin of the net_send socket.socket.makefile row, which carries the reasoning; an unstamped call abstains to this row."
   - module: ssl.SSLSocket
     methods: [recv, recvfrom, recv_into, recvfrom_into, recvmsg, recvmsg_into, read, accept]
     notes: "2026-09-06 WI-dupok. accept returns the peer's connection (peer-chosen, as socket.socket.accept)."
@@ -1005,24 +976,6 @@ net_recv:
 # in a scope it does not name; net_listen mints no taint and shadows net_recv,
 # so the crossing is DISCLOSED rather than either minted or silently dropped.
 net_listen:
-  - module: socket.socket
-    methods: [bind, listen]
-    notes: >-
-      Rowed with the socket.socket grant of 2026-12-25. SETUP (ADR-0049
-      ruling 4, the shape of Go's net.Listen): each returns None and arranges
-      a crossing whose bytes arrive through accept / recv / recvfrom, which
-      stay net_recv. A socket of either medium stays net_listen (WI-gaziv).
-      Both names are in ambiguous_names, so a row matches only a receiver
-      the analysis knows to be a socket.
-  - module: http.server
-    functions: [HTTPServer, ThreadingHTTPServer]
-    notes: >-
-      SETUP, 2026-12-25. Constructing either binds and listens
-      (socketserver.TCPServer.__init__ with bind_and_activate left True) and
-      returns the server; the requests reach the handler class it was given.
-      serve_forever / handle_request are the LAUNCH rows below. Rowed at the
-      module slot the Python analyzer labels the constructor call with; the
-      label a typed backend gives it has no row here.
   - module: socket
     functions: [create_server]
     notes: "2026-09-06 WI-dupok. SETUP (ADR-0049): binds and listens, returns the listening socket; the bytes arrive through socket.socket.accept / recv, which stay net_recv."
@@ -2777,44 +2730,6 @@ module_completeness:
       stop flag (`self._stop.wait(interval)`), which is what turned one
       untyped receiver into the unknown that withheld all 18 self-claims
       (cron full-suite from 2026-10-15 05:51 EDT).
-  - module: threading.Thread
-    completeness: complete
-    retrieved: "2026-12-25"
-    notes: >-
-      The WI-jabus shape again (threading.Event above): the `threading`
-      grant covers the module, and exact matching is why the class is said
-      separately. All 12 public names, listed from the live class (CPython
-      3.12.3): start / run / join / is_alive, the name, ident, native_id and
-      daemon properties, and getName / setName / isDaemon / setDaemon.
-      Starting a thread schedules a callable in this process; whatever I/O
-      happens is the callable's own, reached through its own edges (the
-      ThreadPoolExecutor reasoning above). An uncaught exception in the
-      target is reported by threading.excepthook on sys.stderr, the
-      interpreter's own error report, as for the main thread. Reached from
-      hypergumbo-social's relay, which commits batches on a second thread.
-  - module: socket.socket
-    completeness: complete
-    retrieved: "2026-12-25"
-    notes: >-
-      All 37 public names adjudicated against the live class (dir() on
-      CPython 3.12.3, not recall). ROWED: recv / recvfrom / recv_into /
-      recvmsg / recvfrom_into / recvmsg_into / accept (net_recv); send /
-      sendall / sendto / sendmsg / sendfile / connect / connect_ex
-      (net_send); makefile (both, a handle constructor); bind / listen
-      (net_listen, SETUP). NOT ROWED, each for a stated reason: close /
-      detach / dup / fileno / shutdown (descriptor lifecycle: shutdown ends a
-      direction and transfers no payload); getsockopt / setsockopt /
-      setblocking / getblocking / settimeout / gettimeout / get_inheritable /
-      set_inheritable (settings of this process's descriptor); getsockname /
-      getpeername (the two endpoints' addresses of a connection the program
-      already made or accepted, whose crossing is rowed at connect / accept /
-      bind; a peer address returned by accept is net_recv there);
-      sendmsg_afalg (an AF_ALG socket is the kernel's own crypto interface:
-      the bytes go to a kernel computation and reach no file, peer or
-      process); family / type / proto / timeout (attributes). The module's
-      functions are the `socket` grant's. NOT READ: socketmodule.c; the
-      adjudication rests on the documented behaviour of each method.
-      Reached from hypergumbo-social's SOCKS5 client (sendall, recv, close).
   - module: urllib.request.Request
     completeness: complete
     retrieved: "2026-09-14"
