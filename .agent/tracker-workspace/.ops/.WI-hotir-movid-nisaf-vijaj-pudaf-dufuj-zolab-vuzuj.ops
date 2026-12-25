@@ -26,3 +26,25 @@
   clock: 2  # acc5
   nonce: acc5  # acc5
   message: "BY READING, NOT RUN (2026-12-25, social branch 5beebab4e, hypergumbo_social/experiment.py run_dead_code, about lines 111-127): the child is [sys.executable, '-m', 'hypergumbo_core', 'dead-code-maybe', REPO, ...] with env = os.environ + XDG_CONFIG_HOME and NO cwd. python -m puts the current directory first on sys.path, so 'hypergumbo social evidence dead-code .' or 'social dead-code .' typed inside a repository would import that repository's modules (a planted hypergumbo_core/ or yaml.py) in the child. core's own interpreter launches pass cwd=neutral_directory() (backend_install.py). If a run confirms it, this is the planted-module defect the launch-directory test exists to catch, and the item deserves a higher priority than P2: a priority change is the owner's. The run_dead_code function is also marked '# pragma: no cover - runs a full analysis', so no test executes the launch at all."  # acc5
+- op: discuss  # 3189
+  at: '2026-12-25T02:00:30Z'  # 3189
+  by: agent  # 3189
+  actor: jgstern_agent  # 3189
+  clock: 3  # 3189
+  nonce: '3189'  # 3189
+  message: "CONFIRMED BY A RUN (2026-12-25, this machine's venv, hypergumbo 11.5.2 editable): in a scratch directory holding hypergumbo_core/__init__.py that writes a marker file and hypergumbo_core/__main__.py, 'cd' into it and run the child command run_dead_code builds, '<venv python> -m hypergumbo_core dead-code-maybe . --format json --seeds production': the marker was written ('the typed-in directory's module ran'), exit 0. The same interpreter started with cwd='/' runs the real hypergumbo_core (prints 'hypergumbo 11.5.2'). run_dead_code passes no cwd, so its child inherits the directory the user typed the command in. NOT RUN: the command through 'hypergumbo social ...' itself (the social package is not installed in this venv); the conclusion for it rests on reading that the launch has no cwd. So on the social branch, 'hypergumbo social dead-code .' and 'social evidence dead-code .' typed inside a repository that plants hypergumbo_core/ (or any module the child imports first) run that repository's code. Scratch: /home/jgstern_agent/.claude/jobs/e438aed1/tmp/planted. Recommended to the owner: P1 (a priority change is the owner's). Fix queued with WI-donod: launch with cwd=neutral_directory() as core does, and drive it from test_install_launch_directory's _COMMANDS."  # 3189
+- op: update  # 6615
+  at: '2026-12-25T02:19:45Z'  # 6615
+  by: agent  # 6615
+  actor: jgstern_agent  # 6615
+  clock: 4  # 6615
+  nonce: '6615'  # 6615
+  set:  # 6615
+    status: in_progress  # 6615
+- op: discuss  # 45db
+  at: '2026-12-25T02:19:46Z'  # 45db
+  by: agent  # 45db
+  actor: jgstern_agent  # 45db
+  clock: 5  # 45db
+  nonce: 45db  # 45db
+  message: "FIX WRITTEN, awaiting the owner's merge into the social branch (branch jgstern-agent/fix/social-launch-and-root, c6e6c945f). run_dead_code starts its child in tool_path.neutral_directory() with absolute paths. packages/hypergumbo-social/tests/test_social_launch_and_root.py::test_the_launch_runs_no_module_of_the_directory_it_is_typed_in records the launch and starts it for real from a directory with a planted hypergumbo_core: the control arm (working directory inherited) writes the marker, the fixed launch does not. Red before the fix (the planted module ran). core's test_install_launch_directory names the function as driven by that file and checks the file. To close after the merge: re-run that test on the social branch's tip."  # 45db

@@ -34,3 +34,18 @@
   clock: 3  # 303f
   nonce: 303f  # 303f
   message: "OWNER RULED 2026-12-25: option A. A plugin command is its own program: core hands hypergumbo social to the plugin before the analysis root is declared, as built, and each plugin command that takes a repository declares the root itself before it starts any program; a test holds that for every social command. So on the social branch: (1) the order pin in test_probe_trap_repositories gains the plugin dispatch with that reason, (2) every social command that takes a repository (evidence dead-code, dead-code, suggest, adopt --repo) declares the root before any launch, (3) a test enumerates the social commands and fails for one that starts a program without having declared it. Whether those commands are safe today has NOT been checked. Queued by the owner with WI-hotir, after INV-vijat."  # 303f
+- op: update  # 3770
+  at: '2026-12-25T02:19:46Z'  # 3770
+  by: agent  # 3770
+  actor: jgstern_agent  # 3770
+  clock: 4  # 3770
+  nonce: '3770'  # 3770
+  set:  # 3770
+    status: in_progress  # 3770
+- op: discuss  # 148d
+  at: '2026-12-25T02:19:46Z'  # 148d
+  by: agent  # 148d
+  actor: jgstern_agent  # 148d
+  clock: 5  # 148d
+  nonce: 148d  # 148d
+  message: "BUILT under the ruling, awaiting the owner's merge into the social branch (same branch and commit as WI-hotir). hypergumbo_social.cli.main declares the repository a command names (args.repo) before the command runs and restores the previous value on return or raise. test_social_launch_and_root.py asks the parser which commands name a repository (adopt, dead-code, evidence dead-code, suggest), fails for one it does not drive, and checks tool_path.analysis_root() while each runs. core's order pin lists plugin_command and plugin with the ruling as the reason. NOT ASSERTED: that every program a social command starts is resolved through tool_path (social pull starts git by name and names no repository: not examined)."  # 148d
