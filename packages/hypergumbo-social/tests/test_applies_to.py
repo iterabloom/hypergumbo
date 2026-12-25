@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import given, HealthCheck, settings
 from hypothesis import strategies as st
 
 from hypergumbo_social.applies_to import (
@@ -103,7 +103,8 @@ def test_match_names_its_basis_and_never_matches_a_fingerprint():
     ]
 
 
-@settings(max_examples=60, deadline=None)
+@settings(max_examples=60, deadline=None,
+          suppress_health_check=[HealthCheck.too_slow])
 @given(st.text(min_size=1, max_size=40).filter(lambda t: "\x00" not in t))
 def test_any_versions_text_survives_the_command_line_form(versions):
     condition = {"kind": "package", "ecosystem": "pypi", "name": "x", "versions": versions}

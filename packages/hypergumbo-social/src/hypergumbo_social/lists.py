@@ -61,16 +61,15 @@ import base64
 import hashlib
 import json
 import os
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from .identity import is_public_key_hex
 
-if sys.version_info >= (3, 11):
+try:
     import tomllib
-else:  # pragma: no cover - exercised on 3.10 only
+except ImportError:  # pragma: no cover - py3.10 fallback
     import tomli as tomllib
 
 __all__ = [

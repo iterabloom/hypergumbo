@@ -876,3 +876,8 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
     except RuntimeError as exc:  # the experiment could not run
         _err(str(exc))
         return EXIT_FAILED
+
+
+# ``python -m hypergumbo_social.cli`` runs the command, as the entry point does.
+if __name__ == "__main__":  # pragma: no cover - subprocess-only
+    sys.exit(main())

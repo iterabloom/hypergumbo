@@ -305,3 +305,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         server.server_close()
         store.flush()
     return 0
+
+
+# ``python -m hypergumbo_social.relay.server`` runs the relay, as the script does.
+if __name__ == "__main__":  # pragma: no cover - subprocess-only
+    sys.exit(main())

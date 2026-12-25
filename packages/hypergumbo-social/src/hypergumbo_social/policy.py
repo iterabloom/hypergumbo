@@ -48,7 +48,6 @@ never what is vouched for.
 
 from __future__ import annotations
 
-import sys
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import AbstractSet, Any, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
@@ -59,9 +58,9 @@ from .identity import is_public_key_hex
 from .lists import ListError
 from .roles import answerable, signed_by
 
-if sys.version_info >= (3, 11):
+try:
     import tomllib
-else:  # pragma: no cover - exercised on 3.10 only
+except ImportError:  # pragma: no cover - py3.10 fallback
     import tomli as tomllib
 
 __all__ = ["Policy", "Rule", "decide", "describe_policy", "load_policy", "passes"]
