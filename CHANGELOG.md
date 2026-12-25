@@ -68,6 +68,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - `hypergumbo social pull` offers once, at a terminal, to follow the project's key (unreleased package).
 - `social pull` and `suggest` list a key's withdrawn or contradicted assertions beside its new work, with no count (unreleased package).
 - A refusal of a community catalogue file names the file and quotes none of its text.
+- A community frameworks file in your channel cannot name a route by `literal:` text; such rows are not applied.
 - A framework pattern that does not compile is a catalogue error (exit 2), no longer an internal error.
 - **`hypergumbo social` refuses shared files holding free text** (unreleased package).
 - **Every file `hypergumbo social` and the relay write goes through hypergumbo-core's safety-zone wrappers** (unreleased package), so hypergumbo's check of its own claims covers them: the signing key, the lists, installed overlays, the caches and the relay's store. What the commands write, and where, is unchanged.

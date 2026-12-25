@@ -542,7 +542,7 @@ assertion's hash covers the payload as signed.
 
 | Family | Keys a shared file may hold (besides `provenance`) |
 | --- | --- |
-| `frameworks` | `id` (a shipped framework file's, not a convention file's), `language`, `patterns`: `concept` (one the shipped files use), `decorator`, `base_class`, `parent_base_class`, `annotation`, `parameter_type`, `adopts`, `extract_path`, `extract_method`, `usage` (`kind`, `name`, `position`), `extract` (`path`, `method`; no `literal:`) |
+| `frameworks` | `id` (a shipped framework file's, not a convention file's), `language`, `patterns`: `concept` (one the shipped files use), `decorator`, `base_class`, `parent_base_class`, `annotation`, `parameter_type`, `adopts`, `extract_path`, `extract_method`, `usage` (`kind`, `name`, `position`), `extract` (`path`, `method`; the one `literal:` is an HTTP verb, as in `literal:GET`) |
 | `dataflow_patterns` | `language`, `library_patterns`: `match`, `access_mode` |
 | `library_signatures` | `language`, `signatures`, `package_variables`, `tuple_returns`, `member_types` |
 | `function_summaries` | `summaries`: `function`, `param_to_return`, `param_to_self`, `mutates_self`, `side_effect` |
@@ -578,9 +578,13 @@ assertion's hash covers the payload as signed.
   date and notes). It does not PRINT that text, and does not let it become a
   name in the output: a refusal of a community file names the file and the
   kind of failure and quotes nothing of it, in every family
-  (`yaml_catalogs.unquoted_if_community`). A reader who wants a hand-copied
-  file quoted in full deletes its provenance line, which is how a file becomes
-  theirs.
+  (`yaml_catalogs.unquoted_if_community`); and a row of a community frameworks
+  file in the user's channel that extracts anything but `path` and `method`,
+  or states a literal that is not an HTTP verb, is not applied, with a warning
+  that counts such rows (`framework_patterns.community_extract_ok`). A reader
+  who wants a hand-copied file used in full deletes its provenance line, which
+  is how a file becomes theirs. Not closed in core: `concept` and `id` of such
+  a file still reach the behaviour map and `dead-code-maybe`.
 
 ### Retractions (2026-12-25)
 

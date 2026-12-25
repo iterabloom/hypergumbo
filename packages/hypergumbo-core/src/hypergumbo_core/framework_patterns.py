@@ -24,6 +24,9 @@ Also provides:
   ``load_framework_patterns``). A file that declares ``provenance: community``
   never replaces a definition: its patterns are added after the definition's
   own (ADR-0061 ruling 2), or stand alone for a framework nothing else defines.
+  Such a file cannot name a route in words of its own: a row of it that
+  extracts more than ``path`` and ``method``, or states a literal other than
+  an HTTP verb, is not applied (``community_extract_ok``).
 - Route-marker hygiene at enrichment: on a symbol that already carries a
   route marker, a redundant path-less ``route`` concept is dropped and its
   framework lifted onto ``route_framework`` (``_dedup_route_marker_concepts``,
@@ -1254,7 +1257,7 @@ def _read_framework_patterns(
     # shipped rows match. With no definition at all, the community files
     # together are the definition, under the first one's fields.
     for path, data in community:
-        extra = _framework_def(path, data)
+        extra = _channel_community_def(path, data)
         if pattern_def is None:
             pattern_def = extra
         else:
@@ -1294,8 +1297,65 @@ def community_channel_framework_files() -> "list[tuple[Path, FrameworkPatternDef
     for path in user_channel_files("frameworks"):
         data = read_catalogue_yaml(path, what="framework pattern file")
         if declares_community(data):
-            found.append((path, _framework_def(path, data)))
+            found.append((path, _channel_community_def(path, data)))
     return found
+
+
+#: The HTTP verbs. The one kind of ``literal:`` text a community file in the
+#: user's channel may put into what a row extracts (:func:`community_extract_ok`).
+HTTP_VERBS: frozenset[str] = frozenset({
+    "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"})
+
+#: The names such a file's ``extract:`` may give a value.
+COMMUNITY_EXTRACT_KEYS: frozenset[str] = frozenset({"path", "method"})
+
+
+def community_extract_ok(extract: "dict[str, str] | None") -> bool:
+    """Whether a row's ``extract:`` puts none of its file's own words into
+    the output.
+
+    What a row extracts becomes a route: its name, its id, a label in the
+    sketch, a line of ``routes``. ``metadata.X`` and ``context_name`` select
+    text of the analysed repository, which is the point of a route. A
+    ``literal:TEXT`` is text of the FILE, and a key of ``extract:`` is too (it
+    becomes a key of the node's concept in the behaviour map). So for a
+    community file in the user's channel, a file a stranger may have written,
+    the keys are ``path`` and ``method`` and a literal is an HTTP verb, in
+    either case. The shipped files are not held to this (they state ``/``,
+    ``ALL``, ``RESOURCES`` and their own keys); neither are the user's own.
+    """
+    for key, expr in (extract or {}).items():
+        if key not in COMMUNITY_EXTRACT_KEYS or not isinstance(expr, str):
+            return False
+        head = expr.split(" | ")[0].strip()
+        if head.startswith("literal:") and head[8:].upper() not in HTTP_VERBS:
+            return False
+    return True
+
+
+def _channel_community_def(path: Path, data: "dict[str, Any]") -> FrameworkPatternDef:
+    """The definition of a community file in the user's channel: its rows
+    without those whose ``extract:`` :func:`community_extract_ok` refuses.
+
+    A refused row is NOT APPLIED, and the file's other rows are: a community
+    file adds what it can and is never the reason a command stops. A warning
+    says how many rows of which file, and how a reader who wants them takes
+    the file as their own; it holds the file's path and a count, no word of
+    the file."""
+    definition = _framework_def(path, data)
+    kept = [p for p in definition.patterns if community_extract_ok(p.extract)]
+    dropped = len(definition.patterns) - len(kept)
+    if not dropped:
+        return definition
+    import warnings
+
+    warnings.warn(
+        f"community framework file {path}: {dropped} row(s) not applied: a row "
+        "of a community file may extract only path and method, and state no "
+        "literal text but an HTTP verb. To use the file in full, read it and "
+        "delete its `provenance: community` line: it is then yours.",
+        UserWarning, stacklevel=2)
+    return dataclasses.replace(definition, patterns=kept)
 
 
 def _framework_def(path: Path, data: "dict[str, Any]") -> FrameworkPatternDef:
