@@ -266,6 +266,57 @@ def test_a_community_framework_file_adds_to_the_shipped_one(tmp_path, monkeypatc
         *(p.concept for p in shipped.patterns), "zz_pulled"]
 
 
+def _shipped_ids_with_their_own_evidence() -> "list[str]":
+    """Every shipped framework id whose file sets ``evidence:`` or ``imports:``."""
+    import yaml
+
+    from hypergumbo_core.framework_patterns import get_frameworks_dir
+    found = []
+    for path in sorted(get_frameworks_dir().glob("*.yaml")):
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        if data.get("evidence") or data.get("imports"):
+            found.append(path.stem)
+    return found
+
+
+def test_some_shipped_definition_sets_each_of_evidence_and_imports() -> None:
+    """Reach: the test below has both kinds to hold."""
+    from hypergumbo_core.framework_patterns import load_framework_patterns
+    loaded = [load_framework_patterns(i) for i in _shipped_ids_with_their_own_evidence()]
+    assert any(d is not None and d.evidence == "dependency" for d in loaded)
+    assert any(d is not None and d.imports for d in loaded)
+
+
+@pytest.mark.parametrize("framework_id", _shipped_ids_with_their_own_evidence())
+def test_a_community_file_leaves_the_shipped_evidence_rule_in_force(
+        framework_id, tmp_path, monkeypatch) -> None:
+    """A community file for a shipped id adds rows and changes nothing else:
+    what counts as evidence of the framework (``evidence:``, ``imports:``)
+    stays the shipped definition's, whatever the community file says there.
+    Losing ``evidence: dependency`` makes the label gate ask for an import
+    a file-convention framework never has, which REMOVES matches."""
+    from hypergumbo_core.framework_patterns import (
+        _LabelGate,
+        clear_pattern_cache,
+        load_framework_patterns,
+    )
+    shipped = load_framework_patterns(framework_id)
+    assert shipped is not None
+    clear_pattern_cache()
+    channel = _channel(tmp_path, "frameworks", monkeypatch)
+    theirs = "import" if shipped.evidence == "dependency" else "dependency"
+    (channel / _ODD).write_text(
+        f"provenance: community\nid: {framework_id}\nlanguage: {shipped.language}\n"
+        f"evidence: {theirs}\nimports: [zz_not_the_framework]\n"
+        + _ROUTE.format(concept="zz_pulled", name="zz"))
+    merged = load_framework_patterns(framework_id)
+    assert merged is not None and merged.patterns[-1].concept == "zz_pulled"
+    assert (merged.evidence, merged.imports) == (shipped.evidence, shipped.imports)
+    # The same, where it decides a match: the gate asks the same of both.
+    assert (_LabelGate([merged], [], [])._needs_import
+            == _LabelGate([shipped], [], [])._needs_import)
+
+
 def test_community_files_stand_alone_and_follow_the_users_own(tmp_path, monkeypatch) -> None:
     from hypergumbo_core.framework_patterns import clear_pattern_cache, load_framework_patterns
     channel = _channel(tmp_path, "frameworks", monkeypatch)
