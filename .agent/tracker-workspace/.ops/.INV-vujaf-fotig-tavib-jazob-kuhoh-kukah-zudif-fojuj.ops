@@ -1,0 +1,59 @@
+- op: create  # 0e34
+  at: '2026-12-26T02:20:00Z'  # 0e34
+  by: agent  # 0e34
+  actor: jgstern_agent  # 0e34
+  clock: 1  # 0e34
+  nonce: '0e34'  # 0e34
+  data:  # 0e34
+    kind: invariant  # 0e34
+    title: "No community row in any family moves a verify-claims verdict toward confirmed: held by a property test"  # 0e34
+    status: violated  # 0e34
+    priority: 2  # 0e34
+    parent:  # 0e34
+    tags:  # 0e34
+    - hypergumbo_social  # 0e34
+    - catalogue_tiers  # 0e34
+    - verify_claims  # 0e34
+    isbefore: []  # 0e34
+    duplicate_of: []  # 0e34
+    not_duplicate_of: []  # 0e34
+    pr_ref:  # 0e34
+    description: "STATEMENT: no row of a provenance: community file, in any shareable family, moves a verify-claims verdict toward confirmed, by any means.\n\nWHERE IT COMES FROM: the residual of INV-vijat-pinif-puhud-razaf-bimid-mudaf-risin-zovub, closed 2026-12-26. That item showed that a community file does not REPLACE shipped content in six families (I/O rows, frameworks, library signatures, taint sources, taint sinks, function summaries), each by a test. It did not show the general sentence: a community row could move a verdict by a route nobody has thought of.\n\nWHAT WOULD SHOW IT: a property test. For generated community files (rows of every family, built from the allowlist in hypergumbo_social/fields.py, with names both present and absent in a small repository) and a fixed set of claims, the verdict with the files is never closer to confirmed than the verdict without them (order: violated < inconclusive < confirmed_with_caveats < confirmed). It must be able to fail: declaring the same rows as the user's own file moves a verdict toward confirmed (the control arm D of INV-vijat's repro does exactly that).\n\nKNOWN, not a counterexample: ADR-0061 ruling 2 lets a community row ADD a finding; measured 2026-12-26 in the marker tests, a community fs_write row whose function the repository calls turns 'inconclusive' into 'violated'.\n\nCLOSE WHEN: that property test is in the suite and has been shown to fail on the control; or a counterexample is found, in which case this item is the defect."  # 0e34
+    fields:  # 0e34
+      statement: "No row of a provenance: community file, in any shareable family, moves a verify-claims verdict toward confirmed, by any means."  # 0e34
+      root_cause: "Not a known defect: the sentence is established only family by family for replacement of shipped content; no test generates community rows across families and compares verdicts."  # 0e34
+- op: update  # a733
+  at: '2026-12-26T02:55:03Z'  # a733
+  by: agent  # a733
+  actor: jgstern_agent  # a733
+  clock: 2  # a733
+  nonce: a733  # a733
+  set:  # a733
+    priority: 1  # a733
+    title: "A community library signature that types a receiver turns confirmed_with_caveats (exit 3) into confirmed (exit 0)"  # a733
+    fields:  # a733
+      root_cause: "A receiver typed through a community library_signatures row leaves the untyped-receiver population, so the unknown_receiver_scope and untyped_receiver caveats that qualified a clean verdict are dropped; nothing marks that the type came from a row nobody vouches for."  # a733
+- op: discuss  # 76d1
+  at: '2026-12-26T02:55:03Z'  # 76d1
+  by: agent  # 76d1
+  actor: jgstern_agent  # 76d1
+  clock: 3  # 76d1
+  nonce: 76d1  # 76d1
+  message: "COUNTEREXAMPLE FOUND 2026-12-26 (dev c308e327a + the stage-2 commits; backends off; scratch XDG homes). This item is now the defect.\n\nREPRO\n  repo/app.py:\n    import copy\n\n    def main(handle):\n        out = copy.copy(handle)\n        out.write('x')\n  claims.yaml: claims: [{id: nowrite, text: \"writes nothing to the file system\", constraint: {boundary: fs_write, must_not_exist: true}}]\n  A) no file:  hypergumbo verify-claims repo --claims claims.yaml --format json\n       -> confirmed_with_caveats, exit 3, caveats unknown_receiver_scope + untyped_receiver (\"No fs_write chains found in code the analysis could adjudicate.\")\n  B) $XDG_CONFIG_HOME/hypergumbo/library_signatures.d/00-social--aaaaaaaa--bbbbbbbb.yaml holding\n       provenance: community / language: python / signatures: {copy.copy: io.StringIO}\n     same command -> confirmed, exit 0, no caveat (\"No fs_write chains found.\")\n  C) the same rows as the user's own file -> confirmed, exit 0 (theirs to vouch for).\n  The file in B passes hypergumbo-social's field allowlist (a name and a type), so `social pull` installs it.\n  Script and output: ~/hg_wt_scratch/social_root_logs/vujaf/probe2.py, probe2.out.\n\nMECHANISM. A library signature types the receiver, the call edge's target becomes io.StringIO.write (meta.resolution_quality = type_inferred), the site leaves the untyped-receiver population, and both disclosures that qualified the clean verdict are gone. ADR-0061 ruling 2 lists \"a library signature that types a receiver\" among the rows that remove an uncertainty, then exempts the family as \"disclosed, not withheld\" on one measurement (the Django application), and says a family later shown to remove a finding gets the withholding. This is that showing.\n\nSWEPT, same harness, no move toward confirmed (probe.py / probe.out): a community sanitizer on a library call (withheld, caveat withheld_community_sanitizer); a community summary with param_to_return false; a community I/O row that would make a call count as examined (stays inconclusive: \"classified only by community rows\"); a community stdlib_other row; a community signature for a function of an uncatalogued module (the module stays unclassified); a community dataflow pattern with access_mode read. Controls: the same sanitizer and the same I/O row as the user's own file DO move the verdict.\nNOT CHECKED: languages other than python; package_variables, tuple_returns and member_types rows; the taint arm's untyped-receiver disclosure; frameworks rows; rows in combination.\n\nCLOSE WHEN: arm B no longer reads cleaner than arm A (the verdict keeps a caveat that says a receiver was typed only by a community signature), in each language whose analyzer reads library signatures, with a production-path test per language; and the property test of the description is in the suite."  # 76d1
+- op: update  # 1a4d
+  at: '2026-12-26T06:54:04Z'  # 1a4d
+  by: agent  # 1a4d
+  actor: jgstern_agent  # 1a4d
+  clock: 4  # 1a4d
+  nonce: 1a4d  # 1a4d
+  set:  # 1a4d
+    status: satisfied  # 1a4d
+    fields:  # 1a4d
+      statement: "A receiver typed by a provenance: community library signature keeps a clean verify-claims verdict qualified (confirmed_with_caveats with the caveat community_typed_receiver) on the boundary arm and the taint arm; shown for Python through the command, and by the edge count for Go, Java, Rust, Kotlin, Objective-C and Swift."  # 1a4d
+- op: discuss  # b590
+  at: '2026-12-26T06:54:04Z'  # b590
+  by: agent  # b590
+  actor: jgstern_agent  # b590
+  clock: 5  # b590
+  nonce: b590  # b590
+  message: "FIXED in PR #2819 (dev 8b6bd1b6a, commit a6b87e501). A receiver typed by a community library signature no longer leaves a clean verdict unqualified: the site is counted, and the verdict carries the caveat `community_typed_receiver`, which names the file.\n\nFILED REPRO RE-RUN on dev 8b6bd1b6a, through the installed command, backends off, scratch XDG homes (script and outputs: ~/hg_wt_scratch/social_root_logs/vujaf_close/):\n  A) no file:                         confirmed_with_caveats, exit 3; caveats untyped_receiver + unknown_receiver_scope.\n  B) the community signatures file:   confirmed_with_caveats, exit 3; caveat community_typed_receiver (\"At 1 of 2 method call site(s) the receiver has a type that a community catalogue file gives as a library result, and nobody vouches for a community file (00-social--aaaaaaaa--bbbbbbbb.yaml) ...\").  Before the fix: confirmed, exit 0.\n  C) the same rows as the user's own: confirmed, exit 0 (theirs to vouch for), as before.\n\nTHE ITEM'S FIRST CLOSE CONDITION IS ALSO MET: the property test is in the suite (packages/hypergumbo-core/tests/test_community_rows_never_clean_a_verdict.py, 13 tests: 25 draws from a pool of 250-odd community rows across seven families over five small repositories, plus whole-family tests) and has been shown to fail on the control (the same rows as the user's own file) and under five mutants (the caveat switched off on each arm; a community sanitizer as a barrier; a community I/O row examining a call; refused keys). Six of the mutant results were re-run on 2026-12-26 with the old test log removed first, and are catches.\n\nWHAT CHANGED BESIDES THE CODE: ADR-0061's bullet that exempted library signatures as \"disclosed, not withheld\" is rewritten; docs/VERIFY-CLAIMS-SCOPE.md and the help text list the new caveat. This also applies to community signature files hypergumbo ships.\n\nSTATEMENT NARROWED to what was shown (it read: \"No row of a provenance: community file, in any shareable family, moves a verify-claims verdict toward confirmed, by any means\").\n\nNOT ASSERTED: that no community row can move a verdict toward confirmed by any route: the property is shown by draws, not proved. That the count is exact: it counts every receiver of a type a community row gives, including one the repository's own code would have typed the same way (it over-discloses, never under). Scala; the exit code for languages other than Python.\nRESIDUAL: INV-ritih-hitak-tibol-jirud-ripum-vupak-gujag-hozut (Scala not run; the command run for Python only)."  # b590

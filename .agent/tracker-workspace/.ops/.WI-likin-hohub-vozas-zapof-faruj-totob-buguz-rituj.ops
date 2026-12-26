@@ -1,0 +1,29 @@
+- op: create  # 9401
+  at: '2026-12-26T05:45:38Z'  # 9401
+  by: agent  # 9401
+  actor: jgstern_agent  # 9401
+  clock: 1  # 9401
+  nonce: '9401'  # 9401
+  data:  # 9401
+    kind: work_item  # 9401
+    title: "verify-claims time grows with the square of the community files in io_primitives.d (the rows-not-applied notice reloads the catalogue per file)"  # 9401
+    status: todo_hard  # 9401
+    priority: 2  # 9401
+    parent:  # 9401
+    tags:  # 9401
+    - hypergumbo_social  # 9401
+    - catalogue_tiers  # 9401
+    - performance  # 9401
+    isbefore: []  # 9401
+    duplicate_of: []  # 9401
+    not_duplicate_of: []  # 9401
+    pr_ref:  # 9401
+    description: "`verify-claims` and `io-boundaries` take time that grows with the SQUARE (or worse) of the number of community files in io_primitives.d, because the \"rows not applied\" notice reloads the I/O catalogue once per community file.\n\nREPRO (dev 76ae5710c, backends off, scratch catalogue home; script ~/hg_wt_scratch/scaling_curve/bin/run.py; design and table in ~/hypergumbo_lab_notebook/notebookjournal_12262026_0515.md):\n  N community files in each of the eight channels, then `hypergumbo verify-claims` on a 17-line repository with a two-claim file.\n  N=0: 6.4 s and 6.7 s (two runs). N=10: 6.8 s. N=100: 11.2 s. N=1000: not finished after 600 s (stopped by the run's own limit).\n  Profile at N=200 (cProfile, 37.7 s total): `community_rows_not_applied` (io_boundary.py:2829) 18.3 s cumulative, calling `load_catalog` 251 times; 46,128 `load_yaml_strict` calls for 200 files.\n  Direct timing of that function alone: 100 files 4.5 s, 400 files 110 s.\n\nMECHANISM: for each community overlay at position i it calls `load_catalog(language, paths[:i])`, which reads and merges every earlier overlay again. Introduced with the INV-vijat fix (the notice that says how many rows of a community file were not applied).\n\nEXTENT: this one function, reached through commands/io_catalogs.py `_warn_community_overlays` by io-boundaries, verify-claims and `slice --io-boundary`. NOT CHECKED as separate mechanisms, seen in the same profile and curve: `_user_framework_files` is called once per framework id and lists the channel each time (5.5 s of the 37.7 s at N=200, linear in files); each family's own loader grew 30x to 86x for 10x files between N=100 and N=1000 (io 0.044 -> 1.32 s, signatures 0.007 -> 0.49 s, frameworks 0.003 -> 0.22 s, dataflow 0.003 -> 0.21 s, summaries 0.0035 -> 0.30 s per load), which is worse than linear and has no named cause yet.\n\nFIX IN HAND (branch jgstern-agent/feat/community-framework-by-package-use, not merged): one pass keeping the held names running per language; 400 files 0.40 s instead of 110 s, equal result; test `test_community_rows_not_applied_one_pass.py` compares it with the replay on drawn file lists and checks the catalogue is loaded once.\n\nCLOSE WHEN: on dev, `verify-claims` on the 17-line repository with 1000 community files in io_primitives.d alone finishes, and its time over the N=0 time is recorded here; the loader growth and the per-id channel listing are either explained here or moved to items of their own."  # 9401
+    fields: {}  # 9401
+- op: discuss  # e0f0
+  at: '2026-12-26T08:01:58Z'  # e0f0
+  by: agent  # e0f0
+  actor: jgstern_agent  # e0f0
+  clock: 2  # e0f0
+  nonce: e0f0  # e0f0
+  message: "UPDATE 2026-12-26 (later the same day). The fix is committed on branch jgstern-agent/feat/community-framework-by-package-use (commit \"fix(io-boundaries): the count of community rows not applied is made in one pass\"), not merged yet: its gate run is to start after the 09:00Z scheduled suite. Six mutants of the one-pass count are caught by its tests.\nTHE TWO \"NOT CHECKED\" MEMBERS ARE NOW EXPLAINED:\n- the per-id listing of the frameworks channel is its own item, WI-tafut-bokak-pitov-nohak-lutok-rokur-hapim-givuf (418 asks per command; the parse cache holds 256 files);\n- \"each family's loader grew 30x to 86x for 10x files\" was the same parse cache, not the loaders: those figures were medians of repeated calls in one process, which are cache hits below 256 files and real parses above. Cold, one call per process, every channel but I/O is linear at 0.2 to 1.4 ms a file. The I/O loader itself is worse than linear (cold: 3.4 s at 1,000 files, 32 s at 3,000, 267 s at 10,000): each overlay is merged by copying the catalogue so far. That is a third mechanism, not fixed and not filed separately: it matters only past a few thousand files.\nTimings were taken on a busy machine (a closing run with no files took four times the opening one); the figures above differ by far more than that."  # e0f0

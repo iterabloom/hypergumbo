@@ -1,0 +1,29 @@
+- op: create  # 75ba
+  at: '2026-12-26T07:02:39Z'  # 75ba
+  by: agent  # 75ba
+  actor: jgstern_agent  # 75ba
+  clock: 1  # 75ba
+  nonce: 75ba  # 75ba
+  data:  # 75ba
+    kind: work_item  # 75ba
+    title: "frameworks.d is read again for every framework definition asked for: 1,000 community files make sketch and verify-claims take 4.5 minutes"  # 75ba
+    status: todo_hard  # 75ba
+    priority: 2  # 75ba
+    parent:  # 75ba
+    tags:  # 75ba
+    - hypergumbo_social  # 75ba
+    - performance  # 75ba
+    - frameworks  # 75ba
+    isbefore: []  # 75ba
+    duplicate_of: []  # 75ba
+    not_duplicate_of: []  # 75ba
+    pr_ref:  # 75ba
+    description: "With a few hundred community files in frameworks.d, every command that loads framework definitions takes minutes: the channel is read again for each definition asked for, and the parse cache holds 256 files.\n\nREPRO (dev 76ae5710c, backends off, scratch catalogue home; ~/hg_wt_scratch/scaling_curve/bin/run.py; table in ~/hypergumbo_lab_notebook/notebookjournal_12262026_0515.md):\n  1,000 community files in frameworks.d ONLY (each `id: flask`, one row), a 17-line Flask repository:\n    hypergumbo sketch repo            274 s   (6.7 s with no community file)\n    hypergumbo verify-claims ...      266 s   (6.4 s)\n  The same 1,000 files in each OTHER channel alone add 0 to 10 s (library_signatures +10 s on verify-claims; the rest under 2 s).\n  On a real repository (python-dependency-injector, 421 Python files): sketch 76 s with no community file, 313 s with 1,000 files in frameworks.d and dataflow_patterns.d.\n  Profile at 300 files (cProfile, sketch, 259 s under the profiler on a busy machine): `_user_framework_files` (framework_patterns.py:1269) called 418 times, 229 s cumulative; 126,047 `read_catalogue_yaml` calls, of which 125,870 are real `yaml.safe_load` parses (418 x 300 = 125,400).\n\nMECHANISM: `load_framework_patterns(id)` -> `_read_framework_patterns` -> `_user_framework_files(wanted)` lists the channel and reads EVERY file to see whether its `id:` is wanted, once per definition asked for (418 asks in one sketch; 318 in a verify-claims at 200 files). `parse_yaml_once` keeps at most 256 parsed texts (`_PARSED_YAML_MAX`, yaml_catalogs.py), shared with every shipped catalogue the run reads, so past roughly that many files each ask parses each file afresh: asks x files parses per command. Below the cache's size the reads are hits and cheap (100 files per channel in seven channels: +1.7 s).\n\nEXTENT: the frameworks channel through `load_framework_patterns` (also reached 6 times through `usage_row_names_call` -> `_call_usage_rows`, 233 s of the 259 s in that profile). NOT CHECKED: whether the other channels' loaders re-read their channel per call in some command (their per-command cost at 1,000 files was under 11 s, so not at this scale); memory.\n\nA FIX IS NOT STARTED (efficiency work is parked by the owner; this measurement was approved separately). The cheap one by reading: read the channel once per process into id -> files, emptied by `clear_pattern_cache`.\n\nCLOSE WHEN: `hypergumbo sketch` on the 17-line repository with 1,000 community files in frameworks.d takes under 10 s more than with none, recorded here; or the owner rules a ceiling on installed files instead."  # 75ba
+    fields: {}  # 75ba
+- op: discuss  # bbe7
+  at: '2026-12-26T07:35:11Z'  # bbe7
+  by: agent  # bbe7
+  actor: jgstern_agent  # bbe7
+  clock: 2  # bbe7
+  nonce: bbe7  # bbe7
+  message: "CORRECTION to the description's side figure, 2026-12-26: \"library_signatures +10 s on verify-claims; the rest under 2 s\" is not shown. A closing run with no community file, taken while the machine was busier, took four times the opening one (27 s against 6.4 s), so differences of a few seconds between runs taken at different times are within the noise. What stands: frameworks 266 s and 274 s against about 6.5 s (forty times), the seven-channel curve (8 s at 100 per channel, 253 s and 269 s at 1,000, over 600 s at 3,000), and the profile's call counts (418 asks, 125,870 parses for 300 files), which do not depend on the clock."  # bbe7

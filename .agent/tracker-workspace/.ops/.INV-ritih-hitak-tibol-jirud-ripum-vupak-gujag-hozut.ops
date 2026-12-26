@@ -1,0 +1,32 @@
+- op: create  # 4872
+  at: '2026-12-26T06:53:37Z'  # 4872
+  by: agent  # 4872
+  actor: jgstern_agent  # 4872
+  clock: 1  # 4872
+  nonce: '4872'  # 4872
+  data:  # 4872
+    kind: invariant  # 4872
+    title: "community_typed_receiver is not shown for Scala, and through the command only for Python"  # 4872
+    status: violated  # 4872
+    priority: 3  # 4872
+    parent:  # 4872
+    tags:  # 4872
+    - hypergumbo_social  # 4872
+    - catalogue_tiers  # 4872
+    - verify_claims  # 4872
+    isbefore: []  # 4872
+    duplicate_of: []  # 4872
+    not_duplicate_of: []  # 4872
+    pr_ref:  # 4872
+    description: "The disclosure for a receiver typed by a community library signature (caveat `community_typed_receiver`, PR #2819) has not been run through a real survey for Scala.\n\nWHAT WAS RUN: seven analyzers that read library signatures, each through a real survey with a community row in library_signatures.d and a call on the typed receiver (Python, Go, Java, Rust, Kotlin, Objective-C, Swift; packages/hypergumbo-core/tests/test_community_typed_receiver.py). The verdict through the command was run for Python only, on the boundary and the taint arm.\n\nNOT RUN: Scala (its analyzer was not in the seven); the verdict through the command for the six languages other than Python (for them the test shows the edge shape and the count, not an exit code).\n\nWHY IT MATTERS: the count matches a call edge's module slot against the types community rows give (`_names_type`: exact, or ending in \"/<type>\" for Go). An analyzer that writes the typed module another way would leave such a site uncounted, and the verdict would read confirmed (exit 0) where it should stay qualified (exit 3): INV-vujaf-fotig-tavib-jazob-kuhoh-kukah-zudif-fojuj again, for that language.\n\nCLOSE WHEN: a test runs a real Scala survey with a community signature that types a receiver and shows the site counted by `community_typed_receiver_scope`; and one verdict through `hypergumbo verify-claims` is shown at exit 3 with that caveat for at least one language other than Python."  # 4872
+    fields:  # 4872
+      statement: "A receiver typed by a community library signature keeps a clean verify-claims verdict qualified in every language whose analyzer reads library signatures."  # 4872
+      root_cause: "Not a defect found: a population not run. The count matches the call edge's module slot against community-given types; Scala's edge shape was not checked, and the exit code was checked for Python only."  # 4872
+- op: update  # 8887
+  at: '2026-12-26T06:54:04Z'  # 8887
+  by: agent  # 8887
+  actor: jgstern_agent  # 8887
+  clock: 2  # 8887
+  nonce: '8887'  # 8887
+  set:  # 8887
+    status: pending_validation  # 8887

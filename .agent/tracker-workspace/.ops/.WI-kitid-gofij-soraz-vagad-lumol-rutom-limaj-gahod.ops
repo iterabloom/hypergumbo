@@ -1,0 +1,21 @@
+- op: create  # d5a0
+  at: '2026-12-26T05:37:51Z'  # d5a0
+  by: agent  # d5a0
+  actor: jgstern_agent  # d5a0
+  clock: 1  # d5a0
+  nonce: d5a0  # d5a0
+  data:  # d5a0
+    kind: work_item  # d5a0
+    title: "A backend failure that one backend names ends as pass_crashed, or loses the tool's error text, in the others"  # d5a0
+    status: todo_hard  # d5a0
+    priority: 3  # d5a0
+    parent:  # d5a0
+    tags:  # d5a0
+    - backends  # d5a0
+    - analysis_quality  # d5a0
+    isbefore: []  # d5a0
+    duplicate_of: []  # d5a0
+    not_duplicate_of: []  # d5a0
+    pr_ref:  # d5a0
+    description: "A failure one type-checker backend reports as a named, actionable skip ends as `pass_crashed` (or with the tool's own error text thrown away) in the others. Found 2026-12-26 by two Opus sub-agents reading dev 76ae5710c for the backend-sharing design (memo + review: ~/hypergumbo_lab_notebook/backend_sharing_memo_12262026.md). BY READING ONLY: no indexer was run, nothing reproduced. I read four of the cited places myself; they agree.\n\nMEMBERS (RA/PY/TS/JV = the rust-analyzer, scip-python, scip-typescript, scip-java packages' source directories):\n1. `OSError` at launch, after the gate's `--version` probe passed (binary gone, not executable, bad interpreter line). TS/invoke.py:226 turns it into \"not installed\" -> `dependency_unavailable` + install steps. RA (graceful_degrade.py:300), PY (analyzer.py:129), JV (analyzer.py:128) catch only their own classes, so it reaches core/analyze/all_analyzers.py:591-595 and the skip reads `crashed: FileNotFoundError: ...` (`pass_crashed`). Rare: needs a failure between probe and launch.\n2. scip-java, exit 0 with no index: `pass_crashed` through a catch-all `else` (JV/analyzer.py:143); RA and PY report `unreported`; TS retries per project. JV's docstring covers only failed builds and its crash test omits this case.\n3. scip-python and scip-typescript capture the tool's stderr and show only \"exited N on <repo>\" (PY/invoke.py:232-244, TS/invoke.py:230-245; stderr is searched for heap exhaustion only). scip-java also drops its captured output on timeout and on exit 0 without an index (JV/invoke.py:237, :266).\n4. A typed-range-only index (SCIP occurrence fields 8-11 instead of the `range` array) from a user's own newer indexer: only scip-java calls `adopt_typed_ranges` (JV/translate.py:141). In RA, PY and TS the first definition would raise `ValueError: SCIP range must have 3 or 4 elements; got 0` (core/scip/index.py:341, :517), uncaught (only `DecodeError` is caught), so the whole pass is `pass_crashed`. NOT REPRODUCED and conditional: the recorded indexes of those three tools all use the old array (4,597 of 4,597 occurrences); nobody checked whether newer releases write typed fields. A variant that moves only `enclosing_range` would not crash but would silently lose calls inside bodies (core/scip/calls.py:270-276).\n\nNOT CHECKED: any real run; newer indexer releases; the other failure paths of the four packages.\n\nRELATED DECISION (owner): pin 2 in ~/hypergumbo_lab_notebook/pins_12252026.md (typed ranges into core; small runner or not). Member 4 goes away if typed ranges move into core; members 1-3 are small local edits either way.\n\nCLOSE WHEN: for each member, a test in the package shows the named skip reason (or the shown stderr tail) for that failure, or the owner rules a member out with the reason recorded here."  # d5a0
+    fields: {}  # d5a0
