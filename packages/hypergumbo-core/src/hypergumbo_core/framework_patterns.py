@@ -118,6 +118,7 @@ import dataclasses
 import functools
 import json
 import re
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1414,21 +1415,108 @@ def community_package_definitions() -> "list[FrameworkPatternDef]":
     return found
 
 
+#: What each file of the user's frameworks channel declares as its ``id:``,
+#: kept with the file's identity on disk (inode, size, modification time) so a
+#: file that changed is read again. See :func:`_declared_framework_id`.
+_DECLARED_IDS: "dict[Path, tuple[tuple[int, int, int], str | None]]" = {}
+
+
+def _declared_framework_id(path: Path) -> "str | None":
+    """The ``id:`` the channel file at ``path`` declares, read once per file.
+
+    WHY. One command asks for hundreds of framework definitions (418 in one
+    ``sketch``), and each ask must look at every file of the channel, because
+    a file names its framework by its ``id:`` as well as by its file name.
+    Parsing every file for every ask is asks x files parses: 125,000 for 300
+    files, minutes for the 1,000 a reader of shared catalogues can come to
+    hold. The answer to "which id does this file declare" does not depend on
+    the ask, so it is kept, and an ask then parses only the files it wants.
+
+    A file is read again when its inode, size or modification time changed,
+    and :func:`clear_pattern_cache` forgets every answer. A file that does
+    not parse is refused here on every ask, naming it, and nothing is kept
+    for it.
+    """
+    kept_work.used(_declared_framework_id, path)
+    stat = path.stat()
+    identity = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    kept = _DECLARED_IDS.get(path)
+    if kept is not None and kept[0] == identity:
+        return kept[1]
+    with kept_work.filling(_declared_framework_id, path):
+        declared = read_catalogue_yaml(path, what="framework pattern file").get("id")
+        answer = declared if isinstance(declared, str) else None
+        _DECLARED_IDS[path] = (identity, answer)
+    return answer
+
+
+#: The files of each frameworks channel directory with the id each declares,
+#: kept with the directory's identity (inode, modification time). See
+#: :func:`_channel_declared_ids`.
+_CHANNEL_IDS: "dict[Path, tuple[tuple[int, int], list[tuple[Path, str | None]]]]" = {}
+
+#: A listing is kept only when its directory last changed longer ago than this.
+#: A file system stamps a change with a clock that ticks in steps (milliseconds
+#: on ext4, up to two seconds elsewhere), so a file added in the same step as
+#: the last change leaves the directory's time as it was.
+_UNSETTLED_NS = 2_000_000_000
+
+
+def _channel_declared_ids() -> "list[tuple[Path, str | None]]":
+    """Every file of the user's frameworks channel with the id it declares, in
+    channel order.
+
+    WHY IT IS KEPT. Listing the directory and checking each file on disk for
+    every definition asked for is asks x files again: 1,118 asks over 1,000
+    files were a million checks, 11 s of a 17 s ``sketch``. The listing is
+    kept per directory and used again while the directory has the same inode
+    and modification time, which adding, removing or replacing a file
+    changes. :func:`clear_pattern_cache` forgets it.
+
+    WHEN IT IS NOT KEPT. While the directory changed less than
+    ``_UNSETTLED_NS`` ago, every ask lists it and checks each file again: a
+    second change in the same clock step could not be told from none.
+
+    WHAT IT DOES NOT SEE. A file rewritten in place, under the same name, to
+    declare ANOTHER ``id:`` while a process holds a kept listing keeps its old
+    id until the directory changes or the cache is cleared. The file's rows
+    are not kept here: an ask parses the files it wants each time.
+    """
+    from .catalogue_home import user_channel_dir, user_channel_files
+
+    directory = user_channel_dir("frameworks")
+    if directory is None:
+        return []
+    kept_work.used(_channel_declared_ids, directory)
+    stat = directory.stat()
+    identity = (stat.st_ino, stat.st_mtime_ns)
+    kept = _CHANNEL_IDS.get(directory)
+    if kept is not None and kept[0] == identity:
+        return kept[1]
+    with kept_work.filling(_channel_declared_ids, directory):
+        listed = [(path, _declared_framework_id(path))
+                  for path in user_channel_files("frameworks")]
+        if time.time_ns() - stat.st_mtime_ns > _UNSETTLED_NS:
+            _CHANNEL_IDS[directory] = (identity, listed)
+    return listed
+
+
 def _user_framework_files(
     wanted: "set[str]",
 ) -> "tuple[list[tuple[Path, dict[str, Any]]], list[tuple[Path, dict[str, Any]]]]":
     """``(yours, community)``: the user-channel files whose name or ``id:``
-    is in ``wanted``, read once, split by their provenance line, each list
-    in channel order. A broken file is refused naming it, whatever its name."""
-    from .catalogue_home import user_channel_files
+    is in ``wanted``, split by their provenance line, each list in channel
+    order. A broken file is refused naming it, whatever its name. Which id a
+    file declares is read once per file (:func:`_declared_framework_id`) and
+    the channel is listed once (:func:`_channel_declared_ids`), so an ask
+    parses only the files it wants."""
     from .yaml_catalogs import declares_community
 
     own: "list[tuple[Path, dict[str, Any]]]" = []
     community: "list[tuple[Path, dict[str, Any]]]" = []
-    for path in user_channel_files("frameworks"):
-        data = read_catalogue_yaml(path, what="framework pattern file")
-        declared = data.get("id")
-        if path.stem in wanted or (isinstance(declared, str) and declared in wanted):
+    for path, declared in _channel_declared_ids():
+        if path.stem in wanted or (declared is not None and declared in wanted):
+            data = read_catalogue_yaml(path, what="framework pattern file")
             (community if declares_community(data) else own).append((path, data))
     return own, community
 
@@ -3222,5 +3310,7 @@ def expand_class_based_view_routes(
 def clear_pattern_cache() -> None:
     """Clear the pattern cache. For testing only."""
     _PATTERN_CACHE.clear()
+    _DECLARED_IDS.clear()
+    _CHANNEL_IDS.clear()
     _call_usage_rows.cache_clear()
     _names_call.cache_clear()

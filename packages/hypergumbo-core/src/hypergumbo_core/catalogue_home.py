@@ -178,6 +178,23 @@ def user_overlay_paths(
     return user_channel_files("io_primitives", environ, home)
 
 
+def user_channel_dir(
+    family: str,
+    environ: "Optional[Mapping[str, str]]" = None,
+    home: "Optional[Path]" = None,
+) -> "Optional[Path]":
+    """The directory of the user's channel for ``family``, or None when the
+    family has no channel or the user has not made the directory. A caller
+    that keeps what it read from the channel asks the directory, not the
+    listing, whether anything was added or removed."""
+    channel = next((s.user_channel for s in YAML_CATALOGS
+                    if s.directory == family and s.user_channel), None)
+    if channel is None:
+        return None
+    directory = user_catalogue_home(environ, home) / channel
+    return directory if directory.is_dir() else None
+
+
 def user_channel_files(
     family: str,
     environ: "Optional[Mapping[str, str]]" = None,
@@ -197,12 +214,8 @@ def user_channel_files(
     asking "has the user extended this" about an internal family is asking a
     fair question with the answer "no".
     """
-    channel = next((s.user_channel for s in YAML_CATALOGS
-                    if s.directory == family and s.user_channel), None)
-    if channel is None:
-        return []
-    directory = user_catalogue_home(environ, home) / channel
-    if not directory.is_dir():
+    directory = user_channel_dir(family, environ, home)
+    if directory is None:
         return []
     return sorted(directory.glob("*.yaml"))
 
