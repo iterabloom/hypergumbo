@@ -169,6 +169,7 @@ from ..overload_arity import (
     written_type_arguments,
 )
 from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
+from ..same_site import before_the_verdict
 from ..type_visibility import call_language, without_type_arguments
 from ..ir import (
     PASS_VERSION, AnalysisRun, Edge, NodeId, make_pass_id, receiver_varies_by_site,
@@ -513,12 +514,16 @@ def link_method_call_recovery(ctx: LinkerContext) -> LinkerResult:
         stub for e in ctx.edges if e.edge_type in family and e.is_resolved
         for stub in e.derived_from or ()
     }
+    # A stub a type backend answered at every line it stands for is not open
+    # either: the backend's edge names neither it nor a consuming pass.
+    same_site = before_the_verdict(ctx.symbols, ctx.edges)
     for e in ctx.edges:
         if e.edge_type in _CLASS_HINT_EDGE_TYPES and e.dst in class_ids:
             class_hints[e.src].append(e)
         if (
             e.edge_type == "calls" and e.dst.endswith(":unresolved")
             and e.id not in answered and not stated_as_consumed(e)
+            and not same_site.wholly(e)
             and not _left_among_overloads(e, sym_by_id)
         ):
             name = parse_unresolved_name(e.dst)

@@ -111,6 +111,7 @@ from .record_dicts import RecordDicts
 from .owner_ancestry import stamp_external_owner_ancestors
 from .receiver_blind_magnets import demote_harmful_magnets
 from .resolved_by import RESOLVED_BY_VALUES_KEY
+from .same_site import SameSiteAnswers
 from .repo_fingerprint import compute_repo_fingerprint_field
 from .reproducible import REPRODUCIBLE_DURATION_MS, reproducible_timestamp
 from .visibility import (
@@ -600,19 +601,6 @@ def _drop_resolution_mark(edge: "Edge") -> None:
 #: policy's ``superseded_stub_rank_factor``, which is configurable (WI-hukuf).
 
 
-def _stub_callee_name(edge: "Edge") -> str:
-    """The name the stub claims to call — :func:`ir.callee_name_of`, which is
-    the one home for this read (INV-difud). Parsing the id positionally instead
-    would skip ``meta['callee_name']``, so an escaped name would fail §14's key
-    comparison and the demotion would be silently missed."""
-    from .ir import callee_name_of
-
-    ref = edge.dst_ref
-    return callee_name_of(
-        edge.dst, meta=edge.meta, dst_ref_name=ref.name if ref is not None else None
-    )
-
-
 def _passes_that_may_supersede() -> frozenset[str]:
     """Pass ids whose resolutions may demote the stub they name (§14.1).
 
@@ -750,6 +738,9 @@ def demote_superseded_stubs(
     several different calls (``a.b(c.d())``), and a producer's own two calls
     on a line are not a contradiction either.
 
+    The conditions are read in one place, :mod:`same_site`, which the linkers
+    that bind stubs by name ask too (before this verdict).
+
     The last two conditions require INDEPENDENT OBSERVATION, not merely a
     different pass id. A linker that resolves a stub builds its edge from that
     stub's ``src``, ``line`` and parsed callee, so the same-site key matches
@@ -783,40 +774,13 @@ def demote_superseded_stubs(
     marked records out of the edge list. Returns the number of stubs marked
     or split.
     """
-    from .analyze.registry import (
-        MergeAnchor,
-        anchored_producer_tokens,
-        merge_participants,
-    )
-    from .ir import _CALL_LINES_CAP, _edge_call_lines, stated_module_of
-
     demoted = _demote_stubs_named_as_consumed(edges, policy)
     demoted += _demote_stubs_stated_as_consumed(edges, policy)
 
-    by_id: dict[str, Symbol] = {s.id: s for s in symbols}
-    languages = {s.language for s in symbols if s.language}
-    name_key_of: dict[str, Any] = {}
-    tokens_of: dict[str, frozenset[str]] = {}
-    for language in sorted(languages):
-        participants = merge_participants(language)
-        if len(participants) >= 2:
-            anchor = policy.order(participants)[0].merge
-            assert isinstance(anchor, MergeAnchor)  # merge_participants returns anchored ones
-            name_key_of[language] = anchor.name_key
-            tokens_of[language] = anchored_producer_tokens(language)
-    if not name_key_of:
-        return demoted
-
-    site: dict[tuple[str, int, str], list[Edge]] = {}
-    for edge in edges:
-        if not edge.is_resolved:
-            continue
-        target = by_id.get(edge.dst)
-        if target is None or target.language not in name_key_of:
-            continue
-        for line in _edge_call_lines(edge):
-            site.setdefault((edge.src, line, edge.edge_type), []).append(edge)
-    if not site:
+    answers = SameSiteAnswers(
+        symbols, edges, in_repo=lambda edge: edge.is_resolved, policy=policy,
+    )
+    if not answers:
         return demoted
 
     parts: list[Edge] = []
@@ -826,34 +790,7 @@ def demote_superseded_stubs(
         if "superseded_by" in (stub.meta or {}):
             continue  # §14.1 already stated this one; halving twice would
                       # quarter the rank and make the declared factor a lie
-        if stated_module_of(stub) is not None:
-            # §15.1: a COMPLETE external key STATES a module, so an in-repo
-            # answer contradicts it rather than filling it, and §11 keeps both
-            # edges. Only a key that abstained is superseded.
-            continue
-        lines = sorted(set(_edge_call_lines(stub)))
-        if len(lines) >= _CALL_LINES_CAP:
-            continue  # the list holds the lowest lines only, so the stub may
-                      # stand for calls it does not list: no line read here
-                      # can show that none of them is open
-        callee = _stub_callee_name(stub)
-        stub_origin = set(stub.origin)
-        answered: dict[int, Edge] = {}
-        for line in lines:
-            for resolved in site.get((stub.src, line, stub.edge_type), []):
-                target = by_id[resolved.dst]
-                key = name_key_of[target.language or ""]
-                if key(target.name) != key(callee):
-                    continue  # a different call that shares the line
-                tokens = tokens_of[target.language or ""]
-                if not ((set(resolved.origin) - stub_origin) & tokens):
-                    continue  # not a second ANCHORED PRODUCER: the same producer's
-                              # two calls on one line, or a linker's resolution of
-                              # this very stub — a derivation, not an observation
-                if not (stub_origin & tokens):
-                    continue  # nor is the stub itself an anchored producer's edge
-                answered[line] = resolved
-                break
+        lines, answered = answers.of(stub)
         if not answered:
             continue
         by = answered[min(answered)]
@@ -1153,9 +1090,11 @@ def _finalize_reproducible_runs(ctx: FinalizeContext) -> None:
         run["started_at"] = fixed_time
         run["duration_ms"] = REPRODUCIBLE_DURATION_MS
         run["cpu_ms"] = None
-    for sym in ctx.symbols:
+    # The retired stubs and placeholders serialize too (``superseded_stubs``):
+    # left out, they would carry the run's uuid into a reproducible survey.
+    for sym in (*ctx.symbols, *ctx.retired_placeholders):
         sym.origin_run_id = renamed.get(sym.origin_run_id, sym.origin_run_id)
-    for edge in ctx.edges:
+    for edge in (*ctx.edges, *ctx.retired_stubs):
         edge.origin_run_id = renamed.get(edge.origin_run_id, edge.origin_run_id)
 
 
@@ -1181,9 +1120,10 @@ def _finalize_commit_dicts(ctx: FinalizeContext) -> None:
         "nodes": RecordDicts(ctx.retired_placeholders),
     }
     # INV-jahuf: each disjunctive module slot the edges name by handle, stored
-    # once, so a re-read survey expands it as this run did.
+    # once, so a re-read survey expands it as this run did. A retired stub's
+    # slot is listed with the rest: the stub is still in the survey.
     ctx.behavior_map["module_sets"] = module_sets_for(
-        ref.module_path for e in ctx.edges
+        ref.module_path for e in (*ctx.edges, *ctx.retired_stubs)
         if (ref := getattr(e, "dst_ref", None)) is not None
     )
     ctx.behavior_map["usage_contexts"] = [uc.to_dict() for uc in ctx.usage_contexts]

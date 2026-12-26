@@ -2266,7 +2266,7 @@ def callee_name_of(
        must not compare equal to one that can.
 
     Readers route through this one function so the order cannot drift between
-    them. It matters: ``finalize._stub_callee_name`` is the callee half of
+    them. It matters: ``same_site.stub_callee_name`` is the callee half of
     ADR-0057 §14's supersession key, compared against a lossless
     ``Symbol.name``, so a reader that skipped 1 or parsed the id positionally
     (``parts[-2]``) would return the escaped form of a name whose id slot

@@ -59,6 +59,7 @@ from .. import resolved_by
 from ..analyze.base import make_symbol_id
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, make_pass_id
 from ..paths import is_test_node
+from ..same_site import before_the_verdict
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -470,10 +471,16 @@ def link_pyffi(
     pyo3_lookup = _find_pyo3_symbols(rust_symbols)
 
     if pyo3_lookup:
+        # A call a type backend already answered, at every line the stub
+        # stands for, is not open: a same-named Rust export is no second
+        # answer to ``box.settle()`` on the repository's own ``Outbox``.
+        answers = before_the_verdict(python_symbols, edges)
         for edge in edges:
             if edge.src in test_symbol_ids:
                 continue
             if not edge.dst.endswith(":unresolved"):
+                continue
+            if answers.wholly(edge):
                 continue
             # Extract the function name from the unresolved dst
             # Format: "python:path:0-0:name:unresolved"

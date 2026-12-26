@@ -43,6 +43,8 @@ from hypergumbo_core.arbitration import is_superseded_stub
 from hypergumbo_core.finalize import (
     SUPERSEDED_STUB_RANK_FACTOR,
     FinalizeContext,
+    _finalize_commit_dicts,
+    _finalize_reproducible_runs,
     demote_superseded_stubs,
     finalize,
     retire_answered_stubs,
@@ -377,6 +379,46 @@ class TestTheSurvey:
             "side_edges": list(ctx.behavior_map["superseded_stubs"]["edges"]),
             "side_nodes": list(ctx.behavior_map["superseded_stubs"]["nodes"]),
         } == first
+
+
+class TestTheRetiredRecordsAreSerializedLikeTheRest:
+    """Later sub-steps that walk the nodes and edges walk the retired ones too."""
+
+    def test_a_reproducible_survey_renames_their_run_as_well(self, tmp_path: Path) -> None:
+        stub, answer = _stub(), _answer()
+        symbols = _symbols(placeholder=True)
+        ctx = _ctx(tmp_path, symbols, [stub, answer])
+        ctx.reproducible = True
+        ctx.analysis_runs.append({
+            "pass": "python", "execution_id": "r", "run_signature": "sha256:s",
+            "repo_fingerprint": None,
+        })
+        demote_superseded_stubs(ctx.symbols, ctx.edges)
+        stubs, placeholders = retire_answered_stubs(ctx.symbols, ctx.edges)
+        ctx.retired_stubs.extend(stubs)
+        ctx.retired_placeholders.extend(placeholders)
+        assert stubs and placeholders  # reach
+
+        _finalize_reproducible_runs(ctx)
+
+        renamed = ctx.analysis_runs[0]["execution_id"]
+        assert renamed != "r"
+        assert {e.origin_run_id for e in (*ctx.edges, *ctx.retired_stubs)} == {renamed}
+        every_node = (*ctx.symbols, *ctx.retired_placeholders)
+        assert {s.origin_run_id for s in every_node} == {renamed}
+
+    def test_a_retired_stubs_module_set_is_in_the_table(self, tmp_path: Path) -> None:
+        from hypergumbo_core.module_sets import module_slot
+
+        handle = module_slot(["a.h", "b.h"])
+        stub, answer = _stub(), _answer()
+        stub.dst_ref = ExternalRef(lang="python", module_path=handle, name="wrap")
+        ctx = _ctx(tmp_path, _symbols(placeholder=True), [answer])
+        ctx.retired_stubs.append(stub)
+
+        _finalize_commit_dicts(ctx)
+
+        assert ctx.behavior_map["module_sets"] == {handle: ["a.h", "b.h"]}
 
 
 class TestASecondNodeListFollows:
