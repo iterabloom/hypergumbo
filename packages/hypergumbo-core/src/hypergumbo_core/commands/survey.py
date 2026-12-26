@@ -719,7 +719,7 @@ def run_survey(
     # import edges to distinguish production frameworks from dev/test-only ones.
     if profile.framework_mode == "auto":
         from ..profile import refine_frameworks
-        profile = refine_frameworks(profile, all_edges, all_symbols)
+        profile = refine_frameworks(profile, all_edges, all_symbols, repo_root)
         behavior_map["profile"] = profile.to_dict()
 
     # Enrich symbols with framework concept metadata (ADR-3aaa)

@@ -3530,6 +3530,7 @@ def refine_frameworks(
     profile: "RepoProfile",
     edges: "list[Edge]",
     symbols: "list[Symbol]",
+    repo_root: "Path | None" = None,
 ) -> "RepoProfile":
     """Validate and supplement detected frameworks using import edges.
 
@@ -3688,6 +3689,10 @@ def refine_frameworks(
 
     confirmed: list[str] = []
     dev_only: list[str] = list(profile.dev_frameworks)
+    by_package_use = _community_frameworks_in_use(
+        repo_root, existing | set(promoted), module_importers, module_languages,
+        is_test_file,
+    ) if repo_root is not None else []
 
     for fw in working_frameworks:
         # Some frameworks are loaded by convention (Bundler / mix / etc.),
@@ -3720,6 +3725,10 @@ def refine_frameworks(
         else:
             dev_only.append(fw)
 
+    # After the shipped ones, and not through the demotion above: each was
+    # just shown to have a production import.
+    confirmed.extend(by_package_use)
+
     # Persist the module→importer join as per-framework provenance (WI-napuj).
     # Only the confirmed (production) frameworks get an entry, and only when at
     # least one prod importer exists — "evidence where the graph supports it".
@@ -3739,6 +3748,46 @@ def refine_frameworks(
         requested_frameworks=profile.requested_frameworks,
         framework_evidence=framework_evidence,
     )
+
+
+def _community_frameworks_in_use(
+    repo_root: Path, taken: "set[str]",
+    module_importers: dict[str, list[str]],
+    module_languages: dict[str, set[str]],
+    is_test_fn: Callable[[str], bool],
+) -> list[str]:
+    """The community definitions for frameworks hypergumbo does not ship
+    (``framework_patterns.community_package_definitions``) that this
+    repository both DECLARES, in a manifest of the definition's ecosystem,
+    and IMPORTS, from a production file in one of its languages.
+
+    Both, because either alone is weak: a declared package nothing imports
+    is not used, and an import of a name alone could be another package of
+    the same name. An id already in ``taken`` is left to what took it.
+    The manifests are read only when the channel holds such a definition.
+    """
+    from .framework_patterns import community_package_definitions, package_key
+
+    found: list[str] = []
+    declared: dict[str, set[str]] | None = None
+    for definition in community_package_definitions():
+        if definition.id in taken or definition.package is None:
+            continue
+        if declared is None:
+            declared = {
+                ecosystem: {package_key(ecosystem, n) for n in names}
+                for ecosystem, names in declared_dependency_names(repo_root).items()
+            }
+        ecosystem, name = definition.package
+        if package_key(ecosystem, name) not in declared.get(ecosystem, set()):
+            continue
+        if _has_prod_import_match(
+            [m.lower() for m in definition.imports], module_importers, is_test_fn,
+            module_languages=module_languages,
+            allowed_langs=set(definition.languages) if definition.languages else None,
+        ):
+            found.append(definition.id)
+    return found
 
 
 def detect_profile(

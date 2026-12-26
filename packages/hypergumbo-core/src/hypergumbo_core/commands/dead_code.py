@@ -983,7 +983,8 @@ def cmd_dead_code_maybe(args: argparse.Namespace) -> int:
         # ADR-0069: shown whenever such a file is installed, so a wrong row
         # in a file someone else wrote is easy to spot and remove.
         groups = [
-            (f"community file frameworks.d/{f['file']} ({f['framework']})",
+            (f"community file frameworks.d/{f['file']} "
+             f"({f['framework'] or 'a framework hypergumbo does not ship'})",
              f["kept_reachable"])
             for f in community_frameworks
         ]

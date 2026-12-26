@@ -170,6 +170,19 @@ def _marked_overlays() -> "dict[str, str]":
 
 OVERLAYS = _marked_overlays()
 
+#: A frameworks file for a framework hypergumbo does not ship names its
+#: package, and its id and its modules are that package's name: three more
+#: positions of the author's choosing, in a file of its own because a file
+#: for a shipped framework may hold none of them.
+ANCHORED_FRAMEWORK = yaml.safe_dump({
+    "id": "ZQM2000X", "language": "javascript",
+    "package": {"ecosystem": "npm", "name": "ZQM2000X"},   # npm compares names as written
+    "imports": ["ZQM2000X/ZQM2001X"],
+    "patterns": [{"concept": "route", "decorator": "^ZQM2002X$"}],
+}, sort_keys=False)
+ANCHORED_APPLIES = [{"kind": "package", "ecosystem": "npm", "name": "ZQM2000X",
+                     "versions": ""}]
+
 #: The analyzers that read library signatures, beside Go's. The inventory left
 #: open whether a signature's words reach output through each of them, so
 #: each gets a marked file of its own and a source file in the repository.
@@ -207,8 +220,11 @@ def test_the_marked_file_covers_every_open_position(family: str) -> None:
     wanted = open_positions(fields.FIELDS[family])
     assert wanted, "reach: the family has positions of the author's choosing"
     held = marked_positions(fields.FIELDS[family], yaml.safe_load(OVERLAYS[family]))
-    assert held == wanted
     fields.check_fields(family, OVERLAYS[family])  # and the gate takes the file
+    if family == "frameworks":
+        held |= marked_positions(fields.FIELDS[family], yaml.safe_load(ANCHORED_FRAMEWORK))
+        fields.check_fields(family, ANCHORED_FRAMEWORK, ANCHORED_APPLIES)
+    assert held == wanted
 
 
 def test_the_walk_calls_a_closed_word_closed_and_a_name_open() -> None:
@@ -301,7 +317,8 @@ def _pull(world: Path, overlays: "dict[str, str] | list[tuple[str, str]]",
     mirror.mkdir(exist_ok=True)
     pairs = sorted(overlays.items()) if isinstance(overlays, dict) else overlays
     for number, (family, text) in enumerate(pairs):
-        write_to_dir(build_envelope(author, family, text, applies_to=list(APPLIES),
+        applies = ANCHORED_APPLIES if text == ANCHORED_FRAMEWORK else APPLIES
+        write_to_dir(build_envelope(author, family, text, applies_to=list(applies),
                                     parents=[f"{number:02x}" * 32]), mirror)
     assert _said(social_cli.main, ["follow", author.public_key_hex])[0] == 0
     code, said = _said(social_cli.main, ["pull", "--from-dir", str(mirror)])
@@ -375,7 +392,8 @@ def _leaks(world: Path, exits: "dict[str, int] | None" = None) -> "dict[str, lis
 
 
 def test_no_marker_in_anything_the_commands_print_or_write(world: Path) -> None:
-    everything = [*sorted(OVERLAYS.items()), *_signature_files()]
+    everything = [*sorted(OVERLAYS.items()), *_signature_files(),
+                  ("frameworks", ANCHORED_FRAMEWORK)]
     installed, said = _pull(world, everything)
     # REACH 1: pull installed every file.
     assert len(installed) == len(everything), said

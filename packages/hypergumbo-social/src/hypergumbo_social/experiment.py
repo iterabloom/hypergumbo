@@ -231,7 +231,8 @@ def before_after(
     installed text, for :func:`catalogue_files`. A payload ``pull`` would
     refuse raises ``families.OverlayError`` before anything runs.
     """
-    text = community_text(assertion["family"], assertion["payload"])
+    text = community_text(assertion["family"], assertion["payload"],
+                          assertion["applies_to"])
     outcome = Outcome()
     with tmp_artifact_dir(prefix="hypergumbo-social-") as tmp:
         config = Path(tmp) / "config"

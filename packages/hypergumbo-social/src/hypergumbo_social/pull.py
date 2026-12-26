@@ -404,7 +404,7 @@ def install(
             report.rejected.append(f"{label}: family cannot be shared")
             continue
         try:
-            text = community_text(family, envelope["payload"])
+            text = community_text(family, envelope["payload"], envelope["applies_to"])
         except OverlayError as exc:
             report.rejected.append(f"{label}: {exc}")
             continue

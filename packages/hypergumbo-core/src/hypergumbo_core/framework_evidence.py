@@ -220,6 +220,8 @@ class ImportEvidence:
         self._importers: dict[str, set[str]] = {}
         #: unit -> imported name -> the repository's units it comes from
         self._names: dict[str, dict[str, set[str]]] = {}
+        #: unit -> imported name -> the modules (lowercased) it is imported from
+        self._bound: dict[str, dict[str, set[str]]] = {}
         #: (modules, languages) -> reach, for :meth:`holds`
         self._reaches: dict[
             tuple[frozenset[str], frozenset[str] | None], dict[str, int]
@@ -242,6 +244,10 @@ class ImportEvidence:
         # the repository's files: a vendored copy of the framework does not
         # make ``import django.urls`` stop being an import of django.
         self._direct.setdefault(src_unit, []).append((module.lower(), language))
+        if len(dst_fields) > 3 and dst_fields[3]:
+            self._bound.setdefault(src_unit, {}).setdefault(
+                dst_fields[3], set(),
+            ).add(module.lower())
         target = self._repository_file(module, src_path)
         if target is not None:
             target_unit = unit_of(target, self._language_of[target])
@@ -298,6 +304,18 @@ class ImportEvidence:
                         following.add(target)
             frontier = following
         return False
+
+    def binds(self, unit: str, name: str, modules: frozenset[str]) -> bool:
+        """Whether ``unit`` itself imports ``name`` from one of ``modules``
+        or from a module under one (``from pkg.web import handler``; ``import
+        pkg`` binds ``pkg``). The name is the one the import statement
+        imports: a name the file renames (``import X as Y``) is not bound
+        under its new name."""
+        return any(
+            module_match_kind(imported, wanted)
+            for imported in self._bound.get(unit, {}).get(name, ())
+            for wanted in modules
+        )
 
     def holds(
         self, path: str, language: str | None, modules: frozenset[str],

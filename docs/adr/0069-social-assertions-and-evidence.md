@@ -542,7 +542,7 @@ assertion's hash covers the payload as signed.
 
 | Family | Keys a shared file may hold (besides `provenance`) |
 | --- | --- |
-| `frameworks` | `id` (a shipped framework file's, not a convention file's), `language`, `patterns`: `concept` (one the shipped files use), `decorator`, `base_class`, `parent_base_class`, `annotation`, `parameter_type`, `adopts`, `extract_path`, `extract_method`, `usage` (`kind`, `name`, `position`), `extract` (`path`, `method`; the one `literal:` is an HTTP verb, as in `literal:GET`) |
+| `frameworks` | `id` (a shipped framework file's, not a convention file's; or a package's name, with `package`: `ecosystem`, `name` and `imports` beside it, see "A pulled frameworks file is switched on by package use"), `language`, `patterns`: `concept` (one the shipped files use), `decorator`, `base_class`, `parent_base_class`, `annotation`, `parameter_type`, `adopts`, `extract_path`, `extract_method`, `usage` (`kind`, `name`, `position`), `extract` (`path`, `method`; the one `literal:` is an HTTP verb, as in `literal:GET`) |
 | `dataflow_patterns` | `language`, `library_patterns`: `match`, `access_mode` |
 | `library_signatures` | `language`, `signatures`, `package_variables`, `tuple_returns`, `member_types` |
 | `function_summaries` | `summaries`: `function`, `param_to_return`, `param_to_self`, `mutates_self`, `side_effect` |
@@ -624,18 +624,55 @@ Measuring (who contributes, how much evidence accumulates, how often it
 disagrees, any abuse) needs a running network and is not code. Nothing was
 added for it.
 
-### Open: may a pulled frameworks file switch on detection for its own id?
+### A pulled frameworks file is switched on by package use (owner ruling, 2026-12-24)
 
-Found 2026-12-20 while checking a null result. Framework rows run only for
-frameworks the analysis detects, declared in a manifest and imported by the
-code (`refine_frameworks` drops declared-but-not-imported ones). So a shared
-frameworks file for an id hypergumbo never detects, such as an in-house
-framework, takes effect only under `--frameworks <id>`. Letting a pulled
-`community` file add its own id to the detected set would let a network peer
-widen what runs on a reader's repositories, which is a trust decision for the
-owner, not a fix. Until it is decided, the package README says so, and evidence
-runs on repositories that declare but do not import the framework report 0
-removed.
+Framework rows run only for frameworks the analysis detects. A shared file
+for a framework hypergumbo ships adds rows to that framework's definition
+and runs when that framework is detected. A shared file for any other id,
+an in-house framework for one, used to run only under `--frameworks <id>`.
+
+The owner ruled that such a file may switch itself on for a project that
+declares and imports its package, and only together with a mechanical check,
+at publish and at install, that the file can match only names from the
+package it claims: without that check a peer could widen what runs on a
+reader's repositories. The check has three parts.
+
+- **The file is anchored to a package.** It states `package:` (an ecosystem
+  and a name), its `id` is that name, its `imports:` are that package's own
+  modules (the name itself or a module under it, by the ecosystem's naming),
+  and it has no `evidence:` key. The name and the id are written in the one
+  spelling the ecosystem compares names by (for pypi, lowercase with `-`):
+  the file's author chooses which package, and nothing else about the word.
+  Once the definition is switched on that word is printed, in a survey's
+  framework list and in labels, and by then it is a name the analysed
+  project's own manifest declares. Where the file is merely installed,
+  `dead-code-maybe` lists it by its file name and prints no id. The ecosystems are those whose packages
+  name the modules a program imports: pypi, npm, cargo, go, rubygems. A
+  package whose module has another name (PyYAML, imported as `yaml`) cannot
+  be anchored. `hypergumbo_core.framework_patterns.anchored_to_package` is
+  the one statement of this.
+- **The record names the same package.** At publish and at install the
+  record's `applies_to` must hold a package condition for that ecosystem and
+  name. A file whose record says otherwise is refused (`not-anchored`).
+- **Core holds the file to it.** Core asks the anchoring question again for
+  any community file in the channel, since one may have been copied in by
+  hand. An anchored definition is switched on, in auto mode, when the
+  repository declares the package in a manifest of that ecosystem and a
+  production file imports one of its modules. Its rows then label only a
+  name the code takes from those modules: text written qualified by one
+  (`pkg.route`), or a name the file itself imports from one (`from pkg
+  import route`, `from pkg.web import View`). A file that merely imports the
+  package is not enough, so a row as wide as `^.*$` labels nothing but the
+  package's names.
+
+What this leaves out, on purpose: a decorator on a value (`app = pkg.App()`
+then `@app.route`), a name renamed on import (`import X as Y`), and
+languages whose names come by convention rather than by import. A shared
+file for such a framework still works for a reader who names its id.
+
+A file that is not anchored is as before: off unless named. `social evidence
+dead-code` on a repository that declares the framework and never imports it
+still reports 0 removed.
 
 ### Who answers for a record: persons and agents (owner ruling, 2026-12-20)
 

@@ -48,6 +48,18 @@ or name with `--io-primitives`, `--taint-*` or a claims file's
 `extra_catalogs:`, is still community; deleting its `provenance: community`
 line is how you vouch for it, and it is then yours.
 
+**A community file for a framework hypergumbo does not ship** is a definition
+of its own. It runs when you name its id (`--frameworks <id>`). It also runs
+by itself, for a repository that declares its package in a manifest and
+imports it from production code, when the file is anchored to that package:
+it states `package:` (an ecosystem and a name), its `id` is that name (both
+in the spelling the ecosystem compares names by: for pypi, lowercase with
+`-`), and its `imports:` are that package's own modules. Such a file's rows label only
+a name the code takes from those modules: written qualified by one
+(`pkg.route`) or imported from one by the file itself (`from pkg import
+route`), never a value's attribute (`app.route`) and never a name of another
+package, however wide the pattern.
+
 ## Every family
 
 | family | built-in files | community files | your channel | what it is for |

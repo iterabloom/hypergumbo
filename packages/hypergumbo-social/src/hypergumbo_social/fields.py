@@ -54,7 +54,7 @@ import warnings
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Dict, FrozenSet, Iterator, Mapping, Optional, Tuple
+from typing import Callable, Dict, FrozenSet, Iterator, Mapping, Optional, Sequence, Tuple
 
 import yaml
 
@@ -86,6 +86,12 @@ REASONS: Dict[str, str] = {
     "bad-text": f"text must be 1 to {MAX_TEXT} printable ASCII characters without spaces",
     "duplicate-key": "a key is written twice",
     "non-string-key": "a key must be a plain string",
+    "not-anchored": (
+        "a file for a framework hypergumbo does not ship must name its package: "
+        "`package` (an ecosystem whose packages name their modules, and a name), "
+        "`id` equal to that name, `imports` that are that package's modules, and "
+        "an applies_to condition for that package; a file for a shipped "
+        "framework holds neither `package` nor `imports`"),
     "not-yaml": "the text is not well-formed YAML",
     "one-document": "the text must hold exactly one YAML document",
     "tag": "a YAML tag other than the core ones is not allowed",
@@ -334,6 +340,58 @@ def _framework_ids() -> FrozenSet[str]:
         _CONVENTION_PATTERN_IDS)
 
 
+def _anchorable_ecosystems() -> FrozenSet[str]:
+    """The ecosystems whose packages name the modules a program imports."""
+    from hypergumbo_core.framework_patterns import _PACKAGE_MODULES
+
+    return frozenset(_PACKAGE_MODULES)
+
+
+def _unanchored(text: str, applies_to: Optional[Sequence[Mapping[str, str]]]) -> Violation:
+    """What is wrong with how a frameworks file names its framework.
+
+    For a framework hypergumbo ships, the file adds rows to that framework's
+    definition and names no package. For any other id the file is a
+    definition of its own, which core switches on when a project declares
+    and imports its package, so the file must be ANCHORED to that package
+    (``hypergumbo_core.framework_patterns.anchored_to_package``: the id is
+    the package's name and every module is the package's own), and the
+    record's ``applies_to`` must hold a condition for the same package.
+    ``applies_to`` is ``None`` where there is no record to read (a file
+    checked on its own): that last part is then not asked.
+    """
+    from hypergumbo_core.framework_patterns import (
+        _CONVENTION_PATTERN_IDS,
+        _FRAMEWORK_ALIASES,
+        anchored_to_package,
+        package_key,
+    )
+
+    data = yaml.safe_load(text)
+    framework_id, package, modules = data.get("id"), data.get("package"), data.get("imports")
+    if framework_id in _framework_ids():
+        return ("not-anchored", "package") if package is not None else (
+            ("not-anchored", "imports") if modules is not None else None)
+    if (not isinstance(framework_id, str) or framework_id in _CONVENTION_PATTERN_IDS
+            or framework_id in _FRAMEWORK_ALIASES):
+        return "not-anchored", "id"
+    if not isinstance(package, dict) or set(package) != {"ecosystem", "name"}:
+        return "not-anchored", "package"
+    stated = (package["ecosystem"], package["name"])
+    if stated[1] != package_key(*stated):
+        return "not-anchored", "package"   # not the spelling its ecosystem compares by
+    if framework_id != stated[1]:
+        return "not-anchored", "id"
+    if not anchored_to_package(framework_id, stated, modules or []):
+        return "not-anchored", "imports"
+    if applies_to is not None and not any(
+            c.get("kind") == "package" and c.get("ecosystem") == stated[0]
+            and package_key(stated[0], str(c.get("name"))) == package_key(*stated)
+            for c in applies_to):
+        return "not-anchored", "applies_to"
+    return None
+
+
 @lru_cache(maxsize=None)
 def _concepts() -> FrozenSet[str]:
     """Every ``concept:`` a shipped framework file uses.
@@ -467,9 +525,13 @@ _IO_ROW = Keys({
 
 #: family -> what the top level of a shared file may hold.
 FIELDS: Dict[str, Keys] = {
+    # ``id``: a shipped framework's, or a package's name with ``package`` and
+    # ``imports`` beside it (:func:`_unanchored`, checked after the shape).
     "frameworks": Keys({
-        **_PROVENANCE, "id": _known(_framework_ids), "language": OneOrMore(LANG),
+        **_PROVENANCE, "id": IDENT, "language": OneOrMore(LANG),
         "patterns": Rows(_FRAMEWORK_ROW),
+        "package": Keys({"ecosystem": _known(_anchorable_ecosystems), "name": IDENT}),
+        "imports": Rows(IDENT),
     }),
     "dataflow_patterns": Keys({
         **_PROVENANCE, "language": LANG,
@@ -555,12 +617,18 @@ def _violation(family: str, text: str) -> Violation:
     return FIELDS[family].check(root, "")
 
 
-def check_fields(family: str, text: str) -> None:
+def check_fields(family: str, text: str,
+                 applies_to: Optional[Sequence[Mapping[str, str]]] = None) -> None:
     """Raise :class:`OverlayError` unless every key and value of ``text`` is
-    one a shared ``family`` file may hold. The error holds nothing of ``text``."""
+    one a shared ``family`` file may hold. The error holds nothing of ``text``.
+
+    ``applies_to``: the conditions of the record that carries ``text``, for
+    the one check that reads them (:func:`_unanchored`)."""
     if family not in FIELDS:
         raise OverlayError("a file of that family cannot be shared")
     found = _violation(family, text)
+    if found is None and family == "frameworks":
+        found = _unanchored(text, applies_to)
     if found:
         code, where = found
         raise OverlayError(f"{family} overlay refused ({code}) at {where}: {REASONS[code]}")

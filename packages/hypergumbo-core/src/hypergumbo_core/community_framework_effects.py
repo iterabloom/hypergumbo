@@ -45,6 +45,7 @@ from .framework_patterns import (
     community_channel_framework_files,
     load_framework_patterns,
     match_patterns,
+    own_framework_id,
 )
 from .ir import Edge, Symbol
 
@@ -109,7 +110,12 @@ def kept_reachable_by_community_files(
 
     Returns ``(per_file, together)``. ``per_file`` has one entry per file,
     ``{"file", "framework", "kept_reachable"}``: the production callables
-    reached only because that one file is installed. ``together`` is the
+    reached only because that one file is installed. ``framework`` is the
+    file's id when that is one of hypergumbo's own (a shipped framework, an
+    alias, a convention file) and ``None`` otherwise: the id of a file for a
+    framework hypergumbo does not ship is a word its author chose, and a
+    file someone else wrote does not get to put a word into a report. The
+    file's name says which file it is. ``together`` is the
     production callables reached only because the community files as a whole
     are installed. It is the list that cannot be emptied by two files marking
     the same callable, which each file's own list misses because removing
@@ -132,7 +138,8 @@ def kept_reachable_by_community_files(
         return sorted((reachable - without) & production_ids)
 
     per_file = [
-        {"file": Path(path).name, "framework": file_def.id,
+        {"file": Path(path).name,
+         "framework": file_def.id if own_framework_id(file_def.id) else None,
          "kept_reachable": _kept([file_def])}
         for path, file_def in files
     ]

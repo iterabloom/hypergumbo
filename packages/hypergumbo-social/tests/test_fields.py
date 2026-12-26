@@ -124,7 +124,7 @@ def test_other_accepted_frameworks_shapes(text):
 #: -> keys. A level is the path of a mapping in the family's sample.
 EXCLUDED = {
     "frameworks": {
-        (): {"retrieved", "evidence", "imports"},
+        (): {"retrieved", "evidence"},
         ("patterns", 0): {
             "method_name", "symbol_name", "language", "symbol_kind", "framework_role",
             "meta_match", "modifiers", "modifiers_exclude", "symbol_path",
@@ -316,8 +316,12 @@ def test_a_verb_is_written_the_way_core_reads_it():
 @pytest.mark.parametrize("wanted", [
     "main-functions", "naming-conventions", "python-http-server", "in-house", "chi"])
 def test_an_id_must_be_a_shipped_framework_and_not_a_convention(wanted):
+    """...or a package's name with the package beside it
+    (``test_framework_anchor.py``); alone, any other id is refused."""
     message = _refusal("frameworks", f"id: {wanted}\nlanguage: python\npatterns: []\n")
-    assert "bad-shape" in message and " id:" in message and wanted not in message
+    assert "not-anchored" in message and wanted not in message
+    assert (" at package:" in message) == (wanted == "in-house")
+    assert (" at id:" in message) == (wanted != "in-house")
 
 
 def test_a_frameworks_file_may_not_name_every_language():
@@ -421,8 +425,8 @@ def test_a_free_key_that_is_not_a_string():
 
 def test_every_reason_code_is_listed():
     assert set(fields.REASONS) == {
-        "alias", "bad-shape", "bad-text", "duplicate-key", "non-string-key", "not-yaml",
-        "one-document", "tag", "too-deep", "too-large", "unlisted-key"}
+        "alias", "bad-shape", "bad-text", "duplicate-key", "non-string-key", "not-anchored",
+        "not-yaml", "one-document", "tag", "too-deep", "too-large", "unlisted-key"}
 
 
 def test_a_family_that_cannot_be_shared():
