@@ -3,10 +3,11 @@
 
 The helper guarantees that every ``packages/<P>/src/`` package whose source
 files appear in the changed set is represented by at least one test path
-under ``packages/<P>/tests/`` in the final test selection. CI's per-package
-manifest sanity check requires this; the reverse-slice cannot supply it on
+under ``packages/<P>/tests/`` in the final test selection, so a changed file
+is measured by a test of its own package. CI does not require it (it has no
+per-package check of the manifest); the reverse-slice cannot supply it on
 its own when (e.g.) only ``__init__.py`` changed and no test imports
-``__init__`` directly — the case that blocked release v4.1.0.
+``__init__`` directly, as at every release's version bump.
 """
 from __future__ import annotations
 

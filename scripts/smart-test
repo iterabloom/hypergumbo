@@ -15,8 +15,10 @@
 #
 # Falls back to full test suite when:
 #   - No stable hypergumbo installed
-#   - Core infrastructure files changed (sketch.py, slice.py, etc.)
 #   - No changes detected (runs all tests as sanity check)
+#   - The slice command fails
+#   - The slice finds no test file for a change to source
+# No file is special: a change to sketch.py or slice.py is selected for like any other.
 #
 # OUTPUT: By default, shows only a compact summary (test result + coverage gaps).
 # Full pytest output is saved to .ci/pytest-output.log for debugging.
@@ -2123,8 +2125,8 @@ BASELINE=$(get_baseline "$BASE_BRANCH")
 CHANGED_FILES=$(changed_files_since "$BASELINE")
 
 # If no changes detected, run full suite
-# (This also writes a full-suite manifest, which CI will reject - that's intentional
-# as it signals something is wrong with the baseline/change detection)
+# (This also writes a full-suite manifest. CI does not read a manifest's mode: it
+# runs the test files the manifest lists, so such a manifest makes CI run them all.)
 if [[ -z "$CHANGED_FILES" ]]; then
     run_full_suite "no changed files detected"
 fi
@@ -2690,10 +2692,10 @@ if [[ -z "$AFFECTED_TESTS" ]]; then
             #
             # The empty TARGETED manifest written above is kept deliberately:
             # it is the correct CI artifact for this diff. run_full_suite()
-            # would replace it with a full-suite manifest, which CI rejects by
-            # design as a signal that change detection went wrong -- trading a
-            # silent skip for a red gate on every docs-only PR. --full is a
-            # local convenience; it does not change what CI is told.
+            # would replace it with a full-suite manifest, and CI, which runs
+            # the files a manifest lists and does not read its mode, would run
+            # every test file for a docs-only PR. --full is a local
+            # convenience; it does not change what CI is told.
             if [[ "$FULL_RUN" == "true" ]]; then
                 log "No test-relevant files changed, but --full was requested"
                 echo "Running full test suite (--full); manifest written with 0 targeted tests for CI"
@@ -2798,16 +2800,18 @@ if [[ -z "$AFFECTED_TESTS" ]]; then
     fi
 fi
 
-# Per-package coverage fallback: CI runs each packages/<P>/ in isolation and
-# its manifest sanity check requires ≥1 test under packages/<P>/tests/ for
-# every package whose source changed. The reverse-slice resolves tests via
-# transitive imports, so when a package's only changed source is __init__.py
-# (the version bump pattern at every release) and no test imports __init__
-# directly, the slice correctly returns zero matches for that package — but
-# the sanity check still expects ≥1. The helper below appends the
-# alphabetically-first test from any unrepresented affected package's
-# tests/ directory. Same lightweight-test rule the version-only branch
-# above already uses.
+# Per-package coverage fallback: the pull-request pipeline measures the
+# coverage of the changed files from the tests the manifest lists. It has no
+# check that every changed package has a test in the manifest. The
+# reverse-slice resolves tests via transitive imports, so when a package's
+# only changed source is __init__.py (the version bump pattern at every
+# release) and no test imports __init__ directly, the slice correctly returns
+# zero matches for that package, and its changed file would be measured by no
+# test at all (CI then warns "changed files not exercised" and gates nothing).
+# The helper below appends the alphabetically-first test from any
+# unrepresented affected package's tests/ directory, so the file is
+# imported by a test of its own package. Same lightweight-test rule the
+# version-only branch above already uses.
 PER_PKG_HELPER="$TOOLS_ROOT/scripts/per_package_fallback.py"
 if [[ -f "$PER_PKG_HELPER" ]] && command -v python3 &>/dev/null && [[ -n "$CHANGED_SOURCE_FILES" ]]; then
     PER_PKG_TESTS_FILE=$(mktemp)
