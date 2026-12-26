@@ -14,6 +14,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Added
 
+- **The survey says how many of each language's calls it could place.** `metrics.call_resolution` counts call edges per caller language by what is known of the callee: in the repository, in a named module, or unknown.
 - A shared frameworks file for an unshipped framework switches on by package use, labelling only that package's names.
 - `social pull --scheduled` for a timer: off until allowed, quiet unless a contradicted key brings new work; `social schedule` prints the timer lines.
 - A scheduled pull that could not fetch is reported once, by the next `social` command run at a terminal.
@@ -31,6 +32,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - `social pull` no longer rejects every record for a reader whose own Git attributes file re-encodes checked-out files; the fetch reads nothing from the home folder.
 - **A call a type backend or a linker answered is no longer also read as unanswered.** `verify-claims` reported "receiver could not be determined" for such a call (exit 3 for 0), `dead-code-maybe` kept alive every method of its name, and `explain`, `slice`, `symbols` and the metrics counted it twice.
 - The `pyffi`, `napi` and `method-call-recovery` linkers no longer add a same-named guess beside a call a type backend already resolved.
+- **A call a type backend or a linker answered is no longer also read as unanswered.** `verify-claims` reported "receiver could not be determined" for such a call (exit 3 for 0), `dead-code-maybe` kept alive every method of its name, and `explain`, `slice`, `symbols` and the metrics counted it twice.
 - A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
 - The notice counting community I/O rows not applied works in one pass; a thousand pulled files no longer take minutes.
 - A SCIP index that writes positions in the typed range fields is read by every type backend, not scip-java alone.

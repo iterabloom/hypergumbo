@@ -7,6 +7,8 @@ Computes summary statistics from nodes and edges:
   (``edge_confidence``: histogram + median)
 - Per-language breakdowns
 - Per-supply-chain-tier breakdowns
+- ``call_resolution``: per caller language, what the map knows of each
+  call's callee (:func:`call_resolution`)
 - A ``debug`` sub-block with introspection counts
   (``unique_paths_in_analysis``, ``analyzed_file_symbols``, and an
   optional ``profile_files_sum`` when a ``profile`` is supplied)
@@ -55,11 +57,94 @@ one key that says so:
 - ``languages.<lang>.files`` and ``debug`` are absent: the first counts file
   nodes, which a selection does not hold, and ``debug`` restates
   ``total_files``, that same count and a sum over ``profile``, which the
-  view carries itself.
+  view carries itself;
+- ``call_resolution`` is absent: it is a figure about every call a language
+  makes, and a view holds a selection of them, in a form that may not say
+  whether a call was resolved.
 """
 from __future__ import annotations
 
 from typing import Any, Dict, List
+
+
+#: The module slot of an unresolved edge that says nothing about where its
+#: target lives (ADR-0037; ``analyze.edge_target.UNKNOWN_MODULE``).
+_NO_MODULE = "external"
+
+
+def call_resolution(
+    nodes: List[Dict[str, Any]],
+    edges: List[Dict[str, Any]],
+    answered_stubs: List[Dict[str, Any]] | None = None,
+) -> Dict[str, Dict[str, int]]:
+    """Per caller language, what the map knows of each call's callee.
+
+    ONE COUNT PER EDGE of the call family (``axis_meta_keys.call_family_edge_types``),
+    under the language of the node the call is made from. An edge is one
+    (caller, callee) pair, however many lines the caller makes the call on, so
+    these are not counts of call sites.
+
+    * ``in_repository``: the callee is a symbol of the map (``is_resolved``).
+    * ``module_named``: unresolved, and the edge names the module the callee
+      lives in (a library, the standard library, a module left out of the
+      analysis). The callee is outside the map, and known.
+    * ``module_candidates``, for a C or C++ callee, in place of
+      ``module_named``: there the module slot lists the headers the calling
+      file can see (``ir.module_slot_lists_call_site_homes``), so the callee is
+      in one of several named places.
+    * ``unknown``: unresolved, and nothing says where the callee lives.
+    * ``answered_stubs``: the stubs another edge answered, which the survey
+      keeps in ``superseded_stubs`` (ADR-0057 section 14.2). They are in none
+      of the counts above and not in ``edges``: each is a second record of a
+      call ``in_repository`` already counts.
+    * ``edges``: the sum of the first three (or four) for the language.
+
+    WHY THIS IS IN THE MAP. "How many calls could not be resolved" is asked of
+    every run with a type backend, and a count made outside the tool has to
+    repeat these distinctions by hand. One made in 2026-12 took answered stubs
+    for open calls and reported Python at 24.6% unknown where the map said
+    about 5 to 14%.
+
+    A language is listed when it makes at least one call-family edge or has an
+    answered stub. An edge whose caller is not a node is counted under
+    ``unknown`` language, as ``languages`` does.
+    """
+    from .axis_meta_keys import call_family_edge_types
+    from .ir import module_slot_lists_call_site_homes, target_module_slot
+
+    family = call_family_edge_types()
+    language_of: Dict[str, str] = {
+        node.get("id", ""): node.get("language") or node.get("discovery_language") or "unknown"
+        for node in nodes
+    }
+    out: Dict[str, Dict[str, int]] = {}
+
+    def row(edge: Dict[str, Any]) -> Dict[str, int]:
+        language = language_of.get(edge.get("src", ""), "unknown")
+        return out.setdefault(language, {
+            "edges": 0, "in_repository": 0, "unknown": 0, "answered_stubs": 0,
+        })
+
+    for edge in edges:
+        edge_type = edge.get("type")
+        if edge_type not in family:
+            continue
+        counts = row(edge)
+        counts["edges"] += 1
+        if edge.get("is_resolved"):
+            counts["in_repository"] += 1
+            continue
+        dst = edge.get("dst", "")
+        if target_module_slot(dst, edge.get("dst_ref")) == _NO_MODULE:
+            counts["unknown"] += 1
+        elif module_slot_lists_call_site_homes(edge_type, dst):
+            counts["module_candidates"] = counts.get("module_candidates", 0) + 1
+        else:
+            counts["module_named"] = counts.get("module_named", 0) + 1
+    for stub in answered_stubs or ():
+        if stub.get("type") in family:
+            row(stub)["answered_stubs"] += 1
+    return {language: out[language] for language in sorted(out)}
 
 
 def _edge_confidence_distribution(confidences: List[float]) -> Dict[str, Any]:
@@ -85,6 +170,7 @@ def compute_metrics(
     edges: List[Dict[str, Any]],
     profile: Dict[str, Any] | None = None,
     framework_patterns: Dict[str, int] | None = None,
+    answered_stubs: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
     """Compute metrics from nodes and edges.
 
@@ -97,6 +183,8 @@ def compute_metrics(
         framework_patterns: Framework-pattern enrichment's per-YAML counts
             (``framework_patterns.enrich_symbols(report=...)``, WI-tivif),
             carried as ``framework_patterns``; ``{}`` when not supplied.
+        answered_stubs: The survey's ``superseded_stubs["edges"]``, counted
+            in ``call_resolution`` and nowhere else.
 
     Returns:
         Metrics dict with total_nodes, total_edges, avg_confidence,
@@ -247,6 +335,7 @@ def compute_metrics(
         "avg_confidence": round(avg_confidence, 3),
         "edge_confidence": edge_confidence,
         "languages": languages,
+        "call_resolution": call_resolution(nodes, edges, answered_stubs),
         "by_supply_chain_tier": by_supply_chain_tier,
         "framework_patterns": dict(sorted((framework_patterns or {}).items())),
         "debug": debug,
@@ -282,6 +371,10 @@ def view_metrics(
     metrics["scope"] = "view"
     del metrics["debug"]
     del metrics["framework_patterns"]
+    # A selection's edges may be slim (no ``type``, ``is_resolved`` or
+    # ``dst_ref``) and are a part of each caller's calls: a per-language
+    # figure about "what is known of a callee" cannot be read off them.
+    del metrics["call_resolution"]
     for counts in metrics["languages"].values():
         del counts["files"]
     if "framework_patterns" in source_metrics:

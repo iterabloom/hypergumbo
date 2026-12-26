@@ -352,3 +352,121 @@ class TestComputeMetrics:
         assert "by_supply_chain_tier" in metrics
         assert metrics["by_supply_chain_tier"]["first_party"]["nodes"] == 1
         assert metrics["by_supply_chain_tier"]["unknown"]["nodes"] == 1
+
+
+class TestCallResolution:
+    """``metrics.call_resolution``: what the map knows of each call's callee."""
+
+    NODES = (
+        {"id": "py:a", "language": "python"},
+        {"id": "py:b", "language": "python"},
+        {"id": "c:f", "language": "c"},
+        {"id": "standin", "language": None, "discovery_language": "go"},
+    )
+
+    @staticmethod
+    def _call(src: str, dst: str, *, resolved: bool, module: str | None = None,
+              type: str = "calls") -> dict:
+        edge = {"src": src, "dst": dst, "type": type, "is_resolved": resolved, "confidence": 0.5}
+        if module is not None:
+            edge["dst_ref"] = {"lang": dst.split(":", 1)[0], "module_path": module, "name": "x"}
+        return edge
+
+    def test_each_call_edge_is_counted_once_under_its_callers_language(self) -> None:
+        from hypergumbo_core.metrics import call_resolution
+
+        edges = [
+            self._call("py:a", "py:b", resolved=True),
+            self._call("py:a", "python:requests:0-0:get:external_symbol", resolved=False),
+            self._call("py:a", "python:external:0-0:m:external_symbol", resolved=False),
+            self._call("py:b", "python:external:0-0:n:external_symbol", resolved=False),
+        ]
+        assert call_resolution(self.NODES, edges) == {
+            "python": {"edges": 4, "in_repository": 1, "module_named": 1, "unknown": 2,
+                       "answered_stubs": 0},
+        }
+
+    def test_the_structured_target_states_the_module_before_the_id(self) -> None:
+        """A C call's id says ``external``; its ref keeps the headers (INV-mujov)."""
+        from hypergumbo_core.metrics import call_resolution
+
+        edges = [
+            self._call("c:f", "c:external:0-0:read:external_symbol", resolved=False,
+                       module="module-set-0123456789abcdef"),
+            self._call("c:f", "c:external:0-0:mystery:external_symbol", resolved=False),
+        ]
+        assert call_resolution(self.NODES, edges)["c"] == {
+            "edges": 2, "in_repository": 0, "module_candidates": 1, "unknown": 1,
+            "answered_stubs": 0,
+        }
+
+    def test_an_answered_stub_is_counted_apart_and_in_no_other_count(self) -> None:
+        from hypergumbo_core.metrics import call_resolution
+
+        edges = [self._call("py:a", "py:b", resolved=True)]
+        stubs = [
+            self._call("py:a", "python:external:0-0:b:external_symbol", resolved=False),
+            # not a call: an answered import stub is not a call's callee
+            self._call("py:a", "python:mod:0-0:module:external_symbol", resolved=False,
+                       type="imports"),
+        ]
+        assert call_resolution(self.NODES, edges, stubs)["python"] == {
+            "edges": 1, "in_repository": 1, "unknown": 0, "answered_stubs": 1,
+        }
+
+    def test_a_language_with_only_answered_stubs_is_listed(self) -> None:
+        from hypergumbo_core.metrics import call_resolution
+
+        stubs = [self._call("c:f", "c:external:0-0:g:external_symbol", resolved=False)]
+        assert call_resolution(self.NODES, [], stubs) == {
+            "c": {"edges": 0, "in_repository": 0, "unknown": 0, "answered_stubs": 1},
+        }
+
+    def test_edges_of_other_types_and_edges_with_no_type_are_not_calls(self) -> None:
+        from hypergumbo_core.metrics import call_resolution
+
+        edges = [
+            self._call("py:a", "py:b", resolved=True, type="imports"),
+            self._call("py:a", "py:b", resolved=True, type="contains"),
+            {"id": "e1", "confidence": 0.9},
+        ]
+        assert call_resolution(self.NODES, edges) == {}
+
+    def test_every_member_of_the_call_family_counts(self) -> None:
+        from hypergumbo_core.axis_meta_keys import call_family_edge_types
+        from hypergumbo_core.metrics import call_resolution
+
+        edges = [self._call("py:a", "py:b", resolved=True, type=t)
+                 for t in sorted(call_family_edge_types())]
+        assert call_resolution(self.NODES, edges)["python"]["in_repository"] == len(edges)
+
+    def test_the_caller_language_falls_back_as_languages_does(self) -> None:
+        from hypergumbo_core.metrics import call_resolution
+
+        edges = [
+            self._call("standin", "py:b", resolved=True),      # discovery language
+            self._call("nowhere", "py:b", resolved=True),      # caller is not a node
+        ]
+        assert set(call_resolution(self.NODES, edges)) == {"go", "unknown"}
+
+    def test_languages_come_out_sorted(self) -> None:
+        from hypergumbo_core.metrics import call_resolution
+
+        edges = [self._call("py:a", "py:b", resolved=True), self._call("c:f", "c:f", resolved=True)]
+        assert list(call_resolution(self.NODES, edges)) == ["c", "python"]
+
+    def test_the_survey_block_carries_it_and_a_view_does_not(self) -> None:
+        from hypergumbo_core.metrics import view_metrics
+
+        edges = [self._call("py:a", "py:b", resolved=True)]
+        stubs = [self._call("py:a", "python:external:0-0:b:external_symbol", resolved=False)]
+        full = compute_metrics(self.NODES, edges, answered_stubs=stubs)
+        assert full["call_resolution"]["python"]["answered_stubs"] == 1
+        assert "call_resolution" not in view_metrics(self.NODES, edges, full)
+
+    def test_the_unknown_module_value_is_the_producers(self) -> None:
+        """The sentinel is restated in metrics (it must not import the analyzers)."""
+        from hypergumbo_core import metrics
+        from hypergumbo_core.analyze.edge_target import UNKNOWN_MODULE
+
+        assert metrics._NO_MODULE == UNKNOWN_MODULE

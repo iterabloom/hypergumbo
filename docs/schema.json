@@ -208,6 +208,46 @@
             "type": "object"
           }
         },
+        "call_resolution": {
+          "type": "object",
+          "description": "Per caller language, what the map knows of each call's callee: one count per call-family edge (a caller and callee pair, not a call site). in_repository: the callee is a symbol of the map. module_named: unresolved, the edge names the callee's module. module_candidates (C and C++ callees, in place of module_named): the module slot lists the headers the calling file can see. unknown: unresolved and nothing says where the callee lives. answered_stubs: stubs another edge answered, kept in superseded_stubs and in none of the other counts. edges: the sum without answered_stubs. Full map only",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "edges": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "in_repository": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "module_named": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "module_candidates": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "answered_stubs": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "edges",
+              "in_repository",
+              "unknown",
+              "answered_stubs"
+            ],
+            "additionalProperties": false
+          }
+        },
         "by_supply_chain_tier": {
           "type": "object",
           "description": "Per-tier node/edge counts",
