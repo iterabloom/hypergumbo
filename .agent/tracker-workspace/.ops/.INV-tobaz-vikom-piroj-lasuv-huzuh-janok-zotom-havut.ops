@@ -1,0 +1,24 @@
+- op: create  # af8a
+  at: '2026-12-25T07:00:19Z'  # af8a
+  by: agent  # af8a
+  actor: jgstern_agent  # af8a
+  clock: 1  # af8a
+  nonce: af8a  # af8a
+  data:  # af8a
+    kind: invariant  # af8a
+    title: "A pending tracker write made by one account survives a branch switch done by another account in the same checkout"  # af8a
+    status: violated  # af8a
+    priority: 2  # af8a
+    parent:  # af8a
+    tags:  # af8a
+    - tracker  # af8a
+    - journal  # af8a
+    - agent_infrastructure  # af8a
+    isbefore: []  # af8a
+    duplicate_of: []  # af8a
+    not_duplicate_of: []  # af8a
+    pr_ref:  # af8a
+    description: "OBSERVED 2026-12-25 on the development box (two Linux accounts share one checkout and one editable install: the person writes as jgstern, the agent runs as jgstern_agent).\n\nWHAT HAPPENED.\n1. The main checkout was on a branch other than dev (jgstern-agent/feat/social-f346af), at the person's request.\n2. The person wrote a discussion message on WI-posod from their own account (2026-12-25T06:42:05Z). It was unsynced: it existed as an uncommitted change to that item's log in the working tree.\n3. The agent, switching the checkout back to dev, saved a copy of that log, reset its working copy (git refuses the checkout otherwise, because the two branches hold different committed versions of the file), and checked out dev.\n4. The post-checkout hook restored pending writes from the journal. It restored the agent's three writes and NOT the person's message.\n5. The agent ran `tracker sync` (PR #2812). The thread committed to dev had 7 entries; the person's message, the one that carried the project's public key and on which the item had just been closed, was absent.\n6. Found two commands later by reading the thread; restored from the saved copy (the saved file held every line of the restored one plus 15 more); synced as PR #2813. The thread on dev has 8 entries. Nothing was lost, because a copy had been taken by hand.\n\nMECHANISM (read in packages/hypergumbo-tracker/src/hypergumbo_tracker/journal.py; the person's home is unreadable to the agent, so their journal was not inspected). `journal_root()` resolves under `Path.home()` of the account that runs the tracker, unless HYPERGUMBO_TRACKER_JOURNAL_ROOT is set. A write made by account A is mirrored to A's journal. The hooks that restore after a checkout run as the account doing the checkout, B, and read B's journal. So A's pending writes are invisible to the restore.\n\nA SECOND, SEPARATE FACT seen the same hour: the tracker shows what the checked-out branch holds. On the non-dev branch the WI-posod thread was missing three of the person's earlier messages that dev already had (21 lines), until the agent levelled that one working copy with dev by hand.\n\nEXTENT. Members found: one (a person's discussion message, with a status change, on one item). NOT CHECKED: whether the person's own journal held the write (it should have, by the code); the reverse direction (the agent's pending write, a checkout done by the person); the canonical and stealth tiers; the documented production setup, where each account installs the tracker from a wheel and the two coordinate through a neutral location: this box runs one editable install for both accounts, which the owner calls atypical.\n\nWHAT THE AGENT DID WRONG, separately from the mechanism: its own comparison printed \"saved lines missing now: 15\" before the sync, and it synced without stopping. Rule adopted: never reset a tracker working copy that differs from dev without restoring from the saved copy, and no sync until the saved copy's lines are all present.\n\nCLOSE WHEN: with a pending tracker write made by one account in a shared checkout, a branch switch away and back done by another account, followed by `tracker sync`, leaves that write in the committed state; shown by a test that runs the two roles with two journal roots, or the checkout is refused with a message that names the pending write the restoring account cannot see."  # af8a
+    fields:  # af8a
+      statement: "A pending (unsynced) tracker write made by one Linux account in a shared checkout is still present, and is committed by the next sync, after another account switches the checkout to a different branch and back."  # af8a
+      root_cause: "journal_root() resolves under the home of the account that runs the tracker, and the post-checkout restore reads only the journal of the account doing the checkout; a write by a second account is therefore never restored."  # af8a

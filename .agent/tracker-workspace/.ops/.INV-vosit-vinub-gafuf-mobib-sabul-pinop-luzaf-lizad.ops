@@ -1,0 +1,23 @@
+- op: create  # 1471
+  at: '2026-12-25T21:39:48Z'  # 1471
+  by: agent  # 1471
+  actor: jgstern_agent  # 1471
+  clock: 1  # 1471
+  nonce: '1471'  # 1471
+  data:  # 1471
+    kind: invariant  # 1471
+    title: "A scheduled full run is not made red by a pull-request pipeline running beside it"  # 1471
+    status: violated  # 1471
+    priority: 2  # 1471
+    parent:  # 1471
+    tags:  # 1471
+    - ci  # 1471
+    - scheduled_run  # 1471
+    isbefore: []  # 1471
+    duplicate_of: []  # 1471
+    not_duplicate_of: []  # 1471
+    pr_ref:  # 1471
+    description: "STATEMENT: a scheduled full run on a commit that is green stays green when a pull-request pipeline runs beside it on the same runner.\n\nREPRO (observed 2026-12-25, not re-run on purpose): the 21:00Z full suite, pipeline 8112, on dev 3d42e0dce, the commit the 09:00Z run had passed. Every step passed except self-tree-validation (exit 75). Its log ends: 'scip-python backend did not run ... scip-python index exited -9' and then 'hypergumbo: error: stopped: out of memory. Available memory (501 MB) is below the threshold HYPERGUMBO_MIN_MEMORY_MB (512 MB) in pass python (edges)'. `ci-debug trace` finds no commit between green and red (range 3d42e0dce..3d42e0dce, 0 commits).\n\nWHAT RAN BESIDE IT: at 21:04Z I pushed PR #2814 with auto-pr (its pipeline ran 2,220 test files and passed at about 21:37Z); from 21:10Z to 21:25Z I also ran 14 short local test runs in a worktree. The runner showed 501 MB free. By reading, not measured: scip-python's heap alone is set to 11,000 MB by the scripts, on a machine with 22 GB.\n\nMECHANISM: nothing keeps a pull-request pipeline from starting while the scheduled pipeline runs, and nothing in auto-pr looks at the clock or at what the runner is doing before it pushes. The scheduled run's verdict then goes red for a cause no commit has, and scripts/scheduled-gate stops every merge until the next scheduled run (up to twelve hours; here four), because the red has no commit to name in a Fixes-scheduled-run trailer.\n\nSWEPT: this one run. NOT CHECKED: whether the runner is this machine (the memory figures suggest it); how many earlier red runs had this cause (publish-scheduled-verdict's docstring mentions runners killed); the nightly and installed-backends workflows; whether Woodpecker can be told to run one pipeline at a time.\n\nPOSSIBLE FIXES, none chosen: (a) the runner takes one pipeline at a time; (b) auto-pr holds its push while a scheduled run is going (it can read that from the forge) or within a window after 01:00, 09:00 and 21:00 UTC; (c) a step that exits 75 (stopped for memory) is published as 'not known' instead of red, as a run that died with its runner already is; (d) the step retries once after waiting for memory.\n\nCLOSE WHEN: a test or a recorded run shows a scheduled full run and a pull-request pipeline started inside it both finishing with the scheduled verdict green or 'not known', never red for memory; or the owner rules that the overlap is the operator's to avoid and the session-start text says so."  # 1471
+    fields:  # 1471
+      statement: "A scheduled full run on a commit that is green stays green when a pull-request pipeline runs beside it on the same runner."  # 1471
+      root_cause: "Nothing keeps a pull-request pipeline from starting while the scheduled pipeline runs; the two together exhaust the runner's memory, the self-analysis step stops with exit 75, and the verdict goes red with no commit to name."  # 1471

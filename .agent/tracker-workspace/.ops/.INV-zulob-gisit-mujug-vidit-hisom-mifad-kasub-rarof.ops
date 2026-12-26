@@ -1,0 +1,21 @@
+- op: create  # 6576
+  at: '2026-12-25T11:25:48Z'  # 6576
+  by: agent  # 6576
+  actor: jgstern_agent  # 6576
+  clock: 1  # 6576
+  nonce: '6576'  # 6576
+  data:  # 6576
+    kind: invariant  # 6576
+    title: "sketch reuses a cached survey that is stored as survey.json.gz"  # 6576
+    status: violated  # 6576
+    priority: 2  # 6576
+    parent:  # 6576
+    tags: []  # 6576
+    isbefore: []  # 6576
+    duplicate_of: []  # 6576
+    not_duplicate_of: []  # 6576
+    pr_ref:  # 6576
+    description: "FOUND 2026-12-25 on dev (3d42e0dce) while compressing old cached surveys to free disk.\n\nREPRO (own cache folder, a ten-line Python repository R with one commit):\n  export XDG_CACHE_HOME=<empty folder>\n  hypergumbo sketch R          # cold: analyses, writes .../survey.json        (8 s)\n  hypergumbo sketch R          # warm: \"[cached] .../survey.json\"              (1.0 s)\n  gzip -6 <that survey.json>   # only survey.json.gz is left in the entry\n  hypergumbo sketch R          # 8.8 s, exit 0, NO message: it analysed again and\n                               # wrote a new survey.json beside the .gz\nWith only the .gz present, hypergumbo_core.sketch._peek_cached_results(R) returns None.\nCONTROL, same entry, same state: routes, search, explain and dead-code-maybe each ran in\n0.8 s and re-created nothing: they read the compressed survey.\n\nMECHANISM: sketch.py::_peek_cached_results finds the entry's survey with\nsurvey_io.find_survey_in_dir, which returns survey.json.gz when no plain file exists,\nthen reads it with json.loads(cached_path.read_text()). On a .gz that raises, and the\nfunction's `except Exception: pass` (marked `# pragma: no cover`) turns the error into a\ncache miss. The finder admits a shape the reader cannot read, and the failure is silent.\nThe other commands load through survey_io's suffix-routing loader.\n\nEXTENT. Member found: _peek_cached_results (so sketch, and whatever else resolves the\ncached survey through it or through _discover_or_survey). NOT CHECKED: other callers\nthat pair find_survey_in_dir / find_behavior_map with their own read; the language\npackages; scripts/. The cache never writes a .gz itself (only `survey --gzip --out`\ndoes), so the path fires only when something else compressed an entry.\n\nCLOSE WHEN: the repro's third `sketch` reuses the compressed entry (no new survey.json,\nthe artifact line says cached), shown by a test through the command, and a search for\nfind_survey_in_dir / find_behavior_map callers lists each one's reader."  # 6576
+    fields:  # 6576
+      statement: "When a cache entry holds its survey only as survey.json.gz, sketch reads it as a cache hit, as routes, search, explain and dead-code-maybe do; it does not silently analyse again."  # 6576
+      root_cause: "sketch.py::_peek_cached_results reads the path find_survey_in_dir returns with read_text(); on a .gz the error is swallowed by a broad except and reported as a miss."  # 6576

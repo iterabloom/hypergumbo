@@ -1,0 +1,25 @@
+- op: create  # ff7f
+  at: '2026-12-25T08:28:55Z'  # ff7f
+  by: agent  # ff7f
+  actor: jgstern_agent  # ff7f
+  clock: 1  # ff7f
+  nonce: ff7f  # ff7f
+  data:  # ff7f
+    kind: invariant  # ff7f
+    title: "python http.server: a program whose handler answers its client does not read confirmed for 'never crosses net_send', with or without a row for the server constructor"  # ff7f
+    status: violated  # ff7f
+    priority: 2  # ff7f
+    parent:  # ff7f
+    tags:  # ff7f
+    - analysis_quality  # ff7f
+    - io_boundary  # ff7f
+    - verify_claims  # ff7f
+    - python  # ff7f
+    isbefore: []  # ff7f
+    duplicate_of: []  # ff7f
+    not_duplicate_of: []  # ff7f
+    pr_ref:  # ff7f
+    description: "REPRO (run 2026-12-25 on dev 3d42e0dce, the shipped catalogue untouched; files in the session's scratch folder httpctl/).\nA twelve-line program: `class H(BaseHTTPRequestHandler)` whose do_GET calls self.send_response(200), self.end_headers(), self.wfile.write(self.path.encode()); then `HTTPServer((\"\", 8000), H).serve_forever()`. Claim: `boundary: net_send, must_not_exist: true`.\n1. Shipped catalogue alone: INCONCLUSIVE, \"calls into 1 module(s) that no catalogue row classifies (http.server)\". Correct in effect.\n2. Plus a user overlay with ONE row, `net_listen: http.server functions [HTTPServer, ThreadingHTTPServer]`: CONFIRMED_WITH_CAVEATS, exit 3, \"No net_send chains found in code the analysis could see.\" WRONG: the program answers its client.\n3. Plus `net_send: http.server.BaseHTTPRequestHandler methods [end_headers, flush_headers, send_error, handle_expect_100]`: VIOLATED, exit 1, \"1 net_send chain(s) found\". Correct.\n(In run 3 the net_recv claim reads inconclusive with the handler-arrival disclosure, and \"untrusted input never reaches a subprocess\" reads confirmed_with_caveats, both right for that program.)\n\nMECHANISM. The handler's response is written by methods it inherits from http.server.BaseHTTPRequestHandler. The shipped Python catalogue rows serve_forever / handle_request (net_listen) and nothing on the handler class. Today the unclassified constructor withholds every verdict for such a program, which hides the gap; anything that classifies the constructor (a user's row, or a row added to the shipped catalogue) removes that cover. A handler's ARRIVAL has a disclosure (\"request handler(s) receive network data that no net_recv crossing represents\"); its RESPONSE has none.\n\nHOW IT WAS FOUND. A commit on the social landing branch added exactly the constructor rows to python.yaml (to stop hypergumbo-social's relay withholding the self-claims); a core test (test_python_web_request_seeds::test_http_server_control_is_not_violated) moved from inconclusive to confirmed_with_caveats, which led to the repro. The commit was withdrawn before merging; the declarations, WITH the handler rows, are in hypergumbo's own self-analysis overlay.\n\nEXTENT. Members found: python http.server. STILL UNSEEN WITH THE ROWS OF RUN 3: a handler that writes only through self.wfile.write (no end_headers), reads through self.rfile, and the error responses the base class sends by itself. NOT CHECKED: socketserver handlers (StreamRequestHandler.wfile / rfile); wsgiref; xmlrpc.server; the same shape in other languages' standard-library servers; whether a response disclosure, the twin of the arrival disclosure, is the better mechanism than rows.\n\nALSO READY FOR THE SHIPPED CATALOGUE, adjudicated the same day and parked in the self overlay (docs/io-primitives-overlays/hypergumbo-self.yaml, section THREE STANDARD-LIBRARY SLOTS): socket.socket (37 names; six new rows; a completeness entry) and threading.Thread (a completeness entry). Moving them to python.yaml needs scripts/typeshed-declarers re-run and test_verify_claims_examined_negative repointed at another rowed, unaudited module (its precondition names socket.socket).\n\nCLOSE WHEN: on the program above with the shipped catalogue and no overlay, the net_send claim does not read confirmed or confirmed_with_caveats (violated, or inconclusive with a stated reason), shown by a test; and the same holds with the one-row overlay of run 2."  # ff7f
+    fields:  # ff7f
+      statement: "For a Python program that serves HTTP with http.server and whose handler writes a response, a must_not_exist claim on net_send never reads confirmed or confirmed_with_caveats, whatever rows classify the server constructor."  # ff7f
+      root_cause: "The response is written by methods the handler inherits from BaseHTTPRequestHandler, which the shipped catalogue does not row; only the unclassified constructor's withholding keeps the verdict from being a false confirm, and one overlay row removes it."  # ff7f

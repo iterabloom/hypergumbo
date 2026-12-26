@@ -27,3 +27,18 @@
   set: {}  # 449b
   add:  # 449b
     tags: [splitting_hairs]  # 449b
+- op: update  # b488
+  at: '2026-12-26T01:54:12Z'  # b488
+  by: agent  # b488
+  actor: jgstern_agent  # b488
+  clock: 3  # b488
+  nonce: b488  # b488
+  set:  # b488
+    status: done  # b488
+- op: discuss  # 402b
+  at: '2026-12-26T01:54:12Z'  # 402b
+  by: agent  # 402b
+  actor: jgstern_agent  # 402b
+  clock: 4  # 402b
+  nonce: 402b  # 402b
+  message: "DONE. Re-run on dev 1a7913417, 2026-12-26, on this machine: `scripts/smart-test packages/hypergumbo-social/tests/test_mirrors.py packages/hypergumbo-social/tests/test_hygiene.py`: exit 0, 10 passed.\n1. test_mirrors.py::test_rewritten_history_is_refused_and_cache_kept: PASSED here. It now sets receive.denyNonFastForwards false in its own bare repository under tmp_path before the forced push, so the machine's default no longer refuses it; the machine's setting is untouched.\n2. test_hygiene.py::test_built_wheel_contains_no_onion_address no longer exists. Two tests stand in its place and both PASSED here: test_no_onion_address_in_the_source_tree (scans the files the wheel is built from) and test_the_wheel_is_configured_to_hold_exactly_the_scanned_tree (reads the build configuration: the wheel holds src/hypergumbo_social and nothing else). Their docstring says why no wheel is built in a test.\nAlso: the social package's tests alone reach 100% coverage (check-package-coverage --serial, in the pre-PR runs of 2026-12-25 at 21:03Z and 23:35Z), and pull-request CI of #2814 passed.\nNOT ASSERTED: that a BUILT wheel holds no onion address. No test builds one; the scan is of the source tree plus the configuration that says the wheel is that tree. A scan of the built wheel belongs with the release build, which does not exist for this package yet.\nRESIDUAL: none filed. When the package gets a release step, the wheel scan goes there."  # 402b
