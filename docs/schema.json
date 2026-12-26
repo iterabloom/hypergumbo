@@ -543,7 +543,7 @@
     },
     "superseded_stubs": {
       "type": "object",
-      "description": "Unresolved edges whose every call was answered by another edge (ADR-0057 section 14.2), and the placeholder nodes only they pointed at. Kept here and never in `edges` / `nodes`, which hold open questions and answers. Each edge carries meta.superseded_by, the id of the answering edge in `edges`. A stub answered at some of its call lines appears in both lists: in `edges` for its open lines, here for the answered ones, under a different id",
+      "description": "Unresolved edges whose every call was answered by another edge (ADR-0057 section 14.2), and the placeholder nodes only they pointed at. Kept here and never in `edges` / `nodes`, which hold open questions and answers. Each edge carries meta.superseded_by, the id of the answering edge in `edges`. A stub answered at some of its call lines appears in both lists: in `edges` for its open lines, here for the answered ones, under a different id. Full map only: a compact or tiered view does not carry it",
       "properties": {
         "edges": {
           "type": "array",

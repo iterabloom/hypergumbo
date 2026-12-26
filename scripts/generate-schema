@@ -822,7 +822,8 @@ def generate_behavior_map_schema() -> Dict[str, Any]:
                     "of the answering edge in `edges`. A stub answered at "
                     "some of its call lines appears in both lists: in `edges` "
                     "for its open lines, here for the answered ones, under "
-                    "a different id"
+                    "a different id. Full map only: a compact or tiered "
+                    "view does not carry it"
                 ),
                 "properties": {
                     "edges": {"type": "array", "items": {"$ref": "#/$defs/Edge"}},

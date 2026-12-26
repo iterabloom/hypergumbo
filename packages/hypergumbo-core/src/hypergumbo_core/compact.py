@@ -89,7 +89,7 @@ Projected-view shape
 The compact view and the tiered view share one projection:
 
 - Top-level blocks in ``_COMPACT_STRIP_KEYS`` (``usage_contexts``,
-  ``sketch_precomputed``, ``request_ingress``) are dropped; ``_TIERED_STRIP_KEYS`` also drops
+  ``sketch_precomputed``, ``request_ingress``, ``superseded_stubs``) are dropped; ``_TIERED_STRIP_KEYS`` also drops
   ``analysis_runs`` and ``validation_report``.
 - Each node is the slim ``compact_node`` projection (navigation fields only,
   no identity hashes, provenance or supply-chain block); compact nodes also
@@ -234,7 +234,11 @@ CROSS_CUTTING_EDGE_TYPES = frozenset({
 #     internal cache artifact consumers must not depend on, spec §707) and
 #     request_ingress (the UNCAPPED request-handler list verify-claims reads
 #     from the full survey, which can run to hundreds of entries; the capped
-#     ``entrypoints`` overview stays in the view; WI-vumig). It KEEPS
+#     ``entrypoints`` overview stays in the view; WI-vumig) and
+#     superseded_stubs (the answered stubs the full survey keeps beside its
+#     edge list, ADR-0057 §14.2: one record per answered call, unselected and
+#     unbounded, so thousands on a repository a type backend ran on; a view
+#     selects from the open map and says nothing about them). It KEEPS
 #     analysis_runs (provenance) and validation_report (the finalize quality
 #     signal) — ADR-0033/ADR-0043 preserve both through the compact projection
 #     (test_compact_preserves_validation_report_and_consistency).
@@ -245,6 +249,7 @@ _COMPACT_STRIP_KEYS = frozenset({
     "usage_contexts",
     "sketch_precomputed",
     "request_ingress",
+    "superseded_stubs",
 })
 _TIERED_STRIP_KEYS = _COMPACT_STRIP_KEYS | frozenset({
     "analysis_runs",

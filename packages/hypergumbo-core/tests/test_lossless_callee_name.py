@@ -288,7 +288,7 @@ class TestOneReaderForOneFact:
     """INV-difud: every reader of an edge's callee name returns the same string.
 
     Two readers exist: ``verify_claims._callee_name`` and
-    ``finalize._stub_callee_name``. One that skips ``meta['callee_name']`` and
+    ``same_site.stub_callee_name``. One that skips ``meta['callee_name']`` and
     parses the id instead (e.g. positionally as ``parts[-2]``) disagrees with
     the other on every name whose id slot escaped ``::`` to ``..``. Two homes
     for one read is how readers drift apart (LIVE.md rule 7).
@@ -305,28 +305,28 @@ class TestOneReaderForOneFact:
         return edge
 
     def test_both_readers_return_the_lossless_name(self) -> None:
-        from hypergumbo_core.finalize import _stub_callee_name
+        from hypergumbo_core.same_site import stub_callee_name
         from hypergumbo_core.verify_claims import _callee_name
         assert _callee_name(_ESCAPED) == "String::from_utf8"
-        assert _stub_callee_name(self._edge_object()) == "String::from_utf8"
+        assert stub_callee_name(self._edge_object()) == "String::from_utf8"
 
     def test_the_two_readers_agree(self) -> None:
-        from hypergumbo_core.finalize import _stub_callee_name
+        from hypergumbo_core.same_site import stub_callee_name
         from hypergumbo_core.verify_claims import _callee_name
         edge = self._edge_object()
-        assert _stub_callee_name(edge) == _callee_name(edge.to_dict())
+        assert stub_callee_name(edge) == _callee_name(edge.to_dict())
 
     def test_a_structured_ref_is_read_when_the_lossless_home_is_empty(self) -> None:
-        from hypergumbo_core.finalize import _stub_callee_name
+        from hypergumbo_core.same_site import stub_callee_name
         from hypergumbo_core.ir import ExternalRef
         edge = self._edge_object()
         edge.meta = {}
         edge.dst_ref = ExternalRef(lang="rust", module_path="std::string", name="String::from_utf8")
-        assert _stub_callee_name(edge) == "String::from_utf8"
+        assert stub_callee_name(edge) == "String::from_utf8"
 
     def test_a_malformed_id_yields_no_name_information(self) -> None:
         """``symbol_name_slot``'s contract: "" means "no name information"."""
-        from hypergumbo_core.finalize import _stub_callee_name
+        from hypergumbo_core.same_site import stub_callee_name
         edge = self._edge_object()
         edge.meta, edge.dst_ref, edge.dst = {}, None, "too:short"
-        assert _stub_callee_name(edge) == ""
+        assert stub_callee_name(edge) == ""
