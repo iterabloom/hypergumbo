@@ -368,6 +368,22 @@ class TestComputeDeselections:
         )
         assert result.deselections == []
 
+    def test_a_survey_kept_only_as_gz_is_read(self, tmp_path: Path) -> None:
+        """``find_latest_behavior_map`` returns ``survey.json.gz`` when a cache
+        entry holds no plain file, so the computation has to read one."""
+        import gzip
+
+        packed = tmp_path / "survey.json.gz"
+        packed.write_bytes(gzip.compress(json.dumps(_make_behavior_map([], [])).encode()))
+        timings = tmp_path / "timings.json"
+        timings.write_text(json.dumps({}))
+
+        result = compute_deselections(
+            behavior_map_path=packed, changed_files=["src/a.py"],
+            timings_path=timings, affected_test_files=["tests/test_a.py"],
+        )
+        assert result.deselections == []
+
     def test_no_changed_symbols_found(self, tmp_path: Path) -> None:
         """If no symbols match changed files, return empty."""
         src = _make_node("src-a", "func_a", "src/other.py")

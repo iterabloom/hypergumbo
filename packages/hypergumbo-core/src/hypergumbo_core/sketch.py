@@ -7115,7 +7115,7 @@ def _peek_cached_results(
     Never triggers ``run_behavior_map`` (:func:`_discover_or_survey` runs the
     survey on a cold cache). Returns ``None`` on any miss/error.
     """
-    from .survey_io import find_survey_in_dir
+    from .survey_io import find_survey_in_dir, load_behavior_map
     from .sketch_embeddings import _get_results_cache_dir
 
     try:
@@ -7124,14 +7124,16 @@ def _peek_cached_results(
         # the cache dir rather than a hardcoded basename.
         cached_path = find_survey_in_dir(cache_dir)
         if cached_path is not None:
-            import json
             # A survey is published by rename (safety_zones), so a rewritten
-            # one has a new inode and is read again.
+            # one has a new inode and is read again. The finder returns the
+            # ``.gz`` of a name when no plain file is there, so the read goes
+            # through the loader that routes on the suffix: a reader of its
+            # own would take a compressed entry for a miss.
             st = cached_path.stat()
             return _shared(
                 "survey", None,
                 (str(cached_path), st.st_ino, st.st_size, st.st_mtime_ns),
-                lambda: json.loads(cached_path.read_text()),
+                lambda: load_behavior_map(cached_path),
             )
     except Exception:  # pragma: no cover - cache discovery errors shouldn't block
         pass

@@ -43,7 +43,7 @@ import sys
 from pathlib import Path
 from typing import TextIO
 
-from .survey_io import find_survey_in_dir
+from .survey_io import find_survey_in_dir, load_behavior_map
 
 
 # Default threshold: tests with mean duration above this are candidates
@@ -198,8 +198,10 @@ def compute_deselections(
     """
     from .paths import normalize_path, path_ends_with
 
-    # Load behavior map
-    bmap = json.loads(behavior_map_path.read_text())
+    # Load behavior map. Through the loader that routes on ``.gz``: the path
+    # ``find_latest_behavior_map`` returns is a compressed survey when a cache
+    # entry holds no plain one.
+    bmap = load_behavior_map(behavior_map_path)
     nodes = bmap.get("nodes", [])
     edges = bmap.get("edges", [])
 

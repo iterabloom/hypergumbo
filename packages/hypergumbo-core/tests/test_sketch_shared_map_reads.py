@@ -159,3 +159,43 @@ def test_in_degree_of_files_sums_symbols_in_the_given_files(tmp_path: Path) -> N
     assert _in_degree_of_files(
         symbols, degree, tmp_path, {str(tmp_path / "x.py"), str(tmp_path / "y.py")},
     ) == 10
+
+
+def test_a_cached_survey_kept_only_as_gz_is_read(tmp_path: Path) -> None:
+    """The finder returns ``survey.json.gz`` when no plain file is there, so the
+    reader has to read it: a miss here makes ``sketch`` analyse again, silently."""
+    import gzip
+
+    plain = _write_survey(tmp_path, [{"path": "a.py"}])
+    packed = plain.with_name(plain.name + ".gz")
+    packed.write_bytes(gzip.compress(plain.read_bytes()))
+    plain.unlink()
+
+    cached = _peek_cached_results(tmp_path)
+    assert cached is not None and cached["nodes"][0]["path"] == "a.py"
+
+
+def test_sketch_reuses_a_cache_entry_kept_only_as_gz(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Through the command: nothing is analysed and no plain survey is written back."""
+    import gzip
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a.py").write_text("def f():\n    return 1\n")
+    plain = _write_survey(repo, [])
+    packed = plain.with_name(plain.name + ".gz")
+    packed.write_bytes(gzip.compress(plain.read_bytes()))
+    plain.unlink()
+
+    analysed: list[object] = []
+
+    def analysis(*args: object, **kwargs: object) -> None:
+        analysed.append(args)  # recorded, not raised: an error here could be swallowed
+
+    monkeypatch.setattr("hypergumbo_core.cli.run_behavior_map", analysis)
+    assert main(["sketch", str(repo)]) == 0
+    capsys.readouterr()
+    assert analysed == [], "sketch analysed again although the cache entry holds a survey"
+    assert not plain.exists(), "a plain survey was written beside the compressed one"
