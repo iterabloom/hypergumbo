@@ -118,6 +118,7 @@ import dataclasses
 import functools
 import json
 import re
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -991,6 +992,7 @@ def _extract_from_metadata(metadata: dict[str, Any], path: str) -> str | None:
 #: and ``retrieved`` are read for the ADR-0061 tier and its disclosure.
 _FILE_KEYS: frozenset[str] = frozenset({
     "id", "language", "patterns", "provenance", "retrieved", "evidence", "imports",
+    "package",
 })
 
 #: The values of a pattern file's ``evidence:`` (:class:`FrameworkPatternDef`).
@@ -1027,6 +1029,17 @@ class FrameworkPatternDef:
         imports: The module names (or prefixes) whose import is evidence of
             the framework. Empty: the import names the profile knows for the
             framework's detection ids (``profile._import_modules_for_framework``).
+        package: ``(ecosystem, name)`` of the package the file is about, from
+            its ``package:`` key, or ``None``. Read for a definition that
+            consists of community files alone (:attr:`names_only`).
+        names_only: The definition is community files alone, for a framework
+            hypergumbo does not ship, and they state their package and its
+            modules. Such a definition is switched on when the analysed
+            project declares that package and imports it
+            (``profile.refine_frameworks``), and its rows label ONLY a name
+            the code takes from those modules (``_LabelGate``): written
+            qualified by one, or imported from one by the file itself. Set by
+            :func:`_read_framework_patterns`, never by a file.
 
     There is no ``linkers`` field: a linker's activation is its
     ``LinkerActivation`` in code, so a YAML list of the linkers a framework
@@ -1039,6 +1052,8 @@ class FrameworkPatternDef:
     patterns: list[Pattern] = field(default_factory=list)
     evidence: str = "import"
     imports: list[str] = field(default_factory=list)
+    package: tuple[str, str] | None = None
+    names_only: bool = False
     languages: frozenset[str] | None = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -1121,7 +1136,22 @@ class FrameworkPatternDef:
             patterns=patterns,
             evidence=data.get("evidence", "import"),
             imports=[str(m) for m in data.get("imports") or []],
+            package=_package_of(data.get("package")),
         )
+
+
+def _package_of(stated: Any) -> tuple[str, str] | None:
+    """A file's ``package:`` as ``(ecosystem, name)``; ``None`` when absent.
+
+    The key is a mapping of exactly ``ecosystem`` and ``name``, both text."""
+    if stated is None:
+        return None
+    if (not isinstance(stated, dict) or set(stated) != {"ecosystem", "name"}
+            or not all(isinstance(v, str) and v for v in stated.values())):
+        raise ValueError(
+            "framework pattern definition: package must give exactly an "
+            "ecosystem and a name")
+    return stated["ecosystem"], stated["name"]
 
 
 # Cache for loaded framework patterns, keyed on (frameworks_dir, framework_id).
@@ -1256,14 +1286,132 @@ def _read_framework_patterns(
     # them from the community file, or resetting them, changes which of the
     # shipped rows match. With no definition at all, the community files
     # together are the definition, under the first one's fields.
-    for path, data in community:
-        extra = _channel_community_def(path, data)
+    alone = pattern_def is None
+    extras = [_channel_community_def(path, data) for path, data in community]
+    for extra in extras:
         if pattern_def is None:
             pattern_def = extra
         else:
             pattern_def = dataclasses.replace(
                 pattern_def, patterns=[*pattern_def.patterns, *extra.patterns])
+    if alone and pattern_def is not None:
+        pattern_def = _by_package_use(pattern_def, extras)
     return pattern_def
+
+
+#: ecosystem -> (a package name as its top module, what joins a module under
+#: it). Only ecosystems where the module a program imports is the package's
+#: own name: a Maven artifact or a Composer package names no namespace.
+_PACKAGE_MODULES: "dict[str, tuple[Callable[[str], str], str]]" = {
+    "pypi": (lambda name: re.sub(r"[-.]+", "_", name).lower(), "."),
+    "cargo": (lambda name: name.replace("-", "_").lower(), "::"),
+    "rubygems": (lambda name: name.lower(), "/"),
+    "npm": (lambda name: name, "/"),
+    "go": (lambda name: name, "/"),
+}
+_CASELESS_MODULES = frozenset({"pypi", "cargo", "rubygems"})
+
+
+def package_key(ecosystem: str, name: str) -> str:
+    """A package name as its ecosystem compares names (the rule of
+    ``hypergumbo_social.applies_to.normalize_name``)."""
+    if ecosystem == "pypi":
+        return re.sub(r"[-_.]+", "-", name).lower()
+    if ecosystem == "cargo":
+        return name.replace("_", "-").lower()
+    if ecosystem in ("packagist", "rubygems"):
+        return name.lower()
+    return name
+
+
+def within_package(ecosystem: str, name: str, module: str) -> bool:
+    """Whether ``module`` is the package ``name``'s own top module or one
+    under it, by the naming of ``ecosystem``: ``zzfw`` and ``zzfw.web`` for
+    the pypi package ``zzfw``, ``@scope/pkg/sub`` for that npm package. False
+    for an ecosystem whose packages name no module."""
+    form = _PACKAGE_MODULES.get(ecosystem)
+    if form is None:
+        return False
+    top, joiner = form[0](name), form[1]
+    if ecosystem in _CASELESS_MODULES:
+        module = module.lower()
+    return module == top or module.startswith(top + joiner)
+
+
+def anchored_to_package(
+    framework_id: str, package: "tuple[str, str] | None", modules: "Sequence[str]",
+) -> bool:
+    """THE ANCHORING CHECK (ADR-0069): whether a definition for a framework
+    hypergumbo does not ship names the package it is about in a way that can
+    be held to. Its id is the package's name, and every module it gives as
+    evidence is that package's own (:func:`within_package`), at least one.
+
+    THE NAME IN ONE SPELLING. The id and the stated name are both the form
+    the ecosystem compares names by (:func:`package_key`: for pypi,
+    lowercase with ``-``). An id is printed, in a survey's framework list and
+    in node labels, once the definition is switched on, and by then it is a
+    name the analysed project's own manifest declares: the file's author
+    chose which package, and nothing else about the word.
+
+    hypergumbo-social asks this at publish and at install; core asks it
+    again when it reads a community file, because a file may have been
+    copied in by hand."""
+    if package is None or not modules:
+        return False
+    ecosystem, name = package
+    return (framework_id == name == package_key(ecosystem, name)
+            and all(within_package(ecosystem, name, m) for m in modules))
+
+
+def own_framework_id(framework_id: str) -> bool:
+    """Whether ``framework_id`` is one of hypergumbo's own words: a shipped
+    framework file's id, an alias of one, or a convention file's id. Any
+    other id in a community file is a word its author chose."""
+    return (framework_id in _FRAMEWORK_ALIASES or framework_id in _CONVENTION_PATTERN_IDS
+            or (get_frameworks_dir() / f"{framework_id}.yaml").exists())
+
+
+def _by_package_use(
+    pattern_def: FrameworkPatternDef, files: "list[FrameworkPatternDef]",
+) -> FrameworkPatternDef:
+    """A definition that is community files alone, marked ``names_only``
+    when every one of ``files`` states the same package and is anchored to
+    it (:func:`anchored_to_package`): then its modules are all of theirs,
+    and its evidence is an import whatever a file says. Otherwise
+    ``pattern_def`` as it is, which runs only when the user names its id
+    (``--frameworks``)."""
+    packages = {f.package for f in files}
+    if len(packages) != 1 or not all(
+            anchored_to_package(f.id, f.package, f.imports) for f in files):
+        return pattern_def
+    modules = list(dict.fromkeys(m for f in files for m in f.imports))
+    return dataclasses.replace(
+        pattern_def, evidence="import", imports=modules, names_only=True)
+
+
+def community_package_definitions() -> "list[FrameworkPatternDef]":
+    """The ``names_only`` definitions the user's channel holds: community
+    files for an id that no shipped file, alias or convention file has and
+    the user has no file of their own for, which state their package and its
+    modules. ``profile.refine_frameworks`` switches one on when the analysed
+    project declares the package and imports it. In id order."""
+    from .catalogue_home import user_channel_files
+    from .yaml_catalogs import declares_community
+
+    ids: "set[str]" = set()
+    for path in user_channel_files("frameworks"):
+        data = read_catalogue_yaml(path, what="framework pattern file")
+        declared = data.get("id")
+        if declares_community(data) and isinstance(declared, str):
+            ids.add(declared)
+    found = []
+    for framework_id in sorted(ids):
+        if own_framework_id(framework_id):
+            continue
+        definition = load_framework_patterns(framework_id)
+        if definition is not None and definition.names_only:
+            found.append(definition)
+    return found
 
 
 def _user_framework_files(
@@ -2021,14 +2169,16 @@ _QUALIFIABLE_MATCH_KEYS = (
 )
 
 
-def _qualified_by(match: dict[str, Any], modules: frozenset[str]) -> bool:
+def _qualified_by(
+    match: dict[str, Any], modules: frozenset[str], called: str | None = None,
+) -> bool:
     """Whether the text a row matched is written qualified by one of
     ``modules`` (``actix_web::get``, ``celery.Task``): the name then comes
-    from the framework without an import of it."""
+    from the framework without an import of it. ``called``, the callee a
+    usage row matched, is read the same way when given."""
     from .profile import _module_match_kind
 
-    for key in _QUALIFIABLE_MATCH_KEYS:
-        text = match.get(key)
+    for text in (called, *(match.get(key) for key in _QUALIFIABLE_MATCH_KEYS)):
         if isinstance(text, str) and any(
             _module_match_kind(text, m) == "prefix" for m in modules
         ):
@@ -2095,7 +2245,13 @@ class _LabelGate:
                 for name in (ctx.metadata or {}).get("bridge_names") or ():
                     self._page_globals.setdefault(name, set()).add(ctx.path)
         self._needs_import: dict[str, tuple[frozenset[str], frozenset[str] | None]] = {}
+        #: a ``names_only`` definition's id -> its modules (lowercased)
+        self._names_only: dict[str, frozenset[str]] = {}
         for pattern_def in pattern_defs:
+            if pattern_def.names_only:
+                self._names_only[pattern_def.id] = frozenset(
+                    m.lower() for m in pattern_def.imports)
+                continue
             if (
                 pattern_def.id in _CONVENTION_PATTERN_IDS
                 or pattern_def.evidence == "dependency"
@@ -2117,9 +2273,12 @@ class _LabelGate:
     ) -> bool:
         """Whether the label ``match`` may be written on a symbol of ``path``
         (in ``language``); ``called`` is the callee a usage row matched."""
+        framework = match.get("framework", "")
+        only = self._names_only.get(framework)
+        if only is not None:
+            return self._takes_the_name_from(only, match, path, language, called)
         if self._evidence is None:
             return True
-        framework = match.get("framework", "")
         needs = self._needs_import.get(framework)
         if needs is None:
             return True
@@ -2139,6 +2298,32 @@ class _LabelGate:
             return True
         name = _matched_name(match, called)
         return name is not None and self._evidence.carries(unit, name, reach)
+
+    def _takes_the_name_from(
+        self, modules: frozenset[str], match: dict[str, Any], path: str,
+        language: str | None, called: str | None,
+    ) -> bool:
+        """The rule for a ``names_only`` definition (community files for a
+        framework hypergumbo does not ship): the label rests on a name the
+        code takes from the package's ``modules``, never on the file merely
+        importing the package.
+
+        Admitted: text written qualified by a module (``pkg.route``), and a
+        name whose root the file itself imports from one (``from pkg import
+        route``; ``from pkg.web import View``). Not admitted: a name reached
+        through a value (``app = pkg.App()`` then ``@app.route``), a name
+        the file renames on import, a row that matched no name of the file,
+        a caller with no import graph, and a language whose names come by
+        convention. A stranger's file then cannot label code that does not
+        use its package by name, however wide its patterns are."""
+        if _qualified_by(match, modules, called):
+            return True
+        if self._evidence is None:
+            return False
+        unit = unit_of(path, language)
+        name = _matched_name(match, called)
+        return (unit is not None and name is not None
+                and self._evidence.binds(unit, name, modules))
 
     def _through_page_global(self, called: str | None, reach: dict[str, int]) -> bool:
         """Whether ``called`` goes through ``window.<name>.`` that a file

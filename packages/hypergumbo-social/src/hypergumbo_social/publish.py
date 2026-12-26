@@ -134,9 +134,9 @@ def prepare(
         text = overlay.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise PublishError(f"cannot read {overlay}: {exc}") from exc
-    validate_overlay(family, text, own_file=True)
+    validate_overlay(family, text, own_file=True, applies_to=applies_to)
     text = plain_data(text)
-    validate_overlay(family, text, own_file=True)
+    validate_overlay(family, text, own_file=True, applies_to=applies_to)
     _scan([("the overlay", text),
            ("applies_to", "\n".join(canonical_bytes(c).decode() for c in applies_to))],
           scan)

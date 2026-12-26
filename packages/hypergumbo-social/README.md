@@ -131,9 +131,10 @@ key is an error until you `unrefuse` it.
 repository you analyse**, which means declared in a manifest *and* imported by
 the code (a framework that is declared but never imported is treated as dev- or
 test-only and dropped before any framework rows run). A file for a framework id
-hypergumbo does not detect, such as an in-house framework, takes effect only
-when you run with `--frameworks <id>`. Pulled files cannot switch detection on
-for themselves. For the same reason, `social evidence dead-code` on a
+hypergumbo does not ship, such as an in-house framework, takes effect when you
+run with `--frameworks <id>`, or by itself when it names its package and the
+repository declares and imports that package; it then labels only names the
+code takes from that package. For the same reason, `social evidence dead-code` on a
 repository that declares the framework but never imports it shows 0 removed:
 that is an honest result, not a failed run.
 

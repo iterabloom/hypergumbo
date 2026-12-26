@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, Mapping, Optional, Sequence, Tuple
 
 import yaml
 from hypergumbo_core.safety_zones import tmp_artifact_dir, tmp_artifact_write_bytes
@@ -182,9 +182,11 @@ VALIDATORS: Dict[str, Callable[[Path], None]] = {
 }
 
 
-def validate_overlay(family: str, text: str, *, own_file: bool = False) -> None:
+def validate_overlay(family: str, text: str, *, own_file: bool = False,
+                     applies_to: Optional[Sequence[Mapping[str, str]]] = None) -> None:
     """Raise :class:`OverlayError` unless ``text`` is a ``family`` overlay that
-    may be shared (``fields.check_fields``) and loads.
+    may be shared (``fields.check_fields``, with the record's ``applies_to``
+    when the caller has one) and loads.
 
     ``own_file`` says the person running this wrote ``text``: only then does the
     error carry the loader's message, which quotes the text it refuses, and
@@ -199,7 +201,7 @@ def validate_overlay(family: str, text: str, *, own_file: bool = False) -> None:
     validator = VALIDATORS.get(family)
     if validator is None:  # pragma: no cover - pinned by test_every_family_has_a_validator
         raise OverlayError(f"no validator for family {family!r}")
-    check_fields(family, text)
+    check_fields(family, text, applies_to)
     refusal: Optional[Exception] = None
     with tmp_artifact_dir(prefix="hg-social-") as tmp:
         path = Path(tmp) / "overlay.yaml"
@@ -216,14 +218,17 @@ def validate_overlay(family: str, text: str, *, own_file: bool = False) -> None:
     raise OverlayError(f"{family} overlay does not load: its family's loader refuses it")
 
 
-def community_text(family: str, payload: str) -> str:
-    """What ``pull`` installs for another person's ``payload``, checked.
+def community_text(family: str, payload: str,
+                   applies_to: Optional[Sequence[Mapping[str, str]]] = None) -> str:
+    """What ``pull`` installs for another person's ``payload``, checked
+    (with the record's ``applies_to``, for a frameworks file that names its
+    own package).
 
     Raises :class:`OverlayError`, whose message holds nothing of ``payload``.
     """
-    validate_overlay(family, payload)
+    validate_overlay(family, payload, applies_to=applies_to)
     text = stamp_community(payload)
-    validate_overlay(family, text)
+    validate_overlay(family, text, applies_to=applies_to)
     return text
 
 
