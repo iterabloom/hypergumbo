@@ -16,8 +16,9 @@ import pytest
 
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.index import symbol_information_kind_values
+from hypergumbo_core.scip.read import adopt_typed_ranges
+from helpers_scip_forms import typed as _typed, varint as _varint
 from hypergumbo_lang_scip_java.translate import (
-    adopt_typed_ranges,
     collapse_generated_members,
     declare_top_level_functions,
     drop_parameters_and_locals,
@@ -28,23 +29,6 @@ from hypergumbo_lang_scip_java.translate import (
 _gen: Any = scip_pb2
 KIND = symbol_information_kind_values()
 PKG = "scip-java maven . . "
-
-
-def _varint(value: int) -> bytes:
-    out = bytearray()
-    while True:
-        byte = value & 0x7F
-        value >>= 7
-        if value:
-            out.append(byte | 0x80)
-        else:
-            out.append(byte)
-            return bytes(out)
-
-
-def _typed(field: int, values: List[int]) -> bytes:
-    body = b"".join(_varint((n << 3) | 0) + _varint(v) for n, v in enumerate(values, 1) if v)
-    return _varint((field << 3) | 2) + _varint(len(body)) + body
 
 
 def _occurrence(symbol: str, rng: List[int], *, roles: int = 0,
@@ -110,26 +94,6 @@ class TestTypedRanges:
         first = index.documents[0].occurrences[0]
         assert list(first.range) == [0, 6, 12]
         assert list(first.enclosing_range) == [0, 0, 2, 1]
-
-    def test_a_typed_range_wins_over_a_deprecated_one(self) -> None:
-        occ = _gen.Occurrence(symbol="s", range=[9, 9, 9])
-        parsed = _gen.Occurrence()
-        parsed.ParseFromString(occ.SerializeToString() + _typed(8, [1, 2, 3]))
-        doc = _gen.Document(relative_path="a.java")
-        doc.occurrences.add().CopyFrom(parsed)
-        index = _index(doc)
-        adopt_typed_ranges(index)
-        assert list(index.documents[0].occurrences[0].range) == [1, 2, 3]
-
-    def test_an_unknown_field_that_is_not_a_range_is_left_alone(self) -> None:
-        parsed = _gen.Occurrence()
-        parsed.ParseFromString(_gen.Occurrence(symbol="s").SerializeToString()
-                               + _varint((12 << 3) | 0) + _varint(5))
-        doc = _gen.Document(relative_path="a.java")
-        doc.occurrences.add().CopyFrom(parsed)
-        index = _index(doc)
-        assert adopt_typed_ranges(index) == 0
-        assert not len(index.documents[0].occurrences[0].range)
 
     def test_an_occurrence_with_no_position_is_dropped_and_counted(self) -> None:
         doc = _gen.Document(relative_path="a.java")

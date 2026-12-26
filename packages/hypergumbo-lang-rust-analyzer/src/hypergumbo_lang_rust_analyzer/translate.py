@@ -105,10 +105,10 @@ from typing import Callable, Iterable, List, Optional
 
 from hypergumbo_core.analyze.base import make_symbol_id
 from hypergumbo_core.ir import Edge, Symbol
-from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.edges import scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols
+from hypergumbo_core.scip.read import read_index
 from hypergumbo_core.scip.resolve import MonikerResolver
 from hypergumbo_lang_mainstream.rust_scip import (
     compute_rust_stable_id_from_source,
@@ -246,8 +246,7 @@ def translate_scip_to_hg(
     the raw signal and ``deduplicate_edges`` is the only place the
     dedup rule lives).
     """
-    index = scip_pb2.Index()
-    index.ParseFromString(scip_bytes)
+    index = read_index(scip_bytes)
     symbols = reassign_rust_stable_ids(
         refine_rust_kinds(scip_index_to_symbols(index)), source_reader,
     )
