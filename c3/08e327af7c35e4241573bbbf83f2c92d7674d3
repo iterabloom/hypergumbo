@@ -1,0 +1,43 @@
+Original commit body from 2414474ce7047ad00be92a7b35ed757f918874ae:
+
+Follows the landing of `hypergumbo-social` on `dev`. Everything here is in the unreleased social package except one fix in core's framework loader.
+
+## What it adds
+
+**Retractions are honoured** (ADR-0069 answer 3). A retraction withdraws the assertions and evidence records it names that its own signing key signed, and nobody else's. `social pull` reads `retractions/` from every mirror and Git source and keeps them in the store. A withdrawn assertion is not installed whatever follow, adoption or policy says, and its installed file is removed, unless the reader vouched for that file (it is then kept and reported). Withdrawn evidence is neither counted nor shown. A retraction is final. Its reason is a word of a closed list, never a sentence. The relay accepts retractions (8 KiB, counted against the author's daily cap for assertions). There is no command to publish one yet.
+
+**The key files say which is private.** `social init` writes `identity.private.key` and, beside it, `identity.public.key` (a copy for people; no command reads it back, and it is written through the replace-whole wrapper, so a link planted at that name is replaced, not followed). A folder that holds a key under the old name `identity.key` is refused with the `mv` command to run: hypergumbo never moves a key file.
+
+**`social pull` offers once to follow the project's key** (owner ruling, 2026-12-24). Asked by the first pull that finds the follow list empty, only of a person at a terminal, Enter means no, remembered either way. It is not a default: ADR-0069 and `lists.py` say why.
+
+**Beside a key's new work, what else it has on record** (same ruling: no number per key; the acts are shown). `pull` and `suggest` list the assertions a person's keys withdrew and those one of the reader's evidence keys contradicted. Nothing counts or ranks them.
+
+## Fixes
+
+- **A community frameworks file no longer drops the shipped `evidence:` and `imports:`.** The merge rebuilt the definition from id, language and patterns; for a file-convention framework (nextjs, nuxt, remix, sveltekit) the label gate then asked for an import that never exists, which removes matches of the shipped rows. The second member of the invariant "a community file adds and never replaces"; the first (I/O rows) merged earlier.
+- **A retraction no longer keeps a vouched-for file whose author the reader unfollowed.** Found by reading the retraction code before this pull request: a record from the network was the reason a file stayed.
+
+## Tests
+
+- Retractions: the worker's 27 tests, plus eight of mine: seven records that are not the author's valid retraction (another signer under the author's name, the target changed after signing, a stranger's record in the author's folder, one stored among the assertions, one larger than the cap, a link to the real one, a retraction of the retraction), each with the rightful retraction as its control, and the unfollow case.
+- The offer: each case where the question is not put also shows it put when the one condition changes.
+- The frameworks fix runs over every shipped definition that sets `evidence:` or `imports:`.
+- A test turns red at core's next release until the social package's minimum core version follows it (core on `dev` still carries 11.5.2, so there is no number to pin yet).
+
+## Evidence
+
+Pre-PR run with the final checks, 2026-12-25, verdict DONE at 23:35Z, on this branch stacked on the landing branch's tip (the tree this pull request has once the landing is on `dev`):
+
+- 2,223 affected test files: 55,471 passed, 13 skipped, 31 xfailed, 0 failed; changed source files at 100% coverage.
+- Every package alone at 100% coverage (`check-package-coverage --serial`, ten packages); the tests no package owns pass.
+- Self-claims: 37 claims unchanged on the default map and on the typed (scip-python) map; self-tree validation and test-only reachability pass. `social pull` now writes the follow list and the offers file, and stays inside its declared zones.
+- After that run the branch was rebased onto `dev` (the landing had merged): the diff against the tested tip `68f04fb70` is tracker data only, 0 other files.
+- Mutants, each run against its own test file and each caught: the retraction fix reverted (1 test fails); a record at the wrong path read (1); an oversized record read (2); a linked record read (1); any key withdraws any record (2); the public key written through a link (1); the frameworks merge rebuilding the definition (25); the offer put without a terminal (1), not remembered (8), put to a reader who refuses the key (1) or follows someone (1); the on-record lines counting anybody's evidence (1), listing every person's assertions (1), taking any evidence for a contradiction (1).
+
+## Not in this pull request
+
+- README text for retractions, the key files, the offer and the on-record lines: proposed to the owner, not applied. Only the relay sentence the code made false is changed.
+- No command publishes a retraction.
+- The four other catalogue families of the community-replaces-shipped invariant (library signatures, taint sources, taint sinks, function summaries) have tests of their own already; nothing changed there.
+
+Addresses INV-vijat-pinif-puhud-razaf-bimid-mudaf-risin-zovub (the frameworks member).
