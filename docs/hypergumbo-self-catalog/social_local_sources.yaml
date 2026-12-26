@@ -35,3 +35,4 @@ sources:
         - _cmd_unadopt
         - _cmd_policy
         - _cmd_dead_code
+        - _cmd_schedule

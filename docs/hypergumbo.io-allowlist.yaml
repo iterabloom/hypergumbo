@@ -1117,6 +1117,7 @@ modules:
       - social adopt
       - social unadopt
       - social pull
+      - social schedule on|off
       purpose: 'user_config wrapper: catalogue-home directories ($XDG_CONFIG_HOME/hypergumbo
         or --home; INV-kuroj). SOCIAL: make <catalogue home>/social with mode 0700 where missing
         (init and the lists), and the family''s channel directory in the catalogue home, io_primitives.d
@@ -1139,7 +1140,8 @@ modules:
       - social adopt
       - social unadopt
       - social init (identity.public.key)
-      - social pull (offers.toml, and follows.toml when the one-time question is answered yes)
+      - social pull (offers.toml when a one-time question is answered, and follows.toml when the project-key one is answered yes)
+      - social schedule on|off (offers.toml)
       purpose: 'SOCIAL: user_config wrapper: write the whole new file to a sibling with the
         suffix .tmp. The file is one of the lists follows.toml, refused.toml, adopted.toml,
         relays.toml, sources.toml, offers.toml in <catalogue home>/social (lists._write_table
@@ -1165,7 +1167,8 @@ modules:
       - social adopt
       - social unadopt
       - social init (identity.public.key)
-      - social pull (offers.toml, and follows.toml when the one-time question is answered yes)
+      - social pull (offers.toml when a one-time question is answered, and follows.toml when the project-key one is answered yes)
+      - social schedule on|off (offers.toml)
       purpose: 'SOCIAL: user_config wrapper: move the .tmp file over the file, so a reader
         sees the old one or the new one, never half of one; a symlink at that name is replaced,
         not written through'

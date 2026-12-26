@@ -24,12 +24,16 @@ QUESTION = "Follow the project's key? [y/N] "
 
 
 class _Asked:
-    """Stands for the person: records each question and gives the answer."""
+    """Stands for the person: records each time THIS question is put and
+    gives the answer. The first pull at a terminal also asks about scheduled
+    pulls (``test_scheduled_pull.py``); that one is answered with Enter."""
 
     def __init__(self, answer):
         self.answer, self.prompts = answer, []
 
     def __call__(self, prompt):
+        if prompt != QUESTION:
+            return ""
         self.prompts.append(prompt)
         if isinstance(self.answer, BaseException):
             raise self.answer
@@ -56,6 +60,14 @@ def _followed():
     return [(f.key, f.label) for f in lists.read_follows(follows_path())]
 
 
+def _answers():
+    """What is remembered, leaving out the other question's answer."""
+    if not offers_path().exists():
+        return {}
+    return {name: answer for name, answer in lists.read_offers(offers_path()).items()
+            if name != lists.OFFER_SCHEDULED_PULL}
+
+
 def test_the_key_is_a_public_key():
     assert is_public_key_hex(lists.PROJECT_KEY)
 
@@ -77,7 +89,7 @@ def test_anything_but_yes_declines_and_is_remembered(answer, pull):
     asked, out = pull(answer)
     assert asked.prompts == [QUESTION] and "not followed" in out
     assert _followed() == []
-    assert lists.read_offers(offers_path()) == {lists.OFFER_PROJECT_KEY: "no"}
+    assert _answers() == {lists.OFFER_PROJECT_KEY: "no"}
     asked, out = pull("y")
     assert asked.prompts == [] and _followed() == []
 
@@ -95,7 +107,7 @@ def test_a_reader_who_follows_someone_is_not_asked(pull):
     other = new_identity()
     assert cli.main(["follow", other.public_key_hex]) == 0
     asked, _ = pull("y")
-    assert asked.prompts == [] and not offers_path().exists()
+    assert asked.prompts == [] and _answers() == {}
     assert _followed() == [(other.public_key_hex, "")]
     # Control: with the list empty, the first pull asks.
     assert cli.main(["unfollow", other.public_key_hex]) == 0
@@ -106,7 +118,7 @@ def test_a_reader_who_follows_someone_is_not_asked(pull):
 def test_a_reader_who_refuses_the_key_is_not_asked(pull):
     assert cli.main(["refuse", lists.PROJECT_KEY]) == 0
     asked, _ = pull("y")
-    assert asked.prompts == [] and _followed() == [] and not offers_path().exists()
+    assert asked.prompts == [] and _followed() == [] and _answers() == {}
     # Control: un-refused, the question is put.
     assert cli.main(["unrefuse", lists.PROJECT_KEY]) == 0
     asked, _ = pull("y")
@@ -144,8 +156,7 @@ def test_a_row_that_is_no_answer_is_no_answer(xdg, pull):
     assert lists.read_offers(offers_path()) == {"something-else": "yes"}
     asked, _ = pull("n")
     assert asked.prompts == [QUESTION]
-    assert lists.read_offers(offers_path()) == {
-        lists.OFFER_PROJECT_KEY: "no", "something-else": "yes"}
+    assert _answers() == {lists.OFFER_PROJECT_KEY: "no", "something-else": "yes"}
 
 
 def test_is_terminal_asks_both_ends(monkeypatch):
