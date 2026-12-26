@@ -1,0 +1,66 @@
+Original commit body from 9a6454cfb4924e10f829c69c44dcc27bf45d9d97:
+
+Lands the `hypergumbo-social` package and the core changes it rests on, on `dev`, unreleased. The owner agreed to this placement on 2026-12-25 ("on dev now, unreleased").
+
+72 commits (58 non-merge), 334 files, +17,394 / -435. It merges by merge commit: replaying the commits one by one conflicts in `CHANGELOG.md`.
+
+## What it adds
+
+**A new optional package, `packages/hypergumbo-social` (51 files, not in any release list).** Sharing catalogue overlays as signed records, with no account:
+- person and agent keys, delegations, envelopes that sign the UTC day;
+- `publish` (an overlay's data, never its comments), `pull`, `sources` (plain Git repositories, no onion address needed), a relay;
+- assertions that state where they hold, evidence records, a secret scan, an install policy, `suggest` and `adopt` (ADR-0069, accepted 2026-12-20);
+- `refuse KEY`: a refused key's overlays never install and its evidence never counts;
+- a field allowlist per shared catalogue family, and no free text outside the payload or in an error;
+- `social dead-code` and `evidence dead-code`: the child starts in no repository, each command that names a repository declares it as the analysis root, and `git` is started by its resolved path.
+
+**In hypergumbo-core (29 non-catalogue files):**
+- installed packages can add a `hypergumbo` subcommand through the `hypergumbo.commands` entry-point group (`plugin_commands.py`); built-in commands win;
+- the `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder, and a file that declares `provenance: community` only adds;
+- `dead-code-maybe` names what each installed community framework file keeps alive (`community_framework_effects.py`; JSON schema 0.8.0);
+- a shipped pydantic framework file: validators and serializers are no longer reported dead;
+- `profile.declared_dependency_names(repo)`;
+- a community I/O file's withheld completeness grants are reported as a count and a path, never by module name (verify-claims report schema 3.4);
+- eight new safety-zone wrappers (`user_out_write_bytes`, `user_out_rename`, `tmp_artifact_copy`, `tmp_artifact_copytree`, `user_config_mkdir`, `user_config_publish`, `user_config_create_private`, `user_config_unlink`); every file the social package and the relay write goes through one.
+
+**Licensing:** the 201 shipped catalogue `.yaml` files move to ODbL-1.0, their entries to DbCL-1.0; code stays AGPL-3.0-or-later. `LICENSING.md`, both license texts in the package, `scripts/license-headers` and a test hold it.
+
+**Self-analysis data:** the I/O allowlist lists the social package's sites (each `purpose` begins `SOCIAL:`, each note says agent-reviewed and not yet checked by the owner); cryptography grants at six class slots, and `socket.socket`, `threading.Thread` and `http.server` declarations, in `docs/io-primitives-overlays/hypergumbo-self.yaml`. A commit that put the standard-library rows in the shipped `python.yaml` is on the branch and is undone by the commit after it: rowing `http.server`'s constructors alone made a "never sends" claim on a small server read confirmed.
+
+**CI:** the scheduled runs install `hypergumbo-social` and measure its coverage; `check-package-coverage` checks it alone; a test keeps every release list from naming it until all of them do.
+
+**Tests made independent of the machine:** the forced-push test sets its own mirror policy; the wheel test checks the wheel's configuration and builds nothing.
+
+## Inside the security claims (owner ruling, 2026-12-25)
+
+The typed self-map gate, run on this branch for the first time, read two self-claims as violated with the package in the tree. One was right: `social evidence dead-code REPO --via-tor` sends a record derived from REPO. The owner ruled that the package stays inside the claims, with declared zones and reworded claims, and approved the wording.
+
+- **Three declared zones**, wrappers in `hypergumbo_social/zones.py` (core may not name the package): `social_record_send`, `social_nested_run`, `social_mirror_fetch`. Each refuses before it sends or launches: an unverifiable record, a non-onion address, a seed view outside five, a git subcommand outside four. No other module of the package imports a sending or launching library (the SOCKS client and the relay aside); a test holds it.
+- **The commands are declared sources, with twelve claims**: the raw boundaries per group of commands, and one claim for every zone a group is not permitted. Measured: a claim that prohibits `network` does not see a crossing into a declared zone.
+- **`repo-content-no-network` and `repo-content-no-subprocess` state the exception in their own text.**
+- **`SECURITY.md`** is regenerated, says the social commands are covered and the relay is not, and builds its sentence about the typed map's verdicts from the typed snapshot. The package's README no longer says nothing from an analysed repository is sent; it lists what an evidence record carries.
+- **A test builds two repositories that differ in every name and in all content and agree in counts**, and requires byte-identical evidence records at all five disclosure levels.
+- **Both verdict snapshots are re-recorded**: 37 claims, all `confirmed_with_caveats` on the default map and on the typed map; the 25 existing verdicts are unchanged on the default map, and on the typed map `repo-content-no-network` keeps its verdict and gains the `user_supplied_sanitizer` caveat (its four flows go through the send zone).
+
+Also found by that gate and fixed here: the self-analysis overlay named `socket.socket` and the server class only as the default map labels them (23 claims read inconclusive on the typed map); a root test now holds each type-keyed overlay entry to its typed-map label. Two functions only tests called left the package.
+
+## Not in this pull request
+
+- No `social retract` command, and retractions are not yet honoured at pull (next pull request, with the key-file names).
+- `hypergumbo-social` declares `hypergumbo-core >= 11.1.0` but uses wrappers newer than released 11.5.2: the minimum has to rise before the package is released.
+- `user_config_unlink` checks the path by name and follows no symlink.
+- The relay program (`hypergumbo-social-relay`) is not covered by the self-claims; three I/O allowlist notes about it still carry an open zone question.
+- `scripts/check-allowlist-commands` still leaves the package out; a declarations test checks its command lists against the claims' groups.
+- Shared free text: stage 1 of three is here (Addresses WI-hudap; the item stays open).
+
+## Evidence
+
+Pre-PR run with the final checks, 2026-12-25, verdict DONE at 21:03Z on tip `bb4f81ffa` (it then added the architecture and manifest commits):
+
+- A first run on `9856426ae` ran the 2,220 affected test files: 55,359 passed, 7 failed. Both causes are fixed in this branch (`01c017f18`: a launch-site table named the old function; `bb4f81ffa`: a test passed its child an import path over the kernel's 128 KiB limit). The second run re-ran what those fixes touch and what the first run could not vouch for: 3,605 passed.
+- Every package alone at 100% coverage (`check-package-coverage --serial`, ten packages, `hypergumbo-social` among them); the tests no package owns: 3,795 passed, 3 skipped.
+- Self-claims on the default map: 37 claims unchanged, all `confirmed_with_caveats`.
+- Typed self-map (scip-python, 14,261 of 14,443 Python method calls typed): self-tree validation, test-only reachability and the self-claims all pass; 37 claims unchanged. This gate failed on the branch before the security-claims work above.
+- Line citations 0 off; `check-io-allowlist` OK (408 sites, 350 entries); `check-claims-coverage` passes.
+
+Not run: the each-package-alone stage for libraries CI lacks (the change adds no such import).
