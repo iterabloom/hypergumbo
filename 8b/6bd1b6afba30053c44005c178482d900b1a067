@@ -1,0 +1,65 @@
+Original commit body from 39c8fd5fab3929661632cc14a1a081c4be3c83c4:
+
+Addresses INV-vujaf-fotig-tavib-jazob-kuhoh-kukah-zudif-fojuj. Addresses the last three of the four queued "social invariants as property tests".
+
+## The defect
+
+A `provenance: community` library-signature file could make a verdict cleaner, which ADR-0061 ruling 2 forbids. Found by probing each way a community row might remove a finding or an uncertainty:
+
+```python
+import copy
+
+def main(handle):
+    out = copy.copy(handle)
+    out.write('x')
+```
+
+| catalogue file in `library_signatures.d/` | "writes nothing to the file system" | exit |
+|---|---|---|
+| none | confirmed with caveats (`unknown_receiver_scope`, `untyped_receiver`) | 3 |
+| community: `copy.copy: io.StringIO` | **confirmed, no caveat** | **0** |
+| the same rows as the user's own file | confirmed | 0 |
+
+A taint claim did the same. The row types the receiver, the call leaves the untyped-receiver population, and the caveats that qualified the clean verdict went with it. The object copied may be an open file. Such a file passes hypergumbo-social's field allowlist, so `social pull` installs it.
+
+ADR-0061 ruling 2 lists "a library signature that types a receiver" among rows that remove an uncertainty, exempted the family on one measurement, and says a family later shown to remove a finding gets the withholding.
+
+## The fix
+
+The adding half stays: the receiver is typed and the catalogue is asked what its calls do (typed as a socket by a community row, a `sendall` is found and the claim is violated). The removing half is withheld: a clean verdict, on either arm, with a method call on a receiver of a type a community file gives carries a new caveat, `community_typed_receiver` (exit 3), with the count, the denominator, the method names and the files. With the file the middle row above now reads confirmed with caveats, exit 3.
+
+- `library_signatures.community_result_types(lang)`: the types that rest on a community row in effect, in any of the four sections, and every type reached from one through a row of any tier. The loader keeps, per row, the community file that supplied it.
+- `verify_claims.community_typed_receiver_scope`: counts method calls whose external target's module slot spells such a type (the row's value as python, java, kotlin, swift, objc and rust write it; under the import path as go writes it).
+- The help's caveat list, `docs/VERIFY-CLAIMS-SCOPE.md` (and its shipped copy), `docs/CATALOGUES.md` and ADR-0061's bullet say the same.
+
+**What the caveat claims:** that the receiver's type is one a community file gives, not that the file is what typed it. The edge records the type and not the row, so a receiver the code's own constructor typed the same way is counted too. The sentence names the files and how to vouch for one. It affects shipped community signature files as well (`python-django`, `python-stdlib-dropins`, `swift-xctest`): a clean verdict on a repository with method calls on receivers of the types those files give now carries the caveat.
+
+## Property tests
+
+1. **No community row, in any family, moves a verdict toward confirmed** (core). Community files drawn from a pool of 250-odd rows across seven families, on five small repositories whose claims start at every level of violated < inconclusive < confirmed with caveats < confirmed: 25 draws of up to six rows, and each family whole on every repository. Controls: a signature, a sanitizer and an I/O row as the user's own files do clean a verdict. Outside the suite, 600 further draws of up to eight rows found no cleaner verdict.
+2. **A rounded count passes a policy rule only where every value in its range would**, and rounding never hides a lost true finding (social).
+3. **A refused key takes no part in what pull installs**: pull installs exactly what it installs when the refused keys signed nothing and are on no list (social).
+
+Arrival order, the fourth, is already held by `test_retractions.py`.
+
+## How the tests can fail
+
+- The fix: 11 mutants, 11 caught (go's import path not read; either arm not attached; in-repo targets counted; function calls counted; no chain; chain owner matched by prefix; the user's own rows counted; a community row displacing; tuple positions not split; one section only).
+- The properties: 10 mutants, 10 caught (a floor read at a range's high end, a ceiling at its low end, a lost finding counted from three: three runs each; a refused witness's evidence counting; install not asking about refused keys; refused read from the signing key alone; the new caveat off on each arm; a community sanitizer made a barrier; a community I/O row examining a call). One further mutant makes no difference at the level of `pull` (the policy admitting a refused key's assertion: install refuses it again); `test_refused.py` holds that line directly.
+- One site counted from a real run of each of the seven analyzers that read library signatures, none without the file, none with the same rows as the user's own.
+
+## Evidence
+
+Pre-PR gate run on the branch tip (`scripts/prepr` with the final checks and the self-claims check), verdict DONE at 06:07Z on 2026-12-26:
+- self-selected tests (2,227 test files): 55,643 passed, 13 skipped, 31 xfailed;
+- I/O allowlist OK (408 sites in 350 reviewed entries); claims coverage OK; self-claims unchanged (37 claims, 37 confirmed_with_caveats);
+- typed self-map PASS (no new test-only-reachable callable; Python method calls typed: 14,320 of 14,502);
+- `check-package-coverage --serial`: ten package test trees, each alone, passed; `tests/` and `packages/hypergumbo/tests`: 3,795 passed, 3 skipped;
+- not run, by the gate's own decision from the change: the each-package-alone stage for libraries CI lacks (the change adds no import of numpy, torch or sentence_transformers).
+
+## Not asserted
+
+- That the caveat fires only for receivers a community row typed (it counts every receiver of such a type).
+- Chains through the repository's own code: a value typed by a community row, passed to a function of the repository whose declared return type is then used, is typed by that declaration.
+- Languages beyond the seven analyzers tested; scala reads java's rows and was not run.
+- The general property is shown by draws from a finite pool on five small Python repositories, not proved.
