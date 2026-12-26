@@ -1,0 +1,29 @@
+Original commit body from d8e975050f3a7e7bf39b5e178448ec7bf4fd6187:
+
+Addresses WI-hudap-japav-tanid-sadib-jimif-nomal-zinar-tusuj (stage 3 of 3: the close condition's test).
+
+## What this adds
+
+One test file, `packages/hypergumbo-social/tests/test_shared_text_reaches_no_output.py` (45 tests), and a changelog line. No source change.
+
+For each of the eight families that can be shared, a file holds a numbered marker in **every** position where the field allowlist lets an author write a name or a pattern. The positions are derived from the allowlist itself (`fields.FIELDS`: each scalar that is not a closed vocabulary), and a test holds that the marked files cover exactly that set, so a key added to the allowlist without a marker fails here.
+
+The files are signed and pulled with `social pull`; then 24 commands run on a repository that uses none of the names: `survey`, `sketch`, `explain`, `search`, `routes` (text, json), `symbols`, `slice` (entry list and a slice), `compact`, `io-boundaries` (text, json), `verify-claims` (text, json), `dead-code-maybe` (text, json), `repeat-finder`, `test-coverage`, `jank`, and `social suggest`, `pull`, `following`, `dead-code`. No marker is in what they print, in the files they write, or in those files' names. Each command's exit code is pinned and each must print something.
+
+Library signatures get a marked file per language beyond Go's (java, rust, kotlin, objc, swift, python), with a source file of each language in the repository.
+
+## How the test can fail
+
+- **Reach.** Every marked file is installed by pull; `verify-claims` lists every one among the community files it loaded; the survey holds a file of each language; and when the repository itself calls a marked I/O function, `io-boundaries` prints the marker and "writes nothing to the file system" reads violated.
+- **Mutants, both caught:** `pull` printing an installed file's text; `verify-claims`' list of loaded community files carrying file text (caught in the JSON form).
+- **Refused positions:** 32 cases (notes, a description, a date in words, an unknown key, in each family) through `social pull`: none installed, neither the marker nor the words printed, and the same file without the line is installed.
+
+## Evidence
+
+`scripts/prepr` on `d4287a35f`: DONE. Self-selected run 260 passed; I/O allowlist OK (408 sites, 350 entries); claims coverage OK. Not run: self-claims and the typed self-map (no source change), the per-package final checks.
+
+## Not asserted
+
+- A name or a pattern can still spell words; the allowlist bounds the alphabet and the length, not the meaning.
+- A file copied into the catalogue home by hand (not pulled) is outside this test; core's own rules for a community file (stage 2) cover it.
+- `explain` has no JSON form to check.
