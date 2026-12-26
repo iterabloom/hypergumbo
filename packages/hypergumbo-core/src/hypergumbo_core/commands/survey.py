@@ -1089,6 +1089,7 @@ def run_survey(
     behavior_map["metrics"] = compute_metrics(
         all_nodes, all_edge_dicts, profile=behavior_map.get("profile"),
         framework_patterns=framework_pattern_counts,
+        answered_stubs=behavior_map["superseded_stubs"]["edges"],
     )
 
     # Detect and store entrypoints (computed from symbols, persisted for convenience)

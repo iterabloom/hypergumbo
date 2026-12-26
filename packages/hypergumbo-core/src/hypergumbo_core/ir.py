@@ -2348,9 +2348,15 @@ def _names_call_site_homes(edge: "Edge") -> bool:
     external the call reaches. An ``imports`` edge names the header itself and
     a ``module_attr_ref`` its namespace: those slots ARE the target.
     """
+    return module_slot_lists_call_site_homes(edge.edge_type, edge.dst)
+
+
+def module_slot_lists_call_site_homes(edge_type: str, dst: str) -> bool:
+    """:func:`_names_call_site_homes` for a reader that holds the two fields,
+    not the record (a serialised edge): the same answer from the same test."""
     return (
-        edge.edge_type in call_family_edge_types()
-        and edge.dst.split(":", 1)[0] in _CALL_SITE_HOME_LANGUAGES
+        edge_type in call_family_edge_types()
+        and dst.split(":", 1)[0] in _CALL_SITE_HOME_LANGUAGES
     )
 
 
