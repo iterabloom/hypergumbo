@@ -56,11 +56,20 @@ The test is what a row can do, not which family it belongs to.
 - **Built-in rows and your rows take full effect.** When your row removes a
   finding, the verdict still carries the existing user-supplied-sanitizer caveat
   (exit 3).
-- **Community `library_signatures` rows are disclosed, not withheld.** Typing a
-  receiver is in the second column because it can shrink the untyped-receiver
-  disclosures, but measured on the Django application the shipped community
-  signatures were written for, they added flows and made no verdict or caveat
-  set cleaner.
+- **A community `library_signatures` row types a receiver, and a clean verdict
+  says so.** Typing a receiver is in the second column because it takes the
+  calls on that receiver out of the untyped-receiver disclosures. Measured on
+  the Django application the shipped community signatures were written for,
+  they added flows and made no verdict or caveat set cleaner. A row can do it
+  all the same: with `copy.copy: io.StringIO` in a community file, "writes
+  nothing to the file system" went from `confirmed` with caveats (exit 3) to a
+  bare `confirmed` (exit 0), and a taint claim did the same. So the adding
+  half stays (the receiver is typed, and the catalogue is asked what its calls
+  do), and the removing half is withheld: a clean verdict with a method call
+  on a receiver of a type a community file gives carries
+  `community_typed_receiver`, which counts those calls and names the files.
+  The edge records the receiver's type and not the row that gave it, so the
+  caveat counts every receiver of such a type.
 - **`frameworks` and `dataflow_patterns` rows are disclosed, not withheld.**
   Measured with every community file in both families removed, on five
   repositories using the frameworks they describe: no verdict, flow or caveat

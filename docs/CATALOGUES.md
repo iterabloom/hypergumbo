@@ -34,10 +34,13 @@ a call count as examined, and its `module_completeness` grants and
 community taint sanitizer is not a barrier (the flow is reported and names it,
 `withheld_community_sanitizer`); a community terminating summary never closes
 a taint branch (`withheld_community_summary`); a community sink's
-`trust_level: trusted` is withheld (`withheld_community_trust`). Community `frameworks`,
-`dataflow_patterns` and `library_signatures` rows are disclosed rather than
-withheld: measured with every one of them removed, they made no verdict
-cleaner, only added structure and flows.
+`trust_level: trusted` is withheld (`withheld_community_trust`); a community
+`library_signatures` row still types a receiver, but a clean verdict then says
+that calls rest on that file (`community_typed_receiver`, exit 3), as it would
+have said the receiver was untyped. Community `frameworks` and
+`dataflow_patterns` rows are disclosed rather than withheld: measured with
+every one of them removed, they made no verdict cleaner, only added structure
+and flows.
 
 **A file's tier is its own `provenance:` line**, never the directory it sits
 in or the flag that named it. A community file you copy into your config home,

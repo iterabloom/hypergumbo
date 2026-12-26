@@ -68,7 +68,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 _DIR = Path(__file__).parent / "library_signatures"
 
@@ -150,8 +150,22 @@ def _community_companions(lang: str) -> "list[Path]":
     return found
 
 
+#: The sections of a row file that give a type (WI-himim, WI-jikik): every one
+#: of them can type a receiver.
+SECTIONS: tuple[str, ...] = (
+    "signatures", "package_variables", "tuple_returns", "member_types",
+)
+
+
 def _load_section(lang: str, section: str) -> dict[str, str]:
-    """The parent's rows (:data:`ROW_PARENTS`), then built-in rows, then
+    """The rows of one section that are in effect; see :func:`_layered`."""
+    return {key: value for key, (value, _file) in _layered(lang, section).items()}
+
+
+def _layered(lang: str, section: str) -> "dict[str, tuple[str, Optional[Path]]]":
+    """``key -> (type, the community file that supplied it or None)``.
+
+    The parent's rows (:data:`ROW_PARENTS`), then built-in rows, then
     community rows that only ADD, then the user's rows.
 
     ADR-0061 ruling 2: a community row never displaces a built-in one, so it
@@ -170,14 +184,18 @@ def _load_section(lang: str, section: str) -> dict[str, str]:
     from hypergumbo_core.catalogue_home import user_channel_files
     from hypergumbo_core.yaml_catalogs import declares_community, read_catalogue_yaml
 
+    def vouched(path: "Path") -> "dict[str, tuple[str, Optional[Path]]]":
+        return {key: (value, None) for key, value in _rows_from(path, section).items()}
+
     parent = ROW_PARENTS.get(lang)
-    out: dict[str, str] = _load_section(parent, section) if parent else {}
+    out: "dict[str, tuple[str, Optional[Path]]]" = (
+        _layered(parent, section) if parent else {})
     path = _DIR / f"{lang}.yaml"
     if path.is_file():
-        out.update(_rows_from(path, section))
+        out.update(vouched(path))
     for companion in _community_companions(lang):
         for key, value in _rows_from(companion, section).items():
-            out.setdefault(key, value)
+            out.setdefault(key, (value, companion))
     own: "list[Path]" = []
     for user_file in user_channel_files("library_signatures"):
         data = read_catalogue_yaml(user_file, what=_WHAT)
@@ -185,12 +203,66 @@ def _load_section(lang: str, section: str) -> dict[str, str]:
             continue
         if declares_community(data):
             for key, value in _rows_from(user_file, section).items():
-                out.setdefault(key, value)
+                out.setdefault(key, (value, user_file))
         else:
             own.append(user_file)
     for user_file in own:
-        out.update(_rows_from(user_file, section))
+        out.update(vouched(user_file))
     return out
+
+
+def _result_types(section: str, value: str) -> "list[str]":
+    """The types one row's value names: one, or a tuple's positions."""
+    if section == "tuple_returns":
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return [value]
+
+
+def community_result_types(lang: str) -> "dict[str, tuple[Path, ...]]":
+    """``type -> the community files it rests on``, for every type a receiver
+    can come to hold through a community row in effect (ADR-0061 ruling 2).
+
+    A row that types a receiver does two things. It lets the catalogue be
+    asked what the calls on that receiver do, which can only add a finding.
+    And it takes those calls out of the untyped-receiver disclosures that
+    qualify a clean verdict, which makes the verdict cleaner: with
+    ``copy.copy: io.StringIO`` from a community file, "writes nothing to the
+    file system" read ``confirmed`` where it had read ``confirmed`` with
+    caveats. ``verify_claims.community_typed_receiver_scope`` reads this map
+    to keep the disclosure.
+
+    WHICH TYPES. Those a community row in effect names as its result, in any
+    section (:data:`SECTIONS`), and then every type reached FROM one of them
+    through a row of any tier: with a community ``lib.open: lib.Handle`` and a
+    built-in ``lib.Handle.stream: lib.Stream``, a receiver typed
+    ``lib.Stream`` rests on the community row too. A row is keyed by its
+    owner type followed by ``.`` or ``::`` and a member.
+
+    Not cached: a caller asks once per language per run, and the files under
+    the user's channel change between runs of one process (tests, a pull).
+    """
+    rows: "list[tuple[str, list[str], Optional[Path]]]" = []
+    for section in SECTIONS:
+        for key, (value, community_file) in _layered(lang, section).items():
+            rows.append((key, _result_types(section, value), community_file))
+    found: "dict[str, set[Path]]" = {}
+    for _key, types, community_file in rows:
+        if community_file is not None:
+            for name in types:
+                found.setdefault(name, set()).add(community_file)
+    changed = True
+    while changed:
+        changed = False
+        for key, types, _file in rows:
+            owners = [t for t in found if key.startswith((t + ".", t + "::"))]
+            if not owners:
+                continue
+            files = set().union(*(found[t] for t in owners))
+            for name in types:
+                if not files <= found.get(name, set()):
+                    found.setdefault(name, set()).update(files)
+                    changed = True
+    return {name: tuple(sorted(files)) for name, files in sorted(found.items())}
 
 
 @lru_cache(maxsize=None)
