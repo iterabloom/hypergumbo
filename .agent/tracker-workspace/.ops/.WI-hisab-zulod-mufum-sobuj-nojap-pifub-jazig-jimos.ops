@@ -32,3 +32,10 @@
     priority: 3  # 14b7
   remove:  # 14b7
     tags: [someday]  # 14b7
+- op: discuss  # 93db
+  at: '2026-12-26T08:01:59Z'  # 93db
+  by: agent  # 93db
+  actor: jgstern_agent  # 93db
+  clock: 3  # 93db
+  nonce: 93db  # 93db
+  message: "RELATED MEASUREMENT, 2026-12-26 (not the bakeoff this item asks for, and no verdict set here). Held-out LIBRARY SIGNATURE rows (exported from six repositories on 12-24) were published as shared files under a scratch key and run through `social evidence dead-code --seeds entrypoints` on each held-out repository (httpx, h5py, Pillow, poetry, mitmproxy, meson, sqlalchemy; dev 76ae5710c, backends off). dead-code-maybe candidates with/without: 162/162, 214/214, 1472/1472, 518/518, 1019/1019, 2566/2566, 4064/4064: 0 removed, 0 added on all seven (negative control 0/0). For this family that is no_move BY CONSTRUCTION: signature rows type receivers (466 unknown-callee call sites became named across the seven) and mark nothing as an entry point. So `dead-code-before-after`, the only method an evidence record may carry, cannot see what such an overlay does. A framework overlay (what this item is about) was not transferred: the pool's seven Python repositories share no framework hypergumbo lacks. Full write-up: ~/hypergumbo_lab_notebook/notebookjournal_12262026_0515.md, \"E1 RESULTS\"."  # 93db
