@@ -1074,8 +1074,8 @@ def _count_js_import_edges(ctx: LinkerContext) -> int:
     # CNF: JS/TS module resolution; JS/TS share the "javascript" analyzer pass id.
     depends_on=[["javascript"]],
     # ADR-0057 section 14.1: the analyzer's ``<spec>:0-0:module`` import stub this
-    # pass consumed (named in each edge's derived_from) is demoted and stamped
-    # superseded_by. Granted on docs/audits/0025, which checked this pass's
+    # pass consumed (named in each edge's derived_from) is stamped
+    # superseded_by and kept in superseded_stubs. Granted on docs/audits/0025, which checked this pass's
     # edges against Node's resolution on 7 repositories (mechanically where
     # possible, by hand-read sample for the rest).
     supersedes_consumed_stub=True,

@@ -1889,10 +1889,13 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "Capped at ``ir._CALL_LINES_CAP`` (lowest N retained)."),
     MetaKeySpec("superseded_by", AXIS_EDGE_META,
                 "ADR-0057 §14 (WI-lihis): the id of the RESOLVED edge that "
-                "superseded this unresolved edge to an external stub — same "
-                "src, a shared call line, the same edge type and the same "
+                "answered every call this unresolved edge stands for — same "
+                "src, the same call lines, the same edge type and the same "
                 "declared callee name, from a producer this edge's origin "
-                "lacks. Stamped by finalize sub-step 7a when it multiplies "
+                "lacks; or the edge of a granted pass that consumed it. A "
+                "record that carries it is listed in the survey's "
+                "``superseded_stubs``, never in ``edges`` (§14.2). "
+                "Stamped by finalize sub-step 7a when it multiplies "
                 "this edge's rank_score by SUPERSEDED_STUB_RANK_FACTOR, so the "
                 "low rank is a stated fact rather than an unexplained number. "
                 "Present only on a superseded edge; confidence is untouched "

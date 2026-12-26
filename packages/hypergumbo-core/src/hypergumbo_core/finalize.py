@@ -19,8 +19,12 @@ sites rather than declared edges:
   sub-step — it validates exactly the substrate that serializes (§7). Pinned by a test.
 
 Entry precondition (R1): the node/edge set is final on entry (Phase D filtering + Phase E
-boundary synthesis already ran; see ``commands.survey.run_survey``). finalize never changes set
-membership; it reconciles fields and commits the reconciled view into ``behavior_map``.
+boundary synthesis already ran; see ``commands.survey.run_survey``). finalize adds nothing to
+the set and takes out one thing: sub-step 7a2 moves the stubs another edge answered, and the
+placeholder nodes only they pointed at, into ``behavior_map["superseded_stubs"]`` (ADR-0057
+§14.2). What answers a stub is known only after the verdict of sub-step 7, so no earlier stage
+can do it. Everything else reconciles fields and commits the reconciled view into
+``behavior_map``.
 
 Sub-steps, in call order
 ------------------------
@@ -37,7 +41,11 @@ The numbers follow the ADR-0043 §6.1 slot plan; slots 5 and 9 have no sub-step.
   validates it. This slot comes from ADR-0037, not from the §6.1 plan.
 * 7a stub demotion (ADR-0057 §14: first the stubs a resolved edge names in
   ``derived_from``, then the stubs a pass stated it consumed in
-  ``meta["consumed_by"]``, then same-site stubs); 7b visibility fold (INV-jusot); 7c repro-grammar
+  ``meta["consumed_by"]``, then same-site stubs, line by line: a stub answered at some of
+  its call lines is split, and the mark goes on the part that stands for the answered
+  lines); 7a2 the marked stubs leave ``edges`` and the placeholder nodes only they used
+  leave ``symbols`` (§14.2), so 7b to 10 see the set that serializes;
+  7b visibility fold (INV-jusot); 7c repro-grammar
   pruning; 7d inherited-owner stamp (``owner_ancestry`` — a call on an in-repo type that
   does not define the member names the type's external ancestors); 7e, under
   ``survey --reproducible`` only, content-derived run ids rewritten into every
@@ -79,11 +87,11 @@ honor a no-mutation contract.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Optional, Sequence
 
-from .arbitration import BUILTIN_POLICY, ArbitrationPolicy
+from .arbitration import BUILTIN_POLICY, ArbitrationPolicy, is_superseded_stub
 from .axis_meta_keys import call_family_edge_types
 from .arbitration import SUPERSEDED_STUB_RANK_FACTOR as SUPERSEDED_STUB_RANK_FACTOR  # re-export: the §14 level
 from .ir import (
@@ -344,6 +352,11 @@ class FinalizeContext:
     #: ``survey --reproducible``: sub-step 7e replaces each run's uuid id and
     #: wall-clock fields with content-derived and fixed values.
     reproducible: bool = False
+    #: Sub-step 7a2 (ADR-0057 §14): the answered stubs taken out of ``edges``
+    #: and the placeholder nodes taken out of ``symbols`` with them. Committed
+    #: as ``behavior_map["superseded_stubs"]``.
+    retired_stubs: "list[Edge]" = field(default_factory=list)
+    retired_placeholders: "list[Symbol]" = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -727,9 +740,9 @@ def demote_superseded_stubs(
 ) -> int:
     """ADR-0057 §14: a resolved edge demotes a same-site edge to an external stub.
 
-    Runs after the resolution verdict, so ``is_resolved`` is settled. An
-    UNRESOLVED edge is superseded when a RESOLVED edge shares its ``src``, one
-    of its call lines, its ``edge_type`` and its declared callee name key, the
+    Runs after the resolution verdict, so ``is_resolved`` is settled. A call
+    line of an UNRESOLVED edge is answered when a RESOLVED edge shares the
+    stub's ``src``, that line, its ``edge_type`` and its declared callee name key, the
     stub ABSTAINED on its target's module, and the resolved edge carries an
     ANCHORED PRODUCER of the language that the stub's own ``origin`` lacks —
     the syntactic backend said "outside the repo", the type-aware one "this
@@ -755,15 +768,27 @@ def demote_superseded_stubs(
     (``confidence`` untouched — ADR-0039 ruling 3), and ``meta["superseded_by"]``
     / ``meta["superseded_by_origin"]`` name the superseding edge and its
     producers, so a low rank is a stated fact, not an unexplained number.
-    Nothing is deleted and the edge count is unchanged. Returns the number of
-    stubs demoted.
+
+    THE MARK MEANS EVERY CALL THE RECORD STANDS FOR WAS ANSWERED. A stub
+    stands for every call of one name in one caller (``meta["call_lines"]``).
+    Answered at all of them, it is marked. Answered at some, it is split
+    (:func:`_split_off_answered_lines`): the stub keeps its open lines and
+    its rank, and a marked record for the answered lines is appended to
+    *edges*. A stub whose line list is at ``ir._CALL_LINES_CAP`` may stand
+    for calls it does not list, so this rule leaves it whole and unmarked.
+    The two stated routes above mark the whole stub: the pass consumed the
+    stub, not a line of it.
+
+    Nothing is deleted here; :func:`retire_answered_stubs` then moves the
+    marked records out of the edge list. Returns the number of stubs marked
+    or split.
     """
     from .analyze.registry import (
         MergeAnchor,
         anchored_producer_tokens,
         merge_participants,
     )
-    from .ir import _edge_call_lines, stated_module_of
+    from .ir import _CALL_LINES_CAP, _edge_call_lines, stated_module_of
 
     demoted = _demote_stubs_named_as_consumed(edges, policy)
     demoted += _demote_stubs_stated_as_consumed(edges, policy)
@@ -794,6 +819,7 @@ def demote_superseded_stubs(
     if not site:
         return demoted
 
+    parts: list[Edge] = []
     for stub in edges:
         if stub.is_resolved:
             continue
@@ -805,42 +831,155 @@ def demote_superseded_stubs(
             # answer contradicts it rather than filling it, and §11 keeps both
             # edges. Only a key that abstained is superseded.
             continue
-        candidates = [
-            resolved
-            for line in _edge_call_lines(stub)
-            for resolved in site.get((stub.src, line, stub.edge_type), [])
-        ]
-        if not candidates:
-            continue
+        lines = sorted(set(_edge_call_lines(stub)))
+        if len(lines) >= _CALL_LINES_CAP:
+            continue  # the list holds the lowest lines only, so the stub may
+                      # stand for calls it does not list: no line read here
+                      # can show that none of them is open
         callee = _stub_callee_name(stub)
         stub_origin = set(stub.origin)
-        for resolved in candidates:
-            target = by_id[resolved.dst]
-            key = name_key_of[target.language or ""]
-            if key(target.name) != key(callee):
-                continue  # a different call that shares the line
-            tokens = tokens_of[target.language or ""]
-            if not ((set(resolved.origin) - stub_origin) & tokens):
-                continue  # not a second ANCHORED PRODUCER: the same producer's
-                          # two calls on one line, or a linker's resolution of
-                          # this very stub — a derivation, not an observation
-            if not (stub_origin & tokens):
-                continue  # nor is the stub itself an anchored producer's edge
-            base = stub.rank_score if stub.rank_score is not None else stub.confidence
-            stub.rank_score = base * policy.superseded_stub_rank_factor
-            stub.meta = {
-                **(stub.meta or {}),
-                "superseded_by": resolved.id,
-                "superseded_by_origin": list(resolved.origin),
-            }
-            demoted += 1
-            break
+        answered: dict[int, Edge] = {}
+        for line in lines:
+            for resolved in site.get((stub.src, line, stub.edge_type), []):
+                target = by_id[resolved.dst]
+                key = name_key_of[target.language or ""]
+                if key(target.name) != key(callee):
+                    continue  # a different call that shares the line
+                tokens = tokens_of[target.language or ""]
+                if not ((set(resolved.origin) - stub_origin) & tokens):
+                    continue  # not a second ANCHORED PRODUCER: the same producer's
+                              # two calls on one line, or a linker's resolution of
+                              # this very stub — a derivation, not an observation
+                if not (stub_origin & tokens):
+                    continue  # nor is the stub itself an anchored producer's edge
+                answered[line] = resolved
+                break
+        if not answered:
+            continue
+        by = answered[min(answered)]
+        if len(answered) == len(lines):
+            _mark_superseded(stub, by, policy)
+        else:
+            parts.append(_split_off_answered_lines(stub, lines, sorted(answered), by, policy))
+        demoted += 1
+    edges.extend(parts)
     return demoted
+
+
+def _mark_superseded(stub: "Edge", by: "Edge", policy: ArbitrationPolicy) -> None:
+    """State on *stub* that *by* answered every call it stands for (§14)."""
+    base = stub.rank_score if stub.rank_score is not None else stub.confidence
+    stub.rank_score = base * policy.superseded_stub_rank_factor
+    stub.meta = {
+        **(stub.meta or {}),
+        "superseded_by": by.id,
+        "superseded_by_origin": list(by.origin),
+    }
+
+
+def _stand_for_lines(edge: "Edge", lines: "list[int]") -> None:
+    """Make *edge* stand for *lines* (sorted, not empty) and no other call line.
+
+    One line is written as ``edge.line`` alone: a single-site edge carries no
+    ``call_lines`` key (``ir.deduplicate_edges``). The per-site ``_values``
+    lists are left as they are. They are sets, not aligned with the lines, so
+    a value cannot be taken out with its line; what stays says the sites
+    differ, which every reader takes as "bind nothing here".
+    """
+    meta = {k: v for k, v in (edge.meta or {}).items() if k != "call_lines"}
+    if len(lines) > 1:
+        meta["call_lines"] = list(lines)
+    edge.meta = meta
+    edge.line = lines[0]
+
+
+def _split_off_answered_lines(
+    stub: "Edge", lines: "list[int]", answered: "list[int]", by: "Edge",
+    policy: ArbitrationPolicy,
+) -> "Edge":
+    """Take the *answered* lines off *stub*, which stands for *lines*; return
+    the marked record for them.
+
+    The stub keeps its id, its open lines and its rank: for those lines it is
+    still the only thing the map knows. The returned record is a copy that
+    stands for the answered lines and carries the §14 mark. Its id hashes
+    ``<edge_type>#answered``, the way a second edge with the same four facts
+    is told apart elsewhere (:func:`_remint_moved_edge_ids`): the stub and
+    the record can share a first line, and one id must not name both.
+    """
+    part = replace(stub)
+    part.id = mint_edge_id(stub.src, stub.dst, f"{stub.edge_type}#answered", answered[0])
+    _stand_for_lines(part, answered)
+    _mark_superseded(part, by, policy)
+    taken = set(answered)
+    _stand_for_lines(stub, [ln for ln in lines if ln not in taken])
+    return part
+
+
+def retire_answered_stubs(
+    symbols: "list[Symbol]", edges: "list[Edge]",
+) -> "tuple[list[Edge], list[Symbol]]":
+    """ADR-0057 §14.2: take the answered stubs out of *edges*, in place.
+
+    A record marked by :func:`demote_superseded_stubs` stands only for calls
+    another edge answered. Left in the edge list, every reader would have to
+    know the mark, and one that did not would count the call twice, list it
+    as a callee nobody could name, or let it reach every callable of its name.
+    So the edge list holds open questions and answers, and the answered stubs
+    are kept beside it.
+
+    A placeholder node (``kind == "external_symbol"``) that only retired
+    stubs pointed at goes too, out of *symbols*: no edge left would name it,
+    and listed it would read as an external callable the repository uses.
+
+    Returns ``(stubs, placeholders)``, each in its list's order. Nothing is
+    dropped: the caller keeps both (``FinalizeContext.retired_stubs`` /
+    ``retired_placeholders``, committed as the survey's ``superseded_stubs``).
+    """
+    stubs = [e for e in edges if not e.is_resolved and is_superseded_stub(e.meta)]
+    if not stubs:
+        return [], []
+    gone = {id(e) for e in stubs}
+    edges[:] = [e for e in edges if id(e) not in gone]
+    used = {end for e in edges for end in (e.src, e.dst)}
+    orphaned = {e.dst for e in stubs} - used
+    placeholders = [s for s in symbols if s.kind == "external_symbol" and s.id in orphaned]
+    if placeholders:
+        out = {id(s) for s in placeholders}
+        symbols[:] = [s for s in symbols if id(s) not in out]
+    return stubs, placeholders
 
 
 def _finalize_demote_superseded_stubs(ctx: FinalizeContext) -> None:
     """Sub-step 7a (ADR-0057 §14): see :func:`demote_superseded_stubs`."""
     demote_superseded_stubs(ctx.symbols, ctx.edges, policy=ctx.arbitration_policy)
+
+
+def without_retired_placeholders(
+    symbols: "list[Symbol]", ctx: FinalizeContext,
+) -> "list[Symbol]":
+    """*symbols* minus the placeholder nodes *ctx* retired, in order.
+
+    For a caller that holds the nodes in a second list (the survey command
+    keeps the unranked list beside the ranked one finalize is given): what it
+    computes after finalize must be over the set that serializes.
+    """
+    if not ctx.retired_placeholders:
+        return symbols
+    gone = {id(s) for s in ctx.retired_placeholders}
+    return [s for s in symbols if id(s) not in gone]
+
+
+def _finalize_retire_answered_stubs(ctx: FinalizeContext) -> None:
+    """Sub-step 7a2 (ADR-0057 §14.2): see :func:`retire_answered_stubs`.
+
+    The one sub-step that changes set membership (R1). It only takes out: the
+    stubs 7a marked, and the placeholder nodes nothing else uses. It runs
+    before every later sub-step, so 7b to 10 see the set that serializes.
+    """
+    stubs, placeholders = retire_answered_stubs(ctx.symbols, ctx.edges)
+    ctx.retired_stubs.extend(stubs)
+    ctx.retired_placeholders.extend(placeholders)
 
 
 def _finalize_stamp_external_owner_ancestors(ctx: FinalizeContext) -> None:
@@ -1034,6 +1173,13 @@ def _finalize_commit_dicts(ctx: FinalizeContext) -> None:
     # of the whole map is never held beside the objects.
     ctx.behavior_map["nodes"] = RecordDicts(ctx.symbols)
     ctx.behavior_map["edges"] = RecordDicts(ctx.edges)
+    # ADR-0057 §14.2: the stubs another edge answered, and the placeholder
+    # nodes only they used. Kept, and kept apart: ``edges`` holds open
+    # questions and answers only.
+    ctx.behavior_map["superseded_stubs"] = {
+        "edges": RecordDicts(ctx.retired_stubs),
+        "nodes": RecordDicts(ctx.retired_placeholders),
+    }
     # INV-jahuf: each disjunctive module slot the edges name by handle, stored
     # once, so a re-read survey expands it as this run did.
     ctx.behavior_map["module_sets"] = module_sets_for(
@@ -1152,6 +1298,7 @@ def finalize(ctx: FinalizeContext) -> FinalizedMap:
     _finalize_demote_receiver_blind_magnets(ctx)  # 6c INV-fahub magnet demote (before 7)
     _finalize_edge_resolution(ctx)          # 7  edge-resolution verdict (ADR-0037; before 8)
     _finalize_demote_superseded_stubs(ctx)  # 7a same-site stub demotion (ADR-0057 §14; after 7)
+    _finalize_retire_answered_stubs(ctx)    # 7a2 answered stubs leave the edge list (§14.2; after 7a)
     _finalize_compute_visibility(ctx)       # 7b visibility fold (INV-jusot; before 8)
     _finalize_prune_repro_grammars(ctx)     # 7c repro grammars → used-only (WI-fonod/WI-givad; before 8)
     _finalize_stamp_external_owner_ancestors(ctx)  # 7d inherited-owner stamp (WI-gabuv; after 7, before 8)

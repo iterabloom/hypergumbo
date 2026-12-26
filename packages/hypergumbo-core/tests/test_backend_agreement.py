@@ -98,14 +98,29 @@ def _artifact() -> dict[str, Any]:
             _edge("python:a.py:1-3:f:function", "python:a.py:5-6:g:function", run="r-merge",
                   confidence_source="corroborated", attribution={"confidence": ["python", "pyscip"]}),
             _edge("python:a.py:5-6:g:function", "python:a.py:8-8:C:class", run="r-py"),
+            # an open stub: a call nobody answered
             _edge("python:a.py:1-3:f:function", "python:<external>:0-0:h:external_symbol", run="r-py",
-                  resolved=False, meta={"superseded_by": "edge:x", "superseded_by_origin": ["scip"]}),
+                  resolved=False),
             _edge("python:a.py:1-3:f:function", "python:a.py:9-9:x:variable", run="r-scip"),
             # a linker's edge is not a producer's: never counted
             _edge("python:a.py:1-20:a.py:file", "python:a.py:8-8:C:class", run="r-link", type="contains"),
             # another language's edge is not this language's: never counted
             _edge("rust:b.rs:1-1:only:function", "rust:b.rs:1-1:only:function", run="r-py"),
         ],
+        # the stubs another edge answered are kept beside the edge list
+        "superseded_stubs": {
+            "edges": [
+                _edge("python:a.py:1-3:f:function", "python:<external>:0-0:k:external_symbol", run="r-py",
+                      resolved=False, meta={"superseded_by": "edge:x", "superseded_by_origin": ["scip"]}),
+                # a linker's stub is not a producer's: never counted
+                _edge("python:a.py:1-3:f:function", "python:<external>:0-0:m:external_symbol", run="r-link",
+                      resolved=False, meta={"superseded_by": "edge:y"}),
+                # another language's caller: never counted for this language
+                _edge("rust:b.rs:1-1:only:function", "rust:<external>:0-0:n:external_symbol", run="r-py",
+                      resolved=False, meta={"superseded_by": "edge:z"}),
+            ],
+            "nodes": [],
+        },
     }
 
 

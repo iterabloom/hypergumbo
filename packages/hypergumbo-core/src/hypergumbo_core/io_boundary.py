@@ -208,6 +208,7 @@ from typing import (
 import yaml
 
 from . import kept_work
+from .arbitration import is_superseded_stub
 from .axis_meta_keys import write_meta_key
 from .candidates import every_site_tied
 from .construction import construction_calls
@@ -6204,11 +6205,14 @@ def short_name_fallback_withheld(
 
     * the dst IS a first-party callable (:func:`is_first_party_callable_dst`);
     * the edge is an unresolved stub that a resolved edge to an in-repo symbol
-      SUPERSEDED (``meta.superseded_by``, ADR-0057 §14). The stub is demoted,
-      never deleted, so it stays in the graph beside its resolution -- and its
-      ``external`` slot would send it to the short-name gate as if nothing had
-      bound it: a subclass's bare ``readInt()`` that the inherited-calls linker
-      resolved to the superclass's own ``readInt`` would still classify as
+      SUPERSEDED (``meta.superseded_by``, ADR-0057 §14). A survey lists such
+      a stub in ``superseded_stubs``, not in ``edges`` (§14.2), so a reader of
+      a survey's edges does not meet one. This arm is for edges that have not
+      been through that step (a survey of schema 0.29 or older, edges handed
+      over before finalize): there the stub sits beside its resolution, and
+      its ``external`` slot would send it to the short-name gate as if nothing
+      had bound it: a subclass's bare ``readInt()`` that the inherited-calls
+      linker resolved to the superclass's own ``readInt`` would classify as
       ``scala.io.StdIn.readInt``, a false ``ipc_recv`` edge (WI-vidof). A bare
       call with NO superseder
       (``import scala.io.StdIn._; readInt()``) is unaffected; ``ambiguous_names``
@@ -6222,7 +6226,7 @@ def short_name_fallback_withheld(
     """
     if is_first_party_callable_dst(edge_dst):
         return True
-    return bool((meta or {}).get("superseded_by"))
+    return is_superseded_stub(meta)
 
 
 def _extract_module_hint(edge_dst: str) -> str | None:

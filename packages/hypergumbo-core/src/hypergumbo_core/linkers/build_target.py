@@ -35,11 +35,12 @@ How It Works
 
 Supersession
 ------------
-The consumed ``defines_target`` placeholder stays in the graph. This pass
+This pass leaves the consumed ``defines_target`` placeholder where it is and
 holds ADR-0057 §14.1's permission (granted on ``docs/audits/0024``), so
-finalize demotes it and stamps ``meta["superseded_by"]`` with this pass's
-edge: a console script's ``python:tool.cli:0-0:main`` stand-in then says
-which in-tree function answered it, rather than reading as external code
+finalize stamps it ``meta["superseded_by"]`` with this pass's edge and moves
+it out of the edge list into the survey's ``superseded_stubs`` (§14.2): a
+console script's ``python:tool.cli:0-0:main`` stand-in then says which
+in-tree function answered it, and does not read as external code
 (INV-nuzas carve-out (c)).
 
 Why a Linker
@@ -152,7 +153,7 @@ def _python_module_file(
     ],
     activation=always_on_unreviewed(),
     # ADR-0057 §14.1: the placeholder this pass consumed (named in each edge's
-    # derived_from) is demoted and stamped superseded_by. Granted on
+    # derived_from) is stamped superseded_by and kept in superseded_stubs. Granted on
     # docs/audits/0024: 16 of 16 edges correct over 12 repositories, and the
     # pass makes no choice -- an exact file and the exact named function, or
     # no edge.

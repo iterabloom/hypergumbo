@@ -209,14 +209,20 @@ def test_the_scripts_import_placeholder_is_still_demoted(
     survey: tuple[Path, dict],
 ) -> None:
     """Folding the template analyzer's edge with the linker's must keep the
-    linker's statement of which placeholder it resolved (ADR-0057 14.1)."""
+    linker's statement of which placeholder it resolved (ADR-0057 14.1). The
+    answered placeholder edge is kept beside the edge list, not in it (14.2)."""
     _, data = survey
     by_id = {e["id"]: e for e in data["edges"]}
-    stubs = [
-        e for e in data["edges"]
-        if e["type"] == "imports" and e["dst"].endswith(":0-0:module:external_symbol")
-        and ("Child.svelte" in e["dst"] or "VChild.vue" in e["dst"])
-    ]
+
+    def the_scripts_stubs(edges: list[dict]) -> list[dict]:
+        return [
+            e for e in edges
+            if e["type"] == "imports" and e["dst"].endswith(":0-0:module:external_symbol")
+            and ("Child.svelte" in e["dst"] or "VChild.vue" in e["dst"])
+        ]
+
+    assert the_scripts_stubs(data["edges"]) == []
+    stubs = the_scripts_stubs(data["superseded_stubs"]["edges"])
     assert len(stubs) == 2
     for stub in stubs:
         resolved = by_id[stub["meta"]["superseded_by"]]
