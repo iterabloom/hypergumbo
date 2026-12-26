@@ -155,8 +155,9 @@ one unconstanted kind (``deferred_crossing``). Four are described here:
   caveat's ``known_collisions`` field
   (``BoundaryCoverage.untyped_receiver_collisions``, WI-jiful).
 
-The remaining twelve — ``CAVEAT_ACCESSOR_NAME_RECEIVER``,
-``CAVEAT_UNKNOWN_RECEIVER_SCOPE``, ``CAVEAT_ANALYZER_METHOD_CALL_BLIND``,
+The remaining thirteen — ``CAVEAT_ACCESSOR_NAME_RECEIVER``,
+``CAVEAT_UNKNOWN_RECEIVER_SCOPE``, ``CAVEAT_COMMUNITY_TYPED_RECEIVER``,
+``CAVEAT_ANALYZER_METHOD_CALL_BLIND``,
 ``CAVEAT_ANALYZER_SUPPRESSED_METHODS``, ``CAVEAT_ANALYZER_CONSTRUCT_BLIND``,
 ``CAVEAT_SINK_BEFORE_SOURCE_ONLY``, ``CAVEAT_HIGHER_FIDELITY_AVAILABLE``,
 ``CAVEAT_CHOICE_SHAPED_SOURCE``, ``CAVEAT_UNREACHED_SINK_SHAPES``,
@@ -796,6 +797,31 @@ CAVEAT_ACCESSOR_NAME_RECEIVER = "accessor_name_receiver"
 #: the same population cannot exist. The kinds in that branch are the ones a
 #: second writer CAN widen.
 CAVEAT_UNKNOWN_RECEIVER_SCOPE = "unknown_receiver_scope"
+
+#: Some receivers hold a type that a COMMUNITY library-signature row gives
+#: (ADR-0061 ruling 2), and a clean verdict says so.
+#:
+#: WHY IT EXISTS. A row that types a receiver takes its call sites out of
+#: :func:`unknown_receiver_scope`, so the caveat above stops firing for them.
+#: From a built-in row or the user's own that is the analysis getting better.
+#: From a community row it is a clean verdict resting on a file nobody vouches
+#: for: with ``copy.copy: io.StringIO`` in such a file, "writes nothing to the
+#: file system" went from ``confirmed`` with caveats (exit 3) to a bare
+#: ``confirmed`` (exit 0), though the object copied may be an open file. The
+#: row still types the receiver, because typing can add a finding; this keeps
+#: the half of the disclosure the row would have removed.
+#:
+#: UNSCOPED, LIKE THE CAVEAT IT STANDS IN FOR, and on both arms: without the
+#: row the same sites raise ``unknown_receiver_scope`` on every clean verdict
+#: of the run, so a verdict with the row is never cleaner than one without.
+#:
+#: WHAT THE SENTENCE CLAIMS. That the receiver's type is one a community file
+#: gives, not that the file is what typed it: the edge records the type and
+#: not the row. A receiver typed the same way by the code's own constructor
+#: is counted too, which is why the sentence names the files and how to vouch
+#: for one. It can also NOT fire: with no method call on such a type a clean
+#: verdict stays bare.
+CAVEAT_COMMUNITY_TYPED_RECEIVER = "community_typed_receiver"
 
 #: A clean verdict rests on a language whose analyzer CANNOT SEE external
 #: instance-method calls at all, declared rather than inferred
@@ -1833,6 +1859,40 @@ def _unknown_receiver_scope_caveat(
             f"{shown}{suffix}."
         ),
     }
+def _community_typed_receiver_caveat(
+    sites: int, method_calls: int, names: list[str], files: list[str],
+) -> dict[str, Any]:
+    """The one place the community-typed-receiver disclosure is built.
+
+    Names the METHODS (the repository's own words) and the FILES, never a row:
+    a community file's text is not printed (WI-hudap), and the file is what a
+    reader vouches for or removes.
+    """
+    more = len(names) - _MAX_REPORTED_UNTYPED_SITES
+    suffix = f" (+{more} more)" if more > 0 else ""
+    shown = ", ".join(names[:_MAX_REPORTED_UNTYPED_SITES])
+    more_files = len(files) - _MAX_REPORTED_UNTYPED_SITES
+    file_suffix = f" (+{more_files} more)" if more_files > 0 else ""
+    shown_files = ", ".join(
+        Path(f).name for f in files[:_MAX_REPORTED_UNTYPED_SITES])
+    return {
+        "kind": CAVEAT_COMMUNITY_TYPED_RECEIVER,
+        "entries": list(names),
+        "files": list(files),
+        "sites": sites,
+        "method_calls": method_calls,
+        "detail": (
+            f"At {sites} of {method_calls} method call site(s) the receiver "
+            f"has a type that a community catalogue file gives as a library "
+            f"result, and nobody vouches for a community file "
+            f"({shown_files}{file_suffix}). Those calls were classified by "
+            f"that type; where the file is what typed the receiver, its type "
+            f"is otherwise unknown — distinct method(s): {shown}{suffix}. To "
+            f"vouch for a file, delete its `provenance: community` line."
+        ),
+    }
+
+
 # Cap on the per-verdict structured drill-down evidence list (WI-kikis). A
 # violated claim can have thousands of flows; the deduplicated ``evidence``
 # list is bounded to this many DISTINCT flows so the JSON stays a reasonable
@@ -2185,6 +2245,13 @@ class BoundaryCoverage:
     #: the same fail-closed reason as its sibling.
     unknown_receiver_scope: tuple[int, int, list[str]] = field(
         default_factory=lambda: (0, 0, []),
+    )
+    #: ``(sites, method call sites, distinct method names, community files)``
+    #: for receivers holding a type a community library-signature row gives
+    #: (:data:`CAVEAT_COMMUNITY_TYPED_RECEIVER`). Beside the field above
+    #: because a site is in one or the other: a community row moves it here.
+    community_typed_receiver_scope: tuple[int, int, list[str], list[str]] = field(
+        default_factory=lambda: (0, 0, [], []),
     )
     #: Taint sink ZONE -> call sites reaching a catalogued sink for that zone
     #: through a receiver of unknown type (INV-nuhun). The taint arm's
@@ -4928,6 +4995,68 @@ def unknown_receiver_scope(
     return sites, total, sorted(names)
 
 
+def _names_type(module: str, types: Mapping[str, Any]) -> Optional[str]:
+    """The type in ``types`` that an external target's module slot spells.
+
+    The slot is the receiver's type as the analyzer wrote it. python, java,
+    kotlin, swift, objc and rust write the row's value itself
+    (``io.StringIO``, ``zq::Sock``); go writes the type under its package's
+    import path (``example.com/zz.Conn`` for a row that says ``zz.Conn``).
+    """
+    if module in types:
+        return module
+    return next((t for t in types if module.endswith("/" + t)), None)
+
+
+def community_typed_receiver_scope(
+    raw_edges: list[dict[str, Any]],
+    catalogs: dict[str, IoBoundaryCatalog],
+) -> tuple[int, int, list[str], list[str]]:
+    """``(sites, method call sites, distinct method names, community files)``
+    for receivers holding a type a community library-signature row gives.
+
+    THE COMPLEMENT OF :func:`unknown_receiver_scope` FOR ONE CAUSE. A typed
+    receiver has a module in its target, so that function skips the site; a
+    community row is one way a receiver comes to be typed, and the one way
+    nobody vouches for. Same denominator as that function, for the same
+    reason: method-construct call sites in a language that has a catalogue.
+
+    The types come from :func:`library_signatures.community_result_types`,
+    read once per language of the run, and only for a language that has a
+    method call on an external target at all.
+    """
+    from .ir import symbol_path_slot
+    from .library_signatures import community_result_types
+
+    types_of: dict[str, dict[str, tuple[Path, ...]]] = {}
+    total = 0
+    sites = 0
+    names: set[str] = set()
+    files: set[str] = set()
+    for edge in raw_edges:
+        if edge.get("type") not in _CALL_SITE_EDGE_TYPES:
+            continue
+        if not is_method_call_at_some_site(edge.get("meta")):
+            continue
+        dst = edge.get("dst", "")
+        parts = dst.split(":")
+        if len(parts) < 5 or catalogs.get(parts[0]) is None:
+            continue
+        total += 1
+        if parts[-1] not in _EXTERNAL_DST_TERMINAL_SLOTS:
+            continue
+        lang = parts[0]
+        if lang not in types_of:
+            types_of[lang] = community_result_types(lang)
+        named = _names_type(symbol_path_slot(dst), types_of[lang])
+        if named is None:
+            continue
+        sites += 1
+        names.add(_callee_name(edge))
+        files.update(str(path) for path in types_of[lang][named])
+    return sites, total, sorted(names), sorted(files)
+
+
 def accessor_name_receiver_scope(
     raw_edges: list[dict[str, Any]],
     catalogs: dict[str, IoBoundaryCatalog],
@@ -5303,6 +5432,9 @@ def compute_boundary_coverage(
         raw_edges, catalogs,
     )
     coverage.unknown_receiver_scope = unknown_receiver_scope(raw_edges, catalogs)
+    coverage.community_typed_receiver_scope = community_typed_receiver_scope(
+        raw_edges, catalogs,
+    )
     coverage.deferred_crossing_sites = deferred_crossing_sites(
         raw_edges, catalogs,
     )
@@ -5886,6 +6018,15 @@ def _verify_claim_uncredited(
                 out,
                 _unknown_receiver_scope_caveat(
                     _scope_sites, _scope_total, _scope_names,
+                ),
+            )
+        if coverage.community_typed_receiver_scope[0]:
+            # IMMEDIATELY AFTER THE CAVEAT IT STANDS IN FOR: a community row
+            # moves a site from that count to this one.
+            out = _merge_caveat(
+                out,
+                _community_typed_receiver_caveat(
+                    *coverage.community_typed_receiver_scope,
                 ),
             )
         if coverage.method_call_blind_languages:
@@ -7126,6 +7267,13 @@ def _verify_taint_claim_uncredited(
                     caveats,
                     _unknown_receiver_scope_caveat(
                         _scope_sites, _scope_total, _scope_names,
+                    ),
+                )
+            if coverage.community_typed_receiver_scope[0]:
+                caveats = _merge_caveat(
+                    caveats,
+                    _community_typed_receiver_caveat(
+                        *coverage.community_typed_receiver_scope,
                     ),
                 )
             # The declared-blindness disclosure rides BOTH arms, so a run

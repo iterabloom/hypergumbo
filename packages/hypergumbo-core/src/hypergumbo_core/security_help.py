@@ -384,6 +384,12 @@ EXIT3_CAVEATS: Final[tuple[tuple[str, tuple[tuple[str, str], ...]], ...]] = (
         ("accessor_name_receiver",
          "a receiver's type was inferred from a declared accessor name "
          "rather than from a typed object, so those calls rest on the name"),
+        ("community_typed_receiver",
+         "some method calls are on receivers whose type a community "
+         "catalogue file gives (a library_signatures file nobody vouches "
+         "for), so those calls rest on that file; it gives the count, the "
+         "method names and the files. Delete a file's `provenance: "
+         "community` line to vouch for it"),
         ("opaque_boundary",
          "control leaves this process at named call sites (a launched "
          "program, `eval`, `document.write`), and hypergumbo cannot see what "
