@@ -211,9 +211,34 @@
 # rustup-init (at a pinned version, checked against a pinned SHA-256) and the
 # toolchain rustup then fetches come from here (owner approval 2026-12-16).
 # SCOPE LIMIT, stated rather than left implicit: read-only GET of rustup and
-# Rust toolchain releases. Crates a project depends on come from other hosts,
-# which are not added here.
+# Rust toolchain releases. Crates a project depends on come from the two
+# hosts below.
 - static.rust-lang.org
+# The crates.io registry as Cargo reads it. RATIONALE: the rust-analyzer
+# backend does not read source alone. It loads the workspace through Cargo,
+# which resolves the project's declared dependencies against the registry
+# index and downloads each crate before the type checker can name a callee
+# in it. Without these two hosts every Rust repository with a dependency
+# gives no type-backend result. Needed for the per-language count of calls
+# the map cannot place, on the Rust repositories of the measurement set
+# (owner approval 2026-12-26: "you can add any allowlist entries needed. I
+# approve", after agreeing that rust-analyzer and scip-java may run
+# repository builds on this machine).
+#   index.crates.io    the sparse registry index (Cargo's default protocol)
+#   static.crates.io   the crate files the index points at
+# SCOPE LIMIT, stated rather than left implicit: these two hosts, read-only
+# GET, for loading a repository under analysis. Loading a Rust workspace
+# RUNS that repository's build scripts and procedural macros, so it is done
+# only on repositories the owner has agreed to (the measurement set), never
+# as part of a default hypergumbo run on an unknown repository. Not listed,
+# on purpose: alternative registries a project may configure, and any host
+# a build script downloads from; a load that asks for one stops there, and
+# the host goes back to the owner with what asked for it. A git dependency
+# is fetched from its own host and succeeds only if that host is listed
+# (github.com is). The two names were written from Cargo's documentation of
+# the sparse protocol and were not opened before this entry existed.
+- index.crates.io
+- static.crates.io
 # JVM builds, for a Java / Kotlin / Scala type-checker backend through
 # scip-java (WI-sopab). RATIONALE: scip-java does not read source alone. It
 # runs the project's own Maven or Gradle build with a compiler plugin, so it
