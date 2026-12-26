@@ -17,6 +17,18 @@ usable there.
 
 - **Identity.** `hypergumbo social init` makes one ed25519 signing key. Its
   public key (64 hex characters) is your whole identity; there is no account.
+  It writes two files, side by side: `identity.private.key`, which is the key
+  itself and is never shared, pasted or sent, and `identity.public.key`, a
+  copy of the public key for you to give out (no command reads it back). Both
+  are one line of 64 hex characters, so the names are how you tell them
+  apart. A folder that still holds a key under the old name `identity.key` is
+  refused with the `mv` command to run: hypergumbo never moves a key file.
+- **The project's key is offered, never followed for you.** The first
+  `hypergumbo social pull` that finds your follow list empty names the
+  hypergumbo project's key and asks once whether to follow it. Enter means no.
+  Your answer is remembered either way, and a yes is one ordinary line of the
+  follow list (`social following` shows it, `social unfollow` removes it). It
+  is asked only at a terminal, never of a script or an agent's shell.
 - **Persons and agents** (the tracker's roles, ADR-0067). A person key is
   where responsibility for what it signs comes to rest. An agent key acts for
   a person (or for another agent acting for one): make it with
@@ -64,6 +76,17 @@ usable there.
   catalogue home as `community`-tier files. Under each installed assertion it
   lists the evidence records about it, one line each. Every valid record it
   read is also kept in `$XDG_CACHE_HOME/hypergumbo/social/store/`.
+- **Retractions.** A retraction withdraws records that its own key signed,
+  and nobody else's. `pull` reads retractions from every mirror and Git source
+  and keeps them in the store. A withdrawn assertion is not installed,
+  whatever you follow, adopt or admit by policy, and its installed file is
+  removed, even if you vouched for it, unless you locked it. Withdrawn
+  evidence is neither counted nor shown. A retraction is final: signing the
+  same rows again does not undo it. There is no command to publish one yet.
+- **What a key did is shown, never scored.** When `pull` installs new work,
+  and under each suggestion of `suggest`, it lists the other assertions the
+  same person's keys withdrew and those that evidence from one of your
+  evidence keys contradicted. One line each. Nothing counts or ranks them.
 - **Git sources.** `pull` also reads ordinary Git repositories that hold signed
   records, with no relay and no onion address involved. See
   [Git sources](#git-sources) below.
@@ -115,6 +138,9 @@ its channel: a file says what it is for by its `id:` (frameworks) or its
 requires. Because each pulled file declares `provenance: community`, it only
 adds: a pulled framework file adds patterns to the definition and never
 replaces it, and a pulled row never displaces a shipped row or your own.
+A shared frameworks row's `extract` may give `path` and `method` only; a
+method may be stated as `literal:GET` (any HTTP verb), and no other literal
+text is accepted.
 `unfollow` followed by `pull` removes the files of authors you no longer
 follow.
 
