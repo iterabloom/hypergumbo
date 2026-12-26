@@ -25,6 +25,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
 - The notice counting community I/O rows not applied works in one pass; a thousand pulled files no longer take minutes.
 - A SCIP index that writes positions in the typed range fields is read by every type backend, not scip-java alone.
+- `sketch` reuses a cached survey kept only as `survey.json.gz`; it no longer analyses again without saying so.
 - A type backend's program that cannot be launched is reported as not installed, with the install steps, not as a crash.
 - scip-python and scip-typescript warnings carry the program's last output; a scip-java build that leaves no index is `unreported`.
 - **A community catalogue file's `retrieved:` value is printed only as a date**: `verify-claims` and the community-overlay notice show `not a date` for anything else.
