@@ -1,0 +1,57 @@
+Original commit body from 3ec1c9b8a0b4e495571631b5302f810819f577bf:
+
+Two additions to `hypergumbo social` (the owner's rulings of 2026-12-24, option B in each case, approved as designed on 2026-12-25) and one fix found by a measurement, one commit each, plus a small follow-up commit.
+
+## 1. A scheduled pull, off until allowed
+
+`hypergumbo social pull --scheduled` is for a timer. It does nothing (exit 2, one line on stderr) unless the reader allowed scheduled pulls; it asks nothing; it prints nothing unless new work arrives from a person who has withdrawn or contradicted work on record here, and then prints those files and the on-record lines as an ordinary pull does. Errors still print.
+
+- hypergumbo installs no timer. `hypergumbo social schedule` shows the setting and, when allowed, prints a cron line and a systemd user timer for the reader to add; `schedule on` and `schedule off` change it.
+- The first `social pull` at a terminal asks once whether scheduled pulls are allowed (Enter means no). The answer is kept in the offers file beside the project-key answer.
+- Publishing is never scheduled.
+- ADR-0069 gains the section "A scheduled pull is allowed, never installed". The I/O allowlist and the self-claims source lists name the new handler.
+
+## 2. A shared frameworks file for a framework hypergumbo does not ship is switched on by package use
+
+Before: such a file ran only under `--frameworks <id>`. Now it also runs by itself for a repository that declares its package in a manifest and imports it from production code, and only when the file is anchored to that package. The owner's condition for this was a mechanical check, at publish and at install, that the file can match only names from the package it claims; without it a peer could widen what runs on a reader's repositories.
+
+- Anchored means: the file states `package:` (ecosystem and name), its `id` is that name, its `imports:` are that package's own modules, and it has no `evidence:` key. Ecosystems: pypi, npm, cargo, go, rubygems.
+- At publish and at install the record's `applies_to` must name the same package; otherwise the file is refused (`not-anchored`). A shipped framework's id, an alias, or a convention id cannot be claimed this way.
+- Core asks the same question again for any community file in the channel (one may have been copied in by hand), and then labels only a name the code takes from the package's modules: written qualified by one, or imported from one by the file itself. A row as wide as `^.*$` labels nothing else. Not labelled, on purpose: a decorator on a value (`app = pkg.App()`, `@app.route`), a name renamed on import, a name of another package.
+- A file that is not anchored behaves as before. The user's own file is not switched on this way. Shipped frameworks are untouched.
+- ADR-0069's open question "may a pulled frameworks file switch on detection for its own id?" becomes the decided section "A pulled frameworks file is switched on by package use". `docs/CATALOGUES.md` (through its generator) says what such a file does. One sentence of the social README that this change made false is rewritten; it is quoted below for the owner.
+
+README sentence changed (packages/hypergumbo-social/README.md):
+- was: "A file for a framework id hypergumbo does not detect, such as an in-house framework, takes effect only when you run with `--frameworks <id>`. Pulled files cannot switch detection on for themselves."
+- now: "A file for a framework id hypergumbo does not ship, such as an in-house framework, takes effect when you run with `--frameworks <id>`, or by itself when it names its package and the repository declares and imports that package; it then labels only names the code takes from that package."
+
+## 3. The count of community I/O rows not applied is made in one pass
+
+Addresses WI-likin-hohub-vozas-zapof-faruj-totob-buguz-rituj. The notice that says how many rows of a community I/O overlay were not applied asked `load_catalog` for the catalogue before each community file, which read every earlier file again for each one. Measured on dev: with 1,000 community files in `io_primitives.d`, `verify-claims` on a 17-line repository did not finish in ten minutes; the function alone took 4.5 s at 100 files and 110 s at 400. It now keeps the held names running, one set per language: 0.4 s at 400 files, the same counts, the same refusals at the same moment. A test compares it with the replay it stands for on drawn lists of files (own and community, five languages, names that collide with each other and with shipped rows) and checks that a language's catalogue is loaded once.
+
+Not fixed here, filed: the frameworks channel is read again for every framework definition asked for (about 270 s per command at 1,000 files).
+
+## What else the work found
+
+- The marker test for shared text caught `dead-code-maybe` printing the id of a pulled frameworks file. For a shipped framework that id is hypergumbo's own word; with package use it can be a word the file's author chose. `dead-code-maybe` now lists such a file by its file name and prints no id (`"framework": null` in JSON), and the anchoring check requires the name and the id in the one spelling the ecosystem compares names by.
+- A frameworks file with no `id:` keeps its earlier refusal, in the family's own words.
+
+## Evidence
+
+Pre-PR gate run on the branch tip (`scripts/prepr` with the final checks and the self-claims check), verdict DONE at 11:17Z on 2026-12-26:
+- self-selected tests: 33,759 passed, 8 skipped, 29 xfailed;
+- I/O allowlist OK (408 sites in 350 reviewed entries); claims coverage OK; self-claims unchanged (37 claims, 37 confirmed_with_caveats);
+- typed self-map PASS (no new test-only-reachable callable; Python method calls typed: 14,334 of 14,516);
+- `check-package-coverage --serial`: ten package test trees, each alone, passed; `tests/` and `packages/hypergumbo/tests`: 3,795 passed, 3 skipped;
+- not run, by the gate's own decision from the change: the each-package-alone stage for libraries CI lacks.
+
+Mutants (one string replacement each, the tests run, the source restored): scheduled pull 11 of 11 caught; package use, the anchoring check, the id not printed and the one-pass count 28 of 28 caught. One of the 28 was first stopped by the type gate before any test ran and read the previous mutant's log as its own; it was redone in a form the type gate accepts and is caught by three tests, and the runner now removes the old log before each run.
+
+An earlier gate run on this branch stopped on two social tests, and a per-package coverage check found one uncovered defensive line; both are fixed in the last commit, before this run.
+
+## Not asserted
+
+- Scheduled pull: no timer was installed or run on a real schedule; the cron and systemd lines are printed text, tested as text.
+- Package use: Python is the language run end to end. The anchoring check covers five ecosystems by their naming rules; no JavaScript, Rust, Go or Ruby repository was analysed with an anchored file. A package whose module has another name than the package (PyYAML, imported as `yaml`) cannot be anchored.
+- No measurement of how many real frameworks the names-only rule fits.
+- The one-pass count: equal to the replay on drawn cases and on the existing tests, not proved equal. Timings were taken on a busy machine.
