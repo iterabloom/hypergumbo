@@ -50,10 +50,13 @@ keeps the assertion's hash, the basis ``suggest`` showed for it (what the
 match rested on, so a name-only match can be checked again once versions are
 read) and the UTC day. ``pull`` keeps adopted assertions installed.
 
-OFFERS (``offers.toml``) holds the answers to questions asked ONCE. The one
-there is: whether to follow the hypergumbo project's key
-(:data:`PROJECT_KEY`), asked by the first ``social pull`` that finds the follow
-list empty, and only of a person at a terminal. WHY AN OFFER AND NOT A DEFAULT.
+OFFERS (``offers.toml``) holds the answers to questions asked ONCE, and only
+of a person at a terminal. There are two. Whether to follow the hypergumbo
+project's key (:data:`PROJECT_KEY`), asked by the first ``social pull`` that
+finds the follow list empty. And whether ``pull`` may run on a schedule
+(:data:`OFFER_SCHEDULED_PULL`), asked by the first ``social pull``; ``social
+schedule on`` and ``off`` change that answer later, and until it is yes
+``pull --scheduled`` does nothing. WHY AN OFFER AND NOT A DEFAULT.
 A key followed from the start would make whoever ships this package an
 authority in a network meant to have none, exactly as a shipped relay list
 would (RELAYS above), and a reader would be trusting a key they never saw. An
@@ -90,6 +93,7 @@ except ImportError:  # pragma: no cover - py3.10 fallback
 __all__ = [
     "OFFER_ANSWERS",
     "OFFER_PROJECT_KEY",
+    "OFFER_SCHEDULED_PULL",
     "PROJECT_KEY",
     "PROJECT_LABEL",
     "Adopted",
@@ -186,6 +190,9 @@ PROJECT_KEY = "b3cfcd32055464b40f10232d119e51066b584d3aa6197df32b3796481e356767"
 PROJECT_LABEL = "hypergumbo project"
 #: The name the project-key question is remembered under.
 OFFER_PROJECT_KEY = "follow-project-key"
+#: The name the scheduled-pull question is remembered under. A timer that
+#: runs ``pull --scheduled`` does nothing until this is answered yes.
+OFFER_SCHEDULED_PULL = "scheduled-pull"
 #: What an offer can have been answered.
 OFFER_ANSWERS = ("yes", "no")
 

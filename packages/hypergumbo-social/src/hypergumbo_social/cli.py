@@ -193,6 +193,15 @@ def _parser() -> argparse.ArgumentParser:
     src.add_argument("--from-git", action="store_true",
                      help="clone or fetch every mirror in your relay list and every Git "
                           "source you listed")
+    pl.add_argument("--scheduled", action="store_true",
+                    help="for a timer: do nothing unless `hypergumbo social schedule on` "
+                         "allowed it; ask nothing; print nothing unless new work arrives "
+                         "from a key that has withdrawn or contradicted work on record")
+    sc = sub.add_parser("schedule", help="allow or stop scheduled pulls, and print the "
+                                         "timer lines to install yourself")
+    sc.add_argument("state", nargs="?", choices=("on", "off"),
+                    help="allow (on) or stop (off) `pull --scheduled`; without it, show "
+                         "the setting")
     return p
 
 
@@ -705,6 +714,103 @@ def _offer_project_key(ask: Callable[[str], str]) -> None:
     _out("following the project's key" if accepted else "not followed")
 
 
+def _scheduled_report(report: Any, stored: Any, evidence: Any, withdrawn: Any,
+                      followed: Set[str], refused: Any) -> None:
+    """What a scheduled pull prints: nothing, unless new work arrived from a
+    person who has withdrawn or contradicted work on record here. Then the
+    new files of that person and those lines, as ``pull`` prints them."""
+    from .envelope import assertion_sha256
+    from .pull import installed_name, is_refused, on_record
+    from .roles import answerable
+
+    counts = _counted_evidence(followed, refused)
+    by_name = {installed_name(e): e for e in stored.values() if not is_refused(e, refused)}
+    new = [(path, by_name[path.name]) for path in report.installed]
+    for person in sorted({answerable(e) for _path, e in new}):
+        lines = on_record(person, stored, evidence, withdrawn, counts,
+                          {assertion_sha256(e) for _path, e in new})
+        if not lines:
+            continue
+        for path, envelope in new:
+            if answerable(envelope) == person:
+                _out(f"installed {path}")
+        _out(f"on record for {person[:8]}, who answers for new work above:")
+        for line in lines:
+            _out(f"  {line}")
+
+
+def _scheduled_pull_allowed() -> Optional[bool]:
+    """Whether the reader allowed scheduled pulls; None when never asked."""
+    answer = lists.read_offers(paths.offers_path()).get(lists.OFFER_SCHEDULED_PULL)
+    return None if answer is None else answer == lists.OFFER_ANSWERS[0]
+
+
+def _offer_scheduled_pull(ask: Callable[[str], str]) -> None:
+    """Put, at most once, the question whether pull may run on a schedule.
+
+    Asked of a person at a terminal by their first ``social pull``, after the
+    question about the project's key when that one is put. Enter means no.
+    hypergumbo installs no timer: a yes only lets ``pull --scheduled`` work,
+    and ``social schedule`` prints the lines a reader adds themselves."""
+    if _scheduled_pull_allowed() is not None or not _is_terminal():
+        return
+    _out("Pull can also run on a schedule. It is off unless you say yes.")
+    _out("A scheduled pull fetches and installs as this one does, and prints")
+    _out("nothing unless new work arrives from a key that has withdrawn or")
+    _out("contradicted work on record. hypergumbo installs no timer itself:")
+    _out("`hypergumbo social schedule` prints the lines to add. Publishing is")
+    _out("never scheduled.")
+    _out("This is asked once. `hypergumbo social schedule on` and `off` change "
+         "it later.")
+    accepted = _confirm("Allow scheduled pulls? [y/N] ", ask)
+    lists.record_offer(paths.offers_path(), lists.OFFER_SCHEDULED_PULL, accepted)
+    _out("scheduled pulls allowed; `hypergumbo social schedule` prints the timer lines"
+         if accepted else "scheduled pulls not allowed")
+
+
+#: What ``social schedule`` prints for the reader to install. hypergumbo
+#: writes to no crontab and no unit directory itself.
+SCHEDULE_LINES = (
+    "To run it every six hours, add ONE of these yourself:",
+    "",
+    "  cron (`crontab -e`):",
+    "    17 */6 * * * hypergumbo social pull --from-git --scheduled",
+    "",
+    "  systemd, two files in ~/.config/systemd/user/, then",
+    "  `systemctl --user enable --now hypergumbo-social-pull.timer`:",
+    "    hypergumbo-social-pull.service",
+    "      [Service]",
+    "      Type=oneshot",
+    "      ExecStart=hypergumbo social pull --from-git --scheduled",
+    "    hypergumbo-social-pull.timer",
+    "      [Timer]",
+    "      OnCalendar=0/6:17",
+    "      Persistent=true",
+    "      [Install]",
+    "      WantedBy=timers.target",
+    "",
+    "A scheduled pull prints nothing unless new work arrives from a key that",
+    "has withdrawn or contradicted work on record. Publishing is never",
+    "scheduled.",
+)
+
+
+def _cmd_schedule(args: argparse.Namespace) -> int:
+    if args.state is not None:
+        lists.record_offer(paths.offers_path(), lists.OFFER_SCHEDULED_PULL,
+                           args.state == "on")
+    allowed = _scheduled_pull_allowed()
+    if not allowed:
+        _out("scheduled pulls: not allowed"
+             + (" (never asked)" if allowed is None else "")
+             + "; `hypergumbo social schedule on` allows them")
+        return EXIT_OK
+    _out("scheduled pulls: allowed; `hypergumbo social schedule off` stops them")
+    for line in SCHEDULE_LINES:
+        _out(line)
+    return EXIT_OK
+
+
 def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     from . import mirrors
     from .evidence import describe
@@ -726,6 +832,10 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     from .envelope import assertion_sha256
     from .roles import answerable
 
+    if args.scheduled and not _scheduled_pull_allowed():
+        _err("scheduled pulls are not allowed: nothing fetched, nothing installed. "
+             "`hypergumbo social schedule on` allows them")
+        return EXIT_USAGE
     report = PullReport()
     if args.from_git:
         relays = lists.read_relays(paths.relays_path())
@@ -749,7 +859,9 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     keep(paths.store_dir(), merge(collect(root, report) for root in roots),
          merge(collect_evidence(root, report) for root in roots), retractions)
     stored, evidence = _stored()
-    _offer_project_key(ask)
+    if not args.scheduled:
+        _offer_project_key(ask)
+        _offer_scheduled_pull(ask)
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
     refused = _refused()
     reject_foreign(retractions, [*stored.values(), *evidence.values()], report, refused)
@@ -758,6 +870,9 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     install(stored, followed, paths.catalogue_home(), report,
             _reasons(standing(stored, withdrawn, refused), evidence, followed, refused),
             refused=refused, withdrawn=withdrawn)
+    if args.scheduled:
+        _scheduled_report(report, stored, evidence, withdrawn, followed, refused)
+        return EXIT_OK
     for path in report.installed:
         _out(f"installed {path}")
     grouped = evidence_by_subject(evidence)
@@ -1004,7 +1119,7 @@ def _dispatch(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         "relays": _cmd_relays, "sources": _cmd_sources,
         "suggest": _cmd_suggest,
         "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
-        "dead-code": _cmd_dead_code,
+        "dead-code": _cmd_dead_code, "schedule": _cmd_schedule,
     }[args.cmd]
     return handler(args)
 

@@ -844,3 +844,28 @@ stays the reader's own policy file (section 5).
 The key is a person key, the owner's, and the project's agents sign under its
 delegation (the persons-and-agents section above); following it trusts what
 they sign for as long as each delegation holds.
+
+### A scheduled pull is allowed, never installed
+
+`pull` can run from a timer, and it is off until the reader says otherwise.
+
+- **Off by default, and one question.** The first `social pull` a person runs
+  at a terminal asks, once, whether pulls may run on a schedule (after the
+  question about the project's key, when that one is put). Enter means no.
+  The answer is kept in `offers.toml`; `social schedule on` and `off` change
+  it. A script, a pipe or an agent's shell is not asked.
+- **hypergumbo installs no timer.** `social schedule` prints a cron line and
+  a systemd user timer for the reader to add. Writing to a crontab or a unit
+  directory would be an act outside the catalogue home, and one the security
+  claims do not cover.
+- **The timer runs `pull --scheduled`.** Without the yes it fetches nothing,
+  installs nothing, says so on stderr and exits 2: a timer left behind after
+  `schedule off` does nothing. With it, the pull asks nothing and does what
+  an ordinary pull does.
+- **Silent unless there is something to see.** A scheduled pull prints
+  nothing when it installs, removes or rejects. It prints only when new work
+  arrives from a person who has withdrawn or contradicted work on record
+  here: the new files of that person, and the same lines `pull` shows beside
+  new work. A fetch that fails is still an error on stderr.
+- **Publishing is never scheduled.** `publish` and `evidence` have no such
+  mode: what leaves the machine is offered to a person each time.
