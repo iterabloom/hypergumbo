@@ -3,10 +3,10 @@
   "workflow": "full-suite",
   "leg": null,
   "commit": "3d42e0dce79c476fcd7e5a34a1d82b7b27e0929c",
-  "pipeline": 8112,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/8112",
-  "finished_at": "2026-12-25T21:35:59Z",
-  "status": "failed",
+  "pipeline": 8114,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/8114",
+  "finished_at": "2026-12-26T01:34:27Z",
+  "status": "passed",
   "steps": [
     {
       "name": "prepare-git",
@@ -22,7 +22,7 @@
     },
     {
       "name": "self-tree-validation",
-      "result": "not_passed"
+      "result": "passed"
     },
     {
       "name": "self-claims-gate",
