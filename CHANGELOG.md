@@ -54,6 +54,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Development tools and CI
 
 - Comments in the CI workflow and `smart-test` state the rules the code applies today.
+- A scheduled run whose self-analysis was stopped for low memory is published as "not known", not red, and no longer stops merges.
 - **`auto-pr` handles a pull request into a branch other than `dev` or `main`**: it opens it and stops, never merging, rebasing or re-pushing.
 - A test manifest's baseline is the remote target branch, never a stale local copy; a merge branch is never rebased.
 - `merge-pr`, the offline queue and the post-merge cleanup leave such a pull request to a human; tracker data is no longer reverted to a stale base.

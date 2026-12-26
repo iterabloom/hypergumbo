@@ -81,10 +81,69 @@ def test_every_step_ends_by_marking_itself_passed(workflow: str) -> None:
             f"{workflow}:{step['name']} must end with its own mark, as a separate command")
 
 
-def test_no_step_marks_anything_before_its_last_command(workflow: str) -> None:
+MEMORY_STOP = f"{SCRIPT} mark --stopped-for-memory"
+
+
+def test_no_step_marks_itself_passed_before_its_last_command(workflow: str) -> None:
+    """A memory-stop mark is not a pass mark and is written on the way out
+    (below); any other mark before the last command would pass a step early."""
     for step in _others(workflow):
-        early = [c for c in step["commands"][:-1] if f"{SCRIPT} mark" in c]
+        early = [c for c in step["commands"][:-1]
+                 if f"{SCRIPT} mark" in c.replace(MEMORY_STOP, "")]
         assert not early, f"{workflow}:{step['name']} marks before its work is done: {early}"
+
+
+def _memory_stop_blocks(workflow: str) -> list[tuple[str, str]]:
+    return [(step["name"], c) for step in _others(workflow)
+            for c in step["commands"] if MEMORY_STOP in c]
+
+
+def test_the_step_that_runs_the_self_analysis_says_when_it_was_stopped_for_memory() -> None:
+    [(name, block)] = _memory_stop_blocks("full-suite.yml")
+    assert name == "self-tree-validation"
+    assert f"{MEMORY_STOP} {name}" in block  # it names itself, no other step
+    assert "python -m hypergumbo_core run " in block
+
+
+def test_a_memory_stop_mark_is_written_only_on_exit_75_and_the_step_still_fails(
+        tmp_path: Path) -> None:
+    """The block as written, with the analysis replaced by a command that
+    exits as asked: 75 leaves the marker, 1 and 0 leave none, and every
+    non-zero exit is the block's own."""
+    [(name, block)] = _memory_stop_blocks("full-suite.yml")
+    [analysis] = [line.strip() for line in block.splitlines()
+                  if "python -m hypergumbo_core run " in line]
+    assert analysis.endswith("|| rc=$?")
+    for code, marked in ((75, True), (1, False), (0, False)):
+        repo = tmp_path / f"ws{code}"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        script = block.replace(analysis, f"(exit {code}) || rc=$?").replace(
+            SCRIPT, str(REPO_ROOT / SCRIPT))
+        proc = subprocess.run(["bash", "-e", "-c", script], cwd=repo, capture_output=True,
+                              text=True, check=False)
+        assert proc.returncode == code, proc.stderr
+        marker = repo / ".git" / "scheduled-verdict" / f"{name}.stopped_for_memory"
+        assert marker.is_file() is marked
+
+
+def test_the_commands_as_written_publish_not_known_for_a_memory_stop(tmp_path: Path) -> None:
+    [(name, _block)] = _memory_stop_blocks("full-suite.yml")
+    repo = tmp_path / "ws"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    env = {**os.environ, "CI_COMMIT_SHA": SHA}
+    for step in _others("full-suite.yml"):
+        argv = _expand(step["commands"][-1])
+        if step["name"] == name:
+            argv = [*argv[:2], "--stopped-for-memory", *argv[2:]]
+        subprocess.run(argv, cwd=repo, env=env, check=True)
+    [command] = _publish("full-suite.yml")["commands"]
+    proc = subprocess.run([*_expand(command), "--dry-run"], cwd=repo, env=env,
+                          capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    out = json.loads(proc.stdout)
+    assert out["verdict"]["status"] == "not_known"
+    assert [s["name"] for s in out["verdict"]["steps"] if s["result"] != "passed"] == [name]
+    assert out["files"]["scheduled/full-suite-badge.json"]["message"] == "unknown"
 
 
 def test_publish_waits_for_every_other_step(workflow: str) -> None:

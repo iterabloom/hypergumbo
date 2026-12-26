@@ -20,7 +20,9 @@ prints why and exits 3):
 
 * GREEN (``status`` is ``passed``): merge.
 * NOT KNOWN: no ``origin/badges``, no verdict file, a verdict that does not
-  parse. Merge, and say so. A run that died with its runner publishes
+  parse, or a run whose status is ``not_known`` (hypergumbo stopped a step for
+  low memory, which says nothing about the commit; the line names the step).
+  Merge, and say so. A run that died with its runner publishes
   nothing, so the verdict before it stands; that is a property of the
   evidence, not something this can see past.
 * RED: every step whose result is not ``passed`` is a red step. Merging is
@@ -101,6 +103,14 @@ def read_verdict(root: Path, ref: str) -> dict[str, Any]:
         verdict = json.loads(text)
     except ValueError as exc:
         raise NotKnown(f"{VERDICT_PATH} on {ref} does not parse") from exc
+    if (isinstance(verdict, dict) and verdict.get("status") == "not_known"
+            and isinstance(verdict.get("steps"), list)):
+        stopped = [str(step.get("name")) for step in verdict["steps"]
+                   if isinstance(step, dict) and step.get("result") == "stopped_for_memory"]
+        raise NotKnown(
+            f"the last full run at {str(verdict.get('commit'))[:8]} was stopped for low "
+            f"memory at {', '.join(stopped) or 'no step named'}, which says nothing about "
+            f"the commit")
     if (not isinstance(verdict, dict) or verdict.get("status") not in ("passed", "failed")
             or not isinstance(verdict.get("steps"), list)
             or not isinstance(verdict.get("commit"), str)):

@@ -135,6 +135,40 @@ def test_a_verdict_that_cannot_be_read_is_not_known_and_does_not_block(
     assert (rc, said) == (0, f"scheduled gate: NOT KNOWN ({why}); not blocking")
 
 
+def test_a_run_stopped_for_low_memory_is_not_known_and_says_so(
+        forge: Forge, capsys, monkeypatch) -> None:
+    """Such a run says nothing about the commit: it must not stop merges, and
+    the line must say what happened, not that the file is broken."""
+    forge.publish(json.dumps({
+        "schema": 1, "workflow": "full-suite", "commit": forge.first,
+        "url": "https://ci.example.invalid/pipeline/8112",
+        "finished_at": "2026-12-25T21:40:00Z", "status": "not_known",
+        "steps": [{"name": "test-all-packages", "result": "passed"},
+                  {"name": "self-tree-validation", "result": "stopped_for_memory"}]}))
+    forge.branch()
+    forge.commit("a change", {"src/a.py": "A = 2\n"})
+    rc, said = forge.ask(capsys, monkeypatch)
+    assert (rc, said) == (0, (
+        f"scheduled gate: NOT KNOWN (the last full run at {forge.first[:8]} was stopped for "
+        f"low memory at self-tree-validation, which says nothing about the commit); "
+        f"not blocking"))
+
+
+def test_a_not_known_status_with_no_step_list_is_still_not_a_verdict(
+        forge: Forge, capsys, monkeypatch) -> None:
+    forge.publish('{"status": "not_known", "commit": "abc"}')
+    rc, said = forge.ask(capsys, monkeypatch)
+    assert (rc, said) == (0, "scheduled gate: NOT KNOWN (scheduled/full-suite.json on "
+                             "origin/badges is not a verdict); not blocking")
+
+
+def test_a_not_known_run_that_names_no_stopped_step_says_so(
+        forge: Forge, capsys, monkeypatch) -> None:
+    forge.publish(json.dumps({"status": "not_known", "commit": forge.first, "steps": []}))
+    rc, said = forge.ask(capsys, monkeypatch)
+    assert rc == 0 and "was stopped for low memory at no step named" in said
+
+
 def test_a_badges_branch_without_the_file_is_not_known(forge: Forge, capsys, monkeypatch) -> None:
     forge.verdict(forge.first)
     _git(forge._badges, "rm", "-q", "scheduled/full-suite.json")

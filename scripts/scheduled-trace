@@ -432,6 +432,13 @@ def published(root: Path, workflow: str) -> list[dict]:
     return [json.loads(git("show", f"{v}:{path}")) for v in versions]
 
 
+def _memory_stop(verdict: dict) -> str:
+    """What a ``not_known`` verdict says happened (``publish-scheduled-verdict``:
+    hypergumbo stopped a step for low memory, which is no verdict on the commit)."""
+    steps = [s["name"] for s in verdict.get("steps", []) if s.get("result") == "stopped_for_memory"]
+    return f"stopped for low memory at {', '.join(steps) or 'no step named'}"
+
+
 def badges_range(root: Path, workflow: str) -> tuple[dict, str]:
     """``(the newest verdict, the commit of the newest passed one before it)``."""
     verdicts = published(root, workflow)
@@ -440,6 +447,9 @@ def badges_range(root: Path, workflow: str) -> tuple[dict, str]:
     if red.get("status") == "passed":
         raise SystemExit(f"the newest {workflow} verdict passed at {red['commit'][:10]}: "
                          "nothing to trace")
+    if red.get("status") == "not_known":
+        raise SystemExit(f"the newest {workflow} run at {red['commit'][:10]} was "
+                         f"{_memory_stop(red)}: nothing to trace")
     if green is None:
         raise SystemExit(f"no passed {workflow} verdict is published before "
                          f"{red['commit'][:10]}; pass --green and --red")
@@ -531,6 +541,13 @@ def _test_files(root: Path, sha: str) -> set[str]:
 def _runs(root: Path, workflow: str, pipelines: Optional[Path]) -> list[LedgerRow]:
     rows: list[LedgerRow] = []
     for verdict in reversed(published(root, workflow)):
+        if verdict.get("status") == "not_known":
+            # No verdict on the commit: nothing was found and nothing ruled out.
+            rows.append(LedgerRow(
+                verdict.get("pipeline"), verdict["commit"], verdict.get("finished_at", ""),
+                "not known", verdict=verdict,
+                unknown=f"the run was {_memory_stop(verdict)}"))
+            continue
         passed = verdict.get("status") == "passed"
         rows.append(LedgerRow(
             verdict.get("pipeline"), verdict["commit"], verdict.get("finished_at", ""),
@@ -608,7 +625,8 @@ def render_ledger(rows: list[LedgerRow], workflow: str, pipelines: bool) -> str:
            "; runs without a published verdict are not listed: pass --pipelines "
            "(a file from `ci-debug pipelines`)")]
     for row in rows:
-        state = {"passed": "passed", "no verdict": "no verdict published"}.get(
+        state = {"passed": "passed", "no verdict": "no verdict published",
+                 "not known": "not known"}.get(
             row.status, "failed" + (f" ({', '.join(row.failed_steps)})" if row.failed_steps
                                     else ""))
         when = f" ({row.finished})" if row.finished else ""
