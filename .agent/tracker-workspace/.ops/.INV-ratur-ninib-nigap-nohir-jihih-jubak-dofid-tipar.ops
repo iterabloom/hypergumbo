@@ -1,0 +1,21 @@
+- op: create  # e602
+  at: '2026-12-25T17:46:51Z'  # e602
+  by: agent  # e602
+  actor: jgstern_agent  # e602
+  clock: 1  # e602
+  nonce: e602  # e602
+  data:  # e602
+    kind: invariant  # e602
+    title: "A type-keyed completeness entry in the shipped Python catalogue is vouched for at the class scip-python labels its calls with"  # e602
+    status: violated  # e602
+    priority: 2  # e602
+    parent:  # e602
+    tags: []  # e602
+    isbefore: []  # e602
+    duplicate_of: []  # e602
+    not_duplicate_of: []  # e602
+    pr_ref:  # e602
+    description: "RESIDUAL of INV-juzut-zorik (same mechanism, the shipped catalogue as the population).\nMEASURED 2026-12-25 on the landing branch (ae5af6e34), with scripts/typeshed-declarers'\ncompleteness_lines over packages/hypergumbo-core/src/hypergumbo_core/io_primitives/python.yaml\nand the production lookup (load_catalog(\"python\", include_defaults=False)\n.module_io_is_enumerated(<declaring class>, type_owner=<its module>)):\n16 type-keyed module_completeness entries have a base class whose typeshed stub declares\npublic methods; for 4 of them that declaring class is not vouched for:\n  multiprocessing.Process   -> multiprocessing.process.BaseProcess\n  optparse.OptionParser     -> optparse.OptionContainer\n  random.Random             -> _random.Random\n  selectors.DefaultSelector -> selectors.BaseSelector\nEFFECT (by the mechanism; NOT observed on a user's repository): on a scip-python map a call\nsuch as Process.join() is labelled at the declaring class, lands on an unclassified slot, and\nwithholds the verdict of any completeness-gated claim (the loud, safe direction).\nNOT CHECKED: whether each base class's I/O methods are rowed at the declaring key\n(multiprocessing.process.BaseProcess.start is a process launch); other languages' catalogues\nand their typed producers; the community overlays.\nA fix changes the shipped catalogue: adjudicate each base class as its own entry and try\neach on a small program first (INV-fujid-butit: a grant can lift a withholding).\nCLOSE WHEN: the measurement above reports 0 for python.yaml, and a test holds it (the\nshipped twin of tests/test_self_overlay_typed_twins.py's completeness rule)."  # e602
+    fields:  # e602
+      statement: "For every type-keyed module_completeness entry of io_primitives/python.yaml, each base class whose typeshed stub declares public methods of that type is vouched for by module_io_is_enumerated."  # e602
+      root_cause: "test_typeshed_declaring_keys.py holds the declaring-key rule for I/O rows only; module_completeness is in its NOT_ROWS."  # e602

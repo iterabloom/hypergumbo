@@ -1,0 +1,50 @@
+- op: create  # 473e
+  at: '2026-12-25T10:41:55Z'  # 473e
+  by: agent  # 473e
+  actor: jgstern_agent  # 473e
+  clock: 1  # 473e
+  nonce: 473e  # 473e
+  data:  # 473e
+    kind: invariant  # 473e
+    title: "A type-keyed entry in the self-analysis overlay has an entry at the class scip-python labels its calls with"  # 473e
+    status: violated  # 473e
+    priority: 2  # 473e
+    parent:  # 473e
+    tags: []  # 473e
+    isbefore: []  # 473e
+    duplicate_of: []  # 473e
+    not_duplicate_of: []  # 473e
+    pr_ref:  # 473e
+    description: "FOUND 2026-12-25 while landing hypergumbo-social (branch jgstern-agent/feat/social-onto-dev).\n\nREPRO (on that branch at b8dc86a0c): PREPR_FINAL=1 scripts/prepr ... -> typed self-map step:\n\"self-claims rc=1\"; 23 of 25 self-claims read inconclusive on the scip-python map with the\ndetail \"calls into 2 module(s) that no catalogue row classifies (_socket.socket,\nsocketserver.ThreadingMixIn)\". The same claims read unchanged on the default map\n(scripts/check-self-claims: \"25 claims unchanged\"), so pull-request CI and the plain\npre-PR run are green and only PREPR_FINAL=1 or the scheduled run sees it.\n\nMECHANISM: scip-python labels a call by the class whose typeshed stub DECLARES the method\n(WI-zufis), so a row or a completeness entry keyed at the receiver's class\n(socket.socket) does not match the typed call (_socket.socket.close). For the shipped\npython.yaml this is held by scripts/typeshed-declarers and\npackages/hypergumbo-core/tests/test_typeshed_declaring_keys.py. Both read python.yaml\nonly (the script's CATALOGUE constant); neither reads\ndocs/io-primitives-overlays/hypergumbo-self.yaml, which holds type-keyed entries too.\n\nTWO DIRECTIONS, the second the dangerous one:\n1. A completeness entry with no twin: the typed slot is unclassified and every\n   self-claim is withheld (loud; what happened here).\n2. An I/O ROW with no twin, on a slot that IS classified under its typed name: the\n   typed map would not count that call as I/O, and nothing reports it. Not observed;\n   not ruled out.\n\nEXTENT. Members found and fixed on the branch: socket.socket -> _socket.socket\n(completeness; bind, listen; recvfrom_into), http.server.ThreadingHTTPServer.server_close\n-> socketserver.ThreadingMixIn (completeness). NOT CHECKED: the overlay's other\nstandard-library keys (http.server, http.server.BaseHTTPRequestHandler,\nthreading.Thread) and its third-party keys (137 module keys in all on that branch);\nany other overlay file under docs/io-primitives-overlays/; users' own io_primitives.d\nfiles, which have the same shape and no tool to tell them.\n\nCLOSE WHEN: a check that runs before a pull request merges (not only in the scheduled\nrun) fails when a type-keyed entry of docs/io-primitives-overlays/hypergumbo-self.yaml\nhas a typeshed declarer other than its own key and no entry at that declarer; shown by\nremoving the _socket.socket completeness entry and watching that check go red."  # 473e
+    fields:  # 473e
+      statement: "Every type-keyed row or completeness entry in docs/io-primitives-overlays/hypergumbo-self.yaml whose methods a typeshed stub declares on another class has a matching entry keyed at that declaring class, and a pre-merge check holds it."  # 473e
+      root_cause: "scripts/typeshed-declarers and test_typeshed_declaring_keys.py read the shipped python.yaml only; the self overlay's type-keyed entries are outside both."  # 473e
+- op: discuss  # 1289
+  at: '2026-12-25T17:38:29Z'  # 1289
+  by: agent  # 1289
+  actor: jgstern_agent  # 1289
+  clock: 2  # 1289
+  nonce: '1289'  # 1289
+  message: "QUEUED by the owner 2026-12-25 (\"please add to queue wherever appropriate\"). Placed: on the landing branch jgstern-agent/feat/social-onto-dev, alongside the option-B claims work, so the branch's one remaining pre-PR run covers both; built while the owner reviews the option-B draft."  # 1289
+- op: discuss  # 8543
+  at: '2026-12-25T17:46:58Z'  # 8543
+  by: agent  # 8543
+  actor: jgstern_agent  # 8543
+  clock: 3  # 8543
+  nonce: '8543'  # 8543
+  message: "BUILT on the landing branch (commit ae5af6e34, not yet on dev): scripts/typeshed-declarers writes tests/fixtures/typeshed_declarers_self_overlay.tsv; tests/test_self_overlay_typed_twins.py (root test, covers line) asks the production catalogue (load_catalog with the overlay). RED SHOWN: with the _socket.socket completeness entry removed from the overlay the live test failed naming it; restored, 17 passed. Status stays violated until the branch is on dev. NOT ASSERTED: a typed label no overlay entry is keyed near (ThreadingMixIn.server_close) is caught only by a typed map; nostub (third-party) keys unchecked. RESIDUAL: the shipped python.yaml's four entries, filed separately today."  # 8543
+- op: update  # fd7f
+  at: '2026-12-26T01:54:12Z'  # fd7f
+  by: agent  # fd7f
+  actor: jgstern_agent  # fd7f
+  clock: 4  # fd7f
+  nonce: fd7f  # fd7f
+  set:  # fd7f
+    status: satisfied  # fd7f
+- op: discuss  # 744e
+  at: '2026-12-26T01:54:12Z'  # 744e
+  by: agent  # 744e
+  actor: jgstern_agent  # 744e
+  clock: 5  # 744e
+  nonce: 744e  # 744e
+  message: "SATISFIED. On dev 1a7913417 (PR #2814 merged 2026-12-26 01:51Z; the check is commit ae5af6e34 of it).\nTHE CHECK: tests/test_self_overlay_typed_twins.py, a root test with a `# covers:` line, so smart-test's docs rule selects it for any change to docs/io-primitives-overlays/hypergumbo-self.yaml, in pull-request CI and locally. It reads the committed table tests/fixtures/typeshed_declarers_self_overlay.tsv (written by scripts/typeshed-declarers, whose --check fails on a stale table) and asks the production lookups (lookup_with_module, module_io_is_enumerated) whether each type-keyed row and each module_completeness entry of the overlay has an entry at the class whose typeshed stub declares the method.\nRE-RUN OF THE FILED REPRO on dev 1a7913417, 2026-12-26: removed the `_socket.socket` module_completeness entry from the overlay, ran `scripts/smart-test tests/test_self_overlay_typed_twins.py`: exit 1, 3 failed, 8 passed; the live test says '_socket.socket is not vouched for (it declares public methods of socket.socket, which has a module_completeness entry)'. Restored the file: exit 0, 11 passed.\nTHE ORIGINAL FAILURE no longer occurs: the typed self-map gate on the landing branch reads 37 claims unchanged, all confirmed_with_caveats (prepr_land6, 20:35Z), where it read 23 inconclusive before the two overlay entries were added.\nNOT ASSERTED: a typed label that no overlay entry is keyed near is caught only by a typed map (the first run named socketserver.ThreadingMixIn.server_close, a class the overlay had no entry for at all; the check asks about classes the overlay already names). Keys of third-party modules without typeshed stubs are not checked. The shipped python catalogue is not this item's subject.\nRESIDUAL: INV-ratur-ninib-nigap-nohir-jihih-jubak-dofid-tipar (four type-keyed completeness entries of the SHIPPED python catalogue with an unvouched declaring base), filed, not queued."  # 744e
