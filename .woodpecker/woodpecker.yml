@@ -15,7 +15,7 @@
 # ACTIVE on GitHub + self-hosted Woodpecker; INERT on Codeberg/Forgejo (which
 # reads `.github/workflows/**`, not `.woodpecker/`) — so it lands dormant while
 # Codeberg is origin, like the rest of the dual-mode migration tooling.
-# Siblings: `.woodpecker/full-suite.yml` (push-dev + cron), `.woodpecker/nightly.yml`
+# Siblings: `.woodpecker/full-suite.yml` (cron only), `.woodpecker/nightly.yml`
 # (cron matrix + integration). See "SIBLING WORKFLOWS" at the bottom.
 #
 # ─── What changed vs the GitHub Actions original ───────────────────────────
@@ -798,8 +798,8 @@ steps:
 # was red; on GitHub that's declarative branch protection instead.
 # Because this is ONE Woodpecker workflow, Woodpecker posts ONE check context
 # back to GitHub (exact name confirmed at the gate) — mark THAT check required
-# on `dev` (and `main`). It goes green only if every gating step passes; the
-# `mypy` step is `failure: ignore`, so its type-surface report never blocks.
+# on `dev` (and `main`). It goes green only if every step passes, the `mypy`
+# step included: it runs the strict ratchet, and a regression fails the pipeline.
 # Ordering caveat (risk-review delta (d)): a check can only be marked *required*
 # AFTER Woodpecker's first green run creates the context — so branch protection
 # is enabled at the gate, once the check first appears. Configured GitHub-side;
@@ -823,8 +823,8 @@ steps:
 # workflow file (this one → `ci/woodpecker/pr/woodpecker`, marked required).
 #
 # ─── SIBLING WORKFLOWS (LANDED alongside this file) ─────────────────────────
-# full-suite.yml  → `.woodpecker/full-suite.yml` (push-to-dev + `event: cron`
-#                   named "full-suite"): per-package pytest at whole-codebase
+# full-suite.yml  → `.woodpecker/full-suite.yml` (`event: cron` named
+#                   "full-suite", its only trigger): per-package pytest at whole-codebase
 #                   100% + self-tree-validation ratchet + `pytest tests/` (the
 #                   top-level forge/governance suite). Same container pattern.
 # nightly.yml     → `.woodpecker/nightly.yml` (`event: cron` named "nightly"):

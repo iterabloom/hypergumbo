@@ -1006,11 +1006,11 @@ class TestFullBypassesTheDocsOnlySkip:
     def test_full_keeps_the_targeted_manifest(self) -> None:
         """The trap in the obvious fix, pinned so nobody walks into it.
 
-        ``run_full_suite`` writes a FULL-SUITE manifest, which CI rejects by
-        design as a signal that change detection went wrong. ``--full`` is a
-        local convenience and must leave the committed manifest targeted, so
-        routing this branch through ``run_full_suite`` would trade a silent
-        skip for a red gate on every docs-only PR.
+        ``run_full_suite`` writes a FULL-SUITE manifest. CI runs the files a
+        manifest lists and does not read its mode, so it would run every test
+        file. ``--full`` is a local convenience and must leave the committed
+        manifest targeted: routing this branch through ``run_full_suite``
+        would make every docs-only PR run the whole suite in CI.
 
         Comment lines are stripped before the check: this test's claim is that
         the branch does not CALL that function, and the comment explaining why
@@ -1021,6 +1021,6 @@ class TestFullBypassesTheDocsOnlySkip:
             if not line.lstrip().startswith("#")
         ]
         assert not any("run_full_suite" in line for line in code), (
-            "--full must not route through run_full_suite: that writes the "
-            "full-suite manifest CI rejects"
+            "--full must not route through run_full_suite: that writes a "
+            "full-suite manifest, and CI would run every test file"
         )
