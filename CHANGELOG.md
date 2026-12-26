@@ -21,6 +21,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Fixed
 
 - A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
+- The notice counting community I/O rows not applied works in one pass; a thousand pulled files no longer take minutes.
 - **A community catalogue file's `retrieved:` value is printed only as a date**: `verify-claims` and the community-overlay notice show `not a date` for anything else.
 - **A community I/O file's withheld grants are counted, not named**, in the notice and in `withheld_completeness_grants` (`count` replaces `modules`; report schema 3.4).
 - **A community catalogue file can no longer turn a violated claim into a confirmed one.** A `provenance: community` I/O row that names a call another row already classifies is not applied (it used to replace that row), and the run says how many were not.

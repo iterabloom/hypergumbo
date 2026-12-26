@@ -2717,12 +2717,7 @@ def load_catalog(
             # CHECKED BEFORE "NOT MINE", on every overlay, because a load of the
             # typo'd language itself (the taint arm loads each overlay's own
             # language) would otherwise match its own name and apply.
-            raise IoPrimitiveOverlayError(
-                f"I/O primitive overlay {overlay_path} declares language "
-                f"{overlay.language!r}, which no hypergumbo analyzer "
-                f"produces. No run would ever apply it — check the "
-                f"spelling.",
-            )
+            raise _unknown_overlay_language(Path(overlay_path), overlay)
         # "Mine" is the catalogue's language, its alias or its PARENT -- the
         # same resolution ``default_overlays`` uses (``overlay_languages_for``).
         # A parent's overlay describes the API the child's builtin rows merged
@@ -2826,6 +2821,18 @@ def load_catalog(
     return catalog
 
 
+def _unknown_overlay_language(
+    path: Path, overlay: "IoBoundaryCatalog",
+) -> IoPrimitiveOverlayError:
+    """The refusal of an overlay whose ``language:`` no analyzer produces."""
+    return IoPrimitiveOverlayError(
+        f"I/O primitive overlay {path} declares language "
+        f"{overlay.language!r}, which no hypergumbo analyzer "
+        f"produces. No run would ever apply it — check the "
+        f"spelling.",
+    )
+
+
 def community_rows_not_applied(overlay_paths: Sequence[Path]) -> dict[Path, int]:
     """Per community overlay, the rows :func:`load_catalog` does not apply.
 
@@ -2835,18 +2842,58 @@ def community_rows_not_applied(overlay_paths: Sequence[Path]) -> dict[Path, int]
     held. A COUNT, never the names: they are the file's own text, and a file
     someone else wrote does not get to put text into a notice. A file with no
     such row is absent from the result.
+
+    ONE PASS OVER THE FILES. The names held before file ``i`` are those of
+    ``load_catalog(language, paths[:i])``. A merge only ever adds names
+    (:meth:`IoBoundaryCatalog.merge` is a union by qualified name), so that
+    set is the language's own catalogue plus the names of every earlier
+    overlay that applies to the language, and it is kept running here, one
+    set per language a community file names. Calling :func:`load_catalog`
+    for each file instead reads every earlier file again for each one: the
+    work grows with the square of the number of files, and a reader with a
+    thousand pulled files waits minutes for a notice.
+
+    The files before a community file are read when that file is reached,
+    and not before, so a file after the last community one is not read here:
+    what is refused, and when, is what the whole load refuses.
     """
     out: dict[Path, int] = {}
     paths = [Path(p) for p in overlay_paths]
+    held: dict[str, set[str]] = {}
+    scope: dict[str, frozenset[str]] = {}
+    earlier: list[IoBoundaryCatalog] = []
+    replayed = 0
+
+    def applies(loaded: IoBoundaryCatalog, language: str) -> bool:
+        return not loaded.language or loaded.language in scope[language]
+
     for index, path in enumerate(paths):
         if not overlay_declares_community(path):
             continue
         overlay = load_overlay_catalog(path)
-        held = {
-            prim.qualified_name
-            for prim in load_catalog(overlay.language, paths[:index]).primitives
-        }
-        count = sum(1 for prim in overlay.primitives if prim.qualified_name in held)
+        for before in paths[replayed:index]:
+            loaded = load_overlay_catalog(before)
+            if loaded.language and not _is_known_overlay_language(loaded.language):
+                raise _unknown_overlay_language(before, loaded)
+            earlier.append(loaded)
+            for language, names in held.items():
+                if applies(loaded, language):
+                    names.update(prim.qualified_name for prim in loaded.primitives)
+        replayed = index
+        language = overlay.language
+        if language not in held:
+            base = load_catalog(language, [])
+            scope[language] = (
+                overlay_languages_for(language) | overlay_languages_for(base.language)
+            )
+            held[language] = {prim.qualified_name for prim in base.primitives}
+            for loaded in earlier:
+                if applies(loaded, language):
+                    held[language].update(
+                        prim.qualified_name for prim in loaded.primitives)
+        count = sum(
+            1 for prim in overlay.primitives if prim.qualified_name in held[language]
+        )
         if count:
             out[path] = count
     return out
