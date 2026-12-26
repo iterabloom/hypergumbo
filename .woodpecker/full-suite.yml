@@ -196,7 +196,17 @@ steps:
       - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,serve]" -c .ci/constraints.txt
       - pip install --no-deps pytest-textual-snapshot==1.1.0 syrupy==4.8.0 -c .ci/constraints.txt
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
-      - python -m hypergumbo_core run . --out /tmp/self-tree.json
+      # hypergumbo stops with exit 75 when the runner is short of memory (another
+      # pipeline beside this one). That is no verdict on the commit, so the step
+      # says so before it fails: the run is then published "not known", not red
+      # (scripts/publish-scheduled-verdict, "A STEP STOPPED FOR LOW MEMORY").
+      - |
+        rc=0
+        python -m hypergumbo_core run . --out /tmp/self-tree.json || rc=$?
+        if [ "$rc" = "75" ]; then
+          scripts/publish-scheduled-verdict mark --stopped-for-memory self-tree-validation
+        fi
+        if [ "$rc" != "0" ]; then exit "$rc"; fi
       - |
         stv=0
         python scripts/check-self-tree-validation /tmp/self-tree.json .ci/self-tree-validation-baselines.json || stv=$?

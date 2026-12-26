@@ -91,7 +91,10 @@ def test_self_tree_validation_uses_module_invocation() -> None:
     }
     assert "self-tree-validation" in steps, "WI-jigup step missing from the live cron"
     commands = steps["self-tree-validation"].get("commands") or []
-    assert any(c.startswith("python -m hypergumbo_core run .") for c in commands), (
+    # The build is one line of a block: the lines after it record an exit 75
+    # (stopped for low memory) before the step fails.
+    lines = [line.strip() for c in commands for line in c.splitlines()]
+    assert any(line.startswith("python -m hypergumbo_core run .") for line in lines), (
         "self-tree-validation must generate its behavior map via "
         f"`python -m hypergumbo_core run .`; commands: {commands}"
     )
