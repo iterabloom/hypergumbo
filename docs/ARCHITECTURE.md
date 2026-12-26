@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **506** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 189 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **82777** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 20583, of which 11673 are functions, methods or classes
-- **337666** edges, test code included, by type:
-  - calls: 187292
-  - contains: 76935
-  - imports: 31699
-  - references: 19848
-  - instantiates: 15956
-  - module_attr_ref: 3379
-  - other: 2557
+- **508** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 191 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **84040** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21136, of which 11988 are functions, methods or classes
+- **344047** edges, test code included, by type:
+  - calls: 190638
+  - contains: 78046
+  - imports: 32750
+  - references: 20352
+  - instantiates: 16178
+  - module_attr_ref: 3468
+  - other: 2615
 
 ## Package Architecture
 
@@ -53,7 +53,7 @@ separate install:
 
 | Package | Role |
 |---------|------|
-| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 69 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 117 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
+| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 69 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 118 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
 | **hypergumbo-lang-mainstream** | 38 analyzers for widely-used languages (Python, JS/TS, Java, Go, Rust, C/C++, Ruby, PHP, C#, Kotlin, Swift, Scala, etc.) |
 | **hypergumbo-lang-common** | 41 analyzers for domain-specific and functional languages (Haskell, Elixir, OCaml, Dart, Julia, CUDA, GraphQL, HCL, etc.) |
 | **hypergumbo-lang-extended1** | 41 analyzers for specialized languages (Zig, Odin, Solidity, Verilog, VHDL, Agda, Lean, Wolfram, etc.) |
@@ -81,7 +81,7 @@ Source files
   │            deferred symbol references resolved; records two producers
   │            emitted for one declaration merged (ADR-0057)
   4. ENRICH    YAML patterns add meta.concepts (ADR-3aaa):
-  │            12 files always loaded, 105 more when their framework
+  │            12 files always loaded, 106 more when their framework
   │            is detected; route symbols materialized
   5. LINK      69 linkers (P11 / B12 / F35 / I11) recover cross-file and
   │            cross-language edges; synthetic identities reconciled;
@@ -282,13 +282,13 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2439.9 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2444.7 | hypergumbo_core/ir.py |
 | `node_text` | function | 1867.5 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1207.0 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 1083.2 | hypergumbo_core/tree_walk.py |
-| `Edge` | class | 973.9 | hypergumbo_core/ir.py |
+| `Edge` | class | 978.3 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 897.8 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 730.3 | hypergumbo_core/analyze/base.py |
@@ -303,7 +303,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 ### Key Components
 
 - **`framework_patterns.py`**: Loads and applies YAML pattern files
-- **`frameworks/*.yaml`**: 117 pattern files (12 always loaded, 105 loaded when their framework is detected)
+- **`frameworks/*.yaml`**: 118 pattern files (12 always loaded, 106 loaded when their framework is detected)
 - **`meta.concepts`**: List of matched concepts (single source of truth)
 - **`meta.decorators`/`meta.annotations`**: Raw metadata for pattern matching
 
@@ -365,11 +365,11 @@ patterns:
 
 ## YAML Catalogs (auto)
 
-The `hypergumbo-core` package ships 198 YAML catalog files across 13 directories. Each directory holds a category of analysis data consumed by a specific loader; the registry at `hypergumbo_core.yaml_catalogs` is the canonical index. Run `scripts/yaml-catalog-index` for the same view at the CLI, or `scripts/yaml-catalog-index --check` to verify the registry matches the filesystem.
+The `hypergumbo-core` package ships 199 YAML catalog files across 13 directories. Each directory holds a category of analysis data consumed by a specific loader; the registry at `hypergumbo_core.yaml_catalogs` is the canonical index. Run `scripts/yaml-catalog-index` for the same view at the CLI, or `scripts/yaml-catalog-index --check` to verify the registry matches the filesystem.
 
 | Directory | Files | User channel | ADR | Loader | Purpose |
 |---|---:|---|---|---|---|
-| `frameworks/` | 117 | `frameworks.d` | ADR-3aaa | `hypergumbo_core.framework_patterns` | Framework + convention patterns for symbol enrichment (decorators, annotations, naming conventions). |
+| `frameworks/` | 118 | `frameworks.d` | ADR-3aaa | `hypergumbo_core.framework_patterns` | Framework + convention patterns for symbol enrichment (decorators, annotations, naming conventions). |
 | `dataflow_patterns/` | 21 | `dataflow_patterns.d` (`library_patterns` only) | ADR-0015 | `hypergumbo_core.dataflow` | Per-language dataflow access-mode classification rules. |
 | `io_primitives/` | 15 | `io_primitives.d` | ADR-0016 | `hypergumbo_core.io_boundary` | Per-language I/O primitive catalog (filesystem, network, subprocess, env, IPC, browser storage). |
 | `io_primitives_overlays/` | 11 | internal | ADR-0047 | `hypergumbo_core.io_boundary` | Community I/O primitive overlays that ship in the wheel and load by default, disclosed as unvouched (ADR-0047). |
@@ -668,6 +668,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.check_id_construction`**: Static enforcement of ADR-0034's id-construction discipline (WI-vod...
 - **`hypergumbo_core.check_recorded_producer_input`**: Static enforcement of ADR-0057 §12: cross-backend tests use recorde...
 - **`hypergumbo_core.claims_coverage_guard`**: Per-PR guard for the self-claims COVERAGE question (INV-jojog).
+- **`hypergumbo_core.community_framework_effects`**: What each community framework file in the user's channel keeps reac...
 - **`hypergumbo_core.compact`**: Compact output mode: budget-aware symbol selection + residual summa...
 - **`hypergumbo_core.confidence`**: Evidence -> confidence derivation (the ADR-0039 detection-reliabili...
 - **`hypergumbo_core.confidence_sites`**: Static audit of explicit ``Edge.create(confidence=...)`` sites (WI-...
@@ -747,6 +748,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.pass_silence`**: Canonical pass-silence-reason axis (INV-bikaj / INV-hujog).
 - **`hypergumbo_core.paths`**: Centralized path handling utilities for hypergumbo.
 - **`hypergumbo_core.pipe_console`**: A rich ``Console`` whose broken pipe is a ``BrokenPipeError``, not ...
+- **`hypergumbo_core.plugin_commands`**: Commands that optional packages add to ``hypergumbo``, found by ent...
 - **`hypergumbo_core.producer_coherence`**: Producer-side axis-coherence linter for Edge / Symbol constructors.
 - **`hypergumbo_core.profile`**: Repo profile detection - language and framework heuristics.
 - **`hypergumbo_core.prose_only`**: Prose-only changes: which tests a comment or docstring edit can aff...
@@ -1158,8 +1160,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: ffad0c2fe2d1
-  commit_count: 12035
+  commit: bb4f81ffa81e
+  commit_count: 12138
   hypergumbo: 11.5.2
   python: 3.12.3
 -->

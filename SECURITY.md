@@ -16,6 +16,8 @@ Code in this repository runs in several other ways, and the claims say nothing a
 | Execution context | What runs | Covered |
 |---|---|---|
 | `pip install` then run the CLI | `packages/*/src` only | **yes** |
+| `hypergumbo social ...`, when the optional hypergumbo-social package is installed | its commands, by the `social-*` claims; the three places it sends or launches are declared zones | **yes** |
+| `hypergumbo-social-relay` | the relay, a separate program of that package: an HTTP server that commits and pushes with git | no |
 | `pytest` inside the repo | every `conftest.py`, every test, and everything they import | no |
 | git / agent hooks | `.githooks/`, `.agent/hooks/` | no |
 | CI | whatever the workflow declares | no |
@@ -44,7 +46,7 @@ Both checks above read the Python. ``scripts/io-manifest`` watches the process i
 | **violated** | 0 | the tool found flows contradicting the claim |
 | **inconclusive** | 0 | the analysis could not see enough to confirm |
 | **confirmed** | 0 | checked and held |
-| **confirmed_with_caveats** | 25 | held, but on the strength of an entry this repository supplied about itself |
+| **confirmed_with_caveats** | 37 | held, but on the strength of an entry this repository supplied about itself |
 
 A ``confirmed_with_caveats`` verdict is the qualified form of confirmed: the claim held everywhere the analysis could see, and every caveat names something it could NOT see — control leaving the process at a subprocess launch, a sanitizer this repository declared about itself and the tool takes on trust, a method the sink catalogue declares reached through a receiver whose type could not be determined, or the verdict's own closed-world SCOPE over the receivers that could be typed.
 
@@ -85,13 +87,30 @@ through worker_pipe_write, which raises unless the descriptor is a pipe;
 the three sites where a repo-chosen value does sit in a path or argv
 position are enumerated by reading, not by this claim (0032 §5).
 
-**repo-content-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach a network send.
+**repo-content-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach a network send, with
+one stated exception. It exists only when the optional hypergumbo-social
+package is installed, and only when you run it: `hypergumbo social
+evidence dead-code REPO ... --via-tor` sends one signed record through
+the declared social_record_send zone, after showing you the exact record
+and asking you to confirm. What in that record depends on REPO: the
+counts of dead-code candidates before and after (none at `minimal`
+disclosure, rounded into buckets at `quantitative` and `contextual`,
+exact at `sanitized` and `full`), and, from `contextual` up, which of the
+assertion's own conditions REPO meets. The program puts no file name,
+path, symbol name or source text of REPO in the record. The repository's
+URL and commit (`full` only), the limitations text and the reproduction
+are what you typed.
 
 **repo-content-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach a process launch
-outside the declared repo_inspection and analyser_backend zones. The
-one repo-chosen value that does enter an argv is a directory name
-passed to `git ls-tree HEAD -- <dir>` after the `--` separator, in the
-superproject, with the GIT_* environment scrubbed (discovery._ls_tree_head).
+outside the declared repo_inspection, analyser_backend and
+social_nested_run zones. The one repo-chosen value that does enter an
+argv is a directory name passed to `git ls-tree HEAD -- <dir>` after the
+`--` separator, in the superproject, with the GIT_* environment scrubbed
+(discovery._ls_tree_head). When the optional hypergumbo-social package is
+installed, `social dead-code` and `social evidence dead-code` start
+hypergumbo's own `dead-code-maybe` as a child process through
+social_nested_run, with a fixed argument list; the one value in it that
+varies is the absolute path of the directory you named.
 
 **repo-content-no-install-artifact** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach an install-artifact
 write (no analysed repository can install or replace a tool binary).
@@ -331,6 +350,90 @@ Hypergumbo's analyze-my-code path is separated from its
 development tooling by package boundaries; this claim makes the
 separation machine-verifiable.
 
+### Entry-point category: ``social_cli_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``host_fs``
+
+**social-cli-no-host-fs** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — No `hypergumbo social` command writes to an arbitrary filesystem path.
+All writes go through the safety_zones wrappers: the signing key, the
+follow, refuse, relay and source lists and the policy under the
+configuration home (user_config), installed community files in the
+catalogue home (user_config), the record store and the mirror caches
+(user_cache), a directory you named with --to-dir (user_out), and
+temporary copies of the catalogue home (tmp_artifact).
+
+### Entry-point category: ``social_local_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``network``
+- ``social_mirror_fetch``
+- ``social_record_send``
+- ``subprocess``
+
+**social-local-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — The `hypergumbo social` commands other than publish, evidence and pull
+(init, whoami, delegate, accept-delegation, follow, unfollow, following,
+refuse, unrefuse, refused, relays, sources, suggest, adopt, unadopt,
+policy, dead-code) open no network connection.
+
+**social-local-no-record-send** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Those same commands never reach the social_record_send zone: none of
+them sends a record to a relay.
+
+**social-local-no-mirror-fetch** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Those same commands never reach the social_mirror_fetch zone: none of
+them clones or fetches a mirror or a Git source.
+
+**social-local-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Those same commands start no program outside declared zones. `social
+dead-code` starts hypergumbo's own `dead-code-maybe` through
+social_nested_run.
+
+### Entry-point category: ``social_pull_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``network``
+- ``social_nested_run``
+- ``social_record_send``
+- ``subprocess``
+
+**social-pull-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social pull` opens no network connection of its own. What it reads from
+a remote, git fetches for it, through the social_mirror_fetch zone.
+
+**social-pull-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social pull` starts no program outside the social_mirror_fetch zone:
+git, found by absolute path, with only the https and local-file
+transports allowed, hooks and submodule recursion off, and no
+subcommand but clone, fetch, merge-base and reset.
+
+**social-pull-no-record-send** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social pull` never reaches the social_record_send zone: it sends no
+record to a relay.
+
+**social-pull-no-nested-run** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social pull` never reaches the social_nested_run zone: it starts no
+hypergumbo run of its own.
+
+### Entry-point category: ``social_send_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``network``
+- ``social_mirror_fetch``
+- ``subprocess``
+
+**social-send-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social publish` and `social evidence` reach the network only through
+the social_record_send zone, and only with --via-tor: one signed record,
+which you were shown, to each relay in your list, through Tor's SOCKS
+proxy. The wrapper refuses a record whose signature does not verify and
+an address that is not a v3 onion address.
+
+**social-send-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social publish` and `social evidence` start no program outside declared
+zones: the secret scan runs gitleaks through core's repo_inspection
+zone, and `social evidence dead-code` starts hypergumbo's own
+`dead-code-maybe` through social_nested_run.
+
+**social-send-no-mirror-fetch** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social publish` and `social evidence` never reach the
+social_mirror_fetch zone: neither clones or fetches a mirror or a Git
+source.
+
 ### Three-Layer Catalog Discipline
 
 Hypergumbo's analysis is layered to keep the audit honest without overcommitting the tool to third-party-library coverage:
@@ -416,6 +519,16 @@ The commands that run pip (`install-backend`, `install-embeddings`, `uninstall-e
 - `htrac guidance` sends tracker item titles to openrouter.ai only when the tracker config turns the precedence gate on (`stop_hook.precedence_gate.enabled: true`; off by default and when the key is absent), `OPENROUTER_API_KEY` is set, and an unread message starts with a `[[tag]]` (WI-puban). A key set for other tools does not turn it on.
 - `htrac setup` adds the repository to your global git `safe.directory` list when git reports "dubious ownership".
 - The self-claims check described below does not cover the tracker yet (WI-sunan); the I/O allowlist does. The tracker was designed to stop an agent from accidentally undermining it, not to resist a determined attacker ([ADR-0013](docs/adr/0013-structured-tracker.md), Security Model).
+
+### hypergumbo-social is a separate, optional package
+
+`pip install hypergumbo` does not install it, and it is not released yet. If you install it, `hypergumbo social` gains commands, and some of them use the network. None runs unless you invoke it. Checked against the code on 2026-12-25:
+
+- `social publish --via-tor` and `social evidence dead-code REPO --via-tor` send one signed record, shown to you first, to each relay in your list, through Tor's SOCKS proxy (127.0.0.1:9050 unless you give `--socks`). An evidence record carries counts of dead-code candidates in REPO (none, rounded or exact, by the disclosure level you choose) and which of the assertion's own conditions REPO meets. The program puts no file name, path, symbol name or source text of REPO in it.
+- `social pull` runs `git clone` and `git fetch` over HTTPS against each mirror and Git source you listed. That does not go over Tor: those hosts see your IP address.
+- `social dead-code` and `social evidence dead-code` run `hypergumbo dead-code-maybe` on the directory you name, as a child process.
+- `hypergumbo-social-relay` is a server program for people who run a relay. The self-claims check does not cover it.
+- The self-claims check does cover the commands (the `social-*` claims above), and the package's README lists what each command sends.
 
 ### How these statements are checked
 

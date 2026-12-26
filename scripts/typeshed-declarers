@@ -29,6 +29,13 @@ place). ``declaring_key`` is ``module.Class`` (or the defining module),
 receiver's bases declares the name, or a module name is not defined by a
 stub or is an alias: no scip label to check.
 
+A SECOND TABLE, for hypergumbo's own overlay
+(``docs/io-primitives-overlays/hypergumbo-self.yaml`` ->
+``tests/fixtures/typeshed_declarers_self_overlay.tsv``), has the same lines and
+one more kind: for each type-keyed ``module_completeness`` entry, a line
+``key  type  *  declaring_key  *`` per class among the type's bases whose stub
+declares a public method. ``tests/test_self_overlay_typed_twins.py`` reads it.
+
 WHY A COMMITTED TABLE. The stubs that matter are the ones scip-python bundles
 (``dist/typeshed-fallback``), at that release's typeshed revision: a newer
 typeshed moves classes (``io`` became ``_io``), and the label follows the
@@ -56,6 +63,13 @@ import yaml
 REPO = Path(__file__).resolve().parent.parent
 CATALOGUE = REPO / "packages/hypergumbo-core/src/hypergumbo_core/io_primitives/python.yaml"
 TABLE = REPO / "packages/hypergumbo-core/tests/fixtures/typeshed_declarers.tsv"
+# hypergumbo's own overlay holds type-keyed entries too, and the typed map
+# labels their calls the same way. Its table also lists, for each type-keyed
+# ``module_completeness`` entry, the classes whose stubs declare that type's
+# public methods (name column ``*``): an entry at the receiver's class alone
+# leaves the declaring class's slot unclassified on the typed map.
+SELF_OVERLAY = REPO / "docs/io-primitives-overlays/hypergumbo-self.yaml"
+SELF_OVERLAY_TABLE = REPO / "tests/fixtures/typeshed_declarers_self_overlay.tsv"
 DEFAULT_SCIP = Path(os.path.expanduser(
     "~/.local/npm-scip/lib/node_modules/@sourcegraph/scip-python"))
 
@@ -211,6 +225,32 @@ class Typeshed:
                     return found
         return None
 
+    def public_declarers(self, module: str, cls: str,
+                         seen: set[tuple[str, str]] | None = None) -> list[tuple[str, str]]:
+        """The classes among ``cls``'s bases (not ``cls`` itself, not
+        ``builtins.object``) whose stub declares a public method, in the
+        order :meth:`declarer` walks them."""
+        seen = {(module, cls)} if seen is None else seen
+        stub = self.load(module)
+        node = stub.classes.get(cls) if stub is not None else None
+        found: list[tuple[str, str]] = []
+        if node is None:
+            return found
+        for base in node.bases:
+            bname = _dotted(base)
+            target = self.resolve(stub, bname) if bname else None
+            if target is None or target in seen or target == ("builtins", "object"):
+                continue
+            seen.add(target)
+            bstub = self.load(target[0])
+            bnode = bstub.classes.get(target[1]) if bstub is not None else None
+            if bnode is not None and any(
+                    isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and not n.name.startswith("_") for n in _walk(bnode.body)):
+                found.append(target)
+            found.extend(self.public_declarers(*target, seen))
+        return found
+
     def definer(self, module: str, name: str, depth: int = 0) -> tuple[str, str] | None:
         """``(module, name)`` where a stub defines the top-level ``name`` that
         ``module`` exports, following ``from X import name``, ``import *``
@@ -285,7 +325,23 @@ def rows(catalogue: Path):
                 yield section, row
 
 
-def build(scip: Path, catalogue: Path) -> list[str]:
+def completeness_lines(ts: "Typeshed", catalogue: Path) -> list[str]:
+    """One line per type-keyed ``module_completeness`` entry and class that
+    declares its public methods: ``key  type  *  declaring_key  *``."""
+    data = yaml.safe_load(catalogue.read_text(encoding="utf-8"))
+    lines = []
+    for entry in data.get("module_completeness") or []:
+        if not isinstance(entry, dict) or "module" not in entry:
+            continue
+        kind, target = ts.classify(entry["module"])
+        if kind != "type" or target is None:
+            continue
+        for mod, cls in ts.public_declarers(*target):
+            lines.append(f"{entry['module']}\ttype\t*\t{mod}.{cls}\t*")
+    return sorted(set(lines))
+
+
+def build(scip: Path, catalogue: Path, *, completeness: bool = False) -> list[str]:
     ts = Typeshed(scip / "dist/typeshed-fallback/stdlib")
     names: dict[str, set[str]] = {}
     for _section, row in rows(catalogue):
@@ -306,6 +362,8 @@ def build(scip: Path, catalogue: Path) -> list[str]:
         for name in sorted(names[key]):
             d = ts.declarer(*target, name)
             lines.append(f"{key}\t{kind}\t{name}\t{'.'.join(d) if d else '-'}\t{name if d else ''}")
+    if completeness:
+        lines.extend(completeness_lines(ts, catalogue))
     return lines
 
 
@@ -327,18 +385,25 @@ def main() -> int:
     if not (args.scip / "dist/typeshed-fallback/stdlib").is_dir():
         print(f"typeshed-declarers: no bundled typeshed under {args.scip}", file=sys.stderr)
         return 2
-    text = "\n".join(header(args.scip) + build(args.scip, CATALOGUE)) + "\n"
-    if args.check:
-        current = TABLE.read_text(encoding="utf-8") if TABLE.is_file() else ""
-        if current != text:
-            print(f"typeshed-declarers: {TABLE.relative_to(REPO)} is stale; "
-                  "rerun scripts/typeshed-declarers", file=sys.stderr)
-            return 1
-        print("typeshed-declarers: table is current")
-        return 0
-    TABLE.write_text(text, encoding="utf-8")
-    print(f"typeshed-declarers: wrote {TABLE.relative_to(REPO)}")
-    return 0
+    tables = (
+        (TABLE, build(args.scip, CATALOGUE)),
+        (SELF_OVERLAY_TABLE, build(args.scip, SELF_OVERLAY, completeness=True)),
+    )
+    stale = 0
+    for table, lines in tables:
+        text = "\n".join(header(args.scip) + lines) + "\n"
+        if args.check:
+            current = table.read_text(encoding="utf-8") if table.is_file() else ""
+            if current != text:
+                print(f"typeshed-declarers: {table.relative_to(REPO)} is stale; "
+                      "rerun scripts/typeshed-declarers", file=sys.stderr)
+                stale = 1
+            continue
+        table.write_text(text, encoding="utf-8")
+        print(f"typeshed-declarers: wrote {table.relative_to(REPO)}")
+    if args.check and not stale:
+        print("typeshed-declarers: tables are current")
+    return stale
 
 
 if __name__ == "__main__":

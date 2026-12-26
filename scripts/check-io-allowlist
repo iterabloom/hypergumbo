@@ -372,6 +372,9 @@ ZONES: dict[str, str] = {
     "repo_inspection": "read-only launches against the analysed repo",
     "install": "package/toolchain installers (pip, rustup) and downloads",
     "analyser_backend": "an external analyser indexing the target repo",
+    "social_record_send": "one signed record to a relay's onion address, through Tor's SOCKS proxy",
+    "social_nested_run": "hypergumbo's own dead-code-maybe, started as a child process",
+    "social_mirror_fetch": "git cloning or fetching a mirror or Git source the user listed",
     "dev_zone": "development tooling: tracker store, forge API, git push",
     "dev_ui": "the tracker's local web/TUI interface",
     "in_process": "no effect outside this interpreter",
@@ -856,6 +859,7 @@ HEADER = """\
 # zone/purpose/commands/target are defaults its sites inherit.
 # Zones: user_cache user_out user_config user_state developer_checkout
 #        tmp_artifact install_artifact repo_inspection install analyser_backend
+#        social_record_send social_nested_run social_mirror_fetch
 #        dev_zone dev_ui in_process; analysed_repo is always a finding
 #        (ADR-0047 ruling 9). The script's ZONES table defines each.
 # `finding: <tracker id>` marks a site that is a known problem, not a blessing.

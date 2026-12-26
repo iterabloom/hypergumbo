@@ -43,7 +43,8 @@ _CATALOG = _DOCS / "hypergumbo-self-catalog"
 #: zone -> its wrappers, as the zone files must declare them.
 _ZONES = {
     "user_state": ["user_state_write"],
-    "user_config": ["user_config_mkdir", "user_config_write"],
+    "user_config": ["user_config_create_private", "user_config_mkdir",
+                    "user_config_publish", "user_config_unlink", "user_config_write"],
     "developer_checkout": ["developer_checkout_write"],
 }
 _WRAPPERS = [w for ws in _ZONES.values() for w in ws]

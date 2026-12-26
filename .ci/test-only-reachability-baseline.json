@@ -66,7 +66,6 @@
   "packages/hypergumbo-core/src/hypergumbo_core/ranking.py::compute_symbol_mention_centrality",
   "packages/hypergumbo-core/src/hypergumbo_core/ranking.py::compute_truncation_elbow",
   "packages/hypergumbo-core/src/hypergumbo_core/ranking.py::get_importance_threshold",
-  "packages/hypergumbo-core/src/hypergumbo_core/safety_zones.py::cache_write_bytes",
   "packages/hypergumbo-core/src/hypergumbo_core/selection/language_proportional.py::select_proportionally",
   "packages/hypergumbo-core/src/hypergumbo_core/signature_axis.py::find_undeclared_value_parsers",
   "packages/hypergumbo-core/src/hypergumbo_core/signature_axis.py::home_for_fact",

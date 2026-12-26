@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# hypergumbo's in-repo self-audit catalogue: the two `hypergumbo social` commands that can send a signed record: publish and evidence.
+#
+# The optional hypergumbo-social package adds `hypergumbo social ...` through
+# the hypergumbo.commands entry point; its command line is parsed by
+# hypergumbo_social.cli and each subcommand is one _cmd_* handler there. The
+# handlers are declared as sources, as core's cmd_* handlers are in
+# runtime_cli_sources.yaml, so a claim can say what each group of commands can
+# reach (owner ruling 2026-12-25: the package stays inside the claims). A
+# handler under the wrong label shows as a violated claim, which is the point
+# of grouping them. The relay (`hypergumbo-social-relay`) is a separate
+# program with its own entry point and is NOT a source here: the claims do
+# not cover it.
+taint_label: social_send_entry
+
+sources:
+  python:
+    - module: hypergumbo_social.cli
+      start_at: callee
+      functions:
+        - _cmd_publish
+        - _cmd_evidence

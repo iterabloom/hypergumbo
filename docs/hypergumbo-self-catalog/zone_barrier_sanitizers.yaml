@@ -65,3 +65,26 @@ transforms:
     functions:
       python:
         - hypergumbo_core.safety_zones._safety_zone_barrier
+  # The optional hypergumbo-social package's commands as sources
+  # (social_*_sources.yaml). Its three zone wrappers (hypergumbo_social.zones)
+  # call the same barrier, so the same function is the sanitizer here.
+  - input_taint: social_cli_entry
+    output_taint: trusted_zone_sink
+    functions:
+      python:
+        - hypergumbo_core.safety_zones._safety_zone_barrier
+  - input_taint: social_local_entry
+    output_taint: trusted_zone_sink
+    functions:
+      python:
+        - hypergumbo_core.safety_zones._safety_zone_barrier
+  - input_taint: social_send_entry
+    output_taint: trusted_zone_sink
+    functions:
+      python:
+        - hypergumbo_core.safety_zones._safety_zone_barrier
+  - input_taint: social_pull_entry
+    output_taint: trusted_zone_sink
+    functions:
+      python:
+        - hypergumbo_core.safety_zones._safety_zone_barrier

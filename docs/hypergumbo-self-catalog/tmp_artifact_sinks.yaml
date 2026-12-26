@@ -11,3 +11,5 @@ sinks:
         - tmp_artifact_write_bytes
         - tmp_artifact_rmtree
         - tmp_artifact_mkdir
+        - tmp_artifact_copy
+        - tmp_artifact_copytree

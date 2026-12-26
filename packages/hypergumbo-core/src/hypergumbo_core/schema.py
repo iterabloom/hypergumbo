@@ -178,7 +178,7 @@ READ_VIEW_SCHEMA_VERSION = "0.1.0"
 # views that did not change, and force an edit at every test that pins the
 # placeholder (history: WI-jozah). Additions bump MINOR; the per-version record
 # is CHANGELOG.md.
-DEAD_CODE_MAYBE_SCHEMA_VERSION = "0.7.0"
+DEAD_CODE_MAYBE_SCHEMA_VERSION = "0.8.0"
 # Version of the ``repeat-finder`` envelope, its own since 0.2.0 (WI-gifak): the
 # view added ``no_shape_groups`` and the unknown-complexity bucket, and widened
 # the kinds it compares, a change of its wire shape alone. Additions bump MINOR;

@@ -1023,12 +1023,20 @@ def _main(argv: Optional[List[str]]) -> int:
     if argv is None:
         argv = sys.argv[1:]
 
+    subcommands = _registered_subcommands(parser)
+
+    # A command an installed package registers under ``hypergumbo.commands``
+    # (hypergumbo-social's ``social``) takes the rest of the argv as its own.
+    # Built-in commands always win, and only the named plugin is loaded.
+    from .plugin_commands import plugin_command
+    plugin = plugin_command(argv, subcommands)
+    if plugin is not None:
+        return plugin(list(argv[1:]))
+
     # Handle --help --all: show all subcommand help panels
     if ("--help" in argv or "-h" in argv) and "--all" in argv:
         print_all_help(parser)
         return 0
-
-    subcommands = _registered_subcommands(parser)
 
     # Accept --debug in any position (WI-balij). Strip it here so
     # `hypergumbo sketch . --debug` and `hypergumbo --debug sketch .` both
