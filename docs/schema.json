@@ -8,7 +8,7 @@
     "schema_version": {
       "type": "string",
       "description": "Schema version (semver)",
-      "const": "0.29.2"
+      "const": "0.30.0"
     },
     "confidence_model": {
       "type": "string",
@@ -540,6 +540,29 @@
         "$ref": "#/$defs/UsageContext"
       },
       "description": "Concept-tagged call/usage sites (per ADR-3ccc usage_context_patterns)"
+    },
+    "superseded_stubs": {
+      "type": "object",
+      "description": "Unresolved edges whose every call was answered by another edge (ADR-0057 section 14.2), and the placeholder nodes only they pointed at. Kept here and never in `edges` / `nodes`, which hold open questions and answers. Each edge carries meta.superseded_by, the id of the answering edge in `edges`. A stub answered at some of its call lines appears in both lists: in `edges` for its open lines, here for the answered ones, under a different id",
+      "properties": {
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Edge"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Symbol"
+          }
+        }
+      },
+      "required": [
+        "edges",
+        "nodes"
+      ],
+      "additionalProperties": false
     },
     "module_sets": {
       "type": "object",
@@ -2187,7 +2210,7 @@
               "description": "Every distinct ``super_receiver`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written ONLY when the values disagreed (by ``ir._absorb_call_site`` when collapsed sites disagree, and by ``ir._absorb_same_site`` when two producers' accounts of one site do), in which case the singular ``super_receiver`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``super_receiver`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
             },
             "superseded_by": {
-              "description": "ADR-0057 \u00a714 (WI-lihis): the id of the RESOLVED edge that superseded this unresolved edge to an external stub \u2014 same src, a shared call line, the same edge type and the same declared callee name, from a producer this edge's origin lacks. Stamped by finalize sub-step 7a when it multiplies this edge's rank_score by SUPERSEDED_STUB_RANK_FACTOR, so the low rank is a stated fact rather than an unexplained number. Present only on a superseded edge; confidence is untouched and the edge is never deleted."
+              "description": "ADR-0057 \u00a714 (WI-lihis): the id of the RESOLVED edge that answered every call this unresolved edge stands for \u2014 same src, the same call lines, the same edge type and the same declared callee name, from a producer this edge's origin lacks; or the edge of a granted pass that consumed it. A record that carries it is listed in the survey's ``superseded_stubs``, never in ``edges`` (\u00a714.2). Stamped by finalize sub-step 7a when it multiplies this edge's rank_score by SUPERSEDED_STUB_RANK_FACTOR, so the low rank is a stated fact rather than an unexplained number. Present only on a superseded edge; confidence is untouched and the edge is never deleted."
             },
             "superseded_by_origin": {
               "description": "ADR-0057 \u00a714: the origin (pass ids) of the superseding edge named in ``superseded_by`` \u2014 which producer saw the site as first-party. Present only beside ``superseded_by``."

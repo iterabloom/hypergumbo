@@ -411,6 +411,7 @@ _SUBSTEPS = [
     "_finalize_demote_receiver_blind_magnets",  # INV-fahub (6c, before 7)
     "_finalize_edge_resolution",
     "_finalize_demote_superseded_stubs",
+    "_finalize_retire_answered_stubs",  # ADR-0057 §14.2 (7a2, after 7a)
     "_finalize_compute_visibility",  # INV-jusot (7b, before commit)
     "_finalize_prune_repro_grammars",  # WI-fonod/WI-givad (7c, before commit)
     "_finalize_stamp_external_owner_ancestors",  # WI-gabuv (7d, after 7, before commit)

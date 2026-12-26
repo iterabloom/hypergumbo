@@ -809,6 +809,28 @@ def generate_behavior_map_schema() -> Dict[str, Any]:
                     "ADR-3ccc usage_context_patterns)"
                 )
             },
+            # ADR-0057 §14.2: the stubs another edge answered, kept beside
+            # the edge list, with the placeholder nodes only they pointed at.
+            "superseded_stubs": {
+                "type": "object",
+                "description": (
+                    "Unresolved edges whose every call was answered by "
+                    "another edge (ADR-0057 section 14.2), and the placeholder "
+                    "nodes only they pointed at. Kept here and never in "
+                    "`edges` / `nodes`, which hold open questions and "
+                    "answers. Each edge carries meta.superseded_by, the id "
+                    "of the answering edge in `edges`. A stub answered at "
+                    "some of its call lines appears in both lists: in `edges` "
+                    "for its open lines, here for the answered ones, under "
+                    "a different id"
+                ),
+                "properties": {
+                    "edges": {"type": "array", "items": {"$ref": "#/$defs/Edge"}},
+                    "nodes": {"type": "array", "items": {"$ref": "#/$defs/Symbol"}},
+                },
+                "required": ["edges", "nodes"],
+                "additionalProperties": False,
+            },
             # INV-jahuf: a C/C++ module slot naming two or more headers is a
             # `module-set-<16 hex>` handle; this table holds each list once.
             "module_sets": {

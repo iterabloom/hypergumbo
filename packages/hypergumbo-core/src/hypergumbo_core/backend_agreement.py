@@ -20,7 +20,7 @@ the scalar carries) and ``alternatives`` (field → the values it does not
 carry); a single-producer record has neither, and its producer is
 ``origin_run_id`` → ``analysis_runs[].pass``. Folded edges carry the same
 slot, ``confidence_source = "corroborated"`` when two pathways reached
-them, and a superseded stub carries ``meta.superseded_by``. So the
+them, and a superseded stub is listed in ``superseded_stubs``. So the
 instrument never re-pairs anything: the pairing the merge pass performed is
 the pairing measured, and the tool and the pass cannot disagree about what
 "the same declaration" means.
@@ -224,6 +224,7 @@ def measure_backend_agreement(artifact: Mapping[str, Any]) -> List[LanguageAgree
     pass_of_run = _pass_of_run(artifact)
     nodes = artifact.get("nodes", [])
     edges = artifact.get("edges", [])
+    superseded = (artifact.get("superseded_stubs") or {}).get("edges", [])
 
     node_producers: Dict[str, Tuple[str, ...]] = {}
     node_language: Dict[str, Optional[str]] = {}
@@ -300,7 +301,16 @@ def measure_backend_agreement(artifact: Mapping[str, Any]) -> List[LanguageAgree
                 row_e.only[producers[0]] += 1
             if edge.get("confidence_source") == CONFIDENCE_SOURCE_CORROBORATED:
                 report.corroborated_edges += 1
-            if (edge.get("meta") or {}).get("superseded_by"):
+        # A superseded stub is kept beside the edge list, in
+        # ``superseded_stubs`` (ADR-0057 §14.2). It is counted here and is in
+        # no row above: the rows are the edge list, which holds open
+        # questions and answers. Its placeholder target may be listed with it,
+        # so the caller's language decides.
+        for stub in superseded:
+            if node_language.get(stub["src"]) != language:
+                continue
+            producers = _producers_of(stub, pass_of_run)
+            if producers and set(producers) <= set(order):
                 report.superseded_edges += 1
         report.edges = [overlap[k] for k in sorted(overlap, key=lambda k: (k[0], not k[1]))]
         reports.append(report)

@@ -29,6 +29,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - Many files in `frameworks.d` no longer slow every command: the folder is read once, not once per framework definition.
 - With a type backend, calls to methods `optparse.OptionParser`, `random.Random` and `selectors.DefaultSelector` inherit no longer withhold a verdict as unclassified.
 - `social pull` no longer rejects every record for a reader whose own Git attributes file re-encodes checked-out files; the fetch reads nothing from the home folder.
+- **A call a type backend or a linker answered is no longer also read as unanswered.** `verify-claims` reported "receiver could not be determined" for such a call (exit 3 for 0), `dead-code-maybe` kept alive every method of its name, and `explain`, `slice`, `symbols` and the metrics counted it twice.
 - A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
 - The notice counting community I/O rows not applied works in one pass; a thousand pulled files no longer take minutes.
 - A SCIP index that writes positions in the typed range fields is read by every type backend, not scip-java alone.
@@ -49,6 +50,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - The social README covers key files, retractions, the project-key offer and a key's record.
 - `social unfollow`, `refuse` and `unadopt` remove the files they stop admitting at once, not at the next pull.
+- **Behavior map `SCHEMA_VERSION` 0.29.2 → 0.30.0.** An unresolved edge another edge answered moves from `edges` to the new top-level `superseded_stubs`, with the placeholder node only it used; every unresolved edge left in `edges` is a call nobody answered.
 - **`dead-code-maybe` names what each community framework file you installed keeps alive.** For every file in `frameworks.d` that declares `provenance: community`, the output lists the callables reached only because that file is installed (`community_frameworks` in the JSON, schema 0.8.0; one line per file in the text view), and what those files keep alive together, which two files marking the same function would otherwise hide between them (`community_frameworks_together`). A wrong row that hides real dead code is easy to spot and remove.
 - **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes, and every name is still importable from `hypergumbo_core.cli`.
   - `run_survey` (and its alias `run_behavior_map`) is defined in `hypergumbo_core.commands.survey`.

@@ -147,7 +147,7 @@ from .identity_schemes import (
 from .installed_env import kept_per_environment
 from .reproducible import reproducible_timestamp
 
-SCHEMA_VERSION = "0.29.2"
+SCHEMA_VERSION = "0.30.0"
 # Breaking output changes bump MINOR and additions bump PATCH (spec "Breaking
 # output changes bump minor"; the one exception is noted in the module
 # docstring). The per-version record of what changed is CHANGELOG.md.
@@ -223,6 +223,7 @@ def new_behavior_map(reproducible: bool = False) -> Dict[str, Any]:
         "profile": {},
         "nodes": [],
         "edges": [],
+        "superseded_stubs": {"edges": [], "nodes": []},
         "module_sets": {},
         "usage_contexts": [],
         "features": [],

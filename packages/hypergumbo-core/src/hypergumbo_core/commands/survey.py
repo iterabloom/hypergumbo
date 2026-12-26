@@ -116,7 +116,12 @@ from ..entrypoints import (
 # finalize() is the single pre-serialization reconcile point (ADR-0043 §6).
 # _relativize_ir_paths belongs to finalize sub-step 1; it is imported here for
 # run_survey's two calls (Phase B, and again after the linkers).
-from ..finalize import FinalizeContext, _relativize_ir_paths, finalize
+from ..finalize import (
+    FinalizeContext,
+    _relativize_ir_paths,
+    finalize,
+    without_retired_placeholders,
+)
 from ..framework_patterns import (
     enrich_symbols,
     resolve_deferred_symbol_refs,
@@ -1066,6 +1071,10 @@ def run_survey(
         reproducible=reproducible,
     )
     finalize(_fin_ctx)
+    # finalize took the answered stubs out of ``all_edges`` (the list it was
+    # given) and their placeholder nodes out of the ranked list; the unranked
+    # list follows, so everything computed below is over the survey's own set.
+    all_symbols = without_retired_placeholders(all_symbols, _fin_ctx)
     all_nodes = behavior_map["nodes"]
     all_edge_dicts = behavior_map["edges"]
     # Free the UsageContext objects before the expensive downstream passes (metrics,

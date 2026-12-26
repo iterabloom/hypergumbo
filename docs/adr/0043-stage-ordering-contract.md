@@ -111,7 +111,7 @@ def finalize(ctx: FinalizeContext) -> FinalizedMap: ...
 
 | # | sub-step | responsibility / family | depends on |
 |---|----------|-------------------------|-----------|
-| — | *(entry precondition)* final node/edge set fixed (Phase D filter + Phase E boundary/edge-final complete); finalize never changes membership | R1 | — |
+| — | *(entry precondition)* final node/edge set fixed (Phase D filter + Phase E boundary/edge-final complete); finalize adds nothing, and takes out only the answered stubs and their orphaned placeholder nodes (sub-step 7a2, [ADR-0057](0057-attribute-level-coexistence.md) §14.2) | R1 | — |
 | 1 | `_finalize_re_relativize` | §2 idempotent re-relativize backstop (replaces the ad-hoc second normalize) | precondition |
 | 2 | `_finalize_stamp_run_lifecycle` | `WI-mipul`: backstop `pass_version` from pass_metadata (incl. override-analyze). `toolchain`/`origin_run_id` are populated upstream; `config_fingerprint` is producer-side (ratified #4). | 1 |
 | 3 | `_finalize_recompute_run_signature` | `META-hufaz`: re-hash from **final** AR fields | **2 (hard)** |
@@ -135,7 +135,7 @@ The numbers are the code's own (`finalize.py::finalize` comments); 5 and 9 are u
 - **#9 — Declared-fields population contract.** The writer-contract check already runs over the final substrate in sub-step 10's `validate_ir` (declared-fields:F1(a) / `INV-zotip`); the population-contract engine extends the writer-contract *validator* (`WI-libib`, inside `_check_writer_contract`) and producers (declared-fields:F5 / `INV-dubam`). A finalize-time re-check measured +2…+57 violations per substrate.
 - **#4 — `config_fingerprint` backstop.** `validate_ir` is silent on the default `config_fingerprint`, so backstop violations would be net-new (~+8/substrate) for a producer-side fix; it stays with `WI-mipul` / `INV-lidul`.
 
-**Dependency rules.** R1 entry-precondition (finalize never mutates membership);
+**Dependency rules.** R1 entry-precondition (finalize adds no node or edge; its one removal is sub-step 7a2, which needs the verdict of 7 and so cannot run in an earlier stage);
 **R2 (hard):** run_signature recompute strictly after the AR-field stamp (else it
 hashes create-time placeholders — the META-hufaz defect); **R3 (hard):** the FK /
 referential-integrity check is the last violation-appending sub-step (validates

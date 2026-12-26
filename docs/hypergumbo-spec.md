@@ -353,7 +353,7 @@ Recognised settings: `io_primitives` (list of I/O primitive overlay paths; relat
 [merge]
 prefer = ["scip", "tree-sitter"]      # backend precedence for a contested attribute; unlisted backends follow, incumbents first
 corroborated_confidence = 0.95        # ADR-0057 §13: two producers, distinct pathways, one edge
-superseded_stub_rank_factor = 0.5     # ADR-0057 §14: a resolved edge demotes a same-site external stub's rank_score
+superseded_stub_rank_factor = 0.5     # ADR-0057 §14: the rank_score of a stub another edge answered (kept in superseded_stubs)
 [merge.prefer_by_attribute]
 kind = ["scip"]                       # REPLACES `prefer` for this attribute only
 ```
@@ -1133,7 +1133,7 @@ Single file: `survey.json`
 ### Top-level structure
 ```json
 {
-  "schema_version": "0.29.2",
+  "schema_version": "0.30.0",
   "confidence_model": "hypergumbo-evidence-v2.3",
   "stable_id_scheme": "hypergumbo-stableid-v21",
   "shape_id_scheme": "hypergumbo-shapeid-v4",
@@ -1148,12 +1148,15 @@ Single file: `survey.json`
   "profile": {},
   "nodes": [],
   "edges": [],
+  "superseded_stubs": {"edges": [], "nodes": []},
   "module_sets": {},
   "features": [],
   "metrics": {},
   "limits": {}
 }
 ```
+`superseded_stubs` (ADR-0057 §14.2; `SCHEMA_VERSION` 0.30.0) holds the unresolved edges that another edge answered, and the placeholder nodes only they pointed at. A syntax producer that cannot name a call's target emits an unresolved edge to a placeholder (a stub). When a second producer, or a linker granted the permission, resolves that call, the stub is no longer an open question. It is kept, with `meta.superseded_by` naming the answering edge, but here and not in `edges`. So **every unresolved edge in `edges` is a call nobody answered**, and a reader of `edges` needs no rule to tell the two apart. One stub stands for every call of one name in one caller (`meta.call_lines`): answered at some of those lines only, it is split, and the part in `edges` keeps the open lines while the part here stands for the answered ones under its own id. A stub whose `call_lines` holds 50 lines (the cap) may stand for lines it does not list, and is left whole in `edges`. Not covered: the ranking of nodes and three linkers (`pyffi`, `napi`, `method-call-recovery`) run before this step and still see every stub.
+
 `module_sets` (INV-jahuf) maps each `module-set-<16 hex>` handle the edges use to the list of modules it names, in slot order. A C or C++ call the analyzer cannot resolve could come from any header its file can see, and that list (often 100+ headers) was written into the module slot of every such call's id, display label, `dst` and `dst_ref`. A slot that names two or more modules is now the handle, the first 16 hex digits of sha256 of the comma-joined list, and the list is stored here once; a one-module slot is written as itself. `io_boundary.module_hint_disjuncts` and `_module_hint_candidates` expand a handle back (`module_sets.expand_module_slot`), so classification (ANY) and the coverage gate (ALL) read the same list as before. Since ruling C4 (INV-mujov) the list is not part of any node id: a C or C++ call's external node is keyed by (language, name), `{lang}:external:0-0:{name}`, and the slot stays on each edge's `dst_ref`, which every reader reads first (`ir.target_module_slot`). `survey_io.load_behavior_map` registers the table on every load. A handle with no table entry reads as one module no catalogue enumerates, so the coverage gate withholds (fail-closed). A reader that splits a slot on commas must expand it first. Only handles the edges reference are listed. On envoy-half the repeated lists were 2.07 GB of text in 151,591 edges, against 14 MB of distinct content.
 
 Code also emits `usage_contexts`, `entrypoints` and `request_ingress` (documented below), and `sketch_precomputed` (internal cache artifact — not part of the public schema; consumers should not depend on its presence).
@@ -2747,7 +2750,7 @@ This appendix defines the **technical contract** for output consumers: which fie
 
 Output carries version numbers along **three deliberately independent axes** (WI-bobog / WI-romup). Consumers must not conflate them, and producers must not consolidate them onto one number or rename the wire fields (each has consumers, so a rename is a breaking change):
 
-1. **Top-level format version** — `schema_version` (currently `0.29.2`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
+1. **Top-level format version** — `schema_version` (currently `0.30.0`, the `SCHEMA_VERSION` constant). The version of the survey (`view: "behavior_map"`) JSON format. Breaking output changes bump minor.
 2. **Tool/package version** — `__version__`, surfaced under **three** names that are **not** schema versions: `reproducibility_context.hypergumbo_version` (bare, e.g. `7.0.0`), `analysis_runs[].version` (bare, e.g. `7.0.0`), and `limits.analyzer_version` (prefixed, `hypergumbo-<__version__>`). Increments every release; says nothing about output format. **Only `limits.analyzer_version` carries the `hypergumbo-` prefix**, and that is deliberate — it is the one surface that names the *producing tool* rather than reporting the version of a record the tool is already the author of. Consumers joining these for an equality check must strip the prefix from `analyzer_version`; they are the same underlying `__version__` (WI-tinul, which recorded the three-way disagreement and the failed join).
 3. **Per-view / per-sub-schema versions** — several JSON surfaces version their own wire shape independently of axes 1–2:
    - The CLI **read-view** envelopes (`routes`, `test-coverage`, `config`, `catalog`, `cache-status`) share `READ_VIEW_SCHEMA_VERSION` (currently `0.1.0`), a single placeholder for the views that have not needed to evolve independently. A view that does need to promotes to its own named constant, and two already have: `dead-code-maybe` carries `DEAD_CODE_MAYBE_SCHEMA_VERSION` (currently `0.8.0`) and `repeat-finder` `REPEAT_FINDER_SCHEMA_VERSION` (currently `0.2.0`), not the shared placeholder.
