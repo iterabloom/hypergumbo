@@ -3772,7 +3772,9 @@ def _community_frameworks_in_use(
     declared: dict[str, set[str]] | None = None
     for definition in community_package_definitions():
         if definition.id in taken or definition.package is None:
-            continue
+            # Defensive: such a definition always states its package, and its
+            # id is no shipped framework's, so nothing detected has taken it.
+            continue  # pragma: no cover
         if declared is None:
             declared = {
                 ecosystem: {package_key(ecosystem, n) for n in names}

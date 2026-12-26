@@ -126,7 +126,7 @@ def test_a_text_that_is_not_ascii_is_checked_as_utf8(monkeypatch):
     read = []
     monkeypatch.setitem(families.VALIDATORS, "frameworks",
                         lambda path: read.append(path.read_bytes()))
-    monkeypatch.setattr("hypergumbo_social.fields.check_fields", lambda family, text: None)
+    monkeypatch.setattr("hypergumbo_social.fields.check_fields", lambda *given: None)
     families.validate_overlay("frameworks", "é: 1\n")
     assert read == ["é: 1\n".encode("utf-8")]
 

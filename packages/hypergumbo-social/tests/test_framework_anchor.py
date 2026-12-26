@@ -100,6 +100,19 @@ def test_a_file_that_is_not_anchored_is_refused(text, applies_to, where):
     assert "zzfw" not in message and "flask" not in message  # nothing of the file
 
 
+@pytest.mark.parametrize("text", [
+    "language: python\npatterns: []\n",      # says nothing of what it is for
+    _file(id=None),                            # names a package and no id
+])
+def test_a_file_with_no_id_is_refused_and_not_as_unanchored(text):
+    """It does not say what it is for at all: the refusal is the one a file
+    with no id always got, in the family's own words."""
+    with pytest.raises(OverlayError) as refused:
+        validate_overlay("frameworks", text, applies_to=ZZFW)
+    assert "not-anchored" not in str(refused.value)
+    assert "zzfw" not in str(refused.value)
+
+
 @pytest.mark.parametrize("text, code", [
     (_file(package="{ecosystem: maven, name: zzfw}"), "bad-shape"),   # names no module
     (_file(package="{ecosystem: packagist, name: zzfw}"), "bad-shape"),
