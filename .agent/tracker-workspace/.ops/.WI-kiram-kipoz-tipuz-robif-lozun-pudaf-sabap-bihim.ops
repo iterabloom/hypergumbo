@@ -1,0 +1,21 @@
+- op: create  # 5d62
+  at: '2026-12-26T19:12:12Z'  # 5d62
+  by: agent  # 5d62
+  actor: jgstern_agent  # 5d62
+  clock: 1  # 5d62
+  nonce: 5d62  # 5d62
+  data:  # 5d62
+    kind: work_item  # 5d62
+    title: "social vouch: one command shows a community file's rows and marks it trusted (whole file, rows, lock, undo, list; terminal only)"  # 5d62
+    status: todo_hard  # 5d62
+    priority: 2  # 5d62
+    parent:  # 5d62
+    tags:  # 5d62
+    - hypergumbo_social  # 5d62
+    - catalogue_tiers  # 5d62
+    isbefore: []  # 5d62
+    duplicate_of: []  # 5d62
+    not_duplicate_of: []  # 5d62
+    pr_ref:  # 5d62
+    description: "OWNER RULING 2026-12-26 (pin 1). Principles stated by the owner for all of it: safe, powerful, low cognitive load (no decision fatigue).\nTODAY. A reader vouches for a pulled file by deleting its `provenance: community` line in an editor; to trust some rows only, they copy rows by hand.\nRULED.\n- `hypergumbo social vouch <id>` shows the file's rows in plain form, asks once, and marks the file as the reader's own. The whole file is the default.\n- `hypergumbo social vouch` with no id lists the community files as a numbered list, the ones that touched this repository first; the reader types a number. Any unique prefix of an id is accepted.\n- `--rows 2,5` trusts only the rows picked; the rest stay community. Row-level trust stays tied to the original, so a withdrawal reaches it.\n- `--lock` keeps the file when its author withdraws it. Never the default. `pull` says each time that the author withdrew something the reader locked.\n- `social unvouch <id>` undoes any of it; `social vouched` lists what the reader trusts and since when.\n- TERMINAL ONLY, no `--yes`: an agent reading a hint in output must not be able to vouch for the reader.\n- Wherever output prints a count in place of a community row's text, it prints the id inside the full command to look at it.\n- README text is proposed to the owner first, not applied.\nCLOSE WHEN: each bullet has a test through the command's entry point (including a refusal with no terminal), the marker test for shared text still passes with a vouched and an unvouched file, and ADR-0069 says all of it."  # 5d62
+    fields: {}  # 5d62

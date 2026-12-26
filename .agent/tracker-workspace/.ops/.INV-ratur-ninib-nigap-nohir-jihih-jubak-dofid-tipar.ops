@@ -19,3 +19,10 @@
     fields:  # e602
       statement: "For every type-keyed module_completeness entry of io_primitives/python.yaml, each base class whose typeshed stub declares public methods of that type is vouched for by module_io_is_enumerated."  # e602
       root_cause: "test_typeshed_declaring_keys.py holds the declaring-key rule for I/O rows only; module_completeness is in its NOT_ROWS."  # e602
+- op: discuss  # 7da9
+  at: '2026-12-26T19:47:22Z'  # 7da9
+  by: agent  # 7da9
+  actor: jgstern_agent  # 7da9
+  clock: 2  # 7da9
+  nonce: 7da9  # 7da9
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # 7da9

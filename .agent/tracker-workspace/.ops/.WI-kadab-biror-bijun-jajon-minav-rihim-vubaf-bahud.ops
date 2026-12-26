@@ -19,3 +19,10 @@
     pr_ref:  # bf06
     description: "Five comments state a CI or test-selection rule that the code beside them no longer applies. Found 2026-12-26 by an Opus sub-agent re-verifying an answer key against dev 76ae5710c, by reading only; I re-read none of the five myself (I spot-checked five other lines of its report, which agreed).\n\nMEMBERS (comment -> what the code does, per the sub-agent):\n1. .woodpecker/woodpecker.yml:19 and :826 say the full suite runs on push to dev as well as cron. .woodpecker/full-suite.yml:36-38: the only trigger is `event: cron`.\n2. .woodpecker/woodpecker.yml:802 says the mypy step is `failure: ignore`. Lines 143-153: no step sets it; a mypy failure fails the pipeline.\n3. scripts/smart-test:2126 and :2693 say CI rejects a full-suite manifest. .woodpecker/woodpecker.yml:640-643: the step never reads the mode.\n4. scripts/smart-test:2801-2808 says CI requires at least one test per changed package. woodpecker.yml:589-592, 640-643, 702-712: no per-package check.\n5. scripts/smart-test:18 lists core files (sketch.py, slice.py) as a full-suite trigger. The only run_full_suite calls are at 2101, 2129, 2285, 2796; none keys on a core file.\n\nWHY IT MATTERS: three of these five are exactly the wrong answers an agent gave on 2026-12-24 (the correction corpus: pr-ci-full-suite-manifest, pr-ci-one-test-per-package, smart-test-core-file-fallback, full-suite-trigger, pr-ci-mypy-blocks). A reader who trusts the comment gets the rule wrong.\n\nNOT CHECKED: other comments in .woodpecker/*.yml and scripts/smart-test; any other script.\n\nCLOSE WHEN: each of the five comments either states what the code does or is gone, shown by reading the five places on dev."  # bf06
     fields: {}  # bf06
+- op: discuss  # c5fc
+  at: '2026-12-26T19:47:20Z'  # c5fc
+  by: agent  # c5fc
+  actor: jgstern_agent  # c5fc
+  clock: 2  # c5fc
+  nonce: c5fc  # c5fc
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # c5fc

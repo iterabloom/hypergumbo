@@ -1,0 +1,21 @@
+- op: create  # cb8b
+  at: '2026-12-26T19:11:57Z'  # cb8b
+  by: agent  # cb8b
+  actor: jgstern_agent  # cb8b
+  clock: 1  # cb8b
+  nonce: cb8b  # cb8b
+  data:  # cb8b
+    kind: work_item  # cb8b
+    title: "A SCIP index that records positions only in the typed range fields is read by all four type backends"  # cb8b
+    status: todo_hard  # cb8b
+    priority: 2  # cb8b
+    parent:  # cb8b
+    tags:  # cb8b
+    - backends  # cb8b
+    - analysis_quality  # cb8b
+    isbefore: []  # cb8b
+    duplicate_of: []  # cb8b
+    not_duplicate_of: []  # cb8b
+    pr_ref:  # cb8b
+    description: "OWNER RULING 2026-12-26 (pin 2, part A): yes, do it.\nMECHANISM. SCIP occurrence fields 8 to 11 are typed messages that replace the integer arrays `range` and `enclosing_range`. Core's generated bindings predate them, so they arrive as unknown fields. Only hypergumbo-lang-scip-java reads them (`adopt_typed_ranges` in its translate.py); scip-python, scip-typescript and rust-analyzer hand the parsed index straight to core.\nWHAT A USER SEES. A user's own newer indexer wins over the pinned one. If it writes typed fields only, the first definition raises ValueError in core/scip/index.py (`_span_from_range`), no backend catches it, and the pass is recorded `crashed: ValueError: SCIP range must have 3 or 4 elements; got 0`. If it keeps `range` and moves only `enclosing_range` to typed fields, nothing crashes and the calls inside bodies are silently lost (extents fall back to the name token, core/scip/calls.py `_definition_extent`).\nEXTENT SWEPT. By reading and by decoding the committed recordings: 293 of 293 scip-java occurrences use field 8; 4,597 of 4,597 occurrences of the other three use the old array. NOT CHECKED: no newer release of scip-python, scip-typescript or rust-analyzer was run to see whether it writes typed fields.\nTHE CHANGE. `_TYPED_RANGE_FIELDS`, `_varint_fields` and `adopt_typed_ranges` move to core behind one `read_index(bytes)`; the four translate functions call it. `drop_unplaced_occurrences` stays in scip-java (sharing it would turn a loud failure into a log line).\nMemo and review: ~/hypergumbo_lab_notebook/backend_sharing_memo_12262026.md.\nCLOSE WHEN: for each of the four backends a test translates one recorded index twice, once as recorded and once with every position re-encoded into the other form (typed fields only), and gets the same symbols and edges; and a test for the case where only `enclosing_range` is typed shows the calls inside bodies are kept."  # cb8b
+    fields: {}  # cb8b

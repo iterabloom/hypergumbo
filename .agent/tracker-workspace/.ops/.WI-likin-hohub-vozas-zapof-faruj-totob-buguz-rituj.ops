@@ -27,3 +27,18 @@
   clock: 2  # e0f0
   nonce: e0f0  # e0f0
   message: "UPDATE 2026-12-26 (later the same day). The fix is committed on branch jgstern-agent/feat/community-framework-by-package-use (commit \"fix(io-boundaries): the count of community rows not applied is made in one pass\"), not merged yet: its gate run is to start after the 09:00Z scheduled suite. Six mutants of the one-pass count are caught by its tests.\nTHE TWO \"NOT CHECKED\" MEMBERS ARE NOW EXPLAINED:\n- the per-id listing of the frameworks channel is its own item, WI-tafut-bokak-pitov-nohak-lutok-rokur-hapim-givuf (418 asks per command; the parse cache holds 256 files);\n- \"each family's loader grew 30x to 86x for 10x files\" was the same parse cache, not the loaders: those figures were medians of repeated calls in one process, which are cache hits below 256 files and real parses above. Cold, one call per process, every channel but I/O is linear at 0.2 to 1.4 ms a file. The I/O loader itself is worse than linear (cold: 3.4 s at 1,000 files, 32 s at 3,000, 267 s at 10,000): each overlay is merged by copying the catalogue so far. That is a third mechanism, not fixed and not filed separately: it matters only past a few thousand files.\nTimings were taken on a busy machine (a closing run with no files took four times the opening one); the figures above differ by far more than that."  # e0f0
+- op: update  # 8afd
+  at: '2026-12-26T11:43:17Z'  # 8afd
+  by: agent  # 8afd
+  actor: jgstern_agent  # 8afd
+  clock: 3  # 8afd
+  nonce: 8afd  # 8afd
+  set:  # 8afd
+    status: done  # 8afd
+- op: discuss  # 6f47
+  at: '2026-12-26T11:43:17Z'  # 6f47
+  by: agent  # 6f47
+  actor: jgstern_agent  # 6f47
+  clock: 4  # 6f47
+  nonce: 6f47  # 6f47
+  message: "Fixed in PR #2821 (on dev at 24b11d3c0, commit \"fix(io-boundaries): the count of community rows not applied is made in one pass\"). The count keeps the held names running, one set per language, in place of asking load_catalog for the catalogue before each community file.\nTHE ITEM'S OWN REPRO, RE-RUN ON dev 24b11d3c0 (2026-12-26 11:40Z; ~/hg_wt_scratch/scaling_curve/out_dev/, the same driver as the filed measurement, PYTHONPATH on the main checkout, three fresh processes each, a fresh cache each):\n- 0 community files: `hypergumbo verify-claims` on the 17-line repository 6.23 s (6.28, 6.21, 6.23), exit 1 (the same exit as the filed baseline);\n- 1,000 community files in io_primitives.d alone: 20.38 s (20.38, 20.08, 20.39), exit 1; the control that the last file was read is true;\n- 0 again, after: 6.22 s.\nSo it finishes, at 3.3 times the N=0 time; before the fix it did not finish in 600 s. `sketch` with the same 1,000 files: 6.30 s against 6.50 s.\nThe two other members the item lists are explained in the note of earlier today: the per-id channel listing is WI-tafut-bokak-pitov-nohak-lutok-rokur-hapim-givuf, and the \"loader growth\" was the 256-entry parse cache, not the loaders.\nNOT ASSERTED: that the time is linear in the number of files (one point above zero was measured after the fix; the 14 s added at 1,000 files were not broken down, and the I/O loader alone is known to be worse than linear past a few thousand files: cold 3.4 s at 1,000, 32 s at 3,000, 267 s at 10,000 before this change, 1.3 s at 1,000 in this run); anything about 3,000 files or more after the fix; the frameworks channel (WI-tafut, about 270 s per command at 1,000 files, unchanged).\nRESIDUAL: none filed. The I/O loader's own growth matters past a few thousand files and is described here and in the notebook (notebookjournal_12262026_0515.md, \"E3 RESULTS\"); efficiency work is parked by the owner."  # 6f47

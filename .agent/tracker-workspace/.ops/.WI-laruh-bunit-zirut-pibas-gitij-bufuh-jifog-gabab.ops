@@ -1,0 +1,21 @@
+- op: create  # 9680
+  at: '2026-12-26T19:12:19Z'  # 9680
+  by: agent  # 9680
+  actor: jgstern_agent  # 9680
+  clock: 1  # 9680
+  nonce: '9680'  # 9680
+  data:  # 9680
+    kind: work_item  # 9680
+    title: "An author's retraction removes the file from a reader who vouched for it, unless the reader locked it"  # 9680
+    status: todo_hard  # 9680
+    priority: 2  # 9680
+    parent:  # 9680
+    tags:  # 9680
+    - hypergumbo_social  # 9680
+    - catalogue_tiers  # 9680
+    isbefore: []  # 9680
+    duplicate_of: []  # 9680
+    not_duplicate_of: []  # 9680
+    pr_ref:  # 9680
+    description: "OWNER RULING 2026-12-26 (pin 1), in the owner's words: \"If someone withdraws something they contributed and some users are already trusting it, that thing should still get withdrawn even from the users that trusted it. Unless they manually locked it in, which would not be default behavior.\"\nTODAY. The opposite: `pull` leaves a retracted file in place when the reader deleted its provenance line (`kept_vouched` in pull.py; ADR-0069 \"a retraction ... stays\"; test_publish_pull.py pins it).\nRULED. A retraction removes the installed file from every reader, vouched for or not, and `pull` says so in one line. The only exception is a file the reader locked (`social vouch <id> --lock`); `pull` then reminds the reader each time that its author withdrew it. Rows trusted one by one are removed with their original. A provenance line deleted by hand counts as vouching, not as locking.\nCLOSE WHEN: a test through `pull` shows a vouched file removed at its author's retraction and a locked one kept with the reminder; a property test states that after a retraction no row of the withdrawn assertion is loaded for a reader who did not lock it; ADR-0069 and the social README (text proposed to the owner first) say the new rule."  # 9680
+    fields: {}  # 9680

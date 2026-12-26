@@ -27,3 +27,10 @@
   clock: 2  # bbe7
   nonce: bbe7  # bbe7
   message: "CORRECTION to the description's side figure, 2026-12-26: \"library_signatures +10 s on verify-claims; the rest under 2 s\" is not shown. A closing run with no community file, taken while the machine was busier, took four times the opening one (27 s against 6.4 s), so differences of a few seconds between runs taken at different times are within the noise. What stands: frameworks 266 s and 274 s against about 6.5 s (forty times), the seven-channel curve (8 s at 100 per channel, 253 s and 269 s at 1,000, over 600 s at 3,000), and the profile's call counts (418 asks, 125,870 parses for 300 files), which do not depend on the clock."  # bbe7
+- op: discuss  # 1911
+  at: '2026-12-26T19:47:21Z'  # 1911
+  by: agent  # 1911
+  actor: jgstern_agent  # 1911
+  clock: 3  # 1911
+  nonce: '1911'  # 1911
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # 1911

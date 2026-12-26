@@ -1,0 +1,31 @@
+- op: create  # 1bc0
+  at: '2026-12-26T19:51:40Z'  # 1bc0
+  by: agent  # 1bc0
+  actor: jgstern_agent  # 1bc0
+  clock: 1  # 1bc0
+  nonce: 1bc0  # 1bc0
+  data:  # 1bc0
+    kind: invariant  # 1bc0
+    title: "A stub a resolved edge superseded is not read as an unanswered call (dead-code-maybe withholds a never-called method through one)"  # 1bc0
+    status: violated  # 1bc0
+    priority: 2  # 1bc0
+    parent:  # 1bc0
+    tags:  # 1bc0
+    - dead_code  # 1bc0
+    - analysis_quality  # 1bc0
+    - backends  # 1bc0
+    isbefore: []  # 1bc0
+    duplicate_of: []  # 1bc0
+    not_duplicate_of: []  # 1bc0
+    pr_ref:  # 1bc0
+    description: "STATEMENT: a consumer that counts, lists or acts on unresolved call edges does not treat a stub that a resolved edge superseded (`meta.superseded_by`, ADR-0057 section 14) as a call nobody answered.\n\nHOW IT WAS FOUND (2026-12-26). A private count of \"unknown callee\" call edges over 75 repositories reported Python at 24.6% with scip-python running. The owner asked why. On httpx 186 of the 346 \"unknown\" edges carry `superseded_by`: the syntax producer's stub for `response.read()` stays in the survey beside the edge scip_python resolved to `Response.read`. The count read `is_resolved` and the destination's module and nothing else. The owner then asked for the root cause, and the same reading is in the product.\n\nREPRO (dev 24b11d3c0, scip-python installed and on by default; fixture kept at ~/hg_wt_scratch/unknown_why/fixture_superseded/repo, one file):\n  pkg/shapes.py: class A with method m; class B with method m; `def make(): return A()`; `def items(): return [A(), A()]`; `through_a_return()` calls `make().m()` through a local; `through_a_loop()` calls `item.m()` over `items()`; `main()` calls both; `if __name__ == \"__main__\": main()`.\n  hypergumbo survey <repo> --out s.json     -> two `calls` edges at lines 21 and 27 resolved to A.m (origin scip), and two unresolved stubs `python:external:0-0:m:external_symbol` (origin python) at the same lines, each with `meta.superseded_by`.\n  hypergumbo dead-code-maybe <repo> --seeds entrypoints --format json\nOBSERVED: `dead_candidates` is empty; `unresolved_call_withheld` lists `B.m` (\"withheld, reached only through an unresolved call: 1\").\nEXPECTED: `B.m` is a dead-code candidate. Nothing calls it: both calls of a method named `m` were answered, and the answer is `A.m`.\n\nMECHANISM. Finalize keeps the stub and marks it (never deleted, by the owner's ruling of 2026-09-18). Whether an unresolved edge is an unanswered call or a leftover is then one meta key that each reader has to know about. io-boundaries and taint know (a private predicate in io_boundary.py, added for WI-vidof, a false ipc_recv edge from the same cause). `commands/dead_code_evidence.py` does not: its two loops over unresolved call edges (the candidates hop and the name-family hop) take every edge whose `is_resolved` is False. Nothing in docs/hypergumbo-spec.md tells a reader of a survey about the mark (it names only the rank factor), and no command reports how many calls are unanswered, so a count has to be hand-written.\n\nEXTENT. FOUND: dead-code-maybe (above); the private count. ALREADY HANDLED: io-boundaries classification and taint propagation matching. NOT CHECKED YET (a sweep is running; its report: ~/hg_wt_scratch/unknown_why/sweep/REPORT.md): verify-claims' untyped_receiver and unknown_receiver_scope caveats, receiver_blind_magnets, taint_refine, the linkers that read stubs before finalize marks them, sketch and survey metrics, ranking, slice, the social package.\n\nCLOSE WHEN: (1) one public predicate in core answers \"is this edge a superseded stub\", and io_boundary's private one is it; (2) the repro above lists B.m as a candidate, by a test through the command, with the control that with `--backend tree-sitter` (the call unanswered) B.m stays withheld; (3) every member the sweep confirms has its own test, and every place it clears is named with the reason; (4) docs/hypergumbo-spec.md says what an unresolved edge with the mark is; (5) a command reports, per language, call edges by what the callee is (in the repository, a named library, declared by an interface, unknown) with superseded stubs counted apart, so the measurement is the product's and is tested."  # 1bc0
+    fields:  # 1bc0
+      statement: "A consumer that counts, lists or acts on unresolved call edges does not treat a stub that a resolved edge superseded (meta.superseded_by) as a call nobody answered."  # 1bc0
+      root_cause: "Finalize keeps a superseded stub in the edge list and marks it with one meta key; each reader has to know the key. dead_code_evidence.py's loops over unresolved call edges do not read it, the spec does not state it, and no command reports unanswered calls."  # 1bc0
+- op: discuss  # 2709
+  at: '2026-12-26T19:51:56Z'  # 2709
+  by: agent  # 2709
+  actor: jgstern_agent  # 2709
+  clock: 2  # 2709
+  nonce: '2709'  # 2709
+  message: "QUEUED: the owner asked on 2026-12-26 for the root cause of the miscount to be found and fixed; this item is that work."  # 2709
