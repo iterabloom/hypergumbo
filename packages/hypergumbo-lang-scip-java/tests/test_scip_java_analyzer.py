@@ -124,6 +124,18 @@ class TestFailuresKeepTheirCode:
         assert result.skipped is True and result.skip_reason_code == DEPENDENCY_UNAVAILABLE
         assert len(logged) == 1 and "no pom.xml" in logged[0] and "--version" not in logged[0]
 
+    def test_a_build_that_exits_zero_and_leaves_no_index_is_unreported(self, tmp_path: Path) -> None:
+        """Not a crash and not a missing dependency: the declared residue, as
+        the other backends report an indexer that exits 0 and writes nothing."""
+        from hypergumbo_lang_scip_java.invoke import ScipJavaNoOutput
+
+        logged: List[str] = []
+        result = analyze_jvm_with_scip_impl(
+            tmp_path, gate=lambda **kw: True, log=logged.append,
+            index=_raising(ScipJavaNoOutput("exited 0 but wrote no index.scip", b"ok")))
+        assert result.skipped is True and result.skip_reason_code == UNREPORTED
+        assert len(logged) == 1 and "install-backend" not in logged[0]
+
     def test_it_says_the_build_is_running_before_it_runs(self, tmp_path: Path, capsys) -> None:
         said: list = []
 

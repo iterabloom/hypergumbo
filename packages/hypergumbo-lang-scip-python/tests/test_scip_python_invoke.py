@@ -343,3 +343,31 @@ class TestTheRepositoryDoesNotChooseThePython:
         settle_python(self._child(shimmed), second)
         assert "exec /usr/bin/python3 " in (second / "programs" / "python").read_text()
         assert "echo '[]'" in (second / "programs" / "pip").read_text()
+
+
+def test_a_launch_that_fails_after_the_probe_is_not_installed(tmp_path: Path) -> None:
+    """Gone, not executable, a bad interpreter line: a named skip, not a crash."""
+    def runner(argv, **kw):
+        raise PermissionError(13, "Permission denied", argv[0])
+
+    with pytest.raises(ScipPythonNotInstalled, match="could not launch") as excinfo:
+        run_scip_python_index(tmp_path, cwd=tmp_path, which=_found, runner=runner)
+    assert "Permission denied" in str(excinfo.value)
+    assert not isinstance(excinfo.value, ScipPythonRefused)
+
+
+def test_a_failure_to_settle_the_interpreter_is_not_called_a_failed_launch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The environment is settled BEFORE the launch: its own error keeps its own name."""
+    from hypergumbo_lang_scip_python import invoke as invoke_mod
+
+    def unsettled(environ, cwd):
+        raise OSError("no interpreter to ask")
+
+    monkeypatch.setattr(invoke_mod, "settle_python", unsettled)
+    ran: list = []
+    with pytest.raises(OSError, match="no interpreter to ask") as excinfo:
+        run_scip_python_index(tmp_path, cwd=tmp_path, which=_found,
+                              runner=lambda argv, **kw: ran.append(argv))
+    assert not isinstance(excinfo.value, ScipPythonNotInstalled) and ran == []

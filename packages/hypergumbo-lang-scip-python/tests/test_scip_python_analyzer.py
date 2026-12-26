@@ -140,6 +140,33 @@ class TestSuccess:
         )
         assert len(logged) == 1 and "--version" not in logged[0]
 
+    @pytest.mark.parametrize("exc", [
+        ScipPythonInvocationFailed("scip-python index exited 1 on repo", b"trace\nError: no python\n", returncode=1),
+        ScipPythonNoOutput("scip-python index exited 0 but wrote no index.scip", b"Error: no python\n"),
+    ])
+    def test_the_warning_carries_what_the_tool_printed_last(
+        self, tmp_path: Path, exc: Exception,
+    ) -> None:
+        """"exited 1" alone sends the user to run the tool by hand to learn why."""
+        logged: list[str] = []
+        result = analyze_python_with_scip_impl(
+            tmp_path, gate=lambda **kw: True, log=logged.append,
+            invoke=lambda p, *, cwd, project_name: (_ for _ in ()).throw(exc),
+        )
+        assert len(logged) == 1
+        assert logged[0].endswith(f"{exc} | stderr-tail: " + exc.stderr.decode().rstrip())
+        # the map's skip reason keeps the bare message
+        assert result.skip_reason == f"scip-python backend: {exc}"
+
+    def test_a_failure_that_printed_nothing_carries_no_tail(self, tmp_path: Path) -> None:
+        logged: list[str] = []
+        analyze_python_with_scip_impl(
+            tmp_path, gate=lambda **kw: True, log=logged.append,
+            invoke=lambda p, *, cwd, project_name: (_ for _ in ()).throw(
+                ScipPythonInvocationFailed("exit 1", b"", returncode=1)),
+        )
+        assert len(logged) == 1 and "stderr-tail" not in logged[0]
+
     def test_the_default_warning_channel_is_a_user_warning(self, tmp_path: Path) -> None:
         with pytest.warns(UserWarning, match="did not run"):
             analyze_python_with_scip_impl(

@@ -145,6 +145,18 @@ class TestRunnerFailures:
         assert "timed out after 5.0s" in str(excinfo.value)
         assert excinfo.value.stderr == b"stuck"
 
+    def test_a_launch_that_fails_after_the_probe_is_not_installed(self, tmp_path: Path) -> None:
+        """Gone, not executable, a bad interpreter line: a named skip, not a crash."""
+        def _runner(cmd, **_):
+            raise FileNotFoundError(2, "No such file or directory", cmd[0])
+
+        with pytest.raises(RustAnalyzerNotInstalled, match="could not launch") as excinfo:
+            run_rust_analyzer_scip(
+                tmp_path, cwd=tmp_path,
+                which=_which_found, runner=_runner,
+            )
+        assert "No such file or directory" in str(excinfo.value)
+
     def test_timeout_with_no_captured_stderr(self, tmp_path: Path) -> None:
         """TimeoutExpired may not carry stderr — exception still raises cleanly."""
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
