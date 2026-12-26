@@ -72,6 +72,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - A community frameworks file in your channel cannot name a route by `literal:` text; such rows are not applied.
 - A framework pattern that does not compile is a catalogue error (exit 2), no longer an internal error.
 - A test pulls files marked in every position a shared file may fill and finds no marker in 24 commands' output.
+- Property tests hold three social invariants: community rows never clean a verdict, rounded counts, refused keys.
 - **`hypergumbo social` refuses shared files holding free text** (unreleased package).
 - **Every file `hypergumbo social` and the relay write goes through hypergumbo-core's safety-zone wrappers** (unreleased package), so hypergumbo's check of its own claims covers them: the signing key, the lists, installed overlays, the caches and the relay's store. What the commands write, and where, is unchanged.
 - **The security claims cover `hypergumbo social`** (unreleased package): its commands are declared sources with twelve claims of their own, and the three places it sends or starts a program (one signed record over Tor, hypergumbo's own `dead-code-maybe` as a child, git fetching a mirror) are declared zones whose wrappers refuse anything outside their bounds. `SECURITY.md` and the package's README now say what `social evidence dead-code` sends about the analysed repository: counts, and which of the assertion's conditions it meets.
