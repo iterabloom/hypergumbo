@@ -22,3 +22,17 @@
     fields:  # 54e7
       statement: "No text that the author of a pulled catalogue file chose, other than a name the analysed repository itself uses, reaches what a command prints."  # 54e7
       root_cause: "A library_signatures row's value is a type name of the author's choosing; it becomes the module of the call target for every receiver the row types, and views that name external modules print it."  # 54e7
+- op: discuss  # 4dc9
+  at: '2026-12-26T19:12:42Z'  # 4dc9
+  by: agent  # 4dc9
+  actor: jgstern_agent  # 4dc9
+  clock: 2  # 4dc9
+  nonce: 4dc9  # 4dc9
+  message: "OWNER RULING 2026-12-26 (pin 1): option (b), narrowed. Where a type name comes only from a pulled or user-installed community row, `verify-claims` and `io-boundaries` print a COUNT, a short id (hypergumbo's own hex) and the one command to look at the file, and no text from the file. Rows hypergumbo ships keep printing names (they went through this repository's review). A file the reader vouched for prints names again like any of the reader's own. The way to vouch becomes a command (WI-kiram-kipoz-tipuz-robif-lozun-pudaf-sabap-bihim), and a retraction removes a vouched file too (WI-laruh-bunit-zirut-pibas-gitij-bufuh-jifog-gabab). Not built yet."  # 4dc9
+- op: discuss  # f245
+  at: '2026-12-26T19:47:21Z'  # f245
+  by: agent  # f245
+  actor: jgstern_agent  # f245
+  clock: 3  # f245
+  nonce: f245  # f245
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # f245

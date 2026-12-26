@@ -30,3 +30,19 @@
   nonce: '8887'  # 8887
   set:  # 8887
     status: pending_validation  # 8887
+- op: update  # ed7c
+  at: '2026-12-26T19:47:20Z'  # ed7c
+  by: agent  # ed7c
+  actor: jgstern_agent  # ed7c
+  clock: 3  # ed7c
+  nonce: ed7c  # ed7c
+  set: {}  # ed7c
+  add:  # ed7c
+    tags: [splitting_hairs]  # ed7c
+- op: discuss  # 6acf
+  at: '2026-12-26T19:47:20Z'  # 6acf
+  by: agent  # 6acf
+  actor: jgstern_agent  # 6acf
+  clock: 4  # 6acf
+  nonce: 6acf  # 6acf
+  message: "Owner 2026-12-26: tagged splitting_hairs (no defect found; a population not run). Stays open, not queued."  # 6acf

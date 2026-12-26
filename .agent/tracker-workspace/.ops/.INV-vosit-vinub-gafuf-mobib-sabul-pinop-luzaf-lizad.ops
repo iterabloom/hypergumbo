@@ -21,3 +21,10 @@
     fields:  # 1471
       statement: "A scheduled full run on a commit that is green stays green when a pull-request pipeline runs beside it on the same runner."  # 1471
       root_cause: "Nothing keeps a pull-request pipeline from starting while the scheduled pipeline runs; the two together exhaust the runner's memory, the self-analysis step stops with exit 75, and the verdict goes red with no commit to name."  # 1471
+- op: discuss  # 92da
+  at: '2026-12-26T19:47:21Z'  # 92da
+  by: agent  # 92da
+  actor: jgstern_agent  # 92da
+  clock: 2  # 92da
+  nonce: 92da  # 92da
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # 92da

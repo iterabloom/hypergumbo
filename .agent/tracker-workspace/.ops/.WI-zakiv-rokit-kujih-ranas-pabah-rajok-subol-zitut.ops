@@ -1,0 +1,21 @@
+- op: create  # de6b
+  at: '2026-12-26T19:12:05Z'  # de6b
+  by: agent  # de6b
+  actor: jgstern_agent  # de6b
+  clock: 1  # de6b
+  nonce: de6b  # de6b
+  data:  # de6b
+    kind: work_item  # de6b
+    title: "A type backend registered but absent from one of core's backend name tables fails a test"  # de6b
+    status: todo_hard  # de6b
+    priority: 3  # de6b
+    parent:  # de6b
+    tags:  # de6b
+    - backends  # de6b
+    - results_cache  # de6b
+    isbefore: []  # de6b
+    duplicate_of: []  # de6b
+    not_duplicate_of: []  # de6b
+    pr_ref:  # de6b
+    description: "OWNER RULING 2026-12-26 (pin 2, part B): no shared runner; the three local failure-reporting fixes (WI-kitid-gofij-soraz-vagad-lumol-rutom-limaj-gahod) and this test.\nMECHANISM. Core keeps several hand-written lists of the type backends (`BACKEND_NAMES` in backend_selection.py, which has no reader; `resolved_backend_set`; the per-backend clauses of the results cache key in sketch_embeddings.py and commands/substrate.py). Dropping an EXISTING backend's clause fails tests. A NEW backend left off one list fails none, and its runs with the backend on and off would share cached results (true for a flag, an environment variable, a trust grant or a newly installed binary; a config-file switch still separates runs).\nEXTENT SWEPT. By reading (the review's section C of the memo). NOT CHECKED: no fifth backend was added to see it happen.\nCLOSE WHEN: a test takes the backends from the analyzer registry and fails, naming the table, when one of them is absent from any core table that lists backends; shown able to fail by removing one existing name from each table in turn."  # de6b
+    fields: {}  # de6b

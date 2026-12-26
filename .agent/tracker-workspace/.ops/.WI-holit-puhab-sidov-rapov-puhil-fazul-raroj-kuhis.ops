@@ -1,0 +1,21 @@
+- op: create  # aca6
+  at: '2026-12-26T19:12:27Z'  # aca6
+  by: agent  # aca6
+  actor: jgstern_agent  # aca6
+  clock: 1  # aca6
+  nonce: aca6  # aca6
+  data:  # aca6
+    kind: work_item  # aca6
+    title: "Why a quarter to a half of call edges keep an unknown callee with scip-python or scip-typescript running"  # aca6
+    status: todo_hard  # aca6
+    priority: 2  # aca6
+    parent:  # aca6
+    tags:  # aca6
+    - backends  # aca6
+    - analysis_quality  # aca6
+    isbefore: []  # aca6
+    duplicate_of: []  # aca6
+    not_duplicate_of: []  # aca6
+    pr_ref:  # aca6
+    description: "OWNER RULING 2026-12-26 (pin 5): investigate this before any Go backend.\nMEASURED (notebookjournal_12262026_0515.md, \"C2 RESULTS\"; 75 repositories, dev 76ae5710c, fresh surveys, no repository's dependencies installed): with scip-python running, Python has 24.6% of its call edges with an unknown callee (27 repositories, 337,839 edges); TypeScript 38.0% with scip-typescript running in 18 of 18; JavaScript 51.8%. In all three, 89% to 100% of the unknown calls are method calls on a receiver of unknown type.\nNOT KNOWN: why. Candidates named, none checked: (1) the backend resolves library types only when the repository's dependencies are installed, and none were; (2) the syntax pass's edges are kept beside the backend's and counted unknown; (3) the receivers are dynamic and no static source can type them.\nCLOSE WHEN: the notebook has, for at least three Python and three JS/TS repositories, the unknown calls split by cause with counts (each cause shown by a case, and candidate 1 tested by surveying the same repository with and without its dependencies installed), and says what share a fix could recover; the owner then rules on Go."  # aca6
+    fields: {}  # aca6

@@ -19,3 +19,10 @@
     fields:  # 6576
       statement: "When a cache entry holds its survey only as survey.json.gz, sketch reads it as a cache hit, as routes, search, explain and dead-code-maybe do; it does not silently analyse again."  # 6576
       root_cause: "sketch.py::_peek_cached_results reads the path find_survey_in_dir returns with read_text(); on a .gz the error is swallowed by a broad except and reported as a miss."  # 6576
+- op: discuss  # aa8b
+  at: '2026-12-26T19:47:22Z'  # aa8b
+  by: agent  # aa8b
+  actor: jgstern_agent  # aa8b
+  clock: 2  # aa8b
+  nonce: aa8b  # aa8b
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # aa8b
