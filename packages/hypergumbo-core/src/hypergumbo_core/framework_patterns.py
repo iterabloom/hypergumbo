@@ -1313,8 +1313,8 @@ _CASELESS_MODULES = frozenset({"pypi", "cargo", "rubygems"})
 
 
 def package_key(ecosystem: str, name: str) -> str:
-    """A package name as its ecosystem compares names (the rule of
-    ``hypergumbo_social.applies_to.normalize_name``)."""
+    """A package name as its ecosystem compares names: the rule the sharing
+    package's ``applies_to`` conditions are compared by (ADR-0069)."""
     if ecosystem == "pypi":
         return re.sub(r"[-_.]+", "-", name).lower()
     if ecosystem == "cargo":

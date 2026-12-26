@@ -369,6 +369,8 @@ def _unanchored(text: str, applies_to: Optional[Sequence[Mapping[str, str]]]) ->
 
     data = yaml.safe_load(text)
     framework_id, package, modules = data.get("id"), data.get("package"), data.get("imports")
+    if framework_id is None:
+        return None  # a file with no id is refused in the family's own words, not these
     if framework_id in _framework_ids():
         return ("not-anchored", "package") if package is not None else (
             ("not-anchored", "imports") if modules is not None else None)

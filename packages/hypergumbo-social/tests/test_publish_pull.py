@@ -145,7 +145,7 @@ def test_payload_that_stops_loading_once_stamped_is_rejected(xdg, tmp_path, monk
     env = _publish(tmp_path, ident, "function_summaries", summary_overlay("zz.x"))
     write_to_dir(env, tmp_path / "m")
 
-    def refuse(family, payload):
+    def refuse(*given):
         raise OverlayError("nope")
 
     monkeypatch.setattr("hypergumbo_social.pull.community_text", refuse)
