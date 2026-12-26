@@ -218,16 +218,23 @@ def run_scip_python_index(
     # zone wrapper, so the self-proof sees the launch; ``runner`` stays the
     # test seam.
     run = runner if runner is not None else backend_index_scip_python
+    # Settled before the launch: a failure to settle the interpreter is not a
+    # failure to launch scip-python, and must not be reported as one.
+    child_env = with_heap_limit(settle_python(index_environment(project, env), cwd))
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
             argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
-            env=with_heap_limit(settle_python(index_environment(project, env), cwd)),
+            env=child_env,
         )
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr if isinstance(exc.stderr, bytes) else b""
         raise ScipPythonInvocationFailed(
             f"scip-python index timed out after {timeout_sec:.0f}s on {project}", stderr,
         ) from exc
+    except OSError as exc:
+        # Gone since the probe, not executable, a bad interpreter line: the
+        # backend is skipped with this reason, not recorded as a crash.
+        raise ScipPythonNotInstalled(f"could not launch '{resolved}': {exc}") from exc
     if completed.returncode != 0:
         stderr = completed.stderr or b""
         hint = (

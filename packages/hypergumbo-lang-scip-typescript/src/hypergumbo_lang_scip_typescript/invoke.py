@@ -76,6 +76,7 @@ from hypergumbo_core.safety_zones import (
     tmp_artifact_write,
 )
 from hypergumbo_core.scip_typescript_install import SCIP_TYPESCRIPT_BINARY
+from hypergumbo_core.tool_output import with_output_tail
 from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
 #: V8's fatal-error text when the heap limit is reached. The limit is set from
@@ -270,9 +271,10 @@ def index_projects(
         return b""
     except (ScipTypescriptInvocationFailed, ScipTypescriptNoOutput) as exc:
         if len(projects) == 1:
-            log(f"scip-typescript could not index {projects[0]}: {exc}")
+            log(f"scip-typescript could not index {projects[0]}: {with_output_tail(str(exc), exc.stderr)}")
             return b""
-        log(f"scip-typescript failed on the projects together ({exc}); indexing them one at a time")
+        log(f"scip-typescript failed on the projects together "
+            f"({with_output_tail(str(exc), exc.stderr)}); indexing them one at a time")
     parts: List[bytes] = []
     for number, project in enumerate(projects):
         try:
@@ -280,5 +282,5 @@ def index_projects(
         except ScipTypescriptNoFiles:
             continue
         except (ScipTypescriptInvocationFailed, ScipTypescriptNoOutput) as exc:
-            log(f"scip-typescript could not index {project}: {exc}")
+            log(f"scip-typescript could not index {project}: {with_output_tail(str(exc), exc.stderr)}")
     return b"".join(parts)

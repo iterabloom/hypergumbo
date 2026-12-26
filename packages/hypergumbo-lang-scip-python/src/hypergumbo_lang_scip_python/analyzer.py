@@ -53,9 +53,11 @@ from hypergumbo_core.pass_silence import (
     silence_reason_for_candidates,
 )
 from hypergumbo_core.safety_zones import tmp_artifact_dir
+from hypergumbo_core.tool_output import with_output_tail
 
 from hypergumbo_lang_scip_python.gate import should_use_scip_python_backend
 from hypergumbo_lang_scip_python.invoke import (
+    ScipPythonInvocationFailed,
     ScipPythonError,
     ScipPythonNoOutput,
     ScipPythonNotInstalled,
@@ -126,7 +128,16 @@ def analyze_python_with_scip_impl(
             if isinstance(exc, ScipPythonNotInstalled) and not isinstance(exc, ScipPythonRefused)
             else ""
         )
-        emit(f"scip-python backend did not run on {repo_root}: {exc}{steps}")
+        # What the tool printed last is the cause in its own words; it goes
+        # in the warning, and the skip reason below keeps the bare message.
+        printed = (
+            exc.stderr if isinstance(exc, (ScipPythonInvocationFailed, ScipPythonNoOutput))
+            else b""
+        )
+        emit(
+            f"scip-python backend did not run on {repo_root}: "
+            f"{with_output_tail(str(exc), printed)}{steps}",
+        )
         return AnalysisResult(
             skipped=True,
             skip_reason=f"scip-python backend: {exc}",

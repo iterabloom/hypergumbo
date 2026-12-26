@@ -308,6 +308,9 @@ class TestOneBadConfigDoesNotLoseTheRest:
         assert calls == [["a", "bad", "empty", "c"], ["a"], ["bad"], ["empty"], ["c"]]
         assert len(logged) == 2 and "one at a time" in logged[0]
         assert str(tmp_path / "bad") in logged[1]
+        # each line carries what the tool printed last, not only "exited 1"
+        assert "(exited 1 | stderr-tail: trace)" in logged[0]
+        assert logged[1].endswith("exited 1 | stderr-tail: trace")
 
     def test_each_single_run_writes_its_own_file(self, tmp_path: Path) -> None:
         names: List[str] = []
@@ -328,6 +331,7 @@ class TestOneBadConfigDoesNotLoseTheRest:
         out = index_projects(tmp_path, [tmp_path / "bad"], cwd=tmp_path, log=logged.append,
                              invoke=self._invoke({"bad"}, calls))
         assert out == b"" and calls == [["bad"]] and len(logged) == 1
+        assert logged[0].endswith(f"{tmp_path / 'bad'}: exited 1 | stderr-tail: trace")
 
     def test_projects_with_no_file_are_an_empty_index(self, tmp_path: Path) -> None:
         calls: List[List[str]] = []

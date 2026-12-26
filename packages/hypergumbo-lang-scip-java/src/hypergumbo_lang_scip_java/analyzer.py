@@ -27,7 +27,8 @@ launcher that is gone by the time the index runs, after the gate found it,
 and of a repository with no Maven or Gradle build at its root (there is
 nothing to run). A build that fails and
 writes no index is ``pass_crashed``, with the build's last lines in the
-warning. A build that fails in part and writes an index is a run, with the
+warning. A build that exits 0 and leaves no index is ``unreported``: not a
+crash, not something to install. A build that fails in part and writes an index is a run, with the
 failure in a warning: the index covers what compiled. A completed run that
 produced nothing is NOT a skip: the pass ran, and says so, as ``unreported``
 when the tree holds Java or Kotlin.
@@ -69,6 +70,7 @@ from hypergumbo_lang_scip_java.gate import should_use_scip_java_backend
 from hypergumbo_lang_scip_java.invoke import (
     ScipJavaError,
     ScipJavaNoBuild,
+    ScipJavaNoOutput,
     ScipJavaNotInstalled,
     ScipJavaRefused,
     run_scip_java_index,
@@ -77,6 +79,21 @@ from hypergumbo_lang_scip_java.translate import translate_scip_java_to_hg
 
 IndexFn = Callable[..., bytes]
 TranslateFn = Callable[..., "tuple[list[Symbol], list[Edge]]"]
+
+
+def _silence_code_for(exc: Exception) -> str:
+    """Map a failure onto the closed pass-silence axis.
+
+    A launcher that is gone and a repository with no build are things the
+    user can supply. A build that exits 0 and leaves no index is neither a
+    crash nor a missing dependency, and the axis has no value for it: it is
+    the declared residue, as for the other backends.
+    """
+    if isinstance(exc, (ScipJavaNotInstalled, ScipJavaNoBuild)):
+        return DEPENDENCY_UNAVAILABLE
+    if isinstance(exc, ScipJavaNoOutput):
+        return UNREPORTED
+    return PASS_CRASHED
 
 
 def _emit_user_warning(message: str) -> None:
@@ -130,7 +147,6 @@ def analyze_jvm_with_scip_impl(
         # the CLI's exit-2 gate. The gate already skips a missing launcher as
         # backend_disabled, so these install steps reach only a launcher that
         # went away after the gate found it.
-        missing = isinstance(exc, (ScipJavaNotInstalled, ScipJavaNoBuild))
         steps = (
             "\n\nTo set it up:  hypergumbo install-backend scip-java"
             if isinstance(exc, ScipJavaNotInstalled) and not isinstance(exc, ScipJavaRefused)
@@ -140,7 +156,7 @@ def analyze_jvm_with_scip_impl(
         return AnalysisResult(
             skipped=True,
             skip_reason=f"scip-java backend: {exc}",
-            skip_reason_code=DEPENDENCY_UNAVAILABLE if missing else PASS_CRASHED,
+            skip_reason_code=_silence_code_for(exc),
         )
     if not symbols and _has_sources(repo_root):
         emit(
