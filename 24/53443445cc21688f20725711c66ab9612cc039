@@ -1,0 +1,39 @@
+Original commit body from 10b7b86571fe42f9d1393a64ae37e70dea5a22d0:
+
+Stage 2 of "no free text of a shared catalogue file reaches output". Stage 1 (the social gate that refuses such files at `pull`) is on `dev`; this is core's side, for a community file however it got into the catalogue home: copied by hand, or installed before the gate existed.
+
+Core does not refuse a community file for holding free text (the overlays it seeds hold a date and notes). It does not print that text, and does not let it become a name in the output.
+
+## What changes
+
+- **A refusal of a community file quotes none of its text.** The loaders quote what they refuse: an unknown key, a bad value, the line a YAML error points at. For a file that declares `provenance: community`, the refusal now names the file and the kind of failure only, in every shareable family (frameworks, library signatures, function summaries, taint sources, sinks and sanitizers, I/O overlays), and a file that does not parse gets its line and column as numbers. The reader's own files are quoted as before.
+- **A community frameworks file in the user's channel cannot name a route in words of its own.** A row of it may extract only `path` and `method`, and state no `literal:` but an HTTP verb. A row that does more is not applied; the file's other rows are; a warning gives the path and the count. Before: `extract: {path: "literal:TEXT"}` became a route's name and id in `survey`, `sketch`, `explain`, `search` and `routes`, for any call name that occurs in the repository.
+- **A framework pattern that does not compile is a catalogue error (exit 2).** It used to pass the loader's net and exit as an internal error.
+- **The social gate takes `literal:<verb>`.** It took a bare `GET`, which core does not read as an expression, and refused `literal:GET`, which is how the shipped files state a method.
+
+The loaders' row-reading bodies are re-indented under one `with`; `git diff -w` shows the change itself.
+
+## Tests
+
+- 17 defects across the families, each run twice: with no provenance line the marker planted in the defect must be in the refusal (so the test can fail), with the line it is in nothing the refusal holds. Through `routes`: exit 2 either way, the marker on stderr only for the reader's own file.
+- The literal rule as a table, through the loader, and through `routes` with the same file as the reader's own for the control.
+- Mutants, each caught: the wrapper replacing nothing (14 tests fail); the two parse paths (4 and 2); each family read outside the wrapper (2 to 4); the old exception list (1); any literal honoured (7); any extract key honoured (4); refused rows applied (3); the dead-code list skipping the rule (1); the gate taking a bare verb (3).
+
+## Evidence
+
+Pre-PR run, 2026-12-26, verdict DONE at 01:06Z, on this branch stacked on the two branches before it (the tree this pull request has once they are on `dev`):
+
+- 55,542 passed, 13 skipped, 31 xfailed, 0 failed; changed source files at 100% coverage; the mypy strict ratchet clean.
+- Self-claims on the default map: 37 claims unchanged. The typed (scip-python) self-map ran because the change adds a function: self-tree validation, test-only reachability and the self-claims all pass, 37 claims unchanged.
+- The 66 core test files that exercise the loaders or their refusals, and the social family tests: 4,591 passed.
+
+After that run the branch was rebased onto `dev` (the two branches before it had merged): the diff against the tested tip `c9b6c7fbb` is tracker data only.
+
+Not run: the per-package final checks (no source moved or removed, no analyzer changed).
+
+## Not closed here
+
+- `concept` and `id` of a hand-copied community frameworks file still reach the behaviour map and `dead-code-maybe`. A pulled file is held to core's own words for both by the social gate.
+- Stage 3: a marker in every free-text position of a pulled file, per family, through nine commands.
+
+Addresses WI-hudap-japav-tanid-sadib-jimif-nomal-zinar-tusuj (the item stays open for stage 3).
