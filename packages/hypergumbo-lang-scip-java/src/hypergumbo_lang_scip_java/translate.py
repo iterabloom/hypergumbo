@@ -5,17 +5,13 @@ The shared importer (``hypergumbo_core.scip``) does the translation. This
 module prepares the index for it, for five things scip-java 0.14.2 does that
 the other SCIP producers do not.
 
-1. **Positions in the typed fields** (:func:`adopt_typed_ranges`). scip-java
-   writes every position in the newer typed fields of an ``Occurrence``
-   (``single_line_range`` = 8, ``multi_line_range`` = 9,
-   ``single_line_enclosing_range`` = 10, ``multi_line_enclosing_range`` = 11)
-   and leaves the deprecated ``repeated int32 range`` empty. The vendored
-   ``scip.proto`` predates those fields, so protobuf keeps them as unknown
-   fields and the importer sees no position at all ("SCIP range must have 3
-   or 4 elements; got 0" on every occurrence of the feasibility run's
-   index). They are copied into ``range`` / ``enclosing_range``, which is
-   what the schema says they are equivalent to. An occurrence that still has
-   no range afterwards is dropped (:func:`drop_unplaced_occurrences`).
+1. **Occurrences with no position** (:func:`drop_unplaced_occurrences`).
+   scip-java writes every position in the typed fields of an ``Occurrence``
+   (8 to 11) and leaves the ``range`` array empty. Core's reader
+   (:func:`hypergumbo_core.scip.read.read_index`) copies the typed fields
+   into the arrays for every backend. An occurrence that has no range in
+   either form after that is dropped here and counted in one log line;
+   the other backends leave such an occurrence to raise.
 
 2. **Parameters are global symbols in Kotlin** (``Circle#`<init>`().(radius)``),
    **and so is a try-with-resources variable in Java** (``A#f().c.``, a term
@@ -81,84 +77,20 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from google.protobuf import unknown_fields
-
 from hypergumbo_core.ir import Edge, Symbol
-from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
 from hypergumbo_core.scip.edges import scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols, symbol_information_kind_values
+from hypergumbo_core.scip.read import read_index
 from hypergumbo_core.scip.resolve import MonikerResolver
 
-#: The generated protobuf module carries no type information; read it as Any
-#: (the same accommodation the other translations make).
-_generated: Any = scip_pb2
-
 _ROLE_DEFINITION = 0x01
-
-#: Typed-range field number -> (the deprecated field it stands for, its
-#: integer count). SingleLineRange is ``line, start_character,
-#: end_character``; MultiLineRange ``start_line, start_character, end_line,
-#: end_character``; both 0-based, as the deprecated arrays are.
-_TYPED_RANGE_FIELDS: Dict[int, Tuple[str, int]] = {
-    8: ("range", 3),
-    9: ("range", 4),
-    10: ("enclosing_range", 3),
-    11: ("enclosing_range", 4),
-}
-
-_WIRE_LENGTH_DELIMITED = 2
 
 _CONSTRUCTOR_KIND = symbol_information_kind_values()["Constructor"]
 
 #: Descriptor suffixes whose records are removed before translation.
 _NEVER_DECLARED = frozenset({DescriptorKind.PARAMETER, DescriptorKind.TYPE_PARAMETER})
-
-
-def _varint_fields(data: bytes) -> Dict[int, int]:
-    """``field number -> value`` of a message whose fields are all varints."""
-    values: Dict[int, int] = {}
-    position = 0
-
-    def varint() -> int:
-        nonlocal position
-        value = shift = 0
-        while True:
-            byte = data[position]
-            position += 1
-            value |= (byte & 0x7F) << shift
-            shift += 7
-            if not byte & 0x80:
-                return value
-
-    while position < len(data):
-        key = varint()
-        values[key >> 3] = varint()
-    return values
-
-
-def adopt_typed_ranges(index: Any) -> int:
-    """Copy each occurrence's typed range fields into the deprecated arrays; return how many.
-
-    The schema gives the typed field precedence when both are set, so it
-    overwrites. A typed message whose bytes are not the varints the schema
-    defines raises ``IndexError`` here rather than inventing a position.
-    """
-    adopted = 0
-    for doc in index.documents:
-        for occ in doc.occurrences:
-            for unknown in unknown_fields.UnknownFieldSet(occ):
-                target = _TYPED_RANGE_FIELDS.get(unknown.field_number)
-                if target is None or unknown.wire_type != _WIRE_LENGTH_DELIMITED:
-                    continue
-                name, count = target
-                values = _varint_fields(unknown.data)
-                array = getattr(occ, name)
-                del array[:]
-                array.extend(values.get(number, 0) for number in range(1, count + 1))
-                adopted += 1
-    return adopted
 
 
 def drop_unplaced_occurrences(index: Any) -> int:
@@ -297,9 +229,7 @@ def translate_scip_java_to_hg(
     ``run_id`` is the analyzer's own run: every Symbol and Edge names it, so
     the artifact's provenance resolves to a serialized run.
     """
-    index = _generated.Index()
-    index.ParseFromString(scip_bytes)
-    adopt_typed_ranges(index)
+    index = read_index(scip_bytes)
     unplaced = drop_unplaced_occurrences(index)
     if unplaced and log is not None:
         log(f"scip-java: {unplaced} occurrences carried no position and were left out")

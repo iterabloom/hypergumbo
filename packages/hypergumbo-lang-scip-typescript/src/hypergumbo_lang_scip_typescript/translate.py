@@ -111,6 +111,7 @@ from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
 from hypergumbo_core.scip.edges import absorb_heritage_references, scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols, symbol_information_kind_values
+from hypergumbo_core.scip.read import read_index
 from hypergumbo_core.scip.resolve import MonikerResolver
 from hypergumbo_core.scip.sites import SiteTable, site_references
 
@@ -391,8 +392,7 @@ def translate_scip_typescript_to_hg(
     where the indexed files are read to give a token's column in bytes
     (module docstring).
     """
-    index = _generated.Index()
-    index.ParseFromString(scip_bytes)
+    index = read_index(scip_bytes)
     keep_first_document_per_path(index)
     keep_last_definition_per_symbol(index)
     declare_kinds(index)
