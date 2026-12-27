@@ -57,6 +57,7 @@ declare -A PACKAGES=(
     ["rust-analyzer"]="packages/hypergumbo-lang-rust-analyzer/tests packages/hypergumbo-lang-rust-analyzer/src"
     ["scip-python"]="packages/hypergumbo-lang-scip-python/tests packages/hypergumbo-lang-scip-python/src"
     ["scip-typescript"]="packages/hypergumbo-lang-scip-typescript/tests packages/hypergumbo-lang-scip-typescript/src"
+    ["scip-go"]="packages/hypergumbo-lang-scip-go/tests packages/hypergumbo-lang-scip-go/src"
     ["scip-java"]="packages/hypergumbo-lang-scip-java/tests packages/hypergumbo-lang-scip-java/src"
     ["social"]="packages/hypergumbo-social/tests packages/hypergumbo-social/src"
     ["tracker"]="packages/hypergumbo-tracker/tests packages/hypergumbo-tracker/src"
@@ -119,7 +120,7 @@ fi
 
 # Default to all packages
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
-    TARGETS=("core" "mainstream" "common" "extended" "tracker" "rust-analyzer" "scip-python" "scip-typescript" "scip-java")
+    TARGETS=("core" "mainstream" "common" "extended" "tracker" "rust-analyzer" "scip-python" "scip-typescript" "scip-java" "scip-go")
 fi
 
 # Skip extended in quick mode

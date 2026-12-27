@@ -330,6 +330,7 @@ def _package_roots() -> list[tuple[str, Path]]:
             "hypergumbo_lang_scip_python",
             "hypergumbo_lang_scip_typescript",
             "hypergumbo_lang_scip_java",
+            "hypergumbo_lang_scip_go",
             "hypergumbo_tracker",
         )
     ]
@@ -1024,10 +1025,10 @@ def generate_architecture_md() -> str:
         "",
         "## Package Architecture",
         "",
-        "The codebase is a Python monorepo with ten packages. Every language",
-        "package depends on `hypergumbo-core`; the four SCIP backends also depend",
+        "The codebase is a Python monorepo with eleven packages. Every language",
+        "package depends on `hypergumbo-core`; the five SCIP backends also depend",
         "on `hypergumbo-lang-mainstream` (rust-analyzer imports its `rust_scip`",
-        "module, scip-java its JVM merge key). `hypergumbo-tracker` depends on no",
+        "module, scip-java its JVM merge key, scip-go the Go module list). `hypergumbo-tracker` depends on no",
         "other hypergumbo package.",
         "",
         "```",
@@ -1038,7 +1039,7 @@ def generate_architecture_md() -> str:
         count_lines[3],
         "",
         "extras: `pip install 'hypergumbo[rust-analyzer]'` / `'hypergumbo[scip-python]'`"
-        " / `'hypergumbo[scip-typescript]'` / `'hypergumbo[scip-java]'`",
+        " / `'hypergumbo[scip-typescript]'` / `'hypergumbo[scip-java]'` / `'hypergumbo[scip-go]'`",
         f" hypergumbo-lang-rust-analyzer     {lang_counts['rust_analyzer']} SCIP backend  "
         "-> core, lang-mainstream",
         f" hypergumbo-lang-scip-python       {lang_counts['scip_python']} SCIP backend  "
@@ -1046,6 +1047,8 @@ def generate_architecture_md() -> str:
         f" hypergumbo-lang-scip-typescript   {lang_counts['scip_typescript']} SCIP backend  "
         "-> core, lang-mainstream",
         f" hypergumbo-lang-scip-java         {lang_counts['scip_java']} SCIP backend  "
+        "-> core, lang-mainstream",
+        f" hypergumbo-lang-scip-go           {lang_counts['scip_go']} SCIP backend  "
         "-> core, lang-mainstream",
         "",
         "separate install:",
@@ -1072,8 +1075,10 @@ def generate_architecture_md() -> str:
         "(the TypeScript compiler via scip-typescript, beside the tree-sitter JS/TS analyzer in `lang-mainstream`; executes nothing; on by default when its binary is installed, off with `HYPERGUMBO_SCIP_TYPESCRIPT=0`, `[backends] scip_typescript = false` or `--backend tree-sitter`) |",
         "| **hypergumbo-lang-scip-java** | SCIP-backed Java and Kotlin analyzer "
         "(javac and kotlinc via scip-java, beside the tree-sitter Java and Kotlin analyzers in `lang-mainstream`; EXECUTES the repository's Maven or Gradle build; activates with `--backend scip-java`, `HYPERGUMBO_SCIP_JAVA=1` or `hypergumbo trust-backend scip-java`) |",
+        "| **hypergumbo-lang-scip-go** | SCIP-backed Go analyzer "
+        "(the Go type checker via scip-go, beside the tree-sitter Go analyzer in `lang-mainstream`; executes nothing and downloads nothing; on by default when `scip-go` and `go` are installed, off with `HYPERGUMBO_SCIP_GO=0`, `[backends] scip_go = false` or `--backend tree-sitter`) |",
         "| **hypergumbo** | Meta-package: installs core and the mainstream, common and extended1 "
-        "language packages; the four SCIP backends are extras |",
+        "language packages; the five SCIP backends are extras |",
         "| **hypergumbo-tracker** | Standalone governance tool with TUI, YAML-backed op-log store, "
         "Lamport-clock ordering, and optional embedding-based dedup |",
         "",
@@ -1171,7 +1176,7 @@ def generate_architecture_md() -> str:
         "",
         "Some do not: the Python analyzer uses the standard-library `ast`; a few",
         "(handlebars, just, qml, blade, gnuplot, mermaid, …) use regular expressions;",
-        "and the four SCIP backends translate an index that an external indexer wrote.",
+        "and the five SCIP backends translate an index that an external indexer wrote.",
         "",
         "Tree-sitter grammars come from three sources:",
         "- **Per-language PyPI packages**: `tree-sitter-<lang>` dependencies",

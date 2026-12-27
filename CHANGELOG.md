@@ -15,6 +15,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Added
 
 - **`install-backend scip-go`** installs a type-checker backend for Go; switches are `--backend scip-go`, `HYPERGUMBO_SCIP_GO` and `[backends] scip_go`.
+- **A type-checker backend for Go** (`hypergumbo-lang-scip-go`, on when `scip-go` is installed): method calls on receivers the syntax analyzer could not type now name their callee. It downloads nothing and runs none of the repository's code.
 - **The survey says how many of each language's calls it could place.** `metrics.call_resolution` counts call edges per caller language by what is known of the callee: in the repository, in a named module, or unknown.
 - After `social pull` installed shared catalogue files, the next analysis prints one stderr line saying how many.
 - **`hypergumbo social vouch`** shows a pulled file's rows and, on a yes at a terminal, makes them count as your own; `--rows` picks rows, `--lock` keeps the file if its author withdraws it; `unvouch` and `vouched` undo and list.

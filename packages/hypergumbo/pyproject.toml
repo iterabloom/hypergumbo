@@ -71,6 +71,13 @@ scip-typescript = [
 scip-java = [
   "hypergumbo-lang-scip-java==11.5.2",
 ]
+# SCIP-backed Go analysis via scip-go (the Go toolchain's own type checker).
+# Executes nothing from the analysed repository. The producer is a Go program
+# and needs the `go` command, 1.26 or newer:
+#   go install github.com/scip-code/scip-go/cmd/scip-go@v0.2.10
+scip-go = [
+  "hypergumbo-lang-scip-go==11.5.2",
+]
 
 [project.scripts]
 hypergumbo = "hypergumbo_core.cli:main"
