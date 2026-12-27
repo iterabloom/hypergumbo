@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **508** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 191 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **84503** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21208, of which 12033 are functions, methods or classes
-- **346826** edges, test code included, by type:
-  - calls: 192260
-  - contains: 78488
-  - imports: 33044
-  - references: 20716
-  - instantiates: 16204
-  - module_attr_ref: 3474
-  - other: 2640
+- **510** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 193 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **84642** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21219, of which 12040 are functions, methods or classes
+- **347470** edges, test code included, by type:
+  - calls: 192595
+  - contains: 78612
+  - imports: 33150
+  - references: 20782
+  - instantiates: 16211
+  - module_attr_ref: 3475
+  - other: 2645
 
 ## Package Architecture
 
@@ -781,6 +781,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.scip.descriptor`**: Parser for Sourcegraph SCIP symbol strings.
 - **`hypergumbo_core.scip.edges`**: SCIP ``Index`` → hypergumbo ``Edge`` translation shim (WI-mafut Pha...
 - **`hypergumbo_core.scip.index`**: SCIP ``Index`` → hypergumbo ``Symbol`` translation shim.
+- **`hypergumbo_core.scip.read`**: Reading a SCIP index from its bytes, whichever form its positions a...
 - **`hypergumbo_core.scip.resolve`**: Resolve a SCIP symbol to the record it names, in the Document that ...
 - **`hypergumbo_core.scip.sites`**: Every occurrence of a SCIP index, by the token it sits on: the site...
 - **`hypergumbo_core.scip_java_install`**: Availability probes for the scip-java backend.
@@ -815,6 +816,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.test_only_reachability`**: Find production functions whose only callers live in test modules.
 - **`hypergumbo_core.tier_filter`**: The supply-chain tier filter: ONE function for ``run_survey`` and t...
 - **`hypergumbo_core.tier_projection`**: What a budget tier carries of each part of a survey (WI-lavum).
+- **`hypergumbo_core.tool_output`**: The end of what a backend's tool printed, in the form a warning car...
 - **`hypergumbo_core.tool_path`**: Find an external tool on ``PATH`` without finding one the analysed ...
 - **`hypergumbo_core.tool_probe`**: Availability probes: ask a backend's tool ``--version`` where the a...
 - **`hypergumbo_core.tree_walk`**: Walks over a tree-sitter tree: every node, in source order, without...
@@ -1160,8 +1162,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 9f59d8a6ed44
-  commit_count: 12169
+  commit: 0f90ac331bc2
+  commit_count: 12184
   hypergumbo: 11.5.2
   python: 3.12.3
 -->
