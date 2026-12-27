@@ -1,24 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A full disk, a refused write and Ctrl-C are not bugs, and are not reported as one.
 
-The top-level safety net answered every uncaught exception with "internal
-error ... This is a bug" and exit 70. A full disk (ENOSPC), an exceeded
-quota (EDQUOT), a read-only file system (EROFS) and a refused permission
-(EACCES, EPERM) are conditions of the machine: told it is a bug, the reader
-goes looking in the code. Each now gets one message naming the condition
-and the path when the error carries one, and exit 74 (``EXIT_ENVIRONMENT``,
-the sysexits number for an I/O error), a code no command answers with.
+A full disk (ENOSPC), an exceeded quota (EDQUOT), a read-only file system
+(EROFS) and a refused permission (EACCES, EPERM) are conditions of the
+machine. Answered by the top-level safety net's "internal error ... This is
+a bug" and exit 70, they would send the reader looking in the code. Each gets
+one message naming the condition, and the path when the error carries one,
+and exit 74 (``EXIT_ENVIRONMENT``, the sysexits number for an I/O error), a
+code no command answers with.
 
 The same conditions reach a run that only prints: ``hypergumbo sketch . >
 /dev/full`` fails at the flush of stdout, after the command returned. An
 interpreter whose shutdown flush fails exits 120 with "Exception ignored";
 ``main`` flushes first and answers 74.
 
-Ctrl-C printed a traceback of thirty lines; it prints one line and exits
-130, the status a shell reports for an interrupted program.
+Ctrl-C prints one line, not a traceback, and exits 130, the status a shell
+reports for an interrupted program.
 
-Any other ``OSError`` is still an internal error: a file hypergumbo itself
-expected and did not find is a bug until shown otherwise.
+Any other ``OSError`` a command raises, a broken pipe (141) aside, is an
+internal error: a file hypergumbo itself expected and did not find is a bug
+until shown otherwise.
 """
 from __future__ import annotations
 

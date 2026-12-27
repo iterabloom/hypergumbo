@@ -15,13 +15,14 @@ leaves no path by which a network peer vouches on the reader's behalf. The
 stamped text is then checked, with the family's loader too, so what lands on
 disk is exactly what the loader will accept.
 
-WHERE FILES LAND (owner ruling, 2026-12-05). Straight into the existing
+WHERE FILES LAND. Straight into the reader's own
 ``$XDG_CONFIG_HOME/hypergumbo/<family>.d/`` directory, named
 ``00-social--<author8>--<assertion8>.yaml``. The loaders list a channel with
 ``sorted(glob("*.yaml"))``, lowest precedence first, so ``00-`` sorts pulled
-files before the user's own and the user's rows win a clash. No core change is
-needed, and the results cache picks the files up through
-``analysis_channel_token`` like any other channel file.
+files before the user's own and the user's rows win a clash. The next run sees
+them without a cleared cache: a channel the analysis reads is part of the
+results-cache key (core's ``analysis_channel_token``), and the other channels
+are read on every run.
 
 WHAT IS READ. :func:`collect` walks ``feeds/<author>/<hash>.json`` under a
 mirror directory and :func:`collect_evidence` walks
@@ -36,14 +37,15 @@ way. Assertions from several mirrors merge by ``(author, assertion hash)``,
 evidence and retractions by their own hash, so a record that reached several
 relays counts once (:func:`merge`).
 
-EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0069 rollout step 1). Installation is
-unchanged: followed authors' assertions install, whatever evidence says. For
-each installed assertion the command line lists its evidence records one per
-line, by their observations (``evidence.describe``); nothing is counted,
-summed or ranked. Every valid record read, followed or not, is also kept in a
-local store (:func:`keep`) under the cache, so ``suggest`` can work offline.
+EVIDENCE IS SHOWN, NOT WEIGHED (ADR-0069 sections 3 and 4). Followed authors'
+assertions install whatever evidence says; evidence admits an assertion only
+through a rule of the reader's own policy (BEYOND FOLLOWS below). For each
+installed assertion the command line lists its evidence records one per line, by
+their observations (``evidence.describe``); nothing is counted, summed or
+ranked. Every valid record read, followed or not, is also kept in a local store
+(:func:`keep`) under the cache, so ``suggest`` can work offline.
 
-BEYOND FOLLOWS (ADR-0069 rollout step 3). ``install`` also takes ``extra``:
+BEYOND FOLLOWS (ADR-0069 sections 5 and 7). ``install`` also takes ``extra``:
 assertions the reader's policy admits on evidence (``policy.py``) or that the
 reader adopted one by one (``social adopt``), whoever signed them. The command
 line decides over the local store, not only what this pull read, so an
@@ -70,30 +72,30 @@ for the retraction's signer, not another retraction. One that names a record
 only other keys signed is reported and has no effect on it
 (:func:`reject_foreign`). A withdrawn assertion does not install, whatever
 follow, adoption or policy says, and its installed file is removed; a withdrawn
-evidence record is neither counted nor shown (:func:`standing`). It is FINAL:
-no date is compared, a retraction may arrive before its target, and it is kept
-in the local store, so the target stays withdrawn when it is signed again or
-read from a mirror that lacks the retraction. The store is a cache: after it is
-deleted, a retraction holds again once some mirror supplies it. WITHDRAWAL
-WINS (owner's ruling, 2026-12-26): the file goes from every reader, one who
-vouched for it included, and the pull says that they had. An author who
-withdraws work is saying it should not be relied on, and a reader who trusted
-it is the reader that most needs to hear that. The one exception is a file
-the reader LOCKED (``lists.read_locked``; never a default): it stays, and
-every pull says again that its author withdrew it. Rows the reader picked out
-of a file into a second file (:data:`ROWS_SUFFIX`) follow their original in
-all of this. Refusal is asked first, so while a key is refused its
-retractions change nothing, not even a count. The report holds hashes and
-fixed phrases, never the reason.
+evidence record is neither counted nor shown (:func:`standing`). It is FINAL: no
+date is compared, a retraction may arrive before its target, and it is kept in
+the local store, so the target stays withdrawn when it is signed again or read
+from a mirror that lacks the retraction. The store is a cache: after it is
+deleted, a retraction holds again once some mirror supplies it. WITHDRAWAL WINS:
+the file goes from every reader, one who vouched for it included, and the pull
+says that they had. An author who withdraws work is saying it should not be
+relied on, and a reader who trusted it is the reader that most needs to hear
+that. The one exception is a file the reader LOCKED (``lists.read_locked``;
+never a default): it stays, and every pull says again that its author withdrew
+it. Rows the reader picked out of a file into a second file
+(:data:`ROWS_SUFFIX`) follow their original in all of this. Refusal is asked
+first, so while a key is refused its retractions change nothing, not even a
+count. The report holds hashes and fixed phrases, never the reason.
 
 UNFOLLOW. A pull removes installed files whose author is no longer followed
 (matched by the ``00-social--<author8>--`` prefix) and that no follow, adoption
-or policy admitted in this run either, so unfollowing, un-adopting or a policy change, then
-pulling, withdraws those rows. Files of followed authors are kept even when a
-mirror no longer carries them: a mirror going quiet is not a retraction.
-Unfollowing and refusing remove a file whether or not the reader vouched for
-it or locked it: a lock answers an author's withdrawal, and these are the
-reader's own acts. The pull says when a locked file went this way.
+or policy admitted in this run either, so a policy change takes effect at the
+next pull. ``social unfollow``, ``refuse`` and ``unadopt`` do not wait for one:
+the command line removes what they stop admitting at once. Files of followed
+authors are kept even when a mirror no longer carries them: a mirror going quiet
+is not a retraction. Unfollowing and refusing remove a file whether or not the
+reader vouched for it or locked it: a lock answers an author's withdrawal, and
+these are the reader's own acts. The pull says when a locked file went this way.
 """
 
 from __future__ import annotations
@@ -340,7 +342,7 @@ def on_record(
     reader's evidence keys) contradicted it. ``apart_from`` are assertion
     hashes shown elsewhere already.
 
-    THE ACTS, NEVER A NUMBER (owner ruling, 2026-12-24). The lines are listed,
+    THE ACTS, NEVER A NUMBER (ADR-0069 section 4). The lines are listed,
     in hash order, and nothing counts, sums or ranks them: a figure per key
     would be a rating, and one that keys, which cost nothing to make, could
     shed by starting over. What a key did stays readable as what it did."""
@@ -442,9 +444,10 @@ def install(
             continue
         if target.is_file():
             current = target.read_text(encoding="utf-8")
-            # Unchanged, or the user deleted its provenance line to vouch for
-            # it (the README's instruction): either way it stays as it is. A
-            # file that still says community is ours to refresh.
+            # Unchanged, or the user vouched for it (``social vouch`` rewrites
+            # its provenance line; deleting the line by hand counts too):
+            # either way it stays as it is. A file that still says community is
+            # ours to refresh.
             if current == text or not _still_community(current):
                 report.unchanged += 1
                 report.present.append((label, sha))

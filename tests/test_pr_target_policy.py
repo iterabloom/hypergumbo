@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A pull request into a branch other than dev or main (WI-hodah).
 
-``scripts/auto-pr`` and ``scripts/smart-test`` treated every target as dev.
-Opening a pull request that merged dev into a long-lived branch showed what
-that costs: the test manifest was computed against a stale local copy of the
-target, the pull request was closed and reopened three times waiting for a CI
-run the workflow never starts for that target, and a moved target would have
-had the merge branch rebased and pushed by force.
+Some steps of the pull-request tooling are right only for a linear branch
+that merges into dev or main. Run for a long-lived target, they do harm: a
+test manifest computed against a stale local copy of the target covers the
+wrong diff; a pull request is closed and reopened waiting for a CI run the
+workflow never starts for that target; and a rebase onto a target that moved,
+pushed by force, flattens a branch that holds a merge commit.
 
-``scripts/lib/pr-target.sh`` answers the questions those steps now ask first.
-The tests here run its functions in real git repositories, and check that the
-two scripts ask them at the steps that matter. For dev and main every answer
-is what the old code assumed.
+``scripts/lib/pr-target.sh`` answers the questions those steps ask first. The
+tests here run its functions in real git repositories, and check that
+``auto-pr``, ``smart-test``, ``merge-pr`` and ``lib/forgejo-api.sh`` ask them
+at the steps that matter, and that a run into dev keeps the trunk flow.
 """
 
 # covers: scripts/lib/pr-target.sh, scripts/auto-pr, scripts/merge-pr, scripts/smart-test, scripts/lib/forgejo-api.sh, .woodpecker/woodpecker.yml
@@ -109,7 +109,7 @@ def test_the_base_ref_is_the_remote_branch_not_a_stale_local_copy(
     ref = _lib('pr_target_remote_ref "topic"', repo).stdout.strip()
     assert ref == "origin/topic"
     assert _git(repo, "merge-base", "HEAD", ref) == remote
-    # What the bare name gave: the stale local branch.
+    # The bare name gives the stale local branch.
     assert _git(repo, "merge-base", "HEAD", "topic") == stale
 
 
@@ -413,7 +413,8 @@ def test_tracker_data_a_merge_brought_in_stays_in_the_merge(
 def test_both_exclusion_sites_use_the_one_function() -> None:
     body = _body(AUTO_PR)
     assert body.count('_autopr_exclude_tracker_ops "') >= 2
-    # The pathspec that matched nothing is gone.
+    # With its trailing slash this pathspec matches no file, so a site that
+    # used it would exclude nothing.
     assert "'.agent/tracker*/.ops/'" not in body
 
 

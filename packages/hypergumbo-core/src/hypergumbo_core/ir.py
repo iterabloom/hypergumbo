@@ -522,12 +522,13 @@ class AnalysisRun:
     provenance fields external tools may use for cache keying
     (run_signature, repo_fingerprint) and runtime info (toolchain).
 
-    Readership note: ``run_signature``,
-    ``repo_fingerprint``, ``config_fingerprint``, and ``pass_version``
-    have no *internal* consumers — hypergumbo never reads them back to
-    key a cache or branch a decision. They are computed and serialized
-    for EXTERNAL cache-keying / PROV-DM tooling only (``run_signature``
-    is additionally recomputed at finalize). By contrast ``execution_id``
+    Readership note: hypergumbo never reads ``run_signature``,
+    ``repo_fingerprint``, ``config_fingerprint`` or ``pass_version`` back
+    to key a cache. They are computed and serialized for EXTERNAL
+    cache-keying / PROV-DM tooling. Finalize recomputes ``run_signature``,
+    and under ``survey --reproducible`` digests it with
+    ``repo_fingerprint`` into the run's id
+    (:func:`deterministic_execution_id`). By contrast ``execution_id``
     and the ``origin_run_id`` FK on Symbol/Edge ARE load-bearing
     internally (spec-validator referential-integrity).
     """
@@ -866,9 +867,9 @@ class Symbol:
             discovered in real source files). ``None`` for real-source
             declarations emitted by analyzers (``language`` already names that
             information). Shares the ``language`` axis catalog with
-            ``Symbol.language``; the cross-language-detection consumer sites in
-            ``event_sourcing.py`` / ``database_query.py`` / ``message_queue.py``
-            / ``graphql_resolver.py`` read this rather than ``language``.
+            ``Symbol.language``; the linkers that ask whether an edge crosses
+            languages (``http.py``, ``message_queue.py``) read this before
+            ``language``.
         protocol_origin: ADR-0031 typed sibling field. Names the protocol or
             framework family (kafka, websocket, ipc, wasm, openapi, grpc,
             graphql, etc.) for synthetic stand-ins emitted by linkers fabricating
@@ -1188,7 +1189,7 @@ class Edge:
             mypy strict, INV-zogud). Stored value is always a list after ``__post_init__``.
         origin_run_id: Unique execution ID of the analysis run
         evidence_type: Type of evidence (e.g., ast_call_direct)
-        evidence_lang: Language for confidence scoring
+        evidence_lang: Language the evidence was read in; ``Edge.create`` defaults it to the language slot of ``src`` (ADR-0040). No confidence derivation reads it.
         is_resolved: Whether `dst` is a real, in-repo (first-party) symbol node present in the graph (ADR-0037 ruling 1 — resolution names in-repo-ness, NOT target-identification). External/stdlib targets are materialized as `external_symbol` placeholder nodes and are always `is_resolved=False` even though the dst node exists (present-but-synthetic, not absent). The producer-time value (Edge.create default True) is ADVISORY; the finalize edge-resolution sub-step's verdict is what serializes.
         dst_ref: Structured identity for the dst endpoint. Populated on every `is_resolved=False` edge after the finalize edge-resolution sub-step (`None` only for an unidentified dangling reference whose id cannot be parsed); `None` for in-repo (`is_resolved=True`) dsts. Canonical source of truth for external-target identity — the legacy `dst` string is built from the same `ExternalRef`. The fourth cell (`is_resolved=True` + populated `dst_ref`) is never produced (ADR-0037 ruling 1 table).
         derived_from: Symbol (or Edge) IDs of the INPUT records the producer consumed to construct this Edge (INV-rukor) — the records whose presence decided it, e.g. the unresolved edge a linker resolved or the inheritance edges a dispatch walked. Ids the producer MINTED in the same run are not consumed and are left out, so a pass that builds both ends from a file scan records ``[]`` — a positive "consumed nothing", distinct from ``None``. A value naming only the endpoints is legal where the endpoints ARE the whole derivation, and every such linker site declares why in its source (``test_edge_derived_from.py``). Populated by linkers; None for an analyzer's edge, whose derivation is the syntax tree, unless another symbol decided it (a C++ call that reaches a template specialization through a function template names that function). A linker that resolves a stub to a target already reached by a resolved edge mints no edge to carry this, and states the consumption on the stub instead (``meta["consumed_by"]``, ADR-0057 §14.1). Axis note: this is PROVENANCE (PROV wasDerivedFrom, ADR-0030), not identity-*of-this-edge*; it carries ``# axis: identity`` because it holds identity *references* to other records (the same rationale as ``src``/``dst``), and it does NOT participate in ``edge_key``/dedup.
@@ -1395,9 +1396,9 @@ class Edge:
         # producer's own well-formed node) when the producer did not pass one,
         # so analyzer and linker edges carry it (WI-kuluh; ADR-0040).
         # Catalog-guarded so a non-canonical src (a hand-built ``<path>:file``
-        # string) yields None rather than a bogus path-segment "language". This is the
-        # future ``lang`` input to the (language, evidence_type) confidence matrix
-        # (ADR-0039); no consumer keys on it yet, so it changes no current value.
+        # string) yields None rather than a bogus path-segment "language". Only the
+        # validator's axis check reads it: the confidence derivation takes no
+        # language, so a stamp changes no confidence value.
         if evidence_lang is None:
             cand = src.split(":", 1)[0] if ":" in src else None
             if cand is not None and cand in _known_languages_for_evidence():
@@ -1477,10 +1478,10 @@ class Edge:
         ``__post_init__`` hard-raises on empty ``origin`` /
         ``origin_run_id``. Older behavior-map JSON can carry empty values
         there and must still load, so ``LEGACY_DESERIALIZED_SENTINEL`` is
-        injected to keep the Edge constructable (WI-higap). A property test
-        (``tests/test_edge_provenance_invariant.py``) asserts that
-        production hypergumbo runs never *emit* the sentinel; it appears
-        only when reading older artifacts off disk.
+        injected to keep the Edge constructable (WI-higap). It appears only
+        when reading older artifacts off disk: a source scan
+        (``test_edge_provenance_invariant.py``) fails on a core module that
+        stamps it.
         """
         meta = d.get("meta", {})
         # The JSON form carries the mark inside ``meta``; in memory it is the
@@ -1789,8 +1790,8 @@ def _absorb_same_site(kept: Edge, absorbed: Edge) -> None:
     per-site key disagrees with one that states it. Two producers' edges on
     one call line are one site described twice, and a producer that states
     less has not contradicted the one that states more: read as two sites,
-    every key only one producer computes lost its singular value on every
-    edge both producers hold. The caller decides that the two edges are one
+    every key only one producer computes would lose its singular value on
+    every edge both producers hold. The caller decides that the two edges are one
     site (:func:`hypergumbo_core.analyze.merge_producers._absorb_members`);
     no line is added, because there is no second site.
     """
@@ -2026,9 +2027,8 @@ def sanitize_id_name_segment(name: str) -> str:
 
     LIVES HERE, not in ``analyze.base`` (INV-divuf): ``ir`` mints boundary
     ids too (:func:`_canonical_external_id`) and ``analyze.base`` imports from
-    ``ir``, so a copy on the ``ir`` side would be a second home for one rule —
-    the arrangement LIVE.md rule 7 names as the failure. ``analyze.base``
-    re-exports it.
+    ``ir``, so a copy on the ``ir`` side would be a second home for one rule,
+    and the two could drift apart. ``analyze.base`` re-exports it.
     """
     return name.replace(":", ".")
 
@@ -2186,9 +2186,10 @@ def _span_token_index(parts: list[str]) -> Optional[int]:
     deliberately (INV-divuf), because on a malformed id the shifted
     right-anchored slot is the ``colon_in_name_slot`` signal.
 
-    Returns ``None`` when no span token is present, which is a real shape
-    (``just:examples/screenshot.just:6:build:recipe`` carries a bare line
-    number) and is the caller's cue to fall back to the right-anchored parse.
+    Returns ``None`` when no span token is present (a hand-built or older id
+    such as ``just:examples/screenshot.just:6:build:recipe`` carries a bare
+    line number), which is the caller's cue to fall back to the
+    right-anchored parse.
     """
     for idx in range(1, len(parts) - 1):
         token = parts[idx]
@@ -2211,9 +2212,8 @@ def symbol_path_slot(symbol_id: str) -> str:
     ``taint._extract_callee_module`` and ``verify_claims._symbol_path_slot`` all
     route here, so none of them parses the path as ``parts[1]``.
 
-    That naive form is not merely untidy. Rust is the only language whose taint
-    catalogue uses ``::`` module paths and all of its sink modules are
-    colon-bearing, so ``parts[1]`` truncates every one to ``std``;
+    That naive form is not merely untidy. Every module in Rust's I/O catalogue
+    is a ``::`` path, so ``parts[1]`` truncates each to its crate (``std``);
     ``_module_matches('std::fs', 'std')`` is False; and ``_lookup_named_entry``
     treats a present-but-mismatched module as a REJECTION rather than a
     degrade. The net effect is inverted: an edge naming ``std::fs`` would be
@@ -2221,8 +2221,9 @@ def symbol_path_slot(symbol_id: str) -> str:
 
     ANCHORED ON THE SPAN, not on slot count (INV-fokik). The right-anchored form
     ``parts[1:-3]`` is correct only while the grammar's colon-free-name rule
-    actually holds in the data, and it does not always: some Rust ids are
-    DOUBLE-SPAN — ``rust:external:0-0:Stdio:0-0:null:external_symbol`` — for which
+    actually holds in the data. The id factories enforce it; an id read from an
+    older map or built by hand need not obey it, and can be DOUBLE-SPAN —
+    ``rust:external:0-0:Stdio:0-0:null:external_symbol`` — for which
     ``parts[1:-3]`` yields ``external:0-0:Stdio``. That string is not in
     ``taint._UNRESOLVED_MODULE_PLACEHOLDERS``, so ``_lookup_named_entry`` would
     compare it as a real module name, match nothing, and DROP THE FINDING
@@ -2503,7 +2504,7 @@ def create_boundary_nodes(
     function creates synthetic "boundary" nodes that mark where the
     analyzed codebase ends.
 
-    Two universal effects (WI-fozoh):
+    Three effects on a boundary node's identity (WI-fozoh):
 
     * **Cross-run identity.** Every boundary Symbol gets a non-null
       ``stable_id`` and ``display_label`` (ADR-0032 typed sibling
