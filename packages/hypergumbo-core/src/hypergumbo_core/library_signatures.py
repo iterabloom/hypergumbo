@@ -213,7 +213,7 @@ def community_type_note(tokens: "Iterable[str]") -> "list[str]":
         "stand for type names that only",
         f"  a community file in your catalogue folder gives ({listed}).",
         "  hypergumbo prints no name from such a file until you vouch for the file "
-        "(`hypergumbo catalog-inventory --guide`)." + vouch_hint(),
+        "(`hypergumbo catalog-inventory --guide`)." + vouch_hint(sorted(files)),
     ]
 
 

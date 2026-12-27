@@ -3302,7 +3302,7 @@ def render_catalog_provenance_text(provenance: dict[str, Any]) -> list[str]:
         from .plugin_commands import vouch_hint
         lines.append(
             "  grants did not apply; delete the line to vouch for "
-            "a file:" + vouch_hint(),
+            "a file:" + vouch_hint(str(grant.get("path")) for grant in withheld),
         )
         for grant in withheld:
             label = _grant_origin_label(grant)
