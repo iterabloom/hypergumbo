@@ -36,9 +36,9 @@ def _flag(name: str) -> str:
     return name.replace("_", "-")
 
 
-def test_the_registry_holds_the_four_backends_this_file_was_written_for() -> None:
+def test_the_registry_holds_the_five_backends_this_file_was_written_for() -> None:
     """Reach: with no backend discovered every test below would pass on an empty set."""
-    assert {"rust_analyzer", "scip_java", "scip_python", "scip_typescript"} <= _registered()
+    assert {"rust_analyzer", "scip_go", "scip_java", "scip_python", "scip_typescript"} <= _registered()
 
 
 def test_backend_names_lists_every_registered_backend() -> None:
@@ -56,7 +56,8 @@ def test_the_cache_key_set_can_name_every_registered_backend(tmp_path: Path) -> 
     names = backend_selection.resolved_backend_set(
         repo_root=tmp_path, environ=environ,
         is_available=lambda: True, is_scip_python_available=lambda: True,
-        is_scip_typescript_available=lambda: True, is_scip_java_available=lambda: True,
+        is_scip_typescript_available=lambda: True, is_scip_go_available=lambda: True,
+        is_scip_java_available=lambda: True,
     )
     assert set(names) == _registered()
 

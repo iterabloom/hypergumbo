@@ -21,12 +21,12 @@ import pytest
 from hypergumbo_core.backend_selection import resolve_optin, resolved_backend_set
 
 ENV = "HYPERGUMBO_RUST_ANALYZER"
-#: The scip-typescript backend is on by default and this machine may have
-#: its binary: the tests of the other arms' resolved set turn it off, so that
-#: what they assert does not depend on what is installed where they run.
-TS_OFF = {"HYPERGUMBO_SCIP_TYPESCRIPT": "0"}
-#: The two that are on once installed, off: what is left is the Rust arm.
-RUST_ONLY = {**TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}
+#: The scip-typescript and scip-go backends are on by default and this machine
+#: may have their binaries: the tests of the other arms' resolved set turn them
+#: off, so that what they assert does not depend on what is installed where they run.
+TS_AND_GO_OFF = {"HYPERGUMBO_SCIP_TYPESCRIPT": "0", "HYPERGUMBO_SCIP_GO": "0"}
+#: The three that are on once installed, off: what is left is the Rust arm.
+RUST_ONLY = {**TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}
 ON = frozenset({"rust-analyzer", "rust_analyzer", "scip"})
 OFF = frozenset({"tree-sitter", "tree_sitter", "default"})
 
@@ -248,7 +248,7 @@ class TestTheScipPythonOptin:
             RUST_ANALYZER_ENV_VAR, SCIP_PYTHON_ENV_VAR, resolved_backend_set,
         )
 
-        env = {RUST_ANALYZER_ENV_VAR: "1", SCIP_PYTHON_ENV_VAR: "1", **TS_OFF}
+        env = {RUST_ANALYZER_ENV_VAR: "1", SCIP_PYTHON_ENV_VAR: "1", **TS_AND_GO_OFF}
         both = resolved_backend_set(repo_root=tmp_path, environ=env,
                                     is_available=lambda: True, is_scip_python_available=lambda: True)
         assert both == ("rust_analyzer", "scip_python")
@@ -278,6 +278,6 @@ class TestTheScipPythonOptin:
 
         monkeypatch.setattr(install, "is_scip_python_available", lambda **_: True)
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1", **TS_OFF}) == ("scip_python",)
+            repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1", **TS_AND_GO_OFF}) == ("scip_python",)
         monkeypatch.setattr(install, "is_scip_python_available", lambda **_: False)
-        assert resolved_backend_set(repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1", **TS_OFF}) == ()
+        assert resolved_backend_set(repo_root=tmp_path, environ={SCIP_PYTHON_ENV_VAR: "1", **TS_AND_GO_OFF}) == ()

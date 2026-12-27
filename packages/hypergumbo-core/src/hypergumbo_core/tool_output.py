@@ -2,7 +2,7 @@
 """The end of what a backend's tool printed, in the form a warning carries.
 
 A type backend runs another program (rust-analyzer, scip-python,
-scip-typescript) and captures what it prints. When the program fails, the
+scip-typescript, scip-go) and captures what it prints. When the program fails, the
 last lines it printed are the cause as the program itself states it: a
 missing ``tsconfig.json``, a Python version it cannot find, a panic. A
 warning that says only "exited 1" leaves the user to run the program again

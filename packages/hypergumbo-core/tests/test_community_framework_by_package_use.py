@@ -54,7 +54,7 @@ _ANCHORED = ("id: zzfw\nlanguage: python\npackage: {ecosystem: pypi, name: zzfw}
 def channel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name in ("CONFIG", "CACHE", "DATA", "STATE"):
         monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
-    for backend in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_JAVA"):
+    for backend in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_GO", "SCIP_JAVA"):
         monkeypatch.setenv(f"HYPERGUMBO_{backend}", "0")
     directory = tmp_path / "config" / "hypergumbo" / "frameworks.d"
     directory.mkdir(parents=True)

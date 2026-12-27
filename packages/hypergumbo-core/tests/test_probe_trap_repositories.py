@@ -288,6 +288,7 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
     @pytest.mark.parametrize(("module", "probe", "env"), [
         ("rust_analyzer_install", "is_rust_analyzer_available", "HYPERGUMBO_RUST_ANALYZER"),
         ("scip_python_install", "is_scip_python_available", "HYPERGUMBO_SCIP_PYTHON"),
+        ("scip_go_install", "is_scip_go_available", "HYPERGUMBO_SCIP_GO"),
         ("scip_java_install", "is_scip_java_available", "HYPERGUMBO_SCIP_JAVA"),
     ])
     def test_the_resolved_backend_set(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -300,7 +301,7 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         monkeypatch.setattr(importlib.import_module(f"hypergumbo_core.{module}"), probe,
                             lambda **kw: asked.append(kw.get("repo_root")) or False)
         resolved_backend_set(repo_root=tmp_path,
-                             environ={env: "1", "HYPERGUMBO_SCIP_TYPESCRIPT": "0"})
+                             environ={"HYPERGUMBO_SCIP_TYPESCRIPT": "0", "HYPERGUMBO_SCIP_GO": "0", env: "1"})
         assert asked == [tmp_path]
 
     def test_the_verify_claims_note_of_what_could_have_run(
@@ -342,6 +343,7 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         ("rust_analyzer_install", "is_rust_analyzer_available", "rust-analyzer"),
         ("scip_python_install", "is_scip_python_available", "scip-python"),
         ("scip_typescript_install", "is_scip_typescript_available", "scip-typescript"),
+        ("scip_go_install", "is_scip_go_available", "scip-go"),
         ("scip_java_install", "is_scip_java_available", "scip-java"),
     ])
     def test_the_backend_flags_binary_check(
@@ -356,12 +358,14 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         import hypergumbo_core.cli as cli
 
         monkeypatch.setenv("HOME", str(tmp_path))  # nothing above it is taken
+        # The program is what is asked about: which packages are installed must not matter.
+        monkeypatch.setattr("hypergumbo_core.backend_presence.has_package", lambda _name: True)
         repo = tmp_path / "repo"
         repo.mkdir()
         asked: list[Any] = []
         monkeypatch.setattr(importlib.import_module(f"hypergumbo_core.{module}"), probe,
                             lambda **kw: asked.append(kw.get("repo_root")) or False)
-        for name in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_JAVA"):
+        for name in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_GO", "SCIP_JAVA"):
             monkeypatch.delenv(f"HYPERGUMBO_{name}", raising=False)
         with pytest.raises(SystemExit) as exited:
             cli.main(["survey", str(repo), "--backend", flag])
@@ -486,8 +490,8 @@ class TestTheRunDeclaresItsRoot:
 
 #: The programs the second review's ``itrap`` put in ``R/bin``: every tool a
 #: run probes or starts, and the interpreters a tool's ``#!`` line asks for.
-ITRAP = ("cargo", "gitleaks", "gradle", "java", "mvn", "node", "pip", "pip3", "python",
-         "python3", "rust-analyzer", "scip-java", "scip-python", "scip-typescript")
+ITRAP = ("cargo", "gitleaks", "go", "gradle", "java", "mvn", "node", "pip", "pip3", "python",
+         "python3", "rust-analyzer", "scip-go", "scip-java", "scip-python", "scip-typescript")
 
 #: The machine's git for set-up and for the trap's ``git`` to hand on to.
 _SYSTEM_GIT = shutil.which("git", path=os.pathsep.join(["/usr/bin", "/bin", "/usr/local/bin"]))
@@ -515,7 +519,7 @@ def itrap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
     _script(repo / "bin" / "git", f'echo "$0 $*" >> "{marker}"\nexec {_SYSTEM_GIT} "$@"\n')
     monkeypatch.setenv("PATH", os.pathsep.join([str(repo / "bin"), _SYSTEM_PATH]))
     for var in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_JAVA",
-                "HYPERGUMBO_SCIP_TYPESCRIPT"):
+                "HYPERGUMBO_SCIP_TYPESCRIPT", "HYPERGUMBO_SCIP_GO"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(tmp_path))  # nothing above it is taken
@@ -556,7 +560,7 @@ class TestASubdirectoryKeepsTheWholeRepositoryOut:
 
 @pytest.mark.parametrize("named", ["sub", "nope"])
 @pytest.mark.parametrize("backend", ["rust-analyzer", "scip-python", "scip-java",
-                                     "scip-typescript"])
+                                     "scip-typescript", "scip-go"])
 class TestTheBackendFlagKeepsTheWholeRepositoryOut:
     """``--backend <tool> survey R/sub`` (or ``R/nope``, which does not
     exist): the flag's binary check, a ``--version`` probe, runs after the
@@ -564,7 +568,8 @@ class TestTheBackendFlagKeepsTheWholeRepositoryOut:
     exits 1, so a check that ran one reads the backend as missing too."""
 
     @pytest.fixture
-    def failing(self, itrap: "dict[str, Path]") -> "dict[str, Path]":
+    def failing(self, itrap: "dict[str, Path]", monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
+        monkeypatch.setattr("hypergumbo_core.backend_presence.has_package", lambda _name: True)
         for name in ITRAP:
             _script(itrap["repo"] / "bin" / name, f'echo "$0 $*" >> "{itrap["marker"]}"\nexit 1\n')
         return itrap
@@ -690,7 +695,7 @@ def refused_trap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> "dict[str, 
     (repo / "src").mkdir(parents=True)
     (repo / "Cargo.toml").write_text('[package]\nname = "t"\nversion = "0.1.0"\n')
     (repo / "src" / "main.rs").write_text("fn main() {}\n")
-    for name in ("rust-analyzer", "scip-python", "scip-java", "scip-typescript"):
+    for name in ("rust-analyzer", "scip-python", "scip-java", "scip-typescript", "scip-go"):
         _evil(repo, "bin", name, marker)
         outbin.mkdir(exist_ok=True)
         (outbin / name).symlink_to(repo / "bin" / name)
@@ -793,7 +798,7 @@ class TestTheRustAnalyzerNoticeSaysWhatRan:
         assert self._notice(trap["repo"]).startswith("rust-analyzer backend ACTIVE for this run")
 
 
-@pytest.mark.parametrize("backend", ["rust-analyzer", "scip-python", "scip-java", "scip-typescript"])
+@pytest.mark.parametrize("backend", ["rust-analyzer", "scip-python", "scip-java", "scip-typescript", "scip-go"])
 class TestTheBackendFlagSaysARefusal:
     def test_refused(self, refused_trap: "dict[str, Path]", backend: str,
                      capsys: Any) -> None:

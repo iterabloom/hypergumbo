@@ -48,7 +48,7 @@ Where the rest is
   ``--backend`` flag, and the exit codes. It imports :mod:`.all_linkers`,
   which registers the linkers, and re-exports the names of the modules above.
 
-``--backend {tree-sitter,rust-analyzer,scip-python,scip-typescript,scip-java}``
+``--backend {tree-sitter,rust-analyzer,scip-python,scip-typescript,scip-go,scip-java}``
 is a global flag.
 ``main`` accepts it in any position relative to the subcommand, in both the
 ``--backend X`` and ``--backend=X`` forms, strips it from argv
@@ -771,6 +771,15 @@ def _apply_backend_choice(choice: str, repo_root: "Path | None" = None) -> None:
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "1"
     elif ts_decision is False:
         os.environ[SCIP_TYPESCRIPT_ENV_VAR] = "0"
+    # And the scip-go backend, the same way.
+    from .backend_selection import SCIP_GO_ENV_VAR, resolve_scip_go_optin
+
+    go_decision = resolve_scip_go_optin(flag_choice=choice, environ={})
+    if go_decision is True:
+        _ensure_backend_or_exit("scip-go", repo_root)
+        os.environ[SCIP_GO_ENV_VAR] = "1"
+    elif go_decision is False:
+        os.environ[SCIP_GO_ENV_VAR] = "0"
     # And the scip-java backend. Its indexing runs the project's build, so
     # the flag is the per-run form of a trust grant, like rust-analyzer's.
     from .backend_selection import SCIP_JAVA_ENV_VAR, resolve_scip_java_optin

@@ -29,8 +29,8 @@ this order:
 2. **Producer merge** (ADR-0057 §3, ``merge_producer_records``): when two
    producers analyzed the same declarations (tree-sitter ``rust`` with the
    SCIP ``rust_analyzer`` arm, ``python`` with ``scip_python``,
-   ``javascript`` with ``scip_typescript``, or ``java`` and ``kotlin`` with
-   ``scip_java``), their
+   ``javascript`` with ``scip_typescript``, ``go`` with ``scip_go``, or
+   ``java`` and ``kotlin`` with ``scip_java``), their
    records fold into one symbol per declaration. A producer with no merge
    declaration is refused, not passed through.
 3. **Framework enrichment** (ADR-3aaa): ``refine_frameworks`` checks

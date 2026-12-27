@@ -4,7 +4,7 @@
 This subpackage hosts the language-agnostic translator that walks a SCIP
 index and emits hypergumbo ``Symbol`` / ``Edge`` objects. SCIP is
 Sourcegraph's protobuf-backed index format; rust-analyzer, scip-python,
-scip-typescript, scip-java, and scip-clang all emit it. By anchoring
+scip-typescript, scip-go, scip-java, and scip-clang all emit it. By anchoring
 on SCIP rather than on a specific indexer we keep the bulk of the
 translation code shared across language-backend packages
 (hypergumbo-lang-rust-analyzer and friends, per the

@@ -72,7 +72,8 @@ def test_scip_python_is_on_when_installed_unless_turned_off(tmp_path: Path) -> N
     def running(environ: dict) -> tuple:
         return backend_selection.resolved_backend_set(
             repo_root=tmp_path, environ=environ, is_available=lambda: True, is_scip_python_available=lambda: True,
-            is_scip_typescript_available=lambda: False, is_scip_java_available=lambda: True)
+            is_scip_typescript_available=lambda: False, is_scip_go_available=lambda: False,
+            is_scip_java_available=lambda: True)
 
     env = {"XDG_STATE_HOME": str(tmp_path / "s"), "XDG_CONFIG_HOME": str(tmp_path / "c")}
     assert running(env) == ("scip_python",), "rust-analyzer and scip-java wait for an answer"

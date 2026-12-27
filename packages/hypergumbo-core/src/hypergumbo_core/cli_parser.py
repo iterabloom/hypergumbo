@@ -167,18 +167,19 @@ For help on ALL commands:   hypergumbo --help --all"""
             "Say which analysis backends this run uses; may be given more "
             "than once. Every backend is used when it is installed "
             "('hypergumbo install-backend NAME' installs one). 'scip-python' "
-            "(Python, through pyright) and 'scip-typescript' (TypeScript and "
-            "JavaScript, through the TypeScript compiler) run none of the "
-            "repository's code; scip-python starts pip and python from your "
-            "PATH, in the repository's directory, to list the installed "
-            "packages. 'rust-analyzer' (Rust) RUNS THE CRATE'S build.rs AND "
+            "(Python, through pyright), 'scip-typescript' (TypeScript and "
+            "JavaScript, through the TypeScript compiler) and 'scip-go' (Go, "
+            "through the Go type checker) run none of the repository's code; "
+            "in the repository's directory, scip-python starts pip and python "
+            "from your PATH, to list the installed packages, and scip-go "
+            "starts go, to list the module's. 'rust-analyzer' (Rust) RUNS THE CRATE'S build.rs AND "
             "PROC MACROS, and 'scip-java' (Java and Kotlin) RUNS THE "
             "REPOSITORY'S MAVEN OR GRADLE BUILD: hypergumbo asks before "
             "either, and naming one here is a yes in advance, for a run with "
-            "no terminal to ask. 'tree-sitter' turns all four off for this "
+            "no terminal to ask. 'tree-sitter' turns all five off for this "
             "run. Without the flag: the environment (HYPERGUMBO_RUST_ANALYZER "
             "/ HYPERGUMBO_SCIP_PYTHON / HYPERGUMBO_SCIP_TYPESCRIPT / "
-            "HYPERGUMBO_SCIP_JAVA; =0 turns one off), then the per-repository "
+            "HYPERGUMBO_SCIP_GO / HYPERGUMBO_SCIP_JAVA; =0 turns one off), then the per-repository "
             "trust decision or the config tiers."
         ),
     )
@@ -1022,7 +1023,7 @@ The output begins with passes suggested for your current directory."""
         "install-backend",
         help=(
             "Install type-checker backends (scip-python, scip-typescript, "
-            "scip-java, rust-analyzer) and what they need, in hypergumbo's own folder"
+            "scip-go, scip-java, rust-analyzer) and what they need, in hypergumbo's own folder"
         ),
     )
     p_install_backend.add_argument(

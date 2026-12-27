@@ -159,7 +159,7 @@ def test_routes_never_shows_a_community_files_literal(
     route named by the literal. As a community file it lists none of it."""
     from hypergumbo_core.cli import main
 
-    for backend in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_JAVA"):
+    for backend in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_GO", "SCIP_JAVA"):
         monkeypatch.setenv(f"HYPERGUMBO_{backend}", "0")
     repo = tmp_path / "repo"
     repo.mkdir()

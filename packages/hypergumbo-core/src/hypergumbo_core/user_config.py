@@ -22,12 +22,13 @@ exporting the environment variable globally (WI-sobig), reached by a nicer
 route. Those settings live in a separate trust store outside this file, and
 this module raises rather than accepting them. The other half of ruling 5:
 a ``backends.<name> = true|false`` opt-in for a backend that declares
-``executes_analysed_code=False`` (scip-python, scip-typescript) is an
-ordinary preference, accepted in the user tier, and in the project tier
+``executes_analysed_code=False`` (scip-python, scip-typescript, scip-go)
+is an ordinary preference, accepted in the user tier, and in the project tier
 (replacing the user tier per key) unless the backend also declares
 ``starts_programs_in_project`` (scip-python: its index run starts pip and
 python with the project as working directory, where a version manager's
-shim lets the project choose the program), when ruling 3 refuses it there.
+shim lets the project choose the program; scip-go: its index run starts
+``go`` the same way), when ruling 3 refuses it there.
 
 TWO RULES, TWO SETS. :func:`trust_only_settings` (ruling 2) is refused in
 **every** tier because the fact does not belong in config at all.
@@ -38,7 +39,8 @@ project-local overlays deliberately outrank built-ins (correct for catalogs,
 exactly backwards for a gate). Both are registry-derived. The second is the
 first plus every backend declaring ``starts_programs_in_project``: with the
 packages installed, ``backends.rust_analyzer`` and ``backends.scip_java`` in
-every tier, and ``backends.scip_python`` in the project tier. A refused key
+every tier, and ``backends.scip_python`` and ``backends.scip_go`` in the
+project tier. A refused key
 is refused whatever its value, ``false`` included, as ruling 3 states it
 (a key, not a value); the message names the key, the file and where the
 user may set it instead.
@@ -150,7 +152,7 @@ def config_optin_backend_settings() -> FrozenSet[str]:
 
     Derived from the registry's :func:`~.analyze.registry.config_optin_backends`
     — the alternative arms that declare ``executes_analysed_code=False``
-    (scip-python, WI-nanom; scip-typescript). A preference: allowed in the
+    (scip-python, WI-nanom; scip-typescript; scip-go). A preference: allowed in the
     user tier, and in the project tier unless :func:`project_forbidden_settings`
     names it.
     """
