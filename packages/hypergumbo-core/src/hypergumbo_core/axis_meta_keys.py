@@ -1964,6 +1964,36 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "and the dict keeps every one (the first target a pass "
                     "names stands). The only writer is the registry's "
                     "stamp_consumed.")),
+    MetaKeySpec("answered_lines", AXIS_EDGE_META,
+                "ADR-0057 §14.1: on an unresolved edge (a stub), what each "
+                "pass that may supersede said it answered: pass id -> "
+                "``[[line, src, dst, edge_type], ...]``. ``line`` is a call "
+                "line the stub stood for when the pass answered it; the "
+                "other three name an edge the pass gave as the stub's "
+                "answer (an edge it returned naming the stub in "
+                "``derived_from``; or, where the pass stated the stub "
+                "consumed, the stub's ``src``, the target, and ``null`` for "
+                "a type: the stub's own, or a call-family sibling's). A stub "
+                "that stood for several lines pairs each line with each "
+                "such edge. Stated by the linker registry "
+                "(``linkers.registry.stamp_answered``) while the stub is "
+                "still the record the pass read; the fold of same-name stubs "
+                "unions it. Finalize sub-step 7a marks a record whose every "
+                "line is stated and whose stated edge is in the graph, "
+                "splits one stated at some lines, infers nothing where the "
+                "key is absent, and drops it from an edge the verdict "
+                "resolved. On a record in ``superseded_stubs`` it names the "
+                "answer at each line; on a record left in ``edges`` it "
+                "names lines a pass answered whose record could not be "
+                "retired (at the 50-line cap, or the stated edge is gone).",
+                write_discipline=DISCIPLINE_MERGE_UNION,
+                discipline_note=(
+                    "Each pass writes its own pass-id key; a second statement "
+                    "by one pass, and the fold of two stubs "
+                    "(ir._absorb_answered_lines), union the entries "
+                    "(ir.union_answered_lines). Finalize only cuts it to a "
+                    "record's lines (_stand_for_lines) or drops it from a "
+                    "resolved edge.")),
     MetaKeySpec("superseded_by_origin", AXIS_EDGE_META,
                 "ADR-0057 §14: the origin (pass ids) of the superseding edge "
                 "named in ``superseded_by`` — which producer saw the site as "

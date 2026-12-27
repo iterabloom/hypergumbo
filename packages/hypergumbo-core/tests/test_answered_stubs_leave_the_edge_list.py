@@ -51,6 +51,7 @@ from hypergumbo_core.finalize import (
     without_retired_placeholders,
 )
 from hypergumbo_core.ir import _CALL_LINES_CAP, Edge, ExternalRef, Span, Symbol
+from hypergumbo_core.linkers.registry import LinkerResult, stamp_answered
 from hypergumbo_core.limits import Limits
 from hypergumbo_core.pass_metadata import PassMetadataLookup
 
@@ -198,10 +199,15 @@ class TestAWhollyAnsweredStubIsMarkedWhole:
         assert stub.meta["call_lines"] == [5, 8]
 
     def test_a_linker_that_names_the_stub_answers_all_of_it(self) -> None:
+        """Naming a record is answering every call it stood for when the
+        linker read it, and the registry writes that down line by line
+        (``stamp_answered``); finalize reads the statement."""
         stub = _stub(line=5, lines=[5, 8])
         resolved = _edge(WRAP, origin=["inherited-calls-linker"], resolved=True, line=99)
         resolved.derived_from = [stub.id]
         edges = [stub, resolved]
+        stamp_answered(LinkerResult(edges=[resolved]), "inherited-calls-linker", edges)
+        assert [entry[0] for entry in stub.meta["answered_lines"]["inherited-calls-linker"]] == [5, 8]
         assert demote_superseded_stubs(_symbols(), edges) == 1
         assert len(edges) == 2 and stub.meta["superseded_by"] == resolved.id
 

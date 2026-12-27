@@ -40,12 +40,20 @@ def _survey(root: Path) -> dict:
     return json.loads(out.read_text())
 
 
-def _stub(data: dict, spec: str) -> dict:
-    [stub] = [
-        e for e in data["edges"]
-        if e["type"] == "imports" and "packages/a/src/index.js" in e["src"]
-        and e["dst"].startswith(f"javascript:{spec}:0-0:module")
-    ]
+def _stub(data: dict, spec: str, *, answered: bool) -> dict:
+    """The analyzer's import stub for *spec*: among the answered stubs kept
+    beside the edge list (``superseded_stubs``, ADR-0057 §14.2), or in the
+    edge list, where a stub is an open question. It is in exactly one."""
+    def of(records: list) -> list:
+        return [
+            e for e in records
+            if e["type"] == "imports" and "packages/a/src/index.js" in e["src"]
+            and e["dst"].startswith(f"javascript:{spec}:0-0:module")
+        ]
+
+    kept, listed = of(data["superseded_stubs"]["edges"]), of(data["edges"])
+    [stub] = kept if answered else listed
+    assert (listed if answered else kept) == []
     return stub
 
 
@@ -57,7 +65,7 @@ def test_each_resolved_import_s_stub_names_its_resolution(tmp_path: Path) -> Non
         ("./util", "javascript:packages/a/src/util.js:1-1:file:file"),
         ("lodash", "javascript:npm:0-0:lodash:package"),
     ):
-        meta = _stub(data, spec).get("meta") or {}
+        meta = _stub(data, spec, answered=True).get("meta") or {}
         assert by_id[meta["superseded_by"]]["dst"] == target, (spec, meta)
         assert "js-module-linker" in meta["superseded_by_origin"]
 
@@ -65,4 +73,4 @@ def test_each_resolved_import_s_stub_names_its_resolution(tmp_path: Path) -> Non
 def test_a_core_module_s_stub_is_not_demoted(tmp_path: Path) -> None:
     """Control: ``fs`` gets no linker edge (WI-tufob), so nothing supersedes it."""
     data = _survey(tmp_path / "repo")
-    assert "superseded_by" not in (_stub(data, "fs").get("meta") or {})
+    assert "superseded_by" not in (_stub(data, "fs", answered=False).get("meta") or {})
