@@ -1,6 +1,6 @@
 {
-  "last_audit_sha": "72b1b298dc86f3643d9f99a66e0cba2c24cd801e",
-  "last_audit_iso_date": "2026-12-20T13:12:54.609986-05:00",
-  "suspect_domain": "forked-worker-contract",
-  "audits_run": 26
+  "last_audit_sha": "12664b9f15cd46dfd61de0e189a4272ab26e24f6",
+  "last_audit_iso_date": "2026-12-27T17:29:21.826928-05:00",
+  "suspect_domain": "catalogue file provenance",
+  "audits_run": 27
 }
