@@ -1,0 +1,16 @@
+
+™÷
+scip-go0.2.10index--quietu--module-root=/home/jgstern_agent/hg_wt_scratch/go_prep/packages/hypergumbo-lang-scip-go/recorded/sample_module/tools--module-version=0--output8/home/jgstern_agent/hg_wt_scratch/go_feas/rec/tools.scip./...file:///sample_module/tools Ý
+seed.goPDscip-go gomod example.com/sample/tools 0 `example.com/sample/tools`/B?3scip-go gomod github.com/golang/go/src go1.27.5 os/BJ>scip-go gomod example.com/sample 0 `example.com/sample/store`/B_Kscip-go gomod example.com/sample/tools 0 `example.com/sample/tools`/main().B		Z	 local 0B
+J>scip-go gomod example.com/sample 0 `example.com/sample/store`/B
+PDscip-go gomod example.com/sample 0 `example.com/sample/store`/New().B
+?3scip-go gomod github.com/golang/go/src go1.27.5 os/B
+F:scip-go gomod github.com/golang/go/src go1.27.5 os/Stderr.B
+WKscip-go gomod example.com/sample/tools 0 `example.com/sample/tools`/seed().Blocal 0B_Kscip-go gomod example.com/sample/tools 0 `example.com/sample/tools`/seed().B	Z local 1B
+J>scip-go gomod example.com/sample 0 `example.com/sample/store`/BQEscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Blocal 1BUIscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Put.BJ>scip-go gomod example.com/sample 0 `example.com/sample/store`/BVJscip-go gomod example.com/sample 0 `example.com/sample/store`/DefaultName.B’
+Dscip-go gomod example.com/sample/tools 0 `example.com/sample/tools`/.Command seed fills a store with a few values.
+(#2main:"go*package mainh
+Kscip-go gomod example.com/sample/tools 0 `example.com/sample/tools`/main().(2main:"go*func main()v
+Kscip-go gomod example.com/sample/tools 0 `example.com/sample/tools`/seed().(2seed:"go*func seed(k store.Keeper)"
+local 0(=2s:"go*var s *Store"
+local 1(=2k:"go*var k Keeper"go0
