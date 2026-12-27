@@ -3,25 +3,29 @@
 
 A backend has two halves: a hypergumbo package (``hypergumbo-lang-scip-python``)
 and a program (``scip-python``). This installs both, and what the program itself
-needs when the machine lacks it: Node.js, a JDK, a Rust toolchain.
+needs when the machine lacks it: Node.js, a JDK, a Rust or a Go toolchain.
 
 PRIVATE COPIES. Programs go under :func:`~hypergumbo_core.tool_path
 .backend_tools_root`, one directory each, and a small script in its ``bin``
 starts each with the environment it needs. The user's ``PATH``, shell files and
-own Node.js, Java or Rust are not touched, and a suitable one they have is used
+own Node.js, Java, Rust or Go are not touched, and a suitable one they have is used
 instead of a second copy. ``bin`` is the last place hypergumbo looks, so a
 backend the user installed wins over one installed here.
 
 PINNED. What is downloaded is named and hashed here, so a file that changed
 since is refused, whoever changed it:
 
-* Node.js, the JDK and rustup-init: a SHA-256 per platform below; coursier:
+* Node.js, the JDK, Go and rustup-init: a SHA-256 per platform below; coursier:
   one SHA-256;
 * the npm indexers: a lockfile with a hash for every package
   (``backend_locks``), installed by ``npm ci``, which refuses a mismatch, with
   ``--ignore-scripts``, so no package runs code while it is installed;
 * scip-java: coursier fetches its jars, and each is then compared with
   ``backend_locks/scip-java-0.14.2.sha256``;
+* scip-go: ``go install`` builds it from source, and the Go checksum database
+  verifies every module as it is downloaded; each is then compared with
+  ``backend_locks/scip-go-0.2.10.sum``, which holds the module hashes of its
+  build, before a script in ``bin`` starts the program;
 * Rust: the release's manifest is compared with the hash here. rustup fetches
   the manifest again for itself and checks every component against that copy, so
   the copy it kept is then compared with the checked one, entry by entry, before
@@ -44,7 +48,7 @@ import platform
 import re
 import shlex
 import shutil
-import subprocess  # nosec B404 - npm, rustup-init, coursier and pip, at the user's request
+import subprocess  # nosec B404 - npm, rustup-init, coursier, go and pip, at the user's request
 import sys
 import urllib.request
 from importlib.resources import files
@@ -96,10 +100,28 @@ _RUSTUP = {
 RUST_VERSION = "1.94.0"
 RUST_MANIFEST_SHA256 = "aaa177def36e01d539bee6bde95295230b9ce378f81057845db8d0ebe97898ee"
 
+GO_VERSION = "1.27.5"
+#: Go's own name for each machine, and the archive's hash.
+_GO_SHA256 = {
+    "linux-x64": ("linux-amd64", "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"),
+    "linux-arm64": ("linux-arm64", "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"),
+    "darwin-x64": ("darwin-amd64", "830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597"),
+    "darwin-arm64": ("darwin-arm64", "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0"),
+}
+#: The oldest Go the pinned scip-go builds and runs with.
+MINIMUM_GO = (1, 26)
+#: Go as it is here: no other toolchain fetched in its place, no ``go env -w``
+#: file read. The version is asked for, and the build made, under both.
+_GO_AS_INSTALLED = {"GOTOOLCHAIN": "local", "GOENV": "off"}
+#: A setting of the Go toolchain in the environment: ``GOOS``, ``GOROOT``,
+#: ``GOPRIVATE``, ``GO111MODULE``, ``GO_EXTLINK_ENABLED``, ``CGO_CFLAGS``.
+#: Not ``GOOGLE_APPLICATION_CREDENTIALS``.
+_GO_SETTING = re.compile(r"GO[A-Z0-9]+|C?GO_[A-Z0-9_]+")
+
 #: Roughly what each backend downloads and leaves on disk when the machine has
 #: none of what it needs, in megabytes. Said before anything is fetched.
 SIZES_MB = {
-    "scip-python": (90, 330), "scip-typescript": (90, 260),
+    "scip-python": (90, 330), "scip-typescript": (90, 260), "scip-go": (125, 360),
     "scip-java": (340, 470), "rust-analyzer": (250, 690),
 }
 BACKENDS = tuple(SIZES_MB)
@@ -184,12 +206,15 @@ def _first_number(text: str) -> int:
     return int(digits[0]) if digits else 0
 
 
-def _answers(program: Optional[str], *arguments: str) -> str:
-    """What an installed program prints, or ``""`` when it is missing or fails."""
+def _answers(program: Optional[str], *arguments: str, extra: Optional[Mapping[str, str]] = None) -> str:
+    """What an installed program prints, or ``""`` when it is missing or fails.
+
+    ``extra`` is laid over the user's environment.
+    """
     if program is None:
         return ""
     try:
-        done = _run([program, *arguments], env=_environment(), cwd=neutral_directory(), timeout=60.0)
+        done = _run([program, *arguments], env={**_environment(), **(extra or {})}, cwd=neutral_directory(), timeout=60.0)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout + done.stderr if done.returncode == 0 else ""
@@ -310,6 +335,75 @@ def _install_scip_java(say: Callable[[str], None]) -> None:
     _starter("scip-java", launcher, first=(jdk / "bin",) if jdk else (), COURSIER_CACHE=cache, **own)
 
 
+#: ``go version``'s answer for a release. A development or pre-release version
+#: does not match, and so counts as too old.
+_GO_RELEASE = re.compile(r"^go version go(\d+)\.(\d+)(?:\.\d+)?\s")
+
+
+def _go(say: Callable[[str], None]) -> Path:
+    """The directory of a Go new enough to build scip-go: the user's, else a private one."""
+    own = _look("go")
+    release = _GO_RELEASE.match(_answers(own, "version", extra=_GO_AS_INSTALLED))
+    if own and _look_first("go") and release and (int(release[1]), int(release[2])) >= MINIMUM_GO:
+        return Path(own).parent
+    private = backend_tools_root() / "go" / "bin"
+    if f"go{GO_VERSION} " not in _answers(str(private / "go"), "version", extra=_GO_AS_INSTALLED):
+        needed = ".".join(map(str, MINIMUM_GO))
+        platform_name, sha256 = _GO_SHA256[_this_machine(f"Go {needed} or newer")]
+        say(f"Downloading Go {GO_VERSION}...")
+        archive = _download(f"https://go.dev/dl/go{GO_VERSION}.{platform_name}.tar.gz", sha256)
+        backend_tools_extract(archive, _fresh("go"))
+    # scip-go is refused when no `go` is found outside the repository.
+    _starter("go", private / "go")
+    return private
+
+
+def _module_name(escaped: str) -> str:
+    """A module path or version as written: the cache spells a capital ``!`` and its small letter."""
+    return re.sub(r"!([a-z])", lambda letter: letter[1].upper(), escaped)
+
+
+def _check_go_modules(modules: Path) -> None:
+    """The modules Go downloaded are the pinned ones, each with its hash, and none is missing.
+
+    Go hashes each module's archive as it downloads it and keeps the ``h1:``
+    hash beside it, in ``cache/download/<module>/@v/<version>.ziphash``.
+    """
+    pinned = {(module, version): digest for module, version, digest in (
+        line.split() for line in _lock("scip-go-0.2.10.sum").splitlines())}
+    cache = modules / "cache" / "download"
+    fetched: "dict[tuple[str, str], str]" = {}
+    for path in cache.rglob("*.ziphash"):
+        module = _module_name(path.parent.parent.relative_to(cache).as_posix())
+        fetched[module, _module_name(path.stem)] = path.read_text(encoding="utf-8").strip()
+    wrong = [" ".join(key) for key in sorted({*pinned, *fetched}) if fetched.get(key) != pinned.get(key)]
+    if wrong or not fetched:
+        raise InstallFailed("scip-go's modules are not the ones this version of hypergumbo expects: "
+                            + (", ".join(wrong[:5]) if fetched else "none was downloaded"))
+
+
+def _install_scip_go(say: Callable[[str], None]) -> None:
+    from .scip_go_install import SCIP_GO_MODULE, SCIP_GO_PINNED_VERSION
+
+    go = _go(say)
+    home = _fresh("scip-go")
+    # The build is made under the settings below and no other: a GOOS or
+    # GOROOT of the user's would build a program this machine cannot run, and
+    # a GOPRIVATE or GONOPROXY would fetch a module from somewhere else.
+    env = {name: value for name, value in _environment(go).items() if not _GO_SETTING.fullmatch(name)}
+    env.update(
+        _GO_AS_INSTALLED, GOBIN=str(home / "bin"), GOMODCACHE=str(home / "mod"), GOCACHE=str(home / "build"),
+        GOPATH=str(home / "gopath"), GOFLAGS="-modcacherw", GOPROXY="https://proxy.golang.org",
+        GOSUMDB="sum.golang.org", CGO_ENABLED="0", GOTELEMETRY="off",
+    )
+    say(f"Building scip-go {SCIP_GO_PINNED_VERSION}...")
+    _checked([str(go / "go"), "install", f"{SCIP_GO_MODULE}/cmd/scip-go@v{SCIP_GO_PINNED_VERSION}"],
+             "go install", env=env, cwd=home)
+    _check_go_modules(home / "mod")
+    backend_tools_remove(home / "build")  # what the compiler kept, of no use after the build
+    _starter("scip-go", home / "bin" / "scip-go", first=(go,))
+
+
 #: One downloadable file of a Rust release manifest: its address and its hash.
 _RUST_FILE = re.compile(r'^(?:xz_)?url = "([^"]+)"\n(?:xz_)?hash = "([0-9a-f]{64})"$', re.MULTILINE)
 
@@ -356,6 +450,8 @@ def _install_rust_analyzer(say: Callable[[str], None]) -> None:
 def _install_program(name: str, say: Callable[[str], None]) -> None:
     if name == "scip-java":
         _install_scip_java(say)
+    elif name == "scip-go":
+        _install_scip_go(say)
     elif name == "rust-analyzer":
         _install_rust_analyzer(say)
     else:
@@ -383,7 +479,7 @@ def install_backend(name: str, say: Callable[[str], None]) -> None:
 def remove_backend(name: str) -> bool:
     """Delete the private copy of ``name``'s program; False when hypergumbo installed none.
 
-    Node.js and the JDK go with the last program that used them. The hypergumbo
+    Node.js, the JDK and Go go with the last program that used them. The hypergumbo
     package stays: without its program it does nothing.
     """
     root = backend_tools_root()
@@ -396,8 +492,10 @@ def remove_backend(name: str) -> bool:
         gone.append(root / "node")
     if "scip-java" not in left:
         gone.append(root / "jdk")
-    for directory in gone:
-        if directory.exists():
-            backend_tools_remove(directory)
+    if "scip-go" not in left:
+        gone += [root / "go", root / "bin" / "go"]
+    for path in gone:
+        if path.exists():
+            backend_tools_remove(path)
     backend_tools_remove(starter if left else root)
     return True
