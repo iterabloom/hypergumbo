@@ -182,11 +182,12 @@ class TestReadIndex:
         assert calls(read_index(data)) == [("caller", "callee")]
 
 
-class TestTheFourBackendsRecordings:
+class TestTheBackendsRecordings:
     def test_there_is_a_recording_of_each_backend(self) -> None:
         owners = {path.parents[2].name for path in RECORDINGS}
-        assert owners == {"hypergumbo-lang-rust-analyzer", "hypergumbo-lang-scip-java",
-                          "hypergumbo-lang-scip-python", "hypergumbo-lang-scip-typescript"}
+        assert owners == {"hypergumbo-lang-rust-analyzer", "hypergumbo-lang-scip-go",
+                          "hypergumbo-lang-scip-java", "hypergumbo-lang-scip-python",
+                          "hypergumbo-lang-scip-typescript"}
 
     @pytest.mark.parametrize("path", RECORDINGS, ids=lambda p: f"{p.parents[2].name}/{p.parent.name}")
     def test_a_recording_reads_the_same_in_the_other_form(self, path: Path) -> None:
@@ -198,11 +199,12 @@ class TestTheFourBackendsRecordings:
         assert _positions(read_index(other)) == was
 
     def test_the_two_forms_are_both_on_record(self) -> None:
-        """scip-java's recordings are typed, the other three tools' are arrays."""
+        """scip-java's and scip-go's recordings are typed, the other three tools' are arrays."""
         forms = {}
         for path in RECORDINGS:
             index = _gen.Index()
             index.ParseFromString(path.read_bytes())
             forms.setdefault(path.parents[2].name, set()).add(bool(adopt_typed_ranges(index)))
         assert forms.pop("hypergumbo-lang-scip-java") == {True}
+        assert forms.pop("hypergumbo-lang-scip-go") == {True}
         assert set().union(*forms.values()) == {False}

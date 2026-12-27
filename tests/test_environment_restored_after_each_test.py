@@ -60,3 +60,8 @@ def test_the_scip_typescript_backend_is_off_unless_a_test_asks() -> None:
     """The conftest pins the default-on backend off, so no test's result
     depends on whether this machine has the binary."""
     assert os.environ.get("HYPERGUMBO_SCIP_TYPESCRIPT") == "0"
+
+
+def test_the_scip_go_backend_is_off_unless_a_test_asks() -> None:
+    """The same for the Go backend, on by default where scip-go is installed."""
+    assert os.environ.get("HYPERGUMBO_SCIP_GO") == "0"

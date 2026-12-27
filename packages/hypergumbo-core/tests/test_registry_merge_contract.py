@@ -365,8 +365,9 @@ class TestEveryProducerDeclaresTheOriginItsRecordsCarry:
         assert tokens == {"python", "scip_python", "scip"}
         assert "ast" not in tokens, "the incumbent's PARSING BACKEND is not a producer token"
         assert anchored_producer_tokens("rust") == {"rust", "rust_analyzer", "scip"}
+        assert anchored_producer_tokens("go") == {"go", "scip_go", "scip"}
 
-    def test_a_language_with_one_anchored_producer_has_no_tokens(self) -> None:
+    def test_a_language_with_fewer_than_two_anchored_producers_has_no_tokens(self) -> None:
         from hypergumbo_core.analyze.registry import anchored_producer_tokens
 
-        assert anchored_producer_tokens("go") == frozenset()
+        assert anchored_producer_tokens("ruby") == frozenset()

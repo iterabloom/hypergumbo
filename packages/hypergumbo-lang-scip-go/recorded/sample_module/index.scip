@@ -1,0 +1,88 @@
+
+‹ï
+scip-go0.2.10index--quietq--module-root=/home/jgstern_agent/hg_wt_scratch/go_prep/packages/hypergumbo-lang-scip-go/recorded/sample_module/.--module-version=0--output4/home/jgstern_agent/hg_wt_scratch/go_feas/rec/r.scip./...file:///sample_module ‘&
+cmd/app/main.goL@scip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/BB6scip-go gomod github.com/golang/go/src go1.27.5 bytes/B@4scip-go gomod github.com/golang/go/src go1.27.5 fmt/B?3scip-go gomod github.com/golang/go/src go1.27.5 os/BD8scip-go gomod github.com/golang/go/src go1.27.5 strings/B	J>scip-go gomod example.com/sample 0 `example.com/sample/store`/B	ZFscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#B
+Z J>scip-go gomod example.com/sample 0 `example.com/sample/store`/B`Lscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#Store.BRPDscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#B_Kscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#name.BR[Gscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/main().B	Z local 0BB6scip-go gomod github.com/golang/go/src go1.27.5 bytes/BI=scip-go gomod github.com/golang/go/src go1.27.5 bytes/Buffer#Blocal 1BJ>scip-go gomod example.com/sample 0 `example.com/sample/store`/BPDscip-go gomod example.com/sample 0 `example.com/sample/store`/New().Blocal 0BRFscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/run().Blocal 1B?3scip-go gomod github.com/golang/go/src go1.27.5 os/B
+D8scip-go gomod github.com/golang/go/src go1.27.5 os/Args.Blocal 2BRFscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#B
+XLscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#Store.Blocal 1BWKscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#name.BJ>scip-go gomod example.com/sample 0 `example.com/sample/store`/B %VJscip-go gomod example.com/sample 0 `example.com/sample/store`/DefaultName.B&1local 2BVJscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#Put().B
+local 2BWKscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#name.B?3scip-go gomod github.com/golang/go/src go1.27.5 os/BF:scip-go gomod github.com/golang/go/src go1.27.5 os/Stdout.B
+RFscip-go gomod github.com/golang/go/src go1.27.5 os/File#WriteString().Blocal 0BRFscip-go gomod github.com/golang/go/src go1.27.5 bytes/Buffer#String().B$ZFscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/run().BZ$ local 3B	
+J>scip-go gomod example.com/sample 0 `example.com/sample/store`/BQEscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Blocal 4Blocal 5Blocal 4Blocal 3BUIscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Put.BD8scip-go gomod github.com/golang/go/src go1.27.5 strings/BNBscip-go gomod github.com/golang/go/src go1.27.5 strings/ToUpper().Blocal 5Blocal 5B!local 6Blocal 7B?3scip-go gomod github.com/golang/go/src go1.27.5 os/BF:scip-go gomod github.com/golang/go/src go1.27.5 os/Open().Blocal 7B@4scip-go gomod github.com/golang/go/src go1.27.5 fmt/B J>scip-go gomod github.com/golang/go/src go1.27.5 fmt/Println().B local 7B local 6B#L@scip-go gomod github.com/golang/go/src go1.27.5 os/File#Close().B#	d
+Gscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/main().(2main:"go*func main()~
+Fscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/run().(2run:-"go*'func run(k store.Keeper, args []string)¢
+@scip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/BCommand app keeps its arguments in a store and prints the report.
+(#2main:"go*package mainÚ
+Fscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#"I
+Escip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#(12named:<"go*6type named struct {
+    *store.Store
+    name string
+}~
+Lscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#Store.(2Store:%"go*struct field Store *store.Storeu
+Kscip-go gomod example.com/sample 0 `example.com/sample/cmd/app`/named#name.(2name:"go*struct field name string&
+local 5(=2arg:"go*var arg string!
+local 6(=2f:"go*var f *File%
+local 7(=2err:"go*var err error,
+local 0(=2report:"go*var report Buffer"
+local 1(=2s:"go*var s *Store)
+local 2(=2first:"go*var first named"
+local 3(=2k:"go*var k Keeper*
+local 4(=2args:"go*var args []string"go0ô;
+store/store.goJ>scip-go gomod example.com/sample 0 `example.com/sample/store`/B@4scip-go gomod github.com/golang/go/src go1.27.5 fmt/B?3scip-go gomod github.com/golang/go/src go1.27.5 io/BA5scip-go gomod github.com/golang/go/src go1.27.5 sync/B^Jscip-go gomod example.com/sample 0 `example.com/sample/store`/DefaultName.B
+Z	
+ XDscip-go gomod example.com/sample 0 `example.com/sample/store`/Count.B	Z YEscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#BZ ]Iscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Put.BRlocal 0Blocal 1B
+]Iscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Get.BRlocal 2BXDscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#B
+Z [Gscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#mu.BRA5scip-go gomod github.com/golang/go/src go1.27.5 sync/BG;scip-go gomod github.com/golang/go/src go1.27.5 sync/Mutex#B^Jscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#items.BR\Hscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#out.BR?3scip-go gomod github.com/golang/go/src go1.27.5 io/B	F:scip-go gomod github.com/golang/go/src go1.27.5 io/Writer#B
+XDscip-go gomod example.com/sample 0 `example.com/sample/store`/New().BZ local 3B	?3scip-go gomod github.com/golang/go/src go1.27.5 io/BF:scip-go gomod github.com/golang/go/src go1.27.5 io/Writer#BPDscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#BPDscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#B	VJscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#items.BTHscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#out.B+.local 3B03local 4B"PDscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#B"	^Jscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#Put().B"Z"( local 5B"local 6B"local 4B#SGscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#mu.B#NBscip-go gomod github.com/golang/go/src go1.27.5 sync/Mutex#Lock().B#
+local 4B$SGscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#mu.B$	PDscip-go gomod github.com/golang/go/src go1.27.5 sync/Mutex#Unlock().B$local 4B%VJscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#items.B%local 5B%	local 6B%PDscip-go gomod example.com/sample 0 `example.com/sample/store`/Count.B&local 4B'VJscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#log().B'local 5B'local 7B+PDscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#B+	^Jscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#Get().B+Z+0 local 8B+local 7B,SGscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#mu.B,NBscip-go gomod github.com/golang/go/src go1.27.5 sync/Mutex#Lock().B,
+local 7B-SGscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#mu.B-	PDscip-go gomod github.com/golang/go/src go1.27.5 sync/Mutex#Unlock().B-local 9B.local 10B.
+local 7B.VJscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#items.B.local 8B.local 9B/local 10B/local 11B2PDscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#B2	^Jscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#log().B2Z25 local 12B2local 13B2@4scip-go gomod github.com/golang/go/src go1.27.5 fmt/B3J>scip-go gomod github.com/golang/go/src go1.27.5 fmt/Fprintf().B3local 11B3THscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#out.B3local 12B3!local 13B3#&local 11B4THscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#out.B4L@scip-go gomod github.com/golang/go/src go1.27.5 io/Writer#Write.B4ý
+Jscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#Get().%Get returns the value kept under key."M
+Iscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Get.(2Get:2"go*,func (*Store).Get(key string) (string, bool)â
+Escip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#)Keeper is what a caller needs of a store.(2Keeper:d"go*^type Keeper interface {
+    Get(key string) (string, bool)
+    Put(key string, value string)
+}°
+Dscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#2Store is a Keeper that holds its values in memory."I
+Escip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#(12Store:`"go*Ztype Store struct {
+    mu    sync.Mutex
+    items map[string]string
+    out   io.Writer
+}¥
+>scip-go gomod example.com/sample 0 `example.com/sample/store`/EPackage store keeps strings by key and says what it did on a writer.
+(#2store:"go*package store†
+Iscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Get.(C2Get:2"go*,func (Keeper).Get(key string) (string, bool)s
+Hscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#out.(2out: "go*struct field out io.Writer 
+Dscip-go gomod example.com/sample 0 `example.com/sample/store`/Count.:Count is how many values every store of the process holds.(=2Count:"go*var Count int¤
+Dscip-go gomod example.com/sample 0 `example.com/sample/store`/New()./New returns an empty store that reports on out.(2New:$"go*func New(out io.Writer) *Store…
+Iscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Put.(C2Put:1"go*+func (Keeper).Put(key string, value string)É
+Jscip-go gomod example.com/sample 0 `example.com/sample/store`/DefaultName.;DefaultName is the name of the store a program opens first.(2DefaultName:/"go*)const DefaultName untyped string = "main"…
+Jscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#log().(2log:0"go**func (*Store).log(verb string, key string)q
+Gscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#mu.(2mu: "go*struct field mu sync.Mutex
+Jscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#items.(2items:*"go*$struct field items map[string]stringñ
+Jscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#Put().Put keeps value under key."M
+Iscip-go gomod example.com/sample 0 `example.com/sample/store`/Keeper#Put.(2Put:1"go*+func (*Store).Put(key string, value string)&
+local 0(=2key:"go*var key string*
+local 1(=2value:"go*var value string&
+local 2(=2key:"go*var key string&
+local 5(=2key:"go*var key string*
+local 6(=2value:"go*var value string"
+local 7(=2s:"go*var s *Store*
+local 9(=2value:"go*var value string)
+local 12(=2verb:"go*var verb string&
+local 3(=2out:"go*var out Writer"
+local 4(=2s:"go*var s *Store&
+local 8(=2key:"go*var key string#
+local 10(=2ok:"go*var ok bool#
+local 11(=2s:"go*var s *Store'
+local 13(=2key:"go*var key string"go0Þ
+store/store_test.goH>scip-go gomod example.com/sample 0 `example.com/sample/store`/BB6scip-go gomod github.com/golang/go/src go1.27.5 bytes/BD8scip-go gomod github.com/golang/go/src go1.27.5 testing/B	\Hscip-go gomod example.com/sample 0 `example.com/sample/store`/TestPut().BZ local 0BD8scip-go gomod github.com/golang/go/src go1.27.5 testing/BF:scip-go gomod github.com/golang/go/src go1.27.5 testing/T#Blocal 1BB6scip-go gomod github.com/golang/go/src go1.27.5 bytes/BI=scip-go gomod github.com/golang/go/src go1.27.5 bytes/Buffer#Blocal 2B	PDscip-go gomod example.com/sample 0 `example.com/sample/store`/New().B		local 1B	local 2B
+VJscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#Put().B
+local 3B	local 4Blocal 2BVJscip-go gomod example.com/sample 0 `example.com/sample/store`/Store#Get().Blocal 4B local 3B$)local 0BTHscip-go gomod github.com/golang/go/src go1.27.5 testing/common#Fatalf().B
+local 3Blocal 4B "local 1B
+OCscip-go gomod github.com/golang/go/src go1.27.5 bytes/Buffer#Len().Blocal 0BSGscip-go gomod github.com/golang/go/src go1.27.5 testing/common#Fatal().B	w
+Hscip-go gomod example.com/sample 0 `example.com/sample/store`/TestPut().(2TestPut: "go*func TestPut(t *testing.T)
+local 0(=2t:"go*var t *T,
+local 1(=2report:"go*var report Buffer"
+local 2(=2s:"go*var s *Store*
+local 3(=2value:"go*var value string"
+local 4(=2ok:"go*var ok bool"go0
