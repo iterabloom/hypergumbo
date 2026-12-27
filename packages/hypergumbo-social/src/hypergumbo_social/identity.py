@@ -32,7 +32,7 @@ with ``O_EXCL`` and mode 0600 in one call
 moment at which it exists with wider permissions, and its directory is created
 0700.
 
-NOT A TOR KEY. This signing key is deliberately not an onion-service key. Onion
+NOT AN ONION-ROUTER KEY. This signing key is deliberately not an onion-service key. Onion
 services derive blinded keys from their identity key, and using one key for two
 protocols is a known hazard; if identities are ever served as onion addresses,
 the two keys will sign each other instead.

@@ -86,7 +86,7 @@ def test_whoami_without_identity_is_a_usage_error(xdg, capsys):
 def test_help_and_bad_arguments(xdg, capsys):
     assert run(capsys, "--help")[0] == 0
     assert run(capsys, "publish")[0] == 2
-    assert run(capsys, "publish", "x.yaml", "--family", "frameworks", "--via-tor",
+    assert run(capsys, "publish", "x.yaml", "--family", "frameworks", "--via-onion",
                "--socks", "nope")[0] == 2
 
 
@@ -146,7 +146,7 @@ def test_publish_via_tor_needs_relays_then_reports_each(xdg, tmp_path, capsys):
     src = tmp_path / "o.yaml"
     src.write_text(summary_overlay("zz.tor"))
     base = ("publish", str(src), "--family", "function_summaries", *APPLY,
-            "--via-tor", "--yes")
+            "--via-onion", "--yes")
     code, _, err = run(capsys, *base)
     assert code == 2 and "relay list is empty" in err
 

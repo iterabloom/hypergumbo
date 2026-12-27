@@ -721,8 +721,8 @@ modules:
       - <analysis>
       - jank (a cached survey's lookup)
       - social pull --from-git
-      - social publish, --to-dir and --via-tor alike (a copy in the local store)
-      - social evidence dead-code, --to-dir and --via-tor alike (a copy in the local store)
+      - social publish, --to-dir and --via-onion alike (a copy in the local store)
+      - social evidence dead-code, --to-dir and --via-onion alike (a copy in the local store)
       - social pull (the local store)
       purpose: 'user_cache wrapper: create a cache directory. SOCIAL: make $XDG_CACHE_HOME/hypergumbo/social/mirrors
         where missing, and in the local store ($XDG_CACHE_HOME/hypergumbo/social/store) a
@@ -785,8 +785,8 @@ modules:
       count: 1
       zone: user_cache
       commands:
-      - social publish, --to-dir and --via-tor alike (a copy in the local store)
-      - social evidence dead-code, --to-dir and --via-tor alike (a copy in the local store)
+      - social publish, --to-dir and --via-onion alike (a copy in the local store)
+      - social evidence dead-code, --to-dir and --via-onion alike (a copy in the local store)
       - social pull (the local store)
       purpose: 'user_cache wrapper (bytes); no caller in hypergumbo-core. SOCIAL: write one
         signed record as <its SHA-256>.json in the local store, unless the same bytes are
@@ -1690,18 +1690,18 @@ modules:
       count: 1
       zone: social_record_send
       commands:
-      - social publish --via-tor
-      - social evidence dead-code REPO --via-tor
+      - social publish --via-onion
+      - social evidence dead-code REPO --via-onion
       purpose: 'SOCIAL: open a TCP connection to the SOCKS5 proxy and ask it to connect to
         one relay the user listed; the signed record is then POSTed through it. The relay''s
         name goes to the proxy as a name (no DNS lookup of it here), with a fresh random username
-        and password so that Tor uses a circuit of its own. Nothing is sent without --via-tor'
+        and password so that the onion router uses a circuit of its own. Nothing is sent without --via-onion'
       note: 'agent-reviewed 2026-12-25 (Claude, from the code at 02d9ad5d6); not yet checked
         by the owner. Reached only through the wrapper zones.send_record,
         which refuses a record whose signature does not verify and an address that is not
         a v3 onion address. ZONE QUESTION ANSWERED (owner, 2026-12-25): its own declared zone,
         social_record_send.'
-      target: the SOCKS5 proxy named with --socks (127.0.0.1:9050, Tor's, unless given), and
+      target: the SOCKS5 proxy named with --socks (127.0.0.1:9050, the onion router's, unless given), and
         through it port 80 of each onion address in relays.toml
   hypergumbo_social.zones:
     sites:

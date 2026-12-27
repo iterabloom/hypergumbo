@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""HTTP over Tor: a minimal SOCKS5 client for the one request publishing needs.
+"""HTTP over the onion router: a minimal SOCKS5 client for the one request publishing needs.
 
 WHAT IT SPEAKS. RFC 1928 CONNECT with the destination given as a HOST NAME
-(address type 3, "SOCKS5h"), so the onion address is resolved by Tor and never
+(address type 3, "SOCKS5h"), so the onion address is resolved by the onion router and never
 by the local resolver, and RFC 1929 username/password authentication. Nothing
 else: no BIND, no UDP, no IPv4/IPv6 destinations. That is the whole of what
-``publish --via-tor`` needs, and it is small enough to test in-process against
+``publish --via-onion`` needs, and it is small enough to test in-process against
 a fake proxy, which is why the package carries no SOCKS dependency.
 
-WHY USERNAME/PASSWORD. Tor isolates streams by their SOCKS credentials
+WHY USERNAME/PASSWORD. The onion router isolates streams by their SOCKS credentials
 (``IsolateSOCKSAuth``, on by default): streams that present different
 credentials never share a circuit. :func:`isolation_credentials` gives each
 relay of one publish session its own random pair, so uploads to two relays
 cannot be linked by sharing a circuit, and nothing about the user is in the
-credentials. Tor accepts any value; they are never stored.
+credentials. The onion router accepts any value; they are never stored.
 
 HTTP ON TOP. :class:`SocksHTTPConnection` is ``http.client.HTTPConnection`` with
 its ``connect`` replaced, so the HTTP framing is the standard library's.
@@ -58,7 +58,7 @@ class SocksError(OSError):
 
 
 def isolation_credentials() -> Tuple[str, str]:
-    """A fresh random (username, password) pair: one Tor circuit per pair."""
+    """A fresh random (username, password) pair: one onion router circuit per pair."""
     return secrets.token_hex(8), secrets.token_hex(8)
 
 

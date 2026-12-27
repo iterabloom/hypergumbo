@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # ADR-0021: Tracker Federation
 
 Date: 2026-03-30
@@ -12,7 +12,7 @@ hypergumbo-tracker (ADR-0013) was designed for a single repository with one agen
 
 Throughout this ADR, **"machine"** means a computer — a VM, a homelab server, a laptop — running its own htrac instance with its own ops files and identity. The `node:` key in config YAML retains the shorter name for brevity, but in prose we say "machine" to be concrete about what we mean: a physical or virtual computer, not an abstract graph vertex.
 
-ADR-0019 introduces authenticated, encrypted, NAT-traversing connectivity between machines that can only dial out (Tor onion service + opportunistic WireGuard). Once that transport exists, the question becomes: can multiple htrac instances share state?
+ADR-0019 introduces authenticated, encrypted, NAT-traversing connectivity between machines that can only dial out (onion service + opportunistic WireGuard). Once that transport exists, the question becomes: can multiple htrac instances share state?
 
 ### Why federation matters
 
@@ -140,7 +140,7 @@ This prevents stale queued writes from overwriting decisions made at the origin 
 - **Offline writes that merge automatically.** Writes require connectivity to the origin. If both the origin and a peer independently modify the same item while disconnected, the peer's queued write is rejected on reconnect (via `based_on_version` staleness check) rather than silently overwriting the origin's changes. The sender must retry, escalate, or drop the write.
 - **Mathematical convergence guarantee.** With op-log sync, same ops → same compiled state everywhere. With compiled-view sync, you trust each machine's `compile_ops()`. A bug in one machine's compiler produces divergent state with no mechanism for peers to detect it. In practice, all machines run the same htrac version, so this is unlikely but not impossible during rolling upgrades.
 
-**Transport:** WebSocket connections established over the ADR-0019 transport (Tor or WireGuard). The feed uses a subscribe/push model: subscribe on connect, receive incremental updates in real-time, request full snapshot on reconnect.
+**Transport:** WebSocket connections established over the ADR-0019 transport (the onion router or WireGuard). The feed uses a subscribe/push model: subscribe on connect, receive incremental updates in real-time, request full snapshot on reconnect.
 
 ### Assignee field
 
@@ -263,7 +263,7 @@ This centralizes alias resolution in one place (`compile_ops()`) rather than dup
 
 ### Peer identity and discovery
 
-Each machine has a **peer ID** derived from its Tor onion service address (a v3 `.onion` address is a public key — it's already a cryptographic identity). Peers are registered in `config.yaml`:
+Each machine has a **peer ID** derived from its onion service address (a v3 `.onion` address is a public key — it's already a cryptographic identity). Peers are registered in `config.yaml`:
 
 ```yaml
 federation:
@@ -538,5 +538,5 @@ The existing stop hook logic (`count-todos`, `hash-todos`) does not need structu
 ### Relationship to other ADRs
 
 - **ADR-0013 (Structured Tracker):** Federation extends the op-log model from single-repo to multi-machine. All ADR-0013 invariants (append-only, LWW-fold, content-hash IDs, lock enforcement) are preserved.
-- **ADR-0019 (Remote Access Transport):** Provides the authenticated, encrypted transport over which federation sync operates. Tor onion addresses double as peer identities.
+- **ADR-0019 (Remote Access Transport):** Provides the authenticated, encrypted transport over which federation sync operates. Onion addresses double as peer identities.
 - **ADR-0020 (TUI Screenshot Annotation):** Screenshots are tracked by git (per ADR-0020). Peers sharing the same repo receive them via git. Compiled-view-only federation may need to serve screenshots via the federation API or mark them as unavailable.

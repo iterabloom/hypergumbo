@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # ------------------------------------------------------------------
-# chutney-roundtrip.sh: publish and pull through a private Tor network.
+# chutney-roundtrip.sh: publish and pull through a private onion router network.
 #
-# What it proves: `hypergumbo social publish --via-tor` reaches two relays
+# What it proves: `hypergumbo social publish --via-onion` reaches two relays
 # that run as v3 onion services, both relays store the envelope, and
 # `hypergumbo social pull` installs it from their repositories, both as
-# plain directories and as file:// git mirrors. Every Tor node runs on
-# this machine; chutney (Tor's own test-network tool) builds the network,
-# so nothing here touches the live Tor network.
+# plain directories and as file:// git mirrors. Every onion router node runs on
+# this machine; chutney (the onion router's own test-network tool) builds the network,
+# so nothing here touches the live onion router network.
 #
 # What it needs, none of which it installs:
-#   * `tor` and `tor-gencert` on PATH (Debian/Ubuntu: `apt install tor`);
+#   * the onion router and its certificate tool on PATH (install the onion
+#     router from your system's packages);
 #   * git, and network access to github.com for the one chutney clone;
 #   * hypergumbo-core and hypergumbo-social installed in the active Python
 #     (`pip install -e packages/hypergumbo-core -e packages/hypergumbo-social`).
@@ -146,7 +147,7 @@ EOF
 published=""
 for attempt in 1 2 3 4 5 6; do
     if hg publish "$WORK/overlay.yaml" --family function_summaries \
-        --applies-to convention:python --without-secret-scan --via-tor --socks "127.0.0.1:$SOCKS_PORT" --timeout 60 --yes; then
+        --applies-to convention:python --without-secret-scan --via-onion --socks "127.0.0.1:$SOCKS_PORT" --timeout 60 --yes; then
         published=yes
         break
     fi

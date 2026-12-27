@@ -207,7 +207,7 @@ def test_evidence_needs_a_repo_relays_and_a_working_analysis(setup, tmp_path, ca
                        sha, "--disclosure", "minimal", "--to-dir", str(tmp_path / "m"))
     assert code == 2 and "not a directory" in err
     code, _, err = run(capsys, "evidence", "dead-code", str(repo), "--assertion", sha,
-                       "--disclosure", "minimal", "--via-tor")
+                       "--disclosure", "minimal", "--via-onion")
     assert code == 2 and "relay list is empty" in err
 
     def broken(repo, config, seeds):

@@ -7,7 +7,7 @@
 # did for repo_inspection: declare the capability through a wrapper, do not
 # merely reword the claim).
 #
-# POSTs one signed record to one relay through Tor's SOCKS proxy. Refuses a record whose signature does not verify and an address that is not a v3 onion address; the path is fixed.
+# POSTs one signed record to one relay through the onion router's SOCKS proxy. Refuses a record whose signature does not verify and an address that is not a v3 onion address; the path is fixed.
 #
 # The wrapper lives in the social package, not in hypergumbo_core.safety_zones:
 # core may not import, depend on or name that package

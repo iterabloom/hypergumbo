@@ -23,7 +23,7 @@ def clean_scan(text: str) -> list:
 
 
 def onion() -> str:
-    """A random, well-formed v3 onion address, built from the Tor rule itself
+    """A random, well-formed v3 onion address, built from the onion router's rule itself
     (base32 of key, two checksum bytes and the version byte) and not from the
     package's own code, so ``lists.is_onion_v3`` is checked against a second
     derivation."""

@@ -49,14 +49,14 @@ PUSHING. After a commit, and at every later flush until a push succeeds, the
 repository is pushed to the configured mirror remote; a failed push is logged
 and tried again at the next flush, whether or not new envelopes arrived.
 
-NO CLIENT ADDRESSES. Behind Tor a relay sees only its own tor daemon, but the
-code must not record what it is given: the request handler's ``log_message``
+NO CLIENT ADDRESSES. Behind the onion router a relay sees only its own onion
+router daemon, but the code must not record what it is given: the request handler's ``log_message``
 and ``log_error`` write the request line and status only, and nothing else in
 this module touches the peer address. A test posts from 127.0.0.1 and checks
 that the address appears in neither the repository nor the log.
 
-Bind to 127.0.0.1 (the default) and let tor's ``HiddenServicePort`` forward to
-it; binding a public interface would let clients bypass Tor.
+Bind to 127.0.0.1 (the default) and let the onion router's ``HiddenServicePort`` forward to
+it; binding a public interface would let clients bypass the onion router.
 """
 
 from __future__ import annotations
