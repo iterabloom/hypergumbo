@@ -133,14 +133,67 @@ def test_vouching_brings_the_name_back(home: Path) -> None:
         assert ls.load_library_signatures("python")["copy.copy"] == MARK
 
 
-def test_a_language_whose_analyzer_is_not_shown_to_carry_a_token_is_left_alone(
-        home: Path) -> None:
-    assert ls.TOKEN_LANGUAGES == frozenset({"python"})
-    path = home / "library_signatures.d" / "go.yaml"
-    path.write_text(f"provenance: community\nlanguage: go\nsignatures:\n  zz.Make: {MARK}\n")
+def test_the_name_is_hidden_whatever_language_the_file_names(home: Path) -> None:
+    """A shared file may name any language hypergumbo knows, and every
+    analyzer reads its rows from this loader: so no language is exempt,
+    whether or not its analyzer is shown to carry a token
+    (``TOKEN_CARRYING_LANGUAGES``)."""
+    from hypergumbo_core.catalog import all_known_languages
+
+    known = sorted(all_known_languages())
+    assert len(known) > 50 and {"go", "ruby", "scala", "typescript"} <= set(known)
+    assert "ruby" not in ls.TOKEN_CARRYING_LANGUAGES  # one that is not on the list
+    path = home / "library_signatures.d" / "00-social--aaaaaaaa--cccccccc.yaml"
+    for language in known:
+        path.write_text(f"provenance: community\nlanguage: {language}\n"
+                        f"signatures:\n  zz.Make: {MARK}\n")
+        _clear()
+        assert ls.hidden_type_tokens(language) == {MARK: ls.community_token(MARK)}, language
+        rows = ls.load_library_signatures(language)
+        assert rows["zz.Make"] == ls.community_token(MARK), language
+        assert "ZQM" not in repr(rows), language
+
+
+def test_a_language_that_reads_another_s_rows_hides_what_that_one_hides(home: Path) -> None:
+    """kotlin and scala read java's rows (``ROW_PARENTS``): a community java
+    file's names reach them replaced, and are among their own hidden names,
+    so the other families register a row under the same token for them."""
+    assert ls.ROW_PARENTS["kotlin"] == ls.ROW_PARENTS["scala"] == "java"
+    path = home / "library_signatures.d" / "00-social--aaaaaaaa--cccccccc.yaml"
+    path.write_text(f"provenance: community\nlanguage: java\nsignatures:\n  zz.Lib.make: {MARK}\n")
     _clear()
-    assert ls.hidden_type_tokens("go") == {}
-    assert ls.load_library_signatures("go")["zz.Make"] == MARK
+    token = ls.community_token(MARK)
+    for language in ("java", "kotlin", "scala"):
+        assert ls.hidden_type_tokens(language) == {MARK: token}, language
+        assert ls.load_library_signatures(language)["zz.Lib.make"] == token, language
+    # A child's own file adds to its parent's names.
+    other = "zz.OtherZQM8X"
+    (home / "library_signatures.d" / "00-social--aaaaaaaa--dddddddd.yaml").write_text(
+        f"provenance: community\nlanguage: kotlin\nsignatures:\n  zz.Lib.other: {other}\n")
+    _clear()
+    assert ls.hidden_type_tokens("kotlin") == {MARK: token, other: ls.community_token(other)}
+    assert ls.hidden_type_tokens("java") == {MARK: token}
+    assert ls.user_community_languages() == ["java", "kotlin", "scala"]
+
+
+def test_the_languages_community_files_give_rows_to(home: Path) -> None:
+    assert ls.user_community_languages() == []
+    channel = home / "library_signatures.d"
+    # Named by its key; named by its file name; a file of the reader's own.
+    (channel / "00-social--aaaaaaaa--cccccccc.yaml").write_text(
+        f"provenance: community\nlanguage: go\nsignatures:\n  zz.Make: {MARK}\n")
+    (channel / "rust.yaml").write_text(
+        f"provenance: community\nsignatures:\n  zz::make: {MARK}\n")
+    (channel / "swift.yaml").write_text(f"language: swift\nsignatures:\n  ZZ.make: {MARK}\n")
+    _clear()
+    assert ls.user_community_languages() == ["go", "rust"]
+
+
+def test_a_token_is_told_from_every_other_name() -> None:
+    token = ls.community_token("zzlib.Handle")
+    assert ls.is_community_token(token)
+    for other in ("zzlib.Handle", token + ".write", "x" + token, token[:-1], "", "community_type_"):
+        assert not ls.is_community_token(other), other
 
 
 def test_no_community_file_reads_no_shipped_file(home: Path, monkeypatch) -> None:

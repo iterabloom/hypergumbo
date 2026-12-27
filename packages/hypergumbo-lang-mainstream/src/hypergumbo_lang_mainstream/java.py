@@ -262,7 +262,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Iterable, Iterator, NamedTuple, Optional, TypeAlias
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
-from hypergumbo_core.library_signatures import load_library_signatures
+from hypergumbo_core.library_signatures import is_community_token, load_library_signatures
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import (
     AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, Span, StableId, Symbol,
@@ -1703,7 +1703,12 @@ def _qualify_receiver_type(
     ``java.lang`` on the strength of being capitalised: that slot serves a
     static receiver the source spelled as a type, this one a declared type the
     source may have forgotten to import.
+
+    A community type token (``library_signatures.is_community_token``) is the
+    whole path of the library type it stands for, and names itself.
     """
+    if is_community_token(type_name):
+        return type_name
     if type_name in imports:
         return imports[type_name]
     if "." in type_name:

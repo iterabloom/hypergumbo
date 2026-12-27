@@ -170,7 +170,10 @@ class TestCommunityResultTypes:
         assert library_signatures.ROW_PARENTS["kotlin"] == "java"
         path = _write(home, _NAME, _COMMUNITY
                       + "language: java\nsignatures:\n  zz.Lib.dial: zq.Conn\n")
-        assert community_result_types("kotlin")["zq.Conn"] == (path,)
+        # Listed by its token: the name is replaced for java and so for kotlin.
+        token = library_signatures.community_token("zq.Conn")
+        assert community_result_types("kotlin")[token] == (path,)
+        assert "zq.Conn" not in community_result_types("kotlin")
 
     def test_a_file_for_another_language_does_not_count(self, home: Path) -> None:
         _write(home, _NAME, _COMMUNITY

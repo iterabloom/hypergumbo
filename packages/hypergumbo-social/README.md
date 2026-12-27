@@ -144,8 +144,8 @@ asks once; a yes makes them count as your own.
 - A vouched file for a framework hypergumbo already knows adds to that
   framework's definition. It does not replace it.
 - Until you vouch for a file, a type name that only that file gives is shown as
-  a token such as `community_type_3f9a1c2e7b`, in every command and in node ids
-  (Python today). Vouching brings the name back.
+  a token such as `community_type_3f9a1c2e7b`, in every command and in node ids.
+  Vouching brings the name back.
 
 Installed files are named `00-social--<author8>--<assertion8>.yaml` inside the
 family's existing `<family>.d/` directory. Every loader reads every file in

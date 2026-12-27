@@ -263,7 +263,11 @@ def test_pulled_files_of_every_family_named_by_key_are_read(xdg, tmp_path):
             *(p.decorator for p in shipped_flask.patterns), "^zz$"]
         rows = get_dataflow_config("python").library_patterns
         assert len(rows) == shipped_rows + 1 and rows[-1]["match"] == "zz_social"
-        assert load_library_signatures("go")["zz.Social"] == "zz.T"
+        # Read, and its type name handed out as a token: no shipped file and
+        # no file of the reader's names zz.T (ADR-0061 ruling 9).
+        from hypergumbo_core.library_signatures import community_token
+
+        assert load_library_signatures("go")["zz.Social"] == community_token("zz.T")
     finally:
         framework_patterns.clear_pattern_cache()
         _config_cache.clear()

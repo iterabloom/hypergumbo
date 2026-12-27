@@ -321,7 +321,7 @@ from hypergumbo_lang_mainstream.symbol_introspection import (
 )
 
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
-from hypergumbo_core.library_signatures import load_library_signatures
+from hypergumbo_core.library_signatures import is_community_token, load_library_signatures
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -4942,7 +4942,9 @@ def _rust_unresolved_slots(
                 # Fall back to the path the
                 # source actually wrote.
                 _full = _var_type_paths.get(_rn) or _rt
-            if _full and "::" in _full:
+            # A community type token stands for a library type's whole
+            # path and has no ``::`` of its own.
+            if _full and ("::" in _full or is_community_token(_full)):
                 module_hint = _full
                 ext_ref = ExternalRef(
                     lang="rust",
