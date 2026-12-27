@@ -33,7 +33,7 @@ from hypergumbo_core.construction import (
     _CHOSEN_INITIALIZER_LANGUAGES,
     constructed_by_a_call,
 )
-from hypergumbo_core.finalize import _demote_stubs_stated_as_consumed
+from hypergumbo_core.finalize import _demote_stubs_a_pass_answered
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers.containment import link_containment
@@ -493,25 +493,26 @@ def test_named_arguments_choose_the_constructor_that_has_those_names(tmp_path: P
 
 
 def test_a_call_stub_answered_by_a_construction_is_demoted() -> None:
-    """finalize marks a stub stated consumed against the edge held for its
-    pair: for a ``calls`` stub of a construction that edge is ``instantiates``."""
+    """finalize marks a stub a pass said it answered against the edge held
+    for its pair: for a ``calls`` stub of a construction that edge is
+    ``instantiates``."""
     (granted,) = [_resolve_linker_pass_id(lk) for lk in get_all_linkers() if lk.name == "inherited-calls-linker"]
     stub = make_unresolved_edge("kotlin", "kotlin:a.kt:1-9:use:function", "B", 3, "test-pass", "test-run")
-    stub.meta = {**(stub.meta or {}), "consumed_by": {granted: "kotlin:b.kt:1-2:B:class"}}
+    stub.meta = {**(stub.meta or {}), "answered_lines": {granted: [[3, "kotlin:a.kt:1-9:use:function", "kotlin:b.kt:1-2:B:class", None]]}}
     held = Edge.create(
         src="kotlin:a.kt:1-9:use:function", dst="kotlin:b.kt:1-2:B:class", edge_type="instantiates",
         line=3, origin="p", origin_run_id="r", evidence_type="ast_new", is_resolved=True,
     )
-    assert _demote_stubs_stated_as_consumed([stub, held], BUILTIN_POLICY) == 1
+    assert _demote_stubs_a_pass_answered([stub, held], BUILTIN_POLICY) == (1, [])
     assert stub.meta["superseded_by"] == held.id
     # Control: an edge of no call family type answers nothing.
     other = make_unresolved_edge("kotlin", "kotlin:a.kt:1-9:use:function", "B", 3, "test-pass", "test-run")
-    other.meta = {**(other.meta or {}), "consumed_by": {granted: "kotlin:b.kt:1-2:B:class"}}
+    other.meta = {**(other.meta or {}), "answered_lines": {granted: [[3, "kotlin:a.kt:1-9:use:function", "kotlin:b.kt:1-2:B:class", None]]}}
     refs = Edge.create(
         src="kotlin:a.kt:1-9:use:function", dst="kotlin:b.kt:1-2:B:class", edge_type="references",
         line=3, origin="p", origin_run_id="r", evidence_type="ast_new", is_resolved=True,
     )
-    assert _demote_stubs_stated_as_consumed([other, refs], BUILTIN_POLICY) == 0
+    assert _demote_stubs_a_pass_answered([other, refs], BUILTIN_POLICY) == (0, [])
 
 
 def test_a_member_with_no_span_is_not_written_in_the_type() -> None:

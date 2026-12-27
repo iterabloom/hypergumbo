@@ -39,9 +39,9 @@ The numbers follow the ADR-0043 §6.1 slot plan; slots 5 and 9 have no sub-step.
   an ``evidence_derived`` confidence from it (INV-fazim). It runs before commit so the
   serialized edges carry the verdict, and before referential integrity so the FK predicate
   validates it. This slot comes from ADR-0037, not from the §6.1 plan.
-* 7a stub demotion (ADR-0057 §14: first the stubs a resolved edge names in
-  ``derived_from``, then the stubs a pass stated it consumed in
-  ``meta["consumed_by"]``, then same-site stubs, line by line: a stub answered at some of
+* 7a stub demotion (ADR-0057 §14: first the lines a pass that may supersede said it
+  answered, read from ``meta["answered_lines"]`` and from nothing else, then same-site
+  stubs; both line by line: a stub answered at some of
   its call lines is split, and the mark goes on the part that stands for the answered
   lines); 7a2 the marked stubs leave ``edges`` and the placeholder nodes only they used
   leave ``symbols`` (§14.2), so 7b to 10 see the set that serializes;
@@ -95,11 +95,14 @@ from .arbitration import BUILTIN_POLICY, ArbitrationPolicy, is_superseded_stub
 from .axis_meta_keys import call_family_edge_types
 from .arbitration import SUPERSEDED_STUB_RANK_FACTOR as SUPERSEDED_STUB_RANK_FACTOR  # re-export: the §14 level
 from .ir import (
+    ANSWERED_LINES_KEY,
     CONFIDENCE_SOURCE_EVIDENCE_DERIVED,
     ExternalRef,
     NodeId,
+    _CALL_LINES_CAP,
     _compute_edge_key,
     _compute_run_signature,
+    _edge_call_lines,
     _parse_dangling_id,
     deterministic_execution_id,
     mint_edge_id,
@@ -618,109 +621,96 @@ def _passes_that_may_supersede() -> frozenset[str]:
     )
 
 
-def _demote_stubs_named_as_consumed(
+def _demote_stubs_a_pass_answered(
     edges: "list[Edge]", policy: ArbitrationPolicy,
-) -> int:
-    """ADR-0057 §14.1: a resolved edge demotes the stub it NAMES as its input.
+) -> "tuple[int, list[Edge]]":
+    """ADR-0057 §14.1, the stated route: a stub a pass SAID it answered.
 
-    The stated half of §14. Where the same-site rule reconstructs the relation
-    downstream from (src, line, edge_type, callee name key) — and cannot tell a
-    refinement from a collision (ADR-0057 Open question 4) — this reads it off
-    ``Edge.derived_from``, where the pass
-    that consumed the stub recorded which one. No key, no line, no candidate
-    set, so no ambiguity to resolve.
+    A pass that may supersede answers a stub either by returning a resolved
+    edge that names it in ``derived_from`` or by listing it as consumed (the
+    caller already reached the target, so no second edge was minted). The
+    registry writes down, while the stub is still the record the pass read,
+    which call lines that was and which edge answers each
+    (``meta["answered_lines"]``, ``linkers.registry.stamp_answered``), and
+    the fold that turns several stubs of one name into one record unions the
+    statements.
 
-    ``derived_from`` mixes Symbol and Edge ids; only an id naming an
-    UNRESOLVED edge in this graph is a supersession. Runs BEFORE the same-site
-    pass and stamps ``meta["superseded_by"]``, which that pass skips, so one
-    stub is halved once however many rules reach it.
-    """
-    allowed = _passes_that_may_supersede()
-    if not allowed:
-        return 0  # pragma: no cover - every shipped grant is declared
-    by_edge_id = {edge.id: edge for edge in edges}
-    demoted = 0
-    for resolved in edges:
-        if not resolved.is_resolved or not resolved.derived_from:
-            continue
-        if not (set(resolved.origin) & allowed):
-            continue
-        for ref in resolved.derived_from:
-            stub = by_edge_id.get(ref)
-            if stub is None or stub.is_resolved:
-                continue
-            if "superseded_by" in (stub.meta or {}):
-                continue
-            base = stub.rank_score if stub.rank_score is not None else stub.confidence
-            stub.rank_score = base * policy.superseded_stub_rank_factor
-            stub.meta = {
-                **(stub.meta or {}),
-                "superseded_by": resolved.id,
-                "superseded_by_origin": list(resolved.origin),
-            }
-            demoted += 1
-    return demoted
+    NOTHING IS INFERRED FROM THE EDGES (owner's ruling, 2026-12-27). A folded
+    record keeps its first stub's id, so an edge that names that id, or a
+    ``consumed_by`` on it, says a pass answered SOME call of the record. Read
+    as every call, a call left open on another line (a tie the pass refused,
+    a call it never reached) was marked answered with the rest. A record with
+    no statement is therefore left as it is: open.
 
+    A line is answered when a pass that may supersede stated it and the edge
+    it stated is in *edges*, resolved: the edge with the stated ``src``,
+    ``dst`` and ``edge_type``, or, where the pass named a target only (type
+    ``None``), the stub's ``edge_type`` or, for a stub of the call family,
+    another type of the family after its own (a call that constructs is held
+    as ``instantiates``: Kotlin ``Request(url)``). Of the edges of one key
+    the first in list order stands for it, so the one the dedup fold kept;
+    its origin is not asked (the statement is the granted pass's, the edge is
+    the one that survived). Where several stated edges answer a line, the
+    first in list order is its answer. No edge, no answer (removed, remapped
+    or demoted since). Every line answered: the record is marked, against
+    the answer of its lowest line.
+    Some: it is split, as the same-site rule splits. A record whose line
+    list is at ``ir._CALL_LINES_CAP`` may stand for calls it does not list
+    and is left whole and unmarked.
 
-def _demote_stubs_stated_as_consumed(
-    edges: "list[Edge]", policy: ArbitrationPolicy,
-) -> int:
-    """ADR-0057 §14.1, the stated channel: a stub a pass STATED it consumed.
+    An edge the verdict resolved is no stub: a statement the registry put on
+    it (it cannot tell at the time) is dropped here.
 
-    A linker that resolves a stub to a target its caller already reaches by a
-    resolved edge (another backend's, the analyzer's, its own for an earlier
-    stub) mints no second edge, so no edge names the stub in
-    ``derived_from``. The linker returns the pair instead and the registry
-    stamps the stub's ``meta["consumed_by"]`` (pass id -> target id,
-    ``linkers.registry.stamp_consumed``). A stub stamped by a pass that may
-    supersede is marked against the resolved edge with its ``src``, that
-    target and its ``edge_type``, or, for a stub of the call family, another
-    type of the family after its own (a call that constructs is held as
-    ``instantiates``: Kotlin ``Request(url)``): the first in list order, so
-    the one the dedup fold kept. The mark is not gated on that edge's origin -- the
-    statement is the granted pass's, the edge is only the one that survived
-    -- and no edge, no mark (removed, remapped or demoted since). Passes are
-    read in sorted order; the first that finds an edge marks. Runs after the
-    ``derived_from`` read and skips a stub it marked, so a stub is halved
-    once.
+    Returns ``(records marked or split, the marked parts to append)``.
     """
     allowed = _passes_that_may_supersede()
     family = call_family_edge_types()
-    held: dict[tuple[str, str, str], Edge] = {}
-    for edge in edges:
+    held: dict[tuple[str, str, str], tuple[int, Edge]] = {}
+    for position, edge in enumerate(edges):
         if edge.is_resolved:
-            held.setdefault((edge.src, edge.dst, edge.edge_type), edge)
+            held.setdefault((edge.src, edge.dst, edge.edge_type), (position, edge))
     demoted = 0
+    parts: list[Edge] = []
     for stub in edges:
-        if stub.is_resolved:
-            continue
         meta = stub.meta or {}
-        stated = meta.get("consumed_by")
-        if not isinstance(stated, dict) or "superseded_by" in meta:
+        stated = meta.get(ANSWERED_LINES_KEY)
+        if not isinstance(stated, dict):
             continue
+        if stub.is_resolved:
+            stub.meta = {k: v for k, v in meta.items() if k != ANSWERED_LINES_KEY}
+            continue
+        if "superseded_by" in meta:
+            continue
+        lines = _edge_call_lines(stub)
+        if len(lines) >= _CALL_LINES_CAP:
+            continue
+        own_types = [stub.edge_type]
+        if stub.edge_type in family:
+            own_types += sorted(family - {stub.edge_type})
+        found: dict[int, tuple[int, Edge]] = {}
         for pass_id in sorted(stated):
             if pass_id not in allowed:
                 continue
-            types = [stub.edge_type]
-            if stub.edge_type in family:
-                types += sorted(family - {stub.edge_type})
-            resolved = next(
-                (found for found in (held.get((stub.src, stated[pass_id], t)) for t in types)
-                 if found is not None),
-                None,
-            )
-            if resolved is None:
-                continue
-            base = stub.rank_score if stub.rank_score is not None else stub.confidence
-            stub.rank_score = base * policy.superseded_stub_rank_factor
-            stub.meta = {
-                **meta,
-                "superseded_by": resolved.id,
-                "superseded_by_origin": list(resolved.origin),
-            }
-            demoted += 1
-            break
-    return demoted
+            for line, src, dst, edge_type in stated[pass_id]:
+                if line not in lines:
+                    continue
+                types = own_types if edge_type is None else [edge_type]
+                answer = next(
+                    (hit for hit in (held.get((src, dst, t)) for t in types) if hit is not None),
+                    None,
+                )
+                if answer is not None and (line not in found or answer[0] < found[line][0]):
+                    found[line] = answer
+        if not found:
+            continue
+        answered = {line: answer[1] for line, answer in found.items()}
+        by = answered[min(answered)]
+        if len(answered) == len(lines):
+            _mark_superseded(stub, by, policy)
+        else:
+            parts.append(_split_off_answered_lines(stub, lines, sorted(answered), by, policy))
+        demoted += 1
+    return demoted, parts
 
 
 def demote_superseded_stubs(
@@ -766,16 +756,16 @@ def demote_superseded_stubs(
     (:func:`_split_off_answered_lines`): the stub keeps its open lines and
     its rank, and a marked record for the answered lines is appended to
     *edges*. A stub whose line list is at ``ir._CALL_LINES_CAP`` may stand
-    for calls it does not list, so this rule leaves it whole and unmarked.
-    The two stated routes above mark the whole stub: the pass consumed the
-    stub, not a line of it.
+    for calls it does not list, so it is left whole and unmarked. The stated
+    route (:func:`_demote_stubs_a_pass_answered`) follows the same three
+    rules, on the lines a pass said it answered.
 
     Nothing is deleted here; :func:`retire_answered_stubs` then moves the
     marked records out of the edge list. Returns the number of stubs marked
     or split.
     """
-    demoted = _demote_stubs_named_as_consumed(edges, policy)
-    demoted += _demote_stubs_stated_as_consumed(edges, policy)
+    demoted, stated_parts = _demote_stubs_a_pass_answered(edges, policy)
+    edges.extend(stated_parts)
 
     answers = SameSiteAnswers(
         symbols, edges, in_repo=lambda edge: edge.is_resolved, policy=policy,
@@ -821,11 +811,27 @@ def _stand_for_lines(edge: "Edge", lines: "list[int]") -> None:
     ``call_lines`` key (``ir.deduplicate_edges``). The per-site ``_values``
     lists are left as they are. They are sets, not aligned with the lines, so
     a value cannot be taken out with its line; what stays says the sites
-    differ, which every reader takes as "bind nothing here".
+    differ, which every reader takes as "bind nothing here". What a pass said
+    it answered (``answered_lines``) IS per line, so it is cut to *lines*: a
+    record never carries a statement about a call it no longer stands for.
     """
-    meta = {k: v for k, v in (edge.meta or {}).items() if k != "call_lines"}
+    # Both keys are written as literals (``ir.ANSWERED_LINES_KEY`` is the
+    # second): the meta-key gate enumerates the keys of a write it can read.
+    stated = (edge.meta or {}).get("answered_lines")
+    meta = {
+        k: v for k, v in (edge.meta or {}).items()
+        if k not in ("call_lines", "answered_lines")
+    }
     if len(lines) > 1:
         meta["call_lines"] = list(lines)
+    if isinstance(stated, dict):
+        kept = {
+            pass_id: [entry for entry in entries if entry[0] in lines]
+            for pass_id, entries in stated.items()
+        }
+        kept = {pass_id: entries for pass_id, entries in kept.items() if entries}
+        if kept:
+            meta["answered_lines"] = kept
     edge.meta = meta
     edge.line = lines[0]
 

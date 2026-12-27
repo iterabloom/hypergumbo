@@ -1799,6 +1799,9 @@
             "action_ref": {
               "description": "React Router route edge with role 'action': the action function's name as the route declared it."
             },
+            "answered_lines": {
+              "description": "ADR-0057 \u00a714.1: on an unresolved edge (a stub), what each pass that may supersede said it answered: pass id -> ``[[line, src, dst, edge_type], ...]``. ``line`` is a call line the stub stood for when the pass answered it; the other three name an edge the pass gave as the stub's answer (an edge it returned naming the stub in ``derived_from``; or, where the pass stated the stub consumed, the stub's ``src``, the target, and ``null`` for a type: the stub's own, or a call-family sibling's). A stub that stood for several lines pairs each line with each such edge. Stated by the linker registry (``linkers.registry.stamp_answered``) while the stub is still the record the pass read; the fold of same-name stubs unions it. Finalize sub-step 7a marks a record whose every line is stated and whose stated edge is in the graph, splits one stated at some lines, infers nothing where the key is absent, and drops it from an edge the verdict resolved. On a record in ``superseded_stubs`` it names the answer at each line; on a record left in ``edges`` it names lines a pass answered whose record could not be retired (at the 50-line cap, or the stated edge is gone)."
+            },
             "argparse_kwarg": {
               "description": "The keyword through which an argparse ``set_defaults(<kw>=<handler>)`` registered the handler (e.g. 'func')."
             },

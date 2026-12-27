@@ -154,7 +154,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from itertools import groupby
+from itertools import chain, groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, TypeVar, cast
 
@@ -546,8 +546,10 @@ class LinkerResult:
         consumed: (stub edge id, target symbol id) for each unresolved stub
             the linker resolved to a target that a resolved edge of the same
             caller already reaches, so it minted no edge of its own. The
-            registry states it on the stub (:func:`stamp_consumed`), where
-            ADR-0057 §14.1 reads it as it reads a ``derived_from``.
+            registry states it on the stub (:func:`stamp_consumed`) and, for
+            a pass that may supersede, states which call lines the pass
+            answered there and through the edges it returned
+            (:func:`stamp_answered`), which is what ADR-0057 §14.1 reads.
         refused: (stub edge id, candidate symbol ids) for each unresolved
             stub on which the linker refused to choose among several
             declarations. The registry states the candidates on the stub
@@ -588,6 +590,82 @@ def stamp_consumed(result: LinkerResult, pass_id: str, edges: Iterable[Edge]) ->
             continue
         stated[pass_id] = target_id
         stub.meta = {**(stub.meta or {}), CONSUMED_BY_KEY: stated}
+
+
+def _answers_in(result: LinkerResult) -> "dict[str, set[tuple[str | None, str, str | None]]]":
+    """What ``result`` names as answered: edge id -> ``(src, dst, edge_type)``
+    of each answer.
+
+    An edge the pass returns answers whatever it names in ``derived_from``:
+    the answer is that edge, by the three fields that survive the dedup fold
+    (its id does not). A ``consumed`` pair names a target only: ``src`` and
+    ``edge_type`` are ``None`` here, the caller fills the stub's own ``src``,
+    and the type stays ``None`` (the stub's, or a call-family sibling's).
+    ``derived_from`` mixes symbol and edge ids, so most keys name no edge.
+    """
+    named: dict[str, set[tuple[str | None, str, str | None]]] = {}
+    for stub_id, target_id in result.consumed:
+        named.setdefault(stub_id, set()).add((None, target_id, None))
+    for edge in result.edges:
+        for ref in edge.derived_from or ():
+            named.setdefault(ref, set()).add((edge.src, edge.dst, edge.edge_type))
+    return named
+
+
+def stamp_answered(result: LinkerResult, pass_id: str, edges: Iterable[Edge]) -> None:
+    """State on each edge ``result`` answered which call lines ``pass_id``
+    answered, and by what (``meta["answered_lines"]``, ADR-0057 §14.1).
+
+    WHY A STATEMENT AND NOT A READING OF THE EDGES. The stubs of one name in
+    one caller are folded into one record after the linkers ran
+    (``ir.deduplicate_edges``), and the record keeps the first stub's id. A
+    pass that answered the call on line 5 and left the one on line 7 open
+    then looks, to anything that reads ``derived_from`` or ``consumed_by``
+    off the folded record, as if it had answered all of it. Finalize must not
+    infer which lines were answered (owner's ruling, 2026-12-27): the pass's
+    answer is written down here, while each stub is still the record the pass
+    read, and the fold unions the statements (``ir._absorb_answered_lines``).
+
+    THE CONTRACT THIS PUTS ON A PASS. Naming an edge in ``derived_from`` of a
+    returned edge, or in ``consumed``, says the pass answered EVERY call the
+    named record stands for as the pass read it (``meta["call_lines"]``, else
+    its ``line``). A pass that can answer only some lines of a record it read
+    must not name the record.
+
+    The value is ``{pass id: [[line, src, dst, edge_type], ...]}``: a line
+    the record stood for, and an edge the pass gave as the record's answer,
+    by the three fields that identify it after the fold; ``edge_type`` is
+    ``None`` where the pass named a target only (``consumed``). A record
+    that stood for several lines when it was answered pairs each line with
+    each such edge: the pass said it answered the record, not which of its
+    edges belongs to which line. Whether a named edge is a stub is not known yet
+    (``Edge.is_resolved`` is advisory until finalize's verdict), so every
+    named edge of the run is stated, the result's own included, and finalize
+    drops the statement from an edge its verdict resolved.
+
+    Applied by the registry after the linker returned, as
+    :func:`stamp_consumed` is, so a linker that raises states nothing and no
+    linker writes an input edge. Copy-on-write. A second statement by the
+    same pass on the same edge adds its entries.
+    """
+    from ..ir import _edge_call_lines, union_answered_lines
+
+    named = _answers_in(result)
+    if not named:
+        return
+    for edge in chain(edges, result.edges):
+        answers = named.get(edge.id)
+        if answers is None:
+            continue
+        entries = [
+            [line, edge.src if src is None else src, dst, edge_type]
+            for line in _edge_call_lines(edge) for src, dst, edge_type in answers
+        ]
+        # The key is written as a literal (``ir.ANSWERED_LINES_KEY``): the
+        # meta-key gate enumerates the keys of a write it can read here.
+        stated = dict((edge.meta or {}).get("answered_lines") or {})
+        stated[pass_id] = union_answered_lines(stated.get(pass_id, []), entries)
+        edge.meta = {**(edge.meta or {}), "answered_lines": stated}
 
 
 def stamp_refused(
@@ -1224,6 +1302,10 @@ def run_all_linkers(
         _stamp_config_fingerprint(result, linker)
         results.append((linker.name, result))
         stamp_consumed(result, _pass_id_of(linker), accum_edges)
+        if linker.supersedes_consumed_stub:
+            # Only a pass that may supersede: finalize reads no other pass's
+            # statement, and a stub is not written for nothing.
+            stamp_answered(result, _pass_id_of(linker), accum_edges)
         stamp_refused(result, accum_edges, stubs_with_stated_candidates)
         all_linker_symbols.extend(result.symbols)
         if result.edges:

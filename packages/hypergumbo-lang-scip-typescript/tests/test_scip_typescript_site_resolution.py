@@ -19,7 +19,7 @@ from hypergumbo_core.analyze.base import populate_kind_stable_ids
 from hypergumbo_core.analyze.merge_producers import merge_producer_records
 from hypergumbo_core.ir import AnalysisRun, Edge, Symbol
 from hypergumbo_core.finalize import demote_superseded_stubs
-from hypergumbo_core.linkers.registry import LinkerResult, stamp_consumed
+from hypergumbo_core.linkers.registry import LinkerResult, stamp_answered, stamp_consumed
 from hypergumbo_core.linkers.site_resolution import resolve_at_sites
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.sites import SiteTable
@@ -145,6 +145,7 @@ class TestTheGrant:
     def test_every_stub_the_linker_answered_or_consumed_is_demoted_beside_it(self) -> None:
         symbols, edges, _, result = _linked(site_project_index_bytes())
         stamp_consumed(result, "site-resolution-linker", edges)
+        stamp_answered(result, "site-resolution-linker", edges)
         graph = edges + result.edges
         demote_superseded_stubs(symbols, graph)
         by_id = {e.id: e for e in graph}
@@ -162,6 +163,7 @@ class TestTheGrant:
         edge (``run`` on the union, line 26); this pass may not."""
         symbols, edges, _, result = _linked(site_project_index_bytes())
         stamp_consumed(result, "site-resolution-linker", edges)
+        stamp_answered(result, "site-resolution-linker", edges)
         graph = edges + result.edges
         demote_superseded_stubs(symbols, graph)
         for line, callee, _why in SITE_PROJECT_UNANSWERED:

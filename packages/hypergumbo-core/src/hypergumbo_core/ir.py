@@ -134,7 +134,9 @@ import types
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Final, List, Literal, Mapping, NewType, Optional
+from typing import (
+    Any, Callable, Dict, Final, Iterable, List, Literal, Mapping, NewType, Optional, Sequence,
+)
 
 from . import __version__
 from .axis_meta_keys import call_family_edge_types, per_call_site_keys
@@ -1705,6 +1707,7 @@ def _absorb_call_site(kept: Edge, absorbed: Edge) -> None:
     absorbed_meta = absorbed.meta or {}
     for key in sorted(per_call_site_keys()):
         _absorb_per_call_site_key(meta, absorbed_meta, key)
+    _absorb_answered_lines(meta, absorbed_meta)
     # ``resolved_by`` is a per-call-site fact held in a FIELD: the same rule,
     # with the field standing where a singular key would. On disagreement the
     # field becomes ``None`` and the companion goes into ``meta``.
@@ -1716,6 +1719,40 @@ def _absorb_call_site(kept: Edge, absorbed: Edge) -> None:
     if RESOLVED_BY_VALUES_KEY in mark:
         meta[RESOLVED_BY_VALUES_KEY] = mark[RESOLVED_BY_VALUES_KEY]
     kept.meta = meta
+
+
+#: ``Edge.meta`` key: what each pass said it answered on this record, pass id
+#: -> ``[[line, src, dst, edge_type], ...]`` (``linkers.registry.stamp_answered``
+#: writes it and says what an entry is).
+ANSWERED_LINES_KEY = "answered_lines"
+
+
+def union_answered_lines(
+    mine: Iterable[Sequence[Any]], theirs: Iterable[Sequence[Any]],
+) -> list[list[Any]]:
+    """The entries of two ``answered_lines`` lists of one pass, each once, in
+    one order (line, then the answering edge's fields; a ``None`` type first)."""
+    both = {(e[0], e[1], e[2], e[3]) for e in [*mine, *theirs]}
+    return [list(e) for e in sorted(both, key=lambda e: (e[0], e[1], e[2], e[3] or ""))]
+
+
+def _absorb_answered_lines(meta: dict[str, Any], absorbed_meta: Mapping[str, Any]) -> None:
+    """Keep, on the record two stubs fold into, what a pass said it answered
+    on either.
+
+    The statement is per line, so it is unioned pass by pass, never reduced
+    to one value: the folded record stands for both stubs' lines, and which
+    of them were answered is exactly what a reader of the record cannot work
+    out afterwards (ADR-0057 section 14.1).
+    """
+    theirs = absorbed_meta.get(ANSWERED_LINES_KEY)
+    if not isinstance(theirs, dict) or not theirs:
+        return
+    mine = meta.get(ANSWERED_LINES_KEY)
+    merged: dict[str, list[list[Any]]] = dict(mine) if isinstance(mine, dict) else {}
+    for pass_id, entries in theirs.items():
+        merged[pass_id] = union_answered_lines(merged.get(pass_id, []), entries)
+    meta[ANSWERED_LINES_KEY] = merged
 
 
 def _absorb_same_site_key(

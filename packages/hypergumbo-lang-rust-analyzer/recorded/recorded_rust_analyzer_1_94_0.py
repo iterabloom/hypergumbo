@@ -318,7 +318,8 @@ AARDVARK_DNS_CALL_SITE_TALLY: Final[dict[str, int]] = {
     # `SocketAddr` / `Ipv4Addr` / `Ipv6Addr` constants in src/server/serve.rs
     # and src/test/test.rs), anchored on the file rather than dropped
     # (INV-bamij). Those are file-sourced, so AARDVARK_DNS_EDGE_OVERLAP, which
-    # pairs records by symbol, does not see them (310 there).
+    # pairs records by symbol, does not see them: 310 of the 321 are
+    # symbol-sourced.
     # A stub's module slot comes from its own function's binding, never from
     # a same-named variable of ANOTHER function (which would give `err.into()`
     # in `impl From<nix::Error>` the slot `std::io::Error`, and `ctrs.push(..)`
@@ -378,7 +379,11 @@ AARDVARK_DNS_EDGE_OVERLAP = {
     # The harness's dedup drops self-loops as a survey's does (WI-vosop), and
     # test.rs:37 binds config/mod.rs, corroborated by SCIP (WI-lirik).
     ("calls", True): (55, 2, 45),
-    ("calls", False): (0, 310, 0),  # see stub_calls
+    # Open stubs only: the 26 answered ones are in ``superseded_stubs``, not
+    # in the edge list (ADR-0057 §14.2). 310 symbol-sourced stubs (see
+    # stub_calls); one (`wrap` in `parse_resolv_conf`) is answered at one of
+    # its call lines and open at the rest, so it is two records; 311 - 26.
+    ("calls", False): (0, 285, 0),
     ("decorated_by", False): (0, 1, 0),
     ("implements", False): (0, 2, 0),
     ("module_attr_ref", False): (0, 26, 0),
