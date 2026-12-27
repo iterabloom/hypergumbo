@@ -300,6 +300,7 @@ if TYPE_CHECKING:
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
 from hypergumbo_core.library_signatures import (
+    is_community_token,
     load_library_package_variables,
     load_library_signatures,
 )
@@ -1090,11 +1091,20 @@ _GO_NAMED_TYPE = re.compile(r"^(?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*$")
 
 class _GoTypeRef(NamedTuple):
     """A named type by its IDENTITY: the package and the name. ``package`` is
-    the package's directory (``in_tree``) or, for a library, its import path."""
+    the package's directory (``in_tree``) or, for a library, its import path.
+
+    A community type token (``library_signatures.is_community_token``) is a
+    library type with no package: the token stands for the whole path."""
 
     package: str
     name: str
     in_tree: bool
+
+    @property
+    def library_slot(self) -> str:
+        """The module slot of a library type: ``<import path>.<name>``, or the
+        token alone."""
+        return f"{self.package}.{self.name}" if self.package else self.name
 
 
 @dataclass
@@ -1199,7 +1209,11 @@ class _GoTree:
         """The type ``written`` means in ``file``: ``T`` is the file's own
         package's, ``a.T`` the package its import ``a`` names. A spelling
         ``spell`` made for a type the file cannot name (its import path, then
-        the name) is read back. ``None``: a builtin, or not a named type."""
+        the name) is read back. ``None``: a builtin, or not a named type.
+        A community type token is a library's type, never the file's own
+        package's, however bare it is written."""
+        if is_community_token(written):
+            return _GoTypeRef("", written, False)
         if not _GO_NAMED_TYPE.match(written) and "/" not in written:
             return None
         owner, _, name = written.rpartition(".")
@@ -1240,7 +1254,7 @@ class _GoTree:
             rel = normalize_path(os.path.relpath(ref.package, module.directory))
             path = module.path if rel == "." else f"{module.path}/{rel}"
             return f"{path}.{ref.name}"
-        return f"{ref.package}.{ref.name}"
+        return ref.library_slot
 
     def dot_dirs(self, file: str) -> list[str]:
         """The directories of this tree that ``file`` dot-imports."""
@@ -5153,7 +5167,7 @@ def _extract_edges_from_file(
                         # host_path, ``os.Pipe()`` -> pipe).
                         _alias = str(alias)
                         assert recv_ref is not None
-                        _slot = f"{recv_ref.package}.{recv_ref.name}"
+                        _slot = recv_ref.library_slot
                         _meta_e: dict[str, object] = {
                             "call_construct": "method", "receiver": "external",
                             "callee_name": callee_name,
@@ -5227,8 +5241,7 @@ def _extract_edges_from_file(
                         # nobody could type. The dst names the package or the
                         # library type when known: the catalogue reads it.
                         receiver_owner = (
-                            f"{recv_ref.package}.{recv_ref.name}"
-                            if recv_ref is not None else None
+                            recv_ref.library_slot if recv_ref is not None else None
                         )
                         _meta: dict[str, object] = {
                             "call_construct": call_construct,

@@ -251,8 +251,8 @@ def _read_function_summaries(search: Path, search_dir: Optional[Path],
 
     ranked = sorted(((_rank(item), item) for item in loaded),
                     key=lambda pair: pair[0])
-    from ..library_signatures import TOKEN_LANGUAGES, hidden_type_tokens
-    hidden = {name: token for language in sorted(TOKEN_LANGUAGES)
+    from ..library_signatures import hidden_type_tokens, user_community_languages
+    hidden = {name: token for language in user_community_languages()
               for name, token in hidden_type_tokens(language).items()}
     if not include_community:
         ranked = [pair for pair in ranked if pair[0] != 1]

@@ -192,10 +192,23 @@ rulings, 2026-12-26).
 - **Vouching brings the names back.** A vouched file is the reader's, and its
   names are names the reader accepted. Node ids that held a token change at
   the next analysis.
-- **Languages.** A language is covered when a test shows its analyzer
-  carrying the token from the row to the node id. Covered: Python. Not yet:
-  Go, Java, Kotlin, Rust, Swift, Objective-C, where a pulled type name still
-  reaches output as written.
+- **Languages.** The name is replaced in every language: every analyzer
+  reads its rows from the one loader, and a shared file may name any language
+  hypergumbo knows. Whether the row still types its receiver afterwards
+  depends on the analyzer, which must take a token as a module by itself
+  (a token has no package, import or `::` path to qualify it by). A test per
+  language shows it, from the row to the node id: Python, Go, Java, Kotlin,
+  Scala, Rust, Swift, Objective-C. In any other language such a row types
+  nothing until the reader vouches for the file; no name is printed.
+- **Kotlin and Scala read Java's rows**, so a community Java file's names
+  reach them already replaced, and the other families register a row under
+  the same token for them.
+- **Not covered.** A type the analysed repository itself names (a declared
+  type, a constructor) is typed by the repository's own text, and a community
+  row keyed by that type then matches only through the token, so it does not
+  apply. For Go the I/O, summary and taint rows are keyed by import path and
+  the signature row by package name: whether a community I/O row for a hidden
+  Go type is registered under the token was not checked.
 
 ## Consequences
 

@@ -317,7 +317,7 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar, Final, Iterator, Name
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
 from hypergumbo_core.discovery import find_files
-from hypergumbo_core.library_signatures import load_library_signatures
+from hypergumbo_core.library_signatures import is_community_token, load_library_signatures
 from hypergumbo_core.import_scope import ImportScope
 from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, StableId, Symbol, make_pass_id
 from hypergumbo_core.overload_arity import (
@@ -1827,7 +1827,12 @@ def _kt_receiver_module(
     ``java.lang.ProcessBuilder`` exactly as the spelled-out path does
     (INV-dibij). A name off the list (``InputStream`` without an import) is
     not java.lang's and yields ``None``.
+
+    A community type token (``library_signatures.is_community_token``) is the
+    whole path of the library type it stands for, and names itself.
     """
+    if is_community_token(type_name):
+        return type_name
     if type_name in imports:
         return imports[type_name]
     if "." in type_name:

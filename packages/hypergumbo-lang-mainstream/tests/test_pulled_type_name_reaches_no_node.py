@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The Python analyzer carries a hidden type as its token from the row to the node id.
 
-``library_signatures.TOKEN_LANGUAGES`` lists a language only when a test shows
+``library_signatures.TOKEN_CARRYING_LANGUAGES`` lists a language only when a test shows
 this, through the real pipeline: a repository that calls the row's key, a
 community file in the user's channel that types the result with a name of its
 author's choosing, and a survey. The name must be in no node, no edge and no

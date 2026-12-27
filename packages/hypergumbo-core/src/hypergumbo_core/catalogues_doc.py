@@ -185,8 +185,10 @@ framework's definition where a file of your own replaces it.
 
 **A type name that only a community file in your config home gives is
 printed as `community_type_<hex>`**, in every command and in the survey, until
-you vouch for the file (Python today). `io-boundaries` and `verify-claims`
-say which files give the names.
+you vouch for the file. `io-boundaries` and `verify-claims` say which files
+give the names. Such a row still types its receiver in Python, Go, Java,
+Kotlin, Scala, Rust, Swift and Objective-C; in another language it types
+nothing until you vouch.
 
 **A community file for a framework hypergumbo does not ship** is a definition
 of its own. It runs when you name its id (`--frameworks <id>`). It also runs

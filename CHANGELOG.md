@@ -16,7 +16,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **The survey says how many of each language's calls it could place.** `metrics.call_resolution` counts call edges per caller language by what is known of the callee: in the repository, in a named module, or unknown.
 - **`hypergumbo social vouch`** shows a pulled file's rows and, on a yes at a terminal, makes them count as your own; `--rows` picks rows, `--lock` keeps the file if its author withdraws it; `unvouch` and `vouched` undo and list.
-- A type name that only a pulled catalogue file gives is replaced by an opaque token in every output and node id (Python for now), until you vouch for the file.
+- A type name that only a pulled catalogue file gives is replaced by an opaque token in every output and node id, in every language, until you vouch for the file. The row still types its receiver in Python, Go, Java, Kotlin, Scala, Rust, Swift and Objective-C.
 - A shared frameworks file for an unshipped framework switches on by package use, labelling only that package's names.
 - `social pull --scheduled` for a timer: off until allowed, quiet unless a contradicted key brings new work; `social schedule` prints the timer lines.
 - A scheduled pull that could not fetch is reported once, by the next `social` command run at a terminal.

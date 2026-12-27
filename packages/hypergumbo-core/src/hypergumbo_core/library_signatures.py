@@ -88,10 +88,22 @@ print it.
   :func:`hidden_type_tokens`: their loaders register a community row under the
   token as well. A loader that does not is a row that no longer matches,
   which withholds a verdict; it is never a name printed.
-- WHICH LANGUAGES. :data:`TOKEN_LANGUAGES`. An analyzer handles a type name
-  in its own way (Go folds a receiver to its bare name; Rust keys by a
-  ``::`` path), so a language is listed when a test shows its analyzer
-  carrying the token from the row to the node id.
+- WHICH LANGUAGES. Every one: the name is replaced whatever ``language:``
+  the file names, because every analyzer reads its rows here and a shared
+  file may name any language hypergumbo knows. What differs by language is
+  whether the row still TYPES the receiver afterwards. An analyzer turns a
+  type name into the module of a call in its own way (Go by the import the
+  package name maps to, Java and Kotlin by an import or a dotted path, Rust
+  by a ``::`` path), and a token has none of those, so each analyzer must
+  let a token through as the module itself
+  (:func:`is_community_token`). :data:`TOKEN_CARRYING_LANGUAGES` lists the
+  languages a test shows doing that, from the row to the node id. In any
+  other language the row gives the receiver no type: a verdict is withheld,
+  and no name is printed.
+- A LANGUAGE THAT READS ANOTHER'S ROWS (:data:`ROW_PARENTS`: kotlin and
+  scala read java's) gets them with the names already replaced, and its own
+  hidden names include its parent's (:func:`hidden_type_tokens`), so the
+  other families' rows are registered under the same tokens for it.
 - UNDONE BY VOUCHING. A file that no longer declares ``community`` is the
   reader's, and its names are names the reader wrote.
 """
@@ -130,8 +142,16 @@ _WHAT = "library signature file"
 TOKEN_PREFIX = "community_type_"
 
 #: The languages whose analyzer is shown, by a test, to carry a token from a
-#: row to the node id (see the module docstring).
-TOKEN_LANGUAGES: frozenset[str] = frozenset({"python"})
+#: row to the node id, so that a row which gives a hidden type still types
+#: its receiver (module docstring, WHICH LANGUAGES). The name is hidden in
+#: every language; this list says where the row keeps working.
+#: ``test_pulled_type_token_<language>.py`` in the mainstream package is the
+#: test, one file per entry (python's is
+#: ``test_pulled_type_name_reaches_no_node.py``);
+#: ``test_pulled_type_token_languages.py`` there holds the list to the files.
+TOKEN_CARRYING_LANGUAGES: frozenset[str] = frozenset({
+    "python", "go", "java", "kotlin", "scala", "rust", "swift", "objc",
+})
 
 #: The families whose rows are keyed by a type or module name: a name in any
 #: of their shipped files, or in a file of the reader's own, is not hidden.
@@ -149,6 +169,17 @@ def community_token(name: str) -> str:
 
 
 _TOKEN_RE = re.compile(rf"{TOKEN_PREFIX}[0-9a-f]{{10}}")
+
+
+def is_community_token(name: str) -> bool:
+    """Whether ``name`` is a token this module handed out for a hidden type.
+
+    An analyzer asks it where it turns a receiver's type into the module of a
+    call. A token stands for a library type's whole path and carries no
+    package, import or ``::`` to qualify it by, so the rule that refuses a
+    bare name there (it would assert a module that does not exist) must let
+    a token through as the module itself, or the row types nothing."""
+    return _TOKEN_RE.fullmatch(name) is not None
 
 
 def tokens_in(texts: "Iterable[str]") -> "set[str]":
@@ -169,7 +200,7 @@ def community_type_note(tokens: "Iterable[str]") -> "list[str]":
     if not found:
         return []
     files: "set[str]" = set()
-    for lang in sorted(TOKEN_LANGUAGES):
+    for lang in user_community_languages():
         for name, paths in community_result_types(lang).items():
             if name in found:
                 files.update(path.name for path in paths)
@@ -257,23 +288,42 @@ def _user_community_files(lang: str) -> "list[Path]":
     return found
 
 
+def user_community_languages() -> "list[str]":
+    """The languages a community file in the user's channel gives rows to: the
+    one each file names (by its ``language:`` key or its file name), and the
+    languages that read that one's rows (:data:`ROW_PARENTS`). Sorted."""
+    from hypergumbo_core.catalogue_home import user_channel_files
+    from hypergumbo_core.yaml_catalogs import declares_community, read_catalogue_yaml
+
+    named: "set[str]" = set()
+    for path in user_channel_files("library_signatures"):
+        data = read_catalogue_yaml(path, what=_WHAT)
+        if declares_community(data):
+            language = data.get("language")
+            named.add(language if isinstance(language, str) else path.stem)
+    named.update(child for child, parent in ROW_PARENTS.items() if parent in named)
+    return sorted(named)
+
+
 def hidden_type_tokens(lang: str) -> "dict[str, str]":
     """``type name -> token`` for the names :func:`_layered` hides for ``lang``
-    (module docstring): empty for a language outside :data:`TOKEN_LANGUAGES`
-    and when the user's channel holds no community file for it, without
+    (module docstring): its parent's (:data:`ROW_PARENTS`), whose rows it
+    reads, and those of the community files in the user's channel that apply
+    to ``lang`` itself. Empty when the channel holds no such file, without
     reading a shipped file. Not cached, for the reason :func:`_known_names`
     is not."""
-    if lang not in TOKEN_LANGUAGES:
-        return {}
+    parent = ROW_PARENTS.get(lang)
+    hidden = dict(hidden_type_tokens(parent)) if parent else {}
     given: "set[str]" = set()
     for path in _user_community_files(lang):
         for section in SECTIONS:
             for value in _rows_from(path, section).values():
                 given.update(_result_types(section, value))
     if not given:
-        return {}
+        return hidden
     known = _known_names()
-    return {name: community_token(name) for name in sorted(given) if name not in known}
+    hidden.update((name, community_token(name)) for name in sorted(given) if name not in known)
+    return hidden
 
 
 def _tokenized(section: str, key: str, value: str,
