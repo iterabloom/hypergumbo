@@ -37,6 +37,9 @@ sources:
         - _cmd_policy
         - _cmd_dead_code
         - _cmd_schedule
+        - _cmd_vouch
+        - _cmd_unvouch
+        - _cmd_vouched
         - _cmd_publish
         - _cmd_evidence
         - _cmd_pull

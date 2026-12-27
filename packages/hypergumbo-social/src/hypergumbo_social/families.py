@@ -263,6 +263,6 @@ def stamp_community(text: str) -> str:
     data = _mapping(text)
     stamped: Dict[str, object] = {"provenance": COMMUNITY}
     stamped.update((k, v) for k, v in data.items() if k != "provenance")
-    header = "# Installed by `hypergumbo social pull`. Delete the provenance line\n" \
-             "# below only if you have read these rows and vouch for them.\n"
+    header = "# Installed by `hypergumbo social pull`. `hypergumbo social vouch` shows\n" \
+             "# these rows and, if you say so, makes them count as your own.\n"
     return header + str(yaml.safe_dump(stamped, sort_keys=False, allow_unicode=True))

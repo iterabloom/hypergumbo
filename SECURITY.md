@@ -376,7 +376,8 @@ Prohibited zones (claim: zero unsanitized reach):
 **social-local-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — The `hypergumbo social` commands other than publish, evidence and pull
 (init, whoami, delegate, accept-delegation, follow, unfollow, following,
 refuse, unrefuse, refused, relays, sources, suggest, adopt, unadopt,
-policy, dead-code) open no network connection.
+policy, dead-code, schedule, vouch, unvouch, vouched) open no network
+connection.
 
 **social-local-no-record-send** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Those same commands never reach the social_record_send zone: none of
 them sends a record to a relay.

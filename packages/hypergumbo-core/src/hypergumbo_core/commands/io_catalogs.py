@@ -589,6 +589,7 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
             f"classifies the same call, and a community row never replaces one."
         )
     if named:
+        from ..plugin_commands import vouch_hint
         # ONE line for the set, not one per file: init-catalogs seeds a file
         # per community overlay, and a warning per file on every run is how a
         # notice stops being read.
@@ -596,7 +597,7 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
             f"⚠  {len(named)} I/O overlay(s) declare provenance: community: "
             f"{', '.join(described)}. Their rows can add a detection but never "
             f"count as examined. To vouch for a file, delete its "
-            f"`provenance: community` line.",
+            f"`provenance: community` line.{vouch_hint()}",
             file=sys.stderr,
         )
         for line in withheld_lines:

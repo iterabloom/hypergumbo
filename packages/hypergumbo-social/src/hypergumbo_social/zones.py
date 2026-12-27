@@ -22,7 +22,7 @@ first, as every wrapper in ``hypergumbo_core.safety_zones`` does. The
 self-catalogue declares that call a sanitizer, which makes the function a
 zone sink the analysis records and does not descend through; the sink files
 are ``docs/hypergumbo-self-catalog/social_*_sinks.yaml``. They live here and
-not in core because core may not import, depend on or name this package
+not in core because core may not import or depend on this package
 (``hypergumbo_core.plugin_commands``).
 
 THE BARRIER PROVES NOTHING BY ITSELF: it is a no-op when it runs. What a

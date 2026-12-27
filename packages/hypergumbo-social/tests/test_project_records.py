@@ -625,10 +625,13 @@ def test_a_withdrawn_file_is_left_for_pull_to_judge(social, tmp_path):
     (path,) = [p for p in catalogue_home().rglob(f"{PREFIX}*")
                if p.name.startswith(f"{PREFIX}{ident.public_key_hex[:8]}")]
     path.write_text(path.read_text().replace("provenance: community\n", ""))  # vouched
+    from hypergumbo_social.paths import locked_path
+
+    lists.add_locked(locked_path(), path.name)
     root = tmp_path / "withdrawal"
     root.mkdir()
     write_to_dir(retraction(ident, assertion_sha256(record)), root)
     social("pull", "--from-dir", str(root), terminal=False)
-    assert path.exists()                       # pull's rule today: a vouched file stays
+    assert path.exists()                       # pull's rule: only a locked file stays
     social("unfollow", other.public_key_hex)   # some other list change
     assert path.exists()

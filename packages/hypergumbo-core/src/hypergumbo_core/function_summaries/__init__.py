@@ -251,6 +251,9 @@ def _read_function_summaries(search: Path, search_dir: Optional[Path],
 
     ranked = sorted(((_rank(item), item) for item in loaded),
                     key=lambda pair: pair[0])
+    from ..library_signatures import TOKEN_LANGUAGES, hidden_type_tokens
+    hidden = {name: token for language in sorted(TOKEN_LANGUAGES)
+              for name, token in hidden_type_tokens(language).items()}
     if not include_community:
         ranked = [pair for pair in ranked if pair[0] != 1]
     for rank, (_path, _data, summaries) in ranked:
@@ -260,6 +263,14 @@ def _read_function_summaries(search: Path, search_dir: Optional[Path],
             if rank == 1:
                 summary = replace(summary, community=True)
                 result.setdefault(summary.function, summary)
+                # A summary of a member of a type the analyzers only see as a
+                # token is kept under the token too (``library_signatures``,
+                # "A TYPE NAME ONLY A PULLED FILE GIVES"): the call's node
+                # names the token, so the row as written would match nothing.
+                for name, token in hidden.items():
+                    if summary.function.startswith(name + "."):
+                        twin = token + summary.function[len(name):]
+                        result.setdefault(twin, replace(summary, function=twin))
             else:
                 result[summary.function] = summary
             # Also index by short name (last component)

@@ -96,6 +96,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -123,6 +124,7 @@ __all__ = [
     "Source",
     "add_adopted",
     "add_follow",
+    "add_locked",
     "add_refused",
     "add_relay",
     "add_source",
@@ -130,6 +132,7 @@ __all__ = [
     "is_onion_v3",
     "read_adopted",
     "read_follows",
+    "read_locked",
     "read_offers",
     "read_refused",
     "read_relays",
@@ -139,6 +142,7 @@ __all__ = [
     "record_scheduled_failure",
     "remove_adopted",
     "remove_follow",
+    "remove_locked",
     "remove_refused",
     "remove_relay",
     "remove_source",
@@ -384,6 +388,45 @@ def remove_adopted(path: Path, sha: str) -> None:
         raise ListError(f"{sha} is not adopted")
     _write_table(path, "adopted", [{"hash": a.hash, "basis": a.basis, "day": a.day}
                                    for a in adopted if a.hash != sha])
+
+
+# -- locked ----------------------------------------------------------------
+
+#: The name of a file ``pull`` installed (``pull.installed_name``).
+_INSTALLED_NAME = re.compile(r"\A00-social--[0-9a-f]{8}--[0-9a-f]{8}\.yaml\Z")
+
+
+def read_locked(path: Path) -> List[str]:
+    """The installed files the reader locked, by file name, in the order they
+    were locked. A locked file stays when its author withdraws it; nothing
+    else about it changes, and nothing is locked unless the reader says so."""
+    names = []
+    for row in _read_table(path, "locked"):
+        name = row.get("file")
+        if not isinstance(name, str) or not _INSTALLED_NAME.match(name):
+            raise ListError(f"{path}: {name!r} is not the name of an installed file")
+        names.append(name)
+    return names
+
+
+def add_locked(path: Path, name: str) -> bool:
+    """Lock the installed file ``name``; True if it was not locked before."""
+    if not _INSTALLED_NAME.match(name):
+        raise ListError(f"{name!r} is not the name of an installed file")
+    names = read_locked(path)
+    if name in names:
+        return False
+    _write_table(path, "locked", [{"file": n} for n in [*names, name]])
+    return True
+
+
+def remove_locked(path: Path, name: str) -> bool:
+    """Unlock ``name``; True if it was locked."""
+    names = read_locked(path)
+    if name not in names:
+        return False
+    _write_table(path, "locked", [{"file": n} for n in names if n != name])
+    return True
 
 
 # -- relays ----------------------------------------------------------------

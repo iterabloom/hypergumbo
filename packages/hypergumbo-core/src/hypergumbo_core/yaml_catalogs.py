@@ -343,6 +343,22 @@ def declares_builtin(data: object) -> bool:
     return isinstance(data, dict) and data.get("provenance") == PROVENANCE_BUILTIN
 
 
+#: What a community file says once its reader has vouched for it with a
+#: command (``hypergumbo social vouch`` writes it). TRUSTED LIKE THE READER'S
+#: OWN: every loader asks :func:`declares_community`, which this value does
+#: not satisfy, so its rows replace and grant as the reader's own rows do. It
+#: differs from a file with no provenance line in one place, the frameworks
+#: loader, which ADDS a vouched file's rows to the definition where the
+#: reader's own file replaces it whole (``framework_patterns``): the file
+#: came from someone else and holds a few rows, not a definition.
+PROVENANCE_VOUCHED = "vouched"
+
+
+def declares_vouched(data: object) -> bool:
+    """True when a parsed catalogue file declares ``provenance: vouched``."""
+    return isinstance(data, dict) and data.get("provenance") == PROVENANCE_VOUCHED
+
+
 def declares_community(data: object) -> bool:
     """True when a parsed catalogue file declares ``provenance: community``.
 

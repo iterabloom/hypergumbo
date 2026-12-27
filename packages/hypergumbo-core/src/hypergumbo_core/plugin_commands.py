@@ -12,9 +12,11 @@ that package's, and hypergumbo's own parser never sees it.
 WHY BY ENTRY POINT, AND WHY BEFORE THE PARSER. Some commands must stay out of
 core entirely. ``hypergumbo social`` talks to the onion router, and many of
 the Party's security policies ban software that touches it, so core may not
-import the package, depend on it, or even name it. Discovery by entry point
-keeps every package name out of this module: core reads one group and calls
-what it finds. Dispatching before
+import the package or depend on it. Discovery by entry point keeps that true:
+core reads one group and calls what it finds, and installing core alone
+installs none of it. Core may NAME such a command in a message, and does so
+only when it is installed (:func:`vouch_hint`), which it learns from the
+packages' metadata without loading anything. Dispatching before
 ``build_parser`` keeps an optional command's flags from colliding with the
 root parser's (``--debug``, ``--backend``) or with the did-you-mean refusal
 that treats an unknown first word as a typo.
@@ -26,10 +28,11 @@ them, so installing an optional package can only ever add commands.
 
 from __future__ import annotations
 
+from functools import lru_cache
 from importlib.metadata import entry_points
-from typing import Callable, Collection, List, Optional, Sequence
+from typing import Callable, Collection, FrozenSet, List, Optional, Sequence
 
-__all__ = ["GROUP", "plugin_command"]
+__all__ = ["GROUP", "installed_commands", "plugin_command", "vouch_hint"]
 
 #: The entry-point group optional packages register commands in.
 GROUP = "hypergumbo.commands"
@@ -54,3 +57,31 @@ def plugin_command(
             handler: CommandHandler = ep.load()
             return handler
     return None
+
+
+@lru_cache(maxsize=None)
+def installed_commands() -> FrozenSet[str]:
+    """The command words installed packages registered in :data:`GROUP`.
+
+    Read from the packages' metadata; no entry point is loaded, so asking
+    runs no code of an optional package."""
+    return frozenset(ep.name for ep in entry_points(group=GROUP))
+
+
+#: The command that shows a pulled catalogue file's rows and lets the reader
+#: vouch for it: the registered word, then its subcommand.
+_VOUCH_COMMAND = ("social", "vouch")
+
+
+def vouch_hint() -> str:
+    """One sentence naming the command that vouches for a pulled file, or
+    ``""`` when no installed package registered it.
+
+    A message that tells the reader to vouch for a community file appends
+    this, so a reader who has the command is told of it and a reader who
+    has not is never pointed at a command that does not exist."""
+    word, subcommand = _VOUCH_COMMAND
+    if word not in installed_commands():
+        return ""
+    return (f" For a file a pull installed, `hypergumbo {word} {subcommand}` shows "
+            "its rows and does it for you.")

@@ -128,8 +128,24 @@ Every file `pull` writes carries `provenance: community`, whatever the
 publisher wrote. hypergumbo reads a catalogue file's trust tier from that line:
 community rows can **add** a detection but never count as examined, and they
 never displace a built-in row. A file with no provenance line counts as
-vouched for by you, so `pull` never writes one. If you have read an installed
-overlay and vouch for it, delete its provenance line yourself.
+vouched for by you, so `pull` never writes one.
+
+**Vouching for a pulled file.** `hypergumbo social vouch` lists the files `pull`
+installed, the ones that apply to the current repository first. Pick one, or
+name it by its id: `hypergumbo social vouch <id>`. It shows the file's rows and
+asks once; a yes makes them count as your own.
+
+- `--rows` lets you pick rows; the rest of the file stays community.
+- `hypergumbo social unvouch <id>` undoes it. `hypergumbo social vouched` lists
+  what you vouched for.
+- If the author withdraws a file, `pull` removes it even if you vouched for it,
+  and tells you. `--lock` keeps it; every later `pull` then reminds you that its
+  author withdrew it.
+- A vouched file for a framework hypergumbo already knows adds to that
+  framework's definition. It does not replace it.
+- Until you vouch for a file, a type name that only that file gives is shown as
+  a token such as `community_type_3f9a1c2e7b`, in every command and in node ids
+  (Python today). Vouching brings the name back.
 
 Installed files are named `00-social--<author8>--<assertion8>.yaml` inside the
 family's existing `<family>.d/` directory. Every loader reads every file in
@@ -193,6 +209,9 @@ hypergumbo social suggest [REPO]           # stored assertions that apply here, 
 hypergumbo social adopt HASH [--repo REPO] # install one, whoever signed it
 hypergumbo social unadopt HASH
 hypergumbo social policy                    # the install policy in effect
+hypergumbo social vouch [ID] [--rows] [--lock] [--repo REPO]  # make a pulled file's rows your own
+hypergumbo social unvouch ID                # make it community again
+hypergumbo social vouched                   # the files pull installed, and which you vouched for
 ```
 
 ### What gets installed: follows, adoptions and your policy

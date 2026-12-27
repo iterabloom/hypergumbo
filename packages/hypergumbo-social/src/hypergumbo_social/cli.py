@@ -192,6 +192,24 @@ def _parser() -> argparse.ArgumentParser:
     un = sub.add_parser("unadopt", help="stop installing an adopted assertion")
     un.add_argument("assertion", metavar="HASH")
     sub.add_parser("policy", help="show the install policy in effect")
+    vo = sub.add_parser("vouch", help="trust an installed community file as your own: "
+                                      "shows its rows and asks (terminal only)")
+    vo.add_argument("ident", nargs="?", metavar="ID",
+                    help="the file's id, or any start of it that names one file; "
+                         "without one, pick from a numbered list")
+    vo.add_argument("--rows", action="store_true",
+                    help="vouch for the rows you pick; the rest stays community")
+    vo.add_argument("--lock", action="store_true",
+                    help="also keep the file if its author withdraws it (pull will "
+                         "say so every time)")
+    vo.add_argument("--repo", type=Path, default=Path("."),
+                    help="the list puts files that apply to this repository first "
+                         "(default: the current directory)")
+    uv = sub.add_parser("unvouch", help="make a file you vouched for community again, "
+                                        "and unlock it")
+    uv.add_argument("ident", metavar="ID")
+    sub.add_parser("vouched", help="list the files pull installed, and which you "
+                                   "vouched for or locked")
 
     pl = sub.add_parser("pull", help="install followed authors' overlays")
     src = pl.add_mutually_exclusive_group(required=True)
@@ -350,7 +368,11 @@ def _remove_what_nothing_admits(of_key: Optional[str] = None) -> None:
     record the store no longer holds. A file whose record is not in the store
     and that another key signed is left alone, since nothing here can say who
     admits it, and so is a file whose author withdrew it, which ``pull``
-    judges."""
+    judges. A file of rows picked out of an installed file goes with it.
+
+    A LOCK DOES NOT HOLD HERE. It holds against the author's withdrawal; these
+    are the reader's own acts. The line says so and the lock is dropped with
+    the file, or it would wait for a file of the same name to come back."""
     from hypergumbo_core.safety_zones import user_config_unlink
 
     from .pull import (
@@ -360,6 +382,7 @@ def _remove_what_nothing_admits(of_key: Optional[str] = None) -> None:
         channel,
         install,
         installed_name,
+        original_name,
         standing,
     )
 
@@ -367,6 +390,7 @@ def _remove_what_nothing_admits(of_key: Optional[str] = None) -> None:
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
     refused, withdrawn = _refused(), _withdrawn()
     home = paths.catalogue_home()
+    locked = set(lists.read_locked(paths.locked_path()))
     report = PullReport()
     install(stored, followed, home, report,
             _reasons(standing(stored, withdrawn, refused),
@@ -378,14 +402,23 @@ def _remove_what_nothing_admits(of_key: Optional[str] = None) -> None:
     removed = 0
     for family in accepted_families():
         for path in sorted((home / str(channel(family))).glob(f"{PREFIX}*.yaml")):
-            theirs = signed is not None and path.name.startswith(signed)
-            if (path.name in report.admitted or path.name in left
-                    or not (path.name in judged or theirs)):
+            name = original_name(path.name)
+            theirs = signed is not None and name.startswith(signed)
+            if name in report.admitted or name in left or not (name in judged or theirs):
                 continue
-            vouched = not _still_community(path.read_text(encoding="utf-8"))
+            said = [text for text, holds in (
+                ("you had vouched for it",
+                 not _still_community(path.read_text(encoding="utf-8"))),
+                # The lock names the installed file, not the rows picked out
+                # of it, which sort before it and go with it.
+                ("it was locked, and a lock holds only against its author's withdrawal",
+                 path.name in locked),
+            ) if holds]
             user_config_unlink(path, home)
             removed += 1
-            _out(f"removed   {path}" + (" (you had vouched for it)" if vouched else ""))
+            _out(f"removed   {path}" + (f" ({'; '.join(said)})" if said else ""))
+            if path.name in locked:
+                lists.remove_locked(paths.locked_path(), path.name)
     if not removed:
         _out("no installed file had to go")
 
@@ -1077,6 +1110,7 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         keep,
         merge,
         on_record,
+        original_name,
         reject_foreign,
         standing,
     )
@@ -1131,9 +1165,14 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     reject_foreign(retractions, [*stored.values(), *evidence.values()], report, refused)
     withdrawn = _withdrawn()
     evidence = standing(evidence, withdrawn, refused)
+    locked = lists.read_locked(paths.locked_path())
     install(stored, followed, paths.catalogue_home(), report,
             _reasons(standing(stored, withdrawn, refused), evidence, followed, refused),
-            refused=refused, withdrawn=withdrawn)
+            refused=refused, withdrawn=withdrawn, locked=frozenset(locked))
+    for path in report.removed_locked:
+        # The file is gone, so its lock would otherwise wait for a file of the
+        # same name to come back and hold that one.
+        lists.remove_locked(paths.locked_path(), original_name(path.name))
     if args.scheduled:
         _scheduled_report(report, stored, evidence, withdrawn, followed, refused)
         return EXIT_OK
@@ -1165,20 +1204,172 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
             _out(f"  {line}")
     for path in report.removed:
         _out(f"removed   {path} "
-             + ("(signed by a key you refuse)" if path in report.removed_refused else
-                "(withdrawn by its author)" if path in report.removed_withdrawn else
-                "(no longer followed, adopted or admitted by your policy)"))
-    for path in report.kept_vouched:
-        _out(f"kept      {path} (withdrawn by its author, but you vouched for it)")
+             + ("(signed by a key you refuse" if path in report.removed_refused else
+                "(withdrawn by its author; you had vouched for it"
+                if path in report.removed_vouched else
+                "(withdrawn by its author" if path in report.removed_withdrawn else
+                "(no longer followed, adopted or admitted by your policy")
+             + ("; it was locked, and a lock holds only against its author's withdrawal)"
+                if path in report.removed_locked else ")"))
+    for path in report.kept_locked:
+        _out(f"kept      {path} (WITHDRAWN by its author; it stays only because you "
+             "locked it)")
     for reason in report.rejected:
         _err(f"rejected {reason}")
     if hidden:
         _out(f"{hidden} evidence record(s) from keys you refuse not shown")
+    if report.installed:
+        _out("`hypergumbo social vouch` lists what pull installed, shows a file's rows "
+             "and lets you vouch for it")
     _out(f"{len(report.installed)} installed, {report.unchanged} unchanged, "
          f"{len(report.removed)} removed, {report.not_followed} from authors you do "
          f"not follow, {report.refused} from keys you refuse, "
          f"{len(report.withdrawn)} withdrawn by their authors, "
          f"{len(report.rejected)} rejected")
+    return EXIT_OK
+
+
+def _installed_files() -> List[Any]:
+    from . import vouch
+
+    return vouch.installed(paths.catalogue_home(),
+                           frozenset(lists.read_locked(paths.locked_path())))
+
+
+def _file_line(found: Any) -> str:
+    state = ("vouched" if found.vouched else
+             "some rows vouched" if found.rows is not None else "community")
+    return (f"{found.ident}  {shown_family(found.family)}  signed by {found.author8}  "
+            f"{state}" + ("  LOCKED" if found.locked else ""))
+
+
+def _cmd_vouched(args: argparse.Namespace) -> int:
+    files = _installed_files()
+    for found in files:
+        _out(_file_line(found))
+    if not files:
+        _out("no file installed by `hypergumbo social pull`")
+    return EXIT_OK
+
+
+def _applies_here(repo: Path) -> Set[str]:
+    """The names of the installed files whose record applies to ``repo``, as
+    ``suggest`` decides it; none when ``repo`` is not a directory."""
+    from . import experiment
+    from .applies_to import match
+    from .pull import installed_name
+
+    if not repo.is_dir():
+        return set()
+    deps, languages = experiment.repo_facts(repo)
+    stored, _evidence = _stored()
+    return {installed_name(envelope) for envelope in stored.values()
+            if match(envelope["applies_to"], deps, languages)}
+
+
+def _pick_file(files: List[Any], repo: Path, ask: Callable[[str], str]) -> Optional[Any]:
+    """Put the numbered list and return the file picked, or None for Enter."""
+    here = _applies_here(repo)
+    ordered = sorted(files, key=lambda f: (f.path.name not in here, f.family, f.path.name))
+    _out("Community files pull installed (those that apply to this repository first):")
+    for number, found in enumerate(ordered, 1):
+        _out(f"  {number}. {_file_line(found)}"
+             + ("  applies here" if found.path.name in here else ""))
+    try:
+        answer = ask("Which one? [number, Enter for none] ").strip()
+    except EOFError:
+        answer = ""
+    if not answer:
+        return None
+    if not answer.isdigit() or not 1 <= int(answer) <= len(ordered):
+        raise ValueError(f"{answer!r} is not a number from 1 to {len(ordered)}")
+    return ordered[int(answer) - 1]
+
+
+def _cmd_vouch(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
+    from . import vouch
+    from hypergumbo_core.safety_zones import user_config_unlink
+
+    if not _is_terminal():
+        _err("vouching is a person's decision: run it at a terminal. Nothing was changed")
+        return EXIT_USAGE
+    files = _installed_files()
+    if args.ident is None:
+        candidates = [f for f in files if not f.vouched]
+        if not candidates:
+            _out("no community file left to vouch for" if files else
+                 "no file installed by `hypergumbo social pull`")
+            return EXIT_OK
+        chosen = _pick_file(candidates, args.repo, ask)
+        if chosen is None:
+            _out("nothing vouched for")
+            return EXIT_OK
+    else:
+        chosen = vouch.find(files, args.ident)
+    if chosen.vouched and args.rows:
+        _err(f"{chosen.ident} is vouched for as a whole; `hypergumbo social unvouch "
+             f"{chosen.ident}` first, then pick rows")
+        return EXIT_USAGE
+    text = chosen.path.read_text(encoding="utf-8")
+    rows = vouch.shown_rows(chosen.family, text)
+    _out(f"{_file_line(chosen)}  {chosen.path}")
+    for number, line in enumerate(rows, 1):
+        _out(f"  {number}. {line}")
+    rows_path = chosen.path.with_name(f"{chosen.path.stem}{vouch.ROWS_SUFFIX}.yaml")
+    trusted = chosen.vouched
+    if chosen.vouched:
+        _out("already vouched for")
+    elif args.rows:
+        try:
+            answer = ask("Which rows do you vouch for? [such as 1,3-5 or all; Enter "
+                         "for none] ")
+        except EOFError:
+            answer = ""
+        picks = vouch.parse_picks(answer, len(rows))
+        if picks:
+            user_config_write(rows_path, vouch.rows_text(chosen.family, text, picks))
+            _out(f"vouched for {len(picks)} of {len(rows)} row(s); the rest stays "
+                 f"community. `hypergumbo social unvouch {chosen.ident}` undoes it")
+            trusted = True
+        else:
+            _out("nothing vouched for")
+    elif _confirm(f"Vouch for the {len(rows)} row(s) above? They will count as your "
+                  "own. [y/N] ", ask):
+        user_config_write(chosen.path, vouch.vouched_text(text))
+        if rows_path.is_file():  # the whole file now says what the picked rows said
+            user_config_unlink(rows_path, paths.catalogue_home())
+        _out(f"vouched for. `hypergumbo social unvouch {chosen.ident}` undoes it")
+        trusted = True
+    else:
+        _out("nothing vouched for")
+    if args.lock:
+        if not trusted:
+            _out("not locked: only a file you vouch for can be locked")
+        else:
+            lists.add_locked(paths.locked_path(), chosen.path.name)
+            _out("locked: it stays if its author withdraws it, and every pull will "
+                 "say so when that happens")
+    elif trusted and not chosen.locked:
+        _out("if its author withdraws it, pull removes it (`--lock` would keep it)")
+    return EXIT_OK
+
+
+def _cmd_unvouch(args: argparse.Namespace) -> int:
+    from . import vouch
+    from .families import stamp_community
+    from hypergumbo_core.safety_zones import user_config_unlink
+
+    found = vouch.find(_installed_files(), args.ident)
+    if not found.trusted and not found.locked:
+        _out(f"{found.ident} is a community file already; nothing changed")
+        return EXIT_OK
+    if found.vouched:
+        user_config_write(found.path,
+                          stamp_community(found.path.read_text(encoding="utf-8")))
+    if found.rows is not None:
+        user_config_unlink(found.rows, paths.catalogue_home())
+    lists.remove_locked(paths.locked_path(), found.path.name)
+    _out(f"community again: {found.path}" + ("; unlocked" if found.locked else ""))
     return EXIT_OK
 
 
@@ -1380,6 +1571,8 @@ def _dispatch(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         return _cmd_pull(args, ask)
     if args.cmd == "follow" and args.project and args.key is None:
         return _cmd_follow_project(ask)
+    if args.cmd == "vouch":
+        return _cmd_vouch(args, ask)
     handler = {
         "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
         "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,
@@ -1389,6 +1582,7 @@ def _dispatch(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         "suggest": _cmd_suggest,
         "adopt": _cmd_adopt, "unadopt": _cmd_unadopt, "policy": _cmd_policy,
         "dead-code": _cmd_dead_code, "schedule": _cmd_schedule,
+        "unvouch": _cmd_unvouch, "vouched": _cmd_vouched,
     }[args.cmd]
     return handler(args)
 

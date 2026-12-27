@@ -15,6 +15,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Added
 
 - **The survey says how many of each language's calls it could place.** `metrics.call_resolution` counts call edges per caller language by what is known of the callee: in the repository, in a named module, or unknown.
+- **`hypergumbo social vouch`** shows a pulled file's rows and, on a yes at a terminal, makes them count as your own; `--rows` picks rows, `--lock` keeps the file if its author withdraws it; `unvouch` and `vouched` undo and list.
+- A type name that only a pulled catalogue file gives is replaced by an opaque token in every output and node id (Python for now), until you vouch for the file.
 - A shared frameworks file for an unshipped framework switches on by package use, labelling only that package's names.
 - `social pull --scheduled` for a timer: off until allowed, quiet unless a contradicted key brings new work; `social schedule` prints the timer lines.
 - A scheduled pull that could not fetch is reported once, by the next `social` command run at a terminal.
@@ -54,6 +56,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - The social README covers key files, retractions, the project-key offer and a key's record.
 - `social unfollow`, `refuse` and `unadopt` remove the files they stop admitting at once, not at the next pull.
 - **Behavior map `SCHEMA_VERSION` 0.29.2 → 0.30.0.** An unresolved edge another edge answered moves from `edges` to the new top-level `superseded_stubs`, with the placeholder node only it used; every unresolved edge left in `edges` is a call nobody answered.
+- A frameworks file vouched for with `social vouch` adds to the framework's definition; a file of your own with no provenance line still replaces it.
+- An author's retraction now removes the file from a reader who vouched for it too; only a file the reader locked stays, and every pull says so.
 - **`dead-code-maybe` names what each community framework file you installed keeps alive.** For every file in `frameworks.d` that declares `provenance: community`, the output lists the callables reached only because that file is installed (`community_frameworks` in the JSON, schema 0.8.0; one line per file in the text view), and what those files keep alive together, which two files marking the same function would otherwise hide between them (`community_frameworks_together`). A wrong row that hides real dead code is easy to spot and remove.
 - **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes, and every name is still importable from `hypergumbo_core.cli`.
   - `run_survey` (and its alias `run_behavior_map`) is defined in `hypergumbo_core.commands.survey`.

@@ -136,9 +136,11 @@ class TestCommunityResultTypes:
             "tuple_returns:\n  zz.pair: zq.C, zq.D\n"
             "member_types:\n  zz.Conn.out: zq.E\n"))
         found = community_result_types("python")
-        assert {t for t in found if t.startswith("zq.")} == {
-            "zq.A", "zq.B", "zq.C", "zq.D", "zq.E"}
-        assert all(found[t] == (path,) for t in found if t.startswith("zq."))
+        # No shipped file and no file of the reader's names these types, so
+        # each is listed by the token the analyzer is handed in its place.
+        tokens = {library_signatures.community_token(f"zq.{letter}") for letter in "ABCDE"}
+        assert tokens <= set(found) and not any(t.startswith("zq.") for t in found)
+        assert all(found[t] == (path,) for t in tokens)
 
     def test_a_type_reached_from_one_through_another_row_counts(
             self, home: Path) -> None:
