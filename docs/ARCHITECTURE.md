@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **511** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 194 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **84740** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21266, of which 12075 are functions, methods or classes
-- **347997** edges, test code included, by type:
-  - calls: 192525
-  - contains: 78862
-  - imports: 33300
-  - references: 20924
-  - instantiates: 16256
-  - module_attr_ref: 3482
-  - other: 2648
+- **512** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 195 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **85005** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21346, of which 12125 are functions, methods or classes
+- **349472** edges, test code included, by type:
+  - calls: 193390
+  - contains: 79109
+  - imports: 33488
+  - references: 21068
+  - instantiates: 16274
+  - module_attr_ref: 3484
+  - other: 2659
 
 ## Package Architecture
 
@@ -796,6 +796,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.selection_index`**: Incremental ``block -> tests`` index for coverage-directed test sel...
 - **`hypergumbo_core.selection_log`**: Durable evidence log for the coverage-selection shadow phase.
 - **`hypergumbo_core.selection_shadow`**: Shadow-mode comparison: what coverage WOULD have selected, versus w...
+- **`hypergumbo_core.shared_files_notice`**: One line on the first analysis after shared catalogue files arrived.
 - **`hypergumbo_core.signature_axis`**: The callable-signature axis: what ``Symbol.signature`` is for (ADR-...
 - **`hypergumbo_core.sketch_embeddings`**: Embedding-based utilities for sketch generation.
 - **`hypergumbo_core.slice`**: Graph slicing for LLM context extraction.
@@ -1163,8 +1164,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: ea8bfd1e7d30
-  commit_count: 12195
+  commit: 776c0ca0eb7f
+  commit_count: 12200
   hypergumbo: 11.5.2
   python: 3.12.3
 -->
