@@ -106,14 +106,16 @@ How to use — the full wrapper inventory, by zone:
   result written to the pipe its parent made before the fork
   (``forked_workers``, ``parallel_parity``). Zone-enforced: a descriptor that
   is not a pipe raises.
-- **analyser_backend** — the SCIP indexers (scip-python and scip-typescript run
-  whenever they are installed, rust-analyzer and scip-java only after a yes:
+- **analyser_backend** — the SCIP indexers (scip-python, scip-typescript and
+  scip-go run whenever they are installed, rust-analyzer and scip-java only after a yes:
   ADR-0045 ruling 9), which READ the analysed
   repository and act on it, so they sit outside ``repo_inspection`` (whose
   split trigger is exactly that): :func:`backend_index_scip_python` (static
   inference: runs none of the project's code, though it launches pip and
   python from ``PATH``), :func:`backend_index_scip_typescript` (static
-  inference: launches nothing),
+  inference: launches nothing), :func:`backend_index_scip_go` (static inference:
+  runs none of the project's code, though it launches ``go list`` in the
+  module),
   :func:`backend_index_rust_analyzer`, which EXECUTES the project's
   ``build.rs`` and proc macros, and :func:`backend_index_scip_java`, which
   EXECUTES the project's Maven or Gradle build. One wrapper each, so a claim
@@ -1282,8 +1284,8 @@ def repo_inspect_probe(argv: list[str], **kwargs: Any) -> "subprocess.CompletedP
     repository root (an answer inside it is refused), and ``--version`` runs
     from the filesystem root with that ``PATH``. rust-analyzer,
     scip-python and scip-java go through ``tool_probe.unavailable_reason``;
-    scip-typescript, which also checks ``node``, calls its
-    ``version_answer``. Every caller that analyses a repository passes its
+    scip-typescript, which also checks ``node``, and scip-go, which also
+    asks for ``go``, call its ``version_answer``. Every caller that analyses a repository passes its
     root; the ones that name none (``install-* --check``, ``add-extras``'
     status table) have no repository to keep out; the run's declared root
     (``tool_path.set_analysis_root``) is kept out as well: the repository
@@ -1379,6 +1381,38 @@ def backend_index_scip_typescript(argv: list[str], **kwargs: Any) -> "subprocess
     ``tsconfig.json`` into the project directory. The program launched, and
     the ``node`` it runs, are the caller's resolution outside the repository
     (``tool_path``), and the child's ``PATH`` holds no entry inside it.
+    """
+    _safety_zone_barrier()
+    return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603
+
+
+def backend_index_scip_go(argv: list[str], **kwargs: Any) -> "subprocess.CompletedProcess[Any]":
+    """Run ``scip-go`` over one Go module of the analysed repository.
+
+    SAFETY ZONE: ``analyser_backend``. Reached whenever the scip-go backend
+    runs: it is ON BY DEFAULT once installed
+    (``backend_selection.SCIP_GO_DEFAULT``), and ``--backend tree-sitter``,
+    ``HYPERGUMBO_SCIP_GO=0`` or ``[backends] scip_go = false`` in the user's
+    config.toml turns it off. The analysed repository's own
+    ``.hypergumbo.toml`` may not carry the key (ADR-0045 ruling 3; the
+    registration declares ``starts_programs_in_project``). Static inference:
+    the Go type checker reads the module's Go files and runs none of the
+    project's code, so a run does not ask first.
+
+    It does launch a program of its own: scip-go starts ``go list`` with the
+    module as its directory, to learn which packages the module has. What
+    that ``go`` may do is set by the environment the caller hands over
+    (``hypergumbo_lang_scip_go.invoke.GO_SETTINGS``): ``GOPROXY=off``,
+    ``GOSUMDB=off``, ``GONOPROXY=none``, ``GOVCS=*:off``, ``GOTOOLCHAIN=local``,
+    ``CGO_ENABLED=0``, ``GOFLAGS=-buildvcs=false``, ``GOWORK=off`` and a build
+    cache under hypergumbo's own cache folder. So no module and no toolchain is
+    downloaded, no C compiler and no version-control program is started in
+    the repository, and nothing is written into the repository. This wrapper
+    launches what it is given and adds none of them itself.
+
+    scip-go and the ``go`` it runs are the caller's resolution outside the
+    repository (``tool_path``), and the child's ``PATH`` holds no entry
+    inside it.
     """
     _safety_zone_barrier()
     return subprocess.run(argv, **kwargs)  # noqa: S603  # nosec B603

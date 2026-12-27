@@ -156,9 +156,9 @@ claims:
       Runtime CLI subcommands shell out ONLY through two declared zones.
       By default, through repo_inspection, where every invocation is
       local, read-only, and executes no code originating in the analysed
-      repository, and, on a machine where scip-typescript or scip-python
-      is installed, through analyser_backend for those two indexers, which
-      are on by default (below):
+      repository, and, on a machine where scip-typescript, scip-python or
+      scip-go is installed, through analyser_backend for those three
+      indexers, which are on by default (below):
 
         - git, for cache-key fingerprinting and repo identity
           (rev-parse HEAD, rev-list --max-parents=0 HEAD,
@@ -176,7 +176,8 @@ claims:
           the analysed repository. Runs only when the optional binary is
           installed, found outside the analysed repository.
         - rust-analyzer --version, scip-python --version,
-          scip-typescript --version and scip-java --version, capability
+          scip-typescript --version, scip-go --version and
+          scip-java --version, capability
           probes that read nothing (scip-java's launcher, run for the
           first time, fetches its own jars into Coursier's cache; its
           install steps run it once, so the probe finds them there). NOT indexing requests: rust-analyzer
@@ -227,6 +228,26 @@ claims:
           [backends] scip_typescript = false in the user's config.toml
           or the analysed repository's own .hypergumbo.toml, so a
           repository can turn it on or off for itself.
+        - scip-go index. Static inference by Go's own type checker;
+          runs none of the project's code. It launches go in each
+          module's directory (go list, which reads go.mod and starts
+          Go's compiler for the type information of dependencies). The
+          run's environment keeps that go from downloading (GOPROXY=off,
+          GOSUMDB=off; GONOPROXY=none and GOVCS=*:off, so a GOPRIVATE of
+          the user's sends no module to its version-control host;
+          GOTOOLCHAIN=local, so a go.mod asking for another Go version
+          fetches none), from reading a workspace file (GOWORK=off), from
+          starting a C compiler
+          (CGO_ENABLED=0) and from starting version control
+          (GOFLAGS=-buildvcs=false, in place of the user's own flags).
+          Both scip-go and go are found outside the analysed
+          repository, and scip-go runs in a scratch directory it writes
+          its index into. ON BY DEFAULT when the binary and go are
+          installed; turned off by --backend tree-sitter, by
+          HYPERGUMBO_SCIP_GO=0, or by [backends] scip_go = false in the
+          user's config.toml. The analysed repository's own
+          .hypergumbo.toml may not carry that key (the run refuses the
+          file).
         - scip-java index. EXECUTES the analysed project's Maven or
           Gradle build with a compiler plugin attached: its build
           scripts, the plugins its build declares and the build tool its
@@ -405,7 +426,7 @@ claims:
       install-backend writes ONLY through the install_artifact wrappers,
       which raise on any path outside hypergumbo's own folder
       ($XDG_DATA_HOME/hypergumbo/backends). The installers it starts (npm,
-      coursier, rustup-init) are pointed at that folder; pip writes the
+      go install, coursier, rustup-init) are pointed at that folder; pip writes the
       hypergumbo package to site-packages on its own, and a rustup the user
       already has adds rust-analyzer where it keeps its components.
     constraint:
