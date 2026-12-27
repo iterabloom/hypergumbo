@@ -1,0 +1,21 @@
+Original commit body from adbe33d259f019ce0dcf1c3b575cc3894a73d245:
+
+Adds the two crates.io hosts to `ALLOWED_WEBSITES.md`. One commit, one file. A governance file.
+
+## What changes
+
+- `index.crates.io` (the sparse registry index) and `static.crates.io` (the crate files it points at) are listed, with the reason and a stated scope: read-only GET, for loading a Rust repository under analysis, only on repositories the owner has agreed to, because loading a workspace runs that repository's build scripts and procedural macros.
+- Not listed, on purpose: alternative registries a project may configure, and any host a build script downloads from.
+
+## Why
+
+The rust-analyzer backend loads a workspace through Cargo, which resolves dependencies against the registry index and downloads each crate. Neither host was listed, so a Rust repository with a dependency gave no type-backend result.
+
+## Approval
+
+Approved by the owner on 2026-12-26, in session: asked whether rust-analyzer and scip-java may run repository builds on this machine for the per-language count of calls the map cannot place ("yes I am"), and then "you can add any allowlist entries needed. I approve". Merging governance changes through `auto-pr` without `--gov` is the owner's standing ruling.
+
+## Evidence
+
+- Pre-PR run (`scripts/prepr`): DONE. Line citations, the I/O allowlist check and claims coverage pass; the self-selected test run, 234 passed.
+- The two host names were written from Cargo's documentation of the sparse protocol. Neither was opened before this entry existed, and nothing was fetched from them for this change.
