@@ -19,3 +19,18 @@
     pr_ref:  # cb8b
     description: "OWNER RULING 2026-12-26 (pin 2, part A): yes, do it.\nMECHANISM. SCIP occurrence fields 8 to 11 are typed messages that replace the integer arrays `range` and `enclosing_range`. Core's generated bindings predate them, so they arrive as unknown fields. Only hypergumbo-lang-scip-java reads them (`adopt_typed_ranges` in its translate.py); scip-python, scip-typescript and rust-analyzer hand the parsed index straight to core.\nWHAT A USER SEES. A user's own newer indexer wins over the pinned one. If it writes typed fields only, the first definition raises ValueError in core/scip/index.py (`_span_from_range`), no backend catches it, and the pass is recorded `crashed: ValueError: SCIP range must have 3 or 4 elements; got 0`. If it keeps `range` and moves only `enclosing_range` to typed fields, nothing crashes and the calls inside bodies are silently lost (extents fall back to the name token, core/scip/calls.py `_definition_extent`).\nEXTENT SWEPT. By reading and by decoding the committed recordings: 293 of 293 scip-java occurrences use field 8; 4,597 of 4,597 occurrences of the other three use the old array. NOT CHECKED: no newer release of scip-python, scip-typescript or rust-analyzer was run to see whether it writes typed fields.\nTHE CHANGE. `_TYPED_RANGE_FIELDS`, `_varint_fields` and `adopt_typed_ranges` move to core behind one `read_index(bytes)`; the four translate functions call it. `drop_unplaced_occurrences` stays in scip-java (sharing it would turn a loud failure into a log line).\nMemo and review: ~/hypergumbo_lab_notebook/backend_sharing_memo_12262026.md.\nCLOSE WHEN: for each of the four backends a test translates one recorded index twice, once as recorded and once with every position re-encoded into the other form (typed fields only), and gets the same symbols and edges; and a test for the case where only `enclosing_range` is typed shows the calls inside bodies are kept."  # cb8b
     fields: {}  # cb8b
+- op: update  # 29ac
+  at: '2026-12-27T05:41:34Z'  # 29ac
+  by: agent  # 29ac
+  actor: jgstern_agent  # 29ac
+  clock: 2  # 29ac
+  nonce: 29ac  # 29ac
+  set:  # 29ac
+    status: done  # 29ac
+- op: discuss  # bc17
+  at: '2026-12-27T05:41:34Z'  # bc17
+  by: agent  # bc17
+  actor: jgstern_agent  # bc17
+  clock: 3  # bc17
+  nonce: bc17  # bc17
+  message: "Merged in PR #2824. Closed on the CLOSE WHEN line.\n\nEVIDENCE, on dev b944e7f93 (tests re-run after the merge, 208 passed in the run that held them):\n- Each backend translates a recording in both forms to the same records: test_the_typed_form_translates_to_the_same_records in the rust-analyzer, scip-python and scip-typescript packages' test_*_position_forms.py (recorded as arrays, re-encoded typed); test_the_array_form_translates_to_the_same_records in scip-java's (recorded typed, re-encoded as arrays).\n- Only `enclosing_range` typed: test_typed_enclosing_ranges_alone_translate_to_the_same_records in the same three packages, and core's test_scip_read_index.py::test_a_typed_enclosing_range_keeps_the_calls_inside_the_body.\n- The crash the item names: core's test_a_typed_only_index_gives_symbols_where_the_plain_parse_raises.\n\nNOT ASSERTED:\n- That any shipped release of scip-python, scip-typescript or rust-analyzer writes the typed form. None was run; this guards a case nobody has observed.\n- scip-java has no test of its own for the enclosing-range-only case (its recordings are typed throughout); core's test covers the shared reader it calls.\nRESIDUAL: none."  # bc17
