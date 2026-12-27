@@ -151,8 +151,8 @@ installs. Its inputs:
 
 Everything installed is still stamped `provenance: community` (ADR-0061),
 however much evidence it has. The policy decides what enters the community
-tier, not whether something is vouched for; only the user vouches, by editing
-the file. A community framework file can remove `dead-code-maybe` candidates
+tier, not whether something is vouched for; only the user vouches ("Vouching
+is a command", below). A community framework file can remove `dead-code-maybe` candidates
 (it marks functions as entrypoints), which ADR-0061's withholding was not
 measured against; see "Found while answering" below.
 
@@ -934,3 +934,45 @@ fetch: no source ships, so they had to find a URL and add it. The owner asked
     config folder (owner's ruling, 2026-12-27): an analysis writes nothing in
     the reader's config. The cost is that the line is said again, for the
     last batch, after the cache folder is cleared.
+
+### Vouching is a command (owner's ruling, 2026-12-26)
+
+A reader used to vouch for a pulled file by opening it and deleting its
+`provenance: community` line. The ruling asked for something safe, powerful
+and light on decisions. As built:
+
+- **`hypergumbo social vouch <id>`** shows the file's rows in plain, printable
+  form, asks once, and on a yes rewrites the line to `provenance: vouched`.
+  The whole file is the default. Its rows then count as the reader's own. A
+  vouched frameworks file ADDS to the framework's definition, where a file the
+  reader wrote replaces it: nobody who vouches for one pulled row means to
+  discard the rest.
+- **With no id** the command lists the community files installed, the ones for
+  the repository at hand first, and takes a number. An id is the first eight
+  hex digits of the assertion's hash, which are in the file's name; any prefix
+  that names one file is accepted.
+- **`--rows`** vouches for the rows picked and leaves the rest community. They
+  go into a second file beside the original, which stands and falls with it,
+  so a withdrawal reaches rows a reader picked out.
+- **`--lock`** keeps the file when its author withdraws it. It is never the
+  default, it holds only against a withdrawal (unfollowing or refusing the
+  author still removes the file), and every pull says again that the author
+  withdrew it.
+- **`social unvouch <id>`** undoes any of it; **`social vouched`** lists every
+  installed file with its state.
+- **Only at a terminal.** Vouching turns text someone else wrote into rows
+  that can change a verdict, so it is a person's decision: the command refuses
+  where no person is at both ends, and has no flag that answers for them. An
+  agent that reads a hint in a command's output cannot vouch for the reader.
+- **Where output stands in for a community file's text** (a token for a type
+  name, a count of withheld grants or of rows not applied), the message gives
+  the whole command with the file's id, `hypergumbo social vouch bbbbbbbb`, up
+  to three of them, then a count and `hypergumbo social vouched`. The id is
+  hex that a pull computed, so the command holds no text of the file's author.
+  Core writes the sentence and names the command only when the package is
+  installed (`plugin_commands.vouch_hint`).
+
+A file whose line was deleted by hand is still the reader's own, as before the
+command existed. For a frameworks file that means it replaces the shipped
+definition, and the social commands list it as community; audit-findings 0036
+records both as defects to settle.
