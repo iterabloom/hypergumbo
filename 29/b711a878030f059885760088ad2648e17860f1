@@ -1,0 +1,67 @@
+Original commit body from f65057705955add6703208b24f6e9a4df859be26:
+
+The owner's rulings of 2026-12-26 and 2026-12-27 on trusting a pulled catalogue file, built in the sharing package, in core's catalogue loaders and in eight analyzers. Three commits, in one pull request so that they pass one gate together.
+
+Addresses INV-naliv-lisum-zazag-lumat-zizib-holin-mijub-hohiz.
+
+## 1. Vouching for a pulled file, with a command
+
+Until now a reader vouched for a pulled file by deleting its `provenance: community` line by hand.
+
+- `hypergumbo social vouch [ID]` shows the file's rows and asks once, at a terminal only. A yes writes `provenance: vouched` in place of the line. With no id it lists the files left to vouch for.
+- `--rows` picks rows: they go into a second file beside the first, and the rest stays community.
+- `--lock` also keeps the file if its author withdraws it.
+- `unvouch ID` undoes it; `vouched` lists the installed files.
+- Core treats a vouched file as the reader's own in every family but one: a vouched `frameworks` file ADDS its rows to the framework's definition, where a file of the reader's own replaces the definition (ruled 2026-12-26: it came from someone else and holds a few rows).
+- Core names the command in its messages only when an installed package registered it. It reads the installed packages' entry-point metadata and imports nothing. One new reviewed entry on the I/O allowlist for that read.
+
+## 2. A withdrawal wins
+
+The first rule kept a withdrawn file for a reader who had vouched for it. Now the file goes from every reader, and `pull` says the reader had vouched for it. Only a locked file stays, and every pull says again that its author withdrew it. A lock answers the author's withdrawal only: unfollowing or refusing the key removes the file at once and the command says the lock did not hold. Rows picked out of a file follow it.
+
+## 3. A type name only a pulled file gives is a token
+
+A signature row's value is a type name of its author's choosing. It became the module of every call on a receiver the row types, so it reached node ids, the survey and command output: a stranger's text on a terminal.
+
+- The loader hands such a name to the analyzer as `community_type_<10 hex>`. A name hypergumbo ships, or one in a file of the reader's own, keeps its name.
+- A key owned by a hidden type is rewritten the same way, and the I/O, function-summary and taint loaders register a community row keyed by such a type under the token too, so a pulled library's rows still find its calls.
+- `io-boundaries` and `verify-claims` print one note saying what the tokens are and which files give the names.
+- Vouching brings the names back.
+
+## 4. The token rule covers every language (second commit)
+
+The first commit replaces a pulled type name for the languages on a list, and the list holds Python. The plan named six more analyzers. Both were the wrong shape: a shared signatures file may name any language hypergumbo knows, and every analyzer reads its rows from the one loader. With the first commit alone, a community file with `language: scala` puts its author's type name in the survey; Scala reads Java's rows, has no file of its own, and was on nobody's list.
+
+- **The name is replaced in every language**, at the loader. A language that reads another's rows (kotlin and scala read java's) gets them already replaced, and its own hidden names include its parent's.
+- **Whether the row still types its receiver is per analyzer.** A token has no package, import or `::` path to qualify it by, so the analyzer must take it as the module itself. Go, Java, Kotlin, Scala and Rust are changed for that (a few lines each); Swift and Objective-C already did.
+- **One test file per language** shows it through a survey, from the row to the node id, with the vouched file as the control arm. A test holds the list of languages to the files, and a core test replaces the name for every known language at the loader.
+- **The cost:** in a language outside those eight, a pulled row that gives a new type no longer types its receiver until the reader vouches for the file. Before, it typed it and printed the author's name.
+
+## 5. The first analysis after shared files arrived says how many, once (third commit)
+
+A pull, often a scheduled one that prints nothing, changes what the next analysis reports. The analysis prints one stderr line with the count (decision 8 of 2026-12-26).
+
+- `social pull` calls core to leave a note in the reader's config folder: a batch and a count. Files that arrive before the line is said join the batch.
+- The analysis records the batch it said in its cache folder (ruled 2026-12-27), so an analysis still writes nothing in the config folder. The line is said again, for the last batch, after the cache is cleared.
+- Core imports nothing of the sharing package and names `hypergumbo social vouched` only when it is installed.
+- The README's scheduled-pulls paragraph gets the sentence the owner approved for this.
+
+## Evidence
+
+`PREPR_FINAL=1 PREPR_SELF_CLAIMS=1 scripts/prepr` on the three commits (verdict DONE, 2026-12-27 15:09Z), then rebased onto dev, which had gained one documentation commit (`ALLOWED_WEBSITES.md`) since:
+
+- self-selected tests: 56,123 passed, 13 skipped, 31 xfailed
+- typed self-map: PASS (self-tree validation, test-only reachability; Python method calls typed 14,437 of 14,612)
+- self-claims: 37 unchanged
+- every package alone: ten packages at 100% coverage
+- `tests/` and `packages/hypergumbo/tests`: 3,814 passed, 3 skipped
+- `check-io-allowlist` OK (409 sites in 351 entries), `check-claims-coverage` OK, line citations 0 off
+
+The first run of the same gate failed 2 tests, both fixed in the commits they belong to: a pull test that expected a pulled Go type name where a token now stands, and `check-allowlist-commands`, because the new-files line makes `cache_write` and `installed_commands` reachable from every analysis command and their allowlist entries had not said so.
+
+## Not in this pull request
+
+- `sketch`, `explain` and the other commands print a token without the note that says what it is.
+- A type the analysed repository itself names (a declared type, a constructor) is typed from the repository's text; a community row keyed by that type then matches only through the token and does not apply.
+- Go's I/O, summary and taint rows are keyed by import path and its signature rows by package name. Whether a community I/O row for a hidden Go type is registered under the token was not checked.
+- The sharing package's README no longer says "(Python today)".
