@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **510** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 193 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **84642** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21219, of which 12040 are functions, methods or classes
-- **347470** edges, test code included, by type:
-  - calls: 192595
-  - contains: 78612
-  - imports: 33150
-  - references: 20782
-  - instantiates: 16211
-  - module_attr_ref: 3475
-  - other: 2645
+- **511** Python modules: 161 in the language packages, of which 124 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 194 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **84740** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21266, of which 12075 are functions, methods or classes
+- **347997** edges, test code included, by type:
+  - calls: 192525
+  - contains: 78862
+  - imports: 33300
+  - references: 20924
+  - instantiates: 16256
+  - module_attr_ref: 3482
+  - other: 2648
 
 ## Package Architecture
 
@@ -282,13 +282,13 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
-| `Symbol` | class | 2444.7 | hypergumbo_core/ir.py |
+| `Symbol` | class | 2449.5 | hypergumbo_core/ir.py |
 | `node_text` | function | 1867.5 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1207.0 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
 | `iter_tree` | function | 1083.2 | hypergumbo_core/tree_walk.py |
-| `Edge` | class | 978.3 | hypergumbo_core/ir.py |
+| `Edge` | class | 982.6 | hypergumbo_core/ir.py |
 | `AnalysisRun` | class | 897.8 | hypergumbo_core/ir.py |
 | `FileAnalysis` | class | 743.2 | hypergumbo_core/analyze/base.py |
 | `make_symbol_id` | function | 730.3 | hypergumbo_core/analyze/base.py |
@@ -777,6 +777,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.runtime_coherence`**: Runtime corpus-based coherence check for the ADR-0023 edge-type axis.
 - **`hypergumbo_core.rust_analyzer_install`**: Installer + availability helpers for the ``rust-analyzer`` binary (...
 - **`hypergumbo_core.safety_zones`**: Hypergumbo's internal write wrappers — declare each write's safety ...
+- **`hypergumbo_core.same_site`**: Which of a stub's call lines a second producer's edge answers (ADR-...
 - **`hypergumbo_core.scip.calls`**: SCIP ``Occurrence`` → hypergumbo call-edge translation shim.
 - **`hypergumbo_core.scip.descriptor`**: Parser for Sourcegraph SCIP symbol strings.
 - **`hypergumbo_core.scip.edges`**: SCIP ``Index`` → hypergumbo ``Edge`` translation shim (WI-mafut Pha...
@@ -1162,8 +1163,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 0f90ac331bc2
-  commit_count: 12184
+  commit: ea8bfd1e7d30
+  commit_count: 12195
   hypergumbo: 11.5.2
   python: 3.12.3
 -->
