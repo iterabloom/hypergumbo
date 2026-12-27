@@ -3,7 +3,7 @@
 
 The serve module provides a Starlette application with a /health endpoint,
 PID file management for --stop/--status, and uvicorn integration.
-Bind to 127.0.0.1 only for security (external access via Tor/native app).
+Bind to 127.0.0.1 only for security (external access via the onion router/native app).
 """
 from __future__ import annotations
 

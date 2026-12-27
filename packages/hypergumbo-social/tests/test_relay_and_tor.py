@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The relay program, the SOCKS5 client, and publish --via-tor end to end in-process."""
+"""The relay program, the SOCKS5 client, and publish --via-onion end to end in-process."""
 
 from __future__ import annotations
 

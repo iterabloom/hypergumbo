@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Packaging hygiene: core stays Tor-free, imports do nothing, no onion constants."""
+"""Packaging hygiene: core stays free of the onion router, imports do nothing, no onion constants."""
 
 from __future__ import annotations
 

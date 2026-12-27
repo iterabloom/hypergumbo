@@ -29,7 +29,7 @@ TWO DESTINATIONS.
   source, whose own review process takes it from there. Re-publishing the same
   overlay is a no-op.
 * :func:`send_via_tor` POSTs it to ``http://<onion>/envelope`` on every relay in
-  the user's relay list, through the local tor daemon's SOCKS port. One
+  the user's relay list, through the local onion router's SOCKS port. One
   connection per relay, each with its own stream-isolation credentials, so each
   relay gets its own circuit; no persistent connection, no retry loop, no
   polling. A relay that refuses or cannot be reached is reported and the rest

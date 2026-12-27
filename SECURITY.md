@@ -90,7 +90,7 @@ position are enumerated by reading, not by this claim (0032 §5).
 **repo-content-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach a network send, with
 one stated exception. It exists only when the optional hypergumbo-social
 package is installed, and only when you run it: `hypergumbo social
-evidence dead-code REPO ... --via-tor` sends one signed record through
+evidence dead-code REPO ... --via-onion` sends one signed record through
 the declared social_record_send zone, after showing you the exact record
 and asking you to confirm. What in that record depends on REPO: the
 counts of dead-code candidates before and after (none at `minimal`
@@ -420,8 +420,8 @@ Prohibited zones (claim: zero unsanitized reach):
 - ``subprocess``
 
 **social-send-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social publish` and `social evidence` reach the network only through
-the social_record_send zone, and only with --via-tor: one signed record,
-which you were shown, to each relay in your list, through Tor's SOCKS
+the social_record_send zone, and only with --via-onion: one signed record,
+which you were shown, to each relay in your list, through the onion router's SOCKS
 proxy. The wrapper refuses a record whose signature does not verify and
 an address that is not a v3 onion address.
 
@@ -524,8 +524,8 @@ The commands that run pip (`install-backend`, `install-embeddings`, `uninstall-e
 
 `pip install hypergumbo` does not install it, and it is not released yet. If you install it, `hypergumbo social` gains commands, and some of them use the network. None runs unless you invoke it. Checked against the code on 2026-12-25:
 
-- `social publish --via-tor` and `social evidence dead-code REPO --via-tor` send one signed record, shown to you first, to each relay in your list, through Tor's SOCKS proxy (127.0.0.1:9050 unless you give `--socks`). An evidence record carries counts of dead-code candidates in REPO (none, rounded or exact, by the disclosure level you choose) and which of the assertion's own conditions REPO meets. The program puts no file name, path, symbol name or source text of REPO in it.
-- `social pull` runs `git clone` and `git fetch` over HTTPS against each mirror and Git source you listed. That does not go over Tor: those hosts see your IP address.
+- `social publish --via-onion` and `social evidence dead-code REPO --via-onion` send one signed record, shown to you first, to each relay in your list, through the onion router's SOCKS proxy (127.0.0.1:9050 unless you give `--socks`). An evidence record carries counts of dead-code candidates in REPO (none, rounded or exact, by the disclosure level you choose) and which of the assertion's own conditions REPO meets. The program puts no file name, path, symbol name or source text of REPO in it.
+- `social pull` runs `git clone` and `git fetch` over HTTPS against each mirror and Git source you listed. That does not go over the onion router: those hosts see your IP address.
 - `social dead-code` and `social evidence dead-code` run `hypergumbo dead-code-maybe` on the directory you name, as a child process.
 - `hypergumbo-social-relay` is a server program for people who run a relay. The self-claims check does not cover it.
 - The self-claims check does cover the commands (the `social-*` claims above), and the package's README lists what each command sends.

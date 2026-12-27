@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Fetching relay mirrors and Git sources: whole git repositories, over HTTPS,
-never over Tor.
+never over the onion router.
 
 ONE PATH FOR BOTH. A Git source (``sources.toml``) is an ordinary repository
 that holds signed records at the paths a relay's mirror does, with no relay
@@ -12,8 +12,8 @@ here pushes.
 WHOLE MIRRORS ONLY. A reader clones a relay's mirror once and fetches it after
 that, always the whole repository and never one author's path, so the fetch
 says nothing about whom the reader follows. This is also why reads do not need
-Tor: what a reader downloads is the same for every reader. Clones are cached
-under ``$XDG_CACHE_HOME/hypergumbo/social/mirrors/<sha256(url)[:16]>/``. A
+the onion router: what a reader downloads is the same for every reader. Clones are
+cached under ``$XDG_CACHE_HOME/hypergumbo/social/mirrors/<sha256(url)[:16]>/``. A
 clone is made beside its place, as ``.partial``, and renamed into it; that
 rename, and the removal of a ``.partial`` an earlier run left, are core's
 ``cache_rename`` and ``cache_rmtree``, which refuse any path outside

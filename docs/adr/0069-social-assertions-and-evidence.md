@@ -783,7 +783,7 @@ format stays version 1.
 
 Found when the package was first judged on the typed map of the tree: with it
 in scope, "data the analysed repository chose does not reach a network send"
-read violated, and rightly. `social evidence dead-code REPO --via-tor` sends a
+read violated, and rightly. `social evidence dead-code REPO --via-onion` sends a
 record derived from REPO: the counts section 3 defines, and which of the
 assertion's conditions REPO meets. The package's README said at the time that
 nothing from an analysed repository is ever sent.
@@ -799,7 +799,7 @@ As built:
 
 - `hypergumbo_social/zones.py` holds the only functions of the package (the
   relay aside) that send or launch, one zone each: `social_record_send` (one
-  signed record to a relay's onion address through Tor's SOCKS proxy),
+  signed record to a relay's onion address through the onion router's SOCKS proxy),
   `social_nested_run` (hypergumbo's own `dead-code-maybe` as a child) and
   `social_mirror_fetch` (git cloning or fetching a mirror). Each refuses,
   before it sends or launches, whatever is outside its bound: a record whose

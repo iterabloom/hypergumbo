@@ -24,7 +24,7 @@ Machine-readable per ADR-0048 §A3.
   change achieved parity WITH and is measured only by the removal proof in
   `RESULT-removal.md`
 - cohort: 11 repositories, 364 MB, 35 measured DNS call sites — torsocks,
-  passt, webtunnel, robyn, redis, qemu-skiboot, nova, powerdns, tor, vault,
+  passt, webtunnel, robyn, redis, qemu-skiboot, nova, powerdns, the onion router, vault,
   django. Chosen by MEASURED call-site count over 273 corpus repositories
   (61 have at least one), not by familiarity
 - claim_set: the seven generic taint claims, verbatim

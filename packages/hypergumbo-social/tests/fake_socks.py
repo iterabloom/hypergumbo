@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""An in-process SOCKS5 proxy standing in for tor's SOCKS port.
+"""An in-process SOCKS5 proxy standing in for the onion router's SOCKS port.
 
 It answers username/password auth and CONNECT-by-host-name, records what it was
 asked, and forwards every CONNECT to one local target (the relay under test)

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
-# Tor onion service configuration for htrac serve (ADR-0019)
+# Onion service configuration for htrac serve (ADR-0019)
 #
 # This configures a v3 onion service that forwards connections to the
 # htrac serve local listener. The server never exposes a public IP,
-# opens inbound ports, or requires DNS — Tor handles all routing.
+# opens inbound ports, or requires DNS — the onion router handles all routing.
 #
 # Install: append this to /etc/tor/torrc (or include via %include)
-# Then: sudo systemctl restart tor
+# Then: restart the onion router's service
 # Get address: sudo cat /var/lib/tor/htrac-serve/hostname
 
 # --- htrac onion service ---
@@ -27,7 +27,7 @@ HiddenServicePort 7380 127.0.0.1:7380
 # 2. Create authorized_clients file:
 #    echo "descriptor:x25519:<base32-pubkey>" > /var/lib/tor/htrac-serve/authorized_clients/client.auth
 #
-# 3. Give the client their private key (for Tor Browser or Orbot):
+# 3. Give the client their private key (for the onion router's browser, or Orbot):
 #    <onion-address>:descriptor:x25519:<base32-privkey>
 #
 # Uncomment the next line to require client authorization:

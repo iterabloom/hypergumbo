@@ -7,10 +7,10 @@ without revealing who you are or what code you run.
 
 This is an **optional** package. `hypergumbo-core` does not depend on it,
 import it or name it; installing it adds the `hypergumbo social` command
-through an entry point. Many workplaces ban software that talks to Tor, and
+through an entry point. Many workplaces ban software that talks to the onion router, and
 keeping this package separate keeps hypergumbo itself usable there.
 
-**Status: pre-alpha.** Nothing here has been run against the real Tor network.
+**Status: pre-alpha.** Nothing here has been run against the real onion router network.
 
 ## How it works
 
@@ -29,7 +29,7 @@ keeping this package separate keeps hypergumbo itself usable there.
 - **Publishing.** `hypergumbo social publish overlay.yaml --family frameworks --applies-to package:pypi:django:>=4`
   checks the overlay with that family's own loader, runs gitleaks over the
   text that would be signed, shows you that exact text and the statement you
-  sign with it, asks before going on, signs it, and sends it **over Tor** to
+  sign with it, asks before going on, signs it, and sends it **over the onion router** to
   every relay in your relay list. A gitleaks finding refuses, naming the rule
   and the line; so does a missing gitleaks (`hypergumbo install-gitleaks`),
   unless you pass `--without-secret-scan`.
@@ -54,7 +54,7 @@ keeping this package separate keeps hypergumbo itself usable there.
   hypergumbo's shipped catalogue data ([LICENSING.md](../../LICENSING.md)).
   Relays accept no other license.
 - **Relays.** A relay is a small program anyone can run
-  (`hypergumbo-social-relay`) behind a Tor onion service. It checks each
+  (`hypergumbo-social-relay`) behind an onion service. It checks each
   envelope, keeps it in a git repository, commits in batches (hourly by
   default) and pushes the repository to an ordinary git host: its mirror.
 - **Reading.** `hypergumbo social pull` clones or fetches **every** listed
@@ -69,14 +69,14 @@ keeping this package separate keeps hypergumbo itself usable there.
 
 ## Network behaviour: everything this package sends, and to where
 
-Nothing happens at install or import time: no network, no Tor, no key
+Nothing happens at install or import time: no network, no onion router, no key
 generation, no files written. Every action below happens only when you run the
 command named.
 
 | Command | Sends | To | Over |
 |---|---|---|---|
-| `social publish --via-tor` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, your role (and, for an agent key, the delegations to its person), the parent hashes, where it applies (`--applies-to`), the attestation hash and a signature | Each relay in your relay list (`social relays list`) | Tor, through your local `tor` daemon's SOCKS port (SOCKS5 with the host name resolved by Tor) |
-| `social evidence dead-code REPO ... --via-tor` | One signed evidence record, shown to you in full before you confirm. About REPO it carries: at `minimal` nothing; at `quantitative` and `contextual` the candidate counts rounded into buckets; at `sanitized` and `full` the exact counts; from `contextual` up, which of the assertion's own conditions REPO meets; at `full` the repository URL and commit you gave | Each relay in your list | Tor |
+| `social publish --via-onion` | One signed envelope: the overlay file **you named**, your public key, the family name, the UTC day it was signed (no time of day), the license id, your role (and, for an agent key, the delegations to its person), the parent hashes, where it applies (`--applies-to`), the attestation hash and a signature | Each relay in your relay list (`social relays list`) | The onion router, through your local onion router daemon's SOCKS port (SOCKS5 with the host name resolved by the onion router) |
+| `social evidence dead-code REPO ... --via-onion` | One signed evidence record, shown to you in full before you confirm. About REPO it carries: at `minimal` nothing; at `quantitative` and `contextual` the candidate counts rounded into buckets; at `sanitized` and `full` the exact counts; from `contextual` up, which of the assertion's own conditions REPO meets; at `full` the repository URL and commit you gave | Each relay in your list | The onion router |
 | `social pull` | A git clone or fetch request (nothing about you or whom you follow: the whole mirror is fetched) | Each mirror URL in your relay list and each Git source you listed (`social sources list`) | HTTPS (or `file://` for local tests) |
 | `social publish --to-dir`, `social pull --from-dir` | Nothing | A local directory | No network |
 | `social evidence dead-code ... --to-dir`, `social dead-code` | Nothing | A local directory, or nowhere | No network |
@@ -86,10 +86,10 @@ What is **never** sent: any file name, path, symbol name or source text from a
 repository you analyse, any survey, sketch or behavior map, your follow list,
 your relay list, your list of Git sources, your private key, any file other
 than the one overlay you named, and your IP address to a relay (publishing only
-goes over Tor). The one thing derived from a repository you analyse that can be
+goes over the onion router). The one thing derived from a repository you analyse that can be
 sent is what an evidence record carries, listed in the table above, and only
 when you run `social evidence dead-code` and confirm the record it shows you.
-Reading does not go over Tor: the host of a mirror or Git source sees your IP
+Reading does not go over the onion router: the host of a mirror or Git source sees your IP
 address, as with any `git clone`.
 
 No relay address, mirror URL or Git source ships in this package: there is no
@@ -158,9 +158,9 @@ hypergumbo social sources list
 hypergumbo social init --agent              # an agent key, for a person to delegate to
 hypergumbo social delegate AGENT_KEY [--days N] [--out FILE]
 hypergumbo social accept-delegation FILE
-hypergumbo social publish FILE --family F --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-tor) [--yes] [--socks HOST:PORT] [--without-secret-scan]
+hypergumbo social publish FILE --family F --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-onion) [--yes] [--socks HOST:PORT] [--without-secret-scan]
 hypergumbo social pull (--from-dir DIR | --from-git)
-hypergumbo social evidence dead-code REPO --assertion HASH --disclosure LEVEL [--seeds VIEW] (--to-dir DIR | --via-tor) [...]
+hypergumbo social evidence dead-code REPO --assertion HASH --disclosure LEVEL [--seeds VIEW] (--to-dir DIR | --via-onion) [...]
 hypergumbo social dead-code REPO [--seeds VIEW] [--format json]  # what your community files change
 hypergumbo social suggest [REPO]           # stored assertions that apply here, with evidence
 hypergumbo social adopt HASH [--repo REPO] # install one, whoever signed it
@@ -291,7 +291,7 @@ git commit
 ```
 
 `--to-dir` needs no relay and sends nothing. Everything else is as for
-`--via-tor`: the overlay is checked, scanned with gitleaks, shown to you with
+`--via-onion`: the overlay is checked, scanned with gitleaks, shown to you with
 the statement you sign, and written only if you agree.
 `social evidence dead-code ... --to-dir path/to/checkout` does the same for an
 evidence record.
@@ -299,7 +299,7 @@ evidence record.
 Contributing this way is **not anonymous**: your commit carries your Git name
 and email address, and a pull request your account on the forge, next to your
 public key. That links the key to you everywhere else it is used. Use a separate
-key, or `--via-tor`, if that matters to you.
+key, or `--via-onion`, if that matters to you.
 
 ## Running a relay
 
@@ -307,9 +307,10 @@ key, or `--via-tor`, if that matters to you.
 hypergumbo-social-relay --repo /srv/hg-relay --port 8080 --mirror-remote origin
 ```
 
-1. Install `tor` and add an onion service that forwards port 80 to the relay's
-   local port (`HiddenServiceDir` / `HiddenServicePort 80 127.0.0.1:8080` in
-   `torrc`). Bind the relay to `127.0.0.1` only (the default).
+1. Install the onion router from your system's packages and add an onion
+   service that forwards port 80 to the relay's local port (`HiddenServiceDir` /
+   `HiddenServicePort 80 127.0.0.1:8080` in its configuration file). Bind the
+   relay to `127.0.0.1` only (the default).
 2. **Back up the onion service's key directory** (`HiddenServiceDir`). It is
    your relay's address; losing it means every client has to re-add you.
 3. Create the git repository and set its mirror remote
@@ -328,13 +329,13 @@ hypergumbo-social-relay --repo /srv/hg-relay --port 8080 --mirror-remote origin
    interval, never once per upload, so commit times do not reveal upload
    times. It never records a client address.
 
-Consider running a Tor relay too: a hypergumbo relay uses the Tor network, and
+Consider running an onion router relay too: a hypergumbo relay uses the onion router's network, and
 volunteer relays are what keep it running.
 
-## Testing against a private Tor network
+## Testing against a private onion router network
 
 `scripts/chutney-roundtrip.sh` in this package runs two relays as onion
 services in a chutney network on localhost and publishes through it. It needs
-the `tor` binary (`sudo apt install tor`) and a clone of
+the onion router (install it from your system's packages) and a clone of
 `https://github.com/torproject/chutney` pinned to the commit named in the
 script. Never `pip install chutney`: that name on PyPI is an unrelated project.

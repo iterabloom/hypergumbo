@@ -38,7 +38,7 @@ __all__ = ["main"]
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE = 0, 1, 2
 
-#: tor's own default SOCKS port on the local machine (not a relay address).
+#: the onion router's own default SOCKS port on the local machine (not a relay address).
 DEFAULT_SOCKS = "127.0.0.1:9050"
 
 
@@ -52,10 +52,10 @@ def _socks(text: str) -> Tuple[str, int]:
 def _destination(p: argparse.ArgumentParser) -> None:
     dest = p.add_mutually_exclusive_group(required=True)
     dest.add_argument("--to-dir", type=Path, help="write the record under this directory")
-    dest.add_argument("--via-tor", action="store_true",
-                      help="send to every relay in your relay list over Tor")
+    dest.add_argument("--via-onion", action="store_true",
+                      help="send to every relay in your relay list over the onion router")
     p.add_argument("--socks", type=_socks, default=_socks(DEFAULT_SOCKS),
-                   help=f"tor's SOCKS port (default {DEFAULT_SOCKS})")
+                   help=f"the onion router's SOCKS port (default {DEFAULT_SOCKS})")
     p.add_argument("--timeout", type=float, default=120.0)
     p.add_argument("--yes", action="store_true", help="do not ask before publishing")
     p.add_argument("--without-secret-scan", action="store_true",
@@ -65,7 +65,7 @@ def _destination(p: argparse.ArgumentParser) -> None:
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="hypergumbo social",
-        description="Share catalogue overlays anonymously: publish over Tor, "
+        description="Share catalogue overlays anonymously: publish over the onion router, "
                     "read from relay mirrors and Git sources. Nothing here runs during analysis.")
     sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
 
@@ -392,8 +392,8 @@ def _confirm(prompt: str, ask: Callable[[str], str]) -> bool:
 
 
 def _relays(args: argparse.Namespace) -> Optional[List[lists.Relay]]:
-    """The relays to send to: [] for --to-dir, None when --via-tor has none."""
-    if not args.via_tor:
+    """The relays to send to: [] for --to-dir, None when --via-onion has none."""
+    if not args.via_onion:
         return []
     relays = lists.read_relays(paths.relays_path())
     if not relays:
@@ -409,7 +409,7 @@ def _scanner(args: argparse.Namespace) -> Optional[Callable[[str], Any]]:
 
 
 def _where(args: argparse.Namespace, relays: List[lists.Relay]) -> str:
-    return (f"{len(relays)} relay(s) over Tor" if args.via_tor
+    return (f"{len(relays)} relay(s) over the onion router" if args.via_onion
             else f"directory {args.to_dir}")
 
 
@@ -418,7 +418,7 @@ def _deliver(envelope: Dict[str, Any], args: argparse.Namespace,
     from .publish import send_via_tor, write_to_dir, write_to_store
 
     write_to_store(envelope, paths.store_dir())
-    if not args.via_tor:
+    if not args.via_onion:
         path, written = write_to_dir(envelope, args.to_dir)
         _out(f"{'wrote' if written else 'already present'}: {path}")
         return EXIT_OK

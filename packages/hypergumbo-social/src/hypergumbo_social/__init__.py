@@ -3,7 +3,7 @@
 
 WHAT IT DOES. A user signs a catalogue overlay (a framework pattern file, an
 I/O primitive overlay, a taint row file, ...) with an ed25519 key that is the
-whole of their identity, and publishes it over Tor to the relays in their own
+whole of their identity, and publishes it over the onion router to the relays in their own
 relay list. Each relay is a small program anyone can run
 (:mod:`hypergumbo_social.relay`); it checks the envelope and commits it, in
 batches, to a git repository it pushes to an ordinary clearnet mirror. A
@@ -13,8 +13,8 @@ files that can add detections but never vouch for anything. A reader can also
 list plain Git repositories that hold such envelopes (Git sources), which are
 read the same way and never published to.
 
-WHY IT IS SHAPED THIS WAY. Tor carries only writes, so Tor's load grows with
-the number of writers and not readers; readers fetch whole mirrors, so a fetch
+WHY IT IS SHAPED THIS WAY. The onion router carries only writes, so its load
+grows with the number of writers and not readers; readers fetch whole mirrors, so a fetch
 says nothing about whom they follow; there is no official server, so no one
 operator can take the network down or censor it. The plan behind it is
 summarised in this package's README.

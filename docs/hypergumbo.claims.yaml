@@ -470,7 +470,7 @@ claims:
       Data the analysed repository chose does not reach a network send, with
       one stated exception. It exists only when the optional hypergumbo-social
       package is installed, and only when you run it: `hypergumbo social
-      evidence dead-code REPO ... --via-tor` sends one signed record through
+      evidence dead-code REPO ... --via-onion` sends one signed record through
       the declared social_record_send zone, after showing you the exact record
       and asking you to confirm. What in that record depends on REPO: the
       counts of dead-code candidates before and after (none at `minimal`
@@ -525,7 +525,7 @@ claims:
   # are sources (hypergumbo-self-catalog/social_*_sources.yaml) and the three
   # places it sends or launches are declared zones whose wrappers live in the
   # package (hypergumbo_social/zones.py): social_record_send (one signed
-  # record to a relay's onion address through Tor's SOCKS proxy),
+  # record to a relay's onion address through the onion router's SOCKS proxy),
   # social_nested_run (hypergumbo's own dead-code-maybe as a child process)
   # and social_mirror_fetch (git cloning or fetching a mirror). The matcher
   # takes one label and one prohibited zone per claim, and a claim that
@@ -597,8 +597,8 @@ claims:
   - id: social-send-no-network
     text: |
       `social publish` and `social evidence` reach the network only through
-      the social_record_send zone, and only with --via-tor: one signed record,
-      which you were shown, to each relay in your list, through Tor's SOCKS
+      the social_record_send zone, and only with --via-onion: one signed record,
+      which you were shown, to each relay in your list, through the onion router's SOCKS
       proxy. The wrapper refuses a record whose signature does not verify and
       an address that is not a v3 onion address.
     constraint:

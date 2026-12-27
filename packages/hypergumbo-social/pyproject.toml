@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "hypergumbo-social"
 version = "0.1.0"
-description = "Share hypergumbo catalogue overlays anonymously: signed envelopes published over Tor, read from clearnet git mirrors"
+description = "Share hypergumbo catalogue overlays anonymously: signed envelopes published over the onion router, read from clearnet git mirrors"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "AGPL-3.0-or-later" }
 authors = [{ name = "Hypergumbo contributors" }]
-keywords = ["static-analysis", "tor", "catalogue", "overlay", "anonymous"]
+keywords = ["static-analysis", "onion-routing", "catalogue", "overlay", "anonymous"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
@@ -29,7 +29,7 @@ dependencies = [
   'tomli~=2.0; python_version < "3.11"',
 ]
 # No SOCKS library: hypergumbo_social.socks5 speaks the one SOCKS5 request the
-# Tor transport needs (CONNECT by host name), so the package has no third
+# onion router transport needs (CONNECT by host name), so the package has no third
 # dependency to audit.
 
 [project.optional-dependencies]

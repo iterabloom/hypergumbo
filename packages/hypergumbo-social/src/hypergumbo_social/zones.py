@@ -9,8 +9,8 @@ be a NAMED place a claim can permit, with bounds a reader can check, and not
 one more call somewhere in the package. These are those places, one zone each:
 
 ``social_record_send`` (:func:`send_record`)
-    POSTs one signed record to one relay through Tor's SOCKS proxy. Reached
-    by ``social publish --via-tor`` and ``social evidence ... --via-tor``.
+    POSTs one signed record to one relay through the onion router's SOCKS proxy. Reached
+    by ``social publish --via-onion`` and ``social evidence ... --via-onion``.
 ``social_nested_run`` (:func:`run_own_dead_code`)
     Starts hypergumbo's own ``dead-code-maybe`` on a directory, as a child
     process. Reached by ``social dead-code`` and ``social evidence dead-code``.

@@ -3,7 +3,7 @@
 
 Date: 2026-03-30
 Revised: 2026-04-03 (native app replaces Orbot+Safari for Part A)
-Status: Accepted — amended 2026-10-17 (web frontend re-scoped; BlockSuite dropped). Part A server side IMPLEMENTED and shipped in hypergumbo-tracker v0.2.0 (2026-04-04): `htrac serve` (Starlette + uvicorn on 127.0.0.1), the WebAuthn/FIDO2 + bcrypt + duress auth stack, WebSocket live sync, and the Tor onion-service deployment recipe (`docs/DEPLOYMENT.md`). The web frontend is NOT implemented: `packages/htrac-frontend/` was a two-commit Lit scaffold that imported no BlockSuite, was never built in CI or shipped in a wheel, and was removed on 2026-10-17; `run_server()` still builds the app without a TrackerSet or a frontend (WI-hopip). The Part A native iOS/macOS client is NOT in this repo. Part B (WireGuard, STUN/TURN, shared Rust core, embedded `arti`, Tauri desktop, federation) is not started
+Status: Accepted — amended 2026-10-17 (web frontend re-scoped; BlockSuite dropped). Part A server side IMPLEMENTED and shipped in hypergumbo-tracker v0.2.0 (2026-04-04): `htrac serve` (Starlette + uvicorn on 127.0.0.1), the WebAuthn/FIDO2 + bcrypt + duress auth stack, WebSocket live sync, and the onion-service deployment recipe (`docs/DEPLOYMENT.md`). The web frontend is NOT implemented: `packages/htrac-frontend/` was a two-commit Lit scaffold that imported no BlockSuite, was never built in CI or shipped in a wheel, and was removed on 2026-10-17; `run_server()` still builds the app without a TrackerSet or a frontend (WI-hopip). The Part A native iOS/macOS client is NOT in this repo. Part B (WireGuard, STUN/TURN, shared Rust core, embedded `arti`, Tauri desktop, federation) is not started
 
 ## Phasing
 
@@ -11,12 +11,12 @@ This ADR is split into two parts. **Part A** is the MVP — the minimum needed t
 
 ### Part A (MVP)
 
-The core value proposition: see what agents are doing from a phone, over Tor.
+The core value proposition: see what agents are doing from a phone, over the onion router.
 
 | Component | What | How |
 |-----------|------|-----|
 | Server | `htrac serve` | Python (Starlette + uvicorn), binds to `127.0.0.1` |
-| Transport | Tor onion service | External Tor daemon, `torrc` config |
+| Transport | Onion service | External onion router daemon, its configuration file |
 | Client | Native iOS/macOS app | Minimal Swift shell (~500-800 LOC) + `WKWebView` |
 | Auth | Face ID + YubiKey + password | `LAContext` (biometric), `ASAuthorizationSecurityKeyCredentialProvider` (FIDO2), `bcrypt` (password) |
 | Duress | Duress module | User-implemented `DuressHandler` Protocol |
@@ -32,19 +32,19 @@ Part A auth is **three-factor** (Face ID + YubiKey + password) plus duress detec
 
 ### Part B (stretch goals)
 
-Everything below improves performance, adds native platform integration, or enables multi-machine federation. None of it is needed to use the web UI over Tor from a phone.
+Everything below improves performance, adds native platform integration, or enables multi-machine federation. None of it is needed to use the web UI over the onion router from a phone.
 
 | Component | What | Depends on |
 |-----------|------|------------|
-| WireGuard optimization | Direct UDP path, bulk traffic off Tor | STUN/TURN |
+| WireGuard optimization | Direct UDP path, bulk traffic off the onion router | STUN/TURN |
 | STUN/TURN | NAT traversal for WireGuard | Pluggable, self-hosted `coturn` |
-| Shared Rust core | `arti` (Tor client), `boringtun`, Ed25519, local proxy | Rust cross-compilation infra |
+| Shared Rust core | `arti` (onion router client), `boringtun`, Ed25519, local proxy | Rust cross-compilation infra |
 | Native desktop app | Tauri (Rust) | Shared Rust core |
 | Federation (ADR-0021) | Multi-machine compiled-view sync | Ed25519 node identity, `htrac serve` |
 | Machine-to-machine auth | Ed25519-signed sync requests | Federation |
-| Embedded Tor client | `arti` replaces Orbot dependency | Shared Rust core |
+| Embedded onion router client | `arti` replaces Orbot dependency | Shared Rust core |
 
-Part A delivers the native iOS/macOS shell with Orbot-based Tor routing (no embedded Tor client). Part B replaces Orbot with an embedded `arti` Tor client (via shared Rust core), adds WireGuard optimization, and adds a Tauri desktop shell. Sections below are labeled **[Part A]** or **[Part B]** to indicate which phase they belong to. All Part B content remains as the north-star architecture.
+Part A delivers the native iOS/macOS shell with Orbot-based onion routing (no embedded onion router client). Part B replaces Orbot with an embedded `arti` onion router client (via shared Rust core), adds WireGuard optimization, and adds a Tauri desktop shell. Sections below are labeled **[Part A]** or **[Part B]** to indicate which phase they belong to. All Part B content remains as the north-star architecture.
 
 ## Context
 
@@ -73,33 +73,33 @@ The current access path is an SSH tunnel to the VM via a terminal client. This w
 
 ### Alternatives evaluated
 
-- **Tor onion service only (no direct path):** Always works for an outbound-only VM. Tor is valued infrastructure and the always-available foundation — but using it for all bulk traffic (canvas interactions, real-time updates, large state syncs) when a direct path exists would unnecessarily load volunteer relays. WireGuard optimization is both better UX and better Tor citizenship.
-- **Reverse SSH tunnel to a VPS:** Requires maintaining a public VPS and keeping the tunnel alive. Simpler than Tor+WireGuard but introduces a single point of failure and a public endpoint to harden.
+- **Onion service only (no direct path):** Always works for an outbound-only VM. The onion router is valued infrastructure and the always-available foundation — but using it for all bulk traffic (canvas interactions, real-time updates, large state syncs) when a direct path exists would unnecessarily load volunteer relays. WireGuard optimization is both better UX and better citizenship toward the onion router's network.
+- **Reverse SSH tunnel to a VPS:** Requires maintaining a public VPS and keeping the tunnel alive. Simpler than the onion router plus WireGuard but introduces a single point of failure and a public endpoint to harden.
 - **Tailscale/ZeroTier/overlay network:** Requires an external coordination service. Violates the self-hosted constraint.
 - **WireGuard with phone as server:** Phone is behind NAT/CGNAT, changes networks frequently, and has no stable public endpoint. Wrong hub for the mesh.
 - **Pomerium as auth proxy:** Designed for teams with IdPs and multi-service meshes. For a single-user governance tool, it adds ~134MB of Go binary, IdP integration, TLS certificate management, and route configuration. Replaced by `py_webauthn` in the Python app itself (see Decision).
-- **Orbot + Safari (no native app):** Evaluated as the original Part A plan. Safari does not treat `.onion` addresses as secure contexts — that is a Tor Browser-specific patch (Tor trac #21537) that was never merged into WebKit. Without a secure context, the browser WebAuthn API (`navigator.credentials`) is unavailable, blocking YubiKey auth entirely. Obtaining a TLS certificate for the `.onion` address (Harica DV or DigiCert EV, per CA/B Forum Ballot SC27v3) would provide HTTPS and thus a secure context, but adds certificate lifecycle management and cost. A native app avoids the problem entirely: `ASAuthorizationSecurityKeyCredentialProvider` works at the OS level regardless of origin, and the localhost proxy gives `WKWebView` a secure context for all web APIs. The native app also enables Face ID (which requires `LAContext`) and eliminates the `ASWebAuthenticationSession` Safari-bounce UX friction.
+- **Orbot + Safari (no native app):** Evaluated as the original Part A plan. Safari does not treat `.onion` addresses as secure contexts — that is a patch specific to the onion router's browser (its tracker's ticket #21537) that was never merged into WebKit. Without a secure context, the browser WebAuthn API (`navigator.credentials`) is unavailable, blocking YubiKey auth entirely. Obtaining a TLS certificate for the `.onion` address (Harica DV or DigiCert EV, per CA/B Forum Ballot SC27v3) would provide HTTPS and thus a secure context, but adds certificate lifecycle management and cost. A native app avoids the problem entirely: `ASAuthorizationSecurityKeyCredentialProvider` works at the OS level regardless of origin, and the localhost proxy gives `WKWebView` a secure context for all web APIs. The native app also enables Face ID (which requires `LAContext`) and eliminates the `ASWebAuthenticationSession` Safari-bounce UX friction.
 
 ## Decision
 
-### Transport: Tor + WireGuard, both valued [Part A: Tor only; Part B: adds WireGuard]
+### Transport: the onion router + WireGuard, both valued [Part A: the onion router only; Part B: adds WireGuard]
 
-**Design philosophy:** Tor is the always-available foundation — valued infrastructure, not a crutch. WireGuard is an automatic optimization that moves bulk traffic off the Tor network when a direct path exists. Using WireGuard when possible is good citizenship: it frees volunteer relay capacity for people who need anonymity, while htrac users need private reachability, not anonymity.
+**Design philosophy:** The onion router is the always-available foundation — valued infrastructure, not a crutch. WireGuard is an automatic optimization that moves bulk traffic off the onion router's network when a direct path exists. Using WireGuard when possible is good citizenship: it frees volunteer relay capacity for people who need anonymity, while htrac users need private reachability, not anonymity.
 
-**Tor (always available, bootstrap + fallback):**
-- The VM runs a Tor daemon that publishes a v3 onion service, forwarding to `127.0.0.1` (or a Unix socket) where `htrac serve` listens.
-- Tor v3 client authorization is enabled — only clients holding the private credential can connect.
+**The onion router (always available, bootstrap + fallback):**
+- The VM runs an onion router daemon that publishes a v3 onion service, forwarding to `127.0.0.1` (or a Unix socket) where `htrac serve` listens.
+- The onion router's v3 client authorization is enabled — only clients holding the private credential can connect.
 - This path requires only outgoing connections from the VM. No inbound ports, no public IP, no DNS.
-- Tor is used for initial bootstrap (endpoint exchange for WireGuard), as the fallback when WireGuard can't establish a path, and as the primary transport when the user wants location privacy (traveling, hostile network).
+- The onion router is used for initial bootstrap (endpoint exchange for WireGuard), as the fallback when WireGuard can't establish a path, and as the primary transport when the user wants location privacy (traveling, hostile network).
 
 **WireGuard (automatic optimization) [Part B]:**
 - The client discovers its current public UDP mapping via a **STUN reflector** (see below).
-- The client sends its candidate endpoint to the VM over the Tor control channel.
+- The client sends its candidate endpoint to the VM over the onion router's control channel.
 - Both sides attempt WireGuard handshake with `PersistentKeepalive`.
 - If a direct UDP path forms, bulk traffic (WebSocket events, UI updates, canvas interactions) moves to WireGuard.
-- If not (unfriendly NAT, CGNAT, no cooperating path), the session stays on Tor transparently.
+- If not (unfriendly NAT, CGNAT, no cooperating path), the session stays on the onion router transparently.
 
-**Transport selection is automatic.** The user does not choose or see which path is active, except optionally via a status indicator. The system always starts on Tor, attempts WireGuard upgrade in the background, and falls back to Tor if WireGuard drops.
+**Transport selection is automatic.** The user does not choose or see which path is active, except optionally via a status indicator. The system always starts on the onion router, attempts WireGuard upgrade in the background, and falls back to the onion router if WireGuard drops.
 
 ### NAT traversal: STUN and TURN [Part B]
 
@@ -110,7 +110,7 @@ WireGuard needs to know the client's public IP:port to establish a direct UDP pa
 - A self-hosted STUN server (e.g., `coturn` in STUN-only mode on a $5/month VPS)
 - A future managed reflector, if one is offered as a convenience default
 
-The system does not require any specific STUN provider. WireGuard activates as long as *some* STUN server is configured. If no STUN server is configured, WireGuard never activates and the session stays on Tor — which is fine.
+The system does not require any specific STUN provider. WireGuard activates as long as *some* STUN server is configured. If no STUN server is configured, WireGuard never activates and the session stays on the onion router — which is fine.
 
 Properties of any STUN reflector:
 - **Stateless.** No user data, no logs, no sessions.
@@ -119,7 +119,7 @@ Properties of any STUN reflector:
 
 **TURN for symmetric NAT (mobile networks).** STUN works for full-cone and restricted-cone NAT, but fails on symmetric NAT — common on mobile carriers and behind CGNAT. Since the primary use case for remote access is phone connectivity, this is a significant gap. A **TURN relay** solves this: when STUN-discovered endpoints cannot establish a direct path, both sides relay traffic through the TURN server instead.
 
-The NAT traversal strategy becomes: STUN first (direct path, zero relay cost) → TURN fallback (relayed path, adds latency but works on any NAT) → Tor fallback (always available, highest latency). `coturn` supports both STUN and TURN in a single deployment, so a self-hosted `coturn` instance covers both tiers. TURN relay credentials are short-lived (generated per-session by `htrac serve` using a shared secret with the TURN server) to prevent unauthorized relay use.
+The NAT traversal strategy becomes: STUN first (direct path, zero relay cost) → TURN fallback (relayed path, adds latency but works on any NAT) → onion router fallback (always available, highest latency). `coturn` supports both STUN and TURN in a single deployment, so a self-hosted `coturn` instance covers both tiers. TURN relay credentials are short-lived (generated per-session by `htrac serve` using a shared secret with the TURN server) to prevent unauthorized relay use.
 
 ### Server: `htrac serve` [Part A]
 
@@ -182,7 +182,7 @@ htrac serve --background       # daemonize, write PID file
 htrac serve --stop             # graceful shutdown via PID
 htrac serve --status           # running? PID? uptime? connected clients?
                                # STUN reachability, WireGuard activation rate,
-                               # current transport path (Tor/WireGuard) per client
+                               # current transport path (onion router/WireGuard) per client
 ```
 
 **Failure behavior:**
@@ -225,7 +225,7 @@ Federation API requests are authenticated via Ed25519-signed requests (machine-t
 **Session management:**
 
 - Session TTL is configurable in `config.yaml` under `auth.session_ttl_minutes` (default: 15). The TTL is a fixed window — interaction does not reset the timer. Expiry requires full re-authentication (all four factors).
-- Transport-level auth (WireGuard peer key, Tor client auth) does **not** extend the session TTL. Those prove device identity, not human presence. The four-factor flow proves human intent and must be repeated on every session expiry.
+- Transport-level auth (WireGuard peer key, onion router client auth) does **not** extend the session TTL. Those prove device identity, not human presence. The four-factor flow proves human intent and must be repeated on every session expiry.
 - Session tokens are opaque, cryptographically random, stored server-side. The client receives a cookie.
 - The server maintains a session record mapping each token to: creation time, expiry time, auth class (normal or duress), and client fingerprint.
 - Session state is held in-memory only. If `htrac serve` crashes or restarts, all active sessions are invalidated — clients must re-authenticate with full four-factor auth. This eliminates the need for session persistence and ensures duress session tags cannot be lost to a partial disk write.
@@ -274,17 +274,17 @@ Node-to-node connections (for federation sync per ADR-0021) use a separate auth 
 
 **Node identity:**
 
-Each htrac node has an **Ed25519 identity keypair** generated on first run (`htrac init --federation`). The public key is the node's identity. This is independent of the transport — the same identity works whether the connection arrives over Tor, WireGuard, or a future transport.
+Each htrac node has an **Ed25519 identity keypair** generated on first run (`htrac init --federation`). The public key is the node's identity. This is independent of the transport — the same identity works whether the connection arrives over the onion router, WireGuard, or a future transport.
 
 **Transport-level auth (defense in depth):**
 
 | Transport | Auth mechanism | What it proves |
 |-----------|---------------|----------------|
-| Tor onion service | v3 client authorization (x25519 keypair) | Client is authorized to connect to this onion service |
+| Onion service | v3 client authorization (x25519 keypair) | Client is authorized to connect to this onion service |
 | WireGuard | Peer public key in config | Peer holds the corresponding private key |
 | Either | Ed25519 signed sync requests | Request originated from a known node identity |
 
-Transport-level auth and application-level auth are independent. A compromised Tor client auth key lets an attacker connect to the onion service, but sync requests will be rejected if they aren't signed by a registered node identity. Two layers, either sufficient to block an unauthorized peer.
+Transport-level auth and application-level auth are independent. A compromised onion router client auth key lets an attacker connect to the onion service, but sync requests will be rejected if they aren't signed by a registered node identity. Two layers, either sufficient to block an unauthorized peer.
 
 **Provisioning flow (human-mediated):**
 
@@ -304,7 +304,7 @@ Same flow in reverse. Human sends a `revoke-peer` command from the phone app. No
 
 **What the YubiKey protects (and what it doesn't):**
 
-Compromising a single node gives the attacker that node's Ed25519 key, Tor client auth key, and WireGuard key. They can impersonate that node to its peers — including reading all synced data and writing ops as that node — for as long as the node remains trusted.
+Compromising a single node gives the attacker that node's Ed25519 key, onion router client auth key, and WireGuard key. They can impersonate that node to its peers — including reading all synced data and writing ops as that node — for as long as the node remains trusted.
 
 What the attacker **can** do without the YubiKey:
 - Read everything the compromised node can read from its peers (all synced tiers for that node's trust level)
@@ -323,9 +323,9 @@ What the attacker **cannot** do without the YubiKey:
 
 ### Client apps [Part A: native iOS/macOS shell; Part B: shared Rust core + Tauri desktop]
 
-**Part A client: native iOS/macOS app (Swift).** A minimal native shell (~500-800 lines of Swift) that handles auth, localhost proxying, and hosts `WKWebView` for the BlockSuite frontend. Tor connectivity is provided by Orbot (iOS App Store) in VPN mode — the app's `URLSession` traffic routes through Orbot's tunnel transparently. The app does not embed a Tor client; it relies on Orbot being active.
+**Part A client: native iOS/macOS app (Swift).** A minimal native shell (~500-800 lines of Swift) that handles auth, localhost proxying, and hosts `WKWebView` for the BlockSuite frontend. Onion router connectivity is provided by Orbot (iOS App Store) in VPN mode — the app's `URLSession` traffic routes through Orbot's tunnel transparently. The app does not embed an onion router client; it relies on Orbot being active.
 
-**Why a native app in Part A (not Part B):** The original plan was Orbot + Safari with no native app. This was abandoned because Safari does not treat `.onion` origins as secure contexts (a Tor Browser-specific WebKit patch, never upstreamed), which blocks the browser WebAuthn API entirely. A native app bypasses this: `ASAuthorizationSecurityKeyCredentialProvider` works at the OS level regardless of origin, and a localhost proxy gives `WKWebView` a secure context for service workers, WebSocket, and all other web APIs. The native app also enables Face ID (`LAContext`) in Part A rather than deferring it, and eliminates the `ASWebAuthenticationSession` Safari-bounce that the old Part B design required for WebAuthn.
+**Why a native app in Part A (not Part B):** The original plan was Orbot + Safari with no native app. This was abandoned because Safari does not treat `.onion` origins as secure contexts (a WebKit patch specific to the onion router's browser, never upstreamed), which blocks the browser WebAuthn API entirely. A native app bypasses this: `ASAuthorizationSecurityKeyCredentialProvider` works at the OS level regardless of origin, and a localhost proxy gives `WKWebView` a secure context for service workers, WebSocket, and all other web APIs. The native app also enables Face ID (`LAContext`) in Part A rather than deferring it, and eliminates the `ASWebAuthenticationSession` Safari-bounce that the old Part B design required for WebAuthn.
 
 #### Part A iOS/macOS shell
 
@@ -340,9 +340,9 @@ What the attacker **cannot** do without the YubiKey:
 
 The app is a single universal binary (iPhone + iPad + macOS via Catalyst or native macOS target). Screen adaptation is handled by the web frontend's responsive CSS: full canvas workspace on iPad/macOS, triage-optimized on iPhone.
 
-**Tor routing in Part A:** The app does not embed a Tor client. It relies on Orbot (iOS) or a local Tor SOCKS proxy (macOS) to route traffic. On iOS, Orbot runs as a VPN — all app traffic (or per-app if configured) routes through Tor automatically. On macOS, the localhost proxy can be configured to use a SOCKS5 proxy (`127.0.0.1:9050` from a local Tor daemon). This is a pragmatic choice: embedding `arti` (Rust Tor client) requires cross-compilation infrastructure and FFI discipline that Part B's shared Rust core handles properly. Part A avoids that complexity.
+**Onion routing in Part A:** The app does not embed an onion router client. It relies on Orbot (iOS) or a local onion router SOCKS proxy (macOS) to route traffic. On iOS, Orbot runs as a VPN — all app traffic (or per-app if configured) routes through the onion router automatically. On macOS, the localhost proxy can be configured to use a SOCKS5 proxy (`127.0.0.1:9050` from a local onion router daemon). This is a pragmatic choice: embedding `arti` (Rust onion router client) requires cross-compilation infrastructure and FFI discipline that Part B's shared Rust core handles properly. Part A avoids that complexity.
 
-**Part B replaces Orbot dependency:** The shared Rust core (see below) embeds `arti`, eliminating the Orbot/external-Tor requirement. The localhost proxy is reimplemented in Rust (single implementation for both iOS and desktop). The Swift shell shrinks — it no longer needs its own proxy logic, just the FFI bridge to the Rust core.
+**Part B replaces Orbot dependency:** The shared Rust core (see below) embeds `arti`, eliminating the requirement for Orbot or an external onion router. The localhost proxy is reimplemented in Rust (single implementation for both iOS and desktop). The Swift shell shrinks — it no longer needs its own proxy logic, just the FFI bridge to the Rust core.
 
 #### One web frontend, shared Rust core, two native shells [Part B]
 
@@ -357,7 +357,7 @@ The UI is a **web frontend** — a single codebase of HTML/CSS/JS/TypeScript wit
 - Responsive layout: full canvas workspace on desktop/iPad, triage-optimized on phone
 - Apple Pencil support via standard pointer events in the browser/webview
 - All canvas interactions are client-side (local rendering at 120fps); structured data is sent to the server on save
-- Service worker caches the app shell in Cache Storage — survives aggressive cache clears, ensures only the first load is heavy over Tor
+- Service worker caches the app shell in Cache Storage — survives aggressive cache clears, ensures only the first load is heavy over the onion router
 
 **Shared Rust core (transport layer) [Part B]:**
 
@@ -365,7 +365,7 @@ A single Rust static library implements the transport layer for both platforms:
 
 | Component | Crate | Role |
 |-----------|-------|------|
-| Tor client | `arti` | Onion service connectivity and control channel |
+| Onion router client | `arti` | Onion service connectivity and control channel |
 | WireGuard (desktop only) | `boringtun` | UDP tunnel management (not used on iOS — see below) |
 | STUN discovery | custom / `stun_codec` | NAT traversal for WireGuard |
 | Ed25519 identity | `ed25519-dalek` | Node identity keypair, request signing |
@@ -376,7 +376,7 @@ On desktop (Tauri), these crates are called directly — the Rust backend is nat
 
 **WireGuard is platform-native.** On desktop, `boringtun` manages the WireGuard tunnel in-process within the Rust core. On iOS, WireGuard is handled entirely by the native Swift `NEPacketTunnelProvider` (Network Extension) — `boringtun` is not compiled for iOS targets. The Rust core queries tunnel status via a platform-abstracted trait interface, so the failover state machine does not need to know which implementation is active.
 
-The transport *state machine* — start on Tor, attempt WireGuard upgrade via STUN, failover to Tor if WireGuard drops — is implemented once in the Rust core and behaves identically on both platforms. WireGuard tunnel management is the one platform-specific component: `boringtun` on desktop, `NEPacketTunnelProvider` on iOS. Fixing a failover edge case in the state machine fixes it everywhere; fixing a WireGuard tunnel bug requires platform-specific work.
+The transport *state machine* — start on the onion router, attempt WireGuard upgrade via STUN, failover to the onion router if WireGuard drops — is implemented once in the Rust core and behaves identically on both platforms. WireGuard tunnel management is the one platform-specific component: `boringtun` on desktop, `NEPacketTunnelProvider` on iOS. Fixing a failover edge case in the state machine fixes it everywhere; fixing a WireGuard tunnel bug requires platform-specific work.
 
 **Costs of the shared core approach:**
 - **App Store review.** Embedding a Rust static library is unusual in the iOS ecosystem. Precedent exists: Signal, 1Password, and Firefox all ship Rust via FFI on iOS and have passed review.
@@ -388,7 +388,7 @@ The transport *state machine* — start on Tor, attempt WireGuard upgrade via ST
 
 | Component | Role |
 |-----------|------|
-| Shared Rust core | Tor, WireGuard, STUN, Ed25519, local proxy (in-process, native) |
+| Shared Rust core | The onion router, WireGuard, STUN, Ed25519, local proxy (in-process, native) |
 | Tauri framework | Window management, system tray, build/packaging |
 | System webview | Renders the web frontend (WebKit on macOS, WebKitGTK on Linux) |
 
@@ -405,19 +405,19 @@ Part A delivers the native iOS/macOS shell with auth, localhost proxy, and `WKWe
 | Biometric auth | `LAContext` (Face ID / Touch ID) | Same |
 | YubiKey auth | `ASAuthorizationSecurityKeyCredentialProvider` (native FIDO2) | Same |
 | Password field | Native UI | Same |
-| Tor routing | Orbot VPN (external) | `arti` via shared Rust core (embedded) |
+| Onion routing | Orbot VPN (external) | `arti` via shared Rust core (embedded) |
 | Localhost proxy | Swift `URLSession` → Orbot/SOCKS | Shared Rust core (`hyper`) |
 | WireGuard | Not available | `NEPacketTunnelProvider` (native Swift) |
 | STUN/Ed25519 | Not available | Shared Rust core |
 | `WKWebView` | Renders frontend from `localhost` | Same |
 
-Note: `NEPacketTunnelProvider` is the **sole WireGuard implementation on iOS** (Part B). It runs in a separate process (Network Extension), conforms to Apple's VPN API, and handles all WireGuard tunnel management natively in Swift. The Rust core does not include `boringtun` on iOS — it handles Tor, STUN discovery, Ed25519, and the local proxy, and queries WireGuard tunnel status from the Network Extension via the App Groups shared container. This is a deliberate platform split: WireGuard tunnel management is `boringtun` (Rust, in-process) on desktop and `NEPacketTunnelProvider` (Swift, Network Extension) on iOS. The failover state machine in the Rust core is platform-agnostic — it uses the abstract tunnel status interface regardless of which implementation is active.
+Note: `NEPacketTunnelProvider` is the **sole WireGuard implementation on iOS** (Part B). It runs in a separate process (Network Extension), conforms to Apple's VPN API, and handles all WireGuard tunnel management natively in Swift. The Rust core does not include `boringtun` on iOS — it handles the onion router, STUN discovery, Ed25519, and the local proxy, and queries WireGuard tunnel status from the Network Extension via the App Groups shared container. This is a deliberate platform split: WireGuard tunnel management is `boringtun` (Rust, in-process) on desktop and `NEPacketTunnelProvider` (Swift, Network Extension) on iOS. The failover state machine in the Rust core is platform-agnostic — it uses the abstract tunnel status interface regardless of which implementation is active.
 
 The same app binary runs on iPhone and iPad. The only difference is screen real estate — the web frontend adapts via responsive CSS. On iPad, the full canvas workspace with Apple Pencil support is available. On iPhone, the layout optimizes for triage, status updates, and discussion.
 
 **Local proxy (both platforms) [Part B]:**
 
-Each native shell (Tauri and iOS) runs a local HTTP/WebSocket proxy on `127.0.0.1:<port>`. The system webview (`WKWebView` on iOS, WebKit/WebKitGTK on desktop) always connects to `localhost` — never directly to the onion address or WireGuard tunnel IP. The proxy handles transport selection (Tor vs WireGuard), failover, and reconnection transparently.
+Each native shell (Tauri and iOS) runs a local HTTP/WebSocket proxy on `127.0.0.1:<port>`. The system webview (`WKWebView` on iOS, WebKit/WebKitGTK on desktop) always connects to `localhost` — never directly to the onion address or WireGuard tunnel IP. The proxy handles transport selection (the onion router vs WireGuard), failover, and reconnection transparently.
 
 This architecture solves two problems:
 
@@ -427,25 +427,25 @@ This architecture solves two problems:
 The proxy is implemented in the shared Rust core (see above) — one implementation, used by both Tauri and the iOS shell.
 
 **Product flow (Part A — native iOS app + Orbot):**
-1. Ensure Orbot is running (VPN mode). Other phone traffic routes normally or through Tor depending on Orbot config.
+1. Ensure Orbot is running (VPN mode). Other phone traffic routes normally or through the onion router depending on Orbot config.
 2. Open the htrac app. Immediately presents **Face ID** via `LAContext`. Fails → app stays locked.
 3. On biometric success, app starts localhost proxy and tests connectivity to the `.onion` server via Orbot's tunnel.
 4. App presents **YubiKey** challenge via native `ASAuthorizationSecurityKeyCredentialProvider`. Tap YubiKey (NFC) or plug in (Lightning/USB-C). OS-level FIDO2 prompt — no Safari bounce.
 5. On FIDO2 success, app presents a native **password field**. Enter real password or duress password. Both produce a successful login.
 6. App receives session cookie, injects it into `WKWebView` via `WKHTTPCookieStore`, loads BlockSuite frontend from `http://localhost:<port>`. If duress: the server silently filters responses per the duress module. The UI looks normal.
-7. Live updates via WebSocket (localhost → Orbot → Tor → server). CLI/TUI writes appear in real time (via `watchfiles` on server).
+7. Live updates via WebSocket (localhost → Orbot → the onion router → server). CLI/TUI writes appear in real time (via `watchfiles` on server).
 8. Session expires after configured TTL (default 15 minutes); app re-prompts for full three-factor auth (Face ID + YubiKey + password).
 
-**Product flow (Part B — native app + embedded Tor + WireGuard):**
+**Product flow (Part B — native app + embedded onion router + WireGuard):**
 1. App launches. Immediately presents **Face ID** via `LAContext`. Fails → app stays locked.
-2. On biometric success, shared Rust core establishes Tor connection via embedded `arti` (no Orbot dependency).
+2. On biometric success, shared Rust core establishes an onion router connection via embedded `arti` (no Orbot dependency).
 3. App presents **YubiKey** challenge via native `ASAuthorizationSecurityKeyCredentialProvider`. Same OS-level FIDO2 flow as Part A.
 4. On FIDO2 success, app presents a **password field** (native UI, not in WKWebView).
 5. User enters either the real password or the duress password. Both produce a successful login. The server determines which was used and tags the session accordingly.
 6. App receives session cookie, loads `WKWebView` with the web frontend from localhost proxy. If duress: the server silently filters responses per the duress module. The UI looks normal.
-7. In background, the app contacts the STUN reflector, discovers its public UDP mapping, and sends the candidate to the VM over the Tor channel.
-8. Both sides attempt WireGuard handshake. If successful, the local proxy routes traffic through the WireGuard tunnel. `WKWebView` stays connected to `localhost` — the switch is invisible. Bulk traffic moves off Tor.
-9. If WireGuard fails or drops, falls back to Tor transparently.
+7. In background, the app contacts the STUN reflector, discovers its public UDP mapping, and sends the candidate to the VM over the onion router channel.
+8. Both sides attempt WireGuard handshake. If successful, the local proxy routes traffic through the WireGuard tunnel. `WKWebView` stays connected to `localhost` — the switch is invisible. Bulk traffic moves off the onion router.
+9. If WireGuard fails or drops, falls back to the onion router transparently.
 10. Session expires after the configured TTL (default 15 minutes); app re-prompts for full four-factor auth.
 
 **Peer provisioning via the iOS app [Part B]:**
@@ -469,7 +469,7 @@ This makes the phone + YubiKey the single root of trust for the entire federatio
 ```
 systemd
 ├── htrac-serve.service        # htrac serve --background
-└── tor.service                # publishes onion service, forwards to htrac
+└── the onion router's unit    # publishes onion service, forwards to htrac
 ```
 
 **Part B** adds WireGuard:
@@ -479,34 +479,34 @@ systemd
 ```
 
 - **`htrac serve`** is the application. See the Server section above for architecture.
-- **Tor** is configured via `torrc` to publish the onion service, forwarding to `htrac serve`'s local listener.
+- **The onion router** is configured via its configuration file to publish the onion service, forwarding to `htrac serve`'s local listener.
 - **WireGuard** peer configuration is managed by `htrac serve` (generates keys, writes config, signals `wg-quick` to reload).
-- **`htrac setup --remote`** (future) automates: Tor installation/config, WireGuard key generation, systemd unit installation, STUN reflector setup on a VPS, and iOS app provisioning profile generation.
+- **`htrac setup --remote`** (future) automates: onion router installation/config, WireGuard key generation, systemd unit installation, STUN reflector setup on a VPS, and iOS app provisioning profile generation.
 
 ## Consequences
 
 ### Benefits
 
 - **Rich UI everywhere** — desktop diagramming with full canvas, iPad with Apple Pencil, phone for triage — all from one web frontend codebase.
-- **No inbound ports on the VM.** Both Tor and WireGuard initiate outbound connections only.
+- **No inbound ports on the VM.** Both the onion router and WireGuard initiate outbound connections only.
 - **Four-factor auth from day one** — hardware presence (YubiKey), knowledge (password), biometric (Face ID), and voluntary intent (duress detection). Each factor defeats a distinct threat. The native app delivers all four factors in Part A, not just two.
 - **Duress resilience.** Under coercion, the system accepts a valid-looking login but triggers a user-defined, deliberately unspecified response.
-- **Good Tor citizenship.** Tor is valued infrastructure, always available. WireGuard automatically takes bulk traffic off volunteer relays when a direct path exists.
+- **Good citizenship toward the onion router's network.** The onion router is valued infrastructure, always available. WireGuard automatically takes bulk traffic off volunteer relays when a direct path exists.
 - **No managed infrastructure required.** STUN/TURN is pluggable — any public or self-hosted server works. `coturn` handles both STUN and TURN in a single deployment. No proprietary service dependency.
-- **One web frontend, shared Rust core, two thin shells.** UI code is written once. The transport state machine (Tor, STUN, failover) and crypto (Ed25519) are implemented once in Rust and shared via FFI. WireGuard tunnel management is platform-native (`boringtun` on desktop, `NEPacketTunnelProvider` on iOS) — a deliberate split that follows each platform's grain. Platform-specific code is limited to auth gating, WireGuard integration, and OS integration (~500-800 lines of Swift on iOS, Tauri framework on desktop).
+- **One web frontend, shared Rust core, two thin shells.** UI code is written once. The transport state machine (the onion router, STUN, failover) and crypto (Ed25519) are implemented once in Rust and shared via FFI. WireGuard tunnel management is platform-native (`boringtun` on desktop, `NEPacketTunnelProvider` on iOS) — a deliberate split that follows each platform's grain. Platform-specific code is limited to auth gating, WireGuard integration, and OS integration (~500-800 lines of Swift on iOS, Tauri framework on desktop).
 - **Self-contained Python server:** `py_webauthn` and the WebSocket server are pip dependencies. No companion binaries on the server side.
 - **Phone + YubiKey as root of trust for federation.** The same device that authenticates the human also provisions machine-to-machine trust (ADR-0021).
 
 ### Costs
 
 - **Native iOS/macOS app required in Part A.** The Swift shell is small (~500-800 lines) but requires iOS development expertise and an Apple Developer account ($99/year). TestFlight distribution avoids App Store review for personal use. The Part A shell is pure Swift (no Rust, no FFI) — the complexity of cross-compilation and FFI boundary discipline is deferred to Part B when the shared Rust core is introduced.
-- **Orbot dependency in Part A.** The iOS app relies on Orbot for Tor routing. If Orbot is unavailable, the iOS path is blocked until Part B embeds `arti`. The macOS path (local Tor daemon) has no external app dependency.
+- **Orbot dependency in Part A.** The iOS app relies on Orbot for onion routing. If Orbot is unavailable, the iOS path is blocked until Part B embeds `arti`. The macOS path (local onion router daemon) has no external app dependency.
 - **Shared Rust core + two native shells (Part B).** The transport layer is implemented once in Rust and shared via FFI. The Tauri desktop shell uses it natively; the iOS shell calls it via C bridge. The shared core adds cross-compilation infrastructure (XCFramework packaging for iOS targets) and FFI boundary discipline (panic catching, result types). App Store review for embedded Rust is an accepted risk with established precedent (Signal, 1Password, Firefox).
 - **Web frontend is the largest piece of new code.** The canvas/diagramming UI, WebSocket client, responsive layout, and offline-capable state management are substantial — this is a real web application, not a simple dashboard.
 - **Four-factor auth UX** adds friction to every session. The configurable TTL (default 15 minutes) means re-authenticating frequently. This is the intended tradeoff — security over convenience. Users who want less friction can increase the TTL in `config.yaml`.
 - **Duress module** shifts implementation burden to the user. The framework provides the hooks (`on_duress_login`, `filter_response`) but the user must write a handler that produces a convincing session. No default implementation is shipped — shipping one would document the behavior.
 - **STUN/TURN dependency for WireGuard.** WireGuard requires STUN for NAT discovery and TURN for relay fallback on symmetric NAT (common on mobile carriers). Public STUN servers are freely available; TURN requires a self-hosted or paid relay (`coturn` handles both). Self-hosting is simple but is still infrastructure to maintain.
-- **Two transport paths** means testing and debugging transport selection, failover, and session continuity across path changes. The Tor → WireGuard upgrade and fallback must be transparent and reliable.
+- **Two transport paths** means testing and debugging transport selection, failover, and session continuity across path changes. The onion router → WireGuard upgrade and fallback must be transparent and reliable.
 - **Ed25519 key management** for federation adds operational surface: key generation, distribution, storage, revocation. Lost keys require human re-provisioning.
 
 ### Dependencies
@@ -519,20 +519,20 @@ systemd
 - `cairosvg` — SVG rasterization for inline previews (see ADR-0020, optional)
 
 **Part A — System (not bundled):**
-- Tor daemon — publishes onion service
+- Onion router daemon — publishes onion service
 - systemd — process supervision for `htrac serve`
 
 **Part A — Web frontend (JS/TS):**
 - BlockSuite — document editor + infinite canvas/whiteboard (Yjs-backed)
 - Vite — build toolchain
-- Service worker — app shell caching for Tor latency
+- Service worker — app shell caching for onion router latency
 
 **Part A — iOS/macOS client (Swift shell):**
 - Xcode + Apple Developer account ($99/year; TestFlight for personal use avoids App Store review)
 - `AuthenticationServices` framework — native FIDO2 (`ASAuthorizationSecurityKeyCredentialProvider`)
 - `LocalAuthentication` framework — Face ID / Touch ID (`LAContext`)
 - `WKWebView` — renders BlockSuite frontend from localhost
-- Orbot (iOS, App Store) or local Tor daemon (macOS) — provides Tor routing for the app's network traffic
+- Orbot (iOS, App Store) or local onion router daemon (macOS) — provides onion routing for the app's network traffic
 
 **Part B — Server additions:**
 - `PyNaCl` or `cryptography` — Ed25519 node identity keys (for federation)
@@ -541,7 +541,7 @@ systemd
 - WireGuard tools — tunnel management
 
 **Part B — Shared Rust core (static library, used by both desktop and iOS):**
-- `arti` — Tor client
+- `arti` — onion router client
 - `boringtun` — WireGuard (desktop only; iOS uses native `NEPacketTunnelProvider`)
 - `stun_codec` or custom — STUN NAT discovery
 - `ed25519-dalek` — node identity and request signing
@@ -552,22 +552,22 @@ systemd
 - System webview (WebKit on macOS, WebKitGTK on Linux)
 
 **Part B — iOS/iPadOS client (evolves Part A shell):**
-- Shared Rust core (via XCFramework, C FFI) — replaces Swift localhost proxy, adds embedded Tor
+- Shared Rust core (via XCFramework, C FFI) — replaces Swift localhost proxy, adds an embedded onion router client
 - `NEPacketTunnelProvider` for WireGuard (native Swift, OS-level VPN interface)
-- Orbot no longer required (Tor is embedded via `arti`)
+- Orbot no longer required (the onion router is embedded via `arti`)
 
 **Part B — External (not bundled, pluggable):**
 - STUN/TURN server — any public or self-hosted reflector/relay for WireGuard NAT discovery and traversal (e.g., `coturn` for both)
 
 ### Open questions
 
-- **Android client:** The transport architecture (Tor + WireGuard, local proxy, shared Rust core) translates to Android. Platform differences: `WebView` (Chromium-based, different security properties from WebKit), `BiometricPrompt` (replaces LAContext), Chrome Custom Tabs (replaces ASWebAuthenticationSession), Android VPN API (replaces NEPacketTunnelProvider). The shared Rust core links via JNI/JNA instead of C FFI. Not in scope for v1.
+- **Android client:** The transport architecture (the onion router + WireGuard, local proxy, shared Rust core) translates to Android. Platform differences: `WebView` (Chromium-based, different security properties from WebKit), `BiometricPrompt` (replaces LAContext), Chrome Custom Tabs (replaces ASWebAuthenticationSession), Android VPN API (replaces NEPacketTunnelProvider). The shared Rust core links via JNI/JNA instead of C FFI. Not in scope for v1.
 - **Per-App VPN on iOS:** `NETunnelProviderManager` programmatic Per-App VPN requires MDM. The app will use a full-device tunnel or app-scoped tunnel via the packet tunnel extension.
-- **Tor client on iOS:** Resolved: `arti` is embedded via the shared Rust core (C FFI through XCFramework). This is the same approach used by Signal and other apps that embed Rust on iOS. Adds ~5-15MB to binary size. App Store review risk is accepted based on precedent.
+- **Onion router client on iOS:** Resolved: `arti` is embedded via the shared Rust core (C FFI through XCFramework). This is the same approach used by Signal and other apps that embed Rust on iOS. Adds ~5-15MB to binary size. App Store review risk is accepted based on precedent.
 - **Duress module distribution:** Users need guidance on writing effective handlers without that guidance itself becoming a roadmap for attackers. Consider a separate, access-controlled document or in-person knowledge transfer rather than public docs.
 - **Session continuity across transport switch.** Resolved: the local proxy architecture eliminates this concern. `WKWebView` always connects to `localhost` — the proxy handles transport switches transparently. Cookie domain is always `localhost`, so session cookies survive transport changes.
 - **Biometric fallback [Part A].** If the device doesn't have Face ID (older iPhone, iPad without TrueDepth, macOS without Touch ID), should the app accept Touch ID? Passcode? Or refuse to run? Recommendation: accept any `LAPolicy.deviceOwnerAuthenticationWithBiometrics` result, which covers both Face ID and Touch ID. Do not fall back to passcode — that weakens the biometric factor to a knowledge factor. On macOS without Touch ID, this factor is unavailable — the app should warn and proceed with two-factor (YubiKey + password) rather than refuse to run.
 - **Web frontend framework choice.** Resolved 2026-04 as BlockSuite; **re-decided 2026-10-17**: BlockSuite's npm line is dormant, so the frontend is a Yjs-backed tracker document with BlockNote and @xyflow/react views, and React is the application framework (ADR-0062, WI-tofog, WI-fujus, WI-kinab).
 - **Tauri on Linux without WebKitGTK.** Some headless Linux servers (where `htrac serve` runs) may not have WebKitGTK. The Tauri desktop app is a *client* — it runs on the user's desktop machine, not on the server VM. But if someone wants to run the desktop client on the same Linux box via X forwarding, WebKitGTK becomes a dependency. Clarify that the Tauri app is for desktop client machines, not servers.
-- **App Store review for Tor.** Apple has historically been cautious about apps that embed Tor functionality. Part A avoids this entirely — the app does not embed Tor; it relies on Orbot (already in the App Store) for routing. Part B embeds `arti` via the shared Rust core, which would face review. The app should frame Tor as a privacy/connectivity feature, not an anonymity tool. The STUN reflector + WireGuard as primary data path (with Tor as fallback) may help the review narrative. For personal use, TestFlight distribution avoids App Store review entirely.
-- **Orbot availability (Part A).** Part A depends on Orbot being installed and active for iOS Tor routing. If Orbot is removed from the App Store or the user doesn't want to install it, the macOS path (local Tor daemon + SOCKS proxy) still works. An alternative on iOS would be to embed a minimal Tor client — but that pulls in Part B complexity. For Part A, Orbot is an accepted external dependency.
+- **App Store review for the onion router.** Apple has historically been cautious about apps that embed onion router functionality. Part A avoids this entirely — the app does not embed the onion router; it relies on Orbot (already in the App Store) for routing. Part B embeds `arti` via the shared Rust core, which would face review. The app should frame the onion router as a privacy/connectivity feature, not an anonymity tool. The STUN reflector + WireGuard as primary data path (with the onion router as fallback) may help the review narrative. For personal use, TestFlight distribution avoids App Store review entirely.
+- **Orbot availability (Part A).** Part A depends on Orbot being installed and active for iOS onion routing. If Orbot is removed from the App Store or the user doesn't want to install it, the macOS path (local onion router daemon + SOCKS proxy) still works. An alternative on iOS would be to embed a minimal onion router client — but that pulls in Part B complexity. For Part A, Orbot is an accepted external dependency.

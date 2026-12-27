@@ -10,9 +10,9 @@ own parser; when a package claims the word, the whole command line after it is
 that package's, and hypergumbo's own parser never sees it.
 
 WHY BY ENTRY POINT, AND WHY BEFORE THE PARSER. Some commands must stay out of
-core entirely. ``hypergumbo social`` talks to Tor, and many employers' security
-policies ban software that touches Tor, so core may not import it, depend on
-it, or even name it. Discovery by entry point keeps every package name out of
+core entirely. ``hypergumbo social`` talks to the onion router, and many employers' security
+policies ban software that touches it, so core may not import the package,
+depend on it, or even name it. Discovery by entry point keeps every package name out of
 this module: core reads one group and calls what it finds. Dispatching before
 ``build_parser`` keeps an optional command's flags from colliding with the
 root parser's (``--debug``, ``--backend``) or with the did-you-mean refusal

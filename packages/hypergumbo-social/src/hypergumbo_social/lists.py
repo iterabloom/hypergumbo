@@ -31,7 +31,7 @@ Checking it turns a mistyped address into an error at ``relays add`` instead of
 a silent publish failure later. Mirror and source URLs must be ``https://``;
 ``file://`` is accepted too, because it never leaves the machine and is how a
 local one is named (tests and the chutney job use it). Plain ``http://`` is refused:
-reads leave Tor, so the only thing protecting a reader is TLS.
+reads do not go over the onion router, so the only thing protecting a reader is TLS.
 
 REFUSED (``refused.toml``) is the mirror of FOLLOWS: keys whose work the
 reader will not take. A refused key's assertions never install and its

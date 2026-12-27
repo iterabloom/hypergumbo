@@ -372,7 +372,7 @@ ZONES: dict[str, str] = {
     "repo_inspection": "read-only launches against the analysed repo",
     "install": "package/toolchain installers (pip, rustup) and downloads",
     "analyser_backend": "an external analyser indexing the target repo",
-    "social_record_send": "one signed record to a relay's onion address, through Tor's SOCKS proxy",
+    "social_record_send": "one signed record to a relay's onion address, through the onion router's SOCKS proxy",
     "social_nested_run": "hypergumbo's own dead-code-maybe, started as a child process",
     "social_mirror_fetch": "git cloning or fetching a mirror or Git source the user listed",
     "dev_zone": "development tooling: tracker store, forge API, git push",

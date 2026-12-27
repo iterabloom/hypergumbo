@@ -166,12 +166,12 @@ def test_a_source_is_only_ever_read(xdg, tmp_path, capsys, monkeypatch):
     assert _refs(bare) == before
     assert set(commands) == {"clone", "fetch", "merge-base", "reset"}
 
-    # Publishing over Tor goes to relays; a listed source is not one.
+    # Publishing over the onion router goes to relays; a listed source is not one.
     run(capsys, "init")
     overlay = tmp_path / "o.yaml"
     overlay.write_text(summary_overlay("zz.mine"))
     code, _, err = run(capsys, "publish", str(overlay), "--family", "function_summaries",
-                       "--applies-to", "convention:python", "--via-tor", "--yes")
+                       "--applies-to", "convention:python", "--via-onion", "--yes")
     assert code == 2 and "relay list is empty" in err
 
 
