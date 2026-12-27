@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The supply-chain part of a survey: each symbol's tier and the summary block.
 
-``_classify_symbols`` stamps the tier on every symbol,
+``_classify_symbols`` stamps the tier on every symbol, except one that keeps
+the tier a linker gave it (an npm package at tier 3),
 ``_make_ecosystem_classifier`` names the ecosystem of an external module, and
 ``_compute_supply_chain_summary`` builds ``supply_chain_summary``, including the
 derived-artifact files discovery skipped (``_find_derived_skipped``).

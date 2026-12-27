@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Hypergumbo SCIP-backed Java and Kotlin analyzer (scip-java).
 
-The fourth opt-in fidelity backend, and the second, after rust-analyzer,
+The fourth optional fidelity backend, and the second, after rust-analyzer,
 whose indexing EXECUTES the analysed repository's code: scip-java runs the
 project's own Maven or Gradle build with a compiler plugin attached. Its
 parts mirror ``hypergumbo_lang_scip_typescript``:

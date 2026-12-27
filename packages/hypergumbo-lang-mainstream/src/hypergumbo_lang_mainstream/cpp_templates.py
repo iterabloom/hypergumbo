@@ -7,7 +7,8 @@ specialization that the argument ``nsresult`` selects, and ``ReadParam(reader,
 ``ParamTraits<P>::Read(reader, p)``. The template's bare name does not say
 which: a traits template has a specialization per type, each with a ``Read``.
 The C++ analyzer (``cpp.py``) reads the declarations into one
-``CppTemplates`` in its first pass, over every file, and asks it in the second.
+``CppReceivers``, the subclass of ``CppTemplates`` in ``cpp_receivers``, in its
+first pass, over every file, and asks it in the second.
 
 HOW AN ANSWER IS MADE, in the language's own order:
 
@@ -57,8 +58,9 @@ followed ``_DEPTH`` deep.
 WHAT IS NOT READ. A specialization that a macro writes
 (``DEFINE_IPC_SERIALIZER_WITH_FIELDS(T, ..)``) is not in the syntax tree: its
 type gets no answer here unless the primary template has the member itself.
-The declared type of a function call's result, a conversion, ``T::Inner`` of
-a template instance, and a using-directive of an included header are not read.
+The declared type of a function call's result is not read here (``CppReceivers``
+reads it); a conversion, ``T::Inner`` of a template instance, and a
+using-directive of an included header are not read at all.
 Nor is a class no file of the tree defines: a typedef it declares, or a member
 function that hides the free one, is not seen from a class derived from it.
 A specialization for such a typedef of a template's instance (``Tr<IntList>``

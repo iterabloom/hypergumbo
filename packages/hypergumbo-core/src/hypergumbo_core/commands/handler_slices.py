@@ -2,8 +2,9 @@
 """Handler slices: the per-route-handler forward slices a survey writes.
 
 ``_emit_handler_slices`` writes one slice file per route handler in
-``<stem>.slices/`` next to the map, an index of them, and the map's
-``features`` entries.
+``<stem>.slices/`` next to the map, up to the ``--max-handler-slices`` cap, the
+map's ``features`` entries, and an index that also lists the handlers over the
+cap. Handlers in test files are left out.
 """
 import json
 from pathlib import Path

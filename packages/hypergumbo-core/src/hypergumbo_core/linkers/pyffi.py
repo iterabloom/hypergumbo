@@ -8,7 +8,8 @@ PyO3-annotated Rust functions.
 
 How It Works
 ------------
-Four FFI mechanisms are detected by scanning Python source files:
+Four FFI mechanisms are detected, the first three by scanning Python source
+files:
 
 1. **ctypes**: Scans for ``ctypes.CDLL`` / ``ctypes.cdll.LoadLibrary`` (also
    ``WinDLL`` / ``OleDLL`` / ``PyDLL``) patterns, then finds ``lib.funcname()``
@@ -28,8 +29,10 @@ Four FFI mechanisms are detected by scanning Python source files:
 
 4. **PyO3**: Finds Rust functions/methods with a PyO3 attribute (``pyfunction``,
    ``pymethods``, ``pyclass``, ``pyo3``, bare or path-qualified) in their
-   ``annotations`` metadata. When Python code has unresolved call edges whose
-   name matches a PyO3-annotated Rust function, creates ``calls`` edges.
+   ``annotations`` metadata. For an unresolved edge whose name matches a
+   PyO3-annotated Rust function, creates a ``calls`` edge, unless a type
+   backend already answered the call. The match is by name: neither the
+   edge's type nor its source's language is checked.
 
 Python test files are excluded as edge sources in every mechanism, so test
 fixtures that exercise ctypes/cffi don't become the linker's output. When

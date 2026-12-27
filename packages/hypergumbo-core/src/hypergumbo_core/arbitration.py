@@ -15,9 +15,10 @@ THE BUILT-IN. Incumbent first — the registry's ``incumbent_first`` order:
 producers whose backend is not an ALTERNATIVE arm (``ALTERNATIVE_BACKENDS``)
 before those that are, then registration priority. Levels 0.95 and 0.5.
 No per-attribute exception ships: the first backend-agreement table
-(``docs/audits/0019``, WI-dajif) found none warranted — the ``kind``
-disagreements are a producer gap (WI-bamar) and the ``is_exported`` ones a
-merge-pass defect (INV-huboz), neither a case for precedence.
+(``docs/audits/0019``, WI-dajif) found none warranted. The attributes it
+shows contested are ``name`` (a qualified form against its leaf, both true),
+``span`` (the item against its name token) and ``stable_id`` (each arm hashes
+different things), none of them a case for precedence.
 
 WHAT CONFIG CAN CHANGE (``[merge]`` in either ADR-0045 preference tier —
 it executes nothing, so it is not a trust key):

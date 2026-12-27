@@ -2,7 +2,7 @@
 """Hypergumbo SCIP-backed TypeScript and JavaScript analyzer (scip-typescript).
 
 The third optional fidelity backend, the second that executes nothing from
-the analysed repository, and the one that is on by default when its binary
+the analysed repository, and one that is on by default when its binary
 is installed. Its parts mirror ``hypergumbo_lang_scip_python``:
 
 - ``invoke.py`` finds the projects to index (the repository's own

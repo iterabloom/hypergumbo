@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """How ``hypergumbo --help`` is laid out.
 
-Subcommands are listed under group headings: ``_set_subparser_group`` tags each
-subparser, ``GroupedSubcommandHelpFormatter`` renders the groups, and
-``print_all_help`` (``--help-all``) prints every subcommand's help in the same
-order. ``_HypergumboParser`` is the parser class the whole command line is built
-from; it lets a broken pipe out of a help write.
+Subcommands are listed in groups: ``_set_subparser_group`` tags each subparser,
+``GroupedSubcommandHelpFormatter`` renders the groups with a dashed line between
+them, and ``print_all_help`` (``--help --all``) prints every subcommand's help in
+the same order, under group headings. ``_HypergumboParser`` is the parser class
+the whole command line is built from; it lets a broken pipe out of a help write.
 """
 import argparse
 import sys

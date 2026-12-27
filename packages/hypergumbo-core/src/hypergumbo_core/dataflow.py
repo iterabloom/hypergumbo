@@ -25,10 +25,13 @@ How It Works
    rows after the built-in ones, and reads nothing else from either. First
    come shipped companion files that name the language on their ``language:``
    line and declare ``provenance: community`` (ADR-0061, e.g.
-   ``python-pyyaml.yaml``). Then come the user's
-   ``dataflow_patterns/<language>.yaml`` files (ADR-0047 ruling 10), so a user
-   row can only add a match the shipped rows missed. A malformed user file
-   raises ``CatalogueError`` (exit 2); it is not skipped.
+   ``python-pyyaml.yaml``). Then come the files of the user's
+   ``dataflow_patterns.d/`` channel whose file name or ``language:`` line names
+   the language (ADR-0047 ruling 10). Where several rows match one line, the
+   annotators keep the strongest mode (write, mutate, delete, read, in that
+   order) whichever file it came from, so a user row can add a match or raise
+   a shipped row's mode, and cannot lower one. A malformed user file raises
+   ``CatalogueError`` (exit 2); it is not skipped.
 6. Both annotators skip the edge types that ADR-0038 ruling 2 declares N/A for
    ``access_mode`` (``is_access_mode_not_applicable``), such as
    ``instantiates`` and the structural types.
@@ -38,13 +41,15 @@ Two-Tier Model (ADR-0015 §5)
 - **Tier 1 (automatic):** Intra-language edges annotated via AST node lookup,
   only for a language that has a ``dataflow_patterns/<language>.yaml``
   (``get_dataflow_config`` returns None otherwise). The ``TreeSitterAnalyzer``
-  hook in ``analyze/base.py`` applies it to every analyzer built on that base.
-  Analyzers that run their own edge pass (C, C#, Go, Java, JS/TS, Kotlin, Lua,
-  PHP, Ruby) call ``annotate_dataflow`` directly, and ``py.py`` calls
+  hook in ``analyze/base.py`` applies it to every analyzer that runs the base's
+  Pass 2. Analyzers that run their own edge pass (C#, Go, Java, JS/TS, Kotlin,
+  Lua, PHP, Ruby) call ``annotate_dataflow`` directly, and ``py.py`` calls
   ``annotate_dataflow_ast``.
-- **Tier 2 (explicit):** Cross-language linker edges annotated by the linker
-  itself via ``Edge.create(access_mode=..., channel=...)``. These are skipped
-  by ``annotate_dataflow()`` to avoid double-counting.
+- **Tier 2 (explicit):** Linker edges that write to a channel, annotated by the
+  linker itself via ``Edge.create(access_mode=..., channel=...)``. An FFI-bridge
+  linker sets no ``access_mode``; the direction key is ``data_direction``
+  (ADR-0038 ruling 3). ``annotate_dataflow()`` skips an edge that already has
+  ``access_mode``.
 """
 from __future__ import annotations
 

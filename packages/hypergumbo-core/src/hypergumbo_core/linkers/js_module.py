@@ -69,9 +69,9 @@ Also checks for directory index files: {dir}/index.{ext}
 Why This Matters
 ----------------
 The analyzer's import edges point at synthetic module IDs that match no
-node, so without this linker no cross-file edge reaches an imported file and
-the JS functions/methods in it look orphaned. This linker creates the
-cross-file edge chain needed to de-orphan them.
+node, so without this linker none of them reaches the imported file, and an
+exported symbol that no other edge names looks orphaned. This linker creates
+the cross-file edge chain needed to de-orphan it.
 """
 
 from __future__ import annotations

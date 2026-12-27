@@ -16,12 +16,13 @@ filed about. ``scripts/generate-catalogues-doc`` writes the page and
 ``test_catalogues_doc.py`` fails when the committed page differs from what this
 module renders.
 
-THE PROSE THAT CANNOT BE DERIVED IS KEYED BY FAMILY. What a family is for comes
-from :data:`catalogue_inventory.FAMILY_CONSEQUENCE`; how to add a row is
+THE PER-FAMILY PROSE IS KEYED BY FAMILY. What a family is for comes from
+:data:`catalogue_inventory.FAMILY_CONSEQUENCE`; how to add a row is
 :data:`HOW_TO_ADD`, one example per extensible family. Tests assert
 FAMILY_CONSEQUENCE covers every family the registry declares and HOW_TO_ADD
 covers every family with a user channel, so a new family cannot reach this
-page with a blank answer.
+page with a blank answer. The rest of the prose is hand-written text in this
+module, most of it in ``_INTRO`` and ``_OUTRO``, and is not keyed by family.
 """
 
 from __future__ import annotations

@@ -28,7 +28,8 @@ Analysis proceeds in two passes for cross-file resolution:
 - Alias names re-exported by ``__init__.py`` and by plain facade modules, so
   ``from pkg import helper`` resolves to the defining module's symbol
 - Type unannotated parameters from their call sites, keeping a position only
-  when every call site across the repo agrees on one type
+  when every argument of a known external type passed there, across the repo,
+  has the same one (an argument of unknown type is not counted)
 - Build every class's ``__init__`` field-type map once, keyed by class id, so
   ``obj.field.method()`` binds in files that only import the class
 - Resolve route registrations whose handler another file declares, through
@@ -64,8 +65,10 @@ Analysis proceeds in two passes for cross-file resolution:
   (``FileAnalysis.symbol_by_name``) and the run-wide ``(module, name)`` table
   built from it key every declaration by its FULL SCOPE CHAIN: ``f`` / ``A``
   at module level, ``A.B`` and ``A.B.go`` for a nested class and its method,
-  ``outer.Local`` / ``outer.inner`` for a class or function declared in a
-  function. A key without a dot is therefore a module-level binding, which is
+  ``outer.Local`` for a class declared in a function, and ``outer.inner`` for
+  a function declared in one, where each enclosing ``def`` is written as its
+  ``python_callable_label`` (``outer(int).inner`` when ``outer`` takes an
+  ``int``). A key without a dot is therefore a module-level binding, which is
   all a bare name can mean outside a function: a bare-name call cannot reach a
   method or a class nested in a class (a class body is not an enclosing
   scope), and a bare key for them would bind ``open(...)`` / ``list(...)`` to
@@ -84,7 +87,8 @@ Analysis proceeds in two passes for cross-file resolution:
   that body as ``self.<Nested>()``. A miss is an inherited (or absent) method:
   its unresolved edge carries ``enclosing_class`` / ``enclosing_class_id`` so
   the ``inherited_calls`` linker walks the MRO, and an unresolved
-  ``self.field.method()`` carries ``inherited_field_receiver`` the same way
+  ``self.field.method()`` carries ``inherited_field_receiver`` the same way,
+  unless the class's own ``__init__`` assigns the field
 - Detect self.field.method() calls using field type inference from __init__
 - Walk a dotted name from what its ROOT denotes (``_resolve_dotted_name``): a
   class in scope, a from-import, an imported module; then one member at a
@@ -193,7 +197,7 @@ Detected Patterns
   ``module_attr_ref`` edges so IO-primitive catalog ``attributes:``
   entries become reachable by ``io-boundaries`` (WI-guhok).
 - Imports: from X import Y, import X
-- Django URL patterns: path(), re_path(), url() calls
+- Django URL patterns: path(), re_path(), url() calls, and Tornado's url()
 - Flask / FastAPI / flask-restful URL rules: the call-based registration
   family in ``FLASK_URL_FUNCTIONS`` — ``add_url_rule``, ``add_api_route``,
   ``add_resource``
@@ -219,8 +223,8 @@ Flask add_url_rule() and FastAPI add_api_route() produce only the first
 (UsageContext records, the YAML-only path) and emit no route marker:
 
 1. **UsageContext records** — matched by YAML framework patterns (django.yaml,
-   flask.yaml, fastapi.yaml, flask-restful.yaml, starlette.yaml) to enrich
-   *handler* symbols with ``concept: route`` metadata.
+   flask.yaml, fastapi.yaml, flask-restful.yaml, starlette.yaml,
+   tornado.yaml) to enrich *handler* symbols with ``concept: route`` metadata.
    This lets the enrichment layer tag view functions as route handlers.
 
 2. **Route-marker symbols** — ``kind="function"`` with
@@ -231,9 +235,12 @@ Flask add_url_rule() and FastAPI add_api_route() produce only the first
 
 The handler reference of a registration (``symbol_ref``, and the marker's
 ``handler_ref``) is resolved in the registering file by Python's scoping rule
-(``_resolve_local_ref``): the root name is a def or class of an enclosing
-function of the call, else a module-level binding, and a dotted reference
-(``Outer.LoginView``) is walked member by member. A reference rooted at an
+(``_resolve_local_ref``): the root name is a class of an enclosing function of
+the call, or a def of one when the ``python_callable_label`` of every ``def``
+around it is its bare name (a parameter other than ``self`` / ``cls``, a return
+annotation, a decorator or ``async`` makes it longer), else a module-level
+binding, and a dotted reference (``Outer.LoginView``) is walked member by
+member. A reference rooted at an
 import (``views.LoginView``, or a bare ``index`` after ``from .views import
 index``) is not a declaration of this file, whatever local class shares its
 last segment: it is resolved between the passes, once every file's symbols

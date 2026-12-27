@@ -2,7 +2,9 @@
 """``hypergumbo slice``: the subgraph reachable from an entry point.
 
 The walk is :mod:`hypergumbo_core.slice`; this module resolves the entry,
-applies ``--files`` and the I/O-boundary filter, and writes the result.
+applies the I/O-boundary filter, and writes the result. ``--files`` is a
+separate mode with no entry: it lists the files that depend on a list of
+changed files, and its walk is ``graph_rows.dependent_files``.
 """
 import argparse
 import math

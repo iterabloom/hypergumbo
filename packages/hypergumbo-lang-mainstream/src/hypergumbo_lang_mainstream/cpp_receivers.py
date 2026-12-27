@@ -30,7 +30,10 @@ the tree) with what a receiver needs besides:
 THE MEMBER (``member_on``) is the one the receiver's static type or the
 nearest of its bases DECLARES. A class that declares ``f`` ends the search,
 whether or not the tree holds a definition of that ``f``: a base's ``f`` is
-hidden by it. What overrides a virtual member is the type hierarchy's.
+hidden by it, unless ``using Base::f;`` in that class brings it in: it then
+counts beside the class's own, or instead of them where none of those takes the
+arguments (``_holding``). What overrides a virtual member is the type
+hierarchy's.
 
 A WRONG ANSWER IS WORSE THAN NONE. A type that no declaration read here says
 is ``OPAQUE``; two declarations that disagree, two bases that both declare the
@@ -43,7 +46,9 @@ may return its own class, is followed ``_ARROWS`` steps; a chain of ``auto``
 variables, each the next one's initializer, ``_AUTOS``; the walk for the
 destructors of bases keeps what it has seen and visits ``_BASES``.
 
-WHAT IS NOT READ. The return type of a function template, a conversion
+WHAT IS NOT READ. The return type of a free function template (what a
+factory of ``_FACTORIES`` makes is known by its name) and of a member template
+called with its arguments written (``x.f<T>()``), a conversion
 (``operator T*``), ``x[i]`` and a container's element, a macro's expansion (a
 member that only a macro declares is known by its symbol, ``defined``), a
 variable another file declares.

@@ -51,8 +51,9 @@ The edge pass also emits I/O and environment edges:
   ``redirect_origin_names``: the
   environment-derived names that can reach what the shell writes there.
 - **External programs**: a command that is not a defined function, not
-  resolved by the resolver, and not in ``SHELL_BUILTINS`` becomes one
-  unresolved ``calls`` edge per (caller, command) with
+  resolved by the resolver, not in ``SHELL_BUILTINS``, and whose name passes
+  ``_plausible_command_name`` (printable, no whitespace, not a shell reserved
+  word) becomes one unresolved ``calls`` edge per (caller, command) with
   ``meta.io_boundary="command_launch"``.
 
 ``_RepoBashIndex`` is built once per repo: it records the names each bash

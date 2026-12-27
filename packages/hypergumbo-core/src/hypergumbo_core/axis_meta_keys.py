@@ -32,11 +32,11 @@ Axis taxonomy
   vocabularies live as single-source frozensets in ``entrypoints.py``
   (``ENTRYPOINT_SOURCES`` / ``ENTRYPOINT_EVIDENCE_TYPES``).
 
-A handful of keys are emitted on both sides (e.g., ``language`` could
-plausibly appear on either dict); convention in this codebase is that
-those keys instead live on the parent dataclass as a typed field
-(``Symbol.language``, ``Edge.evidence_lang``) rather than as a meta
-key. The registry therefore declares each key on exactly one axis.
+The registry declares each key on exactly one axis: names are unique, so
+a key written on both dicts has one entry. Several linker keys are
+written on both and registered on ``edge_meta`` only (``topic``,
+``event_name``, ``operation_type``, ``query_type``); passing them to a
+``Symbol`` constructor is not checked (see "Coverage scope").
 
 Why a registry rather than free-form strings
 --------------------------------------------
@@ -49,11 +49,11 @@ Three structural problems the registry solves, mirroring the
    ``meta.get("framework_role")``, the consumer silently gets
    ``None``. A registry plus an AST-walking drift linter catches this
    shape at commit time.
-2. **Fold-residue discoverability.** About 30 distinct values
-   folded out of ``Symbol.kind`` and ``Edge.evidence_type`` live in
-   meta keys. Without a registry, a consumer trying to "list every framework role we recognise" has
-   no canonical place to look — the answer is scattered across
-   ~25 linker files.
+2. **Fold-residue discoverability.** The values folded out of
+   ``Symbol.kind`` and ``Edge.evidence_type`` live in meta keys.
+   Without a registry, a consumer trying to "list every framework
+   role we recognise" has no canonical place to look: the answer is
+   scattered across the linker and analyzer files.
 3. **Promotion gating per
    [ADR-0024 §"Fold-residue discipline"](../../../../docs/adr/0024-axis-declaration-template.md#fold-residue-discipline).**
    When a meta key recurs (≥3 distinct values OR ≥2 producer
@@ -73,7 +73,8 @@ Each ``MetaKeySpec`` also carries three optional contracts:
   conflicting second ``single_writer`` value, unions ``merge_union`` values,
   and keeps the first ``producer_primary`` value — and
   :func:`filter_meta_key` is the one sanctioned way to narrow a
-  ``merge_union`` key. Asserting disciplines owe a ``discipline_note``.
+  ``merge_union`` key. ``merge_union``, ``producer_primary`` and ``refines``
+  owe a ``discipline_note`` (``DISCIPLINES_REQUIRING_A_NOTE``).
 - **Per-call-site keys (INV-vukiv).** ``per_call_site=True`` marks a key whose
   value varies by call site. When ``ir.deduplicate_edges``,
   ``ir.apply_external_id_remap`` or the merge pass

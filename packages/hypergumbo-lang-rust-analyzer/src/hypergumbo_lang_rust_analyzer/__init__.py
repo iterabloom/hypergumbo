@@ -9,7 +9,8 @@ The package is complete as scoped (WI-duzul, done). Its parts:
 - ``invoke.py`` shells out to ``rust-analyzer scip`` to produce that blob.
 - ``gate.py`` holds the opt-in machinery: the backend runs only when
   requested (ranked flag > env > per-repo trust grant, ADR-0045 rulings
-  4/7) AND the binary resolves on ``PATH``.
+  4/7) AND the binary, found outside the analysed repository (``PATH``,
+  then hypergumbo's own ``bin``), answers ``--version``.
 - ``analyzer.py`` registers the backend with the analyzer registry at
   priority 45 (lower runs earlier, so before ``rust.py``'s default 50);
   the two are peer backends for ``rust``.

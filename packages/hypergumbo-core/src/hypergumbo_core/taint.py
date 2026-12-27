@@ -87,10 +87,11 @@ source_boundary, analysis_method, resource_naming_only, trusted_sink)`` (the
 last two because the consumer excludes on them, WI-gajir) — and the group's
 primitive names, sink symbols, sink call sites and ``sink_carriers``, its
 sanitizer credits (``sanitized_by``, ``sanitized_by_user_supplied``,
-``withheld_sanitizers``), its ``walk_verdict_values`` / ``walk_blocked_by_values``
-and its ``source_returned_by`` are unioned and carried as sorted tuples beside
-``collapsed_flow_count``; every other scalar is the first member's. ``ddg``
-findings pass through unchanged, since the walk earned their per-pair claim.
+``withheld_sanitizers``), its ``walk_verdict_values`` / ``walk_blocked_by_values``,
+its ``source_returned_by`` and its ``source_parameters`` are unioned and carried
+as sorted tuples beside ``collapsed_flow_count``; every other scalar is the first
+member's. ``ddg`` findings pass through unchanged, since the walk earned their
+per-pair claim.
 
 :func:`find_unfollowed_escapes` runs the same §3a walk with a different target
 set: the source function's call lines an analyzer stamped

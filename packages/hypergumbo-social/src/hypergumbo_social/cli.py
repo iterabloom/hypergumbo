@@ -6,14 +6,20 @@ hypergumbo-core hands every argument after the word ``social`` to :func:`main`
 core's parser never sees these flags.
 
 EXIT CODES: 0 done; 1 the command ran and failed (no relay accepted, no mirror
-or source answered, an overlay was refused, the user declined, an experiment's
-analysis failed); 2 bad input (argparse, a malformed key, address, URL or file).
+or source answered, ``adopt`` would not install the assertion it found, the user
+declined to publish, an experiment's analysis failed); 2 bad input (argparse, a
+malformed key, address, URL or file, an overlay ``publish`` refuses) or a command
+that may not run as things stand (``pull --scheduled`` not allowed, ``vouch`` away
+from a terminal).
 
-EXPLICIT, NEVER IMPLICIT. Each command writes only what it names: ``init`` the
-key, ``follow``/``unfollow`` the follow list, ``relays`` the relay list,
-``sources`` the list of Git sources, ``pull`` the installed overlays. Analysis
-never calls any of this, so nothing reaches the user's catalogue home unless they
-ran ``pull`` (ADR-0047 ruling 4).
+EXPLICIT, NEVER IMPLICIT. ``init`` writes the key, ``follow``/``unfollow`` the
+follow list, ``relays`` the relay list, ``sources`` the list of Git sources.
+``pull`` and ``adopt`` install overlays, and ``vouch``/``unvouch`` change
+installed ones; ``pull``, ``unfollow``, ``refuse`` and ``unadopt`` remove those
+the reader's lists no longer admit. ``pull`` can also ask, at a terminal, whether
+to follow the project's key, and a yes adds it to the follow list. Analysis never
+calls any of this, so no overlay reaches the user's catalogue home from here
+unless they ran ``pull`` or ``adopt`` (ADR-0047 ruling 4).
 """
 
 from __future__ import annotations
