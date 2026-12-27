@@ -61,11 +61,10 @@ from .zones import outside_git
 __all__ = ["LARGE_COPY_BYTES", "MirrorResult", "copy_bytes", "mirror_cache", "outside_git",
            "sync_all", "sync_mirror"]
 
-#: A local copy larger than this is said to its reader by ``pull`` (owner's
-#: ruling, 2026-12-26). ``pull`` clones a source whole, history included: the
-#: history is how a rewritten source is told from a grown one. That is small
-#: while records are a few kilobytes each; this line is how the project hears
-#: that it no longer is, before anyone builds a smaller download.
+#: ``pull`` tells its reader when a local copy is larger than this. A source is
+#: cloned whole, history included, because the history is how a rewritten source
+#: is told from a grown one, so a copy only grows. A copy past this size is the
+#: sign that a smaller download is worth building (history: ADR-0069).
 LARGE_COPY_BYTES = 200 * 1024 * 1024
 
 

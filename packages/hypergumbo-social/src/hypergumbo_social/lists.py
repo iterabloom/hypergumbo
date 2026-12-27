@@ -2,12 +2,13 @@
 """The user's lists: authors they follow, relays and Git sources they use,
 assertions they adopted.
 
-FOLLOWS (``follows.toml``) is the MVP's only trust allowlist. ``pull`` installs
-overlays from followed keys and ignores everything else in a mirror. A key is
-checked for shape when it is added; following twice is a no-op (the label is
-updated if a new one is given); unfollowing a key that is not followed is an
-error, because a typo there would otherwise leave the user believing they had
-stopped trusting someone.
+FOLLOWS (``follows.toml``) holds the keys the reader trusts: ``pull`` installs
+what they, and the agents they delegate to, sign. Any other assertion installs
+only when the reader adopted it (ADOPTED below) or their policy file admits it
+(``policy.py``). A key is checked for shape when it is added; following twice is
+a no-op (the label is updated if a new one is given); unfollowing a key that is
+not followed is an error, because a typo there would otherwise leave the user
+believing they had stopped trusting someone.
 
 RELAYS (``relays.toml``) is where ``publish`` sends and ``pull`` reads. Each
 entry is a v3 onion address and, optionally, the URL of the relay's mirror; an
@@ -30,8 +31,9 @@ the first two bytes of ``SHA3-256(".onion checksum" | pubkey | version)``.
 Checking it turns a mistyped address into an error at ``relays add`` instead of
 a silent publish failure later. Mirror and source URLs must be ``https://``;
 ``file://`` is accepted too, because it never leaves the machine and is how a
-local one is named (tests and the chutney job use it). Plain ``http://`` is refused:
-reads do not go over the onion router, so the only thing protecting a reader is TLS.
+local one is named (the tests and ``scripts/chutney-roundtrip.sh`` use it).
+Plain ``http://`` is refused: reads do not go over the onion router, so the only
+thing protecting a reader is TLS.
 
 REFUSED (``refused.toml``) is the mirror of FOLLOWS: keys whose work the
 reader will not take. A refused key's assertions never install and its
@@ -46,38 +48,39 @@ is: a typo must not leave the reader believing a key is trusted again.
 
 ADOPTED (``adopted.toml``) lists assertions the user installed one by one
 with ``social adopt``, whoever signed them (ADR-0069 section 7). Each entry
-keeps the assertion's hash, the basis ``suggest`` showed for it (what the
-match rested on, so a name-only match can be checked again once versions are
-read) and the UTC day. ``pull`` keeps adopted assertions installed.
+keeps the assertion's hash, the basis of the adoption and the UTC day. The
+basis is what the assertion's match with a repository rested on, or that no
+repository was checked; it says when a match was by name only, its versions
+not compared. ``pull`` keeps adopted assertions installed.
 
-OFFERS (``offers.toml``) holds the answers to questions asked ONCE, and only
-of a person at a terminal. There are three. Whether to follow the hypergumbo
+OFFERS (``offers.toml``) holds the answers to questions asked ONCE, and only of
+a person at a terminal. There are three. Whether to follow the hypergumbo
 project's key (:data:`PROJECT_KEY`), asked by the first ``social pull`` that
-finds the follow list empty. Whether to read the project's records
-repository (:data:`PROJECT_RECORDS_URL`): put in the same question as the
-key, or by itself to a reader who follows the key and does not list the
-repository; not put at all while :data:`PROJECT_SOURCE_OFFERED` is False.
-And whether ``pull`` may run on a schedule
-(:data:`OFFER_SCHEDULED_PULL`), asked by the first ``social pull``; ``social
-schedule on`` and ``off`` change that answer later, and until it is yes
-``pull --scheduled`` does nothing. WHY AN OFFER AND NOT A DEFAULT.
-A key followed from the start would make whoever ships this package an
-authority in a network meant to have none, exactly as a shipped relay list
-would (RELAYS above), and a reader would be trusting a key they never saw. An
-offer is a question: it names the key, says what following it does, takes no
-for an answer when the reader just presses Enter, and is not put again. A yes
-is one ordinary line in FOLLOWS, where ``social following`` shows it and
-``social unfollow`` removes it. Nothing is offered about evidence: which keys'
-evidence admits an assertion stays the reader's own policy file.
+finds the follow list empty. Whether to read the project's records repository
+(:data:`PROJECT_RECORDS_URL`): put in the same question as the key, or by itself
+to a reader who follows the key and does not list the repository; not put at all
+while :data:`PROJECT_SOURCE_OFFERED` is False. And whether ``pull`` may run on a
+schedule (:data:`OFFER_SCHEDULED_PULL`), asked by the first ``social pull``;
+``social schedule on`` and ``off`` change that answer later, and until it is yes
+``pull --scheduled`` does nothing. WHY AN OFFER AND NOT A DEFAULT. A key
+followed from the start would make whoever ships this package an authority in a
+network meant to have none, exactly as a shipped relay list would (RELAYS
+above), and a reader would be trusting a key they never saw. An offer is a
+question: it names the key, says what following it does, takes no for an answer
+when the reader just presses Enter, and is not put again unless the reader asks
+for it (``social follow --project``). A yes is one ordinary line in FOLLOWS,
+where ``social following`` shows it and ``social unfollow`` removes it. Nothing
+is offered about evidence: which keys' evidence admits an assertion stays the
+reader's own policy file.
 
-THE PROJECT'S REPOSITORY IS OFFERED TOO, AND GIVES THE PROJECT NO SAY (owner's
-rulings, 2026-12-26). A yes lists it in SOURCES, one ordinary line that
-``social sources list`` shows and ``social sources remove`` removes. What a
-source can do is what any source can do: serve records, withhold them or
-serve them late. It cannot make one install (only a key the reader follows
-does that) and cannot forge one. What it costs the reader is said in the
-question: the repository's host sees their IP address and when they pull.
-No relay address is offered or shipped.
+THE PROJECT'S REPOSITORY IS OFFERED TOO, AND GIVES THE PROJECT NO SAY (history:
+ADR-0069). A yes lists it in SOURCES, one ordinary line that ``social sources
+list`` shows and ``social sources remove`` removes. What a source can do is what
+any source can do: serve records, withhold them or serve them late. It cannot
+make one install (only the reader's follows, adoptions and policy do that) and
+cannot forge one. What it costs the reader is said in the question: the
+repository's host sees their IP address and when they pull. No relay address is
+offered or shipped.
 
 SCHEDULED-PULL FAILURES (``scheduled-pull.toml``). A pull started by a timer
 fails where nobody looks (the journal, cron mail), so it leaves one row here
@@ -87,8 +90,9 @@ the row once and empties it (``cli._announce_scheduled_failure``).
 
 FILE FORMAT. The files are small TOML arrays of tables, written whole on each
 change (to a temporary file, then renamed:
-``hypergumbo_core.safety_zones.user_config_publish``) and read with ``tomllib``. Strings are
-written with JSON escaping, which TOML's basic strings accept.
+``hypergumbo_core.safety_zones.user_config_publish``) and read with ``tomllib``.
+Strings are written with JSON escaping, which TOML's basic strings accept except
+for a raw U+007F: JSON leaves it unescaped and ``tomllib`` refuses the file.
 """
 
 from __future__ import annotations
@@ -219,11 +223,10 @@ OFFER_PROJECT_KEY = "follow-project-key"
 #: The project's records repository: signed records only, at the paths a
 #: relay's mirror uses. A Git source like any other once listed.
 PROJECT_RECORDS_URL = "https://github.com/iterabloom/hypergumbo-records"
-#: Whether ``pull`` offers that repository. False until the project has
-#: published its first records there (owner's ruling, 2026-12-26: "records
-#: before any release offers the URL"): an offer that leads to an empty
-#: repository teaches a reader that pulling does nothing. Turning it on is
-#: this one line, made together with those records.
+#: Whether ``pull`` offers that repository. It stays False until the project
+#: has published records there: an offer that leads to an empty repository
+#: teaches a reader that pulling does nothing. Turning it on is this one line,
+#: changed together with those first records (history: ADR-0069).
 PROJECT_SOURCE_OFFERED = False
 #: The name the question about that repository is remembered under.
 OFFER_PROJECT_SOURCE = "read-project-records"

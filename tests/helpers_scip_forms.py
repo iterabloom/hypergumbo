@@ -1,13 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """A SCIP index re-encoded into the other of the two forms positions are written in.
 
-Shared by the tests of core's reader and of the four type backends (this
-directory is a pytest ``pythonpath`` entry, so each imports it by its bare
-name). SCIP writes an occurrence's position either in the integer arrays
-``range`` / ``enclosing_range`` or in the typed fields 8 to 11 that replace
-them; core's bindings predate the typed fields, so a message keeps them as
-unknown fields only when it is PARSED from bytes that hold them. Hence the
-round trips through wire bytes below.
+Shared by the tests of core's reader and of the rust-analyzer, scip-java,
+scip-python and scip-typescript backends. This directory is a pytest
+``pythonpath`` entry of the root ``pyproject.toml``, so the backends' tests
+import it by its bare name; core's load it by path, since a run of core's
+tests alone reads core's own ``pyproject.toml``.
+
+SCIP writes an occurrence's position either in the integer arrays ``range`` /
+``enclosing_range`` or in the typed fields 8 to 11 that replace them; core's
+bindings predate the typed fields, so a message keeps them as unknown fields
+only when it is PARSED from bytes that hold them. Hence the round trips
+through wire bytes below.
 """
 from __future__ import annotations
 

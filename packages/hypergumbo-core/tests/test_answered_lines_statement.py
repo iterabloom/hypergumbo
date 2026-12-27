@@ -7,13 +7,12 @@
 The stubs of one name in one caller are folded into one record after the
 linkers ran, and the record keeps the first stub's id. A pass that answered
 the call on one line and left another open then looks, to a reader of the
-folded record, as if it had answered all of it: the record was marked and
-retired whole, and the open call left the edge list. The registry now writes
-down what each pass answered while the stub is still the record the pass
-read (``meta["answered_lines"]``: the line, and the answering edge's source,
-target and type), the fold unions the statements, and
-finalize marks or splits on them and infers nothing (ADR-0057 section 14.1;
-owner's ruling, 2026-12-27).
+folded record, as if it had answered all of it; marking on that reading would
+retire the record whole and drop the open call from the edge list. So the
+registry writes down what each pass answered while the stub is still the
+record the pass read (``meta["answered_lines"]``: the line, and the answering
+edge's source, target and type), the fold unions the statements, and
+finalize marks or splits on them and infers nothing (ADR-0057 section 14.1).
 """
 from __future__ import annotations
 
@@ -208,8 +207,8 @@ def _record(lines: "list[int]", stated: "dict[str, list[list[object]]] | None") 
 
 
 def test_a_record_answered_at_some_lines_is_split_and_the_open_line_stays() -> None:
-    """The defect: lines 5 and 6 answered, 7 a tie left open. The open call
-    must still be an unresolved edge of the caller after finalize."""
+    """Lines 5 and 6 are answered, 7 is a tie left open. The open call must
+    still be an unresolved edge of the caller after finalize."""
     granted = _granted()
     record = _record([5, 6, 7], {granted: [[5, *_one("sym:S.a")], [6, *_one("sym:S.b")]]})
     rank = record.rank_score
@@ -245,8 +244,8 @@ def test_a_record_answered_at_every_line_is_marked_whole() -> None:
 
 
 def test_with_no_statement_nothing_is_inferred_from_an_edge_that_names_the_record() -> None:
-    """What the two reads this replaces did: the edge names the record's id
-    and a ``consumed_by`` sits on it. Neither says which lines."""
+    """An edge names the record's id and a ``consumed_by`` sits on it. Neither
+    says which lines were answered, so the record stays open."""
     granted = _granted()
     record = _record([5, 7], None)
     record.meta = {**record.meta, "consumed_by": {granted: "sym:S.a"}}
