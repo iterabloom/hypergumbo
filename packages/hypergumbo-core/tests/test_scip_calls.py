@@ -665,6 +665,30 @@ def test_a_declared_non_callable_kind_beats_the_method_descriptor() -> None:
     assert edge.edge_type == "references"
 
 
+def test_a_kind_declared_among_the_outside_symbols_decides_too() -> None:
+    """A symbol the index does not define has its record in
+    ``external_symbols``. A callable kind there makes a reference to a
+    term-suffixed target a call (a Go interface's method, which scip-go
+    writes like a field); a document's own record wins where both speak."""
+    from hypergumbo_core.scip.index import symbol_information_kind_values
+
+    kinds = symbol_information_kind_values()
+    outside = _call_site(_term("Write"))
+    outside.external_symbols.add(symbol=_term("Write"), kind=kinds["AbstractMethod"])
+    [edge] = scip_index_to_call_edges(outside, resolve_symbol=_raw, run_id="test")
+    assert edge.edge_type == "calls"
+
+    both = _call_site(_term("Write"), declared_kind=kinds["Field"])
+    both.external_symbols.add(symbol=_term("Write"), kind=kinds["AbstractMethod"])
+    [edge] = scip_index_to_call_edges(both, resolve_symbol=_raw, run_id="test")
+    assert edge.edge_type == "references"
+
+    silent = _call_site(_term("Write"))
+    silent.external_symbols.add(symbol=_term("Write"))  # a record with no kind says nothing
+    [edge] = scip_index_to_call_edges(silent, resolve_symbol=_raw, run_id="test")
+    assert edge.edge_type == "references"
+
+
 def test_the_resolver_is_required() -> None:
     """No raw pass-through: omitting the resolver is a TypeError, not
     edges whose src is a SCIP symbol string that names no node."""

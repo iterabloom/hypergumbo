@@ -201,8 +201,15 @@ def _declared_kinds(index: Any) -> "dict[str, int]":
 
     The kind lives with the DEFINING document's ``SymbolInformation``; a
     cross-file call must read it from there, not from the caller's document.
+    A symbol defined outside the index has its record in
+    ``Index.external_symbols``, and a kind declared there counts the same
+    (:func:`.edges._declared_kinds` reads both too); a document's own record
+    wins where both name one symbol.
     """
     kinds: "dict[str, int]" = {}
+    for sym_info in index.external_symbols:
+        if sym_info.kind:
+            kinds[sym_info.symbol] = int(sym_info.kind)
     for doc in index.documents:
         for sym_info in doc.symbols:
             if sym_info.kind:
