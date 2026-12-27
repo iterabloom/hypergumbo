@@ -239,6 +239,7 @@ from .yaml_catalogs import (
     CatalogueError,
     declares_community,
     parse_yaml_once,
+    refuse_unknown_provenance,
     reject_unknown_keys,
     unquoted_if_community,
     COMMUNITY_TEXT_WITHHELD,
@@ -1776,6 +1777,7 @@ class IoBoundaryCatalog:
         # Strict, so a duplicated key is refused rather than silently
         # resolved to its last occurrence (INV-nular).
         data = load_yaml_strict(content, origin=str(path)) or {}
+        refuse_unknown_provenance(data, path, what="I/O catalogue")
         return cls._from_dict(data)
 
     @classmethod
@@ -2348,7 +2350,7 @@ def _read_overlay_yaml(path: Path) -> Any:
     """
     text = path.read_text(encoding="utf-8")
     try:
-        return load_yaml_strict(text, origin=str(path))
+        data = load_yaml_strict(text, origin=str(path))
     except (yaml.YAMLError, DuplicateYamlKeyError) as exc:
         if text_declares_community(text):
             # The parser's message quotes a line of the file, and a repeated
@@ -2360,6 +2362,9 @@ def _read_overlay_yaml(path: Path) -> Any:
         raise IoPrimitiveOverlayError(
             f"I/O primitive overlay {path} is not valid YAML: {exc}",
         ) from exc
+    refuse_unknown_provenance(
+        data, path, what="I/O primitive overlay", error=IoPrimitiveOverlayError)
+    return data
 
 
 def load_overlay_catalog(path: Path) -> IoBoundaryCatalog:

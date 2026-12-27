@@ -368,6 +368,44 @@ def declares_community(data: object) -> bool:
     return isinstance(data, dict) and data.get("provenance") == PROVENANCE_COMMUNITY
 
 
+#: Every value a catalogue file's ``provenance:`` line may hold.
+KNOWN_PROVENANCE: tuple[str, ...] = (
+    PROVENANCE_BUILTIN, PROVENANCE_COMMUNITY, PROVENANCE_VOUCHED)
+
+
+def refuse_unknown_provenance(
+    data: object, path: object, *, what: str = "catalogue file",
+    error: "type[CatalogueError] | None" = None,
+) -> None:
+    """Refuse a parsed catalogue file whose ``provenance:`` value is not known.
+
+    THE LINE FAILS CLOSED. The predicates above compare with one exact word
+    each, and a file in the reader's folder is asked only
+    :func:`declares_community`: any other value means "the reader's own", whose
+    rows replace shipped rows, grant completeness and can make a verdict
+    cleaner. So a misspelled ``community`` would hand a stranger's file the
+    trust the line exists to withhold, with nothing said. A file with the key
+    and a value outside :data:`KNOWN_PROVENANCE` (a string not on the list, or
+    no string at all) is refused instead, in every family, wherever it sits.
+
+    The message names the file and the words allowed and holds none of the
+    line: what stands there is the file author's text, and the author of such
+    a file is not known to be the reader. A file with no line is untouched.
+    """
+    if not isinstance(data, dict) or "provenance" not in data:
+        return
+    value = data["provenance"]
+    if isinstance(value, str) and value in KNOWN_PROVENANCE:
+        return
+    raise (error or CatalogueError)(
+        f"{what} {path}: its `provenance:` line holds a value hypergumbo does "
+        f"not know (the values are {', '.join(KNOWN_PROVENANCE)}), so the file "
+        "is not read. Write `community` for rows you do not vouch for, or "
+        "delete the line if the file is your own. The value is not quoted "
+        "here: open the file to see it."
+    )
+
+
 #: What stands in for a ``retrieved:`` value that is not a calendar day.
 NOT_A_DATE = "not a date"
 
@@ -593,6 +631,7 @@ def read_catalogue_yaml(
                 + COMMUNITY_TEXT_WITHHELD
             ) from None
         raise error(f"could not parse {what} {path}: {exc}") from exc
+    refuse_unknown_provenance(data, path, what=what, error=error)
     if not mapping:
         return data
     if data is None:
