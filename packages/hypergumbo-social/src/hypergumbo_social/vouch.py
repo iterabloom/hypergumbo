@@ -9,17 +9,19 @@ module that was done by opening the file and deleting a line. ``social
 vouch`` does it for them: it shows the rows, asks once, and rewrites the line
 to ``provenance: vouched``.
 
-WHY A VALUE AND NOT A DELETED LINE. Core's loaders treat any file that does
-not say ``community`` as the reader's own, so both forms are trusted alike.
-The value keeps three things a deleted line loses. The file still says where
-it came from, so ``social vouched`` can list it and ``social unvouch`` can
-turn it back. A frameworks file can be told from a definition the reader
-wrote: the reader's own file for a framework hypergumbo ships REPLACES the
-shipped definition whole, and nobody who vouches for one pulled row means to
-throw the rest away, so core adds a vouched frameworks file to the
-definition instead (``framework_patterns._read_framework_patterns``). And a
-reader who did delete the line by hand is still honoured: that file is
-theirs, as before.
+A DELETED LINE COUNTS TOO. Core's loaders treat any file that does not say
+``community`` as the reader's own, so a pulled file whose line the reader
+deleted in an editor is trusted like one vouched for by command, and the
+commands here say so: ``social vouched`` lists it as vouched and ``social
+unvouch`` writes the line back. What tells such a file from one the reader
+wrote is its name, which a pull gave it. The frameworks loader goes by the
+same two signs: the reader's own file for a framework hypergumbo ships
+REPLACES the shipped definition whole, and nobody who vouches for one pulled
+row means to throw the rest away, so core ADDS a pulled frameworks file to
+the definition, vouched for by either way
+(``framework_patterns._read_framework_patterns``). The command writes a value
+and deletes nothing so that the file keeps saying, to a person who opens it,
+that it came from someone else.
 
 ROWS. ``--rows`` vouches for some rows of a file and leaves the rest
 community. The picked rows go into a second file beside the original, named
@@ -118,9 +120,22 @@ def _mapping(text: str) -> Dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _whole_file_vouched(text: str) -> bool:
+    """Whether an installed file's text says the reader vouched for all of it."""
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return False
+    if not isinstance(data, dict):
+        return False
+    return "provenance" not in data or data["provenance"] == VOUCHED
+
+
 def installed(home: Path, locked: AbstractSet[str] = frozenset()) -> List[Installed]:
     """Every file ``pull`` installed under ``home``, in family then name order.
-    A file that still says ``community``, or does not parse, is not vouched."""
+    A file is vouched for when it says ``vouched`` or has no provenance line
+    (the reader deleted it). One that says ``community`` or anything else, or
+    does not parse as a mapping, is not."""
     found: List[Installed] = []
     for family in accepted_families():
         directory = home / str(channel(family))
@@ -131,7 +146,7 @@ def installed(home: Path, locked: AbstractSet[str] = frozenset()) -> List[Instal
             rows = path.with_name(f"{path.stem}{ROWS_SUFFIX}.yaml")
             found.append(Installed(
                 path, family, named["author"], named["hash"],
-                _mapping(path.read_text(encoding="utf-8")).get("provenance") == VOUCHED,
+                _whole_file_vouched(path.read_text(encoding="utf-8")),
                 rows if rows.is_file() else None, path.name in locked))
     return found
 

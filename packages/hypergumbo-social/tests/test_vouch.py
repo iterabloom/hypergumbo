@@ -379,6 +379,36 @@ def test_unvouch_makes_it_community_again_removes_picked_rows_and_unlocks(social
     assert code == 0 and not _rows_file(path).exists() and "unlocked" not in out
 
 
+def test_a_line_deleted_by_hand_is_vouching_to_the_commands_too(social, installed):
+    """Core reads a pulled file with no provenance line as the reader's own;
+    the commands list it as vouched for and can turn it back."""
+    path, ident, _author, _record = installed()
+    path.write_text(path.read_text().replace("provenance: community\n", ""))
+    assert _provenance(path) is None
+    assert f"{ident}  function_summaries" in social("vouched")[1]
+    line = next(line for line in social("vouched")[1].splitlines() if line.startswith(ident))
+    assert line.endswith("vouched") and "community" not in line
+    code, out, _err, person = social("vouch", ident, whole="y")
+    assert code == 0 and "already vouched for" in out and person.prompts == []
+    code, out, _err, _ = social("unvouch", ident)
+    assert code == 0 and "nothing changed" not in out
+    assert _provenance(path) == "community"
+    assert experiment.declares_community(path) is True
+
+
+def test_a_line_that_says_anything_else_is_not_vouching(social, installed):
+    path, ident, _author, _record = installed()
+    path.write_text(path.read_text().replace("provenance: community", "provenance: comunity"))
+    line = next(line for line in social("vouched")[1].splitlines() if line.startswith(ident))
+    assert line.endswith("community")
+    path.write_text("- not\n- a mapping\n")
+    line = next(line for line in social("vouched")[1].splitlines() if line.startswith(ident))
+    assert line.endswith("community")
+    path.write_text("key: [unclosed\n")
+    line = next(line for line in social("vouched")[1].splitlines() if line.startswith(ident))
+    assert line.endswith("community")
+
+
 def test_unvouch_of_a_community_file_changes_nothing(social, installed):
     path, ident, _author, _record = installed()
     before = path.read_text()
