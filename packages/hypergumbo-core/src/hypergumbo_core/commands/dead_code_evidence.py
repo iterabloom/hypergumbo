@@ -3,7 +3,9 @@
 
 The candidate universe (``production_callables``), the hops its walk takes
 beside the graph's own edges (``value_reference_hops``, ``tied_overload_hops``,
-``unresolved_call_hops``), the walk (``_bfs_reachable``), and the signs that a
+``unresolved_call_hops``), the walk (``_bfs_reachable``), the groups of
+callables the run can see callers of (``call_evidence_groups``: an unreached
+callable of any other group is withheld, not reported), and the signs that a
 candidate is reached some other way: an FFI signature, a path shape, a mention
 of its name in another language's files (``_compute_cross_language_hits``).
 """

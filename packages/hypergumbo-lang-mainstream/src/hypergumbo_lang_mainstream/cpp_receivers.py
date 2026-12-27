@@ -35,6 +35,11 @@ counts beside the class's own, or instead of them where none of those takes the
 arguments (``_holding``). What overrides a virtual member is the type
 hierarchy's.
 
+THE DESTRUCTORS. ``delete p`` on a raw pointer and ``p->~T()`` run the written
+destructor of the class ``p`` points to, else those of the nearest bases that
+write one (``destructors_run``). A written destructor runs those of its bases
+after its body (``base_destructors``).
+
 A WRONG ANSWER IS WORSE THAN NONE. A type that no declaration read here says
 is ``OPAQUE``; two declarations that disagree, two bases that both declare the
 member, more declared overloads taking the arguments than the tree defines: no

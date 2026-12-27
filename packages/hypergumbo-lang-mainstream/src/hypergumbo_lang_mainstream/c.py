@@ -29,6 +29,9 @@ This analyzer uses tree-sitter-c to parse C files and extract:
   whose source value reaches one. A plain ASSIGNMENT into such memory is not
   a call, so it is recorded on the function instead:
   ``meta.non_local_store_lines``.
+- ``is_exported`` on a function definition, not ``static``, whose name the
+  file or a repository header it reaches declares with an export macro or
+  attribute (``include_closure.exported_functions``); left unset on any other
 
 The analyzer also extracts function signatures (``_extract_c_signature``)
 and applies ADR-0015 Tier 1 dataflow annotation to the resulting edges.

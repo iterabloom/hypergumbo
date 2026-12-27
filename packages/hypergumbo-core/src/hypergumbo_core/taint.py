@@ -60,6 +60,12 @@ collapse below then decide it exactly as they decide a direct read. The
 finding's ``source_returned_by`` names the functions the value came back
 through.
 
+A source row declaring ``start_at: callee`` names an entry point, not a value
+some call returns: both propagators start its BFS at the named function itself,
+and it is never lifted into a caller. When no call edge reaches that function,
+:func:`_uncalled_callee_seeds` still mints the source, provided the function
+makes a taint-carrying call of its own.
+
 A request handler's request PARAMETER is a source with no call edge at all
 (WI-sosov). :func:`parameter_seeds` mints a :class:`ParameterSeed` for each
 ``request_ingress`` entry whose kind has a framework contract
@@ -173,15 +179,20 @@ module, or project-local catalogs provided via ``--taint-sources``, etc.
 Built-in I/O sinks are derived automatically from ``io_primitives/*.yaml``
 — every write-side IO primitive becomes an ``untrusted`` sink in a zone
 determined by its boundary category (see :data:`AUTO_SINK_ZONE_MAP` below);
-``taint_sinks/`` ships only ADR-0060's non-boundary sinks (below).
-Project-local sink overrides flow through the ``--taint-sinks`` CLI flag.
+the top level of ``taint_sinks/`` ships only ADR-0060's non-boundary sinks
+(below). Project-local sink overrides flow through the ``--taint-sinks`` CLI
+flag. Opt-in overlays, each for one code base's conventions, sit one level down
+in ``taint_sources/overlays/`` and ``taint_sinks/overlays/``: the default load
+never reads them, and ``--taint-overlay NAME`` loads one
+(:func:`shipped_taint_overlay_paths`).
 
 Built-in sources are auto-derived the same way: every primitive whose
 boundary is a key of :data:`AUTO_SOURCE_LABEL_MAP` (``env_read``,
 ``host_info_read``, ``net_recv``, ``ipc_recv``, ``db_read``,
 ``navigation_read``, ``command_line_read``) becomes a source
-carrying that label and its ``source_boundary``; ``taint_sources/`` adds only
-the labels no boundary implies (``plaintext``, ``key_material``). The entry
+carrying that label and its ``source_boundary``; the top level of
+``taint_sources/`` adds only the labels no boundary implies (``plaintext``,
+``key_material``). The entry
 point end-users hit is :func:`load_full_taint_catalog`, which stacks
 io_primitives-derived entries, the built-in YAML (``taint_sources/``,
 ``taint_sanitizers/``, and ``taint_sinks/`` for ADR-0060's non-boundary sinks:

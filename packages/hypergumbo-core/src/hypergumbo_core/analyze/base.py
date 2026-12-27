@@ -68,6 +68,17 @@ Shared Components
   ``analysis_error`` prefix, and gnuplot, manifest_targets and mermaid catch
   only a failed read. ``failed_file_summary`` is the end-of-run stderr line
   naming the files with an ``analysis_error`` record.
+  Either pass may share its files among forked workers (``forked_workers``)
+  when the subclass declares that it can: ``keeps_no_pass_state`` when it
+  keeps nothing of its own between files; else ``declares_pass1_state``
+  (with ``fresh_pass1_state`` and ``merge_pass1_state``) for Pass 1, and
+  ``declares_pass2_facts`` (with ``pass2_facts``, ``extract_file_edges`` and
+  ``merge_file_effects``) or ``pass2_file_tables`` for Pass 2. What a worker
+  leaves on ``self`` without declaring it is lost. Results are added in file
+  order, so the output is a serial run's. An analyzer with its own loop
+  shares its files through ``files_in_workers`` and ``file_outcome``
+  (``file_step`` and ``add_step`` for several steps per file) and sets
+  ``own_loop_in_workers``.
 - **AnalysisResult**: Universal result type returned by all analyzers
 - **FileAnalysis**: Intermediate per-file analysis result
 - **Tree-sitter helpers**: node_text (slices the source bytes),

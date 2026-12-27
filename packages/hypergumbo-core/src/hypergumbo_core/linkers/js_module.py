@@ -46,13 +46,21 @@ names (`_build_workspace_package_index` / `_resolve_workspace_import`),
 rather than a tier-3 "third-party" stand-in duplicating the in-tree package
 (WI-rilof).
 
+One Resolver, Two Callers
+-------------------------
+``SpecifierResolver`` answers which file of the repository a specifier names
+(relative path, alias or workspace package). This linker calls it for JS/TS
+import edges, and the JS/TS analyzer calls it to fill each file's import
+table, so a change to its rules also changes how cross-file calls resolve.
+
 Path Alias Resolution
 ---------------------
 Non-relative imports that aren't npm packages may be project aliases:
 - **tsconfig.json paths**: `@/*` -> `./src/*` (Next.js, Vite, Angular)
 - **Vite resolve.alias**: `dashboard` -> `./app/javascript/dashboard`
-The linker reads these config files at startup and expands aliases before
-resolving to files. ``_build_tsconfig_alias_index`` indexes every
+``SpecifierResolver`` reads these config files once, at construction, and
+tries the aliases before the in-tree workspace packages.
+``_build_tsconfig_alias_index`` indexes every
 tsconfig.json / jsconfig.json outside node_modules by directory, following
 each one's ``extends`` chain (up to ``_MAX_EXTENDS_DEPTH``) for inherited
 ``paths`` / ``baseUrl``; an importing file uses the nearest ancestor
@@ -62,9 +70,13 @@ longest prefix first.
 
 File Extension Probing
 ----------------------
-When an import path has no extension (e.g., './utils'), we probe in order:
+``js_package_entry.probe_file`` tries, in order: the path itself; the path
+with each of these extensions appended (never substituted for one it has):
   .js, .ts, .jsx, .tsx, .mjs, .mts, .vue, .json
-Also checks for directory index files: {dir}/index.{ext}
+then the TypeScript twin of a JS-extension path (`./x.js` names `x.ts`); then
+a directory's index file: {dir}/index.{ext}
+A relative import of a directory that holds a `package.json` resolves to that
+package's entry file instead.
 
 Why This Matters
 ----------------

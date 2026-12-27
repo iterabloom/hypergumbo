@@ -35,7 +35,9 @@ this order:
    declaration is refused, not passed through.
 3. **Framework enrichment** (ADR-3aaa): ``refine_frameworks`` checks
    manifest-detected frameworks against import edges, ``enrich_symbols``
-   attaches YAML-pattern concepts (route, model, ...), and
+   attaches YAML-pattern concepts (route, model, ...), the analyzers' route
+   markers that ``drop_unevidenced_route_markers`` finds no web framework
+   declared or imported for are removed with their edges, and
    ``materialize_route_symbols`` / ``expand_class_based_view_routes`` mint
    route-marker symbols for the route linkers to connect.
 4. **Linkers** run after all analyzers complete, to recover edges the
