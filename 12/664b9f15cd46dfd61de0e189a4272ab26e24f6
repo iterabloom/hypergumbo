@@ -1,0 +1,40 @@
+Original commit body from 141cca42baa979dbfdc1049462cbea915bee8a82:
+
+Four audits the owner queued on 2026-12-27, as one docs pull request with a commit each. No executable line changes: the only edits to code files are docstrings, comments, and the line numbers of citations they moved. Addresses WI-kiram (its last condition: ADR-0069 describes the vouch command).
+
+## The commits
+
+1. **Changelog audit.** `[Unreleased]` goes from 2,770 words to about 1,760 for the 217 commits since 11.5.2 (about eight words a commit). One entry per feature where several pull requests had one each; the unreleased `hypergumbo-social` package under a heading of its own; two missing lines added. The tracker package's changelog needs nothing (three commits since 0.13.0: a test pin and two docstring edits).
+2. **Docstring audit, wrong claims and minor drift.** 72 corrections in 37 module docstrings.
+3. **Docstring audit, omissions.** 13 findings in 11 files where a docstring was silent about a substantial part of the module.
+4. **The review ledger** for the 64 files read.
+5. **Archaeology round 7.** History distilled into present-tense rules in 10 files; 28 claims false about the code corrected on the way.
+6. **A changelog line** for the two comment audits.
+7. **Concept audit 0036**: what a catalogue file's `provenance:` line is asked.
+8. **ADR-0069** gains "Vouching is a command".
+
+## How the docstring audit was done
+
+Pool of 64 files: the 12 the drift scan flagged, the 30 least-recently-reviewed (all never reviewed), and the 22 unflagged files with the most commits since their docstring. 22 Opus reviewers read each file in full; every finding quoted the docstring and the contradicting code. 21 Opus verifiers, told to reject unless they saw the code themselves, then corrected in place. 39 files had findings, 25 matched; 85 findings, none rejected, 3 regraded. A blind second read of five of the 25 matches found nothing; the other 20 were not re-read. I read about half of the resulting diff myself.
+
+## How the archaeology round was done
+
+The setting of rounds 4 to 6: 50-word floor, tiers 0.9 / 0.8 / 0.5, and a round over the files that hold flagged text new since round 6's after-scan. That is 12 files; every comment block and docstring in them was read (340 blocks, three Opus reviewers), 27 changed in 10 files. `scripts/prose-only-files --code` prints nothing. Blocks scoring 0.5 or more: 181 before, 175 after; nothing newly flagged.
+
+## What the audits found in code, filed and not fixed here
+
+- A `social follow --label` holding U+007F leaves a follow list the next command refuses (reproduced).
+- `hypergumbo --help > /dev/full` exits 0 and prints nothing (reproduced).
+- The fork guard does not see a thread between looking a module lock up and taking it (read, not reproduced as a hang).
+- Deleting a pulled frameworks file's provenance line, as the messages advise, replaces the shipped definition: Flask goes from 31 patterns to 1 (reproduced; in the audit document).
+- A misspelled provenance value is trusted as the reader's own (reproduced for frameworks).
+
+## Not in this pull request
+
+The two audit recordings (`.agent/.last_*.json`) and the calibration rows of the audit playbooks follow in a `chore(audit)` pull request once this one has a commit to record, as after rounds 5 and 6.
+
+## Evidence
+
+Local gate (`scripts/prepr`, DONE 20:49Z on 2026-12-27): 11,302 passed, 5 skipped, 2 xfailed in the self-selected run (412 test files, chosen by the prose-only rule from recorded evidence); `check-io-allowlist` OK; `check-claims-coverage` OK; line citations on their anchors; `generate-architecture --check` passes. Not run, by the gate's rule for a change that removes no source: the typed self-map, the self-claims check, each package alone.
+
+Prose-only checks on the audit commits: `scripts/prose-only-files <base> --code` prints nothing for the docstring commits and for the archaeology commit; no module docstring's first line changed; ruff clean.
