@@ -116,14 +116,25 @@ def test_refused_rows_are_not_applied_and_the_others_are(tmp_path: Path) -> None
 
 
 def test_the_readers_own_file_keeps_every_row(tmp_path: Path) -> None:
-    """Control: without the provenance line the file is the reader's, replaces
-    the shipped definition whole, and is not held to the rule."""
-    _install(tmp_path, _ROWS)
+    """Control: without the provenance line the file is the reader's and is
+    not held to the rule. Under a name of the reader's own it replaces the
+    shipped definition whole; under the name a pull gave it, it is a file the
+    reader vouched for, and its rows are added."""
+    path = _install(tmp_path, _ROWS)
+    own = path.with_name("flask.yaml")
+    path.rename(own)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         mine = load_framework_patterns("flask")
     assert mine is not None and len(mine.patterns) == 4
     assert f"literal:/{MARKER}" in [(p.extract or {}).get("path") for p in mine.patterns]
+    own.rename(path)
+    clear_pattern_cache()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        vouched = load_framework_patterns("flask")
+    assert vouched is not None and len(vouched.patterns) > 4
+    assert f"literal:/{MARKER}" in [(p.extract or {}).get("path") for p in vouched.patterns]
 
 
 def test_the_list_dead_code_reads_holds_the_same_rows(tmp_path: Path) -> None:

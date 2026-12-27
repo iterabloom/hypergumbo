@@ -34,7 +34,7 @@ from importlib.metadata import entry_points
 from pathlib import PurePath
 from typing import Callable, Collection, FrozenSet, Iterable, List, Optional, Sequence, Union
 
-__all__ = ["GROUP", "installed_commands", "plugin_command", "vouch_hint"]
+__all__ = ["GROUP", "installed_commands", "plugin_command", "pulled_file_id", "vouch_hint"]
 
 #: The entry-point group optional packages register commands in.
 GROUP = "hypergumbo.commands"
@@ -81,6 +81,17 @@ _VOUCH_COMMAND = ("social", "vouch")
 #: so a command built from one holds no text of the file's author.
 _PULLED_NAME = re.compile(r"\A\d\d-social--[0-9a-f]{8}--([0-9a-f]{8})\.ya?ml\Z")
 
+def pulled_file_id(name: Union[str, PurePath]) -> Optional[str]:
+    """The id of the file a pull installed under ``name`` (a file name or a
+    path), or None when the name is not one a pull gives.
+
+    Core asks it where a pulled file must be told from one the reader wrote
+    whatever its ``provenance:`` line says: the frameworks loader, for which a
+    pulled file holds rows to add and never a definition that replaces."""
+    match = _PULLED_NAME.match(PurePath(str(name)).name)
+    return match[1] if match else None
+
+
 #: How many whole commands a hint spells out before it counts the rest.
 _COMMANDS_SHOWN = 3
 
@@ -102,10 +113,7 @@ def vouch_hint(files: Iterable[Union[str, PurePath]] = ()) -> str:
     word, subcommand = _VOUCH_COMMAND
     if word not in installed_commands():
         return ""
-    ids = sorted({
-        match[1] for name in files
-        if (match := _PULLED_NAME.match(PurePath(str(name)).name))
-    })
+    ids = sorted({ident for name in files if (ident := pulled_file_id(name))})
     if not ids:
         return (f" For a file a pull installed, `hypergumbo {word} {subcommand}` shows "
                 "its rows and does it for you.")
