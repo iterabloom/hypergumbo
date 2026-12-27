@@ -18,10 +18,10 @@ import pytest
 
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_lang_mainstream.go import (
-    _GoModule,
+    GoModule,
     _GoTree,
     _GoTypeRef,
-    _go_modules,
+    go_modules,
     _go_path_outside_module,
     analyze_go,
     parse_go_mod_dependencies,
@@ -85,18 +85,18 @@ def test_every_go_mod_of_the_tree_is_a_module(tmp_path: Path) -> None:
         "third/go.mod": "// no module line\n",
         "a.go": "package m\n",
     })
-    assert _go_modules(repo) == (
-        _GoModule("example.com/m/tools", str(repo / "tools")),
-        _GoModule("example.com/m", str(repo)),
+    assert go_modules(repo) == (
+        GoModule("example.com/m/tools", str(repo / "tools")),
+        GoModule("example.com/m", str(repo)),
     )
-    assert _go_modules(_write(tmp_path / "none", {"a.go": "package a\n"})) == ()
+    assert go_modules(_write(tmp_path / "none", {"a.go": "package a\n"})) == ()
 
 
 def test_an_import_path_is_its_longest_module_prefix() -> None:
     tree = _GoTree(root="/r", modules=(
-        _GoModule("example.com/m/tools", "/r/tools"),
-        _GoModule("example.com/m", "/r"),
-        _GoModule("other.org/x", "/r/vendored/x"),
+        GoModule("example.com/m/tools", "/r/tools"),
+        GoModule("example.com/m", "/r"),
+        GoModule("other.org/x", "/r/vendored/x"),
     ))
     assert tree.package_dir("example.com/m/pkg/db") == "/r/pkg/db"
     assert tree.package_dir("example.com/m/tools/gen") == "/r/tools/gen"
@@ -110,8 +110,8 @@ def test_a_directory_under_a_nested_go_mod_is_not_the_outer_modules() -> None:
     """``/r/vendored/x`` holds its own ``go.mod``: Go leaves that directory
     out of ``example.com/m``, so the outer module's path does not reach it."""
     tree = _GoTree(root="/r", modules=(
-        _GoModule("example.com/m", "/r"),
-        _GoModule("other.org/x", "/r/vendored/x"),
+        GoModule("example.com/m", "/r"),
+        GoModule("other.org/x", "/r/vendored/x"),
     ))
     assert tree.package_dir("example.com/m/vendored/x/y") is None
     assert tree.package_dir("example.com/m/vendored") == "/r/vendored"
@@ -121,8 +121,8 @@ def test_a_type_the_file_cannot_name_is_spelled_by_its_own_modules_path() -> Non
     """The import path of a type's package is its own module's path and the
     directory below that module's ``go.mod``."""
     tree = _GoTree(root="/r", modules=(
-        _GoModule("example.com/m", "/r"),
-        _GoModule("other.org/x", "/r/vendored/x"),
+        GoModule("example.com/m", "/r"),
+        GoModule("other.org/x", "/r/vendored/x"),
     ), imports={"/r/app/app.go": {}})
     assert tree.spell(_GoTypeRef("/r/vendored/x/y", "Plan", True), "/r/app/app.go") == "other.org/x/y.Plan"
     assert tree.spell(_GoTypeRef("/r/vendored/x", "Plan", True), "/r/app/app.go") == "other.org/x.Plan"
