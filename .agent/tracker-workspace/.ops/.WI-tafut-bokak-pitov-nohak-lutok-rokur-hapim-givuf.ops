@@ -34,3 +34,25 @@
   clock: 3  # 1911
   nonce: '1911'  # 1911
   message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # 1911
+- op: discuss  # 298c
+  at: '2026-12-26T22:29:13Z'  # 298c
+  by: agent  # 298c
+  actor: jgstern_agent  # 298c
+  clock: 4  # 298c
+  nonce: 298c  # 298c
+  message: "PROGRESS 2026-12-26 22:30Z (fix committed on the branch jgstern-agent/fix/backend-typed-ranges-and-failure-reports, commit \"fix(frameworks): the user's frameworks folder is read once, not once per definition asked for\"; not merged yet). The item's timing re-run with the branch's code (~/hg_wt_scratch/scaling_curve/bin/run.py, 17-line repository, median of 3, fresh cache each; out_tafut2/): sketch 6.31 s with no community file, 7.95 s with 1,000 in frameworks.d (+1.6 s; the condition is under 10 s; it was 274 s); verify-claims 6.04 s and 8.39 s. A FIRST version of the fix (id per file kept, folder still listed and every file checked on disk per ask) measured 17.3 s: the profile showed 1,118 asks x 1,000 files = 1.1 million stat calls and 1,118 listings, so the listing is kept too, per directory, while the directory's inode and mtime are unchanged and it changed over two seconds ago. STATED LIMIT (in the docstring and a test): a file rewritten in place to declare ANOTHER id while a process holds a kept listing keeps its old id until the directory changes or the cache is cleared; a file's rows are never kept. NOT CHECKED: whether the other channels' loaders re-read their channel per call (the item's own open extent). To close after the merge: re-run the timing on dev."  # 298c
+- op: update  # 758c
+  at: '2026-12-27T05:41:36Z'  # 758c
+  by: agent  # 758c
+  actor: jgstern_agent  # 758c
+  clock: 5  # 758c
+  nonce: 758c  # 758c
+  set:  # 758c
+    status: done  # 758c
+- op: discuss  # e5e3
+  at: '2026-12-27T05:41:36Z'  # e5e3
+  by: agent  # e5e3
+  actor: jgstern_agent  # e5e3
+  clock: 6  # e5e3
+  nonce: e5e3  # e5e3
+  message: "Merged in PR #2824. Closed on the CLOSE WHEN line.\n\nEVIDENCE, the item's timing re-run on dev b944e7f93 (~/hg_wt_scratch/scaling_curve/bin/run.py, the 17-line repository, frameworks channel only, median of 3, a fresh process and a fresh cache each; out_tafut3/):\n- sketch: 6.12 s with no community file, 8.21 s with 1,000 in frameworks.d: +2.1 s (the condition is under 10 s; it was 274 s).\n- verify-claims: 6.03 s and 8.63 s: +2.6 s.\nThe three runs of each figure lie within 0.5 s of one another. Held by packages/hypergumbo-core/tests/test_frameworks_channel_read_once.py, re-run after the merge.\n\nNOT ASSERTED:\n- The other channels: whether their loaders read their folder again per call was not checked (the item's own open extent). The seven-channel curve was not re-run.\n- More than 1,000 files.\n- STATED LIMIT of the fix (in the docstring and a test): a file rewritten in place to declare another id while a process holds a kept listing keeps its old id until the directory changes or the cache is cleared.\nRESIDUAL: none filed. The other channels' loaders stay unchecked."  # e5e3

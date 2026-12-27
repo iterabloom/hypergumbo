@@ -26,3 +26,18 @@
   clock: 2  # c5fc
   nonce: c5fc  # c5fc
   message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # c5fc
+- op: update  # d330
+  at: '2026-12-27T05:41:35Z'  # d330
+  by: agent  # d330
+  actor: jgstern_agent  # d330
+  clock: 3  # d330
+  nonce: d330  # d330
+  set:  # d330
+    status: done  # d330
+- op: discuss  # 5557
+  at: '2026-12-27T05:41:35Z'  # 5557
+  by: agent  # 5557
+  actor: jgstern_agent  # 5557
+  clock: 4  # 5557
+  nonce: '5557'  # 5557
+  message: "Merged in PR #2824. Closed on the CLOSE WHEN line: the five places read on dev b944e7f93 (the merged commit \"docs(ci): comments in the CI workflow and smart-test state the rules the code applies\").\n\n1. .woodpecker/woodpecker.yml: the two comments now say the full suite's only trigger is cron. Checked against the code: .woodpecker/full-suite.yml lines 36-38 hold `event: cron`, `cron: full-suite` and no other trigger.\n2. woodpecker.yml: the comment now says the mypy step runs the strict ratchet and a regression fails the pipeline. Checked: no step sets `failure: ignore` (the two remaining occurrences are in a comment that says it was removed).\n3. scripts/smart-test, two places: the comments now say CI does not read a manifest's mode and runs the files it lists. Checked: woodpecker.yml reads no manifest mode.\n4. scripts/smart-test, the per-package fallback: the comment now says the pipeline has no per-package check of the manifest and says what the fallback is for.\n5. scripts/smart-test's header: the line about core files triggering a full run is gone; the header says no file is special.\nThe docstrings of two tests that repeated rules 3 and 4 were corrected in the same commit.\n\nNOT ASSERTED:\n- For members 4 and 5 I read the new comments, not the code they describe (that the pipeline has no per-package check; that no run_full_suite call keys on a core file). The item's own finding said so, by an earlier reading.\n- Other comments in .woodpecker/*.yml and scripts/smart-test, and every other script (the item's own \"not checked\").\nRESIDUAL: none."  # 5557

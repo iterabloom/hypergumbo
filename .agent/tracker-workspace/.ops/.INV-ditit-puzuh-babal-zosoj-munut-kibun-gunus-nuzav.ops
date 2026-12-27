@@ -29,3 +29,53 @@
   clock: 2  # 2709
   nonce: '2709'  # 2709
   message: "QUEUED: the owner asked on 2026-12-26 for the root cause of the miscount to be found and fixed; this item is that work."  # 2709
+- op: discuss  # 3812
+  at: '2026-12-26T20:06:53Z'  # 3812
+  by: agent  # 3812
+  actor: jgstern_agent  # 3812
+  clock: 3  # 3812
+  nonce: '3812'  # 3812
+  message: "SWEEP DONE 2026-12-26 (an Opus sub-agent, told the mechanism and the one confirmed member; every AFFECTED repro run twice; report kept at ~/hypergumbo_lab_notebook/superseded_stub_sweep_12262026.md, fixtures at ~/hg_wt_scratch/unknown_why/sweep/). 22 AFFECTED, 23 NOT AFFECTED, 17 NOT CHECKED.\n\nAFFECTED, by what the user sees:\n- A verdict, a caveat or an exit code (rows 1 to 8): verify-claims' `untyped_receiver` (boundary and taint arms) and `unknown_receiver_scope` caveats fire on a call the backend answered (fixture f1: exit 3, `confirmed` and exit 0 when the leftover is taken out); `community_typed_receiver_scope` counts the answered call twice in its total; the coverage gate and external_potential report an in-repository module as one nobody classified (exit 4 for 3); a superseded stub that STATES a module is still classified by it in io-boundaries and taint (a false `violated`, in a contrived setup: an alias that shadows `fs`).\n- A wrong edge (rows 9 to 11): the pyffi, napi and method_call_recovery linkers read stubs by name before finalize writes the mark.\n- One call counted or listed twice (rows 12 to 22): explain, slice (name lookup opens the placeholder, not the method), symbols, ranking and sketch order, compact, metrics, supply_chain_summary, handler slices, the entry-point fallback, file-mention scores.\n\nTWO THINGS THE ITEM'S FIRST TEXT GOT WRONG:\n1. THE MARK IS NOT \"THIS CALL WAS ANSWERED\". One stub stands for every call of one name in one caller (`meta.call_lines`), and finalize marks it when a resolved edge shares ONE of its lines. Fixture f20: lines 18 and 19 on one stub, line 18 answered, line 19 open; taking the marked stub out gives `confirmed`, exit 0, which is wrong. On httpx 27 of 215 marked stubs stand for more than one line. So \"skip every marked stub\" (close condition 1 as written, and the first fix I wrote for dead-code, withdrawn before commit: ~/hg_wt_scratch/unknown_why/dead_code_predicate_wip.patch) turns a too-careful answer into a false clean one. The readers that already skip marked stubs (io_boundary `short_name_fallback_withheld`, taint) may have this hole: not checked.\n2. `--backend tree-sitter` IS NOT A CONTROL: linkers with `supersedes_consumed_stub` set the mark with no type backend (fixture f19, Java, inherited-calls).\n\nOPEN DECISION, put to the owner 2026-12-26: (a) record the answered lines on the stub and teach every reader (ADR-0057 section 14 unchanged), or (b) at finalize take the answered lines off the stub and move a stub with no open call into a side list of the survey, so readers after finalize see only open calls (amends the 2026-09-18 ruling \"never deleted\" to \"never dropped from the survey\"; a schema change; ranking and the three linkers run earlier and need their own fix either way). My recommendation: (b). Nothing is built until the owner rules.\n\nThe close condition stays as the list of what must hold; conditions 1 and 2 are to be reworded once the owner rules."  # 3812
+- op: update  # 7323
+  at: '2026-12-26T20:06:54Z'  # 7323
+  by: agent  # 7323
+  actor: jgstern_agent  # 7323
+  clock: 4  # 7323
+  nonce: '7323'  # 7323
+  set:  # 7323
+    priority: 1  # 7323
+- op: discuss  # 7d2a
+  at: '2026-12-26T20:06:54Z'  # 7d2a
+  by: agent  # 7d2a
+  actor: jgstern_agent  # 7d2a
+  clock: 5  # 7d2a
+  nonce: 7d2a  # 7d2a
+  message: "Raised to P1: eight of the affected places change a verify-claims verdict, caveat or exit code."  # 7d2a
+- op: discuss  # 96c2
+  at: '2026-12-26T20:09:56Z'  # 96c2
+  by: agent  # 96c2
+  actor: jgstern_agent  # 96c2
+  clock: 6  # 96c2
+  nonce: 96c2  # 96c2
+  message: "OWNER RULING 2026-12-26: (b). Fix it once where the edge is written: at finalize the answered lines come off the stub, and a stub with no open call left moves out of the survey's edges into a side list (nothing is deleted from the survey). ADR-0057 section 14's 2026-09-18 ruling is amended to that. Ranking and the pyffi, napi and method_call_recovery linkers run before finalize and get their own fix. Close conditions 1 and 2 now read: (1) after finalize no edge in the survey's edge list stands for an answered call line, shown on fixtures f1, f19 and f20 of the sweep (f20: line 19 stays open on the stub, line 18 does not); (2) the dead-code repro lists B.m as a candidate."  # 96c2
+- op: discuss  # 4529
+  at: '2026-12-26T20:53:36Z'  # 4529
+  by: agent  # 4529
+  actor: jgstern_agent  # 4529
+  clock: 7  # 4529
+  nonce: '4529'  # 4529
+  message: "PROGRESS 2026-12-26 ~20:50Z. The owner's ruling (b) is built on branch jgstern-agent/fix/answered-stubs-leave-the-edge-list (worktree ~/hg_wt_scratch/i_prep), commit 20bd10aec, not pushed.\n\nWHAT IT DOES: the same-site rule reads line by line; a stub answered at every line is marked, one answered at some lines is split (the stub keeps its open lines; a marked record stands for the answered ones), a stub at the 50-line cap is left whole; finalize sub-step 7a2 moves marked records out of `edges`, and the placeholder nodes only they pointed at out of the nodes, into the survey's `superseded_stubs`. SCHEMA_VERSION 0.29.2 -> 0.30.0. ADR-0057 section 14.2 added; ADR-0043 R1 amended.\n\nBEHAVIOURAL EVIDENCE, through the real pipeline with the branch's code (PYTHONPATH pinned to the worktree):\n- the filed repro (~/hg_wt_scratch/unknown_why/fixture_superseded, scip-python on): `hypergumbo dead-code-maybe <repo> --seeds entrypoints --format json` -> dead_candidates ['B.m'], unresolved_call_withheld []. On dev: dead_candidates [], withheld ['B.m'].\n- sweep fixture f1, `verify-claims --claims claims_b.yaml --brief`: exit 0, `Verdict: confirmed`. On dev: exit 3 with the untyped_receiver and unknown_receiver_scope caveats.\n- sweep fixture f19 (Java, no type backend; the inherited-calls linker answers): exit 0, `confirmed`. On dev: exit 3.\n- sweep fixture f20 (one stub, line 18 answered, line 19 open): exit 3, the caveat names app/chan.py:19 and says 1 of 2 method call sites. On dev: exit 3 naming line 18.\n- core's tests alone (check-package-coverage --serial core): 27,327 passed and 1 failed, the one a test that read the old shape (test_one_file_node_per_path), since updated; core source 100% covered.\n\nWRITTEN, NOT YET RUN (the 21:00Z quiet window, then the other branch's gate run): one shared reader of the same-site conditions (hypergumbo_core/same_site.py), which finalize uses and which the pyffi, napi and method-call-recovery linkers now ask before offering a guess (sweep rows 9 to 11); tests for the three linkers; a pipeline test on the Java fixture in the mainstream package.\n\nRE-SCOPED OUT, own item: node ranking (sweep rows 16 and 17), filed today as a residual invariant.\n\nSTILL OWED before this closes: run the unrun tests; the gate run; the product command that reports call edges per language by what the callee is; the corrected 75-repository table."  # 4529
+- op: discuss  # 64bb
+  at: '2026-12-27T06:29:03Z'  # 64bb
+  by: agent  # 64bb
+  actor: jgstern_agent  # 64bb
+  clock: 8  # 64bb
+  nonce: 64bb  # 64bb
+  message: "NOT MERGED, 2026-12-27T06:50Z. The branch (recut on dev b944e7f93, head a194f94c2, not pushed) had never had its full run. It has now: 55,924 passed, 8 failed, the same 8 alone.\n(A) A defect that needs the owner: a stub marked through the two stated routes of ADR-0057 section 14.1 is retired whole, and inherited-calls answers some sites of a multi-line stub and not others. On the C# fixture of test_csharp_own_overload_tie.py (three calls of Put in one method, two decided by argument fit, one a tie) the edge list ends with no unresolved edge and the stub, lines 5, 6 and 7, is in superseded_stubs: an open call left the edge list. Finalize cannot tell a whole-stub answer from a first-site answer by the edges. Options and my lean: ~/hypergumbo_lab_notebook/pins_12252026.md, PIN 8.\n(B) Six tests in two packages still read marked stubs from `edges` (the backend-agreement instrument and its committed table in the rust-analyzer package; the JS import-stub and console-script tests). Mine to fix once (A) is ruled.\nStatus stays violated."  # 64bb
+- op: discuss  # 41e1
+  at: '2026-12-27T07:13:31Z'  # 41e1
+  by: agent  # 41e1
+  actor: jgstern_agent  # 41e1
+  clock: 9  # 41e1
+  nonce: '41e1'  # 41e1
+  message: "Owner ruled on pin 8 (2026-12-27): option (b). Each pass's answer to a stub is stated per call line when the pass gives it; finalize reads that statement and infers nothing from the edges.\n\nMechanism found while building it: the linkers answer one stub record at a time, and the stubs of one name in one caller are folded into one record after the linkers ran; the folded record keeps the first stub's id. An edge naming that id in derived_from, or consumed_by on it, was read as an answer to every line of the record.\n\nBuilt on the branch, not merged, not yet test-run in full: the linker registry writes meta answered_lines (pass id to [line, src, dst, edge_type] entries) on each stub a granted pass answered; the fold unions the statements; finalize marks a record whose every line is stated, splits one stated at some lines, and leaves a record with no statement open. The six readers named in the previous note are moved to the side list.\n\nStatus stays violated until the branch is merged and the filed repro is re-run on dev."  # 41e1

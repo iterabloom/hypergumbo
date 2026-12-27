@@ -26,3 +26,25 @@
   clock: 2  # 7da9
   nonce: 7da9  # 7da9
   message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # 7da9
+- op: discuss  # 348c
+  at: '2026-12-26T22:29:13Z'  # 348c
+  by: agent  # 348c
+  actor: jgstern_agent  # 348c
+  clock: 3  # 348c
+  nonce: 348c  # 348c
+  message: "PROGRESS 2026-12-26 22:30Z (fix committed on the branch jgstern-agent/fix/backend-typed-ranges-and-failure-reports, commit \"fix(catalogue): four Python completeness entries are vouched at the class a type backend labels\"; not merged yet). Evidence so far: the item's measurement re-run with the production lookup: 30 declaring-class lines for 16 type-keyed completeness entries, NOT VOUCHED: none (interfaces exempt and listed: io.BufferedIOBase, io.IOBase, io.TextIOBase, typing.IO, typing.Mapping, typing.MutableMapping, typing.TextIO). A test holds it (test_typeshed_declaring_keys.py, class TestACompletenessEntryReachesTheDeclaringClass, with a control that can fail). Trial programs under ~/hg_wt_scratch/ratur_trials with scip-python on, verify-claims no-net-send, dev -> branch: optparse inconclusive (exit 4, \"calls into 1 module(s) that no catalogue row classifies (optparse.OptionContainer)\") -> confirmed (exit 0); random and selectors the same. The multiprocessing trial is UNCHANGED (inconclusive before and after, same sentence, module `multiprocessing`): on `p = multiprocessing.Process(target=work); p.start(); p.join(); p.is_alive()` the survey holds three python-origin edges to python:multiprocessing.Process:...:external_symbol and ONE scip edge (to work); scip-python makes no edge for the three method calls, so the syntax label stands and the BaseProcess entry is not reached by that program. That is another mechanism and gets its own item. To close after the merge: re-run the measurement on dev."  # 348c
+- op: update  # de61
+  at: '2026-12-27T05:41:36Z'  # de61
+  by: agent  # de61
+  actor: jgstern_agent  # de61
+  clock: 4  # de61
+  nonce: de61  # de61
+  set:  # de61
+    status: satisfied  # de61
+- op: discuss  # 4c91
+  at: '2026-12-27T05:41:36Z'  # 4c91
+  by: agent  # 4c91
+  actor: jgstern_agent  # 4c91
+  clock: 5  # 4c91
+  nonce: 4c91  # 4c91
+  message: "Merged in PR #2824. Closed on the CLOSE WHEN line.\n\nEVIDENCE, on dev b944e7f93: the measurement is held by packages/hypergumbo-core/tests/test_typeshed_declaring_keys.py, class TestACompletenessEntryReachesTheDeclaringClass, re-run after the merge (14 passed for the file): test_every_declaring_class_is_vouched_for runs the completeness lines of io_primitives/python.yaml against the production lookup (load_catalog(\"python\", include_defaults=False).module_io_is_enumerated) and reports none unvouched; test_the_table_reaches_the_cases_it_was_built_for holds the four pairs this item named; test_the_checker_reports_a_class_nothing_vouches_for is the control that can fail; the exempt interfaces are pinned by name.\nTrial programs before the merge (the progress note above): optparse, random and selectors went from inconclusive to confirmed under scip-python.\n\nNOT ASSERTED:\n- That a call on multiprocessing.Process reaches the new BaseProcess entry: scip-python makes no edge for those method calls, so that trial did not change. Filed as INV-zogar.\n- Whether each base class's I/O methods are rowed at the declaring key; other languages' catalogues and their typed producers; the community overlays (the item's own \"not checked\").\n- The trial programs were not re-run on dev after the merge.\nRESIDUAL: INV-zogar (filed, not queued)."  # 4c91
