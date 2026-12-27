@@ -179,6 +179,12 @@ def _cache_zone_root() -> Path:
     return base / "hypergumbo"
 
 
+def user_cache_root() -> Path:
+    """``$XDG_CACHE_HOME/hypergumbo``, for a caller that keeps a file of its
+    own there (the root of the ``user_cache`` zone, :func:`_cache_zone_root`)."""
+    return _cache_zone_root()
+
+
 def _tmp_zone_root() -> Path:
     """Root of the ``tmp_artifact`` zone: the system temp directory."""
     import tempfile

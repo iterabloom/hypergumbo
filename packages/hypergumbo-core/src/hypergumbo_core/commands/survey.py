@@ -547,6 +547,11 @@ def run_survey(
 
     _log_memory("start")
 
+    # Shared catalogue files that arrived since the last analysis change what
+    # this one reports: said here, once per batch (``shared_files_notice``).
+    from ..shared_files_notice import announce as _announce_shared_files
+    _announce_shared_files()
+
     # Default to cache directory if no explicit output path provided
     if out_path is None:
         from ..sketch_embeddings import _get_results_cache_dir

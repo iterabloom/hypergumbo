@@ -1095,6 +1095,19 @@ def _cmd_schedule(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _note_new_files(count: int) -> None:
+    """Leave core the note that ``count`` files were installed, so the next
+    analysis says once that it can report more than the last one did
+    (``hypergumbo_core.shared_files_notice``). Best effort: the pull has done
+    its work, and a note that cannot be written changes nothing else."""
+    from hypergumbo_core.shared_files_notice import note_arrived
+
+    try:
+        note_arrived(count)
+    except OSError:  # pragma: no cover - a config folder that cannot be written
+        return
+
+
 def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
     from . import mirrors
     from .evidence import describe
@@ -1173,6 +1186,7 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         # The file is gone, so its lock would otherwise wait for a file of the
         # same name to come back and hold that one.
         lists.remove_locked(paths.locked_path(), original_name(path.name))
+    _note_new_files(len(report.installed))
     if args.scheduled:
         _scheduled_report(report, stored, evidence, withdrawn, followed, refused)
         return EXIT_OK
