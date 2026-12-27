@@ -7,8 +7,9 @@ without revealing who you are or what code you run.
 
 This is an **optional** package. `hypergumbo-core` does not depend on it,
 import it or name it; installing it adds the `hypergumbo social` command
-through an entry point. Many workplaces ban software that talks to the onion router, and
-keeping this package separate keeps hypergumbo itself usable there.
+through an entry point. Many authoritarian regimes ban software that talks to
+the onion router, and keeping this package separate keeps hypergumbo itself
+usable there.
 
 **Status: pre-alpha.** Nothing here has been run against the real onion router network.
 
