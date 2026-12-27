@@ -1,0 +1,80 @@
+Original commit body from e48b8de276c25872050fde377bdf291b9daba936:
+
+Four small fixes to the type backends (the owner's ruling of 2026-12-26 on a review of the four of them), the README texts the owner approved the same day, and five queued defects. One commit each.
+
+## 1. Every type backend reads an index that writes positions in the typed range fields
+
+Addresses WI-jusih-lumom-bizor-fofaz-hakud-jiluk-jarof-piris. SCIP indexers may write an occurrence's position in the typed range fields (8 to 11) in place of the `range` / `enclosing_range` arrays. Only the scip-java translation read them; the other three would have translated such an index into no call edges, with exit 0. The reader now lives in core (`hypergumbo_core/scip/read.py`: `read_index`, `adopt_typed_ranges`) and all four translations parse through it.
+
+- Test: every backend's recorded index, re-encoded into the typed form, translates to the same symbols and edges; an index with only the enclosing range in the typed form loses its call edges under a plain parse and keeps them under the reader.
+- No indexer shipped today was seen writing the typed form except scip-java's. This is a guard, not a repair of an observed failure.
+
+## 2. A failure one type backend names is named by the others
+
+Addresses WI-kitid. Three gaps, each already handled by at least one backend:
+
+- a program that cannot be launched (`OSError`) is reported as "not installed", with the install steps, by rust-analyzer, scip-python and scip-java (scip-typescript already did);
+- the tail of what the tool printed is in the message for scip-python and scip-typescript, and on scip-java's timeout and no-output messages (`hypergumbo_core/tool_output.py`, one helper; rust-analyzer's own copy removed);
+- scip-java names "the tool ran and wrote no index" as its own reason instead of the general one.
+
+## 3. A new type backend cannot be left out of a list core keeps
+
+Addresses WI-zakiv. One test derives the backends from the analyzer registry and checks each against the seven places core lists them (names, choices, languages, install table, install steps, presence checks).
+
+## 4. README of `hypergumbo-social`: five texts the owner approved on 2026-12-26
+
+Key files; that the project's key is offered and never followed for you; retractions; that a key's record is shown and never scored; one sentence on `extract`.
+
+**One sentence is ahead of the code.** The Retractions bullet says a retracted file is removed "even if you vouched for it, unless you locked it". Today `pull` keeps a vouched file. The owner ruled the new behaviour on 2026-12-26 and asked for the corrected wording now; the code follows in the vouch pull request (WI-laruh).
+
+## 5. Comments in the CI workflow and smart-test state the rules the code applies
+
+Addresses WI-kadab-biror-bijun-jajon-minav-rihim-vubaf-bahud. Five comments stated a rule the code beside them does not apply (the full suite runs on cron alone; the mypy step fails the pipeline; CI does not read a manifest's mode; CI has no per-package check of the manifest; no core file triggers the full suite), and three more places repeated two of them. No executable line changes. `scripts/ci-debug` quotes the old wording of one in a comment and is not touched (governance file).
+
+## 6. `sketch` reads a cached survey kept only as `survey.json.gz`
+
+Addresses INV-zulob-gisit-mujug-vidit-hisom-mifad-kasub-rarof. `sketch` and the test-masking step found the compressed survey and read it with their own `json.loads`; `sketch` took the error for a cache miss and analysed again without saying so. Both read through `survey_io.load_behavior_map` now. The item's repro, re-run: cold 4.7 s, warm 1.0 s, after `gzip` of the entry's survey 1.0 s with the `[cached]` line and no new `survey.json`.
+
+## 7. A type-keyed completeness entry of the Python catalogue reaches the class a type backend labels the call at
+
+Addresses INV-ratur-ninib-nigap-nohir-jihih-jubak-dofid-tipar. scip-python names a call by the class whose typeshed stub declares the method, so `Process().join()` arrives as `multiprocessing.process.BaseProcess.join`. Four classes with a `module_completeness` entry had a base class nothing vouched for, and a call to an inherited method landed on an unclassified slot and withheld every completeness-gated verdict (the loud direction; only a type-aware map showed it).
+
+- Four entries, each adjudicated by reading the bundled stub and mirroring the receiver class's entry: `multiprocessing.process.BaseProcess`, `optparse.OptionContainer`, `_random.Random`, `selectors.BaseSelector`.
+- `scripts/typeshed-declarers` writes the declaring classes of every type-keyed completeness entry into the shipped table (30 lines for 16 entries), and `test_typeshed_declaring_keys.py` holds the rule through the production lookup, with a control that can fail.
+- The item's measurement, re-run with the production lookup: 30 lines, 16 entries, not vouched: none.
+- Trial on a small program per class with scip-python, `verify-claims` before (dev) and after: optparse, random and selectors go from inconclusive (exit 4, "calls into 1 module(s) that no catalogue row classifies") to confirmed (exit 0).
+- **The multiprocessing trial is unchanged**, for another reason: on `multiprocessing.Process(...)` scip-python makes no edge for `start` / `join` / `is_alive`, so the syntax producer's label (`multiprocessing`) stands and the new entry is not reached by that program. The entry is held by the measurement and the test only. To be filed as its own item.
+
+## 8. Many files in `frameworks.d` no longer slow every command
+
+Addresses WI-tafut-bokak-pitov-nohak-lutok-rokur-hapim-givuf. Asking for one framework's definition parsed every file of the user's channel, and one command asks for hundreds of definitions (418 in one `sketch`): 1,000 shared files made `sketch` on a 17-line repository take 274 s. Two things are now kept, both forgotten by `clear_pattern_cache`: the id each file declares (with the file's inode, size and modification time), and the folder's listing (while the directory's inode and modification time are unchanged; a directory changed under two seconds ago is listed on every ask, since a second change in the same clock step would not show). An ask parses only the files it wants. A file that does not parse is still refused on every ask.
+
+- Stated limit, with a test: a file rewritten in place to declare another `id:` while a process holds a kept listing keeps its old id until the directory changes or the cache is cleared. A file's rows are never kept.
+
+- The item's timing, re-run (median of 3, fresh cache each): `sketch` 6.31 s with no file and 7.95 s with 1,000; `verify-claims` 6.04 s and 8.39 s. The item's condition is under 10 s more.
+
+## 9. A scheduled run whose self-analysis was stopped for low memory is published as "not known", not red
+
+Addresses INV-vosit-vinub-gafuf-mobib-sabul-pinop-luzaf-lizad. On 2026-12-25 the 21:00 UTC scheduled run went red on a commit the run before had passed: a pull-request pipeline and local test runs ran beside it, and hypergumbo stopped the self-analysis for low memory (exit 75). A red verdict stops every merge until the next scheduled run.
+
+- `publish-scheduled-verdict mark --stopped-for-memory STEP` leaves a marker that is not a pass. A run whose only steps short of passed are such steps has status `not_known` and a grey "unknown" badge; one step that failed any other way still makes the run `failed`.
+- `full-suite.yml`: the self-tree-validation step leaves the marker when `hypergumbo run` exits 75, then exits with that code. A test runs the block as written with a stand-in for the analysis: 75 leaves the marker, 1 and 0 leave none, each exit code is passed on.
+- `scheduled-gate` does not block on such a run and names the stopped step; `scheduled-trace` has nothing to trace and gives it its own ledger line.
+- **Accepted cost** (owner, 2026-12-26: "I approve change 1 only"): a change that makes the analysis itself need more memory than the runner has also reads "not known" and does not stop merges.
+- **Not done, by the same ruling:** `auto-pr` does not refuse to push inside the scheduled windows; `scripts/auto-pr` is not touched.
+- **Cannot be shown before merge:** pull-request CI does not run `full-suite.yml`. The first scheduled run after the merge is the first real run of the changed step.
+
+## Evidence
+
+- Pre-PR run with the final checks and self-claims on (`PREPR_FINAL=1 PREPR_SELF_CLAIMS=1 scripts/prepr`), on this branch recut on dev after #2823: DONE.
+- Line citations, the I/O allowlist check (408 sites) and claims coverage: pass.
+- Test run: 55,872 passed, 13 skipped, 31 xfailed, 0 failed (35 min); changed source files at 100% coverage.
+- `check-self-claims`: 37 claims unchanged. Typed self-map: PASS (self-tree validation and test-only reachability; Python method calls typed 14,354 of 14,536).
+- Each package's tests alone (`check-package-coverage --serial`, ten packages): 100% of their own source. `tests/` and `packages/hypergumbo/tests`: 3,814 passed, 3 skipped.
+
+- Mutation run on the typed-range reader, the output-tail helper and the three failure paths: 36 of 36 mutants caught.
+
+## Not in this pull request
+
+- No runner that drives the four backends through one harness: the owner chose the three local fixes instead (pin 2, alternative B).
+- Filed, not fixed: the TypeScript, Java and Rust translations make no edge for a callee in a library (only the Python one does).
