@@ -57,7 +57,7 @@ How It Works
 1. Check if tree-sitter-go is available
 2. If not available, return skipped result (not an error)
 3. Read the module path of every ``go.mod`` of the tree (e.g.
-   ``github.com/aquasecurity/trivy``; ``_go_modules``). An import path under
+   ``github.com/aquasecurity/trivy``; ``go_modules``). An import path under
    one names a DIRECTORY of the tree, exactly (the longest module path that
    prefixes it stripped, the rest joined to that ``go.mod``'s directory:
    ``_GoTree.package_dir``); any other import path is a library's. The
@@ -310,7 +310,7 @@ from hypergumbo_core.ir import (
     AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, UsageContext,
     make_pass_id,
 )
-from hypergumbo_core.qualified_name_axis import separator_for_language
+from hypergumbo_core.qualified_name_axis import QUALIFIED_NAME_SEPARATORS, separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     file_outcome,
@@ -353,7 +353,12 @@ from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
     extract_preceding_doc_comment,
 )
-from hypergumbo_core.analyze.registry import register_analyzer
+from hypergumbo_core.analyze.registry import (
+    SPAN_ROLE_ITEM,
+    MergeAnchor,
+    last_segment,
+    register_analyzer,
+)
 from hypergumbo_core.symbol_resolution import ListNameResolver, LookupResult
 
 if TYPE_CHECKING:
@@ -882,27 +887,29 @@ def _import_path_to_dir_hint(import_path: str) -> str | None:
     return None
 
 
-class _GoModule(NamedTuple):
+class GoModule(NamedTuple):
     """One ``go.mod`` of the tree: its ``module`` line and its directory."""
 
     path: str
     directory: str
 
 
-def _go_modules(repo_root: Path) -> tuple[_GoModule, ...]:
+def go_modules(repo_root: Path) -> tuple[GoModule, ...]:
     """The modules of the tree, longest module path first: the order in which
     an import path is asked whose module it is (Go: the longest prefix).
 
-    Every ``go.mod`` the file discovery reaches is one, wherever it sits. A
-    module of the tree that another imports is bound to its source here; Go
-    itself would need a ``replace`` or a ``go.work`` to take it from the tree
-    rather than from the module cache, and neither is read.
+    Every ``go.mod`` the file discovery reaches is one, wherever it sits (the
+    scip-go backend indexes each of them, so both Go arms agree on which
+    modules the tree has). A module of the tree that another imports is bound
+    to its source here; Go itself would need a ``replace`` or a ``go.work`` to
+    take it from the tree rather than from the module cache, and neither is
+    read.
     """
     found = []
     for go_mod in find_files(repo_root, ["go.mod"]):
         path = _read_go_module_path(go_mod.parent)
         if path:
-            found.append(_GoModule(path, str(go_mod.parent)))
+            found.append(GoModule(path, str(go_mod.parent)))
     return tuple(sorted(found, key=lambda m: (-len(m.path), m.path, m.directory)))
 
 
@@ -1125,8 +1132,8 @@ class _GoTree:
     in a file that imports ``pkg/db`` as ``db``.
     """
 
-    #: Every ``go.mod`` of the tree, longest module path first (``_go_modules``).
-    modules: tuple[_GoModule, ...] = ()
+    #: Every ``go.mod`` of the tree, longest module path first (``go_modules``).
+    modules: tuple[GoModule, ...] = ()
     #: The analysis root: a table names a directory relative to it, as the
     #: linkers spell ``Symbol.path`` (``module``).
     root: str = ""
@@ -1149,7 +1156,7 @@ class _GoTree:
     def build(
         cls,
         file_analyses: Mapping[Path, "_GoFileAnalysis"],
-        modules: tuple[_GoModule, ...],
+        modules: tuple[GoModule, ...],
         root: str,
     ) -> "_GoTree":
         tree = cls(modules=modules, root=root)
@@ -1190,7 +1197,7 @@ class _GoTree:
                 return directory if self.owner(directory) == module else None
         return None
 
-    def owner(self, directory: str) -> Optional[_GoModule]:
+    def owner(self, directory: str) -> Optional[GoModule]:
         """The module ``directory`` belongs to: the nearest ``go.mod`` at or
         above it."""
         held = [
@@ -6758,7 +6765,22 @@ def _extract_go_usage_contexts(
     return contexts
 
 
-@register_analyzer("go", priority=50)
+# One of two Go backends. Its records pair with the SCIP arm's (ADR-0057 §10)
+# by the last ``.`` segment of the name -- a method is ``Store.Put`` here and
+# ``Put`` in scip-go's descriptor -- over the ITEM span it emits for every
+# declaration. The separator is the taxonomy's declared one.
+@register_analyzer(
+    "go",
+    priority=50,
+    backend="tree-sitter",
+    merge=MergeAnchor(
+        name_key=last_segment(QUALIFIED_NAME_SEPARATORS["go"]),
+        span_role=SPAN_ROLE_ITEM,
+        # Nothing to declare: every tracked attribute's default is absent,
+        # so each record says for itself whether this producer observed it.
+        observes=(),
+    ),
+)
 def analyze_go(repo_root: Path, max_files: int | None = None) -> AnalysisResult:
     """Analyze all Go files in a repository.
 
@@ -6819,7 +6841,7 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
 
     # Every go.mod of the tree: an import path under one's module path names
     # a directory of this tree (``_GoTree.package_dir``); any other is a library.
-    go_modules = _go_modules(repo_root)
+    tree_modules = go_modules(repo_root)
 
     # Parse go.mod dependencies for tier classification of boundary nodes
     # (WI-vovuk). Direct deps → tier 2, indirect/stdlib → tier 3.
@@ -6866,7 +6888,7 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
     # identifier resolves in; and the packages by directory, for what an
     # import, a type or a field names (ADR-0064).
     package_scopes = _go_package_scopes(file_analyses)
-    go_tree = _GoTree.build(file_analyses, go_modules, str(repo_root))
+    go_tree = _GoTree.build(file_analyses, tree_modules, str(repo_root))
     import_scopes: dict[str, ImportScope] = {}
     package_vars = _go_package_var_types(file_analyses, parser, go_tree, package_scopes)
 
