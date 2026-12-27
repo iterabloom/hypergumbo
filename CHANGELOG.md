@@ -14,101 +14,74 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Added
 
-- **`install-backend scip-go`** installs a type-checker backend for Go; switches are `--backend scip-go`, `HYPERGUMBO_SCIP_GO` and `[backends] scip_go`.
-- **A type-checker backend for Go** (`hypergumbo-lang-scip-go`, on when `scip-go` is installed): method calls on receivers the syntax analyzer could not type now name their callee. It downloads nothing and runs none of the repository's code.
-- **The survey says how many of each language's calls it could place.** `metrics.call_resolution` counts call edges per caller language by what is known of the callee: in the repository, in a named module, or unknown.
-- After `social pull` installed shared catalogue files, the next analysis prints one stderr line saying how many.
-- **`hypergumbo social vouch`** shows a pulled file's rows and, on a yes at a terminal, makes them count as your own; `--rows` picks rows, `--lock` keeps the file if its author withdraws it; `unvouch` and `vouched` undo and list.
-- A type name that only a pulled catalogue file gives is replaced by an opaque token in every output and node id, in every language, until you vouch for the file. The row still types its receiver in Python, Go, Java, Kotlin, Scala, Rust, Swift and Objective-C.
-- A shared frameworks file for an unshipped framework switches on by package use, labelling only that package's names.
-- `social pull --scheduled` for a timer: off until allowed, quiet unless a contradicted key brings new work; `social schedule` prints the timer lines.
-- A scheduled pull that could not fetch is reported once, by the next `social` command run at a terminal.
-- `social pull` says in one line when a source's local copy passes 200 MB.
-- The first-pull question can offer the project's records repository with its key; switched off until records are published there.
-- `social follow --project` asks about the project again; `social unfollow --project` undoes a yes.
-- **`hypergumbo social`, a new optional package (`hypergumbo-social`, not released yet)** for sharing catalogue overlays without an account: `init` makes an ed25519 key, `publish` signs an overlay, with who produced it, the catalogue states it builds on and the publisher statement it is offered under, and sends it to the relays you list over your own onion router's SOCKS port (or writes it to a folder), and `pull` installs overlays from authors you follow, read from relays' git mirrors or a folder, into each family's `<family>.d/` channel at the `community` tier. The package also ships the relay program, `hypergumbo-social-relay`. Core never imports it, ships no relay address, and makes no network call; the README lists what goes over the network and when.
-- **The `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder.** A file names its target by its `id:` (frameworks) or `language:` key as well as by its file name, and a file that declares `provenance: community` only adds: its framework patterns join the definition instead of replacing it, and its rows never displace a shipped row or the user's own.
+- **A type-checker backend for Go** (`hypergumbo-lang-scip-go`; `hypergumbo install-backend scip-go`). On when installed, it names the callee of method calls the syntax analyzer could not type. It downloads nothing and runs none of the repository's code. Off with `--backend tree-sitter`, `HYPERGUMBO_SCIP_GO=0` or `[backends] scip_go = false`.
+- **The survey says how many of each language's calls it could place**: `metrics.call_resolution` counts call edges per caller language as in the repository, in a named module, or unknown.
 - **Installed packages can add a `hypergumbo` subcommand** through the `hypergumbo.commands` entry-point group. Built-in commands always win, and only the named plugin is loaded.
+- **The `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder.** A file names its target by `id:` or `language:` as well as by file name. A file that declares `provenance: community` only adds: its rows never replace a shipped row or your own.
+- **`dead-code-maybe` names what each community framework file keeps alive** (`community_frameworks` and `community_frameworks_together` in the JSON, schema 0.8.0; one line per file in the text view), so a wrong row that hides real dead code is easy to find.
+- A type name that only a pulled catalogue file gives is replaced by an opaque token in every output and node id until you vouch for the file; a note under it gives the command that shows the file's rows. The row still types its receiver.
+- A shared frameworks file for an unshipped framework switches on by package use, labelling only that package's names.
+- After `social pull` installed shared catalogue files, the next analysis says how many, once.
+- **`hypergumbo_core.profile.declared_dependency_names(repo)`** returns the dependency names a repository's manifests declare, per package ecosystem.
 
 ### Fixed
 
-- Many files in `frameworks.d` no longer slow every command: the folder is read once, not once per framework definition.
-- With a type backend, calls to methods `optparse.OptionParser`, `random.Random` and `selectors.DefaultSelector` inherit no longer withhold a verdict as unclassified.
-- `social pull` no longer rejects every record for a reader whose own Git attributes file re-encodes checked-out files; the fetch reads nothing from the home folder.
-- The `pyffi`, `napi` and `method-call-recovery` linkers no longer add a same-named guess beside a call a type backend already resolved.
-- **A call a type backend or a linker answered is no longer also read as unanswered.** `verify-claims` reported "receiver could not be determined" for such a call (exit 3 for 0), `dead-code-maybe` kept alive every method of its name, and `explain`, `slice`, `symbols` and the metrics counted it twice.
-- A call a linker left open is no longer marked answered because another call of the same name in the same function was. The answer is recorded per call line when the linker gives it (`meta.answered_lines` on the unresolved edge), and an edge answered at some of its lines is split in two.
+- **A call a type backend or a linker answered is no longer also read as unanswered.** `verify-claims` reported "receiver could not be determined" for it (exit 3 for 0), `dead-code-maybe` kept alive every method of its name, and `explain`, `slice`, `symbols` and the metrics counted it twice. An answer is recorded per call line (`meta.answered_lines`), so one answered call no longer marks another of the same name.
+- The `pyffi`, `napi` and `method-call-recovery` linkers no longer add a same-named guess beside a call a type backend resolved.
+- **A community catalogue file can no longer turn a violated claim into a confirmed one.** Its I/O row for a call another row already classifies is not applied, and the run says how many were not.
 - A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
-- The notice counting community I/O rows not applied works in one pass; a thousand pulled files no longer take minutes.
-- A SCIP index that writes positions in the typed range fields is read by every type backend, not scip-java alone.
-- `sketch` reuses a cached survey kept only as `survey.json.gz`; it no longer analyses again without saying so.
-- A type backend's program that cannot be launched is reported as not installed, with the install steps, not as a crash.
-- scip-python and scip-typescript warnings carry the program's last output; a scip-java build that leaves no index is `unreported`.
-- **A community catalogue file's `retrieved:` value is printed only as a date**: `verify-claims` and the community-overlay notice show `not a date` for anything else.
-- **A community I/O file's withheld grants are counted, not named**, in the notice and in `withheld_completeness_grants` (`count` replaces `modules`; report schema 3.4).
-- **A community catalogue file can no longer turn a violated claim into a confirmed one.** A `provenance: community` I/O row that names a call another row already classifies is not applied (it used to replace that row), and the run says how many were not.
-- **A survey no longer moves its own result out of the cache.** It did when the entry's folder was over an hour old and the repository had a newer one. A command that only looks for a survey leaves no empty folder behind.
-- **A non-numeric worker setting now stops the command** with exit 2, naming it; it used to drop languages silently.
-- **Pydantic validators and serializers are no longer reported as dead code.** A new shipped framework file marks methods decorated `field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator` or `root_validator` as callbacks pydantic runs, so they and the helpers only they call count as reached once pydantic is detected.
-- **A full disk, a refused write or a read-only file system is named as that** and exits 74; it used to read "internal error ... This is a bug" (exit 70, or 120 when stdout was the full device). Ctrl-C prints one line and exits 130.
-- `--out` creates its folder on `jank` and `backend-agreement`, as on the other commands.
-- **Rust: a call path that starts at an inline module** (`convert::f()` beside `mod convert { }`) now resolves, as `self::convert::f()` did.
+- **No text a community file's author chose is printed.** `retrieved:` shows only as a date, withheld grants are counted, not named (`count` replaces `modules` in `withheld_completeness_grants`; report schema 3.4), a refusal names the file and quotes nothing, and a frameworks row cannot name a route by `literal:` text.
+- A community frameworks file for a shipped framework no longer drops the shipped `evidence:` and `imports:`.
+- Many files in a catalogue folder no longer slow every command: `frameworks.d` is read once, and community I/O rows not applied are counted in one pass.
+- With a type backend, calls to methods that `optparse.OptionParser`, `random.Random` and `selectors.DefaultSelector` inherit no longer withhold a verdict as unclassified.
+- **Type backends.** An index that writes positions in the typed range fields is read by all of them. A program that cannot be launched is reported as not installed, with the install steps. scip-python and scip-typescript warnings carry the program's last output, and a scip-java build that leaves no index is `unreported`.
+- `sketch` reuses a cached survey kept only as `survey.json.gz` instead of analysing again.
+- **A survey no longer moves its own result out of the cache**, and a command that only looks for a survey leaves no empty folder behind.
+- **A non-numeric worker setting stops the command** with exit 2, naming it; it used to drop languages silently.
+- **Pydantic validators and serializers are no longer reported as dead code.** A shipped framework file marks `field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator` and `root_validator` methods as callbacks.
+- **A full disk, a refused write or a read-only file system is named as that** (exit 74), not as an internal error. Ctrl-C prints one line and exits 130.
+- A framework pattern that does not compile is a catalogue error (exit 2), not an internal error.
+- `--out` creates its folder on `jank` and `backend-agreement`.
+- **Rust: a call path that starts at an inline module** (`convert::f()` beside `mod convert { }`) resolves.
 
 ### Changed
 
-- The social README covers key files, retractions, the project-key offer and a key's record.
-- `social unfollow`, `refuse` and `unadopt` remove the files they stop admitting at once, not at the next pull.
 - **Behavior map `SCHEMA_VERSION` 0.29.2 → 0.30.0.** An unresolved edge another edge answered moves from `edges` to the new top-level `superseded_stubs`, with the placeholder node only it used; every unresolved edge left in `edges` is a call nobody answered.
-- A frameworks file vouched for with `social vouch` adds to the framework's definition; a file of your own with no provenance line still replaces it.
-- An author's retraction now removes the file from a reader who vouched for it too; only a file the reader locked stays, and every pull says so.
-- **`dead-code-maybe` names what each community framework file you installed keeps alive.** For every file in `frameworks.d` that declares `provenance: community`, the output lists the callables reached only because that file is installed (`community_frameworks` in the JSON, schema 0.8.0; one line per file in the text view), and what those files keep alive together, which two files marking the same function would otherwise hide between them (`community_frameworks_together`). A wrong row that hides real dead code is easy to spot and remove.
-- **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes, and every name is still importable from `hypergumbo_core.cli`.
-  - `run_survey` (and its alias `run_behavior_map`) is defined in `hypergumbo_core.commands.survey`.
-  - The linker modules are imported by `hypergumbo_core/all_linkers.py`; a new linker adds its line there, not in `cli.py`.
-  - A test replaces a name on the module that looks it up (`hypergumbo_core.commands.<module>`); a patch on `hypergumbo_core.cli` is forwarded and still works.
+- **The shipped catalogue data is under the Open Database License (ODbL-1.0), its entries under the Database Contents License (DbCL-1.0)**; the code stays AGPL-3.0-or-later. Each catalogue file's SPDX line says so, and LICENSING.md says which files are under which license.
+- **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes. Every name is still importable from `hypergumbo_core.cli`, and a test's patch on it is forwarded. A new linker adds its import to `all_linkers.py`.
 - **`docs/GOVERNANCE.md` says a maintainer may be an agent, releases are the admin's, and merged into `dev` is not released.**
-- `hypergumbo social`'s send flag is `--via-onion` (unreleased package); the example onion service configuration is `deploy/onion-service.conf.example`.
+- **The security claims cover `hypergumbo social`**: twelve claims of its own, and its three sends or launches are declared zones. Every file it writes goes through core's safety-zone wrappers.
+
+### hypergumbo-social (new optional package, not released yet)
+
+- **Share catalogue overlays without an account.** `social init` makes an ed25519 key, for a person or an agent. `publish` signs an overlay's data, never its comments, and sends it to relays over your own onion router (`--via-onion`) or writes it to a folder. `pull` installs overlays from keys you follow, read from relays' git mirrors, plain Git repositories (`social sources`) or a folder, at the `community` tier. The package ships the relay, `hypergumbo-social-relay`. Core never imports it, ships no relay address and makes no network call.
+- **Assertions and evidence (ADR-0069).** A published overlay states where it holds (`--applies-to`). An evidence record reports one experiment about one assertion, with counts rounded unless it names a repository, and names by hash the catalogue files its run read. `social evidence dead-code REPO --assertion HASH` makes one. Every record is scanned with gitleaks before it is signed (`--without-secret-scan` skips it).
+- **Choosing what installs.** An optional `policy.toml` admits assertions on evidence from keys you choose, `social suggest` lists stored assertions that apply to a repository, `social adopt` installs one, and `social refuse KEY` shuts a key out whatever else says to.
+- **`social vouch`** shows a pulled file's rows and, on a yes at a terminal, makes them count as your own. `--rows` picks rows, `--lock` keeps the file if its author withdraws it, `unvouch` and `vouched` undo and list. A vouched frameworks file adds to the framework's definition.
+- **Retractions.** An author can withdraw a record. `pull` then removes it, from a reader who vouched for it too, unless the reader locked it, and says so at every pull. `pull` and `suggest` list a key's withdrawn or contradicted assertions beside its new work.
+- `social unfollow`, `refuse` and `unadopt` remove the files they stop admitting at once.
+- `social dead-code REPO` shows what your community files change: the candidates they hide and add.
+- `social pull --scheduled` for a timer: off until allowed, quiet unless a contradicted key brings new work. `social schedule` prints the timer lines, and a failed fetch is reported once, by the next command run at a terminal.
+- `pull` offers once, at a terminal, to follow the project's key, and can offer its records repository (off until records are published there). `follow --project` asks again and `unfollow --project` undoes a yes.
+- `pull` says in one line when a source's local copy passes 200 MB.
+- Shared files holding free text are refused: each family has a field allowlist.
+- The key file is `identity.private.key`, with `identity.public.key` beside it.
+- Envelopes sign the UTC day (`created_day`), not the second, and the relay commits whatever git shows uncommitted, so a failed commit or a restart loses nothing.
+- `pull` and the relay start `git` by its resolved path and read no Git attributes file of the home folder. The dead-code commands run no module of the directory they are typed in.
+- The README covers key files, retractions, the project-key offer, a key's record, and what goes over the network and when.
 
 ### Development tools and CI
 
-- Comments in the CI workflow and `smart-test` state the rules the code applies today.
+- **`auto-pr` handles a pull request into a branch other than `dev` or `main`**: it opens it and stops, never merging, rebasing or re-pushing. `merge-pr`, the offline queue and the post-merge cleanup leave it to a human.
+- A test manifest's baseline is the remote target branch, never a stale local copy. A merge branch is never rebased, and tracker data is no longer reverted to a stale base.
 - A scheduled run whose self-analysis was stopped for low memory is published as "not known", not red, and no longer stops merges.
-- **`auto-pr` handles a pull request into a branch other than `dev` or `main`**: it opens it and stops, never merging, rebasing or re-pushing.
-- A test manifest's baseline is the remote target branch, never a stale local copy; a merge branch is never rebased.
-- `merge-pr`, the offline queue and the post-merge cleanup leave such a pull request to a human; tracker data is no longer reverted to a stale base.
-- `contribute` scrubs pull-request text on both paths, and leaves the tracker workspace out in a signed commit without touching the checkout.
-- **The contributor guide is GitHub only**: no Codeberg credentials, AGit pushes or Codeberg merges; problems are reported as tracker items.
-- `contribute` reads the fork owner from `HG_GITHUB_USER`; `FORGEJO_USER` still works when that is unset.
-- `contribute`'s missing-credential message names the setting its upstream reads.
-- `auto-pr`'s help and `AGENTS.md` describe the merge and the CI files as they run: a rebase merge on GitHub, CI on Woodpecker.
-- The four GitHub Actions workflows that did not run (`ci`, `full-suite`, `nightly`, `tracker-ci`) are removed, with the tests that only held them in step; the reasons for the two audit exceptions moved into the Woodpecker file.
-- **Relay batches survive a failed commit or a restart, and envelopes sign only the UTC day** (hypergumbo-social, unreleased): the relay commits whatever git shows uncommitted, so nothing accepted is lost, and `created_utc` to the second became `created_day`, which no longer undoes the relays' batching.
-- **hypergumbo-social shares assertions with their evidence** (ADR-0069, rollout step 1; unreleased package): a published overlay now states where it holds (`--applies-to`, required: a package, runtime, receiver type, language convention or file fingerprint), and its hash covers both. A second record kind, evidence, reports one experiment about one assertion (counts rounded into buckets before signing unless the record names a repository or uses made-up code), relays accept and mirror it under their own caps, and `pull` lists it under each installed assertion without counting or ranking it. A retraction kind is defined but not yet accepted. Every record is checked with gitleaks before it is signed; a finding, or a missing gitleaks, refuses unless `--without-secret-scan` is given. `social evidence dead-code REPO --assertion HASH` runs `dead-code-maybe` without and with an assertion, lists what it removed and added, asks how they were judged, and publishes the record. An optional install policy (`policy.toml`) admits assertions on single evidence records from keys you choose, `social suggest` lists stored assertions that apply to a repository with their evidence, and `social adopt` installs one assertion whoever signed it; with no policy, `pull` still installs only what followed keys sign. Records say who answers for them: a key signs as a person or as an agent, an agent's records carry the delegations that end at its person (`social init --agent`, `social delegate`, `social accept-delegation`), following a person trusts their agents, and every record names its signature algorithm. This replaces the `--origin` label.
-- **The shipped catalogue data is now under the Open Database License (ODbL-1.0), with its individual entries under the Database Contents License (DbCL-1.0)**; the code stays AGPL-3.0-or-later. Each catalogue `.yaml` file in hypergumbo-core's catalogue directories says so in its SPDX line, the package ships both license texts, and LICENSING.md says which files are under which license. `hypergumbo social` records are offered on the same terms.
-- **`hypergumbo_core.profile.declared_dependency_names(repo)`**: the dependency names a repository's manifests declare, per package ecosystem (PyPI, npm, Cargo, Go, Packagist, Maven, RubyGems), for tools that match work to a repository. The profile's own output is unchanged.
-- **`hypergumbo social dead-code REPO` shows what your community files change, and evidence records say which catalogue files their run read** (unreleased package): the command runs `dead-code-maybe` twice, once without every file in your catalogue home that declares `provenance: community` (everything `pull` installed that you have not vouched for), and lists the candidates they hide and add; unlike `community_frameworks_together` it also covers `usage:` rows and the other analysis channels. An evidence record now carries `catalogue`: the files in your analysis channels the run rested on besides its subject, with their tier as `verify-claims` gives it, counted per family and tier at `contextual` and named at `sanitized` and `full` (a pulled file by its assertion's hash, any other by its sha256, never by name or path).
-- **`hypergumbo social publish` sends an overlay's data, not its comments** (unreleased package): the file is re-emitted from its parsed form, and that rewritten text is what the user sees and agrees to, so a comment holding a name, an email address or a path never leaves the machine.
-- **ADR-0069** sets out how shared catalogue knowledge is organized around assertions and evidence.
-- **`hypergumbo social sources`** lists plain Git repositories to read signed records from; no onion address is needed (unreleased package).
-- **`hypergumbo social pull` and the relay start `git` by its resolved path**, never one a relative `PATH` entry supplies (unreleased package).
-- **`hypergumbo social dead-code` and `evidence dead-code` run no module of the directory they are typed in**, and every social command that names a repository declares it as the analysis root (unreleased package).
-- **`hypergumbo social refuse KEY`**: a refused key's overlays never install and its evidence never counts, whatever else says to (unreleased package).
-- `hypergumbo social pull` drops assertions and evidence their author retracted (unreleased package).
-- `hypergumbo social init` names its key file `identity.private.key` and writes `identity.public.key` beside it (unreleased package).
-- A retraction no longer keeps a vouched-for file whose author you unfollowed.
-- A community frameworks file for a shipped framework no longer drops the shipped `evidence:` and `imports:`.
-- `hypergumbo social pull` offers once, at a terminal, to follow the project's key (unreleased package).
-- `social pull` and `suggest` list a key's withdrawn or contradicted assertions beside its new work, with no count (unreleased package).
-- A refusal of a community catalogue file names the file and quotes none of its text.
-- A community frameworks file in your channel cannot name a route by `literal:` text; such rows are not applied.
-- A framework pattern that does not compile is a catalogue error (exit 2), no longer an internal error.
-- A test pulls files marked in every position a shared file may fill and finds no marker in 24 commands' output.
-- Property tests hold three social invariants: community rows never clean a verdict, rounded counts, refused keys.
-- **`hypergumbo social` refuses shared files holding free text** (unreleased package).
-- **Every file `hypergumbo social` and the relay write goes through hypergumbo-core's safety-zone wrappers** (unreleased package), so hypergumbo's check of its own claims covers them: the signing key, the lists, installed overlays, the caches and the relay's store. What the commands write, and where, is unchanged.
-- **The security claims cover `hypergumbo social`** (unreleased package): its commands are declared sources with twelve claims of their own, and the three places it sends or starts a program (one signed record over the onion router, hypergumbo's own `dead-code-maybe` as a child, git fetching a mirror) are declared zones whose wrappers refuse anything outside their bounds. `SECURITY.md` and the package's README now say what `social evidence dead-code` sends about the analysed repository: counts, and which of the assertion's conditions it meets.
-- **A test holds that hypergumbo's own I/O overlay names each library class as the typed map labels it**, so the scheduled run's judgement of the self-claims no longer differs from a pull request's for that reason.
-- **Scheduled CI installs `hypergumbo-social` and measures its coverage**, and `check-package-coverage` checks it alone. The release lists leave it out until it is released, and a test keeps every release list from naming it until all of them do.
+- **The contributor guide is GitHub only.** `contribute` reads the fork owner from `HG_GITHUB_USER` (`FORGEJO_USER` still works), names the setting its upstream reads when a credential is missing, scrubs pull-request text on both paths, and leaves the tracker workspace out of a signed commit without touching the checkout.
+- The four GitHub Actions workflows that did not run (`ci`, `full-suite`, `nightly`, `tracker-ci`) are removed. `auto-pr`'s help, `AGENTS.md` and the CI comments describe the merge and CI as they run: a rebase merge on GitHub, CI on Woodpecker.
+- `ALLOWED_WEBSITES.md` lists the crates.io and Go download hosts the Rust and Go type backends need.
+- **Scheduled CI installs `hypergumbo-social` and measures its coverage.** The release lists leave it out until it is released, and a test keeps them in step.
+- The installed-backends job installs scip-go and asks it about a sample.
+- Tests hold that no marker placed in a shared file reaches 24 commands' output, that three social invariants hold as properties (community rows never clean a verdict, rounded counts, refused keys), and that hypergumbo's own I/O overlay names each library class as the typed map labels it.
+- CI's core-file report names the pipeline's module.
 
 ## [11.5.2] - 2026-12-22
 
