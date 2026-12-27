@@ -1,0 +1,29 @@
+Original commit body from 8a16be18bb37594087f43609c30d726375c1023c:
+
+The repository calls the onion router by its long name, and the send flag of `hypergumbo social` is `--via-onion`. Two commits: the rename (37 files), and three reworded passages (the sharing package's README, core's plugin docstring, ADR-0019).
+
+Addresses WI-rohad-lituh-tizus-turig-nosab-ratal-kusah-vifom.
+
+## What changes
+
+- Prose, docstrings, comments and messages say "the onion router": ADR-0019, ADR-0021, ADR-0062, ADR-0069, `docs/DEPLOYMENT.md`, the claims file and `SECURITY.md` (its generated part regenerated, its hand-written part edited), the I/O allowlist's notes, the self-catalogue's header, the sharing package's README, docstrings, help texts and its hand-run test-network script, the tracker server's docstring, one measurement's cohort list, two `[Unreleased]` changelog lines.
+- `social publish` and `social evidence dead-code` take `--via-onion`. No release holds another spelling, so there is no alias.
+- `deploy/onion-service.conf.example` is the new name of deploy's example configuration; the unit file's comment points at it.
+- Typed instructions name no package or binary: they say to install the onion router from the system's packages. `docs/DEPLOYMENT.md` points at the example file in place of repeating its paths.
+
+## What does not change
+
+- Names a file must spell to work when copied or run: the example unit's line naming the daemon's unit, the example configuration's paths, the test-network script's check for the binaries, its calls into the test-network tool (a keyword and a folder that tool defines) and that project's address.
+- Identifiers: one function and its uses, two test names, one test file name, one shell variable in the test-network script.
+- Three-letter names that are not the onion router: a shell variable in the scheduled workflow and `scripts/typed-self-map` with two environment names in its test, a fixture crate name in a core test, and the name of a measured repository that begins with the same letters.
+- Released changelog sections.
+- Tracker items and the repository's history.
+
+No behaviour changes but the flag's spelling.
+
+## Evidence
+
+- Pre-PR run (`scripts/prepr`): line citations, the I/O allowlist check (408 sites) and the claims-coverage check pass.
+- Test run: 20,079 passed and 1 failed in the first run. The failure is `test_jank_history.py::TestAPartialClone::test_the_way_out_it_names_works`, a load-dependent failure already on the tracker (WI-sogus), in code this change does not touch; its file alone then passed (18 of 18). The second run re-ran that file (18 passed) and took the other 733 files from the first run's pass.
+- `ruff check` over every package and `tests/`: clean. `generate-security-md --check`: up to date.
+- Not run: self-claims, the typed self-map and the per-package final checks. The change removes or moves no source file and adds no function.
