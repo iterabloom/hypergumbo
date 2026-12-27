@@ -180,7 +180,7 @@ Finding the risky calls is mechanical. Deciding which kinds of call count as ris
 **Before you point it at code you don't trust:**
 
 - **Two analyzers run the repository's code as you: rust-analyzer** (its build scripts and macros) **and scip-java** (its Maven or Gradle build). hypergumbo asks before it starts either one. With no terminal to ask at, as in CI, it stops until the command line says which you want: `--backend tree-sitter` for no, `--backend rust-analyzer` or `--backend scip-java` for yes. Nothing inside the repository can answer for you.
-- **scip-python and scip-typescript are used whenever they are installed, without asking,** because they run nothing from the repository. `--backend tree-sitter` turns every backend off for one run.
+- **scip-python, scip-typescript and scip-go are used whenever they are installed, without asking,** because they run nothing from the repository. `--backend tree-sitter` turns every backend off for one run.
 - **hypergumbo has no sandbox of its own:** a file crafted to exploit a parser bug would run with your permissions.
 - **A sketch quotes the repository's text,** and some of it may be written as instructions to a language model. hypergumbo says at the top of the sketch that quoted text is data, but it doesn't detect or remove such text.
 
@@ -305,6 +305,7 @@ packages/
 ├── hypergumbo-lang-scip-python/   # SCIP-backed Python backend (extra: hypergumbo[scip-python])
 ├── hypergumbo-lang-scip-typescript/ # SCIP-backed TypeScript and JavaScript backend (extra: hypergumbo[scip-typescript])
 ├── hypergumbo-lang-scip-java/      # SCIP-backed Java and Kotlin backend; runs the build (extra: hypergumbo[scip-java])
+├── hypergumbo-lang-scip-go/        # SCIP-backed Go backend (extra: hypergumbo[scip-go])
 ├── hypergumbo-tracker/           # Structured work tracker for agent governance (MPL-2.0)
 └── hypergumbo/                  # Meta-package (installs core + the three language packs; not the tracker or the SCIP backends)
 ```

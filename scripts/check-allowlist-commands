@@ -789,7 +789,8 @@ __version__ = "5.7.0"
 #: scip-java install steps. ``scip-java``: the runner has no JDK, and the
 #: question is whether hypergumbo's launch line runs, not what a build
 #: compiles, so the stand-in answers ``--version`` and writes an empty index
-#: where ``--output`` says.
+#: where ``--output`` says. ``scip-go`` is the same, and ``go``, which its
+#: probe and its install steps look up, answers ``version``.
 _STAND_IN_SCIP_JAVA = """#!/bin/sh
 if [ "$1" = "--version" ]; then echo "0.0.0-SNAPSHOT (stand-in)"; exit 0; fi
 out=""
@@ -808,6 +809,8 @@ _STAND_IN_SCRIPTS = {
     "coursier": '#!/bin/sh\nexit 0\n',
     "cs": '#!/bin/sh\nexit 0\n',
     "scip-java": _STAND_IN_SCIP_JAVA,
+    "scip-go": _STAND_IN_SCIP_JAVA,
+    "go": '#!/bin/sh\necho "go version go0.0.0 stand-in/stand-in"\n',
 }
 #: Every tool a stand-in exists for, the Python module included.
 STAND_IN_TOOLS = (*_STAND_IN_SCRIPTS, "sentence_transformers")
@@ -872,7 +875,7 @@ def _sites_map(root: Path) -> tuple[dict, dict]:
 #: checked -- so it is not one of them.
 EXPECTED_RC = {"verify-claims": ("0", "1", "4")}
 CHECK_RC = ("0", "1")
-BACKENDS = ("scip-python", "scip-typescript", "scip-java", "rust-analyzer")
+BACKENDS = ("scip-python", "scip-typescript", "scip-go", "scip-java", "rust-analyzer")
 
 
 def _variants(scratch: str) -> list[tuple]:
@@ -896,6 +899,7 @@ def _variants(scratch: str) -> list[tuple]:
         ("survey-scip", ["survey", ".", "--backend", "scip-python", "--out", f"{S}/o/sp.json"], "cold", {}, ""),
         ("survey-scip-ts", ["survey", ".", "--backend", "scip-typescript", "--out", f"{S}/o/st.json"], "cold", {}, ""),
         ("survey-scip-java", ["survey", ".", "--backend", "scip-java", "--out", f"{S}/o/sj.json"], "cold", {}, ""),
+        ("survey-scip-go", ["survey", ".", "--backend", "scip-go", "--out", f"{S}/o/sg.json"], "cold", {}, ""),
         ("survey-evict", ["survey", "."], "evict", tiny, ""),
         ("search-evict", ["search", "foo", "."], "evict", tiny, ""),
         ("slice-files", ["slice", "--files", f"{S}/changed.txt", "--output", f"{S}/o/files.txt", "."], "cold", {}, ""),
@@ -965,6 +969,10 @@ _FIXTURE = {
     "pom.xml": ("<project><modelVersion>4.0.0</modelVersion><groupId>fx</groupId>"
                 "<artifactId>fx</artifactId><version>0.1</version></project>\n"),
     "src/main/java/fx/Fx.java": "package fx;\n\npublic class Fx {\n  int twice(int x) { return x * 2; }\n}\n",
+    # A Go module, so the scip-go variant reaches its launch line (the
+    # stand-in indexes nothing).
+    "go.mod": "module example.invalid/fx\n\ngo 1.26\n",
+    "cmd/fx/main.go": "package main\n\nfunc main() { println(twice(2)) }\n\nfunc twice(x int) int { return x * 2 }\n",
 }
 _GIT = ["git", "-c", "user.name=fx", "-c", "user.email=fx@example.invalid", "-c", "protocol.file.allow=always"]
 
@@ -1016,7 +1024,7 @@ def run_trace(root: Path, jobs: int = 4, *, force_stand_ins: bool = False,
         base["PATH"] = f"{stand['bin']}{os.pathsep}{base.get('PATH', '')}"
         base["PYTHONPATH"] = os.pathsep.join(filter(None, [str(stand["py"]), base.get("PYTHONPATH")]))
         for k in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_TYPESCRIPT",
-                  "HYPERGUMBO_SCIP_JAVA"):
+                  "HYPERGUMBO_SCIP_JAVA", "HYPERGUMBO_SCIP_GO"):
             base.pop(k, None)
         # No terminal here: a run on a machine with one of these backends would stop
         # to be told whether it may run the fixture's code. The --backend variants say yes.

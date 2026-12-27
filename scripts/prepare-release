@@ -538,6 +538,7 @@ echo "  - hypergumbo-lang-extended1 $VERSION"
 echo "  - hypergumbo-lang-rust-analyzer $VERSION"
 echo "  - hypergumbo-lang-scip-python $VERSION"
 echo "  - hypergumbo-lang-scip-typescript $VERSION"
+echo "  - hypergumbo-lang-scip-go $VERSION"
 echo "  - hypergumbo-lang-scip-java $VERSION"
 echo "  - hypergumbo (meta-package) $VERSION"
 
