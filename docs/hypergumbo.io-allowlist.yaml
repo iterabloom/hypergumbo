@@ -118,27 +118,33 @@ modules:
       zone: install
       target: 'nodejs.org (Node.js), cdn.azul.com (a JDK), raw.githubusercontent.com (the
         coursier launcher, by commit), static.rust-lang.org (rustup-init and the manifest
-        of one Rust release)'
+        of one Rust release), go.dev (Go, which redirects to dl.google.com)'
       commands:
       - install-backend
       - add-extras
       purpose: 'download one pinned file of a backend; _download compares it with the SHA-256 in
         this module and refuses another before anything uses it'
+      note: agent-reviewed 2026-12-27 (Claude worker, from the code as written with this entry);
+        not yet checked by the owner. Only what is said of scip-go and Go was added then.
     - function: _run
       primitive: subprocess.run
       family: process
       count: 1
       zone: install
       target: 'npm ci --ignore-scripts (the shipped lockfile of scip-python or scip-typescript);
-        coursier bootstrap org.scip-code:scip-java; rustup-init into a private folder;
-        python -m pip install hypergumbo-lang-<backend>==<this version>; node, java and
-        javac asked for their version'
+        go install github.com/scip-code/scip-go/cmd/scip-go@<pinned version>, its modules
+        from proxy.golang.org alone, checked by Go against sum.golang.org and then compared
+        with the shipped list of hashes; coursier bootstrap org.scip-code:scip-java; rustup-init
+        into a private folder; python -m pip install hypergumbo-lang-<backend>==<this version>;
+        node, go, java and javac asked for their version'
       commands:
       - install-backend
       - add-extras
       purpose: 'start the installers of a backend, after the user asked for it by name; each gets
         a PATH without relative entries and runs outside the directory the command is
         typed in'
+      note: agent-reviewed 2026-12-27 (Claude worker, from the code as written with this entry);
+        not yet checked by the owner. Only what is said of scip-go and Go was added then.
   hypergumbo_core.build_grammars:
     commands:
     - build-grammars
@@ -172,13 +178,15 @@ modules:
     - function: _apply_backend_choice
       primitive: os.environ.__setitem__
       family: env_write
-      count: 8
+      count: 10
       zone: in_process
       commands:
       - <any> (--backend; main, once the arguments are parsed)
       purpose: carry the --backend decision to the analyzer registry through HYPERGUMBO_RUST_ANALYZER,
-        HYPERGUMBO_SCIP_PYTHON, HYPERGUMBO_SCIP_TYPESCRIPT and HYPERGUMBO_SCIP_JAVA (1 or 0); written only from the
-        flag, which outranks the variable, never from config
+        HYPERGUMBO_SCIP_PYTHON, HYPERGUMBO_SCIP_TYPESCRIPT, HYPERGUMBO_SCIP_GO and HYPERGUMBO_SCIP_JAVA
+        (1 or 0); written only from the flag, which outranks the variable, never from config
+      note: agent-reviewed 2026-12-27 (Claude worker, from the code as written with this entry);
+        not yet checked by the owner. Only what is said of scip-go and Go was added then.
     - function: _point_stream_at_devnull
       primitive: os.open
       family: fs_write
@@ -597,6 +605,25 @@ modules:
         grant, or a yes to the question a run asks at a terminal (any one suffices)
       purpose: 'analyser_backend wrapper: SCIP indexing for the rust-analyzer backend, never
         without a yes (INV-tusos)'
+    - function: backend_index_scip_go
+      primitive: subprocess.run
+      family: process
+      count: 1
+      zone: analyser_backend
+      target: scip-go index --module-root <module> --module-version 0 --output <tmp>/index.scip
+        ./... (static inference by Go's type checker; runs none of the project's code; it
+        launches go list in the module's directory, with GOPROXY=off, GOSUMDB=off, GONOPROXY=none,
+        GOVCS=*:off, GOTOOLCHAIN=local, CGO_ENABLED=0, GOWORK=off and GOFLAGS=-buildvcs=false, so
+        that go downloads nothing, by proxy or from a version-control host, and starts no C
+        compiler and no version control; scip-go itself runs in the scratch directory)
+      commands:
+      - <analysis> with scip-go and go installed (on by default; off with --backend tree-sitter,
+        HYPERGUMBO_SCIP_GO=0, or [backends] scip_go = false in the user's config.toml; the
+        analysed repo's .hypergumbo.toml may not carry the key)
+      purpose: 'analyser_backend wrapper: SCIP indexing for the scip-go backend, which is on
+        by default when its binary is installed'
+      note: agent-reviewed 2026-12-27 (Claude worker, from the code as written with this entry);
+        not yet checked by the owner.
     - function: backend_index_scip_java
       primitive: subprocess.run
       family: process
@@ -957,7 +984,7 @@ modules:
       count: 1
       zone: repo_inspection
       target: rust-analyzer --version / scip-python --version / scip-typescript --version
-        / scip-java --version; python3 -c (prints which interpreter it is and whether it has
+        / scip-go --version / scip-java --version; python3 -c (prints which interpreter it is and whether it has
         pip, asked from the filesystem root before scip-python starts)
       commands:
       - <analysis>
@@ -965,11 +992,13 @@ modules:
       - install-backend
       - add-extras
       - remove-extras
-      - <any> with --backend rust-analyzer, scip-python, scip-typescript or scip-java (main,
-        once the arguments are parsed)
+      - <any> with --backend rust-analyzer, scip-python, scip-typescript, scip-go or scip-java
+        (main, once the arguments are parsed)
       purpose: 'repo_inspection wrapper: installed-and-version probe that reads nothing (add-extras
         and remove-extras ask it whether rust-analyzer is installed; main''s --backend check
         asks whether the chosen backend''s binary runs)'
+      note: agent-reviewed 2026-12-27 (Claude worker, from the code as written with this entry);
+        not yet checked by the owner. Only what is said of scip-go and Go was added then.
     - function: repo_inspect_scan
       primitive: subprocess.run
       family: process
@@ -1026,7 +1055,8 @@ modules:
       - social adopt HASH
       purpose: 'tmp_artifact wrapper around TemporaryDirectory (gitleaks install; gitleaks
         scan working directory; the grammar build directory; rust-analyzer graceful-degrade
-        probe; scip-python index scratch; scip-typescript index scratch; scip-java index scratch).
+        probe; scip-python index scratch; scip-typescript index scratch; scip-go index scratch;
+        scip-java index scratch).
         SOCIAL: the directory (prefix hypergumbo-social-) holding the copies of the catalogue
         home an experiment runs against, and one (prefix hg-social-) holding the single overlay
         a family''s loader is asked to read; each is removed when its with block ends, on
