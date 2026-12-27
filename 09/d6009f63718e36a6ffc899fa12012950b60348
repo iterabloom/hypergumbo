@@ -1,0 +1,26 @@
+Original commit body from 955ff6266c52883f86913db5748f1fc2b143fdd7:
+
+Adds three hosts to `ALLOWED_WEBSITES.md` and one path on a host already listed, so that a Go type backend can be built and run. A governance file: the owner approved the entries on 2026-12-27 ("you should plan to build the Go backend ... I approve the needed URLs, etc. If there's governance files that need changing, I approve those without --gov also").
+
+## The hosts
+
+| host | what is read from it |
+|---|---|
+| `go.dev` | the Go release files and the list of releases with their SHA-256 |
+| `dl.google.com` (already listed, for Google's Maven repository) | the path go.dev sends a release download to |
+| `proxy.golang.org` | scip-go's source and dependencies, and the modules a repository under analysis requires |
+| `sum.golang.org` | the checksum database the `go` command verifies each module against |
+
+## Why
+
+Go is the one language of the measurement set with a large share of calls the map cannot place and no type backend. `scip-go` is installed with the Go toolchain (`go install github.com/scip-code/scip-go/cmd/scip-go@<version>`) and loads the packages of the repository it indexes, which downloads that repository's module dependencies.
+
+## Scope, as the entry states it
+
+Read-only GET. The toolchain tarball is checked against the SHA-256 go.dev publishes. Not listed on purpose: private or alternative module proxies, a version-control host a module is fetched from directly, and `storage.googleapis.com`. The host names were written from Go's and scip-go's documentation before any was opened; a download redirected to an unlisted host stops and goes back to the owner.
+
+## Evidence
+
+`scripts/prepr` on the branch head: DONE. Self-selected tests: 234 passed; `check-io-allowlist` OK (408 sites), `check-claims-coverage` OK, line citations 0 off. Not run: self-claims, the typed self-map and the final checks (the change is one documentation file).
+
+No host was opened to write this entry except `raw.githubusercontent.com` (already listed), for scip-go's `go.mod` and README.
