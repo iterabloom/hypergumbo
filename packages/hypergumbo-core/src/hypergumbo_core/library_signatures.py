@@ -63,12 +63,45 @@ section. Two more sections are read only by python (WI-himim): ``tuple_returns``
 and ``member_types`` (an attribute of a typed object:
 ``asyncio.subprocess.Process.stdout`` -> ``asyncio.StreamReader``,
 :func:`load_library_member_types`).
+
+A TYPE NAME ONLY A PULLED FILE GIVES IS HANDED OUT AS A TOKEN (owner's ruling,
+2026-12-26). A row's value is a type name of its author's choosing, and it
+becomes the module of every call on a receiver the row types: it is written
+into node ids, and from there into the survey and into whatever a command
+prints about that node. For a community file in the USER's channel (one
+``social pull`` installed, or one a colleague passed on) that is text from a
+stranger reaching a terminal, and an agent reading it. Hiding the name where
+it is printed would mean finding every place that prints one, in every
+command, now and later. So it is replaced HERE, at the one loader every
+analyzer reads: the analyzers never see the text, and nothing downstream can
+print it.
+
+- WHICH NAMES. The result types of rows in user-channel community files that
+  appear in no catalogue file hypergumbo ships and in none the reader wrote
+  (:func:`_known_names`). ``copy.copy: io.StringIO`` from a pulled file keeps
+  its name, because ``io.StringIO`` is hypergumbo's own word and its shipped
+  rows must go on matching; ``copy.copy: zzlib.Handle`` becomes
+  ``community_type_<10 hex of sha256("zzlib.Handle")>``.
+- A KEY OWNED BY SUCH A TYPE is rewritten the same way, so a pulled
+  ``zzlib.Handle.stream: zzlib.Stream`` still types ``handle.stream()``.
+- OTHER FAMILIES' ROWS keyed by such a type are reached through
+  :func:`hidden_type_tokens`: their loaders register a community row under the
+  token as well. A loader that does not is a row that no longer matches,
+  which withholds a verdict; it is never a name printed.
+- WHICH LANGUAGES. :data:`TOKEN_LANGUAGES`. An analyzer handles a type name
+  in its own way (Go folds a receiver to its bare name; Rust keys by a
+  ``::`` path), so a language is listed when a test shows its analyzer
+  carrying the token from the row to the node id.
+- UNDONE BY VOUCHING. A file that no longer declares ``community`` is the
+  reader's, and its names are names the reader wrote.
 """
 from __future__ import annotations
 
+import hashlib
+import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 _DIR = Path(__file__).parent / "library_signatures"
 
@@ -92,6 +125,167 @@ ROW_PARENTS: dict[str, str] = {"kotlin": "java", "scala": "java"}
 
 
 _WHAT = "library signature file"
+
+#: What a hidden type name is replaced by, before ten hex digits.
+TOKEN_PREFIX = "community_type_"
+
+#: The languages whose analyzer is shown, by a test, to carry a token from a
+#: row to the node id (see the module docstring).
+TOKEN_LANGUAGES: frozenset[str] = frozenset({"python"})
+
+#: The families whose rows are keyed by a type or module name: a name in any
+#: of their shipped files, or in a file of the reader's own, is not hidden.
+_NAMING_FAMILIES: tuple[str, ...] = (
+    "library_signatures", "io_primitives", "function_summaries",
+    "taint_sources", "taint_sinks", "taint_sanitizers",
+)
+
+
+def community_token(name: str) -> str:
+    """The token a hidden type name is handed out as. It depends on the name
+    alone, so two files that give the same type agree, and a row keyed by the
+    type in another family can be registered under it."""
+    return TOKEN_PREFIX + hashlib.sha256(name.encode("utf-8")).hexdigest()[:10]
+
+
+_TOKEN_RE = re.compile(rf"{TOKEN_PREFIX}[0-9a-f]{{10}}")
+
+
+def tokens_in(texts: "Iterable[str]") -> "set[str]":
+    """The tokens that appear in ``texts`` (node ids, or lines about to be
+    printed)."""
+    return {token for text in texts for token in _TOKEN_RE.findall(text)}
+
+
+def community_type_note(tokens: "Iterable[str]") -> "list[str]":
+    """The lines a command prints once when its output holds a token: what a
+    token stands for, which files give the hidden names (by file name, which
+    is the reader's own or one ``pull`` made from hex), and what makes the
+    names print. Empty when there is no token.
+
+    A file that is gone since the survey was made is simply not listed: the
+    cache key covers this channel, so the next run does not hold the token."""
+    found = set(tokens)
+    if not found:
+        return []
+    files: "set[str]" = set()
+    for lang in sorted(TOKEN_LANGUAGES):
+        for name, paths in community_result_types(lang).items():
+            if name in found:
+                files.update(path.name for path in paths)
+    from hypergumbo_core.plugin_commands import vouch_hint
+
+    listed = ", ".join(sorted(files)) if files else "no such file is installed now"
+    return [
+        "",
+        f"NOTE: {len(found)} name(s) of the form {TOKEN_PREFIX}<hex> in this output "
+        "stand for type names that only",
+        f"  a community file in your catalogue folder gives ({listed}).",
+        "  hypergumbo prints no name from such a file until you vouch for the file "
+        "(`hypergumbo catalog-inventory --guide`)." + vouch_hint(),
+    ]
+
+
+def _owners(name: str) -> "list[str]":
+    """``name`` and every owner of it: ``a.b.C.m`` gives ``a.b.C``, ``a.b``, ``a``."""
+    out = [name]
+    while True:
+        cut = max(name.rfind("."), name.rfind("::"))
+        if cut <= 0:
+            return out
+        name = name[:cut]
+        out.append(name)
+
+
+def _collect_names(node: Any, out: "set[str]") -> None:
+    """Every name a parsed catalogue file holds: its keys and its strings with
+    their owners, and ``<module>.<Class>`` for a ``Class.member`` listed under
+    a row's ``module:`` (the form an I/O row names a method's type in)."""
+    if isinstance(node, dict):
+        module = node.get("module")
+        for key, value in node.items():
+            if isinstance(key, str):
+                out.update(_owners(key))
+            if isinstance(module, str) and isinstance(value, list):
+                out.update(owner for item in value if isinstance(item, str)
+                           for owner in _owners(f"{module}.{item}"))
+            _collect_names(value, out)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_names(item, out)
+    elif isinstance(node, str):
+        out.update(_owners(node))
+
+
+@lru_cache(maxsize=None)
+def _shipped_names() -> "frozenset[str]":
+    """The names in every file hypergumbo ships for :data:`_NAMING_FAMILIES`."""
+    from hypergumbo_core.yaml_catalogs import read_catalogue_yaml
+
+    names: "set[str]" = set()
+    for family in _NAMING_FAMILIES:
+        for path in sorted((_DIR.parent / family).glob("*.yaml")):
+            _collect_names(read_catalogue_yaml(path, what="catalogue file"), names)
+    return frozenset(names)
+
+
+def _known_names() -> "frozenset[str]":
+    """:func:`_shipped_names` and the names in the reader's own files of the
+    same families. Not cached: the reader's files change between runs."""
+    from hypergumbo_core.catalogue_home import user_channel_files
+    from hypergumbo_core.yaml_catalogs import declares_community, read_catalogue_yaml
+
+    names: "set[str]" = set()
+    for family in _NAMING_FAMILIES:
+        for path in user_channel_files(family):
+            data = read_catalogue_yaml(path, what="catalogue file")
+            if not declares_community(data):
+                _collect_names(data, names)
+    return _shipped_names() | names
+
+
+def _user_community_files(lang: str) -> "list[Path]":
+    """The community files in the user's channel that apply to ``lang``."""
+    from hypergumbo_core.catalogue_home import user_channel_files
+    from hypergumbo_core.yaml_catalogs import declares_community, read_catalogue_yaml
+
+    found = []
+    for path in user_channel_files("library_signatures"):
+        data = read_catalogue_yaml(path, what=_WHAT)
+        if lang in (path.stem, data.get("language")) and declares_community(data):
+            found.append(path)
+    return found
+
+
+def hidden_type_tokens(lang: str) -> "dict[str, str]":
+    """``type name -> token`` for the names :func:`_layered` hides for ``lang``
+    (module docstring): empty for a language outside :data:`TOKEN_LANGUAGES`
+    and when the user's channel holds no community file for it, without
+    reading a shipped file. Not cached, for the reason :func:`_known_names`
+    is not."""
+    if lang not in TOKEN_LANGUAGES:
+        return {}
+    given: "set[str]" = set()
+    for path in _user_community_files(lang):
+        for section in SECTIONS:
+            for value in _rows_from(path, section).values():
+                given.update(_result_types(section, value))
+    if not given:
+        return {}
+    known = _known_names()
+    return {name: community_token(name) for name in sorted(given) if name not in known}
+
+
+def _tokenized(section: str, key: str, value: str,
+               hidden: "dict[str, str]") -> "tuple[str, str]":
+    """One row of a user-channel community file with its hidden names replaced:
+    the value's types, and the key's owner when that is a hidden type."""
+    types = [hidden.get(t, t) for t in _result_types(section, value)]
+    new_value = ", ".join(types) if section == "tuple_returns" else types[0]
+    for owner in _owners(key)[1:]:
+        if owner in hidden:
+            return hidden[owner] + key[len(owner):], new_value
+    return key, new_value
 
 #: WI-hapon: the top-level keys a row file may carry.
 _FILE_KEYS: frozenset[str] = frozenset({
@@ -197,12 +391,14 @@ def _layered(lang: str, section: str) -> "dict[str, tuple[str, Optional[Path]]]"
         for key, value in _rows_from(companion, section).items():
             out.setdefault(key, (value, companion))
     own: "list[Path]" = []
+    hidden = hidden_type_tokens(lang)
     for user_file in user_channel_files("library_signatures"):
         data = read_catalogue_yaml(user_file, what=_WHAT)
         if lang not in (user_file.stem, data.get("language")):
             continue
         if declares_community(data):
             for key, value in _rows_from(user_file, section).items():
+                key, value = _tokenized(section, key, value, hidden)
                 out.setdefault(key, (value, user_file))
         else:
             own.append(user_file)

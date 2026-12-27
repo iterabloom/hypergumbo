@@ -133,6 +133,7 @@ _ARGV = {
     ("evidence", "dead-code"): ["evidence", "dead-code", "{repo}", "--assertion", "ab" * 4,
                                "--disclosure", "minimal", "--to-dir", "{repo}"],
     ("suggest",): ["suggest", "{repo}"],
+    ("vouch",): ["vouch", "--repo", "{repo}"],
 }
 
 
@@ -152,7 +153,8 @@ def test_the_repository_is_declared_while_the_command_runs(path, tmp_path, monke
         seen.append(tool_path.analysis_root())
         return 0
 
-    for name in ("_cmd_adopt", "_cmd_dead_code", "_cmd_evidence", "_cmd_suggest"):
+    for name in ("_cmd_adopt", "_cmd_dead_code", "_cmd_evidence", "_cmd_suggest",
+                 "_cmd_vouch"):
         monkeypatch.setattr(cli, name, handler)
     assert tool_path.analysis_root() is None
     argv = [part.format(repo=inside) for part in _ARGV[path]]

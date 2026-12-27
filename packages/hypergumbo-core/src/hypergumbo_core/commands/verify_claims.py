@@ -1268,6 +1268,9 @@ def cmd_verify_claims(args: argparse.Namespace) -> int:
         if not violated and not inconclusive and not caveated:
             summary_parts.append(f"all {len(verdicts)} CONFIRMED")
         print(f"{', '.join(summary_parts)} (of {len(verdicts)} claim(s))")
+        from ..library_signatures import community_type_note, tokens_in
+        for line in community_type_note(tokens_in(repr(v) for v in verdicts)):
+            print(line)
         # The user's rows that matched no call, right under the summary: it
         # is the likeliest reason a claim about their own label found nothing.
         for line in render_unmatched_user_rows_text(

@@ -352,6 +352,9 @@ def cmd_io_boundaries(args: argparse.Namespace) -> int:
             bucket_shown="external_potential" in display_entries,
         )
     _print_unsupported_languages_notice(unsupported_languages)
+    from ..library_signatures import community_type_note, tokens_in
+    for line in community_type_note(tokens_in(nodes_by_id)):
+        print(line)
 
     return 0
 

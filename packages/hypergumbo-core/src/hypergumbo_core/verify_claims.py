@@ -3299,9 +3299,10 @@ def render_catalog_provenance_text(provenance: dict[str, Any]) -> list[str]:
             "NOTE: WITHHELD GRANTS — these files declare provenance: community, "
             "so their completeness",
         )
+        from .plugin_commands import vouch_hint
         lines.append(
             "  grants did not apply; delete the line to vouch for "
-            "a file:",
+            "a file:" + vouch_hint(),
         )
         for grant in withheld:
             label = _grant_origin_label(grant)

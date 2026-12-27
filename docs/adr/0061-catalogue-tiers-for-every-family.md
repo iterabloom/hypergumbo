@@ -149,6 +149,54 @@ The test is what a row can do, not which family it belongs to.
 `taint_sinks.d/`, all of them read. The claims file travels with the
 repository, and flags last one run, so neither can be that home.
 
+**8. A community file the reader vouched for with a command says so** (owner's
+rulings, 2026-12-26).
+
+- **Deleting the `provenance: community` line still vouches for a file.** It
+  is then the reader's own, in every family.
+- **A command that vouches writes `provenance: vouched` in place of the
+  line** (`hypergumbo social vouch` does, for a file `pull` installed). Every
+  loader asks whether a file declares `community`, and this value does not, so
+  the file's rows count as the reader's own: they are examined, they replace,
+  and they grant.
+- **The one difference is the `frameworks` family.** A file of the reader's
+  own replaces the shipped definition of that framework whole. A vouched file
+  came from someone else and holds a few rows, so its rows are ADDED to the
+  definition and trusted.
+- **Core may name such a command in a message, and only when it is
+  installed.** Core does not import the package that provides it; it reads the
+  installed packages' entry points, which loads nothing.
+
+**9. A type name that only a community file gives is printed as a token**
+(owner's ruling, 2026-12-26).
+
+- **Why.** A `library_signatures` row's value is a type name its author
+  chose. It becomes the module of every call on a receiver the row types, and
+  so part of node ids, of the survey and of whatever a command prints about
+  the node. For a community file in the reader's own catalogue folder that is
+  a stranger's text on a terminal and in front of an agent.
+- **What is replaced.** A result type given by a community file in the
+  reader's folder, when no file hypergumbo ships and no file of the reader's
+  own names it, is handed to the analyzer as `community_type_<10 hex>` (the
+  hex is of the name's SHA-256, so two files that give the same type agree).
+  It is replaced at the loader, so no analyzer sees the name and no command
+  has to hide it. A name hypergumbo ships (`io.StringIO`) keeps its name, and
+  its shipped rows go on matching.
+- **Rows keyed by such a type still match.** A key owned by the type is
+  rewritten the same way, and the loaders of the I/O, function-summary and
+  taint families register a community row keyed by the type under the token
+  as well.
+- **What the reader is told.** A command whose output holds a token prints
+  once what the tokens are, which files give the names (by file name) and how
+  to vouch.
+- **Vouching brings the names back.** A vouched file is the reader's, and its
+  names are names the reader accepted. Node ids that held a token change at
+  the next analysis.
+- **Languages.** A language is covered when a test shows its analyzer
+  carrying the token from the row to the node id. Covered: Python. Not yet:
+  Go, Java, Kotlin, Rust, Swift, Objective-C, where a pulled type name still
+  reaches output as written.
+
 ## Consequences
 
 ### Positive

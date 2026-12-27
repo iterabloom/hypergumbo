@@ -1272,13 +1272,26 @@ def _read_framework_patterns(
     # A file in the channel names its framework by its ``id:`` or by its
     # file name, so a file whose name says nothing about the framework (one a
     # tool installed under a name of its own) is read too.
-    own, community = _user_framework_files({framework_id, resolved_id})
+    from .yaml_catalogs import declares_vouched
+
+    trusted, community = _user_framework_files({framework_id, resolved_id})
+    # A file the reader vouched for by command came from someone else and
+    # holds rows, not a definition: it is trusted like the reader's own and
+    # ADDED, so vouching for one pulled Flask row does not discard the Flask
+    # definition (``yaml_catalogs.PROVENANCE_VOUCHED``). The reader's own
+    # file, with no provenance line, still replaces.
+    own = [pair for pair in trusted if not declares_vouched(pair[1])]
+    vouched = [pair for pair in trusted if declares_vouched(pair[1])]
     if own:
         pattern_def: FrameworkPatternDef | None = _framework_def(*own[0])
     else:
         shipped = frameworks_dir / f"{resolved_id}.yaml"
         pattern_def = (_framework_def(shipped, read_catalogue_yaml(
             shipped, what="framework pattern file")) if shipped.exists() else None)
+    for path, data in vouched:
+        added = _framework_def(path, data)
+        pattern_def = added if pattern_def is None else dataclasses.replace(
+            pattern_def, patterns=[*pattern_def.patterns, *added.patterns])
     # ADR-0061 ruling 2 for frameworks: a COMMUNITY file never replaces a
     # definition. Its rows are added after the definition's own (the user's
     # or the shipped one), so they can add a match and never remove one, and
@@ -1585,11 +1598,14 @@ def _channel_community_def(path: Path, data: "dict[str, Any]") -> FrameworkPatte
         return definition
     import warnings
 
+    from .plugin_commands import vouch_hint
+
     warnings.warn(
         f"community framework file {path}: {dropped} row(s) not applied: a row "
         "of a community file may extract only path and method, and state no "
         "literal text but an HTTP verb. To use the file in full, read it and "
-        "delete its `provenance: community` line: it is then yours.",
+        "delete its `provenance: community` line: it is then yours."
+        + vouch_hint(),
         UserWarning, stacklevel=2)
     return dataclasses.replace(definition, patterns=kept)
 

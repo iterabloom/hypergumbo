@@ -2307,6 +2307,24 @@ def _apply_abstention_targets(
     return primitives
 
 
+def _token_twins(
+    primitives: "Iterable[IoPrimitive]", tokens: "Mapping[str, str]",
+) -> "list[IoPrimitive]":
+    """For each row owned by a type in ``tokens`` (type name -> token), the
+    same row under the token: ``zzlib.Handle.write`` gives ``<token>.write``,
+    whichever of ``module`` and ``name`` the type's last part was written in.
+    Empty when no type is hidden."""
+    twins: "list[IoPrimitive]" = []
+    for prim in primitives if tokens else ():
+        qualified = prim.qualified_name
+        for name, token in tokens.items():
+            if qualified.startswith(name + "."):
+                owner, _dot, member = (token + qualified[len(name):]).rpartition(".")
+                twins.append(replace(prim, module=owner, name=member))
+                break
+    return twins
+
+
 class IoPrimitiveOverlayError(CatalogueError):
     """A project-local I/O primitive overlay could not be loaded.
 
@@ -2779,9 +2797,16 @@ def load_catalog(
             # row applies only where no row holds the name. The user's own
             # overlay (no provenance line) still replaces, here and when it
             # comes later in ``_paths``.
+            #
+            # A ROW KEYED BY A TYPE THE ANALYZERS ONLY SEE AS A TOKEN is also
+            # registered under the token (``library_signatures``, "A TYPE NAME
+            # ONLY A PULLED FILE GIVES"): the receiver's node names the token,
+            # so the row as written would match nothing.
+            from .library_signatures import hidden_type_tokens
+            _twins = _token_twins(overlay.primitives, hidden_type_tokens(language))
             _held = {prim.qualified_name for prim in catalog.primitives}
             overlay = replace(overlay, primitives=[
-                replace(prim, unvouched=True) for prim in overlay.primitives
+                replace(prim, unvouched=True) for prim in (*overlay.primitives, *_twins)
                 if prim.qualified_name not in _held
             ], module_completeness={}, stdlib_other=frozenset())
         # A COMMUNITY ROW IS NOT PART OF THE STDLIB ENUMERATION, so it must not

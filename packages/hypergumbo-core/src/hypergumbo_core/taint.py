@@ -3151,6 +3151,21 @@ def split_community_files(
     return yours, community
 
 
+def _token_twins(entries: "Sequence[TEntry]", tokens: "Mapping[str, str]") -> "list[TEntry]":
+    """For each source or sink owned by a type in ``tokens`` (type name ->
+    token), the same entry under the token: ``zzlib.Handle.read`` gives
+    ``<token>.read``. Empty when no type is hidden."""
+    twins: "list[TEntry]" = []
+    for entry in entries if tokens else ():
+        qualified = entry.qualified_name
+        for name, token in tokens.items():
+            if qualified.startswith(name + "."):
+                owner, _dot, member = (token + qualified[len(name):]).rpartition(".")
+                twins.append(replace(entry, module=owner, name=member))
+                break
+    return twins
+
+
 def load_builtin_taint_catalog(
     io_overlay_paths: "Sequence[Path] | None" = None,
     include_community: bool = True,
@@ -3217,20 +3232,33 @@ def load_builtin_taint_catalog(
     # built-in or auto-derived entry already holds is dropped, never the
     # other way round, and nothing it drops is a displacement worth
     # disclosing -- the vouched row stayed.
+    #
+    # A ROW KEYED BY A TYPE THE ANALYZERS ONLY SEE AS A TOKEN is also
+    # registered under the token (``library_signatures``, "A TYPE NAME ONLY A
+    # PULLED FILE GIVES"): the call's node names the token, so the row as
+    # written would match nothing, and for a source or a sink that is a
+    # finding lost without a word.
+    from .library_signatures import hidden_type_tokens
     community = load_taint_catalog(*community_paths)
     user_catalog._sources, _ = _merge_with_user_override(
-        {lang: [replace(src, community=True) for src in srcs]
+        {lang: [replace(src, community=True) for src in
+                (*srcs, *_token_twins(srcs, hidden_type_tokens(lang)))]
          for lang, srcs in community._sources.items()},
         user_catalog._sources,
     )
     user_catalog._sinks, _ = _merge_with_user_override(
-        {lang: [replace(sink, community=True) for sink in sinks]
+        {lang: [replace(sink, community=True) for sink in
+                (*sinks, *_token_twins(sinks, hidden_type_tokens(lang)))]
          for lang, sinks in community._sinks.items()},
         user_catalog._sinks,
     )
     for lang, sans in community._sanitizers.items():
+        tokens = hidden_type_tokens(lang)
+        twins = [replace(san, qualified_name=token + san.qualified_name[len(name):])
+                 for san in sans for name, token in tokens.items()
+                 if san.qualified_name.startswith(name + ".")]
         user_catalog._sanitizers.setdefault(lang, []).extend(
-            replace(san, community=True) for san in sans
+            replace(san, community=True) for san in (*sans, *twins)
         )
     # WI-razol: carry the io_primitives ambiguous_names onto the catalog so
     # match_source / match_sink disambiguate exactly as io-boundaries does.

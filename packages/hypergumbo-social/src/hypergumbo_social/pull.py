@@ -74,18 +74,26 @@ evidence record is neither counted nor shown (:func:`standing`). It is FINAL:
 no date is compared, a retraction may arrive before its target, and it is kept
 in the local store, so the target stays withdrawn when it is signed again or
 read from a mirror that lacks the retraction. The store is a cache: after it is
-deleted, a retraction holds again once some mirror supplies it. A file whose
-provenance line the reader deleted to vouch for it is theirs, and a retraction
-leaves it in place and says so. Refusal is asked first, so while a key is
-refused its retractions change nothing, not even a count. The report
-holds hashes and fixed phrases, never the reason.
+deleted, a retraction holds again once some mirror supplies it. WITHDRAWAL
+WINS (owner's ruling, 2026-12-26): the file goes from every reader, one who
+vouched for it included, and the pull says that they had. An author who
+withdraws work is saying it should not be relied on, and a reader who trusted
+it is the reader that most needs to hear that. The one exception is a file
+the reader LOCKED (``lists.read_locked``; never a default): it stays, and
+every pull says again that its author withdrew it. Rows the reader picked out
+of a file into a second file (:data:`ROWS_SUFFIX`) follow their original in
+all of this. Refusal is asked first, so while a key is refused its
+retractions change nothing, not even a count. The report holds hashes and
+fixed phrases, never the reason.
 
 UNFOLLOW. A pull removes installed files whose author is no longer followed
 (matched by the ``00-social--<author8>--`` prefix) and that no follow, adoption
 or policy admitted in this run either, so unfollowing, un-adopting or a policy change, then
 pulling, withdraws those rows. Files of followed authors are kept even when a
 mirror no longer carries them: a mirror going quiet is not a retraction.
-Unfollowing and refusing remove a file whether or not the reader vouched for it.
+Unfollowing and refusing remove a file whether or not the reader vouched for
+it or locked it: a lock answers an author's withdrawal, and these are the
+reader's own acts. The pull says when a locked file went this way.
 """
 
 from __future__ import annotations
@@ -175,14 +183,31 @@ class PullReport:
     withdrawn: List[str] = field(default_factory=list)
     #: the members of ``removed`` that went because their author withdrew them
     removed_withdrawn: List[Path] = field(default_factory=list)
-    #: withdrawn files left in place because the reader vouched for them
-    kept_vouched: List[Path] = field(default_factory=list)
+    #: the members of ``removed_withdrawn`` the reader had vouched for
+    removed_vouched: List[Path] = field(default_factory=list)
+    #: withdrawn files left in place because the reader locked them
+    kept_locked: List[Path] = field(default_factory=list)
+    #: the members of ``removed`` the reader had locked, gone for another
+    #: reason than their author's withdrawal
+    removed_locked: List[Path] = field(default_factory=list)
     #: the file names follow, adoption or policy admitted in this run
     admitted: Set[str] = field(default_factory=set)
     #: (label, assertion hash) of every assertion now installed
     present: List[Tuple[str, str]] = field(default_factory=list)
     #: assertion hash -> why it is installed, for those no followed key signed
     because: Dict[str, str] = field(default_factory=dict)
+
+
+#: What the name of a file of rows picked out of an installed file ends in,
+#: before ``.yaml``. Such a file stands and falls with its original.
+ROWS_SUFFIX = "--rows"
+
+
+def original_name(name: str) -> str:
+    """The installed file a file named ``name`` belongs to: itself, or for a
+    file of picked rows the file they were picked from."""
+    stem, dot, ext = name.rpartition(".")
+    return f"{stem[:-len(ROWS_SUFFIX)]}{dot}{ext}" if stem.endswith(ROWS_SUFFIX) else name
 
 
 def installed_name(envelope: Envelope) -> str:
@@ -360,6 +385,7 @@ def install(
     report: PullReport, extra: Optional[Mapping[str, str]] = None,
     remove: bool = True, refused: AbstractSet[str] = frozenset(),
     withdrawn: AbstractSet[Key] = frozenset(), write: bool = True,
+    locked: AbstractSet[str] = frozenset(),
 ) -> PullReport:
     """Install, as community files in ``home``'s channels, the assertions of
     followed authors and those whose hash is in ``extra`` (hash -> why: the
@@ -367,8 +393,8 @@ def install(
     by several unfollowed keys is the same rows for the same domain, so it is
     installed once. Nothing a key in ``refused`` signed is installed, and what
     such a key had installed is removed, whatever the other arguments say. The
-    same goes for an assertion in ``withdrawn`` (:func:`withdrawn_by`), except
-    that a file the user vouched for is left in place."""
+    same goes for an assertion in ``withdrawn`` (:func:`withdrawn_by`), vouched
+    for or not, except a file whose name is in ``locked``."""
     extra = extra or {}
     families = set(accepted_families())
     placed: Set[str] = set()
@@ -389,10 +415,10 @@ def install(
         label = f"{signed_by(envelope)}/{sha[:8]} ({shown_family(family)})"
         if (author, sha) in withdrawn:
             # Only here, after follow, adoption or policy admitted it: the
-            # retraction is then the one reason its file goes or, vouched for,
+            # retraction is then the one reason its file goes or, locked,
             # stays. A withdrawn record nothing admits is not in ``gone``, and
             # its file is treated as any unfollowed author's is. Put in
-            # ``gone`` before that test, a retraction KEPT a vouched-for file
+            # ``gone`` before that test, a retraction would KEEP a locked file
             # of an author the reader had unfollowed, which unfollowing alone
             # removes: a record from the network deciding that a file stays.
             gone.add(target)
@@ -428,7 +454,7 @@ def install(
         report.installed.append(target)
         report.present.append((label, sha))
     if remove:
-        _remove_unfollowed(followed, admitted, home, report, banned, gone)
+        _remove_unfollowed(followed, admitted, home, report, banned, gone, locked)
     return report
 
 
@@ -460,27 +486,36 @@ def _still_community(text: str) -> bool:
 
 def _remove_unfollowed(followed: Set[str], admitted: Set[str], home: Path,
                        report: PullReport, banned: AbstractSet[str],
-                       gone: AbstractSet[Path]) -> None:
+                       gone: AbstractSet[Path], locked: AbstractSet[str]) -> None:
     keep = {key[:8] for key in followed}
     for family in accepted_families():
         directory = home / str(channel(family))
         for path in sorted(directory.glob(f"{PREFIX}*.yaml")):
-            if path.name in admitted:
+            # A file of picked rows is judged as the file they were picked from.
+            origin = original_name(path.name)
+            if origin in admitted:
                 continue
-            author8 = path.name[len(PREFIX):].partition("--")[0]
+            was_locked = origin in locked
+            author8 = origin[len(PREFIX):].partition("--")[0]
             # A file a refused key signed goes even when its author prefix is a
             # followed key's (an agent the reader follows, for a person refused).
-            if path.name in banned:
+            if origin in banned:
                 user_config_unlink(path, home)
                 report.removed.append(path)
                 report.removed_refused.append(path)
+                if was_locked:
+                    report.removed_locked.append(path)
                 continue
-            if path in gone:
-                if not _still_community(path.read_text(encoding="utf-8")):
-                    report.kept_vouched.append(path)
+            if path.with_name(origin) in gone:
+                if was_locked:
+                    report.kept_locked.append(path)
                     continue
                 report.removed_withdrawn.append(path)
+                if not _still_community(path.read_text(encoding="utf-8")):
+                    report.removed_vouched.append(path)
             elif author8 in keep:
                 continue
+            elif was_locked:
+                report.removed_locked.append(path)
             user_config_unlink(path, home)
             report.removed.append(path)

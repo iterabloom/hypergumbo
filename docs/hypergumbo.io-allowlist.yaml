@@ -486,6 +486,22 @@ modules:
         `social` is the only one this repository registers. The import runs code of whatever
         installed package registered the name: what is installed decides what runs, and core
         checks nothing about it. Only the matching entry point is loaded'
+    - function: installed_commands
+      primitive: importlib.metadata.entry_points
+      family: dynamic_import
+      count: 1
+      note: agent-reviewed 2026-12-27 (Claude, from the working tree of the vouch branch);
+        not yet checked by the owner.
+      zone: in_process
+      commands:
+      - <any>
+      purpose: 'Lists the NAMES of the entry points installed distributions registered in
+        the group hypergumbo.commands, from their metadata files, once per process. It loads
+        (imports) none of them, so no code of an optional package runs. vouch_hint asks it
+        so that a message about vouching for a community file names `hypergumbo social vouch`
+        only when that command is installed. Reached by any command that prints such a
+        message (verify-claims, io-boundaries, a frameworks warning, the I/O overlay
+        warning).'
   hypergumbo_core.run_status:
     sites:
     - function: _write_fd

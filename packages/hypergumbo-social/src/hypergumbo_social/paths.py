@@ -138,6 +138,11 @@ def adopted_path(environ: Env = None, home: Optional[Path] = None) -> Path:
     return social_dir(environ, home) / "adopted.toml"
 
 
+def locked_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The installed files the reader locked (``lists.read_locked``)."""
+    return social_dir(environ, home) / "locked.toml"
+
+
 def role_path(environ: Env = None, home: Optional[Path] = None) -> Path:
     """The role this key signs in."""
     return social_dir(environ, home) / "role"

@@ -188,22 +188,147 @@ def test_suggest_leaves_out_what_is_withdrawn(run, tmp_path, monkeypatch):
 
 # -- the reader's own files ---------------------------------------------------------
 
-def test_a_file_the_reader_vouched_for_is_kept_and_reported(run, pulled):
+def _vouched_for(record):
+    """Vouch for the installed file of ``record`` the documented way."""
+    path = catalogue_home() / "function_summaries.d" / _name(record)
+    path.write_text(path.read_text().replace("provenance: community\n", ""))
+    return path
+
+
+def test_a_withdrawn_file_goes_from_a_reader_who_vouched_for_it_and_pull_says_so(run, pulled):
+    """Withdrawal wins (owner's ruling, 2026-12-26): the reader who trusted
+    the file is the one who most needs to hear its author took it back."""
     author = new_identity()
     record = _assertion(author)
-    withdrawal = retraction(author, assertion_sha256(record))
     run("follow", author.public_key_hex)
     pulled(record)
-    path = catalogue_home() / "function_summaries.d" / _name(record)
-    vouched = path.read_text().replace("provenance: community\n", "")
-    path.write_text(vouched)
-    out, _ = pulled(withdrawal)
-    assert path.read_text() == vouched and "0 removed" in out
-    assert f"kept      {path} (withdrawn by its author, but you vouched for it)" in out
-    # Control: with the line back, the same retraction removes the file.
-    path.write_text("provenance: community\n" + vouched)
-    pulled()
-    assert not path.exists()
+    path = _vouched_for(record)
+    out, _ = pulled(retraction(author, assertion_sha256(record)))
+    assert not path.exists() and "1 removed" in out
+    assert f"removed   {path} (withdrawn by its author; you had vouched for it)" in out
+    # Control: a file nobody vouched for goes with the plain phrase.
+    other = _assertion(author, "zz.other")
+    pulled(other)
+    plain = catalogue_home() / "function_summaries.d" / _name(other)
+    out, _ = pulled(retraction(author, assertion_sha256(other)))
+    assert not plain.exists()
+    assert f"removed   {plain} (withdrawn by its author)" in out
+
+
+def test_a_locked_file_stays_and_every_pull_says_its_author_withdrew_it(run, pulled):
+    from hypergumbo_social import lists
+    from hypergumbo_social.paths import locked_path
+
+    author = new_identity()
+    record = _assertion(author)
+    run("follow", author.public_key_hex)
+    pulled(record)
+    path = _vouched_for(record)
+    kept = path.read_text()
+    assert lists.add_locked(locked_path(), _name(record)) is True
+    for _ in range(2):  # said at every pull, not once
+        out, _err = pulled(retraction(author, assertion_sha256(record)))
+        assert path.read_text() == kept and "0 removed" in out
+        assert (f"kept      {path} (WITHDRAWN by its author; it stays only because you "
+                "locked it)") in out
+    assert lists.read_locked(locked_path()) == [_name(record)]
+    # Control: unlocked, the next pull removes it.
+    assert lists.remove_locked(locked_path(), _name(record)) is True
+    out, _ = pulled()
+    assert not path.exists() and "you had vouched for it" in out
+
+
+def test_a_lock_holds_only_against_the_author_s_withdrawal(run, pulled):
+    """Unfollowing and refusing are the reader's own acts. The file goes at
+    once, with the file of rows picked out of it, the command says the lock
+    did not hold, and the lock is dropped with the file."""
+    from hypergumbo_social import lists
+    from hypergumbo_social.paths import locked_path
+    from hypergumbo_social.pull import ROWS_SUFFIX
+
+    for act in ("unfollow", "refuse"):
+        author = new_identity()
+        record = _assertion(author, f"zz.{act}")
+        run("follow", author.public_key_hex)
+        pulled(record)
+        path = _vouched_for(record)
+        rows = path.with_name(f"{path.stem}{ROWS_SUFFIX}.yaml")
+        rows.write_text(path.read_text())
+        lists.add_locked(locked_path(), _name(record))
+        code, out, _ = run(act, author.public_key_hex)
+        assert code == 0 and not path.exists() and not rows.exists(), act
+        assert (f"removed   {path} (you had vouched for it; it was locked, and a lock "
+                "holds only against its author's withdrawal)") in out
+        assert f"removed   {rows} (you had vouched for it)" in out
+        assert _name(record) not in lists.read_locked(locked_path())
+        assert "0 removed" in pulled(record)[0]
+
+
+@pytest.mark.parametrize("by_hand", ["unfollowed", "refused"])
+def test_pull_removes_a_locked_file_the_reader_s_own_lists_stopped_admitting(
+        run, pulled, by_hand):
+    """The lists are the reader's own files. A key taken out of the follow
+    list, or written into the refused list, without the command leaves the
+    file in place until the next pull, and a lock does not hold there either:
+    pull removes it, says the lock did not hold, and drops the lock."""
+    from hypergumbo_social import lists
+    from hypergumbo_social.paths import follows_path, locked_path, refused_path
+
+    author = new_identity()
+    record = _assertion(author, f"zz.{by_hand}")
+    run("follow", author.public_key_hex)
+    pulled(record)
+    path = _vouched_for(record)
+    lists.add_locked(locked_path(), _name(record))
+    if by_hand == "unfollowed":
+        lists.remove_follow(follows_path(), author.public_key_hex)
+    else:
+        lists.add_refused(refused_path(), author.public_key_hex)
+    out, _err = pulled(record)
+    assert not path.exists() and "1 removed" in out
+    assert "it was locked" in out
+    assert _name(record) not in lists.read_locked(locked_path())
+
+
+def test_rows_picked_out_of_a_file_follow_it_when_it_is_withdrawn(run, pulled):
+    """A file of picked rows carries no provenance line, so it reads as the
+    reader's own; it still stands and falls with the file it came from."""
+    author = new_identity()
+    record = _assertion(author)
+    run("follow", author.public_key_hex)
+    pulled(record)
+    original = catalogue_home() / "function_summaries.d" / _name(record)
+    rows = original.with_name(_name(record).replace(".yaml", f"{pull.ROWS_SUFFIX}.yaml"))
+    rows.write_text(original.read_text().replace("provenance: community\n", ""))
+    out, _ = pulled(record)
+    assert rows.exists() and original.exists() and "0 removed" in out  # kept while it stands
+    out, _ = pulled(retraction(author, assertion_sha256(record)))
+    assert not rows.exists() and not original.exists() and "2 removed" in out
+    assert f"removed   {rows} (withdrawn by its author; you had vouched for it)" in out
+
+
+def test_the_original_of_a_name():
+    assert pull.original_name("00-social--aaaaaaaa--bbbbbbbb.yaml") == (
+        "00-social--aaaaaaaa--bbbbbbbb.yaml")
+    assert pull.original_name("00-social--aaaaaaaa--bbbbbbbb--rows.yaml") == (
+        "00-social--aaaaaaaa--bbbbbbbb.yaml")
+
+
+def test_the_lock_list_holds_only_names_of_installed_files(tmp_path):
+    from hypergumbo_social import lists
+
+    path = tmp_path / "social" / "locked.toml"
+    name = "00-social--0123abcd--89ef4567.yaml"
+    assert lists.read_locked(path) == []
+    assert lists.add_locked(path, name) is True and lists.add_locked(path, name) is False
+    assert lists.read_locked(path) == [name]
+    assert lists.remove_locked(path, "00-social--ffffffff--ffffffff.yaml") is False
+    for bad in ("../escape.yaml", "flask.yaml", "00-social--0123abcd--89ef4567--rows.yaml", ""):
+        with pytest.raises(lists.ListError, match="not the name of an installed file"):
+            lists.add_locked(path, bad)
+    path.write_text('[[locked]]\nfile = "../../etc/passwd"\n')
+    with pytest.raises(lists.ListError, match="not the name of an installed file"):
+        lists.read_locked(path)
 
 
 def test_a_retraction_does_not_keep_a_file_that_unfollowing_removes(run, pulled):
@@ -230,7 +355,7 @@ def test_a_retraction_does_not_keep_a_file_that_unfollowing_removes(run, pulled)
     run("unfollow", author.public_key_hex)
     out, _ = pulled(record, retraction(author, assertion_sha256(record)))
     assert not path.exists()
-    assert "you vouched for it" not in out
+    assert "vouched for it" not in out and "withdrawn by its author" not in out
 
 
 def test_a_retraction_touches_no_file_pull_did_not_name(run, pulled):

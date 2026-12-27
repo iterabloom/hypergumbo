@@ -601,8 +601,16 @@ Answer 3, built for readers and relays. No command publishes a retraction yet.
   removed: "withdrawn by its author". Withdrawn evidence neither admits nor
   vetoes and is not shown. `suggest` leaves a withdrawn assertion out and `adopt`
   refuses it, unless another key's copy stands.
-- **The reader's own files.** A file whose provenance line the reader deleted to
-  vouch for it stays, and `pull` says that its author withdrew it.
+- **Withdrawal wins** (owner's ruling, 2026-12-26; the first form of this
+  rule kept a file the reader had vouched for). The file goes from every
+  reader, one who vouched for it included, and `pull` says that they had: an
+  author who withdraws work is saying it should not be relied on, and the
+  reader who trusted it most needs to hear that. Only a file the reader
+  LOCKED stays, and every pull says again that its author withdrew it. A lock
+  is never a default, and it answers the author's withdrawal only: unfollowing
+  or refusing the key removes the file at once, locked or not, and the
+  command says so.
+  Rows the reader picked out of a file into a second file follow the original.
 - **Final.** Dates are not compared. A retraction may arrive before its target,
   and cannot itself be retracted. The same key signing the same rows for the
   same domain again makes the same hash, which stays withdrawn, so publishing the
@@ -805,7 +813,7 @@ As built:
   before it sends or launches, whatever is outside its bound: a record whose
   signature does not verify, an address that is not a v3 onion address, a
   seed view outside the fixed choices, a git subcommand outside four. The
-  wrappers live in the package because core may not name it.
+  wrappers live in the package because core may not import it.
 - The commands are declared sources, in three groups, with twelve claims: the
   raw boundaries per group, and one claim for every zone a group is not
   permitted, because a claim that prohibits `network` does not see a crossing

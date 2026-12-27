@@ -46,7 +46,15 @@ and flows.
 in or the flag that named it. A community file you copy into your config home,
 or name with `--io-primitives`, `--taint-*` or a claims file's
 `extra_catalogs:`, is still community; deleting its `provenance: community`
-line is how you vouch for it, and it is then yours.
+line is how you vouch for it, and it is then yours. A command that vouches
+for you writes `provenance: vouched` there instead; such a file counts as
+yours, except that a vouched `frameworks` file adds its rows to the
+framework's definition where a file of your own replaces it.
+
+**A type name that only a community file in your config home gives is
+printed as `community_type_<hex>`**, in every command and in the survey, until
+you vouch for the file (Python today). `io-boundaries` and `verify-claims`
+say which files give the names.
 
 **A community file for a framework hypergumbo does not ship** is a definition
 of its own. It runs when you name its id (`--frameworks <id>`). It also runs

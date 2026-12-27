@@ -357,6 +357,10 @@ def _commands(world: Path) -> "list[tuple[str, object, list[str]]]":
         ("social suggest", social_cli.main, ["suggest", repo]),
         ("social pull", social_cli.main, ["pull", "--from-dir", str(world / "mirror")]),
         ("social following", social_cli.main, ["following"]),
+        # The list of installed files, vouched for or not. (`social vouch`
+        # itself shows a file's rows to the person deciding: that is its job,
+        # and it runs only at a terminal.)
+        ("social vouched", social_cli.main, ["vouched"]),
         ("social dead-code", social_cli.main, ["dead-code", repo]),
     ]
 
