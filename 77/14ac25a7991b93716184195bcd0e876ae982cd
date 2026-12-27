@@ -1,0 +1,19 @@
+Original commit body from b3643f24854b6b4f88d32c3c2ad81eea965e734a:
+
+Two leftovers of the vouch work (#2831): one close condition each of WI-kiram and WI-laruh that the first PR did not meet. Addresses WI-kiram and WI-laruh.
+
+## What changes
+
+- **A message about a pulled file gives the whole command.** Where output stands in for a community file's text (the note under a `community_type_<hex>` token, the withheld-grants note of `verify-claims`, the I/O overlay notice, the frameworks warning), the hint that named `hypergumbo social vouch` now holds the file's id: `hypergumbo social vouch bbbbbbbb`. The id is the eight hex digits a pull put in the file's name, so the command holds no text of the file's author. Up to three commands are spelled out; past that the rest are counted and `hypergumbo social vouched` is named. A file no pull made gets the command alone, as before, and a reader without the package is told of no command.
+- **A property test over what a reader did with a file.** For four pulled files, any mix of: untouched, vouched for whole, rows picked, rows then whole, either one locked, the provenance line deleted by hand; and for each file, no withdrawal, or one arriving at the first or the second later pull. Once a withdrawal has arrived, no file of the catalogue folder holds a row of the withdrawn assertion unless the reader locked it, and a locked file is named at every pull. The standings are set through the commands themselves.
+
+## Evidence
+
+Local gate (`scripts/prepr`, DONE 19:59Z on 2026-12-27): 28,903 passed, 4 skipped, 24 xfailed in the self-selected run (954 test files); `check-io-allowlist` OK (412 sites in 352 entries); `check-claims-coverage` OK; line citations on their anchors; the strict type ratchet clean. Not run, by the gate's own rule for a change that removes no source and touches no analyzer: the typed self-map, the self-claims check, each package alone.
+
+The new property test, run alone before the gate: 43 passed in its file, the property at 60 examples.
+
+## Not done
+
+- The note names at most three commands; nothing tests a catalogue folder with hundreds of pulled files behind one token.
+- The property draws one standing per file and does not draw unfollowing or refusing the author (those have tests of their own in `test_retractions.py`).
