@@ -776,3 +776,97 @@ def test_any_mix_in_any_order_from_any_mirrors(data):
     assert WORD not in printed
     worded = {record_sha256(r) for r in retractions if r["reason"] == MARK}
     assert all(f"{sha}.json: reason must be" in printed for sha in worded)
+
+
+# -- any standing of the reader toward the file -----------------------------------------
+
+#: What a reader did with a pulled file before its author withdrew it, as the
+#: commands they typed: (flags of ``social vouch <id>``, the answers given).
+STANDINGS = {
+    "community": [],
+    "whole": [((), {"whole": "y"})],
+    "rows": [(("--rows",), {"rows": "1"})],
+    "rows then whole": [(("--rows",), {"rows": "1"}), ((), {"whole": "y"})],
+    "whole, locked": [(("--lock",), {"whole": "y"})],
+    "rows, locked": [(("--rows", "--lock"), {"rows": "1"})],
+    "by hand": None,  # the provenance line deleted in an editor
+}
+OWNERS = [FOLLOWED, FOLLOWED, PERSON, PERSON]
+FILES = [_assertion(owner, f"zz.st{number}") for number, owner in enumerate(OWNERS)]
+
+
+def _answers(answers):
+    def ask(prompt):
+        return answers["rows"] if prompt.startswith("Which rows") else answers.get("whole", "n")
+    return ask
+
+
+def _holding(function):
+    """The files of the reader's catalogue folder that hold ``function``."""
+    return sorted(p for p in catalogue_home().rglob("*.yaml") if function in p.read_text())
+
+
+@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(st.lists(st.sampled_from(sorted(STANDINGS)), min_size=len(FILES), max_size=len(FILES)),
+       st.lists(st.sampled_from(["no", "first pull", "second pull"]),
+                min_size=len(FILES), max_size=len(FILES)))
+def test_after_a_withdrawal_no_row_of_it_is_left_to_a_reader_who_did_not_lock_it(standings, withdrawn):
+    """Whatever the reader did with a file (nothing, vouched for all of it,
+    picked rows, both, or deleted the line by hand), once its author's
+    withdrawal has arrived no file of the catalogue folder holds a row of it,
+    unless the reader locked it; and a locked one is named at every pull."""
+    from hypergumbo_social import lists
+    from hypergumbo_social.paths import locked_path
+
+    printed = io.StringIO()
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": f"{tmp}/config", "XDG_CACHE_HOME": f"{tmp}/cache"}), \
+            contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+        def pull_from(name, records):
+            root = Path(tmp, name)
+            root.mkdir()
+            for record in records:
+                write_to_dir(record, root)
+            printed.truncate(0)
+            printed.seek(0)
+            assert cli.main(["pull", "--from-dir", str(root)]) == 0
+            return printed.getvalue()
+
+        for ident in (FOLLOWED, PERSON):
+            assert cli.main(["follow", ident.public_key_hex]) == 0
+        pull_from("first", FILES)
+        for record, standing in zip(FILES, standings, strict=True):
+            steps = STANDINGS[standing]
+            if steps is None:
+                _vouched_for(record)
+                continue
+            for flags, answers in steps:
+                # Vouching is a person's act: the command runs only at a terminal.
+                with mock.patch.object(cli, "_is_terminal", lambda: True):
+                    assert cli.main(["vouch", assertion_sha256(record)[:8], *flags],
+                                    ask=_answers(answers)) == 0
+        locked = set(lists.read_locked(locked_path()))
+        # The standings did what their names say, so no case below is empty.
+        for record, standing in zip(FILES, standings, strict=True):
+            assert (_name(record) in locked) == standing.endswith("locked"), standing
+            # Picked rows are a second file, until the whole file is vouched for.
+            assert len(_holding(record["payload"].split('"')[1])) == (
+                2 if standing in ("rows", "rows, locked") else 1), standing
+        rounds = {when: [retraction(owner, assertion_sha256(record))
+                         for record, owner, at in zip(FILES, OWNERS, withdrawn, strict=True) if at == when]
+                  for when in ("first pull", "second pull")}
+        arrived = set()
+        for when in ("first pull", "second pull", "third pull"):
+            out = pull_from(when.replace(" ", "-"), rounds.get(when, []))
+            arrived |= {_name(r) for r, at in zip(FILES, withdrawn, strict=True) if at == when}
+            for record in FILES:
+                name, function = _name(record), record["payload"].split('"')[1]
+                path = catalogue_home() / "function_summaries.d" / name
+                if name not in arrived:
+                    assert path.is_file(), "a file nobody withdrew stays"
+                elif name in locked:
+                    assert path.is_file()
+                    assert (f"kept      {path} (WITHDRAWN by its author; it stays only "
+                            "because you locked it)") in out
+                else:
+                    assert _holding(function) == [], (name, when)
