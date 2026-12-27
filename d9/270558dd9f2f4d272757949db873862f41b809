@@ -1,0 +1,45 @@
+Original commit body from 436982cc5fe6fb9000eab958b2bd293496b316a0:
+
+An unresolved edge that another edge answered was still in the survey's edge list, and readers took it for an open question. Fixed where the edge is written, once, instead of reader by reader (the owner's ruling of 2026-12-26). Four commits.
+
+Addresses INV-ditit-puzuh-babal-zosoj-munut-kibun-gunus-nuzav.
+
+## What was wrong
+
+A syntax producer that cannot name a call's target writes an unresolved edge to a placeholder (a stub). One stub stands for every call of one name in one caller. When a type backend, or a linker allowed to, resolves the call, finalize marked the stub `superseded_by` and left it in `edges`.
+
+- The mark meant "one of this stub's lines was answered", not "every line". A reader that skipped marked stubs dropped open calls; a reader that did not skip them counted answered calls as unknown.
+- A count made outside the tool (unresolved calls over 75 repositories) did not read the mark: in one repository 46% of its "unknown" calls were answered stubs.
+- `dead-code-maybe`, the short-name fallback in `io-boundaries` and `backend-agreement` each had their own patch for the same misreading.
+
+## What changes
+
+1. **`fix(finalize)`: a stub another edge answered leaves the edge list.** The same-site rule is applied per line. A stub with some lines answered is split: the stub keeps its open lines, unmarked, and a marked copy stands for the answered ones. Finalize then moves every marked edge, and each placeholder node only such edges pointed at, out of `edges` / `nodes` into `superseded_stubs: {edges, nodes}`. A stub at the 50-line cap is left whole, since its line list is not complete. `SCHEMA_VERSION` 0.29.2 to 0.30.0; ADR-0057 section 14.2 and ADR-0043 R1 amended (this is finalize's one change to membership).
+2. **`fix(linkers)`: the same rule before finalize.** `pyffi`, `napi` and `method-call-recovery` read stubs and add a guess by the callee's name before finalize has marked anything, so they guessed beside a call a type backend had already resolved. `same_site.py` now holds the rule (one reader, `SameSiteAnswers`); each of the three skips a stub whose every line is answered. Also: `--reproducible` run ids and the module sets cover the retired records; the compact and tiered views drop `superseded_stubs` (a 4k view was carrying all of it).
+3. **`feat(metrics)`: `metrics.call_resolution`.** Per caller language: `edges`, `in_repository`, `module_named` (or `module_candidates` for C and C++ callees), `unknown`, and `answered_stubs`. One count per caller and callee pair, not per call site, and the description says so. Full map only.
+4. **`fix(finalize)`: a linker's answer is stated per call line.** The first run of the whole suite on this branch found that the first three commits could drop an open call. The linkers answer one stub at a time; the stubs of one name in one caller are folded into one record only afterwards, and the record keeps the first stub's id. An edge naming that id in `derived_from`, or `consumed_by` on it, was read as an answer to every line. With three calls to an overloaded `Put` in one C# method, two resolved and one a tie the linker refused, the record was marked whole and, by commit 1, left the edge list with the open call. (On dev the same record is marked whole and stays in `edges`.) The owner ruled on 2026-12-27 that each pass states which lines it answered. Built so:
+   - the linker registry writes on each stub a granted linker answered, while it is still the record the linker read, `meta.answered_lines`: pass id to `[line, src, dst, edge_type]` entries, the line and the edge that answers it (by the three fields that survive the fold; the type is null where the linker named a target only);
+   - the fold unions the statements;
+   - finalize marks a record whose every line is stated and whose stated edge is in the graph, splits one stated at some lines, and leaves a record with no statement open. It no longer reads `derived_from` or `consumed_by` off the folded record.
+   - The five granted linkers are not changed. The rule this puts on a linker is written down (registry docstring, ADR-0057 section 14.1): naming a record is answering every call it stood for.
+   - Six tests that looked for answered stubs in `edges` read `superseded_stubs`. The recorded Rust fixture's table (`docs/audits/0019`) is regenerated: its external-calls row goes from 310 to 285, because the 26 answered stubs are counted by `superseded_edges` alone and one stub is split in two.
+
+## Evidence
+
+`scripts/prepr` with `PREPR_FINAL=1 PREPR_SELF_CLAIMS=1` on the branch head: DONE.
+
+- Self-selected tests: 56,000 passed, 13 skipped, 31 xfailed.
+- Typed self-map: PASS (self-tree validation, no new test-only-reachable callable; Python method calls typed 14,420 of 14,595).
+- Every package alone: 100% coverage in all ten. `tests/` and `packages/hypergumbo/tests`: 3,814 passed, 3 skipped.
+- `check-io-allowlist` OK (408 sites), `check-claims-coverage` OK, line citations 0 off, self-claims 37 unchanged.
+- The earlier full run of the first three commits alone: 8 failed. The run before the last fix: 1 failed of 55,999 (the meta-key gate could not read two writes of the new key; they now write it as a literal).
+
+- Through the real pipeline, a dead-code fixture: `dead_candidates ['B.m']`, nothing withheld, 0 marked edges in `edges`, 2 in the side list, the placeholder gone from `nodes`.
+- The sweep that found the misreading (20 fixtures, kept in the lab notebook): f1 exit 3 to 0 `confirmed`; f19 (Java, no backend) exit 3 to 0; f20, where one of two lines is answered, still exit 3 and names the open line `app/chan.py:19`, "1 of 2".
+- A Java survey whose answered call is no open question to `verify-claims` (`test_answered_call_is_not_an_open_question.py`).
+
+## Not in this pull request
+
+- **Node ranking** runs before finalize and still counts an answered stub in its caller's out-degree. Filed (INV-nofiz), not fixed.
+- **The corrected 75-repository table.** It is read from `metrics.call_resolution` and needs this merged first, plus the Rust and Java backends, which load each repository's own build. It follows as a notebook entry, not a code change.
+- A survey written before 0.30.0 still has marked stubs in `edges`; `io_boundary.short_name_fallback_withheld` keeps its arm for those.
