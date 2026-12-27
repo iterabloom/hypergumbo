@@ -141,15 +141,14 @@ replaces it, and a pulled row never displaces a shipped row or your own.
 A shared frameworks row's `extract` may give `path` and `method` only; a
 method may be stated as `literal:GET` (any HTTP verb), and no other literal
 text is accepted.
-`unfollow` followed by `pull` removes the files of authors you no longer
-follow.
+`unfollow` removes the files of an author you no longer follow, at once.
 
 **Refusing a key is stronger than not following it.** `social refuse <pubkey>`
 puts a key on your refused list (`refused.toml`, yours alone, never
 published). From then on nothing that key signed installs, whether you
 follow it, your policy admits it or you adopted it earlier; its evidence
-records neither admit nor veto anything and are not shown; and the next
-`pull` removes what it had installed. Refusing a person's key refuses what
+records neither admit nor veto anything and are not shown; and what it had
+installed is removed at once. Refusing a person's key refuses what
 their agents sign. The same rows signed by a key you do not refuse are
 unaffected. `refuse` on a followed key unfollows it; `follow` on a refused
 key is an error until you `unrefuse` it.
@@ -170,8 +169,8 @@ that is an honest result, not a failed run.
 ```
 hypergumbo social init                      # make your identity
 hypergumbo social whoami                    # print your public key
-hypergumbo social follow <pubkey> [--label NAME]
-hypergumbo social unfollow <pubkey>
+hypergumbo social follow (<pubkey> [--label NAME] | --project)
+hypergumbo social unfollow (<pubkey> | --project)   # also removes what the key installed
 hypergumbo social following
 hypergumbo social refuse <pubkey> [--label WHY]
 hypergumbo social unrefuse <pubkey>
@@ -186,7 +185,8 @@ hypergumbo social init --agent              # an agent key, for a person to dele
 hypergumbo social delegate AGENT_KEY [--days N] [--out FILE]
 hypergumbo social accept-delegation FILE
 hypergumbo social publish FILE --family F --applies-to CONDITION [...] [--parent SHA256 ...] (--to-dir DIR | --via-onion) [--yes] [--socks HOST:PORT] [--without-secret-scan]
-hypergumbo social pull (--from-dir DIR | --from-git)
+hypergumbo social pull (--from-dir DIR | --from-git) [--scheduled]
+hypergumbo social schedule [on|off]         # allow or stop scheduled pulls; prints the timer lines
 hypergumbo social evidence dead-code REPO --assertion HASH --disclosure LEVEL [--seeds VIEW] (--to-dir DIR | --via-onion) [...]
 hypergumbo social dead-code REPO [--seeds VIEW] [--format json]  # what your community files change
 hypergumbo social suggest [REPO]           # stored assertions that apply here, with evidence
@@ -277,6 +277,15 @@ and stays in both runs. Core's `dead-code-maybe` already lists
 `community_frameworks_together` in one run, for framework rows that match a
 definition; this second run also covers `usage:` rows and community files in
 the other analysis channels. Shipped community rows load in both runs.
+
+### Scheduled pulls
+
+Off unless you say yes. hypergumbo installs no timer: `social schedule` prints
+the cron line, or the two systemd files, for you to add yourself. A scheduled
+pull prints nothing unless new work arrives from a key that has withdrawn or
+contradicted work on record. If one fails, the next `hypergumbo social` command
+you run at a terminal says so once, with the date and the reason. When your copy
+of a source passes 200 MB, `pull` says so.
 
 ## Git sources
 

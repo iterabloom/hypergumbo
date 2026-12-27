@@ -23,6 +23,7 @@ sources:
         - _cmd_delegate
         - _cmd_accept_delegation
         - _cmd_follow
+        - _cmd_follow_project
         - _cmd_unfollow
         - _cmd_following
         - _cmd_refuse

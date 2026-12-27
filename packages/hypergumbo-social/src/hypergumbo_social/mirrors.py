@@ -58,7 +58,28 @@ from . import zones
 from .lists import Relay, Source
 from .zones import outside_git
 
-__all__ = ["MirrorResult", "mirror_cache", "outside_git", "sync_all", "sync_mirror"]
+__all__ = ["LARGE_COPY_BYTES", "MirrorResult", "copy_bytes", "mirror_cache", "outside_git",
+           "sync_all", "sync_mirror"]
+
+#: A local copy larger than this is said to its reader by ``pull`` (owner's
+#: ruling, 2026-12-26). ``pull`` clones a source whole, history included: the
+#: history is how a rewritten source is told from a grown one. That is small
+#: while records are a few kilobytes each; this line is how the project hears
+#: that it no longer is, before anyone builds a smaller download.
+LARGE_COPY_BYTES = 200 * 1024 * 1024
+
+
+def copy_bytes(path: Path) -> int:
+    """The bytes the local copy at ``path`` takes: every file under it, links
+    not followed. A file that goes away while it is counted counts nothing."""
+    total = 0
+    for directory, _names, files in os.walk(path):
+        for name in files:
+            try:
+                total += os.lstat(os.path.join(directory, name)).st_size
+            except OSError:  # pragma: no cover - a file removed mid-walk
+                continue
+    return total
 
 @dataclass(frozen=True)
 class MirrorResult:

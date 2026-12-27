@@ -51,9 +51,13 @@ match rested on, so a name-only match can be checked again once versions are
 read) and the UTC day. ``pull`` keeps adopted assertions installed.
 
 OFFERS (``offers.toml``) holds the answers to questions asked ONCE, and only
-of a person at a terminal. There are two. Whether to follow the hypergumbo
+of a person at a terminal. There are three. Whether to follow the hypergumbo
 project's key (:data:`PROJECT_KEY`), asked by the first ``social pull`` that
-finds the follow list empty. And whether ``pull`` may run on a schedule
+finds the follow list empty. Whether to read the project's records
+repository (:data:`PROJECT_RECORDS_URL`): put in the same question as the
+key, or by itself to a reader who follows the key and does not list the
+repository; not put at all while :data:`PROJECT_SOURCE_OFFERED` is False.
+And whether ``pull`` may run on a schedule
 (:data:`OFFER_SCHEDULED_PULL`), asked by the first ``social pull``; ``social
 schedule on`` and ``off`` change that answer later, and until it is yes
 ``pull --scheduled`` does nothing. WHY AN OFFER AND NOT A DEFAULT.
@@ -65,6 +69,21 @@ for an answer when the reader just presses Enter, and is not put again. A yes
 is one ordinary line in FOLLOWS, where ``social following`` shows it and
 ``social unfollow`` removes it. Nothing is offered about evidence: which keys'
 evidence admits an assertion stays the reader's own policy file.
+
+THE PROJECT'S REPOSITORY IS OFFERED TOO, AND GIVES THE PROJECT NO SAY (owner's
+rulings, 2026-12-26). A yes lists it in SOURCES, one ordinary line that
+``social sources list`` shows and ``social sources remove`` removes. What a
+source can do is what any source can do: serve records, withhold them or
+serve them late. It cannot make one install (only a key the reader follows
+does that) and cannot forge one. What it costs the reader is said in the
+question: the repository's host sees their IP address and when they pull.
+No relay address is offered or shipped.
+
+SCHEDULED-PULL FAILURES (``scheduled-pull.toml``). A pull started by a timer
+fails where nobody looks (the journal, cron mail), so it leaves one row here
+(the UTC day and the reason), a scheduled pull that fetched everything empties
+the file, and the next ``social`` command a person runs at a terminal prints
+the row once and empties it (``cli._announce_scheduled_failure``).
 
 FILE FORMAT. The files are small TOML arrays of tables, written whole on each
 change (to a temporary file, then renamed:
@@ -79,7 +98,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from hypergumbo_core.safety_zones import user_config_mkdir, user_config_publish
 
@@ -107,14 +126,17 @@ __all__ = [
     "add_refused",
     "add_relay",
     "add_source",
+    "clear_scheduled_failure",
     "is_onion_v3",
     "read_adopted",
     "read_follows",
     "read_offers",
     "read_refused",
     "read_relays",
+    "read_scheduled_failure",
     "read_sources",
     "record_offer",
+    "record_scheduled_failure",
     "remove_adopted",
     "remove_follow",
     "remove_refused",
@@ -190,6 +212,17 @@ PROJECT_KEY = "b3cfcd32055464b40f10232d119e51066b584d3aa6197df32b3796481e356767"
 PROJECT_LABEL = "hypergumbo project"
 #: The name the project-key question is remembered under.
 OFFER_PROJECT_KEY = "follow-project-key"
+#: The project's records repository: signed records only, at the paths a
+#: relay's mirror uses. A Git source like any other once listed.
+PROJECT_RECORDS_URL = "https://github.com/iterabloom/hypergumbo-records"
+#: Whether ``pull`` offers that repository. False until the project has
+#: published its first records there (owner's ruling, 2026-12-26: "records
+#: before any release offers the URL"): an offer that leads to an empty
+#: repository teaches a reader that pulling does nothing. Turning it on is
+#: this one line, made together with those records.
+PROJECT_SOURCE_OFFERED = False
+#: The name the question about that repository is remembered under.
+OFFER_PROJECT_SOURCE = "read-project-records"
 #: The name the scheduled-pull question is remembered under. A timer that
 #: runs ``pull --scheduled`` does nothing until this is answered yes.
 OFFER_SCHEDULED_PULL = "scheduled-pull"
@@ -209,6 +242,32 @@ def record_offer(path: Path, name: str, accepted: bool) -> None:
     answers = {**read_offers(path), name: OFFER_ANSWERS[0 if accepted else 1]}
     _write_table(path, "offer",
                  [{"name": n, "answer": a} for n, a in sorted(answers.items())])
+
+
+# -- the last scheduled pull's failure ---------------------------------------
+
+def record_scheduled_failure(path: Path, day: str, reason: str) -> None:
+    """Leave the one row a failed scheduled pull leaves: the day and why."""
+    _write_table(path, "failure", [{"day": day, "reason": reason}])
+
+
+def clear_scheduled_failure(path: Path) -> None:
+    """Empty the file, when it holds a row (a scheduled pull that worked)."""
+    if read_scheduled_failure(path) is not None:
+        _write_table(path, "failure", [])
+
+
+def read_scheduled_failure(path: Path) -> Optional[Tuple[str, str]]:
+    """``(day, reason)`` of the row, or None. A file that does not read is no
+    row: this note must never stand between a person and their command."""
+    try:
+        rows = _read_table(path, "failure")
+    except ListError:
+        return None
+    for row in rows:
+        if row.get("day") and row.get("reason"):
+            return str(row["day"]), str(row["reason"])
+    return None
 
 
 # -- follows ---------------------------------------------------------------
