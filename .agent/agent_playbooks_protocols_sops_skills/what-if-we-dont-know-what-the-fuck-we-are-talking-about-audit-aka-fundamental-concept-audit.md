@@ -1401,6 +1401,26 @@ runs can find prior work:
   included). Filed: WI-bulat. Full write-up:
   `docs/audits/0035-forked-worker-contract.md`.
 
+- **2026-12-27 — a catalogue file's `provenance:` line.** Trigger: the
+  cadence hook (274 commits against a threshold of 72); the owner left the
+  suspicion to the agent, which took the line the week's work on shared
+  catalogue files leaned on hardest. Suspicion: one line says who wrote a
+  file, whether the reader trusts it, and what the loader does with its
+  rows. **Confirmed.** The line is read at 50 sites and asked five
+  questions (trust, add or replace, print, switch on by package use, what
+  a pull may do), and the answers do not move together: deleting the line
+  of a pulled frameworks file, as eleven messages advised, replaced the
+  shipped definition (Flask: 31 patterns became 1), and vouching for a
+  file of an unshipped framework switched it off.
+
+  The lesson worth carrying: **a field whose job is to withhold something
+  must be checked for the values that do not withhold.** Every predicate
+  compared with one exact word, so `comunity` was "not community", which
+  every loader read as the reader's own. The inventory step found it only
+  because it listed what each reader does with a value it does not name.
+  Filed: INV-morid, INV-pogub, WI-homar, WI-ravol. Full write-up:
+  `docs/audits/0036-catalogue-file-provenance.md`.
+
 ## Relationship to other playbooks
 
 - **Structural Fix and Scope Expansion Protocol** — used when fixing a

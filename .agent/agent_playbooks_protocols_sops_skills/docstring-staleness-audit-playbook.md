@@ -415,6 +415,7 @@ means something only if it beats the rate outside the flags.
 | 2026-10-17 | 9 | not re-read⁹ | 30 (rolling, never read) + 9 (code changed since the last review) | 20 (67%) + 4 (44%)⁹ | #1689 (A+B+D), C bundle |
 | 2026-10-20 | 10 | 2 (20%) | 30 (rolling, never read) + 30 (most-changed since the last audit) | 20 (67%) + 25 (83%)¹⁰ | A+B+D bundle, C bundle |
 | 2026-10-25 | 9 | 1 (11%) | 30 (rolling) + 30 (most-changed since the last audit) | 10 (33%) + 23 (77%)¹¹ | #1848 (A+B+D), #1849 (C) |
+| 2026-12-27 | 12 | 7 (58%) | 30 (rolling, never read) + 22 (most body commits since the docstring) | 13 (43%) + 19 (86%)¹² | #2834 (A+B+D and C as separate commits) |
 
 ¹ The pool was the 70 flagged plus 9 tracker-ref-only files; the notebook
 records 55 drifted files across all 79, not split by source.
@@ -452,6 +453,11 @@ re-review of 5 "matches" found drifted (setup.py, include_closure.py); the other
 30 "matches" were not re-read, so both rates are lower bounds. The rolling 30 were
 the 11 never-reviewed files plus 19 last read on 2026-09-25: the never-read pool
 is down to 1 file.
+¹² A blind re-review of 5 first-pass "matches" (seeded) found no drift; the other 20
+"matches" were not re-read, so the rates are lower bounds. The never-read pool was 61
+files (a command line split into a package of modules, and a new package), 31 of them
+still unread after this run. The default-REJECT verifiers rejected none of 85 findings
+and regraded 3.
 
 The 2026-05-15 run also produced #3751 as a side-effect (widening the
 `verify-generated` window 5 → 15 commits). Its notebook entry is at
