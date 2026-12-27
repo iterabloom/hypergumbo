@@ -1,0 +1,48 @@
+Original commit body from f6fadaea5a4926e931ecc8c1cb3be1e2414138ef:
+
+A fifth type-checker backend: Go, through scip-go. Addresses the owner's 2026-12-27 ruling to build it.
+
+## What it does
+
+`hypergumbo-lang-scip-go` registers `scip_go` beside the tree-sitter `go` analyzer. It runs `scip-go index` once per `go.mod` of the repository, joins the indexes, and translates them through the shared SCIP importer. The two arms' records fold in the ADR-0057 merge pass. On when `scip-go` and `go` are installed (`hypergumbo install-backend scip-go`); off with `--backend tree-sitter`, `HYPERGUMBO_SCIP_GO=0` or `[backends] scip_go = false` in the user's config.
+
+## What it is measured to add
+
+21 Go repositories, each surveyed with the backend off and on (scip-go 0.2.10, Go 1.27.5, the settings below, each repository's dependencies in the module cache beforehand): calls with a callee the analysis could not place go from **46,438 of 243,840 (19.0%) to 13,735 of 249,313 (5.5%)**. Per repository in the package README. The largest: nats-server 20,628 → 1,115. Four move little: dnscrypt-proxy and lazygit (dependencies in `vendor/`, which scip-go does not index), glfw and go-sqlite3 (cgo bindings; the C bridge is off).
+
+Not measured: gvisor, the largest Go repository of the set; a run with an empty module cache through the whole pipeline.
+
+## What the Go toolchain is allowed to do
+
+scip-go starts `go list` in the module. Every run gets `GOPROXY=off GOSUMDB=off GONOPROXY=none GOVCS=*:off GOTOOLCHAIN=local CGO_ENABLED=0 GOFLAGS=-buildvcs=false GOWORK=off` and a build cache under hypergumbo's cache directory, runs from a scratch directory, and finds `scip-go` and `go` outside the repository. So: no download, no C compiler, no git in the repository, nothing written into it. The cost: a dependency is typed only when it is already in the user's module cache or `vendor`; files that import "C" are not indexed; modules joined only by a `go.work` are indexed apart.
+
+## Commits
+
+- feat(core): the scip-go switch, its probe and its place in the backend tables
+- feat(install-backend): scip-go, with a pinned Go toolchain and a hash for every module of its build
+- feat(core): the launch wrapper for scip-go, and what the claims say of it
+- chore(io): allowlist entries and the changelog line for the scip-go wiring
+- feat(scip): a kind declared for an outside symbol decides whether a reference to it is a call
+- feat(go): the Go analyzer declares how its records pair with a second producer's
+- feat(scip-go): a Go backend through scip-go 0.2.10
+- chore(scip-go): the new package in CI, coverage, release lists and docs
+- docs: regenerate ARCHITECTURE.md for the scip-go backend branch
+- ci: test manifest for the scip-go backend PR
+
+## Not done, said plainly
+
+- The methods of the built-in `error` get no edge (scip-go writes no symbol for them).
+- A promoted method names the type that declares it (`testing.common.Fatalf`), where the syntax arm names the receiver's type.
+- No switch lets downloads, cgo or the workspace through.
+- The test job does not run the real scip-go: its tests use a committed recording of scip-go 0.2.10 on a two-module sample. The installed-backends job installs it for real and asks it about a sample.
+- Packages under a module's `vendor/` are not indexed.
+
+## Evidence
+
+Local gate (`PREPR_FINAL=1 PREPR_SELF_CLAIMS=1 scripts/prepr`, DONE 19:00Z on 2026-12-27):
+- Tests: 56,289 passed and 1 failed in the full selected run (the one failure a test that pinned the cgo linker's old producer clause, corrected); the two reruns after it, 282 and 215 passed, the rest vouched for by the pass cache.
+- Each of the eleven packages at 100% coverage alone; `tests/` and the meta package's tests: 3,816 passed, 3 skipped.
+- Typed self-map PASS (Python method calls typed: 14,469 of 14,644); the 37 self-claims unchanged; `check-io-allowlist` OK (412 sites in 352 entries); `check-claims-coverage` OK; `check-allowlist-commands` OK.
+- The real install, run by hand: `scripts/check-installed-backends scip-go` downloads Go 1.27.5, builds scip-go 0.2.10 from the pinned modules and finds the sample's call (52 s). The installed-backends CI job runs the same.
+
+Found along the way and fixed in this branch: the strict type check counted two new attribute errors in the new package (the generated protobuf module is now typed as the other backends type it).
