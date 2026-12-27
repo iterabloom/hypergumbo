@@ -1,0 +1,49 @@
+Original commit body from 5c3876c66d6aca770fbe5d00e11cddc17baabd78:
+
+The owner's rulings of 2026-12-26 on where `social pull` reads from and what a reader is told about a pull nobody watched, built in the sharing package. Nothing changes for a reader until one switch is turned on.
+
+## 1. The first-pull question can offer the project's records repository with its key
+
+The project's key was offered at the first pull, and a reader who said yes then had nothing to fetch: no source ships, so they had to find a URL and add it. The owner asked "are we making every user a developer?".
+
+- `lists.PROJECT_RECORDS_URL` is `https://github.com/iterabloom/hypergumbo-records` (created by the owner; checked from a scratch setup: `sources add` and two pulls, exit 0).
+- **`lists.PROJECT_SOURCE_OFFERED` is False.** The owner ruled "records before any release offers the URL": an offer that leads to an empty repository teaches a reader that pulling does nothing. Turning it on is that one line, made with the first records. Until then every prompt and every output is as on dev (a test holds that).
+- With it on: the first pull at a terminal asks ONE question, before the fetch, that names the key, the URL and what the repository's host then sees (the reader's IP address and when they pull; not their code, not which records they install). A yes writes one line in the follow list and one in the source list, and that same pull fetches and installs. A no writes nothing and is not asked again.
+- A reader who already follows the key and does not list the repository is asked about the repository alone. A reader who declined the key, follows only someone else, refuses the key, or has no terminal is not asked.
+
+## 2. A scheduled pull that could not fetch is said once
+
+Under a timer the error lands in the journal or in cron mail. The pull now leaves one row in the reader's `social` folder (the UTC day and one printable line of the reason); the next `social` command run at a terminal prints it once on stderr; a scheduled pull that fetched everything empties it. What a failed fetch prints at once is also made one printable line now: part of it is the remote's own words.
+
+## 3. A local copy over 200 MB is said in one line
+
+`pull` clones a source whole, history included (the history is how a rewritten source is told from a grown one). `mirrors.LARGE_COPY_BYTES`; not said by a scheduled pull.
+
+## 4. The git that fetches is given no home
+
+Found while checking a README sentence. `zones.mirror_git` switched git's configuration files off by name and left `HOME` and `XDG_CONFIG_HOME`; git reads a global attributes file from there whatever the configuration says. With `* text working-tree-encoding=UTF-16` in it every fetched record read "not a JSON document" and the pull installed nothing. (A line-ending attribute does nothing to a record, which is one line with no line feed: tested with a real signed record.) The launch now gets `HOME=/` and no `XDG_CONFIG_HOME`, which also puts a `~/.netrc` login out of reach. Addresses INV-jodiv-tahif-virok-rudap-zapug-rusov-mubit-pijag.
+
+## 5. `follow --project` and `unfollow --project`
+
+Ruled with the README text for the offer: a reader who said no and thinks again needs no 64-digit key and no URL. `follow --project` puts the question again at a terminal, whatever was answered before (the repository is part of it only while the switch is on). `unfollow --project` removes the project's key from the follow list and its repository from the sources, and says what it did. `_cmd_follow_project` is declared as a source beside the other list commands.
+
+## 6. `unfollow`, `refuse` and `unadopt` remove the files they stop admitting at once
+
+They said "the next pull removes it". A pull that cannot fetch removes nothing, and one with no source left stops before it looks: a reader who unfollowed their only author and removed their only source kept that author's rows in every analysis. Each command now removes those files itself and prints each path (and says when the reader had vouched for one). The owner ruled this for `unfollow`; `refuse` and `unadopt` had the same sentence and the same gap, so they follow it.
+
+- Three tests pinned the old behaviour (the file went at the next pull) and now hold the new one; one test added: a key written into the refused list by hand still has its files removed by the next pull, which says why.
+- Two README sentences said "the next pull removes" and are corrected, because the code made them false.
+
+## Not in this pull request
+
+- **hypergumbo installs no timer** (ruled): it would be the first write outside hypergumbo's own folders and would widen the security claims. `social schedule` prints the lines, as before.
+- **The line after new shared files arrived** (ruled, not built here): it is core's line about core's community tier and goes with the count-and-id output.
+- **README.** Three texts are with the owner. Two describe the offer and land with the switch.
+
+## Evidence
+
+`scripts/prepr` (with `PREPR_SELF_CLAIMS=1`) on the branch head: DONE. Self-selected tests: 12,545 passed, 4 skipped, 16 xfailed. `check-io-allowlist` OK (408 sites), `check-claims-coverage` OK, line citations 0 off, self-claims 37 unchanged.
+
+By hand: `check-package-coverage --serial hypergumbo-social` 100%; the social package's tests with the claims-declaration tests, 1,803 passed; `generate-security-md --check` and `ruff` clean.
+
+Not run: the typed self-map and the every-package-alone checks (the gate's `PREPR_FINAL=1` steps).
