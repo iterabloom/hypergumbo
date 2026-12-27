@@ -5,7 +5,8 @@
 subcommand, and binds each to its ``cmd_*`` handler with ``set_defaults(func=)``.
 The handlers live in :mod:`hypergumbo_core.commands`, the shared flags in
 :mod:`.cli_arguments`. ``_registered_subcommands`` reads the set of subcommands
-back from the parser, so no list of them is kept by hand.
+back from the parser. The help groups are lists kept by hand, at the end of
+``build_parser``.
 """
 import argparse
 

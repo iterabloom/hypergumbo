@@ -4,8 +4,9 @@
 The candidates are production callables minus a BFS over
 ``_REACHABILITY_EDGE_TYPES`` edges plus five walk-only hops (class to
 initializer for each constructed class, constructed type to each member
-the language runs on its values, ``runs_with_type_hops``, container to the
-code anchored on it, ``anchor_execution_edges``, holder to a callable it
+the language runs on its values, ``runs_with_type_hops``, member to its
+container and file to its types and the files it imports,
+``anchor_execution_edges``, holder to a callable it
 holds as a value, ``value_reference_hops``, and caller to every overload of
 one callable an unresolved call tied among, ``tied_overload_hops``), from
 the ``--seeds`` set (plus ``view_func`` dispatch handlers), after which three false-positive demoters drop symbols in
@@ -18,7 +19,7 @@ edge onto some callable of its language and kind (``call_evidence_groups``);
 the others are withheld and listed apart, with their groups. A callable a
 runtime calls with no call the tree spells (the symbol fact
 ``called_by_runtime``) is withheld too, listed in
-``called_by_runtime_withheld``. What only
+``called_by_runtime_withheld``. A candidate that
 withheld code reaches (from a cross-language demotion, an override of a
 reached method, a group with no call evidence or a callable a runtime
 calls) is withheld with it, in

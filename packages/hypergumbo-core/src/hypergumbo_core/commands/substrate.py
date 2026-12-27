@@ -28,7 +28,8 @@ cache miss. The ``--minimal`` flag (``_add_minimal_argument``) on the
 when a cached survey is reused.
 
 ``--input`` names a survey file; otherwise the cached one is looked up
-(``_discover_input_file``).
+(``_discover_input_file``). ``compact`` requires ``--input``, so it neither
+looks up a cached survey nor runs one.
 """
 import functools
 import sys

@@ -2,8 +2,9 @@
 """``hypergumbo sketch``: the token-budgeted Markdown overview (the default command).
 
 The sketch itself is built by :mod:`hypergumbo_core.sketch`. This module reads
-the arguments, caches the result per budget, compares it with a larger sketch
-for the representativeness table, and scans the output for secrets.
+the arguments, caches the result per budget, compares it with two larger
+sketches (4x and 16x the budget) for the representativeness table, and scans
+the output for secrets.
 """
 import argparse
 import functools

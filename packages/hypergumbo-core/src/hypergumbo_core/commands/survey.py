@@ -17,11 +17,11 @@ this order:
    and HEAD does not track, in ``vcs_ignored_skipped``. Before the walk the
    test-input directories the repository's own ``.hypergumbo.toml``
    declares (``test_input_dirs``) are installed for the run, so the test
-   predicates classify their files as test input; when that file exists the
-   declaration is disclosed on stderr and in
-   ``supply_chain_summary.declared_test_inputs``. ``main`` installs the
-   per-command ``--trace-deps`` override (``set_trace_deps_override``) and
-   clears it on every exit path.
+   predicates classify their files as test input; declared directories are
+   disclosed on stderr, and when that file exists the declaration (even an
+   empty one) is recorded in ``supply_chain_summary.declared_test_inputs``.
+   ``main`` installs the per-command ``--trace-deps`` override
+   (``set_trace_deps_override``) and clears it on every exit path.
 1. **Analyzers** run independently across 100+ languages
    (``run_all_analyzers``). Cross-file usage-context references are then
    resolved (``resolve_deferred_symbol_refs``) and every id and path is made
@@ -58,20 +58,24 @@ this order:
    and remapping the edges that pointed at them. Symbols are then ranked
    (``rank_symbols``), which fixes the output node order.
 8. ``finalize()`` is the single pre-serialization reconcile point
-   (ADR-0043 §6): it runs once the node and edge set is final. Metrics,
+   (ADR-0043 §6): it runs after both filters, boundary synthesis and
+   ranking, and moves the stub edges another edge answered, with the
+   placeholder nodes only they used, to ``superseded_stubs``. Metrics,
    entrypoints and ``request_ingress`` (every request handler, taken before
    the entrypoint rank floor and cap; read by verify-claims' unseeded-ingress
    disclosure) are added to the map after it, then the per-handler slices of
    step 9 are written, then ``supply_chain_summary`` is added.
 9. **Side outputs**: budget-tier files (``--budgets``), per-handler forward
    slices in ``<stem>.slices/`` next to the map (``_emit_handler_slices``,
-   which also indexes each slice in the map's ``features`` array),
+   which also indexes each slice in the map's ``features`` array, except a
+   route marker's slice that holds nothing but the marker),
    and a ``sketch_precomputed`` block embedded in the map so a later
    ``sketch`` can skip recomputing its inputs. ``--compact`` then replaces
    the main output with its compact projection.
-10. **Stderr summaries**: validator violations, silent / skipped /
-    unaccounted passes, and falsified pass dependencies (``emit_*`` calls
-    just before the write).
+10. **Stderr summaries**, just before the write: validator violations,
+    silent / skipped / unaccounted passes and falsified pass dependencies
+    (``emit_*`` calls), and files whose analysis raised
+    (``failed_file_summary``).
 
 After a survey, ``cmd_run`` evicts stale cache entries
 (``_maybe_evict_cache``, never the entry just written) before reporting the

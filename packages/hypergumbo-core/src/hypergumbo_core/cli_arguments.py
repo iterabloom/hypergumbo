@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Argument types and shared flags of the ``hypergumbo`` command line.
 
-The argparse ``type=`` callables (each refuses a value with the message the user
-reads), the flags several subcommands declare the same way (``--minimal``,
+The argparse ``type=`` callables (each refuses a bad value with the message the
+user reads, except ``_backend_trust_name``, which only normalises the spelling),
+the flags several subcommands declare the same way (``--minimal``,
 ``--input``, ``--trace-deps``, the path argument, the I/O catalogue flags), and
 the checks a command makes on a value argparse let through
 (``_reject_unknown_choice``) or on the config files (``_load_config_or_exit``).

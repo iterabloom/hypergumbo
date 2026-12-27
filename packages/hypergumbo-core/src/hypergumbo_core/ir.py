@@ -9,8 +9,8 @@ Key IR Classes
 - **Span**: Source location with line/column info
 - **AnalysisRun**: Provenance for an analysis pass execution. Its
   run_signature and repo_fingerprint are external provenance / PROV-DM
-  fields with no internal consumers — hypergumbo never reads them back to
-  key or invalidate a cache (see the AnalysisRun "Readership note"). The
+  fields: hypergumbo never reads them back to key or invalidate a cache,
+  and ``survey --reproducible`` reads them to derive ``execution_id``. The
   provenance group is four fields, not two: ``config_fingerprint`` and
   ``pass_version`` sit alongside the run identifiers and participate in the
   same cache-key question. It also carries per-pass productivity counters
@@ -37,9 +37,9 @@ Key IR Classes
   producers' distinct inference pathways, whose confidence is the declared
   corroboration level. Edges carry a structured
   ``dst_ref: Optional[ExternalRef]`` sibling alongside the legacy ``dst``
-  colon-encoded id; consumers read the callee name through
-  ``callee_name_of`` (``meta["callee_name"]``, then ``dst_ref.name``, then
-  the span-anchored ``symbol_name_slot`` parse of ``dst``).
+  colon-encoded id; ``callee_name_of`` reads the callee name from
+  ``meta["callee_name"]``, then ``dst_ref.name``, then the span-anchored
+  ``symbol_name_slot`` parse of ``dst``.
 - **Edge construction**: ``Edge.create`` derives ``confidence`` from the
   evidence registry (``derive_confidence(evidence_type, is_resolved=...)``)
   when no explicit value is passed, falling back to 0.85 on an unseeded
@@ -108,8 +108,8 @@ Provenance Fields
 - run_signature: Deterministic hash of (pass_id, version, config_fingerprint,
   toolchain). Serialized as provenance only; not read back to key a cache.
 - repo_fingerprint: Content hash of the analyzed tree (plus HEAD when .git
-  exists), serialized ``hgrepofp<N>:<64hex>``. Serialized as provenance only
-  and never read back; the results cache recomputes the same digest
+  exists), serialized ``hgrepofp<N>:<64hex>``. Not read back to key a
+  cache; the results cache recomputes the same digest
   (compute_repo_fingerprint, truncated to 16 hex) as its state_hash path
   segment, alongside analyzer_identity.
 

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """``hypergumbo repeat-finder``: groups of structurally identical code.
 
-``_cluster_repeats`` groups the nodes of a survey by structural fingerprint and
-sorts the groups into buckets (``RepeatFindings``); the rest prints them.
+``_cluster_repeats`` groups the nodes of a survey by language and ``shape_id``
+and sorts the groups into buckets (``RepeatFindings``); the rest prints them.
 """
 import argparse
 import json
