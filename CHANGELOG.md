@@ -32,6 +32,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
 - **No text a community file's author chose is printed.** `retrieved:` shows only as a date, withheld grants are counted, not named (`count` replaces `modules` in `withheld_completeness_grants`; report schema 3.4), a refusal names the file and quotes nothing, and a frameworks row cannot name a route by `literal:` text.
 - A community frameworks file for a shipped framework no longer drops the shipped `evidence:` and `imports:`.
+- **A catalogue file whose `provenance:` line holds a value hypergumbo does not know is refused**, naming the file (exit 2). A misspelled `community` used to be read as your own file and trusted in full.
+- A pulled frameworks file adds its rows to the framework's definition however you vouched for it. Deleting its provenance line used to replace the definition.
 - Many files in a catalogue folder no longer slow every command: `frameworks.d` is read once, and community I/O rows not applied are counted in one pass.
 - With a type backend, calls to methods that `optparse.OptionParser`, `random.Random` and `selectors.DefaultSelector` inherit no longer withhold a verdict as unclassified.
 - **Type backends.** An index that writes positions in the typed range fields is read by all of them. A program that cannot be launched is reported as not installed, with the install steps. scip-python and scip-typescript warnings carry the program's last output, and a scip-java build that leaves no index is `unreported`.
