@@ -303,8 +303,10 @@ Off unless you say yes. hypergumbo installs no timer: `social schedule` prints
 the cron line, or the two systemd files, for you to add yourself. A scheduled
 pull prints nothing unless new work arrives from a key that has withdrawn or
 contradicted work on record. If one fails, the next `hypergumbo social` command
-you run at a terminal says so once, with the date and the reason. When your copy
-of a source passes 200 MB, `pull` says so.
+you run at a terminal says so once, with the date and the reason. After a pull
+added shared files, your next analysis prints one line saying how many: the same
+command on the same code can then report more than it did the day before. When
+your copy of a source passes 200 MB, `pull` says so.
 
 ## Git sources
 

@@ -494,14 +494,27 @@ modules:
         not yet checked by the owner.
       zone: in_process
       commands:
-      - <any>
+      - verify-claims
+      - dead-code-maybe
+      - explain
+      - io-boundaries
+      - repeat-finder
+      - routes
+      - search
+      - sketch
+      - slice
+      - survey
+      - symbols
+      - test-coverage
       purpose: 'Lists the NAMES of the entry points installed distributions registered in
         the group hypergumbo.commands, from their metadata files, once per process. It loads
         (imports) none of them, so no code of an optional package runs. vouch_hint asks it
         so that a message about vouching for a community file names `hypergumbo social vouch`
         only when that command is installed. Reached by any command that prints such a
         message (verify-claims, io-boundaries, a frameworks warning, the I/O overlay
-        warning).'
+        warning), and by every command that runs an analysis: shared_files_notice.announce
+        asks it, through shared_files_hint, so that the line about newly arrived shared
+        files names `hypergumbo social vouched` only when it is installed.'
   hypergumbo_core.run_status:
     sites:
     - function: _write_fd
@@ -793,8 +806,26 @@ modules:
       zone: user_cache
       commands:
       - sketch
+      - survey
+      - dead-code-maybe
+      - explain
+      - io-boundaries
+      - repeat-finder
+      - routes
+      - search
+      - slice
+      - symbols
+      - test-coverage
+      - verify-claims
       purpose: 'user_cache wrapper: write a text file under $XDG_CACHE_HOME/hypergumbo (the
-        sketch, its 4x/16x comparison stats, the gitleaks scan cache)'
+        sketch, its 4x/16x comparison stats, the gitleaks scan cache). Every command that
+        runs an analysis also reaches it through shared_files_notice.announce, at the start
+        of run_survey: after the one stderr line that says shared catalogue files arrived,
+        it writes the batch it said to shared-files-said, so the line is said once. Nothing
+        is written when no note is pending'
+      note: agent-reviewed 2026-12-27 (Claude, from the code as written with this entry);
+        not yet checked by the owner. Only the analysis commands and what is said of them
+        were added then.
     - function: cache_write_bytes
       primitive: '*.write_bytes'
       family: fs_write

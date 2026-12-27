@@ -85,3 +85,17 @@ def vouch_hint() -> str:
         return ""
     return (f" For a file a pull installed, `hypergumbo {word} {subcommand}` shows "
             "its rows and does it for you.")
+
+
+#: The command that lists the catalogue files a pull installed.
+_LISTING_COMMAND = ("social", "vouched")
+
+
+def shared_files_hint() -> str:
+    """One sentence naming the command that lists the shared catalogue files
+    installed, or ``""`` when no installed package registered it
+    (:func:`vouch_hint`'s rule)."""
+    word, subcommand = _LISTING_COMMAND
+    if word not in installed_commands():
+        return ""
+    return f" `hypergumbo {word} {subcommand}` lists them."

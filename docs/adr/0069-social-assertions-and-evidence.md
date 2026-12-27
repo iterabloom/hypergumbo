@@ -922,7 +922,15 @@ fetch: no source ships, so they had to find a URL and add it. The owner asked
   folder (the UTC day and one printable line of the reason); the next `social`
   command a person runs at a terminal prints it once. A scheduled pull that
   fetched everything empties it.
-- **Results that move are announced** (ruled, not built here): the first
-  analysis after new shared files arrived prints one line. It is core's line
-  about core's community tier, built with the count-and-id output for
-  community rows.
+- **Results that move are announced.** The first analysis after new shared
+  files arrived prints one stderr line saying how many, and that the run can
+  report more than the last one did on the same code. It is core's line
+  (`hypergumbo_core.shared_files_notice`); core imports nothing of this
+  package, and names `hypergumbo social vouched` only when the package is
+  installed.
+  - `pull` calls core to leave a note in the reader's config folder: a batch
+    and a count. Files that arrive before the line is said join the batch.
+  - The analysis records the batch it said in its CACHE folder, not in the
+    config folder (owner's ruling, 2026-12-27): an analysis writes nothing in
+    the reader's config. The cost is that the line is said again, for the
+    last batch, after the cache folder is cleared.
