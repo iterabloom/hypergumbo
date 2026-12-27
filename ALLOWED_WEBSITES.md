@@ -310,6 +310,43 @@
 # follows a redirect to any host it finds as such a bullet, and this host is
 # not to be followed by it (tests/test_ci_debug_actions.py checks that).
 - (by the routes named above only) release-assets.githubusercontent.com
+# The Go toolchain and module hosts, for a Go type-checker backend through
+# scip-go. RATIONALE: Go is the one language of the measurement set with a
+# large share of calls the map cannot place and no type backend (every one a
+# method call on a receiver whose type the syntax analyzer does not know).
+# scip-go does not read source alone: it is built with the Go toolchain
+# (`go install github.com/scip-code/scip-go/cmd/scip-go@<version>`), and it
+# loads the packages of the repository under analysis, which resolves that
+# repository's declared module dependencies (owner approval 2026-12-27: "you
+# should plan to build the Go backend ... I approve the needed URLs").
+#   go.dev             the Go release files (`https://go.dev/dl/<file>`) and
+#                      the list of releases with their SHA-256
+#                      (`https://go.dev/dl/?mode=json`)
+#   dl.google.com      where go.dev sends a release download (`/go/<file>`).
+#                      Already listed above for Google's Maven repository;
+#                      this adds that one path.
+#   proxy.golang.org   the Go module proxy: scip-go's own source and
+#                      dependencies, and the modules a repository under
+#                      analysis requires
+#   sum.golang.org     the checksum database the `go` command verifies each
+#                      module against
+# SCOPE LIMIT, stated rather than left implicit: these hosts exactly,
+# read-only GET, to install the Go toolchain and scip-go and to load a
+# repository under analysis. The toolchain tarball is checked against the
+# SHA-256 go.dev publishes for it. Loading a Go module downloads the modules
+# it requires and, for a package that uses cgo, may run the C compiler and
+# pkg-config; it runs no script of the repository's, and `go generate` is
+# never run. Not listed, on
+# purpose: a private or alternative module proxy a repository configures
+# (GOPROXY, GOPRIVATE, GONOSUMDB), a version-control host a module is fetched
+# from directly when the proxy does not have it (succeeds only if that host
+# is listed; github.com is), and storage.googleapis.com. The host names were
+# written from Go's and scip-go's documentation before any could be opened:
+# a download that is redirected to a host not listed here stops there, and
+# the host goes back to the owner with what asked for it.
+- go.dev
+- proxy.golang.org
+- sum.golang.org
 
 ## Security advisories / CVEs
 - osv.dev
