@@ -94,6 +94,12 @@ def offers_path(environ: Env = None, home: Optional[Path] = None) -> Path:
     return social_dir(environ, home) / "offers.toml"
 
 
+def scheduled_failure_path(environ: Env = None, home: Optional[Path] = None) -> Path:
+    """The note a failed scheduled pull leaves (``lists.py``, SCHEDULED-PULL
+    FAILURES)."""
+    return social_dir(environ, home) / "scheduled-pull.toml"
+
+
 def relays_path(environ: Env = None, home: Optional[Path] = None) -> Path:
     """The relay list."""
     return social_dir(environ, home) / "relays.toml"

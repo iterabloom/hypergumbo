@@ -869,3 +869,52 @@ they sign for as long as each delegation holds.
   new work. A fetch that fails is still an error on stderr.
 - **Publishing is never scheduled.** `publish` and `evidence` have no such
   mode: what leaves the machine is offered to a person each time.
+
+### The project's records repository is offered; the timer stays the reader's (owner rulings, 2026-12-26)
+
+The offer of the project's key left a reader who said yes with nothing to
+fetch: no source ships, so they had to find a URL and add it. The owner asked
+"are we making every user a developer?" and ruled nine points, one at a time.
+
+- **Where.** `https://github.com/iterabloom/hypergumbo-records`, created by
+  the owner. Signed records only, at the paths a relay's mirror uses. The
+  project's agents do not push there; records are signed and pushed by the
+  owner.
+- **Empty first, and not offered while empty.** `lists.PROJECT_SOURCE_OFFERED`
+  is False until the first records are published: an offer that leads to an
+  empty repository teaches a reader that pulling does nothing. Turning it on
+  is one line, made with those records.
+- **One question, not two.** With the offer on, the first `social pull` at a
+  terminal asks once whether to follow the project and read its published
+  overlays from that URL. A yes writes one line in the follow list and one in
+  the source list; the existing commands show and remove both. A reader who
+  already follows the key and does not list the repository is asked about the
+  repository alone. A reader who declined the key is not asked.
+- **What this changes in section 5 and what it does not.** The project gets
+  no say over content: a record installs only if a key the reader follows
+  signed it, and a source can withhold or delay a record but not forge one; a
+  source whose history was rewritten is refused. It does become the default
+  place to fetch from for readers who said yes, and its host (GitHub) sees
+  their IP address and when they pull; with a timer, roughly when their
+  machine is on. The question says so. No relay address ships.
+- **Why GitHub.** An expedient default any other source can replace, chosen
+  so the larger questions are answered by a working implementation. Reading
+  over the onion router is not designed: `pull` is pinned to `https` and local paths,
+  nobody runs an onion mirror, and nothing here promises one.
+- **The whole repository is fetched.** The history is how a rewritten source
+  is told from a grown one. `pull` says in one line when a local copy passes
+  200 MB (`mirrors.LARGE_COPY_BYTES`); a smaller download is built when that
+  line is seen, not before.
+- **hypergumbo installs no timer.** Installing one would be the first write
+  outside hypergumbo's own folders and the first program left running after a
+  command ends, and would widen the security claims (a new write zone, a new
+  launch zone). `social schedule` prints the lines; the reader adds them.
+- **A failed scheduled pull is said once.** Under a timer the error lands in
+  the journal or in cron mail. The pull leaves a note in the reader's `social`
+  folder (the UTC day and one printable line of the reason); the next `social`
+  command a person runs at a terminal prints it once. A scheduled pull that
+  fetched everything empties it.
+- **Results that move are announced** (ruled, not built here): the first
+  analysis after new shared files arrived prints one line. It is core's line
+  about core's community tier, built with the count-and-id output for
+  community rows.

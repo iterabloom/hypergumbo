@@ -176,6 +176,16 @@ def mirror_git(*args: str, cwd: Optional[Path] = None, timeout: float = 300.0) -
     repository (``tool_path.neutral_directory``), so a path such a call names
     must be absolute.
 
+    NOTHING OF THE READER'S HOME REACHES IT. The configuration files are
+    switched off by name, and git is also given no home: it reads
+    ``$XDG_CONFIG_HOME/git/attributes`` (or ``~/.config/git/attributes``)
+    whatever the configuration says, and an attribute there can rewrite the
+    bytes of what it checks out. ``* text working-tree-encoding=UTF-16``
+    does: every record then reads "not a JSON document" and the pull
+    installs nothing. (A line-ending attribute does not: a record is one
+    line with no line feed.) A ``~/.netrc`` login for the source's host is
+    out of reach the same way.
+
     REFUSES, before anything is started: a first argument that is not one of
     :data:`MIRROR_GIT_SUBCOMMANDS` (so no option can come before the
     subcommand and undo :data:`GIT_SAFETY`, and nothing is pushed or
@@ -191,7 +201,8 @@ def mirror_git(*args: str, cwd: Optional[Path] = None, timeout: float = 300.0) -
             f"{', '.join(sorted(MIRROR_GIT_SUBCOMMANDS))}")
     git, env = outside_git(os.environ)
     env.update(GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1",
-               GIT_CONFIG_GLOBAL=os.devnull)
+               GIT_CONFIG_GLOBAL=os.devnull, HOME=neutral_directory())
+    env.pop("XDG_CONFIG_HOME", None)
     done = subprocess.run(  # noqa: S603  # nosec B603 - fixed argv, no shell
         [git, *GIT_SAFETY, *args],
         cwd=neutral_directory() if cwd is None else cwd, env=env, timeout=timeout,

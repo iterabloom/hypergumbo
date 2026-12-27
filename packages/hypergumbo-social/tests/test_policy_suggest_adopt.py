@@ -237,9 +237,11 @@ def test_adopt_installs_one_and_pull_keeps_it_until_unadopted(world, capsys, tmp
     code, out, _ = run(capsys, "pull", "--from-dir", str(tmp_path / "empty"))
     assert "0 removed" in out and "because" in out and "adopted (package:pypi" in out
     assert run(capsys, "unadopt", "abc")[0] == 2
-    assert run(capsys, "unadopt", sha[:8])[0] == 0
+    # Un-adopting removes the file at once; the next pull has nothing to remove.
+    code, out, _ = run(capsys, "unadopt", sha[:8])
+    assert code == 0 and out.count("removed   ") == 1
     code, out, _ = run(capsys, "pull", "--from-dir", str(tmp_path / "empty"))
-    assert "1 removed" in out
+    assert "0 removed" in out and "adopted (package:pypi" not in out
 
 
 def test_adopt_without_a_repo_and_of_a_nonmatching_repo(world, capsys, monkeypatch):

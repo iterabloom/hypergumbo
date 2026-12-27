@@ -228,13 +228,28 @@ def test_pull_installs_nothing_from_a_refused_key_and_removes_what_it_had(
     empty = str(tmp_path / "empty")
     run(capsys, "follow", author.public_key_hex)
     assert "1 installed" in run(capsys, "pull", "--from-dir", empty)[1]
-    run(capsys, "refuse", author.public_key_hex)
+    # Refusing removes what the key installed at once, and says which file.
+    code, out, _ = run(capsys, "refuse", author.public_key_hex)
+    assert code == 0 and out.count("removed   ") == 1 and _installed() == []
     code, out, _ = run(capsys, "pull", "--from-dir", empty)
     assert code == 0 and _installed() == []
-    assert "(signed by a key you refuse)" in out
-    assert "0 installed" in out and "1 from keys you refuse" in out
+    assert "0 installed" in out and "0 removed" in out and "1 from keys you refuse" in out
     # Not listed as evidence either: nothing of the key's is installed to list it under.
     assert "evidence " not in out
+
+
+def test_pull_removes_the_files_of_a_key_added_to_the_refused_list_by_hand(
+        world, capsys, tmp_path):
+    """The list is the reader's own file: a key written into it without the
+    command still has its files removed, by the next pull, which says why."""
+    author, witness, env = world
+    empty = str(tmp_path / "empty")
+    run(capsys, "follow", author.public_key_hex)
+    assert "1 installed" in run(capsys, "pull", "--from-dir", empty)[1]
+    lists.add_refused(refused_path(), author.public_key_hex)
+    code, out, _ = run(capsys, "pull", "--from-dir", empty)
+    assert code == 0 and _installed() == []
+    assert "(signed by a key you refuse)" in out and "1 removed" in out
 
 
 def test_pull_does_not_count_or_show_a_refused_witness(world, capsys, tmp_path):
@@ -244,9 +259,11 @@ def test_pull_does_not_count_or_show_a_refused_witness(world, capsys, tmp_path):
     policy_path().write_text(f'evidence_keys = ["{witness.public_key_hex}"]\n[[rule]]\n')
     code, out, _ = run(capsys, "pull", "--from-dir", empty)
     assert "1 installed" in out and "policy rule 1" in out and "evidence  " in out
-    run(capsys, "refuse", witness.public_key_hex)
+    # The witness's evidence was all that admitted the file: it goes at once.
+    code, out, _ = run(capsys, "refuse", witness.public_key_hex)
+    assert code == 0 and out.count("removed   ") == 1 and _installed() == []
     code, out, _ = run(capsys, "pull", "--from-dir", empty)
-    assert code == 0 and _installed() == [] and "1 removed" in out
+    assert code == 0 and _installed() == [] and "0 removed" in out
     run(capsys, "follow", author.public_key_hex)
     out = run(capsys, "pull", "--from-dir", empty)[1]
     assert "1 installed" in out and "evidence  " not in out

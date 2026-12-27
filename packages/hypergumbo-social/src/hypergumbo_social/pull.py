@@ -177,6 +177,8 @@ class PullReport:
     removed_withdrawn: List[Path] = field(default_factory=list)
     #: withdrawn files left in place because the reader vouched for them
     kept_vouched: List[Path] = field(default_factory=list)
+    #: the file names follow, adoption or policy admitted in this run
+    admitted: Set[str] = field(default_factory=set)
     #: (label, assertion hash) of every assertion now installed
     present: List[Tuple[str, str]] = field(default_factory=list)
     #: assertion hash -> why it is installed, for those no followed key signed
@@ -357,7 +359,7 @@ def install(
     envelopes: Mapping[Key, Envelope], followed: Set[str], home: Path,
     report: PullReport, extra: Optional[Mapping[str, str]] = None,
     remove: bool = True, refused: AbstractSet[str] = frozenset(),
-    withdrawn: AbstractSet[Key] = frozenset(),
+    withdrawn: AbstractSet[Key] = frozenset(), write: bool = True,
 ) -> PullReport:
     """Install, as community files in ``home``'s channels, the assertions of
     followed authors and those whose hash is in ``extra`` (hash -> why: the
@@ -398,6 +400,10 @@ def install(
             continue
         placed.add(sha)
         admitted.add(installed_name(envelope))
+        report.admitted.add(installed_name(envelope))
+        if not write:
+            # The caller asks only what the lists admit now (``report.admitted``).
+            continue
         if not trusted:
             report.because[sha] = extra[sha]
         if family not in families:

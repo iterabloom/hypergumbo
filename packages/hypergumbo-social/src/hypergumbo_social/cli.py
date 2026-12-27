@@ -84,10 +84,17 @@ def _parser() -> argparse.ArgumentParser:
     acc.add_argument("file", type=Path)
 
     f = sub.add_parser("follow", help="trust an author's overlays")
-    f.add_argument("key")
+    f.add_argument("key", nargs="?")
+    f.add_argument("--project", action="store_true",
+                   help="in place of KEY: put the question about the hypergumbo "
+                        "project again, whatever you answered before")
     f.add_argument("--label", default="", help="your own note about this author")
-    u = sub.add_parser("unfollow", help="stop trusting an author")
-    u.add_argument("key")
+    u = sub.add_parser("unfollow", help="stop trusting an author, and remove what "
+                                        "their key installed")
+    u.add_argument("key", nargs="?")
+    u.add_argument("--project", action="store_true",
+                   help="in place of KEY: stop following the hypergumbo project and "
+                        "stop reading its repository")
     sub.add_parser("following", help="list followed authors")
     rf = sub.add_parser("refuse", help="never install a key's overlays or count its "
                                        "evidence, whatever else says to")
@@ -310,7 +317,13 @@ def _refused() -> Set[str]:
     return {r.key for r in lists.read_refused(paths.refused_path())}
 
 
+def _one_of_key_or_project(args: argparse.Namespace) -> None:
+    if (args.key is None) != bool(args.project):
+        raise ValueError("give a KEY or --project, one of the two")
+
+
 def _cmd_follow(args: argparse.Namespace) -> int:
+    _one_of_key_or_project(args)
     if args.key.strip().lower() in _refused():
         raise lists.ListError(
             "that key is on your refused list; run `hypergumbo social unrefuse KEY` "
@@ -320,9 +333,86 @@ def _cmd_follow(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _remove_what_nothing_admits(of_key: Optional[str] = None) -> None:
+    """Remove, now, the installed files the reader's lists no longer admit,
+    and say each one.
+
+    WHY NOT AT THE NEXT PULL. Unfollowing, refusing and un-adopting used to
+    say "the next pull removes it". A pull that cannot fetch removes nothing,
+    and one with no source left stops before it looks: a reader who unfollowed
+    their only author and removed their only source kept that author's rows in
+    every analysis. The reader said the rows should stop counting; they stop
+    now.
+
+    WHICH FILES. Those ``pull`` would remove for the same lists: an installed
+    file whose record the local store holds and that follow, adoption and
+    policy no longer admit; and, for ``of_key``, a file its key signed whose
+    record the store no longer holds. A file whose record is not in the store
+    and that another key signed is left alone, since nothing here can say who
+    admits it, and so is a file whose author withdrew it, which ``pull``
+    judges."""
+    from hypergumbo_core.safety_zones import user_config_unlink
+
+    from .pull import (
+        PREFIX,
+        PullReport,
+        _still_community,
+        channel,
+        install,
+        installed_name,
+        standing,
+    )
+
+    stored, evidence = _stored()
+    followed = {f.key for f in lists.read_follows(paths.follows_path())}
+    refused, withdrawn = _refused(), _withdrawn()
+    home = paths.catalogue_home()
+    report = PullReport()
+    install(stored, followed, home, report,
+            _reasons(standing(stored, withdrawn, refused),
+                     standing(evidence, withdrawn, refused), followed, refused),
+            remove=False, refused=refused, withdrawn=withdrawn, write=False)
+    judged = {installed_name(e) for key, e in stored.items() if key not in withdrawn}
+    left = {installed_name(e) for key, e in stored.items() if key in withdrawn}
+    signed = f"{PREFIX}{of_key[:8]}--" if of_key else None
+    removed = 0
+    for family in accepted_families():
+        for path in sorted((home / str(channel(family))).glob(f"{PREFIX}*.yaml")):
+            theirs = signed is not None and path.name.startswith(signed)
+            if (path.name in report.admitted or path.name in left
+                    or not (path.name in judged or theirs)):
+                continue
+            vouched = not _still_community(path.read_text(encoding="utf-8"))
+            user_config_unlink(path, home)
+            removed += 1
+            _out(f"removed   {path}" + (" (you had vouched for it)" if vouched else ""))
+    if not removed:
+        _out("no installed file had to go")
+
+
 def _cmd_unfollow(args: argparse.Namespace) -> int:
-    lists.remove_follow(paths.follows_path(), args.key)
-    _out("unfollowed; the next pull removes their installed overlays")
+    _one_of_key_or_project(args)
+    if not args.project:
+        lists.remove_follow(paths.follows_path(), args.key)
+        _out("unfollowed")
+        _remove_what_nothing_admits(args.key.strip().lower())
+        return EXIT_OK
+    followed = any(f.key == lists.PROJECT_KEY
+                   for f in lists.read_follows(paths.follows_path()))
+    listed = any(s.url == lists.PROJECT_RECORDS_URL
+                 for s in lists.read_sources(paths.sources_path()))
+    if not followed and not listed:
+        _out("you do not follow the hypergumbo project and do not read its "
+             "repository; nothing changed")
+        return EXIT_OK
+    if followed:
+        lists.remove_follow(paths.follows_path(), lists.PROJECT_KEY)
+        _out("unfollowed the project's key")
+    if listed:
+        lists.remove_source(paths.sources_path(), lists.PROJECT_RECORDS_URL)
+        _out(f"no longer reading {lists.PROJECT_RECORDS_URL}")
+    _remove_what_nothing_admits(lists.PROJECT_KEY)
+    _out("`hypergumbo social follow --project` asks about the project again")
     return EXIT_OK
 
 
@@ -334,7 +424,8 @@ def _cmd_refuse(args: argparse.Namespace) -> int:
         lists.remove_follow(paths.follows_path(), key)
     _out(("refused" if new else "already refused")
          + ("; it is no longer followed" if unfollowed else "")
-         + "; the next pull removes what it installed and stops counting its evidence")
+         + "; its evidence is no longer counted")
+    _remove_what_nothing_admits(key)
     return EXIT_OK
 
 
@@ -694,24 +785,130 @@ def _offer_project_key(ask: Callable[[str], str]) -> None:
     reader does not refuse that key, and a person is at a terminal: a script,
     a pipe or an agent's shell is never asked, and nothing is remembered for
     them, so the person is still asked later. Why this is a question and not
-    a default: ``lists.py``, OFFERS."""
+    a default: ``lists.py``, OFFERS.
+
+    While ``lists.PROJECT_SOURCE_OFFERED`` is True the same question also
+    offers the project's records repository (one decision for the reader,
+    not two: owner's ruling, 2026-12-26), and a yes writes one line in the
+    follow list and one in the source list. A reader this question is not put
+    to may still be asked about the repository alone
+    (:func:`_offer_project_records`)."""
     follows, offers = paths.follows_path(), paths.offers_path()
-    if (lists.read_follows(follows)
-            or lists.OFFER_PROJECT_KEY in lists.read_offers(offers)
-            or lists.PROJECT_KEY in _refused() or not _is_terminal()):
+    if lists.PROJECT_KEY in _refused() or not _is_terminal():
+        return
+    answered = lists.read_offers(offers)
+    followed = lists.read_follows(follows)
+    url = lists.PROJECT_RECORDS_URL if lists.PROJECT_SOURCE_OFFERED else None
+    if followed or lists.OFFER_PROJECT_KEY in answered:
+        if url is not None:
+            _offer_project_records(ask, url, {f.key for f in followed}, answered)
         return
     _out("You follow no key yet, so pull installs nothing.")
+    _ask_about_project(ask, url)
+
+
+def _ask_about_project(ask: Callable[[str], str], url: Optional[str]) -> None:
+    """The question itself: the project's key, and with ``url`` its records
+    repository too. Records the answer and does what a yes says."""
+    follows, offers = paths.follows_path(), paths.offers_path()
     _out("The hypergumbo project signs its own catalogue additions with the key")
     _out(f"  {lists.PROJECT_KEY}")
+    if url is not None:
+        _out("and publishes them in the Git repository")
+        _out(f"  {url}")
     _out("Following it installs what that key, and the agents it delegates to, sign:")
     _out("as community files, which can add findings and never remove one.")
-    _out("This is asked once. `hypergumbo social follow KEY` and `unfollow KEY` "
-         "change it later.")
-    accepted = _confirm("Follow the project's key? [y/N] ", ask)
+    if url is None:
+        _out("This is asked once. `hypergumbo social follow KEY` and `unfollow KEY` "
+             "change it later.")
+        accepted = _confirm("Follow the project's key? [y/N] ", ask)
+    else:
+        for line in _RECORDS_COST:
+            _out(line)
+        _out("This is asked once. `hypergumbo social unfollow KEY` and "
+             "`hypergumbo social sources remove URL` undo a yes.")
+        accepted = _confirm(
+            f"Follow the hypergumbo project and read its published overlays from {url}? "
+            "[y/N] ", ask)
+        if accepted:
+            lists.add_source(paths.sources_path(), url, lists.PROJECT_LABEL)
+        lists.record_offer(offers, lists.OFFER_PROJECT_SOURCE, accepted)
     if accepted:
         lists.add_follow(follows, lists.PROJECT_KEY, lists.PROJECT_LABEL)
     lists.record_offer(offers, lists.OFFER_PROJECT_KEY, accepted)
-    _out("following the project's key" if accepted else "not followed")
+    again = ". `hypergumbo social follow --project` asks again"
+    if url is None:
+        _out("following the project's key" if accepted else f"not followed{again}")
+    else:
+        _out(f"following the project's key and reading {url}" if accepted
+             else f"not followed, and no source added{again}")
+
+
+#: What listing the project's repository costs the reader, said in the
+#: question that offers it.
+_RECORDS_COST = (
+    "A yes also lists that repository as a source, so each pull fetches it.",
+    "Its host then sees your IP address and when you pull. It does not see your",
+    "code, or which records you install: every reader fetches the whole repository.",
+)
+
+
+def _offer_project_records(ask: Callable[[str], str], url: str, followed: Set[str],
+                           answered: Dict[str, str]) -> None:
+    """Put, at most once, the question whether to list the project's records
+    repository, to a reader who already follows the project's key and does
+    not list it. A reader who was offered the key and said no is not asked:
+    they declined the project."""
+    if (lists.OFFER_PROJECT_SOURCE in answered or lists.PROJECT_KEY not in followed
+            or any(s.url == url for s in lists.read_sources(paths.sources_path()))):
+        return
+    _ask_about_project_records(ask, url)
+
+
+def _ask_about_project_records(ask: Callable[[str], str], url: str) -> None:
+    """The question about the repository alone. Records the answer and does
+    what a yes says."""
+    sources = paths.sources_path()
+    _out("You follow the hypergumbo project's key. It publishes what it signs in")
+    _out("the Git repository")
+    _out(f"  {url}")
+    for line in _RECORDS_COST:
+        _out(line.replace("A yes also lists", "A yes lists"))
+    _out("This is asked once. `hypergumbo social sources add URL` and "
+         "`sources remove URL` change it later.")
+    accepted = _confirm(f"Read the project's published overlays from {url}? [y/N] ", ask)
+    if accepted:
+        lists.add_source(sources, url, lists.PROJECT_LABEL)
+    lists.record_offer(paths.offers_path(), lists.OFFER_PROJECT_SOURCE, accepted)
+    _out(f"reading {url}" if accepted else
+         "no source added. `hypergumbo social follow --project` asks again")
+
+
+def _cmd_follow_project(ask: Callable[[str], str]) -> int:
+    """``follow --project``: put the question about the project again,
+    whatever was answered before. A reader who said no and thinks again needs
+    no 64-digit key and no URL (owner's ruling, 2026-12-26)."""
+    if not _is_terminal():
+        _err("`follow --project` asks a question: run it at a terminal. Nothing was "
+             "changed")
+        return EXIT_USAGE
+    if lists.PROJECT_KEY in _refused():
+        raise lists.ListError(
+            "the project's key is on your refused list; run `hypergumbo social "
+            f"unrefuse {lists.PROJECT_KEY}` first if you mean to trust it again")
+    url = lists.PROJECT_RECORDS_URL if lists.PROJECT_SOURCE_OFFERED else None
+    follows = any(f.key == lists.PROJECT_KEY
+                  for f in lists.read_follows(paths.follows_path()))
+    reads = url is None or any(s.url == url
+                               for s in lists.read_sources(paths.sources_path()))
+    if follows and reads:
+        _out("you already follow the project's key"
+             + (f" and read {url}" if url is not None else ""))
+    elif follows and url is not None:
+        _ask_about_project_records(ask, url)
+    else:
+        _ask_about_project(ask, url)
+    return EXIT_OK
 
 
 def _scheduled_report(report: Any, stored: Any, evidence: Any, withdrawn: Any,
@@ -737,6 +934,60 @@ def _scheduled_report(report: Any, stored: Any, evidence: Any, withdrawn: Any,
         _out(f"on record for {person[:8]}, who answers for new work above:")
         for line in lines:
             _out(f"  {line}")
+
+
+def _one_line(text: str, limit: int = 300) -> str:
+    """``text`` as one printable line of at most ``limit`` characters: what a
+    fetch failed with is partly the remote's own words."""
+    line = " ".join("".join(ch if ch.isprintable() else " " for ch in text).split())
+    return line if len(line) <= limit else line[:limit - 3] + "..."
+
+
+def _note_scheduled_fetch(failed: List[str]) -> None:
+    """After a scheduled pull's fetch: leave the note when a source could not
+    be fetched, empty it when every one could (``lists.py``, SCHEDULED-PULL
+    FAILURES). Best effort: the pull's own message and exit code already say
+    it, so a note that cannot be written changes nothing."""
+    from datetime import datetime, timezone
+
+    path = paths.scheduled_failure_path()
+    try:
+        if not failed:
+            lists.clear_scheduled_failure(path)
+            return
+        more = f" (and {len(failed) - 1} more)" if len(failed) > 1 else ""
+        lists.record_scheduled_failure(
+            path, datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+            _one_line(failed[0]) + more)
+    except OSError:  # pragma: no cover - a config folder that cannot be written
+        return
+
+
+def _announce_scheduled_failure() -> None:
+    """Say, once, to a person at a terminal, that the last scheduled pull
+    failed, then empty the note."""
+    if not _is_terminal():
+        return
+    path = paths.scheduled_failure_path()
+    noted = lists.read_scheduled_failure(path)
+    if noted is None:
+        return
+    day, reason = noted
+    _err(f"the last scheduled pull failed on {day}: {_one_line(reason)}")
+    _err("this is said once; `hypergumbo social pull --from-git` tries again now")
+    lists.clear_scheduled_failure(path)
+
+
+def _say_large_copy(mirrors: Any, result: Any) -> None:
+    """One line when the local copy of a fetched source has grown large
+    (``mirrors.LARGE_COPY_BYTES``)."""
+    if result.path is None:
+        return
+    size = mirrors.copy_bytes(result.path)
+    if size > mirrors.LARGE_COPY_BYTES:
+        _err(f"note: your copy of {result.url} takes {size // (1024 * 1024)} MB. A pull "
+             "keeps the whole repository with its history; hypergumbo has no smaller "
+             "download yet")
 
 
 def _scheduled_pull_allowed() -> Optional[bool]:
@@ -837,6 +1088,11 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
              "`hypergumbo social schedule on` allows them")
         return EXIT_USAGE
     report = PullReport()
+    # With the project's repository on offer the question comes BEFORE the
+    # fetch: a yes is what gives a first pull something to fetch.
+    offered_first = lists.PROJECT_SOURCE_OFFERED and not args.scheduled
+    if offered_first:
+        _offer_project_key(ask)
     if args.from_git:
         relays = lists.read_relays(paths.relays_path())
         sources = lists.read_sources(paths.sources_path())
@@ -846,13 +1102,20 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
                  "social relays add ADDRESS --mirror URL`")
             return EXIT_USAGE
         results, ok = mirrors.sync_all(relays, paths.cache_dir(), sources)
-        for result in results:
-            if result.path is None:
-                _err(f"could not fetch {result.url}: {result.detail}")
+        # One printable line each: part of it is the remote's own words.
+        failed = [_one_line(f"could not fetch {r.url}: {r.detail}", 500)
+                  for r in results if r.path is None]
+        for line in failed:
+            _err(line)
+        if args.scheduled:
+            _note_scheduled_fetch(failed)
         if not ok:
             _err("no mirror or source could be fetched; nothing installed")
             return EXIT_FAILED
         roots = [r.path for r in results if r.path is not None]
+        if not args.scheduled:
+            for result in results:
+                _say_large_copy(mirrors, result)
     else:
         roots = list(args.from_dir)
     retractions = merge(collect_retractions(root, report) for root in roots)
@@ -860,7 +1123,8 @@ def _cmd_pull(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
          merge(collect_evidence(root, report) for root in roots), retractions)
     stored, evidence = _stored()
     if not args.scheduled:
-        _offer_project_key(ask)
+        if not offered_first:
+            _offer_project_key(ask)
         _offer_scheduled_pull(ask)
     followed = {f.key for f in lists.read_follows(paths.follows_path())}
     refused = _refused()
@@ -1041,8 +1305,9 @@ def _cmd_unadopt(args: argparse.Namespace) -> int:
              "(give at least 8 hex digits)")
         return EXIT_USAGE
     lists.remove_adopted(paths.adopted_path(), matches[0].hash)
-    _out("unadopted; the next pull removes it unless you follow its author or your "
+    _out("unadopted; it stays installed only if you follow its author or your "
          "policy admits it")
+    _remove_what_nothing_admits()
     return EXIT_OK
 
 
@@ -1068,6 +1333,8 @@ def main(argv: Optional[List[str]] = None, ask: Callable[[str], str] = input) ->
     except SystemExit as exc:
         return int(exc.code or 0)
     try:
+        if not (args.cmd == "pull" and args.scheduled):
+            _announce_scheduled_failure()
         return _run(args, ask)
     except (IdentityError, lists.ListError, OverlayError, ValueError) as exc:
         _err(str(exc))
@@ -1111,6 +1378,8 @@ def _dispatch(args: argparse.Namespace, ask: Callable[[str], str]) -> int:
         return _cmd_evidence(args, ask)
     if args.cmd == "pull":
         return _cmd_pull(args, ask)
+    if args.cmd == "follow" and args.project and args.key is None:
+        return _cmd_follow_project(ask)
     handler = {
         "init": _cmd_init, "whoami": _cmd_whoami, "follow": _cmd_follow,
         "delegate": _cmd_delegate, "accept-delegation": _cmd_accept_delegation,

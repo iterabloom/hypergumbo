@@ -16,6 +16,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - A shared frameworks file for an unshipped framework switches on by package use, labelling only that package's names.
 - `social pull --scheduled` for a timer: off until allowed, quiet unless a contradicted key brings new work; `social schedule` prints the timer lines.
+- A scheduled pull that could not fetch is reported once, by the next `social` command run at a terminal.
+- `social pull` says in one line when a source's local copy passes 200 MB.
+- The first-pull question can offer the project's records repository with its key; switched off until records are published there.
+- `social follow --project` asks about the project again; `social unfollow --project` undoes a yes.
 - **`hypergumbo social`, a new optional package (`hypergumbo-social`, not released yet)** for sharing catalogue overlays without an account: `init` makes an ed25519 key, `publish` signs an overlay, with who produced it, the catalogue states it builds on and the publisher statement it is offered under, and sends it to the relays you list over your own onion router's SOCKS port (or writes it to a folder), and `pull` installs overlays from authors you follow, read from relays' git mirrors or a folder, into each family's `<family>.d/` channel at the `community` tier. The package also ships the relay program, `hypergumbo-social-relay`. Core never imports it, ships no relay address, and makes no network call; the README lists what goes over the network and when.
 - **The `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder.** A file names its target by its `id:` (frameworks) or `language:` key as well as by its file name, and a file that declares `provenance: community` only adds: its framework patterns join the definition instead of replacing it, and its rows never displace a shipped row or the user's own.
 - **Installed packages can add a `hypergumbo` subcommand** through the `hypergumbo.commands` entry-point group. Built-in commands always win, and only the named plugin is loaded.
@@ -24,6 +28,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - Many files in `frameworks.d` no longer slow every command: the folder is read once, not once per framework definition.
 - With a type backend, calls to methods `optparse.OptionParser`, `random.Random` and `selectors.DefaultSelector` inherit no longer withhold a verdict as unclassified.
+- `social pull` no longer rejects every record for a reader whose own Git attributes file re-encodes checked-out files; the fetch reads nothing from the home folder.
 - A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
 - The notice counting community I/O rows not applied works in one pass; a thousand pulled files no longer take minutes.
 - A SCIP index that writes positions in the typed range fields is read by every type backend, not scip-java alone.
@@ -43,6 +48,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Changed
 
 - The social README covers key files, retractions, the project-key offer and a key's record.
+- `social unfollow`, `refuse` and `unadopt` remove the files they stop admitting at once, not at the next pull.
 - **`dead-code-maybe` names what each community framework file you installed keeps alive.** For every file in `frameworks.d` that declares `provenance: community`, the output lists the callables reached only because that file is installed (`community_frameworks` in the JSON, schema 0.8.0; one line per file in the text view), and what those files keep alive together, which two files marking the same function would otherwise hide between them (`community_frameworks_together`). A wrong row that hides real dead code is easy to spot and remove.
 - **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes, and every name is still importable from `hypergumbo_core.cli`.
   - `run_survey` (and its alias `run_behavior_map`) is defined in `hypergumbo_core.commands.survey`.
