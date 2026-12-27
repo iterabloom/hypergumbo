@@ -1,0 +1,52 @@
+- op: create  # 4011
+  at: '2026-12-27T01:30:22Z'  # 4011
+  by: agent  # 4011
+  actor: jgstern_agent  # 4011
+  clock: 1  # 4011
+  nonce: '4011'  # 4011
+  data:  # 4011
+    kind: work_item  # 4011
+    title: "The onion router is called by its long name in every tracked file, outside names a file must spell to work"  # 4011
+    status: todo_hard  # 4011
+    priority: 2  # 4011
+    parent:  # 4011
+    tags:  # 4011
+    - docs  # 4011
+    - social  # 4011
+    isbefore: []  # 4011
+    duplicate_of: []  # 4011
+    not_duplicate_of: []  # 4011
+    pr_ref:  # 4011
+    description: "The repository refers to the onion router by its long name and never by its\nthree-letter short name.\n\nEXTENT (whole-word match, any case, measured on the pull-source worktree): 270 places.\ndocs 126 (ADR-0019 64, DEPLOYMENT.md 13, the I/O allowlist 8, the claims file 4,\nADR-0021 4, ADR-0069 3), the sharing package's source 37 and tests 17, deploy 10,\ntop-level tests 9, SECURITY.md 7 (generated from the claims file), the scheduled\nworkflow 6, core tests 5, scripts 5, CHANGELOG 2 (both under Unreleased), core source 2,\nthe tracker package 5.\n\nWHAT CHANGES\n- Prose, docstrings, comments and messages say \"the onion router\".\n- The send flag becomes --via-onion (no release holds the old spelling); the functions,\n  test names and the one test file named after it follow.\n- A shell variable of the same three letters in the scheduled workflow and\n  scripts/typed-self-map (it abbreviates test-only-reachability) and two environment\n  names in tests/test_typed_self_map.py get another name; so does a fixture crate name\n  in a core test.\n- A guard test fails on the short name anywhere in a tracked file outside the\n  exceptions below.\n\nWHAT DOES NOT CHANGE\n- A name stays only where a file must spell it to work when copied or run: the example\n  systemd unit's line that names the daemon's unit, the example configuration's paths,\n  the hand-run test-network script's check for the binaries, and the test-network\n  project's address. Typed instructions name no package or binary (\"install the onion\n  router from your system's packages\"), and prose names no product by the short name.\n  deploy's example configuration file is renamed.\n- Released changelog sections (2 places in the tracker package's changelog).\n\nNOT COVERED: tracker items (39 hold the short name: 11 titles, 38 descriptions, 12\ndiscussions) and the repository's history.\n\nCLOSE WHEN: on dev, the guard test passes and a whole-word, any-case search of the\ntracked files for the short name returns only the exceptions listed above, and the\ncommit message and pull request text hold neither the short name nor a reason or a\nsource for the rule."  # 4011
+    fields: {}  # 4011
+- op: update  # a0aa
+  at: '2026-12-27T02:08:03Z'  # a0aa
+  by: agent  # a0aa
+  actor: jgstern_agent  # a0aa
+  clock: 2  # a0aa
+  nonce: a0aa  # a0aa
+  set:  # a0aa
+    description: "The repository refers to the onion router by its long name and never by its\nthree-letter short name.\n\nWHAT CHANGES\n- Prose, docstrings, comments and messages say \"the onion router\".\n- The send flag becomes --via-onion (no release holds the old spelling).\n\nWHAT DOES NOT CHANGE\n- A name stays only where a file must spell it to work when copied or run: the example\n  systemd unit's line that names the daemon's unit, the example configuration's paths,\n  the hand-run test-network script's check for the binaries, and the test-network\n  project's address. Typed instructions name no package or binary (\"install the onion\n  router from your system's packages\"), and prose names no product by the short name.\n  deploy's example configuration file is renamed.\n\nNOT COVERED: tracker items (39 hold the short name: 11 titles, 38 descriptions, 12\ndiscussions) and the repository's history."  # a0aa
+- op: update  # f122
+  at: '2026-12-27T02:09:36Z'  # f122
+  by: agent  # f122
+  actor: jgstern_agent  # f122
+  clock: 3  # f122
+  nonce: f122  # f122
+  set:  # f122
+    title: "Prose, docstrings, comments and messages call the onion router by its long name, and the send flag is --via-onion"  # f122
+- op: update  # d0c7
+  at: '2026-12-27T03:26:34Z'  # d0c7
+  by: agent  # d0c7
+  actor: jgstern_agent  # d0c7
+  clock: 4  # d0c7
+  nonce: d0c7  # d0c7
+  set:  # d0c7
+    status: done  # d0c7
+- op: discuss  # 8d72
+  at: '2026-12-27T03:26:34Z'  # 8d72
+  by: agent  # 8d72
+  actor: jgstern_agent  # 8d72
+  clock: 5  # 8d72
+  nonce: 8d72  # 8d72
+  message: "Merged in PR #2823. Closed on the title's condition (the body has no CLOSE WHEN line).\n\nEVIDENCE, on dev after the merge:\n- Whole-word, any-case search of dev's tracked files for the short name (tracker data aside): 26 lines in 9 files. The item's exceptions: deploy/htrac-serve.service 1 (the unit line), deploy/onion-service.conf.example 4 (paths), the test-network script 1 (the check for the binaries). Released changelog: packages/hypergumbo-tracker/CHANGELOG.md 2. Not the onion router: .woodpecker/full-suite.yml 6, scripts/typed-self-map 4, tests/test_typed_self_map.py 2, packages/hypergumbo-core/tests/test_manifest_walk_symlink_cycle.py 5 (a fixture crate name). One test-data literal: packages/hypergumbo-social/tests/test_social_cli.py 1 (a made-up module name ending in the short name). No line of prose, docstring, comment or message is among them.\n- A wider search that also looks inside identifiers, file names and the configuration file's name: 55 lines in 16 files: the 26 above, the identifiers listed under NOT ASSERTED, the test-network tool's keyword and folder, that project's address (2), and one more released changelog line.\n- `hypergumbo social publish --help` and `hypergumbo social evidence dead-code --help` list --via-onion. The earlier spelling: `hypergumbo social publish x.yaml --family frameworks --applies-to convention:python` with the old flag exits 2 (\"one of the arguments --to-dir --via-onion is required\"), and with `--to-dir DIR` added exits 2, \"unrecognized arguments\", naming the old flag; nothing is written.\n\nWHAT STAYS, by the item's own exceptions: the example unit's line naming the daemon's unit (deploy/htrac-serve.service), the paths in deploy/onion-service.conf.example, the test-network script's check for the two binaries, and the test-network project's address (the script and the sharing package's README).\n\nNOT ASSERTED:\n- That identifiers use the long name. One function in the sharing package and its uses, two test names, one test file name, one shell variable in the test-network script and one test-data literal hold the short name.\n- Anything about three-letter names that are not the onion router: a shell variable in the scheduled workflow and scripts/typed-self-map with two environment names in its test, a fixture crate name in a core test, and a measured repository whose name begins with the same letters.\n- Released changelog sections (three lines in the tracker package's changelog), tracker items, and the repository's history.\n- No guard test holds the rule: new text can bring the short name back unnoticed.\n\nRESIDUAL: the test-network script's calls into the test-network tool spell that tool's own keyword and folder (six lines). They are not among the four exceptions the item lists; the script cannot run without them, so they stay. No item filed for the identifiers or a guard: the owner took both out of this item's body."  # 8d72

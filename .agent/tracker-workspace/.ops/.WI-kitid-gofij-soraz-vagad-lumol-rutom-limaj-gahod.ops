@@ -33,3 +33,18 @@
   clock: 3  # f17c
   nonce: f17c  # f17c
   message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # f17c
+- op: update  # bf1a
+  at: '2026-12-27T05:41:34Z'  # bf1a
+  by: agent  # bf1a
+  actor: jgstern_agent  # bf1a
+  clock: 4  # bf1a
+  nonce: bf1a  # bf1a
+  set:  # bf1a
+    status: done  # bf1a
+- op: discuss  # b585
+  at: '2026-12-27T05:41:35Z'  # b585
+  by: agent  # b585
+  actor: jgstern_agent  # b585
+  clock: 5  # b585
+  nonce: b585  # b585
+  message: "Merged in PR #2824. Closed on the CLOSE WHEN line, member by member (tests re-run on dev b944e7f93 after the merge).\n\n1. A launch that fails after the probe: test_a_launch_that_fails_after_the_probe_is_not_installed in the rust-analyzer, scip-python and scip-java packages' invoke tests (scip-typescript: test_a_binary_that_cannot_be_launched_is_not_installed) shows the package's \"not installed\" error. Each analyzer reports that error as a skip with the install steps: test_missing_binary_is_reported_as_dependency_unavailable (rust-analyzer), test_a_missing_binary_warning_carries_the_install_steps (scip-python), test_a_missing_launcher_is_a_skip_with_the_install_steps (scip-java).\n2. scip-java, exit 0 with no index: test_scip_java_analyzer.py::test_a_build_that_exits_zero_and_leaves_no_index_is_unreported.\n3. The tool's last output in the message: scip-python test_the_warning_carries_what_the_tool_printed_last (and the no-output control beside it); scip-typescript test_a_failed_run_is_retried_one_project_at_a_time, whose lines carry what the tool printed last; scip-java test_a_timeout_raises_with_what_was_captured and test_exit_zero_with_no_index_raises (with its no-output control); the helper, core's test_tool_output.py.\n4. A typed-range-only index: closed with WI-jusih-lumom-bizor-fofaz-hakud-jiluk-jarof-piris.\n\nNOT ASSERTED:\n- Any real run: no indexer was made to fail on a real project. Every test drives the launch through a stand-in runner.\n- For member 1, no single test goes from the failed launch to the skip reason in one step: one test shows the error raised, another that the analyzer reports that error as the named skip.\n- The other failure paths of the four packages (the item's own \"not checked\").\nRESIDUAL: none."  # b585

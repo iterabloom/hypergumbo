@@ -1,0 +1,38 @@
+- op: create  # 94da
+  at: '2026-12-26T22:35:52Z'  # 94da
+  by: agent  # 94da
+  actor: jgstern_agent  # 94da
+  clock: 1  # 94da
+  nonce: 94da  # 94da
+  data:  # 94da
+    kind: invariant  # 94da
+    title: "social pull rejects every record for a reader whose own Git attributes file converts line endings"  # 94da
+    status: violated  # 94da
+    priority: 2  # 94da
+    parent:  # 94da
+    tags:  # 94da
+    - social  # 94da
+    isbefore: []  # 94da
+    duplicate_of: []  # 94da
+    not_duplicate_of: []  # 94da
+    pr_ref:  # 94da
+    description: "REPRO (2026-12-26, dev 1e0825906; git 2.x on Linux):\n  mkdir -p home/.config/git && printf '* text eol=crlf\\n' > home/.config/git/attributes\n  HOME=$PWD/home GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git clone --quiet file://<a repository holding f.txt = \"a\\n\"> out\n  od -c out/f.txt   ->  a \\r \\n        (with HOME=/ and no XDG_CONFIG_HOME:  a \\n)\n\n`zones.mirror_git` starts the git that clones and fetches a source with the reader's whole environment: it switches the configuration FILES off (GIT_CONFIG_GLOBAL=/dev/null, GIT_CONFIG_NOSYSTEM=1) but leaves HOME and XDG_CONFIG_HOME. git reads `$XDG_CONFIG_HOME/git/attributes` (or `~/.config/git/attributes`) whatever the configuration says. A line there that converts line endings rewrites the bytes of every record file git checks out, so no record's signature verifies and `social pull --from-git` rejects all of them. It fails closed (nothing wrong is installed); the reader is told every record is rejected and not why.\n\nMECHANISM: the launch pins configuration by file name, not by taking the reader's home away. Same route, not reproduced: a `~/.netrc` login for the source's host (git's HTTP transport lets curl read it; it is sent when the host asks for a login).\n\nEXTENT: every `mirror_git` launch (clone, fetch, merge-base, reset): `social pull --from-git` and the relay's mirror. NOT CHECKED: Windows and macOS (where the attributes file lives); environment-supplied configuration (GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n, GIT_ASKPASS, GIT_SSL_NO_VERIFY, http_proxy), which the launch also inherits.\n\nFIX WRITTEN, not merged: branch jgstern-agent/feat/social-project-source-offer gives that git HOME=<the neutral directory> and no XDG_CONFIG_HOME, with a test whose control arm shows the rewritten bytes.\n\nCLOSE WHEN: a test clones a source through `mirrors.sync_mirror` with such an attributes file in the reader's home and the record's bytes are unchanged, with a control arm that shows plain git changing them."  # 94da
+    fields:  # 94da
+      statement: "The git that fetches a source reads nothing from the reader's home directory."  # 94da
+      root_cause: "zones.mirror_git switches git's configuration files off by name and leaves HOME and XDG_CONFIG_HOME, so git still reads the reader's global attributes file (and curl their .netrc)."  # 94da
+- op: update  # 712b
+  at: '2026-12-26T22:40:52Z'  # 712b
+  by: agent  # 712b
+  actor: jgstern_agent  # 712b
+  clock: 2  # 712b
+  nonce: 712b  # 712b
+  set:  # 712b
+    priority: 3  # 712b
+    title: "social pull rejects every record for a reader whose own Git attributes file re-encodes checked-out files"  # 712b
+- op: discuss  # 02c6
+  at: '2026-12-26T22:40:52Z'  # 02c6
+  by: agent  # 02c6
+  actor: jgstern_agent  # 02c6
+  clock: 3  # 02c6
+  nonce: 02c6  # 02c6
+  message: "CORRECTION 2026-12-26 22:55Z, by the filer. The title and the repro above overstate the defect. I tested with a text file (\"a\\n\"), not with a record. Tested since with a real signed record (793 bytes, canonical JSON, ONE line, no line feed), cloned by plain git with each attributes line in the reader's home:\n  * text eol=crlf                          -> bytes unchanged, parses and verifies. NOT AFFECTED.\n  * ident                                  -> bytes unchanged, parses and verifies. NOT AFFECTED (a payload holding \"$Id$\" not tried).\n  * text working-tree-encoding=UTF-16      -> bytes changed, REJECTED: \"not a JSON document\". AFFECTED.\nSo: a reader whose own Git attributes file RE-ENCODES checked-out files gets every record rejected; a line-ending attribute does nothing to a record. That is a rare setting. Fails closed in every case. The statement (the git that fetches reads nothing from the reader's home) and the fix on the branch stand; the branch's test now uses the UTF-16 line as its control. Priority lowered to P3."  # 02c6

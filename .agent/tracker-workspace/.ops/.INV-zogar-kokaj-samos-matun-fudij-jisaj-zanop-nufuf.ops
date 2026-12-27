@@ -1,0 +1,23 @@
+- op: create  # 4a4a
+  at: '2026-12-26T22:29:22Z'  # 4a4a
+  by: agent  # 4a4a
+  actor: jgstern_agent  # 4a4a
+  clock: 1  # 4a4a
+  nonce: 4a4a  # 4a4a
+  data:  # 4a4a
+    kind: invariant  # 4a4a
+    title: "A method called on multiprocessing.Process() gets no edge from scip-python, so join and is_alive stay on an unclassified module"  # 4a4a
+    status: violated  # 4a4a
+    priority: 3  # 4a4a
+    parent:  # 4a4a
+    tags:  # 4a4a
+    - catalogue  # 4a4a
+    - scip_python  # 4a4a
+    isbefore: []  # 4a4a
+    duplicate_of: []  # 4a4a
+    not_duplicate_of: []  # 4a4a
+    pr_ref:  # 4a4a
+    description: "OBSERVED 2026-12-26 (dev 1e0825906 and the branch that fixes INV-ratur, same result), scip-python on:\n\n  import multiprocessing\n  def work(): return 1\n  def main():\n      p = multiprocessing.Process(target=work)\n      p.start(); p.join()\n      return p.is_alive()\n\n  hypergumbo verify-claims (no-net-send) -> inconclusive, exit 4: \"launches an external program at 1 call site(s) (multiprocessing.Process.start) ... and it makes calls into 1 module(s) that no catalogue row classifies (multiprocessing)\".\n\nThe survey holds three edges from main with origin [python] to python:multiprocessing.Process:0-0:{start,join,is_alive}:external_symbol, and ONE edge with origin [scip] (the reference to work). scip_python ran (analysis_runs: edges_emitted 1, no silence reason). So for these three method calls the type backend contributed nothing and the syntax producer's label stands; `join` and `is_alive` land on the module slot `multiprocessing`, which no row classifies, and the type-keyed completeness entries (multiprocessing.Process, and multiprocessing.process.BaseProcess added for INV-ratur) are not consulted for them.\n\nMECHANISM: NOT ESTABLISHED. Two candidates, neither checked: (a) scip-python's index has no occurrence, or an occurrence the translation drops, for a method called on an instance of a class the package re-exports through an assignment (typeshed: multiprocessing.Process is context.Process); (b) the translation makes an edge only when the callee symbol resolves to something it can label, and drops this one. The recorded index of the trial is not kept; re-run with HYPERGUMBO_SCIP_PYTHON=1 on ~/hg_wt_scratch/ratur_trials/process.\n\nEXTENT: one program. NOT CHECKED: other re-exported stdlib classes (multiprocessing.Queue, Pool, Lock; concurrent.futures; asyncio), whether the syntax-labelled slot should be `multiprocessing.Process` (the receiver's inferred type) and so reach the type-keyed entry without a backend.\n\nCLOSE WHEN: that program's verify-claims no-net-send verdict no longer names `multiprocessing` as an unclassified module (the launch caveat for Process.start may remain), and the mechanism is written here."  # 4a4a
+    fields:  # 4a4a
+      statement: "With a type backend on, a call to a method of a standard-library class instance is labelled at a class a catalogue entry can vouch for."  # 4a4a
+      root_cause: "Not established: see the description's two candidates (the index holds no usable occurrence for a method on a re-exported class, or the translation drops it)."  # 4a4a

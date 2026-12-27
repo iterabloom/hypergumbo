@@ -1,0 +1,20 @@
+- op: create  # b529
+  at: '2026-12-27T05:40:23Z'  # b529
+  by: agent  # b529
+  actor: jgstern_agent  # b529
+  clock: 1  # b529
+  nonce: b529  # b529
+  data:  # b529
+    kind: work_item  # b529
+    title: "Each place core names every type backend outside the eight tables a test holds is read for a list a new backend must join"  # b529
+    status: todo_hard  # b529
+    priority: 3  # b529
+    parent:  # b529
+    tags:  # b529
+    - backends  # b529
+    isbefore: []  # b529
+    duplicate_of: []  # b529
+    not_duplicate_of: []  # b529
+    pr_ref:  # b529
+    description: "RESIDUAL of WI-zakiv-rokit-kujih-ranas-pabah-rajok-subol-zitut, whose test holds eight tables to the analyzer registry: backend_selection.BACKEND_NAMES, the clauses of backend_selection.resolved_backend_set, commands/backends.BACKEND_CHOICES and _BACKEND_LANGUAGES, backend_install.BACKENDS (the keys of SIZES_MB), install_steps.steps_by_hand, and the two dictionaries of backend_presence (has_package, has_program).\n\nNOT SWEPT. Eighteen files under packages/hypergumbo-core/src/hypergumbo_core name all four type backends (grep on dev b944e7f93 for the four names in either spelling). Five hold the tables above. The other thirteen were not read for whether they hold a list or a per-backend clause a new backend must join: cli.py (the per-backend blocks that check a backend is present before a run), cli_parser.py (help texts), user_config.py (the `backends.*` keys), commands/survey.py, tool_probe.py, tool_path.py, tool_output.py, safety_zones.py, scip/__init__.py, scip/edges.py, linkers/type_hierarchy.py, linkers/inherited_calls.py, __init__.py. Also not read: backend_consent.py and backend_trust.py, which list the backends that run the repository's code (two of the four).\n\nWHY IT MATTERS. A new backend left off a list fails no test. The costly case, the results-cache key, is held (resolved_backend_set). What the others would cost is not known until they are read.\n\nCLOSE WHEN: each of the files above is read and, for each list or per-backend clause found, either test_backend_name_tables.py holds it to the registry (shown able to fail by removing one name) or a line here says why a new backend need not join it."  # b529
+    fields: {}  # b529
