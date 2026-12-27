@@ -310,7 +310,9 @@ class TestInheritedCallsDeclaresItsWalkers:
             "groovy", "java", "javascript", "kotlin", "lua", "objc", "ocaml",
             "perl", "php", "python", "qml", "r", "ruby", "rust",
             "rust_analyzer",  # WI-juzig: rust's second producer
-            "scala", "scip_java",  # java's and kotlin's second producer
+            "scala",
+            "scip_go",  # go's second producer
+            "scip_java",  # java's and kotlin's second producer
             "scip_python",  # WI-nanom: python's second producer
             "scip_typescript",  # javascript's and typescript's second producer
             "swift",

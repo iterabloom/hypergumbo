@@ -58,6 +58,7 @@ from hypergumbo_core.backend_selection import (
     RUST_ANALYZER_ENV_VAR,
     SCIP_JAVA_ENV_VAR,
     SCIP_PYTHON_ENV_VAR,
+    SCIP_GO_ENV_VAR,
     SCIP_TYPESCRIPT_ENV_VAR,
 )
 from hypergumbo_core.cli import run_behavior_map
@@ -217,14 +218,14 @@ def _backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the opt-in backends OFF for every survey here.
 
     The counts are the corpus's under the tree-sitter analyzers, and must not
-    depend on whether ``scip-typescript`` or ``scip-python`` is on ``PATH``,
+    depend on whether ``scip-typescript``, ``scip-python`` or ``scip-go`` is on ``PATH``,
     a user's ``config.toml`` turns one on, or a trust grant enables
     rust-analyzer or scip-java. An environment variable set to anything not truthy is a
     decision, and the environment tier outranks the config tiers and the
     trust store (``backend_selection._resolve_env_tier``).
     """
     for variable in (SCIP_TYPESCRIPT_ENV_VAR, SCIP_PYTHON_ENV_VAR, RUST_ANALYZER_ENV_VAR,
-                     SCIP_JAVA_ENV_VAR):
+                     SCIP_JAVA_ENV_VAR, SCIP_GO_ENV_VAR):
         monkeypatch.setenv(variable, "0")
 
 
@@ -250,7 +251,7 @@ def test_every_backend_environment_variable_reads_off_here() -> None:
 
     variables = {value for name, value in vars(backend_selection).items()
                  if name.endswith("_ENV_VAR")}
-    assert len(variables) >= 4, "reach: the backends' variables are found"
+    assert len(variables) >= 5, "reach: the backends' variables are found"
     assert {variable: os.environ.get(variable) for variable in variables} == dict.fromkeys(
         variables, "0")
 

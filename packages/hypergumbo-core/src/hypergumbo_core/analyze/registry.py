@@ -657,8 +657,8 @@ def config_optin_backends() -> frozenset[str]:
     """Names of the opt-in backends a CONFIG tier may enable (ADR-0045 ruling 5).
 
     An alternative arm (:data:`ALTERNATIVE_BACKENDS`) that declares
-    ``executes_analysed_code=False`` — scip-python (WI-nanom), scip-typescript
-    — is a preference: ``[backends] <name> = true`` in a config tier turns it
+    ``executes_analysed_code=False`` — scip-python (WI-nanom), scip-typescript,
+    scip-go — is a preference: ``[backends] <name> = true`` in a config tier turns it
     on; the project tier may not carry the key of one that declares
     ``starts_programs_in_project`` (:func:`backends_starting_programs_in_project`). The
     executing ones are :func:`backends_executing_analysed_code` and belong to

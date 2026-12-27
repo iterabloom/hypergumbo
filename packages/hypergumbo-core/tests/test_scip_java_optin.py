@@ -23,6 +23,7 @@ from hypergumbo_core.backend_selection import (
     RUST_ANALYZER_ENV_VAR,
     SCIP_JAVA_ENV_VAR,
     SCIP_PYTHON_ENV_VAR,
+    SCIP_GO_ENV_VAR,
     SCIP_TYPESCRIPT_ENV_VAR,
     resolve_rust_analyzer_optin,
     resolve_scip_java_optin,
@@ -50,11 +51,11 @@ from hypergumbo_core.scip_java_install import (
 )
 
 ENV = SCIP_JAVA_ENV_VAR
-#: The scip-typescript backend is on by default and this machine may have its
-#: binary: a test of this arm's resolved set, which passes ``environ`` itself
-#: (so no conftest pin reaches it), turns that backend off, so that what it
-#: asserts does not depend on what is installed where it runs.
-TS_OFF = {SCIP_TYPESCRIPT_ENV_VAR: "0"}
+#: The scip-typescript and scip-go backends are on by default and this machine
+#: may have their binaries: a test of this arm's resolved set, which passes
+#: ``environ`` itself (so no conftest pin reaches it), turns those backends off,
+#: so that what it asserts does not depend on what is installed where it runs.
+TS_AND_GO_OFF = {SCIP_TYPESCRIPT_ENV_VAR: "0", SCIP_GO_ENV_VAR: "0"}
 HOME = Path("/home/u")
 LOCAL_BIN_ON_PATH = {"PATH": "/usr/bin:/home/u/.local/bin"}
 
@@ -326,11 +327,11 @@ class TestTheTrustGrant:
 class TestTheResolvedBackendSet:
     def test_it_names_the_arm_when_it_will_run(self, tmp_path: Path) -> None:
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"},
+            repo_root=tmp_path, environ={ENV: "1", **TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"},
             is_scip_java_available=lambda: True,
         ) == ("scip_java",)
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"},
+            repo_root=tmp_path, environ={ENV: "1", **TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"},
             is_scip_java_available=lambda: False,
         ) == ()
 
@@ -341,9 +342,9 @@ class TestTheResolvedBackendSet:
 
         monkeypatch.setattr(install, "is_scip_java_available", lambda **_: True)
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", **TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}) == ("scip_java",)
+            repo_root=tmp_path, environ={ENV: "1", **TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}) == ("scip_java",)
         monkeypatch.setattr(install, "is_scip_java_available", lambda **_: False)
-        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}) == ()
+        assert resolved_backend_set(repo_root=tmp_path, environ={ENV: "1", **TS_AND_GO_OFF, "HYPERGUMBO_SCIP_PYTHON": "0"}) == ()
 
 
 class TestTheProbes:

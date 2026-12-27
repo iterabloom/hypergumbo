@@ -20,6 +20,7 @@ import pytest
 
 from hypergumbo_core.backend_selection import (
     RUST_ANALYZER_ENV_VAR,
+    SCIP_GO_ENV_VAR,
     SCIP_PYTHON_ENV_VAR,
     SCIP_TYPESCRIPT_ENV_VAR,
     resolve_scip_python_optin,
@@ -147,7 +148,7 @@ class TestOnByDefault:
 
 class TestTheResolvedBackendSet:
     def test_it_names_the_arm_when_it_will_run(self, tmp_path: Path) -> None:
-        env = {RUST_ANALYZER_ENV_VAR: "1", SCIP_PYTHON_ENV_VAR: "1", ENV: "1"}
+        env = {RUST_ANALYZER_ENV_VAR: "1", SCIP_PYTHON_ENV_VAR: "1", ENV: "1", SCIP_GO_ENV_VAR: "0"}
         probes = {"is_available": lambda: True, "is_scip_python_available": lambda: True}
         assert resolved_backend_set(
             repo_root=tmp_path, environ=env, is_scip_typescript_available=lambda: True, **probes,
@@ -161,7 +162,7 @@ class TestTheResolvedBackendSet:
             raise AssertionError("probed a backend nobody enabled")
 
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "0", SCIP_PYTHON_ENV_VAR: "0"}, is_available=never,
+            repo_root=tmp_path, environ={ENV: "0", SCIP_PYTHON_ENV_VAR: "0", SCIP_GO_ENV_VAR: "0"}, is_available=never,
             is_scip_python_available=never, is_scip_typescript_available=never,
         ) == ()
 
@@ -172,7 +173,7 @@ class TestTheResolvedBackendSet:
         def never() -> bool:
             raise AssertionError("probed a backend nobody enabled")
 
-        env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg"), SCIP_PYTHON_ENV_VAR: "0"}
+        env = {"XDG_CONFIG_HOME": str(tmp_path / "xdg"), SCIP_PYTHON_ENV_VAR: "0", SCIP_GO_ENV_VAR: "0"}
         repo = tmp_path / "repo"
         repo.mkdir()
         assert resolved_backend_set(
@@ -191,10 +192,10 @@ class TestTheResolvedBackendSet:
 
         monkeypatch.setattr(install, "is_scip_typescript_available", lambda **_: True)
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", SCIP_PYTHON_ENV_VAR: "0"}) == ("scip_typescript",)
+            repo_root=tmp_path, environ={ENV: "1", SCIP_PYTHON_ENV_VAR: "0", SCIP_GO_ENV_VAR: "0"}) == ("scip_typescript",)
         monkeypatch.setattr(install, "is_scip_typescript_available", lambda **_: False)
         assert resolved_backend_set(
-            repo_root=tmp_path, environ={ENV: "1", SCIP_PYTHON_ENV_VAR: "0"}) == ()
+            repo_root=tmp_path, environ={ENV: "1", SCIP_PYTHON_ENV_VAR: "0", SCIP_GO_ENV_VAR: "0"}) == ()
 
 
 class TestTheInstallSteps:

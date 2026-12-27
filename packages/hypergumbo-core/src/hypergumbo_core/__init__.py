@@ -63,7 +63,8 @@ Submodules
 - ``audit_findings`` — verdict-table loader for per-axis audits
 - ``scip`` — SCIP protobuf shim shared with
   ``hypergumbo-lang-rust-analyzer``, ``hypergumbo-lang-scip-python``,
-  ``hypergumbo-lang-scip-typescript`` and ``hypergumbo-lang-scip-java``
+  ``hypergumbo-lang-scip-typescript``, ``hypergumbo-lang-scip-go`` and
+  ``hypergumbo-lang-scip-java``
 
 Version Note
 ------------

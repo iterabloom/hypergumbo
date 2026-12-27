@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Availability probes: ask a backend's tool ``--version`` where the analysed repository cannot choose the tool.
 
-Every backend has a binary probe -- rust-analyzer, scip-python, scip-java and
-scip-typescript -- and a default run makes at least one of them: the
+Every backend has a binary probe -- rust-analyzer, scip-python, scip-java,
+scip-typescript and scip-go -- and a default run makes at least one of them: the
 partial-install warning asks whether rust-analyzer answers on every
-``survey`` and ``sketch``, and scip-typescript, on by default, is asked on
-every run. A probe launches a program of the user's, so it must not be able
+``survey`` and ``sketch``, and scip-python, scip-typescript and scip-go, on by
+default, are asked on every run. A probe launches a program of the user's, so it must not be able
 to launch one of the repository's instead. Three things on an ordinary
 machine let it, when the probe runs from hypergumbo's own working directory
 (often the repository) with hypergumbo's own ``PATH``:
@@ -71,8 +71,8 @@ the user's own global one (asdf's ``~/.tool-versions``, rustup's default),
 which are the user's or the administrator's choices.
 
 Each install module keeps what is its own: the tool's name, its timeout
-(scip-java's JVM gets 60 s, the rest 5 s), and scip-typescript's ``node``
-check and per-process cache.
+(scip-java's JVM gets 60 s, the rest 5 s), scip-typescript's ``node`` check
+and scip-go's ``go`` check, and the per-process cache those two keep.
 """
 from __future__ import annotations
 

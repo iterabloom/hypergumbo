@@ -253,7 +253,7 @@ def test_a_command_that_meets_a_broken_file(
 
     for name in ("CACHE", "DATA", "STATE"):
         monkeypatch.setenv(f"XDG_{name}_HOME", str(tmp_path / name.lower()))
-    for backend in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_JAVA"):
+    for backend in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_GO", "SCIP_JAVA"):
         monkeypatch.setenv(f"HYPERGUMBO_{backend}", "0")
     repo = tmp_path / "repo"
     repo.mkdir()

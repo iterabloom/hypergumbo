@@ -14,7 +14,7 @@ from .output import _write_out_file
 
 
 BACKEND_CHOICES: tuple[str, ...] = (
-    "tree-sitter", "rust-analyzer", "scip-python", "scip-typescript", "scip-java",
+    "tree-sitter", "rust-analyzer", "scip-python", "scip-typescript", "scip-go", "scip-java",
 )
 """The values ``--backend`` accepts: the root parser's ``choices=`` and the
 pre-scan's validation read this one tuple, so they cannot drift apart."""
@@ -22,7 +22,7 @@ pre-scan's validation read this one tuple, so they cannot drift apart."""
 
 #: What the built-in analyzer reads in a backend's place.
 _BACKEND_LANGUAGES = {
-    "scip-python": "Python", "scip-typescript": "TypeScript and JavaScript",
+    "scip-python": "Python", "scip-typescript": "TypeScript and JavaScript", "scip-go": "Go",
     "scip-java": "Java and Kotlin", "rust-analyzer": "Rust",
 }
 

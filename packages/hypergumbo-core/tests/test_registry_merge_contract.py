@@ -341,7 +341,7 @@ class TestEveryProducerDeclaresTheOriginItsRecordsCarry:
         for name in ("rust", "javascript", "svelte", "vue"):
             assert reg[name].emits_origin is None
         declared = {a.name for a in reg.values() if a.emits_origin is not None}
-        assert declared == {"rust_analyzer", "scip_python", "scip_typescript", "scip_java"}
+        assert declared == {"rust_analyzer", "scip_python", "scip_typescript", "scip_go", "scip_java"}
 
     def test_every_declared_origin_is_a_known_pass_id(self) -> None:
         """A declaration may not invent a vocabulary. The value has to be one
