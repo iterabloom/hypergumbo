@@ -82,6 +82,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - The installed-backends job installs scip-go and asks it about a sample.
 - Tests hold that no marker placed in a shared file reaches 24 commands' output, that three social invariants hold as properties (community rows never clean a verdict, rounded counts, refused keys), and that hypergumbo's own I/O overlay names each library class as the typed map labels it.
 - CI's core-file report names the pipeline's module.
+- Docstring and comment audits: 72 wrong claims corrected and 13 omissions filled in module docstrings, and history distilled into present-tense rules in 10 files.
 
 ## [11.5.2] - 2026-12-22
 
