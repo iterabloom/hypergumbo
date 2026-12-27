@@ -28,9 +28,11 @@ them, so installing an optional package can only ever add commands.
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from importlib.metadata import entry_points
-from typing import Callable, Collection, FrozenSet, List, Optional, Sequence
+from pathlib import PurePath
+from typing import Callable, Collection, FrozenSet, Iterable, List, Optional, Sequence, Union
 
 __all__ = ["GROUP", "installed_commands", "plugin_command", "vouch_hint"]
 
@@ -73,18 +75,45 @@ def installed_commands() -> FrozenSet[str]:
 _VOUCH_COMMAND = ("social", "vouch")
 
 
-def vouch_hint() -> str:
+#: The name a pull gives a file it installs: two digits, the word, the first
+#: eight hex digits of the author's key and of the assertion's hash. The last
+#: group is the id the vouch command takes. Both are hex hypergumbo computed,
+#: so a command built from one holds no text of the file's author.
+_PULLED_NAME = re.compile(r"\A\d\d-social--[0-9a-f]{8}--([0-9a-f]{8})\.ya?ml\Z")
+
+#: How many whole commands a hint spells out before it counts the rest.
+_COMMANDS_SHOWN = 3
+
+
+def vouch_hint(files: Iterable[Union[str, PurePath]] = ()) -> str:
     """One sentence naming the command that vouches for a pulled file, or
     ``""`` when no installed package registered it.
 
     A message that tells the reader to vouch for a community file appends
     this, so a reader who has the command is told of it and a reader who
-    has not is never pointed at a command that does not exist."""
+    has not is never pointed at a command that does not exist.
+
+    ``files`` are the names (or paths) of the files the message is about.
+    For each one a pull installed, the sentence holds the whole command, id
+    included, so the reader copies it instead of looking the id up; past
+    :data:`_COMMANDS_SHOWN` of them it says how many more there are and
+    which command lists them. With no pulled file among them it names the
+    command alone."""
     word, subcommand = _VOUCH_COMMAND
     if word not in installed_commands():
         return ""
-    return (f" For a file a pull installed, `hypergumbo {word} {subcommand}` shows "
-            "its rows and does it for you.")
+    ids = sorted({
+        match[1] for name in files
+        if (match := _PULLED_NAME.match(PurePath(str(name)).name))
+    })
+    if not ids:
+        return (f" For a file a pull installed, `hypergumbo {word} {subcommand}` shows "
+                "its rows and does it for you.")
+    shown = ", ".join(f"`hypergumbo {word} {subcommand} {ident}`" for ident in ids[:_COMMANDS_SHOWN])
+    more = len(ids) - _COMMANDS_SHOWN
+    rest = (f", and {more} more (`hypergumbo {_LISTING_COMMAND[0]} {_LISTING_COMMAND[1]}` lists them)"
+            if more > 0 else "")
+    return f" To see a pulled file's rows and vouch for it: {shown}{rest}."
 
 
 #: The command that lists the catalogue files a pull installed.

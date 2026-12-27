@@ -239,6 +239,28 @@ def test_the_note_names_the_file_and_no_text_from_it(home: Path) -> None:
     assert "`hypergumbo catalog-inventory --guide`" in note
 
 
+def test_the_note_gives_the_whole_command_for_the_file_behind_the_token(
+    home: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reader copies one command to see the rows behind a token. Its id is
+    hex from the file's own name, which a pull made: no text of the author."""
+    from hypergumbo_core import plugin_commands as pc
+
+    class Entry:
+        name = "social"
+
+    monkeypatch.setattr(pc, "entry_points", lambda group: [Entry()])
+    pc.installed_commands.cache_clear()
+    try:
+        _pulled(home, f"signatures:\n  copy.copy: {MARK}\n")
+        _pulled(home, "signatures:\n  zz.open: zz.Other\n", name="00-social--aaaaaaaa--cccccccc.yaml")
+        note = "\n".join(ls.community_type_note({ls.community_token(MARK)}))
+        assert "`hypergumbo social vouch bbbbbbbb`" in note and "ZQM7X" not in note
+        assert "cccccccc" not in note, "a file that hides no name of this output is not brought up"
+    finally:
+        pc.installed_commands.cache_clear()
+
+
 def test_the_two_commands_that_print_a_token_print_the_note_after_it(
         home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
     """``io-boundaries`` and ``verify-claims`` on a repository whose one

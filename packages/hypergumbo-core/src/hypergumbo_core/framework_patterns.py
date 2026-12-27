@@ -1605,7 +1605,7 @@ def _channel_community_def(path: Path, data: "dict[str, Any]") -> FrameworkPatte
         "of a community file may extract only path and method, and state no "
         "literal text but an HTTP verb. To use the file in full, read it and "
         "delete its `provenance: community` line: it is then yours."
-        + vouch_hint(),
+        + vouch_hint([path]),
         UserWarning, stacklevel=2)
     return dataclasses.replace(definition, patterns=kept)
 

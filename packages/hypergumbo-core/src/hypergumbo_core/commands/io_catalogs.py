@@ -597,7 +597,7 @@ def _warn_community_overlays(paths: "Iterable[Path]") -> "list[Path]":
             f"⚠  {len(named)} I/O overlay(s) declare provenance: community: "
             f"{', '.join(described)}. Their rows can add a detection but never "
             f"count as examined. To vouch for a file, delete its "
-            f"`provenance: community` line.{vouch_hint()}",
+            f"`provenance: community` line.{vouch_hint(named)}",
             file=sys.stderr,
         )
         for line in withheld_lines:
