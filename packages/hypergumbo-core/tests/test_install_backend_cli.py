@@ -55,6 +55,14 @@ def test_it_installs_what_is_named_once_and_says_what_changes(installer: Install
     assert capsys.readouterr().out.startswith("rust-analyzer: installed.")
 
 
+def test_scip_go_is_installed_and_used_without_asking(installer: Installer, capsys) -> None:
+    assert cli.main(["install-backend", "scip-go"]) == 0
+    assert installer.asked == ["scip-go"]
+    out = capsys.readouterr().out
+    assert "scip-go can download up to about 125 MB and use 360 MB of disk" in out
+    assert "scip-go: installed. Go will be analysed with it from now on." in out
+
+
 def test_check_installs_nothing(installer: Installer, capsys) -> None:
     installer.here.add("scip-java")
     assert cli.main(["install-backend", "--check", "scip-java"]) == 0
@@ -96,7 +104,7 @@ def test_no_skips_rust_and_installs_the_rest(installer: Installer, monkeypatch, 
     assert cli.main(["install-backend", "rust-analyzer", "scip-python"]) == 0
     assert installer.asked == ["scip-python"] and "rust-analyzer: skipped" in capsys.readouterr().out
     terminal(monkeypatch, typed)
-    assert cli.main(["add-extras", "--skip", OTHERS + ",scip-java,scip-typescript"]) == 0
+    assert cli.main(["add-extras", "--skip", OTHERS + ",scip-java,scip-typescript,scip-go"]) == 0
     assert "skipped       rust-analyzer    no C compiler" in capsys.readouterr().out
 
 
