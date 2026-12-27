@@ -11,6 +11,12 @@ I/O overlays stack in ascending precedence: the user's
 or a ``trust-catalogues`` grant), then the claims file's ``extra_catalogs``,
 then ``--io-primitives``. ``--no-default-overlays`` drops the
 community-provenance files (ADR-0061).
+
+Two helpers serve the ``verify-claims`` report and reach past the I/O family:
+``_split_named_taint_files`` sorts the taint files that flags and the claims
+file named into the user's own, community and omitted ones, and
+``_loaded_catalogue_files`` lists the catalogue files the run read, including
+taint and function-summary files and the user's analysis-stage files.
 """
 import argparse
 import sys

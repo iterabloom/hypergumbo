@@ -6,6 +6,9 @@ The package is complete as scoped (WI-duzul, done). Its parts:
 - :func:`translate_scip_to_hg` (``translate.py``) converts a serialized
   SCIP ``Index`` blob into ``(symbols, edges)`` using the in-core shim
   modules plus the ``rust.py`` stable-id parity helper.
+- ``crate_units.py`` tells ``translate.py`` which crate targets each file
+  belongs to, so a moniker that several targets share resolves inside the
+  reference's own crate.
 - ``invoke.py`` shells out to ``rust-analyzer scip`` to produce that blob.
 - ``gate.py`` holds the opt-in machinery: the backend runs only when
   requested (ranked flag > env > per-repo trust grant, ADR-0045 rulings

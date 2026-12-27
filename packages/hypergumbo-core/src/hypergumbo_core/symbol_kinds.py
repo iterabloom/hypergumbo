@@ -50,6 +50,14 @@ class (``C::C``; ``_CLASS_NAMED_INITIALIZER_LANGUAGES``). It also owns
 :data:`SOLIDITY_CALLABLE_DECLARATION_KINDS`, kept in core because both the
 Solidity producer and the ``solidity_abi`` linker read it.
 
+It also owns :func:`container_kind_names` (the nominal types plus
+:data:`SCOPE_CONTAINER_KINDS`), the one set of kinds whose members are
+reached through ``contains`` edges, read by the containment linker, slice and
+the ``solidity_abi`` linker; and the receiver predicates:
+:func:`takes_no_receiver` reads ``meta["static"]``, and
+:func:`runs_on_a_value` and :func:`runs_on_the_type` say, per language,
+whether a call written on a value or on the type can run such a member.
+
 There is no ``endpoint_shape`` axis: values that name an endpoint shape
 rather than a construct are not registered. Each folds to a canonical
 ``Symbol.kind`` plus ``Symbol.meta`` keys (see

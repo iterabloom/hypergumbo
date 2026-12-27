@@ -91,7 +91,12 @@ Helpers
   endpoints and returns an id remap; ``apply_external_id_remap`` rewrites
   edges onto the canonical boundary ids, collapsing edges that now coincide
   while unioning their ``referring_paths`` and ``call_lines`` and applying
-  the same per-call-site fold.
+  the same per-call-site fold. C and C++ calls are the exception: their
+  module slot lists the headers the calling file can see, so an external
+  reached only by such calls is one node per (language, name), and two such
+  edges that stated different headers stay separate while sharing one
+  ``edge_key``. ``target_module_slot`` reads the module an edge names, from
+  ``dst_ref`` first and from the id when the ref is absent or states none.
 - **Other helpers**: ``new_execution_id`` (where a run's uuid id is
   minted) and ``deterministic_execution_id`` (the ``sha256:`` id that
   ``survey --reproducible`` writes in its place), ``callee_name_of``, ``stated_module_of``,
