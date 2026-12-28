@@ -16,14 +16,14 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **519** Python modules: 167 in the language packages, of which 125 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **86069** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21606, of which 12249 are functions, methods or classes
-- **353654** edges, test code included, by type:
-  - calls: 195428
-  - contains: 80063
-  - imports: 34087
-  - references: 21466
-  - instantiates: 16400
-  - module_attr_ref: 3519
+- **86182** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21688, of which 12282 are functions, methods or classes
+- **354001** edges, test code included, by type:
+  - calls: 195513
+  - contains: 80131
+  - imports: 34103
+  - references: 21637
+  - instantiates: 16401
+  - module_attr_ref: 3525
   - other: 2691
 
 ## Package Architecture
@@ -497,6 +497,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `check-evidence-type-drift` | Pre-commit lint: ``*EVIDENCE_TYPE*`` sets in packages/ must be |
 | `check-fallback-coherence` | Pre-commit lint: INV-zuhub fallback-coherence at Edge.create call sites. |
 | `check-forge-text-egress` | Pre-commit / CI lint: every forge-egress site must DECLARE how its |
+| `check-formal-model` | Build the Lean model of the sharing package's invariants and keep its stamp. |
 | `check-id-construction` | Pre-commit / CI lint: a node or edge id is minted, never hand-spelled |
 | `check-installed-backends` | Do the five type-checker backends still install, and still answer? |
 | `check-io-allowlist` | CI gate: every risky I/O call site in ``packages/*/src`` is on a reviewed allowlist. |
@@ -517,6 +518,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `check-self-tree-validation` | Full-suite self-tree validation ratchet gate (WI-jigup). |
 | `check-symbol-kind-drift` | Pre-commit lint: ``*KIND*`` sets in packages/ must be subsets of the |
 | `check-test-only-reachability` | WI-ratuv gate: a production function or method reachable only from test modules. |
+| `ci-step-gate` | Let a memory-hungry CI step run beside the others where the machine has |
 | `citation_gate_tests.py` | Tests reachable from a changed file by a STRING literal, for smart-test. |
 | `compare-survey-fingerprints.py` | Diff ``Symbol.fingerprint`` across two surveys of the same tree. |
 | `concept-audit-record` | Record the completion of a Fundamental Concept Audit. |
@@ -1173,8 +1175,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 5de5390f9d11
-  commit_count: 12262
-  hypergumbo: 11.5.2
+  commit: 01306b65cc35
+  commit_count: 12291
+  hypergumbo: 12.0.0
   python: 3.12.3
 -->
