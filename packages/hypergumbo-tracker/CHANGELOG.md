@@ -7,6 +7,10 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ## [Unreleased]
 
+### Development
+
+- A test pins the TUI's tree search on a child item; module docstrings corrected.
+
 ## [0.13.0] - 2026-12-15
 
 ### Breaking and contract changes
