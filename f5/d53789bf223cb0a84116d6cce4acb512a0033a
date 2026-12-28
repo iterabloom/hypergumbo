@@ -1,0 +1,23 @@
+Original commit body from 34734a6687733a406e70f4f8dc105247e280e190:
+
+`prepare-release 12.0.0 --resume` did all its work (checks green, release commit merged, pull request to main opened) and then exited 1 on its closing summary: `TRACKER_PYPROJECT: unbound variable`.
+
+## Cause
+
+The handoff's last lines state the tracker's version. The two names they read were set in step 2, `--resume` skips steps 2 to 4, and the script runs under `set -u`.
+
+## Fix
+
+The tracker's version is read before the skipped block.
+
+## Test
+
+`test_nothing_after_the_skipped_steps_reads_a_variable_only_they_set` holds the general condition, not this instance: no name assigned only inside the block `--resume` skips is read after it. Written first; it failed naming `TRACKER_CURRENT` and `TRACKER_PYPROJECT`.
+
+## What that run lost
+
+One line, "Tracker: 0.13.0 (unchanged, ...)", and the blank line after it. Nothing else follows them in the script.
+
+## Evidence
+
+Pre-PR gate, verdict DONE: 5,828 passed in the self-selected run, which includes the six release-script test files (46 tests in them).
