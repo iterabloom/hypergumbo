@@ -8,7 +8,10 @@ runs beside it, the backend's edge may name the target of the same call.
 "The same call" is decided here, in one place, by all of:
 
 * the same caller (``src``) and the same ``edge_type``;
-* a call line of the stub that is also a call line of the answering edge;
+* a call line of the stub that is also a call line of the answering edge,
+  or whose callee token, where the stub states one, is on a call line of the
+  answering edge (``ir.call_meeting_lines``: a call's expression starts on
+  the first line of a chain, a backend's edge is at the callee's name);
 * the same callee name, compared under the name key the language's anchored
   producers declare (one line often holds several calls: ``a.b(c.d())``);
 * the answering edge ends at a symbol in the repository;
@@ -42,7 +45,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from .arbitration import BUILTIN_POLICY, ArbitrationPolicy
-from .ir import _CALL_LINES_CAP, _edge_call_lines, callee_name_of, stated_module_of
+from .ir import (
+    _CALL_LINES_CAP,
+    _edge_call_lines,
+    call_meeting_lines,
+    callee_name_of,
+    stated_module_of,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from .ir import Edge, Symbol
@@ -126,8 +135,13 @@ class SameSiteAnswers:
         callee = stub_callee_name(stub)
         stub_origin = set(stub.origin)
         answered: "dict[int, Edge]" = {}
+        meeting = call_meeting_lines(stub)
         for line in lines:
-            for resolved in self._site.get((stub.src, line, stub.edge_type), []):
+            candidates = [
+                resolved for met in meeting[line]
+                for resolved in self._site.get((stub.src, met, stub.edge_type), [])
+            ]
+            for resolved in candidates:
                 target = self._by_id[resolved.dst]
                 key = self._name_key_of[target.language or ""]
                 if key(target.name) != key(callee):

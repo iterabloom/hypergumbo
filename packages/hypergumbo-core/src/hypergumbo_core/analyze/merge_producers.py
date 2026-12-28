@@ -149,6 +149,7 @@ from ..ir import (
     _absorb_call_site,
     _absorb_same_site,
     _edge_call_lines,
+    call_meeting_lines,
     callee_name_of,
     format_legacy_dst,
     mint_edge_id,
@@ -549,11 +550,28 @@ def _fold_edges(
         edges[:] = [edge for edge in edges if id(edge) not in dropped]
 
 
+def _pairing_lines(edge: Edge) -> List[int]:
+    """The lines two producers' accounts of *edge*'s call sites are paired on.
+
+    An edge that is one call site and states where its callee's name is
+    (``meta["callee_token"]``) is paired on the name's line: its own line is
+    where the call expression starts, which for a call low in a chain written
+    over several lines is not where a type backend's edge for it is
+    (:func:`~hypergumbo_core.ir.call_meeting_lines`). Every other edge is
+    paired on its call lines.
+    """
+    lines = _edge_call_lines(edge)
+    if len(lines) != 1:
+        return lines
+    return [call_meeting_lines(edge)[lines[0]][-1]]
+
+
 def _second_accounts(members: Sequence[Tuple[str, Edge]]) -> Dict[int, Edge]:
     """``id(edge) -> the edge whose call site it describes a second time``.
 
     ``members`` are in precedence order. Two producers' edges are one call
-    site when each stands for exactly one line, the lines are equal, and on
+    site when each stands for exactly one line, the lines they are paired on
+    are equal (:func:`_pairing_lines`), and on
     that line each of the producers holds exactly ONE member: with two calls
     of one producer on a line, nothing says which of them the other
     producer's edge describes, so every edge there stays a site of its own.
@@ -561,7 +579,7 @@ def _second_accounts(members: Sequence[Tuple[str, Edge]]) -> Dict[int, Edge]:
     """
     by_line: Dict[int, Dict[str, List[Edge]]] = {}
     for producer, edge in members:
-        lines = _edge_call_lines(edge)
+        lines = _pairing_lines(edge)
         if len(lines) == 1:
             by_line.setdefault(lines[0], {}).setdefault(producer, []).append(edge)
     described: Dict[int, Edge] = {}
@@ -660,7 +678,7 @@ def _absorb_partial_external_keys(
         if not name:
             continue  # no name information: nothing to pair on (INV-difud)
         keyed = name_key(name)
-        for line in _edge_call_lines(edge):
+        for line in _pairing_lines(edge):
             sites.setdefault((edge.src, line, edge.edge_type, keyed), []).append((producer, edge))
 
     dropped: set[int] = set()
