@@ -1,0 +1,21 @@
+- op: create  # 691e
+  at: '2026-12-27T19:26:55Z'  # 691e
+  by: agent  # 691e
+  actor: jgstern_agent  # 691e
+  clock: 1  # 691e
+  nonce: 691e  # 691e
+  data:  # 691e
+    kind: work_item  # 691e
+    title: "Go: calls inside a vendor/ directory get no backend record, and two repositories keep 14.9% and 13.1% of calls unknown"  # 691e
+    status: todo_hard  # 691e
+    priority: 2  # 691e
+    parent:  # 691e
+    tags:  # 691e
+    - scip_go  # 691e
+    - call_resolution  # 691e
+    isbefore: []  # 691e
+    duplicate_of: []  # 691e
+    not_duplicate_of: []  # 691e
+    pr_ref:  # 691e
+    description: "FOUND while measuring the scip-go backend (PR #2832, dev 382d681eb; lab notebook notebookjournal_12272026_1610.md). Not built on purpose in that PR; filed so the limit has an owner.\n\nREPRO (numbers of 2026-12-27, scip-go 0.2.10, Go 1.27.5, dependencies in the module cache; HYPERGUMBO_SCIP_GO=0 then 1, `hypergumbo survey`, `metrics.call_resolution.go.unknown`):\n  dnscrypt-proxy: 4,379 unknown of 27,075 calls with the backend off, 4,038 of 27,111 with it on.\n  lazygit: 10,691 of 45,525 off, 6,518 of 49,839 on.\n  The other 17 non-cgo repositories of the set end between 0.4% and 7.3% unknown.\n\nMECHANISM: both repositories keep their dependencies in a `vendor/` directory. The syntax analyzer reads those files as part of the tree (tier 3) and emits their calls. scip-go indexes the packages the module's `./...` pattern names, which leaves `vendor/` out: it reads vendored packages only to type the module's own code. So a call made INSIDE a vendored file has no backend record and stays as the syntax analyzer left it.\n\nSWEPT: the two repositories above are the ones of 21 with a `vendor/` directory that I looked at. NOT CHECKED: whether the unknown calls that remain are all inside `vendor/` (I did not split them by path); whether `scip-go index` accepts a second pattern that names vendored packages; whether tier-3 calls belong in `call_resolution` at all (leaving them out of the count is the other possible answer, and it is the owner's to choose).\n\nCLOSE WHEN: the unknown calls of both repositories are split by path (under `vendor/` against not), and either the vendored packages are indexed, or `call_resolution` says in its own output that tier-3 files are counted or left out, with a test on a module that has a `vendor/` directory."  # 691e
+    fields: {}  # 691e

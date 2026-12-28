@@ -1,0 +1,20 @@
+- op: create  # 110e
+  at: '2026-12-27T20:00:38Z'  # 110e
+  by: agent  # 110e
+  actor: jgstern_agent  # 110e
+  clock: 1  # 110e
+  nonce: 110e  # 110e
+  data:  # 110e
+    kind: work_item  # 110e
+    title: "One resolver for what a catalogue file's place, line and name decide (trust, merge, print, activation, lifecycle)"  # 110e
+    status: needs_human_review  # 110e
+    priority: 3  # 110e
+    parent:  # 110e
+    tags:  # 110e
+    - catalogue  # 110e
+    isbefore: []  # 110e
+    duplicate_of: []  # 110e
+    not_duplicate_of: []  # 110e
+    pr_ref:  # 110e
+    description: "FOUND by the concept audit of 2026-12-27 (docs/audits/0036-catalogue-file-provenance.md). A proposal, the owner's to rule on; nothing here is a live defect by itself (the live ones are filed apart).\n\nWHAT THE AUDIT COUNTED on dev 382d681eb (inventory kept in the lab notebook, concept_audit_catalogue_file_provenance_12272026/): 50 sites read a catalogue file's `provenance:` line, 20 more decide from where the file sits, 26 from the `00-social--` file name or the locked list, and 28 from a stamp derived from the line. Between them they answer five different questions: whether rows are trusted, whether they add or replace, whether the file's text may be printed, whether package use may switch the file on, and what a pull or a withdrawal may do to it. One resolver already combines place and line into a tier (`builtin`, `community`, `yours`, `in_repo`; verify_claims.py:2792-2809), and it is used for the report's label only; the loaders each decide again.\n\nWHERE THE SEPARATE DECISIONS ALREADY DISAGREE:\n- a shipped file with no line (none exists; a test keeps it so) would be built-in to function summaries and the catalogue guide, community to taint and to the report, refused by the I/O overlay loader; the docstring of `declares_builtin` says there is ONE rule and every reader withholds;\n- hypergumbo-social's field list allows `builtin` and `community` in a shared file and refuses `vouched` (fields.py:487, \"either of the two words core knows\"; core knows three); families.py and vouch.py declare the words again instead of importing them;\n- `text_declares_community` (for a file that does not parse) misses `{provenance: community}` and `provenance : community`, which the parsed predicate accepts (reported by the inventory; NOT re-run by me);\n- social's `experiment.declares_community` reads an unparseable file as NOT community and `pull._still_community` reads it as community.\n\nPROPOSAL: one function answers, for a file, each of the five questions from (where it sits, its line, its name), every loader calls it, and a test fails on a direct read of the key elsewhere. That is an axis declaration in ADR-0024's sense (name, axiom, consumer helper, enforcement) and wants an ADR or an addendum to ADR-0061.\n\nCLOSE WHEN: the owner has ruled (build it, or keep the separate reads with a written trigger), and the four disagreements above are each fixed or stated as intended."  # 110e
+    fields: {}  # 110e

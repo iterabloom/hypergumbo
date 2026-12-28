@@ -1,0 +1,22 @@
+- op: create  # 8853
+  at: '2026-12-27T07:46:56Z'  # 8853
+  by: agent  # 8853
+  actor: jgstern_agent  # 8853
+  clock: 1  # 8853
+  nonce: '8853'  # 8853
+  data:  # 8853
+    kind: invariant  # 8853
+    title: "A Rust method call on a local bound to an associated function's result names the signature row's result type in its module slot, not the type the function was called on"  # 8853
+    status: violated  # 8853
+    priority: 3  # 8853
+    parent:  # 8853
+    tags:  # 8853
+    - rust  # 8853
+    isbefore: []  # 8853
+    duplicate_of: []  # 8853
+    not_duplicate_of: []  # 8853
+    pr_ref:  # 8853
+    description: "REPRO (2026-12-27, dev ad7c5e426, tree-sitter arm only: HYPERGUMBO_RUST_ANALYZER=0):\n\n  repo/Cargo.toml: a package named app\n  repo/src/main.rs:\n    use zzlib::Lib;\n\n    fn run() {\n        let h = Lib::open();\n        h.send();\n    }\n  $XDG_CONFIG_HOME/hypergumbo/library_signatures.d/rust.yaml (the reader's own file):\n    language: rust\n    signatures:\n      \"zzlib::Lib::open\": \"zzlib::Handle\"\n\n  hypergumbo survey repo --budgets none --out survey.json   (exit 0)\n\n  the call on line 5:  dst rust:zzlib::Lib:0-0:send:external_symbol\n                       meta.receiver_type_hint zzlib::Handle\n  expected dst:        rust:zzlib::Handle:0-0:send:external_symbol\n\nThe row says `Lib::open()` yields `zzlib::Handle`, and the call's own hint says so. The module slot, which the I/O catalogue and the taint catalogue read, names `zzlib::Lib`: the type the associated function was called ON.\n\nMECHANISM: rust.py, the identifier-receiver arm that fills the module slot of a method call. It asks the local's bare type first (`_var_types`, where `let h = Type::f()` is recorded as `Type` by the constructor rule) and looks that up in the file's `use` table; only when that gives no path does it read the path the signature rows gave (`_var_type_paths`). For an associated function whose row names another type, the two disagree and the constructor rule wins.\n\nCONSEQUENCE: a catalogue row keyed `zzlib::Handle.send` does not match that call, and one keyed `zzlib::Lib.send` matches a call that is not on a Lib.\n\nEXTENT: every `let x = Type::assoc(..)` where a signature row gives `Type::assoc` a result other than `Type` and `Type` is imported by `use`. A chain (`Command::new(..).spawn()`) is not affected: it is typed by the rows alone. NOT CHECKED: which shipped rows of library_signatures/rust.yaml are associated functions that return another type (the file does not say which keys are associated functions); the field-receiver arm below it; the other analyzers' constructor rules against their rows.\n\nCLOSE WHEN: the survey above gives dst rust:zzlib::Handle:0-0:send:external_symbol for line 5, in a test, with a control where the row's result is the owner itself (`zzlib::Lib::new: zzlib::Lib`) and the slot stays zzlib::Lib."  # 8853
+    fields:  # 8853
+      statement: "The module slot of a Rust method call on a local names the type the local holds, as the signature rows give it."  # 8853
+      root_cause: "rust.py fills the slot from the local's bare type (the constructor rule: Type::f() is a Type) looked up in the use table, and reads the path the signature rows gave only when that lookup gives no path."  # 8853

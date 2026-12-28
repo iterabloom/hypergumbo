@@ -36,3 +36,21 @@
   clock: 3  # 02c6
   nonce: 02c6  # 02c6
   message: "CORRECTION 2026-12-26 22:55Z, by the filer. The title and the repro above overstate the defect. I tested with a text file (\"a\\n\"), not with a record. Tested since with a real signed record (793 bytes, canonical JSON, ONE line, no line feed), cloned by plain git with each attributes line in the reader's home:\n  * text eol=crlf                          -> bytes unchanged, parses and verifies. NOT AFFECTED.\n  * ident                                  -> bytes unchanged, parses and verifies. NOT AFFECTED (a payload holding \"$Id$\" not tried).\n  * text working-tree-encoding=UTF-16      -> bytes changed, REJECTED: \"not a JSON document\". AFFECTED.\nSo: a reader whose own Git attributes file RE-ENCODES checked-out files gets every record rejected; a line-ending attribute does nothing to a record. That is a rare setting. Fails closed in every case. The statement (the git that fetches reads nothing from the reader's home) and the fix on the branch stand; the branch's test now uses the UTF-16 line as its control. Priority lowered to P3."  # 02c6
+- op: update  # 8818
+  at: '2026-12-27T07:29:38Z'  # 8818
+  by: agent  # 8818
+  actor: jgstern_agent  # 8818
+  clock: 4  # 8818
+  nonce: '8818'  # 8818
+  set:  # 8818
+    status: satisfied  # 8818
+    title: "On Linux, the git that fetches a source is given no home, and a re-encoding Git attributes file there no longer changes a fetched record"  # 8818
+    fields:  # 8818
+      statement: "On Linux, the git that fetches a source is started with HOME=/ and no XDG_CONFIG_HOME, so a Git attributes file in the reader's home does not change a fetched record's bytes."  # 8818
+- op: discuss  # 200b
+  at: '2026-12-27T07:29:38Z'  # 200b
+  by: agent  # 200b
+  actor: jgstern_agent  # 200b
+  clock: 5  # 200b
+  nonce: 200b  # 200b
+  message: "Closed on its CLOSE WHEN. PR #2828, on dev ad7c5e426.\n\nThe fix: `zones.mirror_git` starts git with HOME=/ and without XDG_CONFIG_HOME, beside the two configuration switches it already set.\n\nBehavioural evidence, re-run on dev today: `packages/hypergumbo-social/tests/test_project_records.py::test_the_reader_s_git_attributes_do_not_rewrite_a_fetched_record` (file: 49 passed). It writes `* text working-tree-encoding=UTF-16` to `home/.config/git/attributes`, points HOME and XDG_CONFIG_HOME there, and (control arm) clones the source with plain git under the old two switches: the record's bytes differ from the signed bytes. In the same environment `mirrors.sync_mirror` returns the record byte for byte. `test_the_git_that_fetches_is_given_no_home` checks the launch environment itself.\n\nThe filed text repro (`* text eol=crlf` on a text file) was not re-run as the closing evidence: the correction in the thread showed a line-ending attribute does not change a record, so it is no control.\n\nStatement narrowed to what was shown (Linux; the home directory).\n\nNOT ASSERTED: anything about Windows or macOS; that environment-supplied git settings cannot change a fetch; that a `.netrc` login is never sent (true by construction on Linux, not tested).\nRESIDUAL: WI-tipof-ditum-bagav-nanos-kihuh-galar-sohat-fipul lists those three."  # 200b

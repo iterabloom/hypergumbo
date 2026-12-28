@@ -1,0 +1,20 @@
+- op: create  # af5d
+  at: '2026-12-27T19:56:12Z'  # af5d
+  by: agent  # af5d
+  actor: jgstern_agent  # af5d
+  clock: 1  # af5d
+  nonce: af5d  # af5d
+  data:  # af5d
+    kind: work_item  # af5d
+    title: "forked workers: a thread between looking a module lock up and taking it is not seen by the fork guard"  # af5d
+    status: todo_hard  # af5d
+    priority: 3  # af5d
+    parent:  # af5d
+    tags:  # af5d
+    - workers  # af5d
+    isbefore: []  # af5d
+    duplicate_of: []  # af5d
+    not_duplicate_of: []  # af5d
+    pr_ref:  # af5d
+    description: "FOUND by archaeology round 7 (reviewer group G03, 2026-12-27) by reading; NOT reproduced as a hang.\n\nWHERE: packages/hypergumbo-core/src/hypergumbo_core/forked_workers.py, _import_safe_fork and _other_thread_importing.\n\nTHE CLAIM THE CODE MAKES: the fork happens while no other thread is part-way through an import, because the check and the fork are made holding CPython's global import lock.\n\nTHE GAP: the check reads each module lock's `owner`. A thread that has already looked its module lock up (which needs the global lock, briefly) and has not yet taken it shows owner None, and taking it does not need the global lock. Such a thread can take the lock between the check and os.fork(); the child then inherits a module lock held by a thread that does not exist in it, and an import of that module in the child never ends. The reviewer showed the lock step with a small script (a second thread takes a module lock while the first holds the global one); a hung worker was not produced. I read the code and agree with the reading; my knowledge of CPython's lock order here is from reading, not from a run.\n\nWHAT ANSWERS IT TODAY: the stall watch stops a child whose CPU time stands still (HYPERGUMBO_WORKER_STALL_SECONDS), so the cost is a slow failure of one worker, not a hung run. NOT CHECKED: what the run does with that worker's files afterwards.\n\nThe module docstring says the gap is open (round 7 wrote that in place of \"no import can start between the check and the fork\").\n\nCLOSE WHEN: either a test produces the interleaving (a thread parked between lookup and acquire, with a hook) and shows the child's import completing or the worker being answered within a stated time, or the guard also covers a lock that is looked up and not yet taken, with the docstring changed to match."  # af5d
+    fields: {}  # af5d

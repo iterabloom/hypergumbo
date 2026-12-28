@@ -1,0 +1,45 @@
+- op: create  # 0f9f
+  at: '2026-12-27T20:00:53Z'  # 0f9f
+  by: agent  # 0f9f
+  actor: jgstern_agent  # 0f9f
+  clock: 1  # 0f9f
+  nonce: 0f9f  # 0f9f
+  data:  # 0f9f
+    kind: invariant  # 0f9f
+    title: "Deleting a pulled frameworks file's provenance line, as hypergumbo's messages advise, replaces the shipped definition (Flask: 31 patterns become 1)"  # 0f9f
+    status: violated  # 0f9f
+    priority: 2  # 0f9f
+    parent:  # 0f9f
+    tags:  # 0f9f
+    - social  # 0f9f
+    - catalogue  # 0f9f
+    isbefore: []  # 0f9f
+    duplicate_of: []  # 0f9f
+    not_duplicate_of: []  # 0f9f
+    pr_ref:  # 0f9f
+    description: "STATEMENT: vouching for a pulled frameworks file by any way hypergumbo tells the reader to do it leaves the framework's shipped definition in force and adds the file's rows to it.\n\nFOUND by the concept audit of 2026-12-27 (docs/audits/0036-catalogue-file-provenance.md). Reproduced by me on dev 382d681eb.\n\nREPRO (scratch XDG homes; one file `$XDG_CONFIG_HOME/hypergumbo/frameworks.d/00-social--aaaaaaaa--bbbbbbbb.yaml` holding `id: flask`, `language: python` and ONE pattern; a fresh process per line; the number is `len(framework_patterns.load_framework_patterns(\"flask\").patterns)`):\n  no file installed                         -> 31\n  `provenance: community` (as pull writes)  -> 32\n  `provenance: vouched` (as `social vouch` writes) -> 32\n  the provenance line deleted by hand       -> 1     <- the shipped Flask definition is gone\nWith the line deleted, `hypergumbo social vouched` still lists the file as \"community\", and `hypergumbo social unvouch bbbbbbbb` answers \"bbbbbbbb is a community file already; nothing changed\" (both run); core labels the same file `yours`.\n\nWHY IT MATTERS: deleting the line is what hypergumbo's own messages tell the reader to do. The frameworks warning says \"delete its `provenance: community` line: it is then yours\" (framework_patterns.py:1607); the same advice is at verify_claims.py:1891, :3304, :5839, :7507, :7525, :7541, commands/io_catalogs.py:599, cli_parser.py:1991, catalogues_doc.py:180 and security_docs/VERIFY-CLAIMS-SCOPE.md:44. A reader who follows it for a pulled one-row Flask file loses 30 of 31 Flask patterns: routes and handlers stop being recognised, and code only they reach is reported dead.\n\nMECHANISM: one line is asked three questions. Whether the rows are trusted (TRUST) and whether they add to a definition or replace it (MERGE) are both read from `provenance`: `community` adds untrusted, `vouched` adds trusted, anything else is \"the reader's own definition\" and replaces (framework_patterns.py:1283-1288). A pulled file with no line is indistinguishable from a definition the reader wrote, although its name (`00-social--...`) says where it came from, and the social commands go by the name and the line together and so disagree with core.\n\nEXTENT. Shown: frameworks, Flask, one row. The other families have no whole-definition replace, so the row-level effect there is \"the reader's rows win a clash\", as for any file of the reader's own (read, NOT RUN). NOT CHECKED: a frameworks file for a framework hypergumbo does not ship; `social vouch --rows` followed by a hand deletion.\n\nOPTIONS, the owner's to choose: (a) the frameworks loader adds, never replaces, for a file whose name is a pull's, whatever its line says; (b) every message that advises deleting the line says instead to run `social vouch` or to write `provenance: vouched`, and a hand-deleted line on a pulled file is treated as `vouched`; (c) both.\n\nCLOSE WHEN: the repro's fourth line gives 32; `social vouched` and core's tier agree on such a file and `social unvouch` undoes it; no message advises an act that discards a shipped definition; a test covers the four lines of the repro through the loader and the two social commands."  # 0f9f
+    fields:  # 0f9f
+      statement: "Vouching for a pulled frameworks file by any way hypergumbo tells the reader to do it leaves the framework's shipped definition in force and adds the file's rows to it."  # 0f9f
+      root_cause: "One provenance line is asked both whether rows are trusted and whether they add or replace; a pulled file with no line reads as a definition the reader wrote."  # 0f9f
+- op: discuss  # 5996
+  at: '2026-12-27T20:18:43Z'  # 5996
+  by: agent  # 5996
+  actor: jgstern_agent  # 5996
+  clock: 2  # 5996
+  nonce: '5996'  # 5996
+  message: "ADDED after reading vouch.py's module docstring: the replace-on-a-deleted-line outcome was kept on purpose when the command was built ('a reader who did delete the line by hand is still honoured: that file is theirs, as before'). So the open part is not an oversight in the loader; it is that eleven messages still advise the deletion, for a pulled file as for any other, and that the social commands then call the file community. Which of the options applies is the owner's."  # 5996
+- op: update  # a008
+  at: '2026-12-28T00:29:39Z'  # a008
+  by: agent  # a008
+  actor: jgstern_agent  # a008
+  clock: 3  # a008
+  nonce: a008  # a008
+  set:  # a008
+    status: satisfied  # a008
+- op: discuss  # 5eaa
+  at: '2026-12-28T00:29:39Z'  # 5eaa
+  by: agent  # 5eaa
+  actor: jgstern_agent  # 5eaa
+  clock: 4  # 5eaa
+  nonce: 5eaa  # 5eaa
+  message: "Satisfied on its CLOSE WHEN line. PR #2835 (dev 7ea630028).\n\nBEHAVIOUR, the filed repro re-run on dev 7ea630028 (scratch XDG homes, one process per case; a one-pattern Flask file under a pull's name in frameworks.d): no file 31 patterns; `provenance: community` 32; `provenance: vouched` 32; line deleted by hand 32 (was 1). With the line deleted: `hypergumbo social vouched` lists \"bbbbbbbb  frameworks  signed by aaaaaaaa  vouched\" (was \"community\"); `hypergumbo social unvouch bbbbbbbb` exits 0 with \"community again: <path>\" and the file's line is back (was \"is a community file already; nothing changed\").\n\nTESTS: packages/hypergumbo-core/tests/test_pulled_frameworks_file_adds.py::test_a_pulled_flask_row_is_added_whichever_way_the_reader_vouched (the four lines through the loader, with the control that the same row in a file the reader named is a whole definition); packages/hypergumbo-social/tests/test_vouch.py::test_a_line_deleted_by_hand_is_vouching_to_the_commands_too and ::test_a_line_that_says_anything_else_is_not_vouching (through the command's entry point).\n\nNO MESSAGE ADVISES THE ACT: I read the 14 places in packages/*/src that mention deleting the line. One concerned frameworks files, the warning for a community frameworks file with refused rows: it now advises writing `provenance: vouched`, and says what a deleted line does to a file under a name of the reader's own. The others concern I/O overlays, taint files and summary files, which have no whole-definition replace. The catalogue guide states both rules.\n\nNOT ASSERTED: anything about a community frameworks file under a name the reader chose (not a pull's name): with its line deleted it is the reader's own file and replaces the shipped definition, as a file of the reader's own does by design; the warning and the guide say so.\nRESIDUAL: WI-homar (vouching stops a pulled file of an unshipped framework from switching on by package use)."  # 5eaa
