@@ -194,8 +194,11 @@ def resolve_at_sites(
         "callee-name token, keeping the syntax arm's caller (WI-figag)."
     ),
     activation=LinkerActivation(always=True),
-    # The stubs are the syntax arm's; the table is the backend's.
-    depends_on=[["javascript"], ["scip_typescript"]],
+    # The stubs are a syntax arm's that states callee tokens; the table is a
+    # backend's that hands one over (scip-typescript, rust-analyzer). CNF
+    # cannot pair each arm with its own backend, so a repository with one
+    # language's arm and the other's backend reads as satisfied.
+    depends_on=[["javascript", "rust"], ["scip_typescript", "rust_analyzer"]],
     # ADR-0057 §14.1, granted on audited evidence (docs/audits/0032): 200 of
     # 200 read correct on two repositories, every token naming its target.
     supersedes_consumed_stub=True,

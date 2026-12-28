@@ -74,10 +74,12 @@ from hypergumbo_core.paths import normalize_path
 
 from hypergumbo_lang_mainstream.rust import (
     _extract_modifiers_rust,
+    _extract_use_aliases,
     _extract_rust_signature,
     _find_child_by_field,
     _get_impl_target,
     _get_trait_owner,
+    _rust_use_bindings,
     is_rust_tree_sitter_available,
     normalize_rust_signature,
     rust_hashed_qualified_name,
@@ -99,6 +101,27 @@ def _parse_rust_source(source: bytes) -> Optional["tree_sitter.Tree"]:
     language = tree_sitter.Language(tree_sitter_rust.language())
     parser = tree_sitter.Parser(language)
     return parser.parse(source)
+
+
+def rust_use_paths(source: bytes) -> "tuple[dict[str, str], tuple[str, ...]]":
+    """The use table of one Rust file, and the modules it imports whole.
+
+    The table maps each name a module-scope ``use`` declaration binds to the
+    full path it names (``HashMap`` to ``std::collections::HashMap``): the
+    one the syntax analyzer resolves a call's qualifier and a receiver's
+    type through, so a backend that names a library type by it writes the
+    type as that analyzer does. The second value is the path of each glob
+    import (``std::io::prelude`` for ``use std::io::prelude::*``), which
+    binds names the file does not write. Both are empty when the grammar is
+    not installed or the file does not parse to a tree.
+    """
+    tree = _parse_rust_source(source)
+    if tree is None:
+        return {}, ()
+    globs = tuple(
+        path for kind, _name, path, _modules in _rust_use_bindings(tree.root_node, source)
+        if kind == "wildcard")
+    return _extract_use_aliases(tree, source), globs
 
 
 def compute_rust_stable_id_from_source(

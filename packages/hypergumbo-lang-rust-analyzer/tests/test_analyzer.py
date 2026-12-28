@@ -153,7 +153,7 @@ class TestAnalyzeRustWithScip:
         (tmp_path / "src" / "lib.rs").write_bytes(b"fn f() {}")
         captured: dict[str, object] = {}
 
-        def _fake_try(workspace, source_reader, *, log=None, run_id=""):
+        def _fake_try(workspace, source_reader, *, log=None, run_id="", sites=None):
             captured["workspace"] = workspace
             captured["reader"] = source_reader
             return ScipAttempt.success([], [])
@@ -359,7 +359,7 @@ class TestEngagementCheck:
         so graceful-degrade's diagnostics surface as warnings to the user."""
         captured_log: list[object] = []
 
-        def _fake_try(workspace, source_reader, *, log=None, run_id=""):
+        def _fake_try(workspace, source_reader, *, log=None, run_id="", sites=None):
             captured_log.append(log)
             return ScipAttempt.failure("pass_crashed", "exited 101")
 

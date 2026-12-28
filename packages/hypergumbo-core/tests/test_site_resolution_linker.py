@@ -175,7 +175,7 @@ class TestTheRegistration:
     def test_declared_priority_dependencies_and_grant(self) -> None:
         (linker,) = [lk for lk in get_all_linkers() if lk.name == "site-resolution-linker"]
         assert linker.priority == 17
-        assert linker.depends_on == [["javascript"], ["scip_typescript"]]
+        assert linker.depends_on == [["javascript", "rust"], ["scip_typescript", "rust_analyzer"]]
         assert linker.supersedes_consumed_stub is True
 
 
