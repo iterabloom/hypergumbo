@@ -1,0 +1,22 @@
+- op: create  # 7b57
+  at: '2026-12-28T08:41:05Z'  # 7b57
+  by: agent  # 7b57
+  actor: jgstern_agent  # 7b57
+  clock: 1  # 7b57
+  nonce: 7b57  # 7b57
+  data:  # 7b57
+    kind: work_item  # 7b57
+    title: "JavaScript: a call on a package required from a committed node_modules directory ends at a stub, not at the package's source"  # 7b57
+    status: todo_hard  # 7b57
+    priority: 3  # 7b57
+    parent:  # 7b57
+    tags:  # 7b57
+    - javascript  # 7b57
+    - supply_chain  # 7b57
+    - call_graph  # 7b57
+    isbefore: []  # 7b57
+    duplicate_of: []  # 7b57
+    not_duplicate_of: []  # 7b57
+    pr_ref:  # 7b57
+    description: "REPRO (2026-12-28, dev 3d7e49317; `run_behavior_map` on a committed tree):\n\n    package.json                  {\"name\":\"app\",\"dependencies\":{\"dep\":\"1.0.0\"}}\n    index.js                      const dep = require(\"dep\");\n                                  function main() { dep.run(); }\n    node_modules/dep/package.json {\"name\":\"dep\",\"main\":\"index.js\"}\n    node_modules/dep/index.js     function run() {}  module.exports = { run };\n\n`dep.run()` is the edge `javascript:dep:0-0:run:unresolved`. The committed `node_modules/dep/index.js` is analysed (its nodes are in the map), and the call does not reach it. The control: the same package imported with `import { run } from \"dep\"` in a TypeScript file binds to `node_modules/dep/index.js`.\n\nFOUND while checking, for INV-ruhis, that each language's committed dependency tree binds. Shown to bind: TypeScript `import`, a Python package-relative `_vendor/`, Rust `cargo vendor`, PHP `vendor/` through a `use`. A Python top-level `vendor/six.py` reached by `import six` does not bind, which is what Python does without a path entry.\n\nMECHANISM: not read. Either `require` of a bare specifier is not resolved through `node_modules`, or a member call on the required object is not bound to an export assigned through `module.exports = { .. }`.\n\nCLOSE WHEN: the repro's call ends at `run` of the committed package; a control with the package absent from the tree stays a stub; `require(\"./local\")` of a file of the project binds as it does now."  # 7b57
+    fields: {}  # 7b57

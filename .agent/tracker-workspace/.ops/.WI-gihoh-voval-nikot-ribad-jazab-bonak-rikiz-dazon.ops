@@ -1,0 +1,22 @@
+- op: create  # a29d
+  at: '2026-12-28T08:40:41Z'  # a29d
+  by: agent  # a29d
+  actor: jgstern_agent  # a29d
+  clock: 1  # a29d
+  nonce: a29d  # a29d
+  data:  # a29d
+    kind: work_item  # a29d
+    title: "Go: a method call on a value whose type's package the calling file does not import is not bound, though the type is known exactly"  # a29d
+    status: todo_hard  # a29d
+    priority: 2  # a29d
+    parent:  # a29d
+    tags:  # a29d
+    - go  # a29d
+    - call_graph  # a29d
+    - analysis_quality  # a29d
+    isbefore: []  # a29d
+    duplicate_of: []  # a29d
+    not_duplicate_of: []  # a29d
+    pr_ref:  # a29d
+    description: "REPRO (2026-12-28, dev 3d7e49317; `run_behavior_map` on a committed tree):\n\n    go.mod        module example.com/app\n    main.go       package main\n                  import \"example.com/app/wrap\"\n                  func main() { c := wrap.Make(); c.Do() }\n    wrap/wrap.go  package wrap\n                  import \"example.com/app/dep\"\n                  func Make() *dep.Client { return dep.New() }\n    dep/dep.go    package dep\n                  type Client struct{}\n                  func New() *Client { return &Client{} }\n                  func (c *Client) Do() {}\n\n`c.Do()` at main.go:7 is the edge `go:external:0-0:Do:unresolved` with `receiver_type_hint: \"example.com/app/dep.Client\"`. The type is known exactly (the analyzer carried it across the file boundary, spelled by its import path because main.go does not import `dep`), and the method `Client.Do` is a node of the map; no edge reaches it.\n\nMECHANISM (read in `_GoTree.spell`'s docstring, not stepped through): a type of a package the calling file does not import \"has no name there: the type is spelled by its import path, which names it exactly and which no table of the file binds\". The shared call resolution binds a receiver type through the file's import table, so a type spelled by a path the table does not hold binds nothing.\n\nEXTENT: any method call on a value returned by a function of another package, when the value's type is declared in a third package the caller does not import. The same for a vendored type (seen while building INV-ruhis's fix; the vendored and in-module cases give the same edge). Not counted on any repository. Not checked: whether the scip-go backend answers these stubs when it is on (then the gap is the built-in analyzer's alone).\n\nCLOSE WHEN: the repro's `c.Do()` ends at `Client.Do`; a control where `wrap.Make()` returns a type of a library stays a stub naming the library; and the count of Go `calls` edges with a `receiver_type_hint` that contains a `/` is reported on lazygit before and after."  # a29d
+    fields: {}  # a29d
