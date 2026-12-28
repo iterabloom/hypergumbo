@@ -664,7 +664,8 @@ modules:
       zone: analyser_backend
       target: scip-typescript index --cwd <project> --output <tmp>/index.scip <projects> (static
         inference by the TypeScript compiler; runs none of the project's code and launches
-        no program; --yarn-workspaces, --pnpm-workspaces and --infer-tsconfig are never passed)
+        no program; --yarn-workspaces, --pnpm-workspaces and --infer-tsconfig are never passed;
+        the process is started in the analysed repository's root and writes nothing there)
       commands:
       - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
         HYPERGUMBO_SCIP_TYPESCRIPT=0, or [backends] scip_typescript = false in config.toml

@@ -1374,6 +1374,8 @@ def backend_index_scip_typescript(argv: list[str], **kwargs: Any) -> "subprocess
 
     As hypergumbo invokes it, scip-typescript 0.4.0 launches no program and
     writes one file, its index, into a ``tmp_artifact`` scratch directory.
+    The process's working directory is the analysed repository's root, where
+    the compiler looks for ``node_modules/@types``; it writes nothing there.
     Four of its flags would change that and are never passed:
     ``--yarn-workspaces`` (and its deprecated alias
     ``--yarn-berry-workspaces``) and ``--pnpm-workspaces`` run ``yarn`` and
