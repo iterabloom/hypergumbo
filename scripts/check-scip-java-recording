@@ -9,9 +9,9 @@ pull request runs a JDK. This script is the other half: on a machine with a
 JDK, Maven, Gradle and the ``scip-java`` launcher on PATH, it copies each
 sample to a scratch directory, indexes it through the backend's own launch
 code (``run_scip_java_index``: the build tool flag, the goals, the proxy
-handling), translates the index, and compares the records and the ``calls``
-edges with what the recording module says, which was written from the
-samples' source. A difference exits 1 and is printed by sample.
+handling), translates the index, and compares the records, the ``calls``
+edges between them and the calls that leave the sample with what the
+recording module says, which was written from the samples' source. A difference exits 1 and is printed by sample.
 
 ``--write`` additionally replaces each committed ``index.scip`` with the new
 bytes (``metadata.project_root`` set to ``file:///<sample>``, as the
@@ -38,11 +38,21 @@ RECORDED = REPO_ROOT / "packages" / "hypergumbo-lang-scip-java" / "recorded"
 
 
 def _calls(symbols, edges):
+    """The calls between two records of the sample."""
     by_id = {s.id: s for s in symbols}
     return sorted(
         (by_id[e.src].path, by_id[e.src].name, by_id[e.dst].path, by_id[e.dst].name,
          by_id[e.dst].span.start_line, e.line)
-        for e in edges if e.edge_type == "calls")
+        for e in edges if e.edge_type == "calls" and e.dst in by_id)
+
+
+def _library_calls(symbols, edges):
+    """The calls that leave the sample: into the JDK or the Kotlin standard library."""
+    by_id = {s.id: s for s in symbols}
+    return sorted(
+        (by_id[e.src].path, by_id[e.src].name, e.line, e.edge_type, e.dst_ref.lang,
+         e.dst_ref.module_path, e.dst_ref.name)
+        for e in edges if e.dst not in by_id and e.dst_ref is not None)
 
 
 def check(name: str, scratch: Path, *, write: bool) -> list[str]:
@@ -75,6 +85,11 @@ def check(name: str, scratch: Path, *, write: bool) -> list[str]:
     if calls != sorted(recording.CALLS[name]):
         problems.append(f"calls differ: only now {sorted(set(calls) - set(recording.CALLS[name]))}, "
                         f"only recorded {sorted(set(recording.CALLS[name]) - set(calls))}")
+    leaving = _library_calls(symbols, edges)
+    if leaving != sorted(recording.LIBRARY_CALLS[name]):
+        problems.append(
+            f"library calls differ: only now {sorted(set(leaving) - set(recording.LIBRARY_CALLS[name]))}, "
+            f"only recorded {sorted(set(recording.LIBRARY_CALLS[name]) - set(leaving))}")
     if write:
         (RECORDED / name / "index.scip").write_bytes(data)
         print(f"{name}: wrote {RECORDED / name / 'index.scip'}")
