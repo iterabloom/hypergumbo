@@ -1,0 +1,29 @@
+Original commit body from ec41eb78b1996d92b6a1acbd0502bb34507c40e6:
+
+Adds the Lean toolchain's hosts to `ALLOWED_WEBSITES.md`. A governance file: the owner approved this change on 2026-12-28 ("you have my go-ahead to do that and add official lean websites to the allow list"; "you can include mathlib and the github fallback too"). Nothing else changes but one changelog line.
+
+## What is added
+
+| Host or route | What it is for |
+|---|---|
+| `lean-lang.org` | Lean's site: install instructions, language reference |
+| `release.lean-lang.org` | The release index elan reads |
+| `cache.mathlib.org` | Mathlib's prebuilt cache |
+| `leanprover-community.github.io` | Mathlib's documentation |
+| GitHub release assets of `leanprover/lean4`, `leanprover/elan`, `leanprover-community/static-curl` | The toolchain archive, the installer, and the curl build Mathlib's cache tool fetches; three routes in the existing release-assets carve-out |
+
+## How the names were checked
+
+Each was read from elan's and Mathlib's own source on `raw.githubusercontent.com`, which is already listed, before any was opened: `elan-init.sh`, `src/elan-dist/src/manifestation.rs`, and Mathlib's `Cache/Infra.lean`. In my first message to the owner I wrote `releases.lean-lang.org`; the source says `release.lean-lang.org`, and that is what the file lists.
+
+## Scope written in the file
+
+Read-only GET, to install one pinned Lean toolchain on the development machine and, if the model needs it, Mathlib with its cache. CI installs none of it. A download redirected to a host not listed stops there and goes back to the owner (`cache.mathlib.org` may hand a request on to a storage host).
+
+## Why now
+
+It is for a machine-checked model of the sharing package's three invariants. It merges before the 12.0.0 release preparation so that it is part of that release and its changelog section; the model itself is not in this PR and will not merge before the release is tagged.
+
+## Evidence
+
+Pre-PR gate, verdict DONE: 234 passed in the self-selected run (it includes `tests/test_ci_debug_actions.py`, which reads this file's host bullets and checks the carve-out line is not taken for an allowed host).
