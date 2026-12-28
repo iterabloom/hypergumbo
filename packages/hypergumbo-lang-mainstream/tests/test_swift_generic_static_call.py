@@ -2,24 +2,16 @@
 # covers: packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/swift.py
 """A static call on a generic type reads as the same call on the type (``T<X>.f()`` as ``T.f()``).
 
-tree-sitter-swift parses ``EventLoopPromise<V>.makeUnleakablePromise(eventLoop: e)``
-(ONE type argument, then a member call) as a comparison,
-``EventLoopPromise < (V > .makeUnleakablePromise(..))``: the call is then an
-implicit member call ``.makeUnleakablePromise(..)`` with no receiver, and a
-local bound to it is untyped (swift-nio ``EventLoopFuture.swift`` 633 and 765,
-``next._setValue(..)``). With two type arguments, or a chain after the call,
-the grammar gives the right tree, a navigation on a ``user_type``
-(``Box<Int, Int>.make()``), whose head the readers did not name either.
-
-The comparison is re-read only in the shape real Swift cannot mean as a
-comparison: ``<`` whose right operand is, unparenthesised, a ``>`` comparison
-(Swift's comparison operators do not associate, so ``a < b > c`` never
-type-checks), whose left operand is a type spelled ``T`` or ``A.B``, and whose
-last operand is the call ``.f(..)``. The controls below are comparisons that
-must stay comparisons.
+tree-sitter-swift 0.7.6 gives ``EventLoopPromise<V>.makeUnleakablePromise(eventLoop: e)``
+as a call on a navigation whose head is a ``user_type`` (the type, then its
+``type_arguments``), with one type argument as with several, in a statement,
+an argument, an operand or a ``return``. The readers name that head as the
+type it writes, whole (``A.B<X>.f()`` is a call on ``A.B``), and never look it
+up as a variable: the grammar read a type there.
 
 The property every reading test checks: the generic spelling states exactly the
-facts the plain spelling states (``T<X>.f(..)`` against ``T.f(..)``).
+facts the plain spelling states (``T<X>.f(..)`` against ``T.f(..)``). The
+controls are what must NOT be read as a call on a type.
 """
 from __future__ import annotations
 
@@ -135,11 +127,12 @@ class TestTheGenericSpellingReadsAsThePlainOne:
         assert not _stubs(edges, "init")
 
 
-class TestComparisonsStayComparisons:
+class TestWhatIsNoCallOnAType:
     def test_controls(self, tmp_path: Path) -> None:
-        """A comparison, a value-spelled head (``p < q > .z(1)`` is no valid
-        Swift, but its head names no type), parenthesised comparisons and a
-        member READ on a generic type (no call) are not re-read."""
+        """A comparison, parenthesised comparisons, a member READ on a generic
+        type (no call), a member of a value, and the one form the grammar
+        reads as a generic type though no Swift means it: ``p <`` (newline)
+        ``q > .z(1)``, a head that names a variable."""
         edges = _edges(tmp_path / "c", (
             "    let x = p < q\n"                       # 15
             "    let y = p <\n"                          # 16
@@ -150,19 +143,39 @@ class TestComparisonsStayComparisons:
             "    let u = p.Box<Int>.make(a: 1)\n"       # 21
             "    return (x, y, w, s, t, u)\n"
         ))
-        # The left operand of ``<`` must itself be the type: an operand of
-        # ``+`` (left unread, a gap) or a member of a value is not.
-        assert _stubs(edges, "make") == [{
-            "qualifier": None, "receiver_type_hint": None, "argument_count": 1,
-            "call_construct": "method", "enclosing_class": None, "stdlib_member_name": None,
-        }] * 2
-        # ``.z(1)`` stays the implicit member call it was: no owner stated,
-        # on its own line (a re-read call is on its type's line).
+        # An operand of ``+`` is a call on the type like any other; a member
+        # of a value states no owner.
+        assert _stubs(edges, "make") == [
+            {"qualifier": "Box", "receiver_type_hint": None, "argument_count": 1,
+             "call_construct": "method", "enclosing_class": None, "stdlib_member_name": None},
+            {"qualifier": None, "receiver_type_hint": None, "argument_count": 1,
+             "call_construct": "method", "enclosing_class": None, "stdlib_member_name": None},
+        ]
+        # ``p<q>.z(1)`` as the grammar reads it: a call on a written type
+        # ``p``. It is no type's spelling, so no owner is stated, and it is
+        # not typed as the variable ``p`` (an ``Int``) either.
         assert _stubs(edges, "z") == [{
             "qualifier": None, "receiver_type_hint": None, "argument_count": 1,
             "call_construct": "method", "enclosing_class": None, "stdlib_member_name": None,
         }]
-        assert [e.line for e in edges if e.dst.endswith(":z:unresolved")] == [17]
+        assert [e.line for e in edges if e.dst.endswith(":z:unresolved")] == [16]
         assert not [e for e in edges if e.edge_type == "calls" and ":size:" in e.dst]
         assert not [e for e in edges
                     if e.edge_type == "calls" and (e.meta or {}).get("qualifier") in ("p", "q")]
+
+    def test_a_value_chain_on_a_type_head_is_not_a_call_on_the_written_path(
+        self, tmp_path: Path,
+    ) -> None:
+        """``Box<Int>.shared.put()`` and ``NS.shared.Inner.build()``: the
+        receiver is a member of the type, not the type, and the path it
+        writes names no type whole. No owner is stated from the path."""
+        edges = _edges(tmp_path / "v", (
+            "    Box<Int>.shared.put()\n"               # 15
+            "    NS.shared.Inner.build()\n"             # 16
+            "    return 0\n"
+        ))
+        (put,) = _stubs(edges, "put")
+        (build,) = _stubs(edges, "build")
+        assert put["qualifier"] is None and build["qualifier"] is None
+        # Typed by its head, as any value chain on a type is.
+        assert (put["receiver_type_hint"], build["receiver_type_hint"]) == ("Box", "NS")

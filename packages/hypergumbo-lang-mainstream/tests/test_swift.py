@@ -1592,69 +1592,6 @@ public final class Store<State, Action>: _Store {
             f"Found classes: {class_names}"
         )
 
-    def test_recover_class_from_error_node_no_name(self) -> None:
-        """Recovery returns None when ERROR node has keyword but no name."""
-        from hypergumbo_lang_mainstream.swift import _recover_class_from_error_node
-
-        # ERROR node with 'class' keyword but empty name identifier
-        keyword_child = MagicMock()
-        keyword_child.type = "class"
-        keyword_child.children = []
-
-        empty_name = MagicMock()
-        empty_name.type = "simple_identifier"
-        empty_name.start_byte = 0
-        empty_name.end_byte = 0
-
-        error_node = MagicMock()
-        error_node.type = "ERROR"
-        error_node.children = [keyword_child, empty_name]
-
-        result = _recover_class_from_error_node(error_node, b"")
-        assert result is None
-
-    def test_recover_class_from_error_node_type_identifier(self) -> None:
-        """Recovery works with type_identifier instead of simple_identifier."""
-        from hypergumbo_lang_mainstream.swift import _recover_class_from_error_node
-
-        keyword_child = MagicMock()
-        keyword_child.type = "struct"
-        keyword_child.children = []
-
-        name_node = MagicMock()
-        name_node.type = "type_identifier"
-        name_node.start_byte = 7
-        name_node.end_byte = 14
-
-        error_node = MagicMock()
-        error_node.type = "ERROR"
-        error_node.children = [keyword_child, name_node]
-
-        result = _recover_class_from_error_node(error_node, b"struct MyModel { }")
-        assert result is not None
-        assert result[0] == "MyModel"
-        assert result[1] == "struct"
-
-    def test_recover_class_type_identifier_empty_name(self) -> None:
-        """Recovery returns None when type_identifier has empty name."""
-        from hypergumbo_lang_mainstream.swift import _recover_class_from_error_node
-
-        keyword_child = MagicMock()
-        keyword_child.type = "enum"
-        keyword_child.children = []
-
-        name_node = MagicMock()
-        name_node.type = "type_identifier"
-        name_node.start_byte = 0
-        name_node.end_byte = 0
-
-        error_node = MagicMock()
-        error_node.type = "ERROR"
-        error_node.children = [keyword_child, name_node]
-
-        result = _recover_class_from_error_node(error_node, b"")
-        assert result is None
-
 
 class TestSwiftVaporUsageContext:
     """Tests for Vapor route UsageContext extraction."""
@@ -2233,6 +2170,53 @@ class TestErrorNodeTypeRecoveryUnderTheCurrentGrammar:
         ]
         assert recovered, [(s.name, s.kind) for s in result.symbols]
         assert recovered[0].span.start_line == 1
+
+    @pytest.mark.parametrize(("header", "name", "kind"), [
+        ("class Store", "Store", "class"),
+        ("enum Colour", "Colour", "enum"),
+        ("protocol Shape", "Shape", "protocol"),
+        ("struct Row: Codable", "Row", "struct"),
+        ("struct Box<T>", "Box", "struct"),
+        ("struct Box where T: Codable", "Box", "struct"),
+        ("public final class Store", "Store", "class"),
+        ("struct `default`", "default", "struct"),
+        ("struct _$Generated", "_$Generated", "struct"),
+    ])
+    def test_the_name_is_read_from_the_text_after_the_keyword(
+        self, tmp_path: Path, header: str, name: str, kind: str,
+    ) -> None:
+        """The grammar leaves the header's tokens in the ERROR node and skips
+        the name: it is no child, only text between the keyword and the next
+        token (``:``, the type parameters, a ``where`` clause, ``{``)."""
+        from hypergumbo_lang_mainstream.swift import analyze_swift
+
+        (tmp_path / "A.swift").write_text(header + " {\n  ],\n")
+        result = analyze_swift(tmp_path)
+        assert [(s.name, s.kind) for s in result.symbols if s.kind == kind] == [(name, kind)]
+
+    def test_a_header_that_ends_at_its_name_is_recovered(self, tmp_path: Path) -> None:
+        """``struct Row`` and nothing after: the keyword is the node's last
+        child, and the name is the text up to the node's end."""
+        from hypergumbo_lang_mainstream.swift import analyze_swift
+
+        (tmp_path / "A.swift").write_text("struct Row\n")
+        result = analyze_swift(tmp_path)
+        assert [(s.name, s.kind) for s in result.symbols if s.kind == "struct"] == [("Row", "struct")]
+
+    def test_a_keyword_with_no_name_after_it_recovers_nothing(self, tmp_path: Path) -> None:
+        from hypergumbo_lang_mainstream.swift import analyze_swift
+
+        (tmp_path / "A.swift").write_text("struct {\n  ],\n")
+        result = analyze_swift(tmp_path)
+        assert [s for s in result.symbols if s.kind == "struct"] == []
+
+    def test_an_error_node_with_no_type_keyword_recovers_nothing(self, tmp_path: Path) -> None:
+        """Control: the stray tokens inside a type that does parse."""
+        from hypergumbo_lang_mainstream.swift import analyze_swift
+
+        (tmp_path / "A.swift").write_text("struct Row {\n  var x: Int\n  ],\n}\n")
+        result = analyze_swift(tmp_path)
+        assert [(s.name, s.kind) for s in result.symbols if s.kind == "struct"] == [("Row", "struct")]
 
 
 class TestSwiftSubscriptsAreNotCalls:
