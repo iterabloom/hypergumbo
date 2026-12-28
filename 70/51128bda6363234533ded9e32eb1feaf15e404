@@ -1,0 +1,51 @@
+Original commit body from deae172fc21e4ba80d53e18e47a63754f35bc398:
+
+Two changes from the work on why calls stay unknown with a type backend running. Addresses WI-kumor (the Java and Kotlin part; the item stays open for TypeScript and Rust) and WI-zitum (its disclosure half; the item stays open for the owner's choice).
+
+## What changes
+
+- **The Java and Kotlin backend makes an edge for a call into a library.** It kept only edges between two records of the repository, so a call the compiler resolved into the JDK, the Kotlin standard library or a dependency left only the syntax arm's stub, which names no module. The edge names the type that declares the member (`java.io.PrintStream.println`, `kotlin.collections.listOf`) and is written the way the calling file's syntax arm writes such a call, so the merge pass puts the two together: in the calling file's language, and a construction under the class's name (`instantiates` from Java, `calls` from Kotlin). A reference the source does not write by the callee's name is left out (a Kotlin operator such as `a * b`, a property read through its getter).
+- **`metrics.call_resolution` says how many calls are made in vendored dependency files.** For a language that makes a call from a file of supply-chain tier 3 (`vendor/`, `node_modules/`), two more counts: `in_dependency_files` and `unknown_in_dependency_files`. The calls stay in `edges` and `unknown` as before. Schema 0.30.1 (an addition).
+
+## Why the second one
+
+Two Go repositories keep 13% and 15% of calls unknown with the Go backend on. Split by calling file (dev 4d0b8fe7d, scip-go 0.2.10):
+
+| repository | unknown | made under `vendor/` | made in its own files |
+|---|---:|---:|---:|
+| dnscrypt-proxy | 4,038 | 4,024 | 14 of 2,327 (0.6%) |
+| lazygit | 6,518 | 2,547 | 3,971 of 27,572 |
+
+scip-go indexes the module's own packages, so no call made inside a vendored file is answered. A reader of `call_resolution` could not tell that from the project's own code being hard to resolve. (lazygit's 3,971 are a third thing, filed and not fixed here: 3,829 are stubs for chained calls the backend answered on another line.)
+
+## What the Java edges do after the merge pass
+
+On the two recordings of scip-java 0.14.2, pinned in `MERGED_LIBRARY_CALLS`:
+
+| call | Java or Kotlin arm | this arm | after the merge |
+|---|---|---|---|
+| `System.out.println(..)` | `java.io.PrintStream` | `java.io.PrintStream` | one edge, from both |
+| `listOf(..)`, `shapes.sumOf {..}` (Kotlin) | no module | `kotlin.collections`, `kotlin.collections.Iterable` | one edge, the stub absorbed |
+| `shapes.add(shape)` on a `List` field initialised with `new ArrayList<>()` | `java.util.ArrayList` (reads the initialiser) | `java.util.List` (the declaring type) | two edges |
+| `new ArrayList<>()` in a field initialiser | from the class, no module | from the field, `java.util.ArrayList` | two edges |
+
+The third row is the limit to know about: an index names the type that DECLARES a member. `fileWriter.write(s)` is `java.io.Writer.write`, where the Java arm, reading the declaration, names `java.io.FileWriter`, which is the I/O catalogue's row. Where the two arms name different modules both edges stay.
+
+Verdicts: `verify-claims` withholds the all-clear for a call edge naming a module no completeness grant covers. Neither language has a grant and the syntax arms already name library modules, so no verdict that is clean today can turn. That is not so for TypeScript and Rust, which is why those two are not in this pull request (written up for the owner as pin 12).
+
+## Not done
+
+- **Not measured on a repository.** There is no JDK on this machine, so scip-java did not run; the evidence for the Java change is the two recordings.
+- Scala files make no outside edge (no Scala arm here).
+- A name whose width in the index's column unit differs from its length in characters (a non-ASCII identifier) is left to the syntax arm.
+- The package README's "What it does not do" said only edges inside the repository are kept; corrected to what is true now.
+
+## Evidence
+
+Local gate (`scripts/prepr` with `PREPR_FINAL=1`, DONE 03:59Z on 2026-12-28): self-selected run 34,304 passed, 5 skipped, 23 xfailed; typed self-map PASS (Python method calls typed 14,474 of 14,649; 37 self-claims unchanged); every one of the 11 packages at 100% coverage by its own tests; `tests/` and `packages/hypergumbo/tests` 3,816 passed, 3 skipped; `check-io-allowlist` OK; `check-claims-coverage` OK. Not run: the self-claims check as its own step (off by default).
+
+A first gate run stopped at 1 failure of 34,309: the check that every `Edge.meta` key written can be enumerated did not accept how the new Java edge passed its keys at construction. The edge's keys are now written after construction, the way the check reads them; the run above is after that change.
+
+## After the first CI run
+
+The `scip-java` workflow, which re-indexes the two samples with the real scip-java, failed in its own check script: it read every `calls` edge as an edge between two records. The script now also holds the calls that leave the sample to the recording (`LIBRARY_CALLS`), so this pull request's CI is the first run of the change on the real producer's output.
