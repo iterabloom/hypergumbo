@@ -220,7 +220,7 @@ def _write_table(path: Path, table: str, rows: List[Dict[str, str]]) -> None:
 
 #: The hypergumbo project's key: a person key, under whose delegation the
 #: project's agents sign. Offered once, never followed unasked (OFFERS above).
-PROJECT_KEY = "b3cfcd32055464b40f10232d119e51066b584d3aa6197df32b3796481e356767"
+PROJECT_KEY = "b3cfcd32055464b40f10232d119e51066b584d3aa6197df32b3796481e356767"  # gitleaks:allow (a public key)
 #: The label a yes writes beside it in the follow list.
 PROJECT_LABEL = "hypergumbo project"
 #: The name the project-key question is remembered under.
