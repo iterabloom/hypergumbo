@@ -30,6 +30,13 @@ decides, :data:`HELP_TAINT_METHODS`, is typed and held equal by a test.
 The block is also not built when the parser is: importing ``taint`` costs
 every command about 60 ms, so the epilog carries a marker that
 :func:`install_lazy_epilog` fills in when help is printed.
+
+The explanation of exit 3 (:func:`exit3_help`) is a second block of the same
+help, typed here and built with the parser: :data:`EXIT3_CAVEATS` has one line
+per caveat kind, and ``test_help_exit3_caveats.py`` holds those kinds, together
+with :data:`VIOLATED_ONLY_CAVEATS`, equal to the ``CAVEAT_*`` constants of
+``verify_claims``. :func:`for_reader` strips the editor notes from a shipped
+document before a command prints it.
 """
 
 from __future__ import annotations

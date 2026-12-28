@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The user's lists: authors they follow, relays and Git sources they use,
-assertions they adopted.
+"""The user's lists: followed authors, relays and Git sources in use, adopted assertions.
 
 FOLLOWS (``follows.toml``) holds the keys the reader trusts: ``pull`` installs
 what they, and the agents they delegate to, sign. Any other assertion installs
@@ -52,6 +51,12 @@ keeps the assertion's hash, the basis of the adoption and the UTC day. The
 basis is what the assertion's match with a repository rested on, or that no
 repository was checked; it says when a match was by name only, its versions
 not compared. ``pull`` keeps adopted assertions installed.
+
+LOCKED (``locked.toml``) lists, by file name, the installed files the reader
+locked with ``social vouch --lock``. A locked file stays when its author
+withdraws it; the lock does not hold against the reader's own acts, such as
+unfollowing or refusing the author. Nothing is locked unless the reader says
+so.
 
 OFFERS (``offers.toml``) holds the answers to questions asked ONCE, and only of
 a person at a terminal. There are three. Whether to follow the hypergumbo
