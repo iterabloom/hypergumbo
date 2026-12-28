@@ -27,6 +27,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Fixed
 
+- **A chained call written over several lines is recognised as answered by a type backend.** The Go, Python, Java, Kotlin and Rust analyzers now state where each callee's name is written (`callee_token`), and two accounts of one call are compared there. lazygit counted 3,829 answered calls as unknown.
 - **A call a type backend or a linker answered is no longer also read as unanswered.** `verify-claims` reported "receiver could not be determined" for it (exit 3 for 0), `dead-code-maybe` kept alive every method of its name, and `explain`, `slice`, `symbols` and the metrics counted it twice. An answer is recorded per call line (`meta.answered_lines`), so one answered call no longer marks another of the same name.
 - The `pyffi`, `napi` and `method-call-recovery` linkers no longer add a same-named guess beside a call a type backend resolved.
 - **A community catalogue file can no longer turn a violated claim into a confirmed one.** Its I/O row for a call another row already classifies is not applied, and the run says how many were not.
