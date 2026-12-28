@@ -10,7 +10,8 @@ which candidates the assertion removed and which it added.
 HOW THE TWO RUNS DIFFER BY ONE FILE AND NOTHING ELSE. Each run gets a
 temporary ``XDG_CONFIG_HOME`` whose catalogue home is a copy of the user's own
 (every ``<family>.d`` channel and file, minus the ``social/`` directory, which
-holds the signing key and is not a catalogue). The copy leaves out the file
+holds the signing key and is not a catalogue, and minus any entry directly in
+the catalogue home that is a symlink). The copy leaves out the file
 ``pull`` would install for this assertion, if the user has it; the second run
 adds it back exactly as ``pull`` installs it (``families.community_text``,
 named by ``pull.installed_name``). The user's real catalogue home is never
@@ -33,8 +34,9 @@ runs the same command twice on two copies of the catalogue home, one with
 every file that declares ``provenance: community`` left out of the channels
 and one as it is, so a user sees what everything they pulled and have not
 vouched for changes. The tier is the file's own line, the test core's loaders
-and ``--no-default-overlays`` apply, so a pulled file the user vouched for (by
-deleting that line) stays in both runs, as theirs. Core's own
+and ``--no-default-overlays`` apply, so a pulled file the user vouched for
+(with ``social vouch``, which rewrites that line, or by deleting it) stays in
+both runs, as theirs. Core's own
 ``community_frameworks_together`` answers part of this inside one run, for
 definition-based framework rows; a real second run also covers ``usage:``
 rows and the community files of the other analysis channels.

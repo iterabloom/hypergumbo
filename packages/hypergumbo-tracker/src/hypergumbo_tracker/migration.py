@@ -15,9 +15,10 @@ embedded template. That scaffolding, not the conversion, is why the module
 is still wired into the CLI.
 
 Design decisions:
-- **Manual op construction (not Store.add()):** Store.add() uses live
-  os.getuid() for actor resolution and live timestamps, which breaks
-  idempotency. Migration builds create op dicts directly and uses
+- **Manual op construction (not Store.add()):** Store.add() records the
+  running user (os.getuid()) as the actor and raises on an item that
+  already exists. Migration records a fixed actor and skips an existing
+  item, so it builds create op dicts directly and uses
   store._compute_id() for deterministic content-hash IDs and
   store._serialize_op() for YAML serialization with nonce-on-every-line.
 - **INV/META → canonical, WI → workspace:** Invariants are institutional

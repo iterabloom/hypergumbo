@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Publishing: check an overlay, sign it, and hand the envelope to relays.
 
-ONLY THE FILE THE USER NAMES IS EVER SENT, AND ONLY ITS DATA. :func:`prepare`
-reads that one file and nothing else: nothing derived from an analysed
-repository, no survey, no path. The text is checked with the family's own
+OF THE USER'S FILES, AN OVERLAY RECORD CARRIES ONLY THE ONE THEY NAME, AND ONLY
+ITS DATA. :func:`prepare` reads no other file of theirs: nothing derived from
+an analysed repository, no survey, no path. (An evidence record,
+:func:`prepare_evidence`, is different: it reports a run on a repository, as
+much of it as its disclosure level carries; see ``evidence.py``.) The text is
+checked with the family's own
 loader first, so a malformed overlay never leaves the machine. What is signed
 and sent is the file re-emitted from its parsed form
 (:func:`~hypergumbo_social.families.plain_data`): comments and formatting stay
@@ -26,8 +29,9 @@ TWO DESTINATIONS.
 * :func:`write_to_dir` stores the record at its mirror path
   under a local directory: the offline stand-in for a relay, used by tests, by
   anyone moving overlays by hand, and to add a record to a checkout of a Git
-  source, whose own review process takes it from there. Re-publishing the same
-  overlay is a no-op.
+  source, whose own review process takes it from there. A record already there
+  byte for byte is not written again; the same overlay signed on another day
+  replaces the earlier record at the same path.
 * :func:`send_via_tor` POSTs it to ``http://<onion>/envelope`` on every relay in
   the user's relay list, through the local onion router's SOCKS port. One
   connection per relay, each with its own stream-isolation credentials, so each

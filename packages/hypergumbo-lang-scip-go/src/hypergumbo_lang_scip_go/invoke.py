@@ -45,11 +45,11 @@ could otherwise turn into a download, a compiler run, or a write:
 WHAT RUNS, AND WHERE. The process runs in the caller's scratch directory,
 never the repository: scip-go asks ``git`` about its working directory, and
 there it finds no repository. The binary and ``go`` are found over the
-``PATH`` entries that are absolute and outside the repository
-(:mod:`hypergumbo_core.tool_path`); the child gets that ``PATH`` too. One
-that resolves inside the repository is refused (:class:`ScipGoRefused`). The
-index is written to the scratch directory; nothing is written into the
-repository.
+``PATH`` entries that are absolute and outside the repository, then in
+``install-backend``'s own ``bin`` (:mod:`hypergumbo_core.tool_path`); the
+child gets that ``PATH`` too. One that resolves inside the repository is
+refused (:class:`ScipGoRefused`). The index is written to the scratch
+directory; nothing is written into the repository.
 
 ONE MODULE, ONE RUN (:func:`index_modules`). A module that cannot be loaded
 (a ``go.mod`` this Go is too old for, a ``go.mod`` that does not parse) fails

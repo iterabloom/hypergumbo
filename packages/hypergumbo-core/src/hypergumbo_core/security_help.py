@@ -19,7 +19,8 @@ accepts:
 
 THIS MODULE MUST NOT LOAD THE TAINT CATALOGUE, and nothing in it may name a
 function that does. ``cli_parser.build_parser`` reaches it for every command, and a
-catalogue load imports every analyzer plug-in module; the static I/O gate
+catalogue load can import every analyzer plug-in module (it does when an I/O
+overlay names a language with no shipped catalogue); the static I/O gate
 (``scripts/check-allowlist-commands``) counts a module-level table of
 functions as reached by each function beside it. So everything that needs the
 catalogue lives in :mod:`security_show` (``--show`` topics, the derived method

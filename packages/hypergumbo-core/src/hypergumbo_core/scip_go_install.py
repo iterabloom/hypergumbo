@@ -20,9 +20,10 @@ its version: an older one fails the index run, which says so itself.
 
 THE PROBE RUNS NOTHING OF THE ANALYSED REPOSITORY. Both programs are resolved
 by :func:`hypergumbo_core.tool_path.resolve_outside`: over the ``PATH`` entries
-that are absolute and outside the repository, refused when they resolve inside
-it. ``scip-go --version`` then runs from the filesystem root with that
-``PATH`` (:func:`hypergumbo_core.tool_probe.version_answer`, the run every
+that are absolute and outside the repository, then ``install-backend``'s own
+``bin``, refused when they resolve inside the repository. ``scip-go --version``
+then runs from the filesystem root with that ``PATH``
+(:func:`hypergumbo_core.tool_probe.version_answer`, the run every
 backend's probe shares), through the ``repo_inspection`` zone's probe wrapper.
 It reads nothing and indexes nothing. ``go`` is looked up and not started.
 
@@ -33,9 +34,11 @@ ONE PROBE PER PROCESS. On by default, the backend is asked about twice in
 every run (the resolved backend set the results cache keys on, then the gate).
 The answer is kept in ``_PROBED`` for the life of the process, keyed on what
 decides it: the resolved binary, the resolved ``go`` and the ``PATH`` the probe
-runs with. A binary installed or removed mid-process is not seen until the next
-process; a different ``PATH`` (or a repository whose entries it drops) is a new
-key and a new probe. An injected ``runner`` (tests) is never cached.
+runs with. Both programs are looked up on every call, so one installed or
+removed mid-process is seen; a ``scip-go`` replaced at the same path is not
+probed again until the next process. A different ``PATH`` (or a repository whose
+entries it drops) is a new key and a new probe. An injected ``runner`` (tests)
+is never cached.
 
 The pinned version is the one ``install-backend`` builds, from the modules
 whose hashes are in ``backend_locks/scip-go-0.2.10.sum``.

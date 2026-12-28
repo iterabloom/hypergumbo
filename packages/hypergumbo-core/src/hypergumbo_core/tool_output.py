@@ -3,8 +3,8 @@
 
 A type backend runs another program (rust-analyzer, scip-python,
 scip-typescript, scip-go) and captures what it prints. When the program fails, the
-last lines it printed are the cause as the program itself states it: a
-missing ``tsconfig.json``, a Python version it cannot find, a panic. A
+last lines it printed can hold the cause as the program itself states it: a
+missing ``tsconfig.json``, a Python version it cannot find. A
 warning that says only "exited 1" leaves the user to run the program again
 by hand to learn why.
 
@@ -14,6 +14,10 @@ that a two-hundred-line trace does not fill a terminal. It is cut by bytes
 before decoding, and decoded with replacement, so output that is not UTF-8,
 or a cut that lands inside a character, cannot raise in the code that is
 reporting a failure.
+
+scip-go is the exception: when it exits non-zero and printed an ``error:`` or
+``panic:`` line, its backend puts the first such line in the message and
+passes no output here, since a panic's last lines are its stack trace.
 
 The text comes from a program that read the analysed repository, so it can
 hold the repository's own words (a file name, a line of source in an error).

@@ -62,9 +62,10 @@ distinct concern from :mod:`hypergumbo_core.producer_coherence`
 (which gates *axis values* — kind / edge_type / evidence_type — against
 their canonical registries) and from :mod:`hypergumbo_core.axis_drift`
 (which gates *consumer-side hardcoded sets* against the registries).
-The three modules collectively form the L1-through-L3 axis-discipline
-ladder; this module is L4 on the same ladder, gating intra-call kwarg
-coherence rather than enum drift or producer drift.
+The three modules are levels of one axis-discipline ladder:
+``axis_drift`` is L1, ``producer_coherence`` is L3, and this module is
+L4, gating intra-call kwarg coherence rather than enum drift or
+producer drift.
 """
 
 from __future__ import annotations

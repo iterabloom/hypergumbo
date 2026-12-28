@@ -28,9 +28,10 @@ contents and never matches here. Each match carries its basis, which
 
 NO FREE TEXT. ``suggest`` prints the conditions of authors the reader does not
 follow, and an AI agent may read that output. So ``name`` has the characters
-its ecosystem allows in a package name, ``versions`` those of a version range
-and ``type`` those of a code name; none admits a space or a line break. A
-version range written with spaces (npm's ``>=1 <2``) cannot be stated. An
+its ecosystem allows in a package name, ``versions`` only letters, digits and
+``.,<>=!~^*+-``, whatever the ecosystem, and ``type`` those of a code name;
+none admits a space or a line break. A version range that needs any other
+character (npm's ``>=1 <2``, Maven's ``[1.0,2.0)``) cannot be stated. An
 error names the field and never repeats its value.
 
 ON THE COMMAND LINE (:func:`parse_spec`) a condition is written

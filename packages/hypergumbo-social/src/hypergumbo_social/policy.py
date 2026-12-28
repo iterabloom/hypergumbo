@@ -3,7 +3,8 @@
 
 ``$XDG_CONFIG_HOME/hypergumbo/social/policy.toml`` says which assertions
 ``pull`` installs besides those signed by followed keys. Without the file, or
-with an empty one, ``pull`` installs what followed keys sign and nothing else:
+with an empty one, ``pull`` installs what followed keys sign, what the reader
+adopted (``social adopt``) and nothing else:
 today's behaviour, and the default ADR-0069 answer 1 chose. Following is still
 the trusted-keys input and keeps its meaning; the policy can only add to it.
 

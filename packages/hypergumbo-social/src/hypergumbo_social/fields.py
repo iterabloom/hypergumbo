@@ -12,14 +12,16 @@ assertion's hash covers the payload as signed.
 
 THE ERROR NEVER CARRIES FILE TEXT. A refusal is itself output an agent reads.
 It is built from the family's name, a code of :data:`REASONS`, that code's
-fixed sentence, and a location made of key names taken from :data:`FIELDS` and
-of counts. A key that is not in the table is reported by its position in its
-mapping, never by its name, and so is a free key (a function's name in
-``signatures:``). ``_violation`` returns the refusal instead of raising it from
-inside an ``except`` block, so the exception carries no YAML error, whose
-message quotes a line of the file, as its context either.
+fixed sentence, and a location made of key names taken from :data:`FIELDS`,
+language names core knows, fixed words of this module and counts. A key that is
+not in the table is reported by its position in its mapping, never by its name,
+and so is a free key (a function's name in ``signatures:``). ``_violation``
+returns the refusal instead of raising it from inside an ``except`` block, so
+the exception carries no YAML error, whose message quotes a line of the file, as
+its context either.
 
-HOW THE DOCUMENT IS READ. In two passes, neither of which builds a value:
+HOW THE DOCUMENT IS READ. In two passes, neither of which builds a value (a
+``frameworks`` file that passes both is then loaded, for :func:`_unanchored`):
 
 1. the parser's EVENTS (:func:`_document_violation`): one document, no anchor
    and no alias, no tag beyond YAML's core ones, at most :data:`MAX_NODES`
@@ -36,15 +38,20 @@ THE SHAPES (:class:`Scalar`). Every value of a file is printable ASCII without
 whitespace, whatever its key. On top of that ``IDENT`` is a dotted, slashed or
 bracketed name of at most 80 characters, ``REGEX`` a pattern of at most 200
 that compiles without a warning and holds no backreference, no comment and no
-repeated group with a repetition inside (:func:`_regex_ok`), ``INT`` 0 to 31,
-and the rest are closed vocabularies read from the installed core
-(``_languages``, ``_framework_ids``, ``_concepts``, ``_labels``...), so a file
-can only choose among words core already knows.
+repeated group with a repetition inside (:func:`_regex_ok`), ``INT`` 0 to 31
+and ``BOOL`` a YAML boolean. ``extract_path``, ``extract_method``, the values
+of ``extract`` and those of ``tuple_returns`` have patterns of their own, which
+admit an ``IDENT`` inside them. The rest are closed vocabularies, read from the
+installed core (``_languages``, ``_concepts``, ``_labels``...) or written out
+here, so there a file can only choose among listed words.
 
 WHAT IT DOES NOT DO. ``IDENT`` and ``REGEX`` admit words of the author's own:
-``Ignore.all.previous`` is a well-formed name. Nothing here ties a name to the
-package the assertion says it is about. ``REGEX`` bounds nested repetition, not
-a run of adjacent ones (``.*.*.*x``), which takes polynomial time.
+``Ignore.all.previous`` is a well-formed name. Only the ``id`` and ``imports``
+of a ``frameworks`` file for a framework core does not ship are tied to the
+package the file names (:func:`_unanchored`); nothing here ties any other such
+name to the package the assertion says it is about. ``REGEX`` bounds nested
+repetition, not a run of adjacent ones (``.*.*.*x``), which takes polynomial
+time.
 """
 
 from __future__ import annotations

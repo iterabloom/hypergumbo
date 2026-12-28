@@ -31,7 +31,8 @@ are listed as kept reachable by the community files together. Owner ruling,
 2026-12-20: two bad files must not be able to hide dead code between them.
 
 COST. Nothing when the channel holds no community framework file. Otherwise
-one entrypoint detection and one walk per file, and one more for all of them.
+at most one entrypoint detection and one walk per file, and one more of each
+for all of them; a run that takes no concept off any symbol skips both.
 """
 
 from __future__ import annotations

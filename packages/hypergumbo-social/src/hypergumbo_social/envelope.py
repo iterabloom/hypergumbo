@@ -57,9 +57,10 @@ Any other record's identity is the sha256 of its signed bytes
     evidence/<subject assertion hash>/<record hash>.json
     retractions/<author>/<record hash>.json
 
-Re-publishing the same assertion lands on the same path, so it is a no-op
-everywhere, and the same record reaching a reader from several relays merges
-to one file.
+Re-publishing the same assertion lands on the same path. A relay keeps the
+record it has; a local directory or store takes the new one when its bytes
+differ (another ``created_day``, say). The same record reaching a reader from
+several relays merges to one file.
 
 STRICT ON READ. :func:`verify_envelope` rejects an unknown ``v`` or ``kind``,
 any missing or extra field, any license but the one v1 allows, and any record

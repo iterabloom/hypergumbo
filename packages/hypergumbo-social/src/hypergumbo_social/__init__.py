@@ -7,8 +7,9 @@ whole of their identity, and publishes it over the onion router to the relays in
 relay list. Each relay is a small program anyone can run
 (:mod:`hypergumbo_social.relay`); it checks the envelope and commits it, in
 batches, to a git repository it pushes to an ordinary clearnet mirror. A
-reader clones every listed mirror whole, keeps the envelopes of the authors
-they follow, and installs them into their catalogue home as community-tier
+reader clones every listed mirror whole, keeps every valid record in a local
+store, and installs the overlays of the authors they follow, and those they
+adopted or their policy admits, into their catalogue home as community-tier
 files that can add detections but never vouch for anything. A reader can also
 list plain Git repositories that hold such envelopes (Git sources), which are
 read the same way and never published to.
