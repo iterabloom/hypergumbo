@@ -32,7 +32,7 @@ from hypergumbo_lang_scip_go.invoke import (
 )
 from hypergumbo_lang_scip_go.translate import translate_scip_go_to_hg
 
-__version__ = "11.5.2"
+__version__ = "12.0.0"
 
 #: Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 ANALYZER_MODULES = [

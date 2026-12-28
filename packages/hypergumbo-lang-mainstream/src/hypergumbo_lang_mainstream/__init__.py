@@ -26,7 +26,7 @@ language spec.
 `docs/LANGUAGES.md` for an overview of the languages by category.
 """
 
-__version__ = "11.5.2"
+__version__ = "12.0.0"
 
 # Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 # Importing each module triggers the @register_analyzer decorator within it.

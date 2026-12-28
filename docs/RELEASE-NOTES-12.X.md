@@ -55,7 +55,7 @@ differ from 11.x.
 
 ---
 
-## Unreleased
+## 12.0.0 — 2026-12-28
 
 > A major release. Behavior map `SCHEMA_VERSION` 0.29.2 → 0.30.1;
 > `verify-claims` JSON `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3 → 3.4;
