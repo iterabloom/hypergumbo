@@ -239,12 +239,33 @@ if [[ -d "packages/hypergumbo-core" ]]; then
         echo "Make sure the release PR was merged correctly."
         exit 1
     fi
-    # Verify all main packages have the same version (skip tracker — independent version)
-    for pkg in packages/*/pyproject.toml; do
-        PKG_DIR=$(dirname "$pkg")
-        PKG_NAME=$(basename "$PKG_DIR")
-        if [[ "$PKG_NAME" == "hypergumbo-tracker" ]]; then
-            continue
+    # Every package the release ships must state the version. The list is the
+    # lockstep set, the packages bump-version moves together; a test holds it
+    # equal to packages/*/pyproject.toml without the tracker and without the
+    # packages no release ships yet (tests/test_tag_release_version_check.py).
+    # A package in the folder that is not in the list keeps its own version:
+    # it is named below, with that version, and not compared. Walking the
+    # whole folder instead stopped the tag of 12.0.0 on a package that was in
+    # the repository and in no release.
+    # >>> lockstep version check
+    LOCKSTEP_PACKAGES=(
+        "hypergumbo-core"
+        "hypergumbo-lang-mainstream"
+        "hypergumbo-lang-common"
+        "hypergumbo-lang-extended1"
+        "hypergumbo-lang-rust-analyzer"
+        "hypergumbo-lang-scip-python"
+        "hypergumbo-lang-scip-typescript"
+        "hypergumbo-lang-scip-go"
+        "hypergumbo-lang-scip-java"
+        "hypergumbo"
+    )
+    for PKG_NAME in "${LOCKSTEP_PACKAGES[@]}"; do
+        pkg="packages/$PKG_NAME/pyproject.toml"
+        if [[ ! -f "$pkg" ]]; then
+            echo -e "${RED}Error: $pkg is missing${NC}"
+            echo "  The release ships $PKG_NAME; without it there is nothing to tag."
+            exit 1
         fi
         PKG_VERSION=$(grep -E '^version\s*=' "$pkg" | head -1 | sed 's/^[^"]*"\([^"]*\)".*/\1/')
         if [[ "$PKG_VERSION" != "$VERSION" ]]; then
@@ -254,14 +275,16 @@ if [[ -d "packages/hypergumbo-core" ]]; then
             exit 1
         fi
     done
-    echo -e "${GREEN}✓${NC} All main package versions match: $VERSION"
-
-    # Print tracker version for awareness
-    TRACKER_PYPROJECT="packages/hypergumbo-tracker/pyproject.toml"
-    if [[ -f "$TRACKER_PYPROJECT" ]]; then
-        TRACKER_VER=$(grep -E '^version\s*=' "$TRACKER_PYPROJECT" | head -1 | sed 's/^[^"]*"\([^"]*\)".*/\1/')
-        echo -e "${GREEN}✓${NC} Tracker version: $TRACKER_VER (independently versioned)"
-    fi
+    echo -e "${GREEN}✓${NC} All ${#LOCKSTEP_PACKAGES[@]} packages of the release state $VERSION"
+    for pkg in packages/*/pyproject.toml; do
+        PKG_NAME=$(basename "$(dirname "$pkg")")
+        if [[ " ${LOCKSTEP_PACKAGES[*]} " == *" $PKG_NAME "* ]]; then
+            continue
+        fi
+        PKG_VERSION=$(grep -E '^version\s*=' "$pkg" | head -1 | sed 's/^[^"]*"\([^"]*\)".*/\1/')
+        echo -e "${GREEN}✓${NC} Its own version, not compared: $PKG_NAME $PKG_VERSION"
+    done
+    # <<< lockstep version check
 else
     # Legacy single-package structure
     PYPROJECT_VERSION=$(grep -E '^version\s*=' pyproject.toml | head -1 | sed 's/^[^"]*"\([^"]*\)".*/\1/')
