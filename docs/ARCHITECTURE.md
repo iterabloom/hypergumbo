@@ -15,16 +15,16 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **518** Python modules: 166 in the language packages, of which 125 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **85646** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21513, of which 12205 are functions, methods or classes
-- **352211** edges, test code included, by type:
-  - calls: 194738
-  - contains: 79688
-  - imports: 33929
-  - references: 21316
-  - instantiates: 16339
-  - module_attr_ref: 3518
-  - other: 2683
+- **519** Python modules: 167 in the language packages, of which 125 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **86069** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21606, of which 12249 are functions, methods or classes
+- **353654** edges, test code included, by type:
+  - calls: 195428
+  - contains: 80063
+  - imports: 34087
+  - references: 21466
+  - instantiates: 16400
+  - module_attr_ref: 3519
+  - other: 2691
 
 ## Package Architecture
 
@@ -995,6 +995,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_lang_rust_analyzer.gate`**: Gate for the SCIP-backed Rust analyzer.
 - **`hypergumbo_lang_rust_analyzer.graceful_degrade`**: Graceful-degrade orchestrator for the SCIP-backed Rust analyzer (WI...
 - **`hypergumbo_lang_rust_analyzer.invoke`**: Shell-out wrapper for ``rust-analyzer scip`` (WI-duzul Slice B-first).
+- **`hypergumbo_lang_rust_analyzer.library_names`**: What a rust-analyzer symbol outside the workspace is called in code.
 - **`hypergumbo_lang_rust_analyzer.translate`**: SCIP bytes → hypergumbo ``(Symbol, Edge)`` translation with rust.py...
 - **`hypergumbo_lang_scip_python.analyzer`**: Registered analyzer entry point for the scip-python backend (WI-nan...
 - **`hypergumbo_lang_scip_python.gate`**: Gate for the scip-python backend: on when its binary is installed.
@@ -1172,8 +1173,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 7a2320ea709e
-  commit_count: 12248
+  commit: 5de5390f9d11
+  commit_count: 12262
   hypergumbo: 11.5.2
   python: 3.12.3
 -->
