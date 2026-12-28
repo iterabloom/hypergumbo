@@ -1,0 +1,45 @@
+Original commit body from 60a107fa0ff4284d1d0d49d607af3a91addf4534:
+
+The full suite's typed-map step waits for the tests only where memory is short. Addresses WI-zumon (the pull request part; the item stays open for the two runs that check it).
+
+## Why
+
+`self-tree-validation` builds the typed map of the tree, about 10 GB at its peak. It uses nothing `test-all-packages` or `self-claims-gate` produce. The workflow ordered it after both only so the three would not share a 16 GB machine. On a 56 GB agent that order is the run's critical path for nothing: 29:50 measured on 2026-12-27, of which the claims check and the map are 14:37 and 14:06, one after the other.
+
+## What changes
+
+The step depends on `build-grammars` alone and decides at its start, on the machine it landed on. The rule is `scripts/ci-step-gate`:
+
+- **46 GB or more, in total and free**: start at once.
+- **Otherwise**: wait for the marker each of the two steps writes on exit, pass or fail (a trap set as its first command), then start. This is today's behaviour on ci-runner.
+- **No marker after 60 minutes** (a step killed for memory or cancelled writes none): read memory again; start if there is room for the map alone (12 GB), fail naming the missing marker if not.
+- **The grammar build did not pass**, so the two steps will never start: do not wait the timeout out.
+
+The log says which path was taken and the memory figure it saw. The step keeps `when: status: [success, failure]`, so a red test suite does not skip the map's ratchets. No agent labels.
+
+## Where this departs from the brief
+
+Four points, each told to the owner before the item was queued:
+
+- A timeout does not turn the run red by itself. A red scheduled run blocks every merge, and a marker can be missing for reasons that say nothing about the commit.
+- The decision reads the machine's total memory as well as what is free. At the step's start the test step is still installing, so what is free is optimistic.
+- The wait is a script with tests, not shell in the YAML.
+- Markers are under `.git/ci-step-done/<pipeline number>/`, not in the workspace root, where the tree analysis and tests that read `git status` would see them.
+
+One addition of mine since: the no-wait path when the grammar build failed.
+
+## Tests
+
+`tests/test_ci_step_gate.py` (27 cases): memory read from files the test writes (no limit, cgroup v2 `max`, a v2 limit, a v1 limit, v1's very large number, more in use than the limit, an unreadable `/proc/meminfo`), the wait run against a clock the test moves, the markers, the command line. `tests/test_check_test_only_reachability_ci_wiring.py`: the test that pinned "the map step waits for every step it could overlap" now pins that it follows such a step in the workflow or names it to the wait, that each named step's first command is the trap, and that the trap line, run under `/bin/sh -e` with a failing command after it, leaves the marker and the failing exit code.
+
+## Not verified
+
+The workflow has not run. The check is one full-suite run on a large agent (expected about 17 minutes, the log saying "running in parallel") and one on ci-runner (expected as today, the log saying "waiting for"). Nothing in the workflow chooses the agent, so steering a run to each is the owner's. On the large agent the run's peak memory should be recorded too: the map, sixteen pytest workers and the claims check have not been measured together, and an exit 75 from hypergumbo in that run means 46 GB is too low.
+
+## Evidence
+
+Pre-PR gate on this branch (over dev `ab60a2865`, before the rebase onto the current dev), verdict DONE: 3,919 passed, 3 skipped in the self-selected run, which includes `tests/test_ci_step_gate.py` and the wiring test. The typed self-map and the per-package runs were not run: the change touches no package source.
+
+The branch was then rebased onto dev `9d2f011c4`; the change shares no file with what merged in between.
+
+I ran `tests/test_ci_step_gate.py` once directly with `python -m pytest` while writing it (27 passed), against the project's rule that tests go through `smart-test`. The gate above ran it properly.
