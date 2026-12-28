@@ -1,0 +1,21 @@
+- op: create  # 8c50
+  at: '2026-12-28T04:57:23Z'  # 8c50
+  by: agent  # 8c50
+  actor: jgstern_agent  # 8c50
+  clock: 1  # 8c50
+  nonce: 8c50  # 8c50
+  data:  # 8c50
+    kind: work_item  # 8c50
+    title: "Five producers of calls edges state no callee token, or an imprecise one (jupyter, inherited bindings, Rust macro bodies, Python NFKC names and property reads)"  # 8c50
+    status: todo_hard  # 8c50
+    priority: 4  # 8c50
+    parent:  # 8c50
+    tags:  # 8c50
+    - analysis_quality  # 8c50
+    - call_graph  # 8c50
+    isbefore: []  # 8c50
+    duplicate_of: []  # 8c50
+    not_duplicate_of: []  # 8c50
+    pr_ref:  # 8c50
+    description: "INV-ruzon made the Go, Python, Java, Kotlin and Rust analyzers state where each callee's name is written (`meta[\"callee_token\"]`), which is where a type backend places its record of the same call. These producers of `calls` edges still state none, or state it imprecisely (found by the workers; each read from the code, none measured on a repository by me):\n\n1. `jupyter.py`: calls read from notebook cells carry no token.\n2. `inherited_calls`: an edge bound to an inherited member (`bound_to`) does not copy the token of the edge it was made from.\n3. Rust: a call read from a macro body's flat tokens carries no token, and its `Edge.line` is the first token's line.\n4. Python: an attribute written in a Unicode compatibility form (the `fi` ligature) gets a column off by the difference in bytes, because `ast` reports the NFKC-normalized name; the line is right.\n5. Python: a `calls` edge for a property read carries no token (firecracker/okhttp analogues: a Kotlin property read that calls a getter of another name is unstamped on purpose, since no token names the getter).\n\nCONSEQUENCE: for a call on the first line of its expression nothing changes (it is met on `Edge.line`). For a call lower in a chain written over several lines, such an edge is not recognised as answered by a backend's edge.\n\nCLOSE WHEN: for each of 1 to 5, either the token is stated (test) or the reason no token applies is written at the producer; and the count of unstamped `calls` edges is reported for one Python and one Rust repository."  # 8c50
+    fields: {}  # 8c50

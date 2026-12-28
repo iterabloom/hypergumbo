@@ -1,0 +1,29 @@
+- op: create  # bd45
+  at: '2026-12-28T05:40:47Z'  # bd45
+  by: agent  # bd45
+  actor: jgstern_agent  # bd45
+  clock: 1  # bd45
+  nonce: bd45  # bd45
+  data:  # bd45
+    kind: work_item  # bd45
+    title: "JavaScript built-in types not yet granted: a call the backend names Date.getTime or Function.call withholds verify-claims' all-clear"  # bd45
+    status: todo_hard  # bd45
+    priority: 2  # bd45
+    parent:  # bd45
+    tags:  # bd45
+    - typescript  # bd45
+    - io_boundary  # bd45
+    - analysis_quality  # bd45
+    isbefore: []  # bd45
+    duplicate_of: []  # bd45
+    not_duplicate_of: []  # bd45
+    pr_ref:  # bd45
+    description: "With the scip-typescript backend on, a call on a value of a library type names that type (ADR-0057 section 15.8), so the type is a module verify-claims must adjudicate. 19 ECMAScript built-ins are granted complete in io_primitives/javascript.yaml (Array, ReadonlyArray, String, Number, BigInt, Boolean, Symbol, Object, JSON, Math, Map, ReadonlyMap, Set, ReadonlySet, WeakMap, WeakSet, Promise, PromiseLike, RegExp; audit basis ~/hypergumbo_lab_notebook/kumor_12282026/es_members.txt). A call into any OTHER built-in now names an ungranted module, and verify-claims withholds the all-clear where the module-less stub did not count.\n\nWITHHELD ON PURPOSE, each needing a decision or an audit:\n1. `Date`: its local-time getters, setters and formatters (getHours, getDate, getTimezoneOffset, toString, toLocale*String, ...; 22 of its 44 instance members) read the host time zone, which python.yaml rows as host_info_read (`time.localtime`, `strftime`); they are not rowed. `Date.parse` reads a string without an offset in local time. `new Date()` samples the clock and a construction has no row to match (the existing note on the `Date.now` row), while `verify_claims._CALL_SITE_EDGE_TYPES` includes `instantiates`: under a grant, a construction edge that named `Date` would be an examined negative. Needs: the rows, and a ruling on the constructor.\n2. `Function` and the library's `CallableFunction` / `NewableFunction` (`f.call`, `f.apply`, `f.bind`): `new Function(code)` evaluates source.\n3. Not read at all: `Intl.*`, `Error` and its subclasses, the typed arrays, `ArrayBuffer`, `DataView`, `Atomics`, the iterator and generator interfaces (`Iterator`, `IterableIterator`, `Generator`, ...), `Reflect`, `Proxy`, `WeakRef`, `FinalizationRegistry`.\n4. Every DOM and Node type the backend can name (`Element`, `Node`, `Storage`, `Clipboard`, `NodeJS.Process`, ...).\n\nMEASURED (zustand with dependencies, 646 completed calls): the ungranted built-in and DOM modules named are Node 4, Clipboard 1, CallableFunction 1, Iterator 1; `Date` 0 there. Not measured: any repository that uses `Date` methods, which most do.\n\nCLOSE WHEN: each of 1 to 3 is either granted with its rows or listed in javascript.yaml's \"deliberately withheld\" comment with a ruling, and the share of completed calls that name an ungranted built-in is reported for three TypeScript repositories."  # bd45
+    fields: {}  # bd45
+- op: discuss  # 9a3f
+  at: '2026-12-28T06:06:32Z'  # 9a3f
+  by: agent  # 9a3f
+  actor: jgstern_agent  # 9a3f
+  clock: 2  # 9a3f
+  nonce: 9a3f  # 9a3f
+  message: "2026-12-28: the owner queued this item and ruled: a construction can be a finding. new Date() counts as a host clock read (host_info_read), as Date.now() does; the same ruling settles new Function(code), which evaluates source. So: make a construction matchable by a catalogue row, row new Date(), Date's local-time members and Date.parse, then grant Date; treat new Function(code) as the evaluation it is."  # 9a3f

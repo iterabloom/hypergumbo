@@ -1,0 +1,22 @@
+- op: create  # b1bd
+  at: '2026-12-28T04:57:01Z'  # b1bd
+  by: agent  # b1bd
+  actor: jgstern_agent  # b1bd
+  clock: 1  # b1bd
+  nonce: b1bd  # b1bd
+  data:  # b1bd
+    kind: work_item  # b1bd
+    title: "Java: this(..) and super(..) in a constructor give no edge to the constructor they call"  # b1bd
+    status: todo_hard  # b1bd
+    priority: 3  # b1bd
+    parent:  # b1bd
+    tags:  # b1bd
+    - java  # b1bd
+    - analysis_quality  # b1bd
+    - call_graph  # b1bd
+    isbefore: []  # b1bd
+    duplicate_of: []  # b1bd
+    not_duplicate_of: []  # b1bd
+    pr_ref:  # b1bd
+    description: "REPRO (2026-12-28):\n\n    public class A {\n        public A() { this(1); }\n        public A(int n) { }\n        static class B extends A { B() { super(2); } }\n    }\n\n`analyze_java` emits no edge for `this(1)` and none for `super(2)`: a constructor that delegates to another has no outgoing edge to it.\n\nMECHANISM: not read to the end. The grammar gives these as `explicit_constructor_invocation`, not `method_invocation` or `object_creation_expression`, and the call branch handles the latter two.\n\nEXTENT: found by the Java worker of INV-ruzon from the code, reproduced by me with the file above. Not checked: Kotlin secondary constructors (`constructor() : this(1)`) and supertype calls (`class B : A(2)`), C#'s `: this(..)` / `: base(..)`, Scala auxiliary constructors, what the scip-java backend records for them, how many a real repository has.\n\nCLOSE WHEN: `this(..)` and `super(..)` each give one edge to the constructor they name (chosen by arity where overloads exist, as other calls are), tested; and the Kotlin and C# forms are either covered by the same change or filed with their own repro."  # b1bd
+    fields: {}  # b1bd

@@ -1,0 +1,21 @@
+- op: create  # fcf5
+  at: '2026-12-28T04:57:13Z'  # fcf5
+  by: agent  # fcf5
+  actor: jgstern_agent  # fcf5
+  clock: 1  # fcf5
+  nonce: fcf5  # fcf5
+  data:  # fcf5
+    kind: work_item  # fcf5
+    title: "A call written on a continuation line gets no access_mode: the dataflow join reads Edge.line, not the callee's line"  # fcf5
+    status: todo_hard  # fcf5
+    priority: 3  # fcf5
+    parent:  # fcf5
+    tags:  # fcf5
+    - dataflow  # fcf5
+    - analysis_quality  # fcf5
+    isbefore: []  # fcf5
+    duplicate_of: []  # fcf5
+    not_duplicate_of: []  # fcf5
+    pr_ref:  # fcf5
+    description: "REPRO (Java, 2026-12-28):\n\n    void put(HashMap<Integer, Integer> m) {\n        m.put(1, 2);        // edge: access_mode \"write\"\n        m\n            .put(3, 4);     // edge: no access_mode\n    }\n\nBoth edges name `java.util.HashMap.put`; only the first carries `access_mode`.\n\nMECHANISM: `annotate_dataflow` joins a call edge to a statement by `Edge.line`, which is declared to be where the call EXPRESSION starts. For a call whose name is on a later line than its receiver, the join finds the receiver's line and not the call. INV-ruzon gave every such edge the position of its name (`callee_token`), which this join could use.\n\nEXTENT: Java reproduced. While INV-ruzon's first attempt moved `Edge.line` to the name's line, `access_mode` changed on 174 edges of okhttp (Kotlin) and 40 of hypergumbo-core (Python): those are calls the join reads differently by line. Not checked: Go, Rust, JavaScript/TypeScript, how many edges lack `access_mode` for this reason in any repository, whether the taint walk's own join (a call to the statement starting on its line) loses anything the same way.\n\nCLOSE WHEN: the repro's second call carries `access_mode: write`, a test holds it for each analyzer that annotates dataflow, and the number of edges gaining a mode is reported for okhttp."  # fcf5
+    fields: {}  # fcf5
