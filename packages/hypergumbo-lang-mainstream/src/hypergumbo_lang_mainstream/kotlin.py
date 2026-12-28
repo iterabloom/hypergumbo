@@ -299,6 +299,10 @@ the call is reported with its arguments and the shared pass chooses among
 them by type or leaves them tied (ADR-0064 ruling 4, ``_own_member``). Only
 a call with no count (a spread) keeps the overload declared last.
 
+Callee tokens. Each ``calls`` edge states where its callee's name is written
+(``meta["callee_token"]``, ``_stamp_callee_token``): ``Edge.line`` is where the
+call expression starts, which for a call lower in a chain is another line.
+
 IMPORTED TYPE NAMES (WI-palus). Every type a typed
 stable id hashes is written through the file's imports (an alias as what it names) and the default imports
 (``_kotlin_type_names``, read once per file and set with ``resolving_type_names``), so an
@@ -319,7 +323,9 @@ from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, ge
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.library_signatures import is_community_token, load_library_signatures
 from hypergumbo_core.import_scope import ImportScope
-from hypergumbo_core.ir import AnalysisRun, Edge, PASS_VERSION, Span, StableId, Symbol, make_pass_id
+from hypergumbo_core.ir import (
+    AnalysisRun, Edge, PASS_VERSION, Span, StableId, Symbol, callee_name_of, make_pass_id,
+)
 from hypergumbo_core.overload_arity import (
     best_by_arity, declared_around, parameter_entry, scoped_table_stable_id,
 )
@@ -1722,6 +1728,55 @@ def _kt_lambda_wrapped(call: "tree_sitter.Node") -> "tree_sitter.Node":
             break
         call = call.children[0]
     return call
+
+
+def _kt_callee_name_token(node: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The token that NAMES the callee of ``node``: a ``call_expression``, or
+    the ``navigation_expression`` of a property read that calls a Java getter.
+
+    The member of a call on a receiver (``b`` in ``a.b()``, ``a?.b()``,
+    ``p.q.b()``), the identifier of a bare call or a construction (``f()``,
+    ``Foo()``). Any other callee (``(make)()``, and the outer call a trailing
+    lambda written after parentheses hangs on) writes no name: ``None``.
+    """
+    navigation = (
+        node if node.type == "navigation_expression"
+        else find_child_by_type(node, "navigation_expression")
+    )
+    if navigation is None:
+        return find_child_by_type(node, "identifier")
+    # A navigation's last named child is the member.
+    return [c for c in navigation.children if c.is_named][-1]
+
+
+def _stamp_callee_token(
+    edges: list[Edge], first_new: int, node: "tree_sitter.Node", source: bytes,
+) -> None:
+    """Stamp ``callee_token`` on the ``calls`` edges the call site ``node``
+    produced, ``edges[first_new:]``: the line (1-indexed) and the UTF-8 byte
+    column of the callee's name.
+
+    ``Edge.line`` is where the call EXPRESSION starts, so in a chain written
+    over several lines every call has the chain's first line; the token is
+    what a semantic backend's index records for the same call. Only an edge
+    whose callee the token names gets it: ``p.inputStream`` calls
+    ``getInputStream``, which is written nowhere. The meta dict is replaced,
+    not mutated: producers share dict literals across edges.
+    """
+    token = _kt_callee_name_token(node)
+    if token is None:
+        return
+    text = node_text(token, source)
+    for edge in edges[first_new:]:
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        if name.rsplit(".", 1)[-1] == text:
+            edge.meta = {
+                **(edge.meta or {}),
+                "callee_token": [token.start_point[0] + 1, token.start_point[1]],
+            }
 
 
 def _kt_initializer(declaration: "tree_sitter.Node") -> "tree_sitter.Node | None":
@@ -3781,12 +3836,14 @@ def _extract_edges_from_file(
                 or file_anchor
             )
             current_arguments = _kt_argument_count(node)
+            edges_before_call = len(edges)
             facts = _call_facts(node)
             if facts is not None:
                 current_argument_list = (
                     _stated_arguments(node) if facts.own is None else None
                 )
                 _emit_call(node, facts)
+            _stamp_callee_token(edges, edges_before_call, node, source)
 
         # Callable references: ::functionName (unqualified)
         elif node.type == "callable_reference":
@@ -3839,6 +3896,7 @@ def _extract_edges_from_file(
                     getter[1], node.start_point[0] + 1, PASS_ID, run.execution_id,
                     module_hint=getter[0], call_construct="method",
                 ))
+                _stamp_callee_token(edges, len(edges) - 1, node, source)
             if has_double_colon:
                 current_function = _get_enclosing_function(
                     node, source, decl_index,
