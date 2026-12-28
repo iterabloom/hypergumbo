@@ -8,7 +8,7 @@ All notable changes to hypergumbo are documented in this file. The format is bas
 
 This changelog tracks the **tool version** (package releases). The **schema version** is tracked separately in `schema.py` as `SCHEMA_VERSION`. The schema version changes when `docs/schema.json` has significant updates: breaking changes to the behavior map output format (minor bump) or additions like new type definitions for YAML validation (patch bump).
 
-> **Looking for the reader-friendly summary?** See **[docs/RELEASE-NOTES-11.X.md](docs/RELEASE-NOTES-11.X.md)** for the audience-organized release notes of the current line — each opens with a TL;DR naming the breaking changes. Earlier lines: [10.x](docs/RELEASE-NOTES-10.X.md), [9.x](docs/RELEASE-NOTES-9.X.md), [8.x](docs/RELEASE-NOTES-8.X.md), [7.x](docs/RELEASE-NOTES-7.X.md), [6.x](docs/RELEASE-NOTES-6.X.md), [5.x](docs/RELEASE-NOTES-5.X.md). This file is the **implementer log**: structured, mechanism-level entries per release.
+> **Looking for the reader-friendly summary?** See **[docs/RELEASE-NOTES-12.X.md](docs/RELEASE-NOTES-12.X.md)** for the audience-organized release notes of the current line — each opens with a TL;DR naming the breaking changes. Earlier lines: [11.x](docs/RELEASE-NOTES-11.X.md), [10.x](docs/RELEASE-NOTES-10.X.md), [9.x](docs/RELEASE-NOTES-9.X.md), [8.x](docs/RELEASE-NOTES-8.X.md), [7.x](docs/RELEASE-NOTES-7.X.md), [6.x](docs/RELEASE-NOTES-6.X.md), [5.x](docs/RELEASE-NOTES-5.X.md). This file is the **implementer log**: structured, mechanism-level entries per release.
 
 ## [Unreleased]
 
@@ -3596,6 +3596,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
+| Unreleased | — | Type backends name library code (TypeScript, JavaScript, Rust, Java, Kotlin) and one is added for Go; an answered call's placeholder leaves `edges` for `superseded_stubs` (schema 0.30.1); `metrics.call_resolution`; `new Date()` and `new Function(code)` are findings; community catalogue files can no longer clean a verdict or print their author's text; new exit codes 74 and 130 |
 | 11.5.2 | 2026-12-22 | A forked analyzer worker no longer hangs on another thread's import; a stalled worker is stopped and its share runs in the main process |
 | 11.5.1 | 2026-12-21 | `verify-claims --help` explains every exit code a new user meets; no internal references in help or verdicts; help into a closed pipe exits 141 |
 | 11.5.0 | 2026-12-21 | The security commands teach their own use after a `pip install` (`verify-claims --help` vocabulary, `--show TOPIC`, `--brief`, flow routes, `catalog-inventory --guide`, `config` security section); a catalogue row matching no call is listed, and a clean verdict resting on an unverifiable one is `confirmed_with_caveats` (verify-claims schema 3.3); an entry point nothing calls is followed; `io-boundaries` exits 2 on an unknown filter value |
