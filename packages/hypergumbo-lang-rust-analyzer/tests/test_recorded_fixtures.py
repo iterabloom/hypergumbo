@@ -589,10 +589,10 @@ class TestSameSiteSupersessionOnBothArms:
         callee are superseded; those that share a line and type with a
         resolved call to a DIFFERENT callee stay (WI-lihis). The counts are
         the recorded module's; since ADR-0064 the tree-sitter arm reports
-        cross-file calls as stubs, so `Result::wrap` is one superseder of
-        fourteen. A stub answered at some of its call lines is split: it
-        keeps its open lines and its rank, and a marked record for the
-        answered lines is added."""
+        cross-file calls as stubs, so `Result::wrap` is one superseder among
+        several. No stub here is answered at only some of its call lines
+        (`wrap` in `parse_resolv_conf` was, at one of two, while a call whose
+        name is written below its first line was not met), so none is split."""
         symbols, edges, runs = _both_arms()
         merge_producer_records(symbols, edges, runs)
         edges = deduplicate_edges(edges)
@@ -609,7 +609,7 @@ class TestSameSiteSupersessionOnBothArms:
         # The records added are the marked parts of the stubs that were split.
         split_off = [e for e in edges if id(e) not in before]
         assert len(edges) == len(before) + len(split_off)
-        assert [e.meta["callee_name"] for e in split_off] == ["wrap"]
+        assert split_off == []
         assert all(e in stamped for e in split_off)
         rank_before = lambda e: before.get(id(e), e.confidence)  # noqa: E731 - a part starts from its stub's confidence
         by_id = {e.id: e for e in edges}

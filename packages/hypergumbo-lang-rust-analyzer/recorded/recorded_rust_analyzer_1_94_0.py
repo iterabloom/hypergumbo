@@ -308,9 +308,13 @@ AARDVARK_DNS_CALL_SITE_TALLY: Final[dict[str, int]] = {
     # the site and type but name a DIFFERENT callee (two calls on one line:
     # never demoted). The tree-sitter arm reports with facts every call it
     # does not bind on Rust's own evidence, so SCIP's resolved edge
-    # supersedes 26 of its stubs here (fourteen callees:
-    # `AardvarkError::msg`, `DNSBackend::lookup`, `Result::wrap`, ...); in a
-    # whole run the shared linkers then bind most of those stubs themselves.
+    # supersedes 34 of its stubs here (`AardvarkError::msg`,
+    # `DNSBackend::lookup`, `Result::wrap`, ...); in a whole run the shared
+    # linkers then bind most of those stubs themselves. Nine of the 34 are
+    # calls whose name is written below the line their expression starts on
+    # (`backend` on one line, `.lookup(..)` three lines down, eight times in
+    # src/test/test.rs and once in src/server/serve.rs): the two arms' edges
+    # for such a call meet at the callee's token (INV-ruzon).
     # Includes `std::io::Error::new(..)` at src/server/serve.rs:384, written
     # with its full path, which names its owner, so the generic-method guard
     # does not suppress it (INV-duzom). Also includes the 11 calls in `const`
@@ -327,8 +331,11 @@ AARDVARK_DNS_CALL_SITE_TALLY: Final[dict[str, int]] = {
     # keeps the `external` placeholder or folds into a stub of the same name
     # the caller already has (INV-zabud).
     "stub_calls": 321,
-    "superseded_stubs": 26,
-    "co_located_same_type_not_superseded": 52,
+    "superseded_stubs": 34,
+    # Six fewer than before the two arms met at the callee's token: six of
+    # the nine chained calls above start on a line that also holds a resolved
+    # call to another callee, and were counted here while they were open.
+    "co_located_same_type_not_superseded": 46,
 }
 
 # What `hypergumbo backend-agreement` (ADR-0057 §5, WI-dajif) reads off the
@@ -379,11 +386,11 @@ AARDVARK_DNS_EDGE_OVERLAP = {
     # The harness's dedup drops self-loops as a survey's does (WI-vosop), and
     # test.rs:37 binds config/mod.rs, corroborated by SCIP (WI-lirik).
     ("calls", True): (55, 2, 45),
-    # Open stubs only: the 26 answered ones are in ``superseded_stubs``, not
+    # Open stubs only: the 34 answered ones are in ``superseded_stubs``, not
     # in the edge list (ADR-0057 §14.2). 310 symbol-sourced stubs (see
-    # stub_calls); one (`wrap` in `parse_resolv_conf`) is answered at one of
-    # its call lines and open at the rest, so it is two records; 311 - 26.
-    ("calls", False): (0, 285, 0),
+    # stub_calls), each answered at every one of its call lines or at none;
+    # 310 - 34.
+    ("calls", False): (0, 276, 0),
     ("decorated_by", False): (0, 1, 0),
     ("implements", False): (0, 2, 0),
     ("module_attr_ref", False): (0, 26, 0),
