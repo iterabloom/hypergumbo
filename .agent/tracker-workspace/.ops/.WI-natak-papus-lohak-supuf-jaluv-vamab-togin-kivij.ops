@@ -1,0 +1,30 @@
+- op: create  # dd14
+  at: '2026-12-28T13:22:07Z'  # dd14
+  by: agent  # dd14
+  actor: jgstern_agent  # dd14
+  clock: 1  # dd14
+  nonce: dd14  # dd14
+  data:  # dd14
+    kind: work_item  # dd14
+    title: "JavaScript built-in and DOM types not read in full still withhold the all-clear: Function (ruling needed), Intl, and the DOM types (6.7% of completed calls on rxjs, 8.4% on vite)"  # dd14
+    status: todo_hard  # dd14
+    priority: 2  # dd14
+    parent:  # dd14
+    tags:  # dd14
+    - typescript  # dd14
+    - io_boundary  # dd14
+    - analysis_quality  # dd14
+    isbefore: []  # dd14
+    duplicate_of: []  # dd14
+    not_duplicate_of: []  # dd14
+    pr_ref:  # dd14
+    description: "With a type backend on, a call on a value of a built-in or DOM type names that type as its module (ADR-0057 section 15.8). A module the JavaScript catalogue has not read in full withholds verify-claims' all-clear. After PR #2846 these are still not read:\n\n1. `Function`. NEEDS AN OWNER RULING. `new Function(code)` evaluates source and is reported as a site the I/O verdict cannot see into, like `eval`. The coverage gate asks a module's grant BEFORE the sink rows (so Python's granted `builtins.eval` is an examined call, INV-bofab), so granting `Function` turned the construction into an examined negative; the grant was withdrawn for that reason (the pre-PR gate caught it). Left as is, a call on a value typed `Function` (`f.call(x)`; the TypeScript typings CallableFunction and NewableFunction ARE granted) withholds. Options: (a) leave it; (b) ask the sink rows before the grant for every language, which changes Python's `eval` from examined to opaque; (c) let a grant except named members.\n2. `Intl` (Collator, DateTimeFormat, NumberFormat, PluralRules, ListFormat, DisplayNames, Locale, ...): a constructor given no locale takes the host's default, DateTimeFormat given no time zone the host's, and `new Intl.X()` (a construction through a namespace that is no import) is no edge the syntax writes. Granting needs those rows and that edge.\n3. DisposableStack, AsyncDisposableStack, SuppressedError and the library's helper interfaces (ArrayLike, Iterable, TemplateStringsArray, ...): not read.\n4. Every DOM and Node type the backend can name.\n\nMEASURED (2026-12-28, scip-typescript on, surveys in ~/hg_wt_scratch/mh_meas; script /tmp/claude-1002/s/545739617321/scratchpad/mh_measure.py, also described in WI-mihor's closing note): completed calls naming an ungranted ECMAScript type: zustand 0 of 683, rxjs 0 of 2,186, vite 4 of 3,445 (Intl.DateTimeFormat.format among them). Naming an ungranted DOM type: zustand 6 (0.9%), rxjs 147 (6.7%), vite 291 (8.4%; URL 87, self 42, Worker 25, Element 18, Node 16, MessagePort 15, DOMTokenList 14).\n\nSo the weight is in point 4. NOT MEASURED: a Node-heavy repository with @types/node installed.\n\nCLOSE WHEN: point 1 is ruled; each of 2 and 3 is granted with its rows or kept in javascript.yaml's \"deliberately withheld\" comment by the owner's word; and for point 4 the DOM types that make up 90% of the ungranted completed calls on rxjs and vite are either granted with their rows or listed there, with the three shares above re-measured."  # dd14
+    fields: {}  # dd14
+- op: update  # 2f73
+  at: '2026-12-28T13:22:34Z'  # 2f73
+  by: agent  # 2f73
+  actor: jgstern_agent  # 2f73
+  clock: 2  # 2f73
+  nonce: 2f73  # 2f73
+  set:  # 2f73
+    description: "With a type backend on, a call on a value of a built-in or DOM type names that type as its module (ADR-0057 section 15.8). A module the JavaScript catalogue has not read in full withholds verify-claims' all-clear. After PR #2846 these are still not read:\n\n1. `Function`. NEEDS AN OWNER RULING. `new Function(code)` evaluates source and is reported as a site the I/O verdict cannot see into, like `eval`. The coverage gate asks a module's grant BEFORE the sink rows (so Python's granted `builtins.eval` is an examined call, INV-bofab), so granting `Function` turned the construction into an examined negative; the grant was withdrawn for that reason (the pre-PR gate caught it). Left as is, a call on a value typed `Function` (`f.call(x)`; the TypeScript typings CallableFunction and NewableFunction ARE granted) withholds. Options: (a) leave it; (b) ask the sink rows before the grant for every language, which changes Python's `eval` from examined to opaque; (c) let a grant except named members.\n2. `Intl` (Collator, DateTimeFormat, NumberFormat, PluralRules, ListFormat, DisplayNames, Locale, ...): a constructor given no locale takes the host's default, DateTimeFormat given no time zone the host's, and `new Intl.X()` (a construction through a namespace that is no import) is no edge the syntax writes. Granting needs those rows and that edge.\n3. DisposableStack, AsyncDisposableStack, SuppressedError and the library's helper interfaces (ArrayLike, Iterable, TemplateStringsArray, ...): not read.\n4. Every DOM and Node type the backend can name.\n\nMEASURED (2026-12-28, scip-typescript on, surveys in ~/hg_wt_scratch/mh_meas; script ~/hypergumbo_lab_notebook/kumor_12282026/ungranted_share.py): completed calls naming an ungranted ECMAScript type: zustand 0 of 683, rxjs 0 of 2,186, vite 4 of 3,445 (Intl.DateTimeFormat.format among them). Naming an ungranted DOM type: zustand 6 (0.9%), rxjs 147 (6.7%), vite 291 (8.4%; URL 87, self 42, Worker 25, Element 18, Node 16, MessagePort 15, DOMTokenList 14).\n\nSo the weight is in point 4. NOT MEASURED: a Node-heavy repository with @types/node installed.\n\nCLOSE WHEN: point 1 is ruled; each of 2 and 3 is granted with its rows or kept in javascript.yaml's \"deliberately withheld\" comment by the owner's word; and for point 4 the DOM types that make up 90% of the ungranted completed calls on rxjs and vite are either granted with their rows or listed there, with the three shares above re-measured."  # 2f73

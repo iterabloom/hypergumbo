@@ -38,3 +38,10 @@
   clock: 3  # 46be
   nonce: 46be  # 46be
   message: "2026-12-28: made the one item for the owner's CI brief at the owner's word (\"one\"); WI-bomul, WI-tobop, WI-romob and WI-logir are folded in here and closed."  # 46be
+- op: discuss  # 8725
+  at: '2026-12-28T13:34:53Z'  # 8725
+  by: agent  # 8725
+  actor: jgstern_agent  # 8725
+  clock: 4  # 8725
+  nonce: '8725'  # 8725
+  message: "2026-12-28: the pull request is merged (PR #2847, dev a011522d7). NOT CLOSED: the two verification runs are not done.\n\nWhat merged: scripts/ci-step-gate (`done <step>` writes a marker under .git/ci-step-done/<pipeline number>/; `wait --for .. --after build-grammars` starts at once with 46 GB or more in total AND free, else waits for the markers, and after 60 minutes re-reads memory: starts if 12 GB is free, fails naming the missing marker if not); .woodpecker/full-suite.yml (test-all-packages and self-claims-gate set the marker in an EXIT trap as their first command; self-tree-validation depends on build-grammars alone, keeps `when: status: [success, failure]`, and runs the wait as its first command); tests/test_ci_step_gate.py and the wiring test.\n\nOne addition to the brief: when build-grammars did not pass, the two steps never start, so the wait does not last its timeout out.\n\nSTILL OWED for the CLOSE WHEN, and why it is the owner's: one full-suite run on a large agent and one on ci-runner, each recorded here with its duration, the path the log says was taken (\"enough memory: running in parallel\" or \"waiting for\"), the memory figure printed, and on the large agent the run's peak memory. Nothing in the workflow chooses the agent, so steering a run to each machine is the owner's. The next scheduled runs (01:00, 09:00, 21:00 UTC) will show one of the two paths in the self-tree-validation step's log; `scripts/ci-debug` reads it.\n\nWatch for in the first run on a large agent: an exit 75 from hypergumbo, or a step killed for memory. Either means 46 GB is too low for the map, the claims check and sixteen pytest workers together, which have not been measured together."  # 8725

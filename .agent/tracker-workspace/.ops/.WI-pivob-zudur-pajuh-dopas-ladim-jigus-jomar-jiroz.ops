@@ -1,0 +1,21 @@
+- op: create  # adb4
+  at: '2026-12-28T13:21:59Z'  # adb4
+  by: agent  # adb4
+  actor: jgstern_agent  # adb4
+  clock: 1  # adb4
+  nonce: adb4  # adb4
+  data:  # adb4
+    kind: work_item  # adb4
+    title: "Go: a call to a function of a vendored package declared once (unix.Dup2) or once per platform file (unix.FcntlInt) ends at a library stub"  # adb4
+    status: todo_hard  # adb4
+    priority: 3  # adb4
+    parent:  # adb4
+    tags:  # adb4
+    - go  # adb4
+    - supply_chain  # adb4
+    isbefore: []  # adb4
+    duplicate_of: []  # adb4
+    not_duplicate_of: []  # adb4
+    pr_ref:  # adb4
+    description: "REPRO (survey of dnscrypt-proxy on the branch that merged as PR #2846, scip-go on; ~/hg_wt_scratch/go_feas/sv4/dnscrypt.vh/survey.json): after an import of a vendored package names the vendored directory (INV-ruhis), 35 calls from the project's own files still end at a stub that names a vendored package. By what the vendored package declares under the called name:\n\n  21  no symbol of that name          dns.RRToType (declared only in the generated zrr.go)   -> WI-binif\n   8  ONE function declaration        unix.Dup2, unix.Setgid, unix.Setuid (each in syscall_linux.go);\n                                      go-minisign DecodeSignature (package clause minisign)   -> that one is WI-pikah\n   5  several function declarations   unix.FcntlInt (4 files), unix.Exec (2), unix.Setgroups (5)\n   1  a function and a method         quic-go DialEarly (transport.go, client.go)\n\nTHIS ITEM is the 7 + 5 + 1 = 13 calls the two filed items do not explain: a function of a vendored package with one declaration (unix.Dup2 and two more) or one per platform file (unix.FcntlInt and two more), and DialEarly.\n\nMECHANISM: not established. Read so far: the import resolves to the vendored directory (other calls into golang.org/x/sys/unix bind). Not read: whether files with a build constraint are left out of the package's name table, whether a name declared in several files of one package is refused as a tie (which would be right: which one runs depends on GOOS/GOARCH), and why a name with ONE declaration is not bound.\n\nEXTENT: 13 calls on dnscrypt-proxy. NOT CHECKED: lazygit, any other repository, the same shapes in a package of the module itself (not vendored).\n\nCLOSE WHEN: the mechanism is named for the one-declaration case and for the several-declarations case; a one-declaration call (unix.Dup2 shape, on a small committed tree) ends at the declaration; and a several-declarations call either ends at each candidate or is stated as a tie with its reason, with a test for each."  # adb4
+    fields: {}  # adb4

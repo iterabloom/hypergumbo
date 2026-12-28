@@ -27,3 +27,18 @@
   clock: 2  # 7708
   nonce: '7708'  # 7708
   message: "2026-12-28: the owner queued this item and ruled on the fix: option (a), start the indexer with the repository root as its process directory (owner's words: 'sounds good' to that recommendation, 'a one-line fix'). The launch's safety-zone docstring is to say so; a nested project's own node_modules/@types stays a stated limit."  # 7708
+- op: update  # afa2
+  at: '2026-12-28T13:20:42Z'  # afa2
+  by: agent  # afa2
+  actor: jgstern_agent  # afa2
+  clock: 3  # afa2
+  nonce: afa2  # afa2
+  set:  # afa2
+    status: done  # afa2
+- op: discuss  # 1bbd
+  at: '2026-12-28T13:20:42Z'  # 1bbd
+  by: agent  # 1bbd
+  actor: jgstern_agent  # 1bbd
+  clock: 4  # 1bbd
+  nonce: 1bbd  # 1bbd
+  message: "Fixed in PR #2846 (dev 9d2f011c4, merged 2026-12-28): option A as the owner ruled. scip-typescript is started with the repository's root as its process directory; the index is still written to the scratch directory through --output, and nothing is written in the repository.\n\nCLOSE WHEN, clause by clause.\n\n1. The filed repro, re-run on the merged code through run_scip_typescript_index (project kept in ~/hg_wt_scratch/mh_meas/repro_kept: tsconfig \"types\": [\"node\"], @types/node installed, a file calling fs.readFileSync, process.exit and s.write on a net.Socket): the index holds 23 mentions of @types/node (was 0) and the three occurrences `\"node:fs\"`/readFileSync()., NodeJS/Process#exit(). and `\"node:net\"`/Socket#write(). The project folder holds the same entries after the run as before; the scratch directory holds index.scip.\n\n2. A test pins the launch: packages/hypergumbo-lang-scip-typescript/tests/test_scip_typescript_invoke.py::test_a_successful_run_returns_the_index_and_the_argv_is_pinned asserts the process directory handed to the runner is the resolved repository root and is not the scratch directory.\n\n3. Calls with no module, before and after, for a repository that imports Node modules:\n - zustand with its dependencies (its scripts import Node's modules): JavaScript 24 -> 17 of 113; TypeScript unchanged (308 before and after the fix alone).\n - the repro project: TypeScript 2 of 30 before the fix and with it; the two were constructions (new Date, new Map), which the construction change in the same PR names (0 of 30 on the merged code). The three Node calls already named their module from the import; what the fix adds for them is the index's occurrence, which is what lets a call further down a chain be typed.\n\nNOT ASSERTED: the size of the effect on a Node-heavy TypeScript repository with its node_modules installed (none was at hand: express and vite as cloned carry no @types/node). A nested project's own node_modules/@types is still not found (the README says so).\nRESIDUAL: none filed. The nested-project case is stated in the package README as a limit."  # 1bbd
