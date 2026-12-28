@@ -15,6 +15,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Added
 
 - **A type-checker backend for Go** (`hypergumbo-lang-scip-go`; `hypergumbo install-backend scip-go`). On when installed, it names the callee of method calls the syntax analyzer could not type. It downloads nothing and runs none of the repository's code. Off with `--backend tree-sitter`, `HYPERGUMBO_SCIP_GO=0` or `[backends] scip_go = false`.
+- **The Java and Kotlin backend names the library member a call reaches** (`java.io.PrintStream.println`, `kotlin.collections.listOf`); it kept only calls inside the repository.
 - **The survey says how many of each language's calls it could place**: `metrics.call_resolution` counts call edges per caller language as in the repository, in a named module, or unknown.
 - **Installed packages can add a `hypergumbo` subcommand** through the `hypergumbo.commands` entry-point group. Built-in commands always win, and only the named plugin is loaded.
 - **The `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder.** A file names its target by `id:` or `language:` as well as by file name. A file that declares `provenance: community` only adds: its rows never replace a shipped row or your own.
