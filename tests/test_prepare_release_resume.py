@@ -34,6 +34,7 @@ made on a resume; and the message of a failed step 5 names the flag.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -206,6 +207,22 @@ def test_steps_two_to_four_are_skipped_and_five_to_seven_are_not() -> None:
     assert before[-1] == "else"
     assert "if $RESUME; then" in before[-4:]
     assert after.splitlines()[1] == "fi"
+
+
+def test_nothing_after_the_skipped_steps_reads_a_variable_only_they_set() -> None:
+    """The script runs under ``set -u``. The first resume ever made (12.0.0)
+    did all its work and then died on its last lines, which read
+    ``TRACKER_PYPROJECT``, set in step 2."""
+    text = _script()
+    skipped = _block("steps 2-4")
+    before = text[:text.index("# >>> steps 2-4")]
+    after = text[text.index("# <<< steps 2-4"):]
+    assigned = re.compile(r"^\s*([A-Z][A-Z0-9_]*)=", re.M)
+    only_there = set(assigned.findall(skipped)) - set(assigned.findall(before))
+    read_later = sorted(name for name in only_there
+                        if re.search(r"\$\{?" + name + r"\b", after))
+    assert not read_later, f"set only in the steps --resume skips, read after them: {read_later}"
+    assert "TRACKER_PYPROJECT" in set(assigned.findall(before))  # the check can see it
 
 
 def test_dev_is_not_pulled_into_the_release_branch_on_a_resume() -> None:

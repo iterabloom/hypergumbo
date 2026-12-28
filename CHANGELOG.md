@@ -12,6 +12,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Development tools and CI
+
+- `prepare-release --resume` no longer ends with an error after its work is done: the closing summary read a name only a skipped step set.
+
 ## [12.0.0] - 2026-12-28
 
 ### Summary
