@@ -1,0 +1,41 @@
+Original commit body from fe08154201679d0c4b4c3f9b57536004530014e6:
+
+A Lean 4 model of three things `hypergumbo-social` promises, proved for every input, with two tests that tie the model to the code without needing Lean.
+
+## What is proved
+
+| Invariant | Theorem | Models |
+|---|---|---|
+| A rounded count never hides a lost true finding | `rounding_never_hides_a_lost_true_finding` | `evidence.bucket`, `policy._lost_a_true_finding` |
+| A rule that passes a rounded record passes every exact record the rounding could stand for | `rounded_passes_only_where_exact_passes` | the count tests of `policy.passes` |
+| A refused key changes nothing a reader sees | `a_refused_key_changes_nothing`, `nothing_refused_is_admitted` | `policy.decide`, the walk of `pull.install` |
+| A community row never makes a verdict cleaner, for any rows in any order | `community_rows_never_make_a_verdict_cleaner` | the rule of ADR-0061 ruling 2 |
+
+12 theorems are audited. Each rests on Lean's three standard axioms or fewer. No `sorry`, no `native_decide`, no warning. The model depends on nothing outside Lean's own library; the build takes under a second.
+
+## What is not proved
+
+- Lean checks that the theorems follow from the model, not that the model describes the code. Rounding is a near transcription. `decide` and the install walk were matched to the code by reading.
+- The community-row theorem is about the rule: if a withheld row contributes its adding half only, no verdict gets cleaner. That core treats every key of every family that way is sampled by core's `test_community_rows_never_clean_a_verdict.py` and proved nowhere. The model's README says so.
+
+## How it stays about this code
+
+CI has no Lean, so:
+
+- `scripts/check-formal-model` builds the model with the pinned Lean (4.37.1) and writes `CHECKED.json`: the version, the SHA-256 of every file of the model, each theorem's axioms. It refuses another Lean version, warnings, `sorry`, `native_decide`, `axiom`, and a theorem resting on anything but the standard axioms.
+- `test_formal_model.py` (35 tests, no Lean) holds the files equal to that stamp, and the model's lists equal to the code's: the 1-2-5 edges, all 307 key paths of `fields.FIELDS`, the boundaries, the verdict order.
+
+Tried by hand: a line added to `Tiers.lean` fails the stamp test; a key added to the I/O row allowlist fails two list tests.
+
+`tests/test_check_formal_model.py` (19 tests) tries each refusal of the script with a stand-in `lake`.
+
+## Not in this PR
+
+- No change to the sharing package's own README.
+- The changelog line is in the package's own changelog (`packages/hypergumbo-social/CHANGELOG.md`), where its entries live until the package is released.
+- Mathlib is not used and was not fetched.
+- The allowlist lists `release.lean-lang.org`; Lean's release index sends elan to `releases.lean-lang.org` (plural), which is not listed. The toolchain here came by the GitHub release route, which is. Using elan would need the owner to add the second host.
+
+## Evidence
+
+Pre-PR gate on the rebased branch, verdict DONE: 91 passed in the self-selected run, which includes both new test files (35 and 19 tests). `scripts/check-formal-model` on the branch tip: "Lean 4.37.1 accepts the model (12 theorems audited), and CHECKED.json matches".
