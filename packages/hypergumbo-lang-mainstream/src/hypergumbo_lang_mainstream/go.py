@@ -308,7 +308,7 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.framework_patterns import usage_row_names_call
 from hypergumbo_core.ir import (
     AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, UsageContext,
-    make_pass_id,
+    callee_name_of, make_pass_id,
 )
 from hypergumbo_core.qualified_name_axis import QUALIFIED_NAME_SEPARATORS, separator_for_language
 from hypergumbo_core import resolved_by
@@ -4509,6 +4509,69 @@ def _go_registration_callee(
     return f"{receiver}.{method}", receiver, method
 
 
+def _go_callee_name_token(
+    func_node: "Optional[tree_sitter.Node]",
+) -> "Optional[tree_sitter.Node]":
+    """The token that NAMES the callee of a call whose function part is ``func_node``.
+
+    The identifier of a bare call (``helper(x)``, ``T(x)``), the field of a
+    call on a receiver or a package (``Press`` in ``v.Commits().Press(k)``,
+    ``Println`` in ``fmt.Println(x)``, ``T`` in ``pkg.T(x)``). Every other
+    callee form (a parenthesised expression, a function literal, an index)
+    writes no name token: ``None``.
+    """
+    if func_node is None:  # pragma: no cover - every call node has a function part
+        return None
+    if func_node.type in ("identifier", "type_identifier"):
+        return func_node
+    if func_node.type == "selector_expression":
+        return func_node.child_by_field_name("field")
+    if func_node.type == "qualified_type":
+        return func_node.child_by_field_name("name")
+    return None
+
+
+def _go_stamp_callee_token(
+    edges: list[Edge], first_new: int, func_node: "Optional[tree_sitter.Node]",
+    source: bytes,
+) -> None:
+    """Stamp ``callee_token`` on the ``calls`` edges one call site produced.
+
+    ``Edge.line`` is where the call EXPRESSION starts, and in a chain written
+    over several lines that is the chain's first line for every call of it::
+
+        t.Views().
+            Commits().
+            Press(key)
+
+    The token's position is where the callee's NAME is (the third line for
+    ``Press``), which is what a type backend's account of the same call
+    carries. Two producers' edges for one call meet there
+    (``axis_meta_keys``, ``callee_token``).
+
+    Only an edge whose callee the token names gets it (the last segment of
+    its callee name is the token's text). Both guards below are defensive:
+    every edge a call site writes is a ``calls`` edge named as the token is
+    (178,515 of 178,515 in lazygit, dnscrypt-proxy and caddy). The meta dict
+    is replaced, not mutated: producers share dict literals across edges.
+    """
+    token = _go_callee_name_token(func_node)
+    if token is None:
+        return
+    text = node_text(token, source)
+    position = [token.start_point[0] + 1, token.start_point[1]]
+    for edge in edges[first_new:]:
+        if edge.edge_type != "calls":  # pragma: no cover - see the docstring
+            continue
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        if name.rsplit(".", 1)[-1] != text:  # pragma: no cover - see the docstring
+            continue
+        edge.meta = {**(edge.meta or {}), "callee_token": list(position)}
+
+
 def _go_instantiated_callee(
     node: "tree_sitter.Node",
     source: bytes,
@@ -5302,6 +5365,8 @@ def _extract_edges_from_file(
                             stamp_io_mode_from_call(
                                 edges, _first_new, node, source, "go",
                             )
+
+                _go_stamp_callee_token(edges, call_edges_start, func_node, source)
 
                 # Detect function references passed as arguments
                 # e.g., register(handler), r.Get("/path", ViewIssue)
