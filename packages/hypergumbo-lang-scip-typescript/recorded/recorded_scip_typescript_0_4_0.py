@@ -334,3 +334,138 @@ def corpus_project_root() -> Path:
 def corpus_project_index_bytes() -> bytes:
     """The recorded ``index.scip`` of ``corpus_project/``."""
     return (_HERE / "corpus_project" / "index.scip").read_bytes()
+
+
+# ---------------------------------------------------------------------------
+# FIFTH RECORDING: ``library_project/`` (2026-12-28), the calls that LEAVE
+# the repository: into the language's own library (``lib.*.d.ts`` of
+# typescript 5.9.3, which the producer carries), into Node's
+# (``@types/node`` 25.9.13) and into two dependencies (``@types/react``
+# 19.3.4, ``@testing-library/react`` 16.3.3). ``metadata.project_root`` is
+# rewritten to ``file:///library_project``.
+#
+# NOT the analyzer's own launch, in one respect: the producer was started
+# with the PROJECT as its process directory. scip-typescript 0.4.0 parses a
+# ``tsconfig.json`` without telling the compiler the file's name, so the
+# compiler looks for ``node_modules/@types`` under the process directory;
+# started from a scratch directory (as ``run_scip_typescript_index`` starts
+# it) it loads no ``@types`` package, and the index holds no reference into
+# ``fs``, ``net`` or ``process`` at all. To re-record: install the three
+# packages named above into ``library_project/node_modules`` (not
+# committed), call ``index_repository(root, <scratch>, log=print,
+# index=<index_projects with cwd=root>)``, delete the ``index*.scip`` the
+# producer leaves in the project, set the project root, write the bytes.
+#
+# The index's two Documents are ``src/calls.ts`` (the project's) and
+# ``scripts/tool.js`` (no project includes it: hypergumbo's own).
+# ---------------------------------------------------------------------------
+
+
+def library_project_root() -> Path:
+    """The fifth committed project (``library_project/``)."""
+    return _HERE / "library_project"
+
+
+def library_project_index_bytes() -> bytes:
+    """The recorded ``index.scip`` of ``library_project/``."""
+    return (_HERE / "library_project" / "index.scip").read_bytes()
+
+
+#: What the site table names at the token of each callee, written from the
+#: SOURCE: (path, line, the token, module, name). The module is the one code
+#: writes (the translation's module docstring, WHAT A TOKEN NAMES OUTSIDE
+#: THE REPOSITORY):
+#:
+#: * lines 8-9, a function of the global scope is its own module (the
+#:   ``setTimeout`` of line 9 is also a namespace Node declares, the same
+#:   name);
+#: * lines 10-17, a member written on a global is named by that global,
+#:   through ``?.`` (15) and ``!.`` (16) too; ``window.fetch`` (17) is one
+#:   name though the index lists the global ``fetch`` beside the member;
+#: * lines 18-22, a member of a value is named by the type that declares
+#:   it, the static side by the name code writes (``ArrayConstructor``, 22);
+#: * line 24, ``console`` is on line 23: no receiver is read across lines,
+#:   and the declaring type is ``Console``;
+#: * lines 28-32, Node's modules, ``node:`` taken off; a member of a class
+#:   of a module (30); ``process`` is a global (31); a declared constructor
+#:   names its class in the class's module (32);
+#: * lines 36-37, a dependency by the name it is imported under
+#:   (``@types/react`` is ``react``);
+#: * line 41, a method that is mentioned and not called is named as any
+#:   other token: whether a token is a call is the syntax arm's to say;
+#: * lines 45-46, a value and a type of the global scope are their own
+#:   module, as a global function is;
+#: * line 49, top-level code, where the index has no caller to give.
+LIBRARY_PROJECT_NAMES = [
+    ("scripts/tool.js", 4, "log", "console", "log"),
+    ("scripts/tool.js", 5, "readFileSync", "fs", "readFileSync"),
+    ("src/calls.ts", 8, "fetch", "fetch", "fetch"),
+    ("src/calls.ts", 9, "setTimeout", "setTimeout", "setTimeout"),
+    ("src/calls.ts", 10, "log", "console", "log"),
+    ("src/calls.ts", 11, "stringify", "JSON", "stringify"),
+    ("src/calls.ts", 12, "assign", "Object", "assign"),
+    ("src/calls.ts", 13, "all", "Promise", "all"),
+    ("src/calls.ts", 14, "setItem", "localStorage", "setItem"),
+    ("src/calls.ts", 15, "removeItem", "localStorage", "removeItem"),
+    ("src/calls.ts", 16, "alert", "window", "alert"),
+    ("src/calls.ts", 17, "fetch", "window", "fetch"),
+    ("src/calls.ts", 18, "push", "Array", "push"),
+    ("src/calls.ts", 19, "get", "Map", "get"),
+    ("src/calls.ts", 20, "send", "WebSocket", "send"),
+    ("src/calls.ts", 21, "toUpperCase", "String", "toUpperCase"),
+    ("src/calls.ts", 22, "isArray", "Array", "isArray"),
+    ("src/calls.ts", 24, "warn", "Console", "warn"),
+    ("src/calls.ts", 28, "readFileSync", "fs", "readFileSync"),
+    ("src/calls.ts", 29, "readFile", "fs/promises", "readFile"),
+    ("src/calls.ts", 30, "write", "net.Socket", "write"),
+    ("src/calls.ts", 31, "exit", "process", "exit"),
+    ("src/calls.ts", 32, "Socket", "net", "Socket"),
+    ("src/calls.ts", 36, "useRef", "react", "useRef"),
+    ("src/calls.ts", 37, "render", "@testing-library/react", "render"),
+    ("src/calls.ts", 41, "getTime", "Date", "getTime"),
+    ("src/calls.ts", 45, "String", "String", "String"),
+    ("src/calls.ts", 46, "Map", "Map", "Map"),
+    ("src/calls.ts", 49, "log", "console", "log"),
+]
+
+#: The same tokens with no source text to read a receiver from, where the
+#: name differs: (path, line, module, name). A member written on a global
+#: is then named by its declaring type, and where the index lists a global
+#: function beside it (``window.alert``, ``window.fetch``) by that function.
+LIBRARY_PROJECT_NAMES_WITHOUT_THE_TEXT = [
+    ("scripts/tool.js", 4, "Console", "log"),
+    ("src/calls.ts", 10, "Console", "log"),
+    ("src/calls.ts", 14, "Storage", "setItem"),
+    ("src/calls.ts", 15, "Storage", "removeItem"),
+    ("src/calls.ts", 16, "alert", "alert"),
+    ("src/calls.ts", 17, "fetch", "fetch"),
+    ("src/calls.ts", 31, "NodeJS.Process", "exit"),
+    ("src/calls.ts", 49, "Console", "log"),
+]
+
+#: The calls of ``src/calls.ts`` the syntax arm leaves without a module and
+#: the merge pass completes from the table (ADR-0057 section 15.8): (line of
+#: the callee's name, module, name).
+LIBRARY_PROJECT_COMPLETED = [
+    (11, "JSON", "stringify"),
+    (12, "Object", "assign"),
+    (13, "Promise", "all"),
+    (16, "window", "alert"),
+    (18, "Array", "push"),
+    (19, "Map", "get"),
+    (21, "String", "toUpperCase"),
+    (22, "Array", "isArray"),
+]
+
+#: Calls the syntax arm names a module for itself, which stay as it wrote
+#: them whatever the table names: (line of the callee's name, the syntax
+#: arm's module, the table's).
+LIBRARY_PROJECT_LEFT_AS_WRITTEN = [
+    (24, "console", "Console"),
+    (30, "net", "net.Socket"),
+]
+
+#: A call the table names and no pass completes: (line, callee, why).
+LIBRARY_PROJECT_NOT_COMPLETED = [
+    (46, "Map", "the syntax arm states a callee token on its calls edges, not on a construction"),
+]
