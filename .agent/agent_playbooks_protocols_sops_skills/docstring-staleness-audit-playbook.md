@@ -416,6 +416,7 @@ means something only if it beats the rate outside the flags.
 | 2026-10-20 | 10 | 2 (20%) | 30 (rolling, never read) + 30 (most-changed since the last audit) | 20 (67%) + 25 (83%)¹⁰ | A+B+D bundle, C bundle |
 | 2026-10-25 | 9 | 1 (11%) | 30 (rolling) + 30 (most-changed since the last audit) | 10 (33%) + 23 (77%)¹¹ | #1848 (A+B+D), #1849 (C) |
 | 2026-12-27 | 12 | 7 (58%) | 30 (rolling, never read) + 22 (most body commits since the docstring) | 13 (43%) + 19 (86%)¹² | #2834 (A+B+D and C as separate commits) |
+| 2026-12-28 | 7 | 1 (14%) | 37 (never read: every one that was left) + 3 (rolling, reviewed longest ago) | 22 (59%) + 2 of 3¹³ | 68b9dbeef (A+B+D), 2165ddb7b (C), one pull request |
 
 ¹ The pool was the 70 flagged plus 9 tracker-ref-only files; the notebook
 records 55 drifted files across all 79, not split by source.
@@ -458,6 +459,13 @@ is down to 1 file.
 files (a command line split into a package of modules, and a new package), 31 of them
 still unread after this run. The default-REJECT verifiers rejected none of 85 findings
 and regraded 3.
+
+¹³ A blind re-review of 5 first-pass "matches" found drift in 2 (one B, one D); the other 17
+"matches" were not re-read, so the rates are lower bounds. With those two, 27 of the 47
+files had a finding. The 7 flagged files had all been corrected the day before: the flag
+counts body commits since, not drift. The never-read pool is used up; the ledger still
+counts 1 of 570 scanned files as never read, among the package `__init__` files, and the
+run did not find which. The default-REJECT verifiers rejected 1 of 45 findings.
 
 The 2026-05-15 run also produced #3751 as a side-effect (widening the
 `verify-generated` window 5 → 15 commits). Its notebook entry is at

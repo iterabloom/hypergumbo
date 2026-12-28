@@ -18,6 +18,26 @@ Releases use a two-step workflow that separates agent preparation from human aut
 # 7. Outputs handoff instructions
 ```
 
+**When a release check fails (step 4 above).** The release commit exists by then, on the
+local branch `release/vVERSION`, and nothing is pushed. Fix what the check found, amend the
+fix into the release commit, and continue:
+
+```bash
+git commit --amend            # the fix goes INTO the release commit, not beside it
+./scripts/prepare-release 0.8.0 --resume     # give --tracker as the first run did
+```
+
+`--resume` skips the bump, the changelog and the commit, runs `release-check` again and then
+pushes and opens the pull request. It refuses unless the branch is `release/vVERSION`, its
+last commit is the release commit at that version, and that commit sits on top of
+`origin/dev` (rebase the release branch first if dev moved). Do not finish the last steps by
+hand: the pull request to main is a call to the forge that only this script makes.
+
+A fix that has to be on dev before the release commit (a line the secret scan reports, a
+change to a release script) goes through its own pull request first; then rebase the release
+branch onto dev and resume. A fix that can only pass once core carries the new version (the
+sharing package's minimum for core) can only go in the release commit.
+
 ### Human Actions (Required)
 ```bash
 # 1. Review and merge the PR on the GitHub web UI
@@ -62,6 +82,7 @@ the agent seat; step 4 warns whenever either variable is set. This repo's own
 | Script | Who | Purpose |
 |--------|-----|---------|
 | `./scripts/prepare-release VERSION` | Agent | Prepare everything, create PR |
+| `./scripts/prepare-release VERSION --resume` | Agent | Continue at the checks after a fix is amended into the release commit |
 | `./scripts/tag-release VERSION` | Human | Sign and push tag after PR merge |
 | `./scripts/release VERSION` | Either | Legacy single-step (detects protection) |
 | `./scripts/release-check` | Either | Validate release readiness |
