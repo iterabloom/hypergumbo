@@ -66,17 +66,19 @@ SINK_CALLS = [
     ("javascript", "window", "eval", "window.eval"),
     ("javascript", "document", "write", "document.write"),
     ("javascript", "document", "writeln", "document.writeln"),
+    ("javascript", "Function", "Function", "Function"),   # ``new Function(code)``
     ("typescript", "eval", "eval", "eval"),
     ("typescript", "window", "eval", "window.eval"),
     ("typescript", "document", "write", "document.write"),
     ("typescript", "document", "writeln", "document.writeln"),
+    ("typescript", "Function", "Function", "Function"),
 ]
 
 
 def test_the_rows_read_are_exactly_the_shipped_builtin_files() -> None:
     sites = shipped_non_boundary_sink_sites()
     js = {("eval", "eval"), ("window", "eval"), ("document", "write"),
-          ("document", "writeln")}
+          ("document", "writeln"), ("Function", "Function")}
     assert sites["javascript"] == js
     assert sites["typescript"] == js
     assert sites["python"] == {("builtins", "eval"), ("builtins", "exec"),
@@ -282,3 +284,24 @@ def test_the_withholding_is_wired_into_verify_claims() -> None:
     assert withheld.verdict == "inconclusive"
     (qualified,) = verify_claims([claim], BoundaryMap(), taint_findings=[], **common)
     assert qualified.verdict == "confirmed_with_caveats"
+
+
+@pytest.mark.parametrize("lang", ["javascript", "typescript"])
+def test_a_construction_of_function_is_the_opaque_site_too(lang: str) -> None:
+    """``new Function(code)`` is an ``instantiates`` edge. The built function
+    can do anything, so the construction is reported as the opaque site it
+    is, beside a call the catalogue has read (``JSON.stringify``). A call on
+    a function value (``f.call(x)`` under the module ``Function``) is no
+    such site, and ``Function`` carries no grant: it withholds, as
+    ``document.getElementById`` does."""
+    read = _edge(lang, "JSON", "stringify")
+    built = _edge(lang, "Function", "Function", etype="instantiates")
+    cov = compute_boundary_coverage([read, built], {lang}, _catalogs())
+    assert cov.complete is False
+    assert cov.opaque_sites == ["Function"]
+    assert cov.qualifying_only is True
+    called = compute_boundary_coverage(
+        [read, _edge(lang, "Function", "call")], {lang}, _catalogs())
+    assert called.opaque_sites == []
+    assert called.complete is False and called.qualifying_only is False
+    assert "Function" in called.reason

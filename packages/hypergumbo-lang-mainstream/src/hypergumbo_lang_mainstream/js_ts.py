@@ -240,6 +240,13 @@ it sits in, or by a file's table of short names: those are guesses.
   (the line and byte column of the callee's name token) on each ``calls``
   edge whose callee that token names: the key at which the site-resolution
   linker joins a semantic backend's index (scip-typescript) to the stub.
+  A ``new`` expression that resolves to no class of the run is an
+  unresolved ``instantiates`` edge that states the same two facts a call
+  does: the constructed name's token (``_constructed_name_token``) and
+  how many arguments it writes (``_construction_argument_count``, none for
+  a spread). The construction of a global a catalogue row names
+  (``JS_KNOWN_GLOBAL_CONSTRUCTIONS``: ``Date``, ``Function``) carries that
+  global as its module, unless the file binds the name itself.
 
 Rich Metadata (ADR-3aaa)
 ------------------------
@@ -1945,7 +1952,23 @@ JS_KNOWN_GLOBALS: frozenset[str] = frozenset({
                       # uptime, getuid, memoryUsage), env_write (chdir),
                       # ipc_recv (openStdin)
     "performance",    # host_info_read (now); Node 16+ and browsers
+    "Date",           # host_info_read (now, parse). Also constructed: see
+                      # JS_KNOWN_GLOBAL_CONSTRUCTIONS and the exemption in
+                      # ``_derive_js_constructor_types``.
 })
+
+# Globals a ``new`` expression constructs for which a catalogue row names the
+# CONSTRUCTION itself, under the constructor's own name as its module, the way
+# ``JS_KNOWN_GLOBAL_CALLS`` does for a bare call:
+#   Date      host_info_read (io_primitives/javascript.yaml, module Date,
+#             functions [Date]: ``new Date()`` samples the clock)
+#   Function  code_execution sink (taint_sinks/code_execution.yaml, module
+#             Function, functions [Function]: ``new Function(code)``)
+# A class of the repository or an import of that name takes precedence: only a
+# construction that resolves to neither reaches this set. Any other global's
+# construction keeps the ``external`` sentinel (``new Map()``), and is named by
+# a type backend's index when one is on.
+JS_KNOWN_GLOBAL_CONSTRUCTIONS: frozenset[str] = frozenset({"Date", "Function"})
 
 def _derive_js_constructor_types() -> dict[str, str]:
     """``{constructor name: catalogue module}`` for every ``new``-able receiver type.
@@ -1972,7 +1995,9 @@ def _derive_js_constructor_types() -> dict[str, str]:
     modules = {
         p.module for p in load_catalog("javascript").primitives
         if p.kind == "method" and p.module and p.module[:1].isupper()
-        and p.module not in JS_KNOWN_GLOBALS
+        # ``Date`` is both: a namespace receiver (``Date.now()``) and a type
+        # whose instances carry rowed methods (``d.getHours()``).
+        and (p.module not in JS_KNOWN_GLOBALS or p.module in JS_KNOWN_GLOBAL_CONSTRUCTIONS)
     }
     dotted = {
         p.module for p in load_catalog("javascript").primitives
@@ -7815,6 +7840,32 @@ def _callee_name_token(func_node: "tree_sitter.Node | None") -> "tree_sitter.Nod
     return None
 
 
+def _construction_argument_count(node: "tree_sitter.Node") -> int | None:
+    """How many arguments a ``new`` expression writes, or ``None`` when the
+    source does not say: ``new Date()`` and ``new Date`` are 0, ``new
+    Date(a, b)`` is 2, and a spread (``new Date(...parts)``) is as many as
+    the value holds at run time."""
+    arguments = node.child_by_field_name("arguments")
+    if arguments is None:
+        return 0
+    written = [child for child in arguments.named_children if child.type != "comment"]
+    if any(child.type == "spread_element" for child in written):
+        return None
+    return len(written)
+
+
+def _constructed_name_token(node: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The token that NAMES what a ``new`` expression constructs: the
+    identifier of ``new Map()``, the property of ``new ns.Client()``; ``None``
+    for any other form (``new (pick())()``, ``new table[k]()``)."""
+    for child in node.children:
+        if child.type == "identifier":
+            return child
+        if child.type == "member_expression":
+            return child.child_by_field_name("property")
+    return None
+
+
 def _stamp_callee_token(
     edges: list[Edge], first_new: int, func_node: "tree_sitter.Node | None",
     source: bytes, line_offset: int,
@@ -9476,6 +9527,9 @@ def _extract_edges(
             lookup_confidence = 1.0  # Default for exact match
             ns_import_path: str | None = None  # Path hint for namespace imports
             ns_alias: str | None = None
+            # Whether the constructed name is one this file binds (a class, a
+            # variable, a parameter, an import): then it is not the global.
+            _name_is_bound = False
 
             for child in node.children:
                 if child.type == "identifier":
@@ -9483,6 +9537,7 @@ def _extract_edges(
                     class_name = _node_text(child, source)
                     # A class this call site sees in scope is the one meant.
                     _seen = binder.bind(child, class_name)
+                    _name_is_bound = _seen is not None
                     if (
                         _seen is not None and _seen[0] == _BOUND_SYMBOL
                         and _seen[1] is not None and _seen[1].kind == "class"
@@ -9568,18 +9623,41 @@ def _extract_edges(
                     ns_import_path if ns_alias is not None
                     else (named_imports or {}).get(class_name)
                 )
-                edges.append(make_unresolved_edge(
-                    lang, current_function.id,
+                _stub_name = (
                     class_name if ns_alias is not None or not _from
-                    else (named_import_originals or {}).get(class_name, class_name),
+                    else (named_import_originals or {}).get(class_name, class_name)
+                )
+                _stub = make_unresolved_edge(
+                    lang, current_function.id, _stub_name,
                     node.start_point[0] + 1 + line_offset,
                     PASS_ID, run.execution_id,
                     module_hint=(
-                        _normalize_import_module_hint(_from) if _from else "external"
+                        _normalize_import_module_hint(_from) if _from
+                        # A global whose construction a row names is its own
+                        # module (``JS_KNOWN_GLOBAL_CONSTRUCTIONS``), unless
+                        # the file binds the name to something of its own.
+                        else class_name
+                        if ns_alias is None and not _name_is_bound
+                        and class_name in JS_KNOWN_GLOBAL_CONSTRUCTIONS
+                        else "external"
                     ),
                     instantiates=True,
                     call_construct="constructor",
-                ))
+                    # How many arguments the construction writes: a row can
+                    # depend on it (``new Date()`` reads the clock, ``new
+                    # Date(ms)`` does not).
+                    argument_count=_construction_argument_count(node),
+                )
+                # Where the constructed name is written, as a call states
+                # where its callee's is: a backend's index says what that
+                # token names. Only when the token spells the stub's name
+                # (``new P()`` of ``import { Pool as P }`` constructs
+                # ``Pool``, which the token ``P`` does not spell).
+                _token = _constructed_name_token(node)
+                if _token is not None and _node_text(_token, source) == _stub_name:
+                    _stub.meta = {**(_stub.meta or {}), "callee_token": [
+                        _token.start_point[0] + 1 + line_offset, _token.start_point[1]]}
+                edges.append(_stub)
 
             # Companion references edge (WI-zavad) for an
             # inline anonymous callback passed to a constructor — the canonical

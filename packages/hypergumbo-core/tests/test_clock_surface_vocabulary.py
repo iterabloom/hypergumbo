@@ -78,6 +78,9 @@ CLOCK_SURFACE: dict[str, set[tuple[str, str]]] = {
     "javascript": {
         ("Date", "now"), ("performance", "now"), ("performance", "timeOrigin"),
         ("process", "hrtime"), ("process", "uptime"), ("os", "uptime"),
+        # The construction with no argument (``new Date()``); the row holds
+        # for the argument counts test_requires_argument_count.py pins.
+        ("Date", "Date"),
     },
     # glibc headers, symbol-verified.
     # Header names carry no ".h" in these catalogues (cf. "unistd", "sys/wait").

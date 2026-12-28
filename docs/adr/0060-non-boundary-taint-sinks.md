@@ -85,12 +85,11 @@ whether a call was examined, and by §1 no I/O row names these calls. So:
   | zone | languages | sinks |
   |---|---|---|
   | `code_execution` | Python | `builtins.eval`, `exec`, `compile` |
-  | `code_execution` | JavaScript/TypeScript | `window.eval`, bare `eval` |
+  | `code_execution` | JavaScript/TypeScript | `window.eval`, bare `eval`, `new Function(code)` (the construction of the global `Function`: an `instantiates` edge under the module `Function`) |
   | `dom_injection` | JavaScript/TypeScript | `document.write`, `document.writeln` |
 
 - **Declared unreached** (JavaScript and TypeScript), and so named on every
   clean verdict over their zone:
-  - `new Function(s)`;
   - `setTimeout` or `setInterval` given a string;
   - `el.innerHTML = s` and `outerHTML` (assignments emit no edge);
   - `insertAdjacentHTML` on a receiver the analysis cannot type.

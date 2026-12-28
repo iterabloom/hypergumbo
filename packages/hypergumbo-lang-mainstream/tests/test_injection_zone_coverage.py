@@ -7,7 +7,6 @@ call edge at all. Measured on the shipped CLI before this change, against
 "host_secret must not reach code_execution":
 
     Go repo (no code_execution sink exists for Go)   confirmed  rc 0
-    JS  ``new Function(s)()``                        confirmed  rc 0
     JS  ``setTimeout(s, 1)`` with a string           confirmed  rc 0
 
 each with ``caveats: []``. The zone is now judged per language: a language in
@@ -100,7 +99,6 @@ def test_a_found_flow_stays_violated_beside_an_uncovered_language(
 
 
 @pytest.mark.parametrize("body, shape", [
-    ("new Function(s)();", "new Function"),
     ("setTimeout(s, 1);", "setTimeout"),
 ])
 def test_an_unreached_js_shape_is_named_never_silently_confirmed(

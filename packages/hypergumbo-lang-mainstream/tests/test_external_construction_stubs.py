@@ -59,12 +59,14 @@ def test_js_ts_new_of_a_library_class_is_a_stub_under_its_module(
 ) -> None:
     (tmp_path / name).write_text(JS)
     sites = _constructions(analyze_javascript(tmp_path))
-    assert sites[7] == ("external:Map", False, None)  # a global: no module is known
+    # A stub states how many arguments the construction writes; a resolved
+    # construction (``Local``) states none.
+    assert sites[7] == ("external:Map", False, 0)  # a global: no module is known
     assert sites[8] == ("Local", True, None)
-    assert sites[9] == ("pg:Client", False, None)  # a destructured require
-    assert sites[10] == ("net:Socket", False, None)  # through a namespace binding
-    assert sites[11] == ("pg:Pool", False, None)  # the exported name, not the alias
-    assert sites[12] == ("ws:WebSocketServer", False, None)
+    assert sites[9] == ("pg:Client", False, 0)  # a destructured require
+    assert sites[10] == ("net:Socket", False, 0)  # through a namespace binding
+    assert sites[11] == ("pg:Pool", False, 0)  # the exported name, not the alias
+    assert sites[12] == ("ws:WebSocketServer", False, 1)
     assert 13 not in sites  # ``new (pick())()`` names no class
     stub = next(
         e for e in analyze_javascript(tmp_path).edges
@@ -84,7 +86,7 @@ def test_js_new_of_an_imported_function_is_a_stub_under_its_file(tmp_path: Path)
     (tmp_path / "main.js").write_text(
         'import { Foo } from "./foo";\nfunction run() {\n    return new Foo();\n}\n',
     )
-    assert _constructions(analyze_javascript(tmp_path))[3] == ("foo:Foo", False, None)
+    assert _constructions(analyze_javascript(tmp_path))[3] == ("foo:Foo", False, 0)
 
 
 CSHARP = """\
