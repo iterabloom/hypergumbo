@@ -1,0 +1,37 @@
+Original commit body from c72fa75869095e75981f105e5ed9b0597eae5e94:
+
+Two things the preparation of 12.0.0 ran into. `prepare-release 12.0.0` made the release commit and its `release-check` failed on two checks; everything else in it passed (builds, fresh-install of the wheels, observed I/O, licences, the audit; 53,120 tests passed and 1 failed).
+
+## 1. The secret scan reported the project's public key
+
+`release-check` runs `gitleaks detect --no-git` over the tree. Its generic-api-key rule reported `PROJECT_KEY` in the sharing package's `lists.py`: 64 hex characters assigned to a name ending in KEY. It is the public key `pull` offers to follow.
+
+- The line has been on dev since 2026-12-25. Nothing that runs on a pull request runs the scanner, so the release check was the first to see it (filed as WI-zanud, not part of this PR).
+- Fix: `gitleaks:allow` on the line, the mechanism `.gitleaksignore` asks for.
+- Checked: the scan of the file exits 1 before and 0 after, with the repository's `.gitleaks.toml`; the whole-tree scan had this one finding.
+
+## 2. `prepare-release --resume`
+
+The other failure is deliberate: `test_the_core_minimum_is_raised_when_core_is_next_released` goes red when core's version changes, until the sharing package's minimum for core names the new version. That fix can only live in the release commit (before the bump, CI's install would not resolve), and it is not in this PR.
+
+For a failed check the script says "fix issues and run: git commit --amend" and then offers no way on: the checks, the merge of the release commit into dev and the pull request from dev to main were left to be done by hand, and the last is a call to the forge only this script is meant to make.
+
+`prepare-release VERSION --resume` skips steps 1 to 4 and runs 5 to 7. It refuses unless:
+
+- the branch is `release/vVERSION`;
+- the last commit is the release commit (the subject step 4 writes, `--tracker` included) and states VERSION for core, read from the commit, not the working tree;
+- that commit sits on top of `origin/dev`.
+
+The message of a failed step 5 now names the flag. Steps 2 to 4 are not re-indented: they sit between two markers in the `else` of the flag's test, so the diff shows what changed.
+
+Not changed: the release-workflow playbook, which is under `.agent/` and needs the owner; it does not mention the flag yet.
+
+## Evidence
+
+Pre-PR gate on this branch over dev `ecf186675`, verdict DONE: 12,629 passed, 4 skipped, 2 xfailed in the self-selected run, which includes the new `tests/test_prepare_release_resume.py` (17 tests: the two guard blocks lifted from the script and run in a throwaway repository, and the skipped block's extent read from the text), the five existing release-script test files, and the sharing package's tests.
+
+Tried by hand: `prepare-release 12.0.0 --resume --dry-run` on this branch refuses, naming `release/v12.0.0` and the current branch.
+
+## After this merges
+
+The local release branch is rebased onto dev, the sharing package's minimum for core is amended into the release commit, and `prepare-release 12.0.0 --resume` runs the checks again and opens the dev → main pull request.
