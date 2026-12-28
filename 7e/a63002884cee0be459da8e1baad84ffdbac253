@@ -1,0 +1,33 @@
+Original commit body from a1b220e047f1776af10c3736a36d41338b45f673:
+
+Two defects the concept audit of 2026-12-27 found in what a catalogue file's `provenance:` line decides (docs/audits/0036), and the audits' recordings. Addresses INV-pogub and INV-morid.
+
+## What changes
+
+- **A provenance value hypergumbo does not know is refused.** Only the exact word `community` withholds trust from a file in the reader's folder, so `provenance: comunity` was read as the reader's own file: its rows replaced shipped rows and could clean a verdict, with nothing said. A file whose line holds anything but `builtin`, `community` or `vouched` now stops the command with exit 2, in every family and for every way a run is told of a file. The message names the file and the values allowed and quotes none of the line. `builtin` on a file in the reader's folder stays the reader's own file (a copy of a shipped file kept for editing), and a test says so.
+- **A pulled frameworks file adds to the definition however the reader vouched for it.** Deleting the provenance line is what eleven messages advise; for a pulled frameworks file it made the file the framework's whole definition. A pulled file is known by its name, so the loader adds its rows whether the line says `vouched` or is gone. `social vouched` lists such a file as vouched for and `social unvouch` writes the line back (the owner's ruling of 2026-12-26: a deleted line counts as vouching). The frameworks warning now advises writing `provenance: vouched`.
+- **The audits' recordings** (`chore(audit)`): the two `.agent/.last_*.json` files the session-start reminder counts from, and each audit's size in its playbook. These are files under `.agent/`. The owner asked for the audits and said on 2026-12-27 that governance changes the queued work needs are approved without `--gov`; I have read that as covering this bookkeeping, as the same commits after rounds 5 and 6 were made.
+
+## Evidence
+
+Both filed repros, re-run against this branch (scratch XDG homes, one process per case, a one-pattern Flask file under a pull's name in `frameworks.d`):
+
+| the file's line | Flask patterns, dev | this branch |
+|---|---:|---:|
+| no file | 31 | 31 |
+| `provenance: community` | 32 | 32 |
+| `provenance: vouched` | 32 | 32 |
+| line deleted by hand | 1 | 32 |
+| `provenance: comunity` | 1 | refused |
+
+With the line deleted: `social vouched` lists the file as vouched (dev: community); `social unvouch` answers "community again" and writes the line back (dev: "nothing changed"). With `comunity`: `hypergumbo survey` on a two-line Flask repository exits 2 with `Error: framework pattern file <path>: its provenance: line holds a value hypergumbo does not know ...`.
+
+Tests: the `provenance` mode added to `test_catalogue_error_exit_code.py` puts a misspelled line through every family and channel that file already enumerates (the four `.d` folders of `verify-claims`, three flags, four claims-file entries, the config and the in-repository overlay, the I/O flags, and the three analysis-stage loaders).
+
+Local gate (`scripts/prepr`): the full self-selected run gave 56,366 passed and 2 failed; both failures were tests relying on the old readings (a fixture that wrote `provenance: user` on the reader's own file; a control that expected a pulled-named file with no line to replace the definition) and are corrected in the commits they belong to. The rerun (DONE 00:01Z on 2026-12-28): 252 passed, the other 2,258 test files vouched for by the pass cache from that full run; `check-io-allowlist` OK; `check-claims-coverage` OK. Not run, by the gate's rule for a change that removes no source: the typed self-map, the self-claims check, each package alone. No YAML file in the repository carries a provenance value outside the three (grep).
+
+## Not done
+
+- A file with a misspelled line is refused; it is not repaired or guessed at.
+- The other families have no whole-definition replace, so nothing changes there for a hand-deleted line.
+- Vouching still stops a pulled file of an unshipped framework from switching on by package use (WI-homar), and the one-resolver proposal waits for the owner (WI-ravol).
