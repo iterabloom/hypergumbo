@@ -65,3 +65,10 @@
   clock: 7  # ea13
   nonce: ea13  # ea13
   message: "OWNER 2026-09-25 (P2 review follow-up): the decision surfaced in the review entry above is DEFERRED. No action until the owner revisits it."  # ea13
+- op: discuss  # 70ff
+  at: '2026-12-28T19:48:55Z'  # 70ff
+  by: agent  # 70ff
+  actor: jgstern_agent  # 70ff
+  clock: 8  # 70ff
+  nonce: 70ff  # 70ff
+  message: "Cross-reference, 2026-12-28 (the owner asked for the items the homelab-CI plan cites to be brought up to date; plan: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md, revised 2026-12-28). Status unchanged: still deferred by the owner's word of 2026-09-25. Two things in the plan bear on this item:\n(1) ORDER. The plan's step 5 (WI-huzas, needs_human_review) rewrites scripts/auto-pr and the forge library to merge through a homelab repo, the same files this item's remaining steps rename and trim. The plan asks the owner to say which goes first.\n(2) THE BASIS OF RULING 1. Ruling 1 (2026-08-01) rested on the outage SOP being validated by a drill on 2026-07-23 in which `woodpecker exec` ran the whole gate offline. The plan read the per-PR pipeline and found it cannot run without the internet as written (pip from PyPI in 11 steps, apt-get, pip-audit's lookup; re-checked on dev fea2e2c6e), and that the SOP names a pipeline file that does not exist (.woodpecker.yml; the pipelines are under .woodpecker/). So that drill most likely had the internet up and only GitHub out of the picture; its plan file no longer exists to confirm. The retirement itself is done and is not reopened by this: what is in doubt is the claim that there is a tested offline path today. The plan treats the SOP as untested until its step 1 (WI-kugib) is run."  # 70ff
