@@ -60,3 +60,19 @@
   clock: 6  # 0196
   nonce: '0196'  # 0196
   message: "Brought up to date with the plan's third revision (2026-12-28), at the owner's request. Added: the three kinds of git-only account and what each may push; the two firewall openings, stated without addresses; namespace enforcement and the refusal of an existing claim ref in pre-receive; the daily cleanup; the worker handing its run to a runner VM through a job ref, with the CI VM as the fallback after 2 minutes and a lost runner counted as a machine failure, never red; the note naming the machine; the log copied under the result ref; the trust statement for a runner's green. The close condition gains the namespace, claim, fallback and cleanup cases. What needs step 3b's runners to be shown is named and is not a condition of this item. Line numbers re-read on dev fea2e2c6e."  # 0196
+- op: update  # 47a1
+  at: '2026-12-28T19:51:55Z'  # 47a1
+  by: agent  # 47a1
+  actor: jgstern_agent  # 47a1
+  clock: 7  # 47a1
+  nonce: 47a1  # 47a1
+  set: {}  # 47a1
+  add:  # 47a1
+    isbefore: [WI-dutuv-sizoh-nozit-fudur-fuzop-binos-tuzid-dupos]  # 47a1
+- op: discuss  # 463f
+  at: '2026-12-28T19:51:56Z'  # 463f
+  by: agent  # 463f
+  actor: jgstern_agent  # 463f
+  clock: 8  # 463f
+  nonce: 463f  # 463f
+  message: "Step 3b is now filed as WI-dutuv (2026-12-28, on the owner's word) and this item comes before it, as the plan's table says."  # 463f
