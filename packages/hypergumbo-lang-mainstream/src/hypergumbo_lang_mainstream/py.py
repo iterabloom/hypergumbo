@@ -110,6 +110,10 @@ Analysis proceeds in two passes for cross-file resolution:
   (``_chain_receiver_class_from_return_types``, WI-fikoh)
 - Create import edges from files to imported symbols
 - Annotate call edges with dataflow access modes (``annotate_dataflow_ast``)
+- State where a call's callee NAME is written: ``_stamp_callee_token`` writes
+  ``callee_token`` (line and byte column) on each ``calls`` edge whose callee
+  that name spells. ``Edge.line`` is where the call expression starts, which
+  for a call lower in a chain is another line
 
 Between the passes, every ``pyproject.toml`` under the repo is parsed once
 (``py_deps.parse_python_dependencies``). The module lookup reads it, so a module
@@ -375,7 +379,7 @@ from hypergumbo_core.axis_meta_keys import call_family_edge_types
 from hypergumbo_core.dataflow import annotate_dataflow_ast, get_dataflow_config
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.run_status import count_step, stage_begin, stage_end
-from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, callee_name_of, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     skipping_failed_file,
@@ -11657,6 +11661,55 @@ def _stamp_call_arg_shape(
         edge.meta = meta
 
 
+def _callee_name_token(func: ast.expr) -> tuple[str, list[int]] | None:
+    """The name a call's function part ``func`` ends with, and where it starts.
+
+    The identifier of a bare call (``helper(x)``), the attribute of a call on
+    a receiver (``load`` in ``store.load(k)``). No other callee form
+    (``f()()``, ``table["k"]()``) writes a name token: ``None``.
+
+    The position is ``[line, column]``: the line 1-indexed, the column in
+    UTF-8 bytes, the units ``ast`` reports. ``ast`` keeps no position for an
+    attribute's name, but the name is the last token of ``a.b``, so it starts
+    its own length before the expression's end. That length is the name's as
+    ``ast`` reports it, NFKC-normalized (PEP 3131): for an attribute written
+    in a compatibility form (the ``fi`` ligature) the column is off by the
+    difference in bytes.
+    """
+    if isinstance(func, ast.Name):
+        return func.id, [func.lineno, func.col_offset]
+    if isinstance(func, ast.Attribute):
+        return func.attr, [
+            func.end_lineno or func.lineno,
+            (func.end_col_offset or 0) - len(func.attr.encode("utf-8")),
+        ]
+    return None
+
+
+def _stamp_callee_token(edges: list[Edge], first_new: int, func: ast.expr) -> None:
+    """Stamp ``callee_token`` on the ``calls`` edges one call site produced.
+
+    Only an edge whose callee the token names gets it (its callee's last name
+    segment is the token's text): ``h = g; h()`` reaches ``g`` through the
+    token ``h``, and that position does not name ``g``. The meta dict is
+    replaced, not mutated: producers share dict literals across edges.
+    """
+    token = _callee_name_token(func)
+    if token is None:
+        return
+    text, position = token
+    for edge in edges[first_new:]:
+        if edge.edge_type != "calls":
+            continue
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        if name.rsplit(".", 1)[-1] != text:
+            continue
+        edge.meta = {**(edge.meta or {}), "callee_token": list(position)}
+
+
 #: Builtins whose call builds a value of the builtin type they name. A receiver
 #: holding one is never an instance of a class the repository declares.
 _BUILTIN_VALUE_CONSTRUCTORS = frozenset({
@@ -13142,6 +13195,7 @@ def _process_call(
     _stamp_call_arg_shape(
         edges, _edges_before_this_call, call_node, module_imports
     )
+    _stamp_callee_token(edges, _edges_before_this_call, call_node.func)
 
 
 def extract_nodes(py_file: Path, global_symbols: dict[str, Symbol] | None = None) -> AnalysisResult:

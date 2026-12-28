@@ -79,7 +79,8 @@ def _stub(edges: list[Edge], callee: str, line: int | None = None) -> Edge:
 
 def _facts(edge: Edge) -> dict:
     return {k: v for k, v in (edge.meta or {}).items()
-            if k not in ("callee_name", "access_mode", "io_mode", "call_arg_shape")}
+            if k not in ("callee_name", "callee_token", "access_mode", "io_mode",
+                         "call_arg_shape")}
 
 
 def _resolved_to(edges: list[Edge], line: int) -> list[str]:
