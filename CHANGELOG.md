@@ -12,53 +12,81 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ## [Unreleased]
 
+### Summary
+
+- **Type backends name library code.** A fifth backend, for Go. With a backend on, a TypeScript, JavaScript, Rust, Java or Kotlin call on a value of a library type names that type (`Array.push`, `std::collections::HashMap.insert`); it named no module.
+- **The map keeps answered calls apart from open ones** (schema 0.30). No command counts an answered call twice or withholds a verdict over it.
+- **The survey says how many of each language's calls it could place** (`metrics.call_resolution`).
+- **A community catalogue file can do less harm**: none turns a violated claim into a confirmed one, prints text its author chose, or passes with a misspelled provenance line.
+- **`hypergumbo-social`**, a new optional package (not released yet), shares catalogue overlays signed by key, with no account.
+- **A full disk, a bad setting or a broken pattern is named as that**, with its own exit code.
+
+### Breaking and contract changes
+
+- **Behavior map `SCHEMA_VERSION` 0.29.2 → 0.30.1.** An unresolved edge another edge answered moves from `edges` to the new top-level `superseded_stubs`, with the placeholder node only it used; every unresolved edge left in `edges` is a call nobody answered. 0.30.1 adds `metrics.call_resolution`.
+- **`verify-claims` report schema 3.4**: `withheld_completeness_grants` gives a `count` where it listed `modules`. `dead-code-maybe` JSON 0.8.0 adds `community_frameworks`.
+- **A catalogue file whose `provenance:` line holds a value hypergumbo does not know is refused**, naming the file (exit 2). A misspelled `community` used to be read as your own file and trusted in full.
+- **Exit codes.** A full disk, a refused write or a read-only file system exits 74, and a framework pattern that does not compile exits 2; each was an internal error. A non-numeric worker setting exits 2, naming it; it used to drop languages silently. Ctrl-C prints one line and exits 130.
+
 ### Added
 
-- **A type-checker backend for Go** (`hypergumbo-lang-scip-go`; `hypergumbo install-backend scip-go`). On when installed, it names the callee of method calls the syntax analyzer could not type. It downloads nothing and runs none of the repository's code. Off with `--backend tree-sitter`, `HYPERGUMBO_SCIP_GO=0` or `[backends] scip_go = false`.
-- **A TypeScript or JavaScript call on a value of a library type names that type** (`Array.push`, `JSON.stringify`, `vitest.JestAssertion.toBe`) when the scip-typescript backend is on; it named no module. On zustand, calls with no module fall from 936 to 308.
-- **A Rust call on a value of a library type names that type** (`std::collections::HashMap.insert`, `std::result::Result.unwrap`, `std::io::Write.write_all`) when the rust-analyzer backend is on; it named no module. On ripgrep, calls with no module fall from 2,496 to 547 of 9,855. The backend's index also binds calls the tree-sitter analyzer could not resolve to the function they call.
-- **A JavaScript construction can be a finding.** `new Date()` is reported as a read of the host clock and `new Function(code)` as an evaluation of source; they were not seen. `Date.parse` and the local-time methods of `Date` (`getHours`, `toLocaleString`) are reported as reads of the host's time zone, and `Date` is read in full, as are the error types, the buffers and typed arrays, the iterator interfaces, `Proxy` and `Reflect`: a call on one no longer withholds `verify-claims`' all-clear. `Intl` is not read yet.
+#### Type-checker backends
+
+- **A backend for Go** (`hypergumbo-lang-scip-go`; `hypergumbo install-backend scip-go`). On when installed, it names the callee of method calls the syntax analyzer could not type. It downloads nothing and runs none of the repository's code. Off with `--backend tree-sitter`, `HYPERGUMBO_SCIP_GO=0` or `[backends] scip_go = false`.
+- **A call on a value of a library type names that type**, where it named no module:
+  - TypeScript and JavaScript (`Array.push`, `JSON.stringify`, `vitest.JestAssertion.toBe`), constructions too (`new Map()`). On zustand, calls with no module fall from 936 to 308.
+  - Rust (`std::collections::HashMap.insert`, `std::io::Write.write_all`). On ripgrep, 2,496 to 547 of 9,855. The index also binds calls the syntax analyzer could not resolve.
+  - Java and Kotlin (`java.io.PrintStream.println`, `kotlin.collections.listOf`).
+- scip-typescript finds type packages (`@types/node`) at the repository's root; it found none.
+
+#### Findings and catalogues
+
+- **A JavaScript construction can be a finding.** `new Date()` is reported as a read of the host clock and `new Function(code)` as an evaluation of source. `Date.parse` and `Date`'s local-time methods (`getHours`, `toLocaleString`) are reads of the host's time zone.
+- **63 JavaScript built-in types are read in full** (`Array`, `Map`, `Promise`, `Date`, the error types, typed arrays, iterators, `Proxy`, `Reflect`): a call on one no longer withholds `verify-claims`' all-clear. `Function`, `Intl` and the DOM types are not.
 - **A catalogue row can depend on how many arguments the call writes** (`requires_argument_count: 0`, or a list).
-- **The Java and Kotlin backend names the library member a call reaches** (`java.io.PrintStream.println`, `kotlin.collections.listOf`); it kept only calls inside the repository.
-- **The survey says how many of each language's calls it could place**: `metrics.call_resolution` counts call edges per caller language as in the repository, in a named module, or unknown, and says how many are made in vendored dependency files (schema 0.30.1).
-- **Installed packages can add a `hypergumbo` subcommand** through the `hypergumbo.commands` entry-point group. Built-in commands always win, and only the named plugin is loaded.
 - **The `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder.** A file names its target by `id:` or `language:` as well as by file name. A file that declares `provenance: community` only adds: its rows never replace a shipped row or your own.
-- **`dead-code-maybe` names what each community framework file keeps alive** (`community_frameworks` and `community_frameworks_together` in the JSON, schema 0.8.0; one line per file in the text view), so a wrong row that hides real dead code is easy to find.
-- A type name that only a pulled catalogue file gives is replaced by an opaque token in every output and node id until you vouch for the file; a note under it gives the command that shows the file's rows. The row still types its receiver.
+- **`dead-code-maybe` names what each community framework file keeps alive** (`community_frameworks`, `community_frameworks_together`; one line per file in the text view), so a wrong row that hides real dead code is easy to find.
+- A type name that only a pulled catalogue file gives is an opaque token in every output and node id until you vouch for the file; a note gives the command that shows its rows. The row still types its receiver.
 - A shared frameworks file for an unshipped framework switches on by package use, labelling only that package's names.
 - After `social pull` installed shared catalogue files, the next analysis says how many, once.
+
+#### Output and extension
+
+- **The survey says how many of each language's calls it could place**: `metrics.call_resolution` counts call edges per caller language as in the repository, in a named module, or unknown, and how many are made in vendored dependency files.
+- **Installed packages can add a `hypergumbo` subcommand** through the `hypergumbo.commands` entry-point group. Built-in commands always win, and only the named plugin is loaded.
 - **`hypergumbo_core.profile.declared_dependency_names(repo)`** returns the dependency names a repository's manifests declare, per package ecosystem.
 
 ### Fixed
 
-- **Swift is read with tree-sitter-swift 0.7.6, pinned exactly.** The loose pin let a fresh install take 0.7.5 or 0.7.6, under which the type declared in a file that ends mid-declaration was lost. A static call on a generic type in an expression (`p + Box<Int>.make()`) is now read as a call on the type.
-- **A Go call into a package committed under `vendor/` ends at the vendored source**, not at a library stub, from the module's own code and from one vendored package to another. On dnscrypt-proxy 403 of the project's own calls now land in `vendor/` (none did), and `io-boundaries` names 20 untraced dependencies where it named 131.
-- **A chained call written over several lines is recognised as answered by a type backend.** The Go, Python, Java, Kotlin and Rust analyzers now state where each callee's name is written (`callee_token`), and two accounts of one call are compared there. lazygit counted 3,829 answered calls as unknown.
-- **A call a type backend or a linker answered is no longer also read as unanswered.** `verify-claims` reported "receiver could not be determined" for it (exit 3 for 0), `dead-code-maybe` kept alive every method of its name, and `explain`, `slice`, `symbols` and the metrics counted it twice. An answer is recorded per call line (`meta.answered_lines`), so one answered call no longer marks another of the same name.
+#### Calls and type backends
+
+- **A call a type backend or a linker answered is no longer also read as unanswered.** `verify-claims` reported "receiver could not be determined" for it (exit 3 for 0), `dead-code-maybe` kept alive every method of its name, and `explain`, `slice`, `symbols` and the metrics counted it twice. An answer is recorded per call line (`meta.answered_lines`).
+- **A chained call written over several lines is recognised as answered.** The Go, Python, Java, Kotlin and Rust analyzers state where each callee's name is written (`callee_token`), and two accounts of one call are compared there. lazygit counted 3,829 answered calls as unknown.
+- **A Go call into a package committed under `vendor/` ends at the vendored source**, not at a library stub. On dnscrypt-proxy 403 of the project's own calls now land in `vendor/` (none did), and `io-boundaries` names 20 untraced dependencies where it named 131.
+- **Swift is read with tree-sitter-swift 0.7.6, pinned exactly.** A fresh install took a newer grammar than the analyzer read, and lost the type declared in a file that ends mid-declaration. A static call on a generic type in an expression (`p + Box<Int>.make()`) is read as a call on the type.
+- **Rust: a call path that starts at an inline module** (`convert::f()` beside `mod convert { }`) resolves.
 - The `pyffi`, `napi` and `method-call-recovery` linkers no longer add a same-named guess beside a call a type backend resolved.
-- **A community catalogue file can no longer turn a violated claim into a confirmed one.** Its I/O row for a call another row already classifies is not applied, and the run says how many were not.
-- A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
-- **No text a community file's author chose is printed.** `retrieved:` shows only as a date, withheld grants are counted, not named (`count` replaces `modules` in `withheld_completeness_grants`; report schema 3.4), a refusal names the file and quotes nothing, and a frameworks row cannot name a route by `literal:` text.
-- A community frameworks file for a shipped framework no longer drops the shipped `evidence:` and `imports:`.
-- **A catalogue file whose `provenance:` line holds a value hypergumbo does not know is refused**, naming the file (exit 2). A misspelled `community` used to be read as your own file and trusted in full.
-- A pulled frameworks file adds its rows to the framework's definition however you vouched for it. Deleting its provenance line used to replace the definition.
-- Many files in a catalogue folder no longer slow every command: `frameworks.d` is read once, and community I/O rows not applied are counted in one pass.
 - With a type backend, calls to methods that `optparse.OptionParser`, `random.Random` and `selectors.DefaultSelector` inherit no longer withhold a verdict as unclassified.
 - **Type backends.** An index that writes positions in the typed range fields is read by all of them. A program that cannot be launched is reported as not installed, with the install steps. scip-python and scip-typescript warnings carry the program's last output, and a scip-java build that leaves no index is `unreported`.
-- `sketch` reuses a cached survey kept only as `survey.json.gz` instead of analysing again.
-- **A survey no longer moves its own result out of the cache**, and a command that only looks for a survey leaves no empty folder behind.
-- **A non-numeric worker setting stops the command** with exit 2, naming it; it used to drop languages silently.
-- **Pydantic validators and serializers are no longer reported as dead code.** A shipped framework file marks `field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator` and `root_validator` methods as callbacks.
-- **A full disk, a refused write or a read-only file system is named as that** (exit 74), not as an internal error. Ctrl-C prints one line and exits 130.
-- A framework pattern that does not compile is a catalogue error (exit 2), not an internal error.
+
+#### Community catalogue files
+
+- **A community file can no longer turn a violated claim into a confirmed one.** Its I/O row for a call another row already classifies is not applied, and the run says how many were not.
+- **No text a community file's author chose is printed.** `retrieved:` shows only as a date, withheld grants are counted, not named, a refusal names the file and quotes nothing, and a frameworks row cannot name a route by `literal:` text.
+- A receiver typed by a community library signature keeps a clean verdict qualified (`community_typed_receiver`, exit 3).
+- A community frameworks file adds to a shipped framework's definition: it no longer drops the shipped `evidence:` and `imports:`, and deleting its provenance line no longer replaces the definition.
+- Many files in a catalogue folder no longer slow every command.
+
+#### Commands
+
+- **Pydantic validators and serializers are no longer reported as dead code** (`field_validator`, `model_validator`, `field_serializer`, `model_serializer`, `validator`, `root_validator`).
+- **A survey no longer moves its own result out of the cache**, and a command that only looks for a survey leaves no empty folder behind. `sketch` reuses a cached survey kept only as `survey.json.gz`.
 - `--out` creates its folder on `jank` and `backend-agreement`.
-- **Rust: a call path that starts at an inline module** (`convert::f()` beside `mod convert { }`) resolves.
 
 ### Changed
 
-- **Behavior map `SCHEMA_VERSION` 0.29.2 → 0.30.0.** An unresolved edge another edge answered moves from `edges` to the new top-level `superseded_stubs`, with the placeholder node only it used; every unresolved edge left in `edges` is a call nobody answered.
 - **The shipped catalogue data is under the Open Database License (ODbL-1.0), its entries under the Database Contents License (DbCL-1.0)**; the code stays AGPL-3.0-or-later. Each catalogue file's SPDX line says so, and LICENSING.md says which files are under which license.
-- **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes. Every name is still importable from `hypergumbo_core.cli`, and a test's patch on it is forwarded. A new linker adds its import to `all_linkers.py`.
+- **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes. Every name is still importable from `hypergumbo_core.cli`. A new linker adds its import to `all_linkers.py`.
 - **`docs/GOVERNANCE.md` says a maintainer may be an agent, releases are the admin's, and merged into `dev` is not released.**
 - **The security claims cover `hypergumbo social`**: twelve claims of its own, and its three sends or launches are declared zones. Every file it writes goes through core's safety-zone wrappers.
 
@@ -67,7 +95,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **Share catalogue overlays without an account.** `social init` makes an ed25519 key, for a person or an agent. `publish` signs an overlay's data, never its comments, and sends it to relays over your own onion router (`--via-onion`) or writes it to a folder. `pull` installs overlays from keys you follow, read from relays' git mirrors, plain Git repositories (`social sources`) or a folder, at the `community` tier. The package ships the relay, `hypergumbo-social-relay`. Core never imports it, ships no relay address and makes no network call.
 - **Assertions and evidence (ADR-0069).** A published overlay states where it holds (`--applies-to`). An evidence record reports one experiment about one assertion, with counts rounded unless it names a repository, and names by hash the catalogue files its run read. `social evidence dead-code REPO --assertion HASH` makes one. Every record is scanned with gitleaks before it is signed (`--without-secret-scan` skips it).
 - **Choosing what installs.** An optional `policy.toml` admits assertions on evidence from keys you choose, `social suggest` lists stored assertions that apply to a repository, `social adopt` installs one, and `social refuse KEY` shuts a key out whatever else says to.
-- **`social vouch`** shows a pulled file's rows and, on a yes at a terminal, makes them count as your own. `--rows` picks rows, `--lock` keeps the file if its author withdraws it, `unvouch` and `vouched` undo and list. A vouched frameworks file adds to the framework's definition.
+- **`social vouch`** shows a pulled file's rows and, on a yes at a terminal, makes them count as your own. `--rows` picks rows, `--lock` keeps the file if its author withdraws it, `unvouch` and `vouched` undo and list.
 - **Retractions.** An author can withdraw a record. `pull` then removes it, from a reader who vouched for it too, unless the reader locked it, and says so at every pull. `pull` and `suggest` list a key's withdrawn or contradicted assertions beside its new work.
 - `social unfollow`, `refuse` and `unadopt` remove the files they stop admitting at once.
 - `social dead-code REPO` shows what your community files change: the candidates they hide and add.
@@ -83,15 +111,17 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Development tools and CI
 
 - **`auto-pr` handles a pull request into a branch other than `dev` or `main`**: it opens it and stops, never merging, rebasing or re-pushing. `merge-pr`, the offline queue and the post-merge cleanup leave it to a human.
+- **The full suite's typed self-map runs beside the tests on a machine with 46 GB free**, and after them on a smaller one; the step's log says which.
 - A test manifest's baseline is the remote target branch, never a stale local copy. A merge branch is never rebased, and tracker data is no longer reverted to a stale base.
 - A scheduled run whose self-analysis was stopped for low memory is published as "not known", not red, and no longer stops merges.
 - **The contributor guide is GitHub only.** `contribute` reads the fork owner from `HG_GITHUB_USER` (`FORGEJO_USER` still works), names the setting its upstream reads when a credential is missing, scrubs pull-request text on both paths, and leaves the tracker workspace out of a signed commit without touching the checkout.
 - The four GitHub Actions workflows that did not run (`ci`, `full-suite`, `nightly`, `tracker-ci`) are removed. `auto-pr`'s help, `AGENTS.md` and the CI comments describe the merge and CI as they run: a rebase merge on GitHub, CI on Woodpecker.
 - `ALLOWED_WEBSITES.md` lists the crates.io and Go download hosts the Rust and Go type backends need.
 - **Scheduled CI installs `hypergumbo-social` and measures its coverage.** The release lists leave it out until it is released, and a test keeps them in step.
-- The installed-backends job installs scip-go and asks it about a sample.
+- The installed-backends job installs scip-go and asks it about a sample; the scip-java recording check holds library calls to the recording too.
 - Tests hold that no marker placed in a shared file reaches 24 commands' output, that three social invariants hold as properties (community rows never clean a verdict, rounded counts, refused keys), and that hypergumbo's own I/O overlay names each library class as the typed map labels it.
 - CI's core-file report names the pipeline's module.
+- The trackerize playbook makes one tracker item per unit of work that is closed together.
 - Docstring and comment audits: 72 wrong claims corrected and 13 omissions filled in module docstrings, and history distilled into present-tense rules in 10 files.
 
 ## [11.5.2] - 2026-12-22
