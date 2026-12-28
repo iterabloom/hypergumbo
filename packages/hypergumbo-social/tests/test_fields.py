@@ -157,7 +157,9 @@ EXCLUDED = {
         (): {"retrieved", "status", "seeded_from", "stdlib_provenance", "stdlib_modules",
              "stdlib_prefixes", "stdlib_other", "ambiguous_names", "module_completeness",
              "stdlib_module_completeness"},
-        ("net_send", 0): {"notes"},
+        # ``requires_argument_count``: a shipped row may depend on how many
+        # arguments a call writes; a shared file may not say so.
+        ("net_send", 0): {"notes", "requires_argument_count"},
     },
 }
 #: The key sets of the loaders, by the same levels, for the families whose

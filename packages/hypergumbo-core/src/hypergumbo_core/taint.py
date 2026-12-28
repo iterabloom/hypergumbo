@@ -2490,6 +2490,11 @@ def _derive_auto_imports_from_io_primitives(
                 target_kind_fallback.get(key) == prim.boundary
                 and not prim.requires_target_kind
             )
+            if prim.requires_argument_count is not None:
+                # A row that depends on how many arguments the call writes
+                # derives nothing here: this matcher reads no argument
+                # count, and would fire on every call of the name.
+                continue
             if prim.boundary in AUTO_SOURCE_LABEL_MAP:
                 sources_by_lang[lang].append(TaintSource(
                     taint_label=AUTO_SOURCE_LABEL_MAP[prim.boundary],

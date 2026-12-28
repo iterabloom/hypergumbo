@@ -52,10 +52,10 @@ longer binds, for example, `Object.assign(...)` to the repository's one
   names at the callee's token, as code writes it (`Array.push`,
   `JSON.stringify`, `vitest.JestAssertion.toBe`). On zustand with its
   dependencies installed, TypeScript calls with no module fall from 936 to
-  308 of 1,963. Not completed: a call the syntax analyzer already names a
-  module for, a construction (`new Map()`: the syntax analyzer states no
-  token for it), and a call at a token where the index lists a record of
-  the repository or a local beside the library member.
+  308 of 1,963. A construction is completed the same way (`new Map()`,
+  `new Error(..)`). Not completed: a call the syntax analyzer already names
+  a module for, and a call at a token where the index lists a record of the
+  repository or a local beside the library member.
 - **Type packages are found at the repository's root only.** scip-typescript
   0.4.0 looks for `node_modules/@types` under the directory it is started
   in, not under each project, and this package starts it in the repository's

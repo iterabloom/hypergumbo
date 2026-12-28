@@ -442,9 +442,10 @@ LIBRARY_PROJECT_NAMES_WITHOUT_THE_TEXT = [
     ("src/calls.ts", 49, "Console", "log"),
 ]
 
-#: The calls of ``src/calls.ts`` the syntax arm leaves without a module and
-#: the merge pass completes from the table (ADR-0057 section 15.8): (line of
-#: the callee's name, module, name).
+#: The calls and constructions of ``src/calls.ts`` the syntax arm leaves
+#: without a module and the merge pass completes from the table (ADR-0057
+#: section 15.8): (line of the callee's name, module, name). Line 46 is a
+#: construction (``new Map()``), completed at the constructed name's token.
 LIBRARY_PROJECT_COMPLETED = [
     (11, "JSON", "stringify"),
     (12, "Object", "assign"),
@@ -454,6 +455,7 @@ LIBRARY_PROJECT_COMPLETED = [
     (19, "Map", "get"),
     (21, "String", "toUpperCase"),
     (22, "Array", "isArray"),
+    (46, "Map", "Map"),
 ]
 
 #: Calls the syntax arm names a module for itself, which stay as it wrote
@@ -462,9 +464,4 @@ LIBRARY_PROJECT_COMPLETED = [
 LIBRARY_PROJECT_LEFT_AS_WRITTEN = [
     (24, "console", "Console"),
     (30, "net", "net.Socket"),
-]
-
-#: A call the table names and no pass completes: (line, callee, why).
-LIBRARY_PROJECT_NOT_COMPLETED = [
-    (46, "Map", "the syntax arm states a callee token on its calls edges, not on a construction"),
 ]

@@ -37,7 +37,6 @@ from recorded_scip_typescript_0_4_0 import (
     LIBRARY_PROJECT_LEFT_AS_WRITTEN,
     LIBRARY_PROJECT_NAMES,
     LIBRARY_PROJECT_NAMES_WITHOUT_THE_TEXT,
-    LIBRARY_PROJECT_NOT_COMPLETED,
     library_project_index_bytes,
     library_project_root,
 )
@@ -168,16 +167,19 @@ class TestOnTheRecording:
             assert edge.dst.split(":")[1] == written and edge.attribution is None
             assert names[("src/calls.ts", *token)][0] == named
 
-    def test_what_the_table_names_and_no_pass_completes(self) -> None:
+    def test_a_construction_is_completed_at_the_name_it_constructs(self) -> None:
+        """``new Map()``: the syntax arm states the token of ``Map`` on the
+        ``instantiates`` edge, the table names the library type there, and
+        the edge takes it."""
         symbols, edges, _ = _merged()
         in_calls = {s.id for s in symbols if s.path == "src/calls.ts"}
-        for line, callee, _why in LIBRARY_PROJECT_NOT_COMPLETED:
-            (edge,) = [e for e in edges if e.src in in_calls and e.line == line
-                       and e.edge_type == "instantiates"]
-            assert edge.dst == f"typescript:external:0-0:{callee}:unresolved"
-            assert "callee_token" not in (edge.meta or {})
-            assert ("src/calls.ts", line, _column("src/calls.ts", line, callee)) in _names(
-                _table(library_project_root()))
+        (edge,) = [e for e in edges if e.src in in_calls and e.line == 46
+                   and e.edge_type == "instantiates"]
+        assert edge.dst == "typescript:Map:0-0:Map:unresolved"
+        assert edge.meta["callee_token"] == [46, _column("src/calls.ts", 46, "Map")]
+        assert edge.attribution == {"dst_ref": ["scip_typescript"]}
+        assert ("src/calls.ts", 46, edge.meta["callee_token"][1]) in _names(
+            _table(library_project_root()))
 
 
 class TestWhereASymbolIsDeclared:

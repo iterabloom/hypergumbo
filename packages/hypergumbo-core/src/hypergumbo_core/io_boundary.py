@@ -133,7 +133,9 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   ``abstains_to`` names the row an unstamped call falls back to (INV-fatok);
   ``requires_target_kind`` drops a row unless every collapsed site's
   ``io_target_kind`` resolves to it, with no fallback (WI-dorus, for
-  ``java.io.PrintStream``); ``boundary_ruling`` records why a primitive carries
+  ``java.io.PrintStream``); ``requires_argument_count`` drops a row unless
+  some collapsed site states one of the listed numbers of arguments (``new
+  Date()`` reads the clock, ``new Date(ms)`` does not); ``boundary_ruling`` records why a primitive carries
   several boundaries, and ``multi_boundary_reason`` is the one predicate that
   combines it with mode discrimination and ``simultaneous`` (INV-vaduk).
   ``returns_handle`` marks an inbound row whose call hands back a handle rather
@@ -921,6 +923,26 @@ class IoPrimitive:
     PrintStream is also a buffer, a file or a socket, and classifying those as
     a log would stop them withholding a verdict they cannot support.
     """
+    requires_argument_count: Optional[tuple[int, ...]] = None
+    """The numbers of arguments a call may write for this row to apply.
+
+    For a primitive whose crossing depends on HOW MANY arguments it is
+    given, which no receiver, mode or stream decides. JavaScript's ``new
+    Date()`` samples the host clock; ``new Date(ms)`` builds a value from
+    what it is handed; ``new Date(y, m, d)`` reads its fields in the host's
+    time zone. A row states one count (``0``) or several (``[0, 2, 3]``).
+    It holds when SOME collapsed call site states one of them
+    (:func:`call_site_argument_counts`): one construction that reads the
+    clock is a clock read, whatever the function's other constructions do. A
+    site that states no count (a spread argument, an analyzer that does not
+    count) is none of them, so the row is dropped without a stated match:
+    there is no fallback, as for ``requires_target_kind``.
+
+    Taint derives no source from such a row (``taint.derive_sources``): its
+    matcher reads no argument count, and a source that fired on every
+    ``new Date(x)`` would be wrong more often than right.
+    """
+
     resource_naming_args: Optional[list[int]] = None
     """Argument positions that merely NAME the resource this sink acts on
     (WI-bulag / arc T9, owner ruling 2026-09-13 option (i)).
@@ -1036,7 +1058,8 @@ _CATALOGUE_KEYS: Final[frozenset[str]] = frozenset(CATALOG_BOUNDARY_TYPES) | {
 }
 _ROW_KEYS: Final[frozenset[str]] = frozenset(YAML_SECTIONS) | {
     "module", "notes", "simultaneous", "boundary_ruling", "abstains_to",
-    "requires_target_kind", "resource_naming", "returns_handle",
+    "requires_target_kind", "requires_argument_count", "resource_naming",
+    "returns_handle",
 }
 _STDLIB_OTHER_ROW_KEYS: Final[frozenset[str]] = frozenset(YAML_SECTIONS) | {
     "module", "notes",
@@ -1389,6 +1412,7 @@ class IoBoundaryCatalog:
         allow_short_name_fallback: bool = True,
         io_modes: Sequence[Optional[str]] | None = None,
         io_target_kinds: Sequence[Optional[str]] | None = None,
+        argument_counts: Sequence[Optional[int]] | None = None,
     ) -> Optional[IoPrimitive]:
         """Look up a primitive with optional module context for disambiguation.
 
@@ -1423,6 +1447,10 @@ class IoBoundaryCatalog:
         predicate is inert until every call site passes it, and both abstain to
         the first-declared row so an unstamped call gets the catalogue's
         default classification.
+
+        ``argument_counts`` (:func:`call_site_argument_counts`) drops, before
+        either seam, each row that requires a count no site states
+        (``IoPrimitive.requires_argument_count``).
         """
         # The arm order, the slot split and the method-on-a-disjunction
         # refusal live in :func:`named_lookup_arm`, which taint's
@@ -1434,6 +1462,7 @@ class IoBoundaryCatalog:
             module_hint, call_construct=call_construct,
             language=self.language,
         )
+        hits = _narrow_by_argument_count(hits, argument_counts)
         if arm != NAMED_ARM_GATE:
             if not hits:
                 # A refusal, or nothing indexed under the name. After a
@@ -1883,6 +1912,12 @@ class IoBoundaryCatalog:
                     _check_required_target_kind(
                         language, module, boundary, requires_target_kind,
                     )
+                # ``requires_argument_count``: row-level. Anything but a
+                # non-negative integer could never equal a stated count, and
+                # the row would read as a primitive that exists.
+                requires_argument_count = _required_argument_counts(
+                    language, module, boundary, entry.get("requires_argument_count"),
+                )
                 # ``resource_naming`` is row-level for the same reason
                 # ``boundary_ruling`` and ``abstains_to`` are, and validated at
                 # load for the same reason too: every failure mode is silent,
@@ -1921,6 +1956,7 @@ class IoBoundaryCatalog:
                             boundary_ruling=boundary_ruling,
                             abstains_to=abstains_to,
                             requires_target_kind=requires_target_kind,
+                            requires_argument_count=requires_argument_count,
                             returns_handle=returns_handle,
                             resource_naming_args=resource_args,
                             content_args=content_args,
@@ -3353,6 +3389,37 @@ def call_site_target_kinds(
     return _call_site_values(edge_meta, "io_target_kind")
 
 
+def call_site_argument_counts(
+    edge_meta: Optional[Mapping[str, Any]],
+) -> tuple[Optional[int], ...]:
+    """How many arguments each of an edge's collapsed call sites writes.
+
+    ``argument_count`` when the sites agree, ``argument_count_values`` when
+    they do not; ``None`` there is a site that states no count. Empty when
+    the edge states none at all.
+    """
+    meta = edge_meta or {}
+    values = meta.get("argument_count_values")
+    if isinstance(values, list):
+        return tuple(
+            v if isinstance(v, int) and not isinstance(v, bool) else None for v in values)
+    single = meta.get("argument_count")
+    return (single,) if isinstance(single, int) and not isinstance(single, bool) else ()
+
+
+def _narrow_by_argument_count(
+    hits: Sequence[IoPrimitive], argument_counts: Optional[Sequence[Optional[int]]],
+) -> list[IoPrimitive]:
+    """Drop each row that requires an argument count no call site states
+    (``IoPrimitive.requires_argument_count``). A row that requires none is
+    kept whatever the sites say."""
+    stated = set(argument_counts or ())
+    return [
+        h for h in hits
+        if h.requires_argument_count is None or stated.intersection(h.requires_argument_count)
+    ]
+
+
 def call_site_attr_carriers(
     edge_meta: Optional[Mapping[str, Any]],
 ) -> tuple[Optional[str], ...]:
@@ -3585,6 +3652,27 @@ def _check_required_target_kind(
         f"requires_target_kind={kind!r}, but {boundary!r} is not a read or "
         f"write boundary a target kind can select."
     )
+
+
+def _required_argument_counts(
+    language: str, module: str, boundary: str, declared: Any,
+) -> Optional[tuple[int, ...]]:
+    """A row's ``requires_argument_count`` as a sorted tuple, or ``None``
+    when the row declares none. Refuses anything but a non-negative integer
+    or a non-empty list of them."""
+    if declared is None:
+        return None
+    listed = declared if isinstance(declared, list) else [declared]
+    if not listed or any(
+        isinstance(n, bool) or not isinstance(n, int) or n < 0 for n in listed
+    ):
+        raise ValueError(
+            f"Catalog for {language!r}: {boundary} row for {module!r} "
+            f"has requires_argument_count={declared!r}; it must be "
+            f"a non-negative integer or a list of them, the "
+            f"numbers of arguments a call may write."
+        )
+    return tuple(sorted(set(listed)))
 
 
 def _required_kind_holds(
@@ -6516,6 +6604,7 @@ def classify_call_in_catalog(
             call_construct=construct,
             io_modes=call_site_modes(edge_meta),
             io_target_kinds=call_site_target_kinds(edge_meta),
+            argument_counts=call_site_argument_counts(edge_meta),
             allow_short_name_fallback=fallback,
         ))
 

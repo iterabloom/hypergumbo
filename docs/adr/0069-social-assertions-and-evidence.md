@@ -549,7 +549,7 @@ assertion's hash covers the payload as signed.
 | `taint_sources` | `taint_label` (a shipped one), `sources`: `module`, `functions`, `methods`, `return_tainted`, `argument_tainted`, `start_at` |
 | `taint_sinks` | `zone` (a shipped one), `sinks`: `module`, `functions`, `methods` |
 | `taint_sanitizers` | `transforms`: `input_taint`, `output_taint` (shipped labels), `functions` |
-| `io_primitives` | `language`, the boundary names, and in a row `module`, `functions`, `methods`, `attributes`, `simultaneous`, `boundary_ruling`, `abstains_to`, `requires_target_kind`, `returns_handle`, `resource_naming` |
+| `io_primitives` | `language`, the boundary names, and in a row `module`, `functions`, `methods`, `attributes`, `simultaneous`, `boundary_ruling`, `abstains_to`, `requires_target_kind`, `requires_argument_count`, `returns_handle`, `resource_naming` |
 
 - **Every string** is printable ASCII without whitespace: a name of at most 80
   characters, a pattern of at most 200 that compiles and repeats no group that

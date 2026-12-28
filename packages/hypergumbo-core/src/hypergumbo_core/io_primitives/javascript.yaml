@@ -58,6 +58,9 @@ ambiguous_names:
   - release       # os.release vs any .release
   - remove        # Deno.remove vs Array/DOM .remove(), react-hook-form useFieldArray
   - rename        # Deno.rename vs DOM .rename(), refactoring APIs
+  - parse         # Date.parse vs JSON.parse, url.parse, any parse()
+  - Date          # the global's construction vs a `Date` the file binds itself
+                  # (`const Date = make(); new Date()` names no module)
 
 fs_read:
   - module: fs
@@ -360,10 +363,47 @@ host_info_read:
       (WI-pavob ruling 2026-08-26, "yes in"). A monotonic clock counts: on
       Linux CLOCK_MONOTONIC runs from boot, so an early read leaks
       approximate uptime, which distinguishes machines. Arithmetic on an
-      already-captured value is NOT a read and is refused. Date.now(). `new
-      Date()` with no argument also samples the clock, but a constructor
-      call is not a named-function call here and gets no row rather than a
-      row that cannot match.
+      already-captured value is NOT a read and is refused. Date.now().
+  - module: Date
+    functions: [Date]
+    requires_argument_count: [0, 2, 3, 4, 5, 6, 7]
+    notes: >-
+      The construction (owner ruling 2026-12-28: a construction can be a
+      finding). `new Date()` samples the clock, as Date.now() does. With two
+      to seven arguments (year, month, ...) the fields are read as LOCAL
+      time, so the value depends on the host's time zone, the reason the
+      local-time methods below are rowed. With ONE argument it is a
+      timestamp, another Date or a string: a timestamp and a Date read
+      nothing, and a string without an offset is parsed as local time (as
+      Date.parse is). Which of the three a one-argument construction is, the
+      syntax does not say, so it is not rowed: `new Date(text)` on an
+      offset-less string is a time-zone read this row does not report.
+      Not reported either: a spread argument (`new Date(...parts)`, whose
+      count the source does not state), `Date()` called without `new`
+      (the current time as a string), and a construction through
+      `window.Date` or `globalThis.Date`.
+  - module: Date
+    functions: [parse]
+    notes: >-
+      A date-time string without an offset is parsed as LOCAL time
+      (ECMA-262 Date.parse), so the result depends on the host's time zone.
+      Rowed whatever the string holds: the syntax does not say. `parse` is
+      an ambiguous name above: only a call the analysis names as Date's
+      matches.
+  - module: Date
+    methods: [getDate, getDay, getFullYear, getHours, getMilliseconds,
+              getMinutes, getMonth, getSeconds, getTimezoneOffset,
+              setDate, setFullYear, setHours, setMilliseconds, setMinutes,
+              setMonth, setSeconds,
+              toDateString, toLocaleDateString, toLocaleString,
+              toLocaleTimeString, toString, toTimeString]
+    notes: >-
+      The 22 instance members ECMA-262 defines through LocalTime(t) or the
+      local time zone adjustment: each reads the host's time zone, which
+      python.yaml rows as host_info_read for time.localtime and strftime.
+      The other 21 named members (getTime, valueOf, setTime, the getUTC* and
+      setUTC* families, toISOString, toJSON, toUTCString) compute on the
+      value alone and are not rowed.
   - module: performance
     functions: [now]
   - module: performance
@@ -391,6 +431,42 @@ host_info_read:
     notes: >-
       The TypeScript library declares the members of a `readonly T[]` on its
       own interface, so a call on one names this type; see Array.
+  - module: Int8Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Uint8Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Uint8ClampedArray
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Int16Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Uint16Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Int32Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Uint32Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Float16Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Float32Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: Float64Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: BigInt64Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: BigUint64Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
   - module: process
     functions: [hrtime, uptime, getuid, geteuid, getgid, getegid, getgroups, cpuUsage, memoryUsage, resourceUsage, constrainedMemory, availableMemory, umask]
     notes: >-
@@ -564,18 +640,31 @@ module_completeness:
   # an array method or a promise is given runs the caller's own function,
   # whose calls are edges of their own.
   #
+  # A second listing by the same script (es_members_part3.txt, same folder)
+  # is the basis of Date, Function, the errors, the buffers and typed arrays,
+  # Atomics, the iterator interfaces, Proxy, Reflect, WeakRef and
+  # FinalizationRegistry.
+  #
   # DELIBERATELY WITHHELD, and why:
-  #   Date       its local-time getters, setters and formatters read the host
-  #              time zone (python.yaml rows time.localtime and strftime for
-  #              the same reason) and are not rowed; `new Date()` samples the
-  #              clock and a construction has no row to match.
-  #   Function   (and the library's CallableFunction / NewableFunction):
-  #              `new Function(code)` evaluates source.
-  #   Intl, Error and its subclasses, the typed arrays, ArrayBuffer, DataView,
-  #   Atomics, the iterator and generator interfaces, Reflect, Proxy, WeakRef,
-  #   FinalizationRegistry: not read.
+  #   Function: `new Function(code)` evaluates source (owner ruling
+  #     2026-12-28). It is a code_execution sink
+  #     (taint_sinks/code_execution.yaml) and, like `eval`, a site the I/O
+  #     verdict names as one it cannot see into. A module granted complete is
+  #     asked before the sink rows are, so a grant here would turn that
+  #     construction into an examined negative. Its two typings below
+  #     (CallableFunction, NewableFunction) declare apply, call and bind
+  #     only, and are granted.
+  #   Intl (Collator, DateTimeFormat, NumberFormat, PluralRules, ListFormat,
+  #     DisplayNames, Locale, ...): a constructor given no locale takes the
+  #     host's default, DateTimeFormat given no time zone takes the host's,
+  #     and `new Intl.X()` (a construction through a namespace that is no
+  #     import) is no edge the syntax writes. Granting it needs those rows
+  #     and that edge first.
+  #   DisposableStack, AsyncDisposableStack, SuppressedError, and the
+  #     library's helper interfaces (ArrayLike, Iterable, PropertyDescriptor,
+  #     TemplateStringsArray, ...): not read.
   #   Every DOM and Node type the backend can name (Element, Storage,
-  #   NodeJS.Process, ...): not read.
+  #     NodeJS.Process, ...): not read.
   - module: Array
     completeness: complete
     retrieved: "2026-12-28"
@@ -652,6 +741,191 @@ module_completeness:
     completeness: complete
     retrieved: "2026-12-28"
     notes: "19 instance members: matching over the string given."
+  - module: Error
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "cause, message, name, stack, and the constructor's isError: values the error holds. Constructing one records the call stack in memory."
+  - module: EvalError
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "A subclass of Error that declares no member of its own."
+  - module: RangeError
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "A subclass of Error that declares no member of its own."
+  - module: ReferenceError
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "A subclass of Error that declares no member of its own."
+  - module: SyntaxError
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "A subclass of Error that declares no member of its own."
+  - module: TypeError
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "A subclass of Error that declares no member of its own."
+  - module: URIError
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "A subclass of Error that declares no member of its own."
+  - module: AggregateError
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "errors: the list it was given. As Error."
+  - module: ArrayBuffer
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "byteLength, resize, slice, transfer, transferToFixedLength, and the constructor's isView: memory the program holds."
+  - module: SharedArrayBuffer
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "byteLength, grow, slice: memory shared between this process's own threads."
+  - module: DataView
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "26 members: reads and writes of numbers in a buffer the program holds."
+  - module: Atomics
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "14 functions over a shared buffer. wait, waitAsync and notify block and wake this process's own threads; pause is a hint to the processor."
+  - module: Int8Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Uint8Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Uint8ClampedArray
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Int16Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Uint16Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Int32Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Uint32Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Float16Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Float32Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Float64Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: BigInt64Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: BigUint64Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "39 instance members and from / of, over the array's own elements; toLocaleString rowed host_info_read."
+  - module: Iterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "next, return, throw: each runs the iterator's own code; the constructor's from wraps a value."
+  - module: IteratorObject
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "The 11 helpers (map, filter, take, drop, flatMap, reduce, toArray, forEach, some, every, find): each runs the caller's function over what the iterator yields."
+  - module: IterableIterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "[Symbol.iterator] alone; next is Iterator's."
+  - module: ArrayIterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "[Symbol.iterator] alone; next is Iterator's."
+  - module: MapIterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "[Symbol.iterator] alone; next is Iterator's."
+  - module: SetIterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "[Symbol.iterator] alone; next is Iterator's."
+  - module: StringIterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "[Symbol.iterator] alone; next is Iterator's."
+  - module: RegExpStringIterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "[Symbol.iterator] alone; next is Iterator's."
+  - module: Generator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "next, return, throw: each resumes the generator function the caller wrote."
+  - module: AsyncGenerator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "next, return, throw: each resumes the async generator function the caller wrote."
+  - module: AsyncIterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "next, return, throw: each runs the iterator's own code."
+  - module: AsyncIterableIterator
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "[Symbol.asyncIterator] alone; next is AsyncIterator's."
+  - module: AsyncIteratorObject
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "[Symbol.asyncIterator] alone; next is AsyncIterator's."
+  - module: Proxy
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "The constructor and revocable: each wraps an object the program holds; the handler's traps are the caller's own functions."
+  - module: Reflect
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "13 functions, each the operation its name says on an object the program holds. apply and construct run a function the caller passes."
+  - module: WeakRef
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "deref: the object, or undefined once collected."
+  - module: FinalizationRegistry
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "register, unregister: the callback is the caller's own function."
+  - module: Date
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: >-
+      44 instance members and the constructor's four (new, now, parse, UTC),
+      from the same listing. Rowed under host_info_read: now, the
+      construction with no argument or with two to seven, parse, and the 22
+      local-time members. Not rowed, and computing on the value alone:
+      Date.UTC, getTime, valueOf, setTime, the getUTC* and setUTC* families,
+      toISOString, toJSON, toUTCString, and the construction from one
+      argument (see that row's note for the string case it does not report).
+      `d[Symbol.toPrimitive]("string")` formats in local time and has no
+      name a call edge carries.
+  - module: CallableFunction
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "The TypeScript library's typing of apply, call and bind on a callable: each runs a function the caller already holds."
+  - module: NewableFunction
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "The TypeScript library's typing of apply, call and bind on a constructor: each runs a function the caller already holds."
 
 # WI-zidam (owner rulings 2026-10-22 and 2026-10-28): the COMMAND LINE.
 # The launcher chose it, as it chose stdin, so it mints untrusted_input. An

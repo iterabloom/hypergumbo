@@ -314,6 +314,23 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
             "BigInt", "Boolean", "Map", "Math", "Number", "Object",
             "PromiseLike", "ReadonlyArray", "ReadonlyMap", "ReadonlySet",
             "RegExp", "Set", "Symbol", "WeakMap", "WeakSet",
+            # The TypeScript library's two typings of a function's
+            # apply / call / bind, and `Function` itself, which
+            # taint_sinks/code_execution.yaml rows for `new Function(code)`.
+            "CallableFunction", "NewableFunction", "Function",
+            # The errors, the buffers and typed arrays, the iterator
+            # interfaces and the reflection objects, read the same way.
+            "Error", "EvalError", "RangeError", "ReferenceError",
+            "SyntaxError", "TypeError", "URIError", "AggregateError",
+            "ArrayBuffer", "SharedArrayBuffer", "DataView", "Atomics",
+            "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array",
+            "Uint16Array", "Int32Array", "Uint32Array", "Float16Array",
+            "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
+            "Iterator", "IteratorObject", "IterableIterator", "ArrayIterator",
+            "MapIterator", "SetIterator", "StringIterator",
+            "RegExpStringIterator", "Generator", "AsyncGenerator",
+            "AsyncIterator", "AsyncIterableIterator", "AsyncIteratorObject",
+            "Proxy", "Reflect", "WeakRef", "FinalizationRegistry",
         }),
     ),
     "kotlin": Scope(
