@@ -1,0 +1,204 @@
+Original commit body from 510c91f2f1b70c3398c96aba093a36521db2fc9e:
+
+Four changes to where a call ends, one commit or commit group each, tested together. Addresses WI-kumor, WI-sivuh, WI-mihor and INV-ruhis.
+
+They share a branch to share one pre-PR gate and one CI run. Each is its own commit and can be reverted alone:
+
+| Commits | Change | Item |
+|---|---|---|
+| `feat(merge)`, `feat(scip-typescript)`, `feat(catalogue)`, `docs` | A TypeScript or JavaScript call on a value of a library type names that type | WI-kumor |
+| `fix(scip-typescript)` | The indexer is started in the repository's root, where the compiler looks for type packages | WI-sivuh |
+| `feat(rust-analyzer)` | A Rust call on a library value names the member's module | WI-kumor |
+| `feat(javascript)` | `new Date()` reads the clock, `new Function(code)` evaluates source | WI-mihor |
+| `fix(go)` | An import the module vendors names the vendored directory | INV-ruhis |
+
+## 1. TypeScript and JavaScript: a call on a value of a library type names that type
+
+A TypeScript or JavaScript call on a value of a library type names that type.
+
+### What changes for a reader of the map
+
+With the scip-typescript backend on, `items.push(x)`, `JSON.stringify(v)` and `expect(x).toBe(1)` were call edges to `external`, with no module. They are now `Array.push`, `JSON.stringify` and `@vitest/expect.JestAssertion.toBe`: the edge's `dst_ref` and `dst` name the module as code writes it, and `attribution.dst_ref` names the backend.
+
+zustand with its dependencies installed (scip-typescript 0.4.0), `metrics.call_resolution`:
+
+| | edges | in repository | module named | unknown |
+|---|---:|---:|---:|---:|
+| typescript, dev | 1,963 | 278 | 749 | 936 |
+| typescript, this branch | 1,965 | 278 | 1,379 | 308 |
+| javascript, dev | 113 | 24 | 49 | 40 |
+| javascript, this branch | 113 | 24 | 65 | 24 |
+
+24 completed calls drawn at random were read against the source: all 24 name what the code calls.
+
+### How
+
+1. **The site table says what a token names outside the repository** (`scip/sites.py`, `LibraryTarget`). The table already held, per token, every occurrence the index has there; an occurrence into a library was `None`. The translation is now asked once per token, with every symbol there that names no record, and its one answer is the entry of each.
+2. **The TypeScript translation names the token as code writes it** (`translate.py`, *What a token names outside the repository*). The index names where a member is declared (`lib.dom.d.ts`, `Console#log()`), often in several declarations for one token. A member written on a global is named by the global (`console.log`), any other by its declaring type (`Array.push`, `net.Socket.write`), a function, value or type of the global scope as its own module (`fetch.fetch`, as the catalogue rows it), a dependency by its package.
+3. **The merge pass completes a module-less call from the table** (ADR-0057, new section 15.8). An edge that states no module (no `dst_ref`, the `external` sentinel in `dst`) takes the module when every occurrence at every one of its callee tokens is one and the same library member, stated by the other producer, with the same name. An edge whose `dst` already names a module (`console.log`, `fs.readFileSync` as the syntax analyzer writes them) is left as written. Nothing is chosen between two candidates. The completed key carries the member's name as the table states it: where a producer wrote the owner into the name for want of a module, the owner is the module's part now and `meta.callee_name` follows.
+4. **Nineteen built-in types are granted complete** in `io_primitives/javascript.yaml`, so naming `Array` does not withhold `verify-claims`' all-clear. The audit basis is every member the TypeScript library declares for each, listed by a script kept in the lab notebook and read against ECMA-262. The members that format or compare by the host's default locale are rowed `host_info_read` (`String.localeCompare`, `toLocaleString` on four types), on the precedent of `navigator.language` and Python's `time.strftime`.
+
+### The design that was measured and dropped
+
+The first version made the backend emit a library edge of its own for each such call, as the Java and Kotlin backend does. On zustand it moved 36 of the 936. The index gives no declaration to a callback, an object-literal method or top-level code, so the backend's edge had another caller than the syntax analyzer's stub, or did not exist, and nothing folded. The site table has no caller: the syntax analyzer keeps saying who calls and whether a token is a call at all.
+
+### What a reviewer should know
+
+- **`verify-claims` can get stricter.** A call the backend names into a built-in that is NOT granted (`Date`, `Function`, `Error`, the typed arrays, every DOM type) now names a module with no audit, and the all-clear is withheld where the module-less stub did not count. `Date` is withheld on purpose: its local-time members read the host time zone and are not rowed, and a construction has no row. Filed as its own item.
+- **New `host_info_read` findings are possible**: a call the backend names `Number.toLocaleString` now matches a row.
+- **The indexer is now started in the repository's root** (owner-ruled, WI-sivuh; its own commit). scip-typescript 0.4.0 looks for `node_modules/@types` under the directory it is started in, and hypergumbo started it in a scratch directory, so `types: ["node"]` loaded nothing and `fs.readFileSync` had no occurrence in the index. The index is still written to the scratch directory; nothing is written in the repository (checked on zustand: `git status` and a search for newer files show none). The safety-zone docstring and the allowlist entry say so. A nested project with an un-hoisted `node_modules/@types` of its own still loads none of it.
+- **A construction is not completed** (`new Map()`): the syntax analyzer states a callee token on `calls` edges only. Filed.
+- **The package README's "What it does not do" changed** to say the above.
+- `ir.callee_tokens` is now the one reader of an edge's tokens; the site-resolution linker's `site_tokens` delegates to it.
+
+### Not measured
+
+Any repository but zustand with the new code; any Node-heavy repository; the run time of the merge phase on a large repository (it is one dictionary lookup per unresolved call).
+
+## 2. Rust: the same, through rust-analyzer
+
+A Rust call on a value of a library type names that type.
+
+### What changes for a reader of the map
+
+With the rust-analyzer backend on, `m.insert(k, v)`, `r.unwrap()`, `Ok(x)` and `w.write_all(b)` were call edges to `external` wherever the tree-sitter analyzer could not read the receiver's type. They are now `std::collections::HashMap.insert`, `std::result::Result.unwrap`, `std::result::Result.Ok` and `std::io::Write.write_all`, and `attribution.dst_ref` names the backend.
+
+`metrics.call_resolution.rust`, rust-analyzer 1.94.0 on:
+
+| | edges | in repository | module named | unknown |
+|---|---:|---:|---:|---:|
+| ripgrep, dev | 10,038 | 6,759 | 783 | 2,496 |
+| ripgrep, this branch | 9,855 | 6,746 | 2,562 | 547 |
+| mini-redis, dev | 584 | 273 | 128 | 183 |
+| mini-redis, this branch | 581 | 273 | 280 | 28 |
+
+1,872 calls are completed on ripgrep. 16 drawn at random were read against the source: all 16 name what the code calls (among them `file.lines()` as `std::io::BufRead.lines`).
+
+### How
+
+1. **The rust-analyzer translation builds a site table** (`translate.site_table`), as the scip-typescript one does: per file, per token, what the index references there. It is the second backend to hand one over. rust-analyzer counts columns in UTF-8 bytes, so positions need no conversion.
+2. **A library symbol is named the way code writes a call of it, or not at all** (`library_names.py`). rust-analyzer writes where an item is DECLARED, often a path code cannot write (`HashMap` is declared in `std::collections::hash::map`), and nothing in the index says which modules are public. So a module is stated only from three sources: a primitive is its own name (`str`, `slice`); a prelude name is the path the prelude re-exports it from (the table is read from `std/src/prelude/v1.rs` and `core/src/prelude/mod.rs` of Rust 1.94.0); otherwise a path some `use` declaration of the workspace writes for that name, the calling file's first, checked against the crate and modules the symbol states. Anything else stays without a module.
+3. **A method of a trait impl is the trait's, never the type's it is called on.** `"host:80".to_socket_addrs()` is `std::net::ToSocketAddrs`, not `str`. What a method does is a fact about the trait (`Write` crosses a boundary, `Clone` does not), and a statement about a type's own methods must not swallow a trait's method called on that type. The trait can be named because Rust resolves a trait method only with the trait in scope: the file imports it or the prelude holds it. `use std::io::prelude::*` is read as its four names.
+4. **The merge pass does the rest unchanged** (ADR-0057 section 15.8, from the TypeScript pull request this is stacked on).
+
+### The site-resolution linker now reads Rust
+
+The same table says which record of the workspace a token references, so the existing linker binds Rust calls the tree-sitter analyzer left unresolved (a function called through a re-exported path, a method on a closure's parameter). It holds a supersession grant measured on TypeScript, so I measured it on Rust and added the result to `docs/audits/0032`: on ripgrep 3,472 of its 3,482 decisions have the target's name written at the token, and the other 10 are functions called under a `pub use ... as ...` name, each the right one; on mini-redis 179 of 179. 32 read by hand, all right. Its `depends_on` now names both pairs.
+
+### What a reviewer should know
+
+- **`verify-claims` gets stricter on Rust with the backend on.** `Option`, `Result`, `Vec`, `String`, the primitives and the prelude traits have no `module_completeness` verdict: they were not among the 33 modules of the Rust standard-library survey. A call that names one now names an unexamined module, where the module-less stub was skipped. No grant is added here: that survey sets a probe-and-adjudication bar and records what reading alone got wrong. Filed as its own item (WI-fabil).
+- **Not named**: a type the workspace never imports and is only handed as a value (`Chars` from `s.chars()`), a free function no `use` names, a trait in scope through any other glob import or a `use` inside a block. 547 calls on ripgrep stay without a module.
+- **Not touched**: an edge the tree-sitter analyzer already filed under a module, right or wrong. One wrong kind was seen and filed (WI-zipon): `let s = fs::read_to_string(..)?; s.trim()` is filed under `std::fs`.
+- **No edge is added.** A call the tree-sitter analyzer emits no edge for still has none.
+- **The package README's bullet on calls into dependencies changed** to say the above.
+
+### Not measured
+
+firecracker or any third Rust repository; an A/B of two surveys by (src, dst, edge type) for the linker on Rust.
+
+## 3. A JavaScript construction can be a finding
+
+A JavaScript construction can be a finding: `new Date()` is a read of the host clock, `new Function(code)` an evaluation of source.
+
+### What changes
+
+**A construction states what a call states.** An unresolved `new` expression writes how many arguments it has (`argument_count`; none for a spread) and where the constructed name is written (`callee_token`). With the token, a type backend's index names the module of a construction as it does for a call: `new Error(..)`, `new Map()`, `new URL(..)`.
+
+**A catalogue row can depend on the number of arguments** (`requires_argument_count: 0` or a list). The row holds when some call site states one of the counts; a site that states none matches no such row. Taint derives no source from such a row: its matcher reads no count.
+
+**`Date`** (owner ruling, 2026-12-28):
+
+| Written | Reported |
+|---|---|
+| `new Date()` | host clock read |
+| `new Date(y, m, ..)` (2 to 7 arguments) | host time zone read (fields are local time) |
+| `new Date(x)` (1 argument) | nothing: a timestamp, a Date or a string, and the syntax does not say which |
+| `Date.now()`, `Date.parse(s)` | host read (`Date.now()` matched no row without a backend before) |
+| the 22 local-time members (`getHours`, `toLocaleString`, `toString`, ..) | host time zone read |
+| the 21 others (`getTime`, `getUTC*`, `toISOString`, ..) | nothing |
+
+**`new Function(code)`** is a `code_execution` sink and leaves the list of shapes a clean verdict names as unseen. Like `eval`, it is also a site the I/O verdict names as one it cannot see into. `Function` is therefore not granted: a grant is asked before the sink rows, and one here would turn the construction into an examined negative. The first run of the gate caught exactly that, and a test now pins the site.
+
+**Grants.** `Date`, `CallableFunction`, `NewableFunction`, and 41 more built-in types read from the TypeScript 5.9.3 library listing: the error types, `ArrayBuffer`, `SharedArrayBuffer`, `DataView`, `Atomics`, the twelve typed arrays (their `toLocaleString` rowed as a host read), the iterator and generator interfaces, `Proxy`, `Reflect`, `WeakRef`, `FinalizationRegistry`.
+
+### Measured
+
+Three repositories, scip-typescript on, this branch.
+
+| | completed calls | naming an ungranted ECMAScript type | naming an ungranted DOM type |
+|---|---|---|---|
+| zustand | 683 | 0 | 6 (0.9%) |
+| rxjs | 2,186 | 0 | 147 (6.7%) |
+| vite | 3,445 | 4 (0.1%) | 291 (8.4%) |
+
+Constructions that now state a token: rxjs 592 of 594, vite 686 of 686. The backend names their module: in rxjs `Error` 358, `Promise` 39, `Map` 14; in vite `Error` 172, `Set` 89, `URL` 84.
+
+`new Date` by argument count: rxjs 14 with none, 28 with one, 1 with three; vite 1 with none, 6 with one. `new Function`: vite 2.
+
+### Not done
+
+- A shared catalogue file may not carry `requires_argument_count`. The sharing package's field list is unchanged; the key is refused there like any other it does not list. Allowing it is a decision about what shared files may say, and is the owner's.
+- `Intl` is not granted: its constructors take the host's locale and time zone by default, and `new Intl.X()` is no edge the syntax writes.
+- DOM and Node types are not read (the right-hand column above).
+- Not reported: `new Date(text)` on a string without an offset, `new Date(...parts)`, `Date()` without `new`, a construction through `window.Date`.
+- A member call on a file's own variable named like a runtime global (`const process = make(); process.send()`) is still read as the global. It predates this change and is filed as WI-jifij; the construction path added here asks the scope binder and does not have the gap.
+
+## 4. Go: a call into `vendor/` ends at the vendored source
+
+A Go call into a package committed under `vendor/` ends at the vendored source.
+
+### The defect
+
+A module that commits its dependencies has them analysed (supply-chain tier 3), and their symbols are nodes of the map. A call into them still ended at a library stub: on dnscrypt-proxy none of the project's own calls landed in `vendor/`, and 494 ended at a stub naming a package whose directory is in the tree. `io-boundaries` then reported 131 dependencies as "untraced ... source was not analysed", all of them under `vendor/`.
+
+### The change
+
+`_GoTree.package_dir` is the one place an import path becomes a directory of the tree, and it matched only under a `go.mod`'s module path. It now takes the importing file. A path under no module of the tree is asked of that file's module, at `<module root>/vendor/<import path>`, which is where Go builds a vendored dependency from, and it is the package when that directory holds a Go file of the analysis. Another module's `vendor/` is not asked.
+
+What stays a library's is the package's name for a catalogue row: a vendored `cobra.Command` is still `cobra.Command` to a row (`_go_path_outside_module` asks the module paths alone, and is unchanged).
+
+### Measured
+
+scip-go on, same base before and after:
+
+| | before | after |
+|---|---:|---:|
+| dnscrypt-proxy: own calls that end at a vendored symbol | 0 | 403 |
+| dnscrypt-proxy: calls from one vendored package to another's symbol | 38 | 2,914 |
+| dnscrypt-proxy: `io-boundaries` untraced dependencies | 131 | 20 |
+| dnscrypt-proxy: I/O unknown calls / modules | 7,391 / 344 | 5,862 / 233 |
+| lazygit: own calls that end at a vendored symbol | 22 | 1,013 |
+| lazygit: calls from one vendored package to another's symbol | 220 | 2,598 |
+
+Entry points (196 and 337) and the count of every edge type but `calls` are the same before and after on both.
+
+### What a reviewer should know
+
+- **`unknown` rises by 43 on dnscrypt-proxy** (4,038 to 4,081). A method the analyzer cannot find on a vendored type was a stub naming the library; it is now a call with no module, as it is for a type of the module itself.
+- **230 calls on dnscrypt-proxy still end at a stub naming a vendored package**, 95 of them from the project's own files. Read, by shape: a function declared in a generated file, which is not analysed (the item's own example, `dns.RRToType`, is declared only in `zrr.go`); a function declared once per platform file (`unix.Dup2`, 24 declarations); a method of an interface; an import whose `package` clause is not its path's last segment (`go-minisign`, package `minisign`). The first and the last are filed apart (WI-binif, WI-pikah); neither is specific to `vendor/`.
+- **Other languages' committed dependency trees**, each tried on a small committed tree: a TypeScript `import`, a Python package-relative `_vendor/`, Rust `cargo vendor` and PHP `vendor/` bind. A CommonJS `require` of a committed `node_modules` package does not (WI-jivol).
+- Found beside it and filed (WI-gihoh): a method call on a value whose type's package the calling file does not import is not bound, vendored or not.
+
+### Not measured
+
+Any repository but these two; a vendored tree with `replace` directives; the effect on `verify-claims`.
+
+## Where the four meet
+
+- The construction change makes an unresolved `new` expression state its name's token. The TypeScript change completes a module-less edge at its token. Together a construction is completed too (`new Map()`, `new Error(..)`); the scip-typescript recording's test and the package README say so now, where they said a construction was not completed.
+- The Rust change squashes three work-in-progress commits and adds the test of `rust_use_paths` in the package that owns it.
+
+## Evidence
+
+Pre-PR gate with the final checks (`PREPR_FINAL=1`) on this branch over dev `ab60a2865`, verdict DONE on the third run:
+
+- the whole suite: 56,926 passed, 13 skipped, 31 xfailed (second run); the third run re-ran the 11 test files that had changed since (323 passed) and took the rest from that pass, with every changed source file at 100% coverage
+- typed self-map: PASS (self-tree validation, test-only reachability, 37 claims unchanged)
+- each of the 11 packages alone: 100% coverage
+- `tests/` and `packages/hypergumbo/tests`: 3,816 passed, 3 skipped
+
+What the first two runs stopped on:
+
+1. **Eight failing tests of 56,917.** Seven pinned facts this branch changes on purpose and were updated (the shipped copy of a doc, the linker's registration, the sink-site list, the argument count on construction stubs, the sharing package's key list). One, `test_jank_history.py::TestAPartialClone::test_the_way_out_it_names_works`, passed when re-run and in both later runs; why it failed once was not looked into. The run also showed the `Function` grant hiding `new Function(code)` from the I/O verdict, which is why that grant was withdrawn.
+2. **Two source lines no test reached** (one in `js_ts.py`, one in the Rust naming module). Each has a test now.
