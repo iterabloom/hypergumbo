@@ -98,6 +98,14 @@ def call_resolution(
       of the counts above and not in ``edges``: each is a second record of a
       call ``in_repository`` already counts.
     * ``edges``: the sum of the first three (or four) for the language.
+    * ``in_dependency_files`` and ``unknown_in_dependency_files``, listed
+      only for a language that makes a call from such a file: how many of
+      ``edges``, and of ``unknown``, are made in a file that is a dependency
+      kept in the tree (supply-chain tier 3: ``vendor/``, ``node_modules/``).
+      They are counted in ``edges`` and ``unknown`` like any other call; a
+      type backend that indexes only the project's own packages (scip-go)
+      answers none of them, so a tree that vendors its dependencies can have
+      most of its unknown calls there (dnscrypt-proxy: 4,024 of 4,038).
 
     WHY THIS IS IN THE MAP. "How many calls could not be resolved" is asked of
     every run with a type backend, and a count made outside the tool has to
@@ -112,10 +120,16 @@ def call_resolution(
     from .axis_meta_keys import call_family_edge_types
     from .ir import module_slot_lists_call_site_homes, target_module_slot
 
+    from .supply_chain import Tier
+
     family = call_family_edge_types()
     language_of: Dict[str, str] = {
         node.get("id", ""): node.get("language") or node.get("discovery_language") or "unknown"
         for node in nodes
+    }
+    in_a_dependency = {
+        node.get("id", "") for node in nodes
+        if (node.get("supply_chain") or {}).get("tier") == Tier.EXTERNAL_DEP
     }
     out: Dict[str, Dict[str, int]] = {}
 
@@ -131,12 +145,18 @@ def call_resolution(
             continue
         counts = row(edge)
         counts["edges"] += 1
+        vendored = edge.get("src", "") in in_a_dependency
+        if vendored:
+            counts["in_dependency_files"] = counts.get("in_dependency_files", 0) + 1
+            counts.setdefault("unknown_in_dependency_files", 0)
         if edge.get("is_resolved"):
             counts["in_repository"] += 1
             continue
         dst = edge.get("dst", "")
         if target_module_slot(dst, edge.get("dst_ref")) == _NO_MODULE:
             counts["unknown"] += 1
+            if vendored:
+                counts["unknown_in_dependency_files"] += 1
         elif module_slot_lists_call_site_homes(edge_type, dst):
             counts["module_candidates"] = counts.get("module_candidates", 0) + 1
         else:
