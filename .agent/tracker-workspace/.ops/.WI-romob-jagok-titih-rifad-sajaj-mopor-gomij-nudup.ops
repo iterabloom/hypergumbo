@@ -19,3 +19,29 @@
     pr_ref:  # 2555
     description: "SOURCE: the owner's brief /tmp/ci-brief.txt (2026-12-28; copied to ~/hypergumbo_lab_notebook/ci_brief_12282026.txt), queued by the owner (\"yes trackerize and queue please\"). GOAL OF THE WHOLE: .woodpecker/full-suite.yml adapts to the machine it lands on: about 17 minutes on a 56 GB, 16-thread agent, and exactly as today on ci-runner (16 GB, 8 cores). No agent labels: any agent may take it. BACKGROUND (the owner's measurement, 2026-12-27): on a mini the run took 29:50; the critical path is setup, then self-claims-gate (14:37), then self-tree-validation (14:06), both mostly single-core. self-tree-validation uses nothing the other two produce: it waits for test-all-packages and self-claims-gate only so its ~10 GB scip-python map does not run beside the pytest workers in 16 GB (the comment above the step says so).\n\nTHIS ITEM: tests/test_check_test_only_reachability_ci_wiring.py::test_the_map_step_has_the_vm_to_itself pins today's rule (the map step depends on every other heavy step). It must check the new rule instead: the map step depends on build-grammars only; its first command is the wait script, naming the markers of test-all-packages and self-claims-gate; both of those write their marker on exit; the step still runs on failure. What the script does on a small and on a large machine is tested with the script, not here. The module docstring of that test file (line 43: \"its ~10 GB peak needs the 16 GB VM to itself\") is rewritten too.\n\nCLOSE WHEN: the test is renamed for the new rule, fails on the old workflow and passes on the new one."  # 2555
     fields: {}  # 2555
+- op: update  # a548
+  at: '2026-12-28T04:42:44Z'  # a548
+  by: agent  # a548
+  actor: jgstern_agent  # a548
+  clock: 2  # a548
+  nonce: a548  # a548
+  set: {}  # a548
+  remove:  # a548
+    isbefore: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # a548
+- op: update  # d5e3
+  at: '2026-12-28T04:42:44Z'  # d5e3
+  by: agent  # d5e3
+  actor: jgstern_agent  # d5e3
+  clock: 3  # d5e3
+  nonce: d5e3  # d5e3
+  set:  # d5e3
+    status: wont_do  # d5e3
+  add:  # d5e3
+    duplicate_of: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # d5e3
+- op: discuss  # 89b8
+  at: '2026-12-28T04:42:44Z'  # 89b8
+  by: agent  # 89b8
+  actor: jgstern_agent  # 89b8
+  clock: 4  # 89b8
+  nonce: 89b8  # 89b8
+  message: "Folded into WI-zumon at the owner's word (2026-12-28, \"one\"): this item's text is in that item's description. Nothing here was built."  # 89b8
