@@ -98,12 +98,12 @@ def test_an_import_path_is_its_longest_module_prefix() -> None:
         GoModule("example.com/m", "/r"),
         GoModule("other.org/x", "/r/vendored/x"),
     ))
-    assert tree.package_dir("example.com/m/pkg/db") == "/r/pkg/db"
-    assert tree.package_dir("example.com/m/tools/gen") == "/r/tools/gen"
-    assert tree.package_dir("example.com/m/tools") == "/r/tools"
-    assert tree.package_dir("other.org/x/y") == "/r/vendored/x/y"
-    assert tree.package_dir("example.com/mm/pkg") is None
-    assert tree.package_dir("github.com/stretchr/testify") is None
+    assert tree.package_dir("example.com/m/pkg/db", "/r/main.go") == "/r/pkg/db"
+    assert tree.package_dir("example.com/m/tools/gen", "/r/main.go") == "/r/tools/gen"
+    assert tree.package_dir("example.com/m/tools", "/r/main.go") == "/r/tools"
+    assert tree.package_dir("other.org/x/y", "/r/main.go") == "/r/vendored/x/y"
+    assert tree.package_dir("example.com/mm/pkg", "/r/main.go") is None
+    assert tree.package_dir("github.com/stretchr/testify", "/r/main.go") is None
 
 
 def test_a_directory_under_a_nested_go_mod_is_not_the_outer_modules() -> None:
@@ -113,8 +113,8 @@ def test_a_directory_under_a_nested_go_mod_is_not_the_outer_modules() -> None:
         GoModule("example.com/m", "/r"),
         GoModule("other.org/x", "/r/vendored/x"),
     ))
-    assert tree.package_dir("example.com/m/vendored/x/y") is None
-    assert tree.package_dir("example.com/m/vendored") == "/r/vendored"
+    assert tree.package_dir("example.com/m/vendored/x/y", "/r/main.go") is None
+    assert tree.package_dir("example.com/m/vendored", "/r/main.go") == "/r/vendored"
 
 
 def test_a_type_the_file_cannot_name_is_spelled_by_its_own_modules_path() -> None:
@@ -152,3 +152,30 @@ def test_the_requirements_of_every_go_mod_classify_a_library(tmp_path: Path) -> 
     assert manifest.entries == {
         "github.com/x/one": {"direct": True}, "github.com/x/two": {"direct": True},
     }
+
+
+def test_an_import_under_no_module_is_asked_of_the_importing_module_s_vendor_directory() -> None:
+    """Go builds a dependency from ``vendor/<import path>`` under the root of
+    the module that imports it. Each module's ``vendor/`` is its own: the
+    nested module does not read the outer one's, nor the outer the nested."""
+    tree = _GoTree(root="/r", modules=(
+        GoModule("example.com/m/tools", "/r/tools"),
+        GoModule("example.com/m", "/r"),
+    ))
+    tree.clauses["/r/vendor/other.org/x"] = {"x"}
+    tree.clauses["/r/tools/vendor/third.org/y"] = {"y"}
+    assert tree.package_dir("other.org/x", "/r/main.go") == "/r/vendor/other.org/x"
+    assert tree.package_dir("other.org/x", "/r/pkg/deep/a.go") == "/r/vendor/other.org/x"
+    # A vendored file importing another vendored package: the same module's.
+    assert tree.package_dir("other.org/x", "/r/vendor/other.org/z/z.go") == "/r/vendor/other.org/x"
+    assert tree.package_dir("third.org/y", "/r/tools/gen/gen.go") == "/r/tools/vendor/third.org/y"
+    assert tree.package_dir("other.org/x", "/r/tools/gen/gen.go") is None
+    assert tree.package_dir("third.org/y", "/r/main.go") is None
+    # A directory that holds no Go file of the analysis names no package.
+    assert tree.package_dir("other.org/absent", "/r/main.go") is None
+
+
+def test_a_file_under_no_module_reads_no_vendor_directory() -> None:
+    tree = _GoTree(root="/r", modules=(GoModule("example.com/t", "/r/tools"),))
+    tree.clauses["/r/vendor/other.org/x"] = {"x"}
+    assert tree.package_dir("other.org/x", "/r/main.go") is None
