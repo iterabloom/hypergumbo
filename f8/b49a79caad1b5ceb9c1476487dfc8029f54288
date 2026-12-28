@@ -1,0 +1,24 @@
+Original commit body from 374f302e7cab363747a0c68ae0e9961f542b9566:
+
+The trackerize playbook now makes one tracker item per unit of work that is closed together.
+
+**Governance files** (`.agent/agent_playbooks_protocols_sops_skills/trackerize-playbook.md`, `.agent/hooks/_shared/on_transcript_change.py`, `AGENTS.md`): the owner asked for the change and approved it on 2026-12-28 ("ok please change accordingly. I approve without --gov").
+
+## Why
+
+The playbook said to prefer more items over fewer because an extra item costs nothing, to split a step with independently verifiable parts, and that "and" in a title means two items. Followed to the letter, that made five items of a six-point brief that one pull request closes; the owner folded them into one.
+
+## What it says now
+
+- An item is the unit that is finished and closed at one time: one pull request, or one step that waits on something a pull request does not (another person, a later event, a ruling).
+- Parts that ship in one pull request are one item, listed as numbered points in its description and repeated in its `CLOSE WHEN:` line, so none can be skipped.
+- Split what would ship separately, is done by different people, waits on different things, or could be done and the rest dropped.
+- An extra item is not free: a title read in every list, a close note, a dependency edge.
+- New anti-pattern: one item per sentence of the plan. The "and" heuristic applies only when the two halves would close at different times.
+- The summary to the user says how many pull requests the items amount to.
+
+The sentence in `AGENTS.md` and the hook's summary say the same.
+
+## Evidence
+
+Local gate (`scripts/prepr`, DONE 04:46Z on 2026-12-28): self-selected run 1037 passed in 119.73s (0:01:59); `check-io-allowlist` and `check-claims-coverage` OK. The three test files that read the hook and `AGENTS.md` pass. Not run, by the gate's rule for a change that removes no source: the typed self-map, each package alone.
