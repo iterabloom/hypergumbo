@@ -1,0 +1,22 @@
+- op: create  # 74e3
+  at: '2026-12-28T04:20:30Z'  # 74e3
+  by: agent  # 74e3
+  actor: jgstern_agent  # 74e3
+  clock: 1  # 74e3
+  nonce: '74e3'  # 74e3
+  data:  # 74e3
+    kind: work_item  # 74e3
+    title: "self-tree-validation stops waiting statically: it depends on build-grammars only and calls the wait script first"  # 74e3
+    status: todo_hard  # 74e3
+    priority: 2  # 74e3
+    parent:  # 74e3
+    tags:  # 74e3
+    - ci_infrastructure  # 74e3
+    - full_suite  # 74e3
+    isbefore:  # 74e3
+    - WI-logir-jasas-tabat-korup-susot-zojid-numoh-miril  # 74e3
+    duplicate_of: []  # 74e3
+    not_duplicate_of: []  # 74e3
+    pr_ref:  # 74e3
+    description: "SOURCE: the owner's brief /tmp/ci-brief.txt (2026-12-28; copied to ~/hypergumbo_lab_notebook/ci_brief_12282026.txt), queued by the owner (\"yes trackerize and queue please\"). GOAL OF THE WHOLE: .woodpecker/full-suite.yml adapts to the machine it lands on: about 17 minutes on a 56 GB, 16-thread agent, and exactly as today on ci-runner (16 GB, 8 cores). No agent labels: any agent may take it. BACKGROUND (the owner's measurement, 2026-12-27): on a mini the run took 29:50; the critical path is setup, then self-claims-gate (14:37), then self-tree-validation (14:06), both mostly single-core. self-tree-validation uses nothing the other two produce: it waits for test-all-packages and self-claims-gate only so its ~10 GB scip-python map does not run beside the pytest workers in 16 GB (the comment above the step says so).\n\nTHIS ITEM: in .woodpecker/full-suite.yml, remove test-all-packages and self-claims-gate from self-tree-validation's depends_on (keep build-grammars) and make the step's first command the wait script, given the two markers. Keep \"when: status: [success, failure]\" on the step, by name: it is what makes the step run when the test suite is red, and it is easy to lose while editing depends_on. publish-verdict's depends_on is unchanged. Rewrite the comment above the step: the wait is now decided at run time, with the threshold's derivation.\n\nNot a governance file (.woodpecker/ is not on the list): a normal pull request.\n\nCLOSE WHEN: the workflow is changed as above, the YAML parses, the repo tests of the workflow pass, and the pull request is merged. Whether it does what it says on the two machines is the verification item."  # 74e3
+    fields: {}  # 74e3

@@ -1,0 +1,21 @@
+- op: create  # 18eb
+  at: '2026-12-28T04:20:23Z'  # 18eb
+  by: agent  # 18eb
+  actor: jgstern_agent  # 18eb
+  clock: 1  # 18eb
+  nonce: 18eb  # 18eb
+  data:  # 18eb
+    kind: work_item  # 18eb
+    title: "Verify the adaptive full-suite on both machines: one run on a mini, one on ci-runner, with peak memory"  # 18eb
+    status: todo_hard  # 18eb
+    priority: 2  # 18eb
+    parent:  # 18eb
+    tags:  # 18eb
+    - ci_infrastructure  # 18eb
+    - full_suite  # 18eb
+    isbefore: []  # 18eb
+    duplicate_of: []  # 18eb
+    not_duplicate_of: []  # 18eb
+    pr_ref:  # 18eb
+    description: "SOURCE: the owner's brief /tmp/ci-brief.txt (2026-12-28; copied to ~/hypergumbo_lab_notebook/ci_brief_12282026.txt), queued by the owner (\"yes trackerize and queue please\"). GOAL OF THE WHOLE: .woodpecker/full-suite.yml adapts to the machine it lands on: about 17 minutes on a 56 GB, 16-thread agent, and exactly as today on ci-runner (16 GB, 8 cores). No agent labels: any agent may take it. BACKGROUND (the owner's measurement, 2026-12-27): on a mini the run took 29:50; the critical path is setup, then self-claims-gate (14:37), then self-tree-validation (14:06), both mostly single-core. self-tree-validation uses nothing the other two produce: it waits for test-all-packages and self-claims-gate only so its ~10 GB scip-python map does not run beside the pytest workers in 16 GB (the comment above the step says so).\n\nTHIS ITEM: the check the brief asks for, after the change is merged: one full-suite run on a mini (expect roughly 16 to 18 minutes, the log saying it ran in parallel) and one on ci-runner (expect about 36 minutes, the log saying it waited).\n\nFROM THE REVIEW: (1) with no agent labels nothing chooses which agent takes a run; steering one run to each machine needs a temporary label or pausing agents, which is the owner's to do (the agent has no access to the Woodpecker agents). (2) Record the PEAK memory of the parallel run on the mini, not only the time: nobody has measured the map, 16 pytest workers and the claims check together. hypergumbo stops with exit 75 when the runner is short of memory, so an exit 75 in that run is the signal that the threshold is too low. (3) The two single-core steps will share 16 threads with 16 pytest workers, so the high end of 16 to 18 minutes is the likelier.\n\nCLOSE WHEN: both runs are recorded here with their duration, the path the log says was taken, the memory figure the script printed, and for the mini the peak; or the owner rules a machine out."  # 18eb
+    fields: {}  # 18eb

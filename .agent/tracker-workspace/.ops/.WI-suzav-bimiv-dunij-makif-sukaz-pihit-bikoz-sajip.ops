@@ -1,0 +1,29 @@
+- op: create  # 353a
+  at: '2026-12-28T04:21:04Z'  # 353a
+  by: agent  # 353a
+  actor: jgstern_agent  # 353a
+  clock: 1  # 353a
+  nonce: 353a  # 353a
+  data:  # 353a
+    kind: work_item  # 353a
+    title: "scip-go indexes the packages committed under vendor/ when discovery includes them (dnscrypt-proxy: 4,024 unknown calls are made there)"  # 353a
+    status: todo_hard  # 353a
+    priority: 3  # 353a
+    parent:  # 353a
+    tags:  # 353a
+    - go  # 353a
+    - supply_chain  # 353a
+    - backend  # 353a
+    isbefore: []  # 353a
+    duplicate_of: []  # 353a
+    not_duplicate_of: []  # 353a
+    pr_ref:  # 353a
+    description: "SOURCE: the investigation of WI-zitum the owner asked for (report ~/hg_wt_scratch/r_reports/zitum_investigation.md, course A), filed apart at the owner's word (2026-12-28: \"sounds good\" to filing it as its own P3 item after INV-ruhis, and closing WI-zitum on the disclosure).\n\nWHAT: the scip-go backend indexes the packages the module's `./...` pattern names, which leaves `vendor/` out: vendored packages are read only to type the module's own code. So no call made inside a vendored file is answered by the backend. dnscrypt-proxy (dev 4d0b8fe7d, scip-go 0.2.10): 4,024 of its 4,038 unknown Go calls are made in files under vendor/; lazygit 2,547.\n\nWHAT THE INVESTIGATOR RAN (scratch copies, not re-run by me): `scip-go index ... ./... ./vendor/...` is accepted. dnscrypt-proxy: indexing 2.3 s to 8.5 s and 93 MB to 495 MB; translation 2.0 s to 20.5 s; 1,364 to 36,146 symbols; 3,674 of the 4,024 unknown vendored calls (91%) answered by file, line and name; 188 are in files the index has no symbols for (other platforms' files); 162 unmatched. lazygit: indexing 1.5-1.8 s to 2.5-7.4 s, 276 MB to about 660 MB. No full survey was run with it.\n\nCONSTRAINTS IT FOUND: (1) the pattern must follow discovery: an uncommitted vendor/ is skipped by default and `--trace-deps` can name single packages, so an unconditional `./vendor/...` would put skipped files into the map; (2) do it AFTER INV-ruhis: by ADR-0057 a stub that names its module is not retired by an in-repository answer, so until own-code calls bind to vendored source the stubs would stay beside the new resolved edges; (3) code: the pattern list in hypergumbo_lang_scip_go/invoke.py, a rule in modules.py, the package README (\"What it does not see\"), the spec's scip-go row, tests.\n\nWHAT WOULD CHANGE THE PLAN (the investigator's): a full survey of a large vendor tree that exhausts memory or the scip-go time budget (then opt-in); after INV-ruhis, few unknown vendored calls reachable from own code (then drop it). The other defensible course is not to do this at all: the project's own calls are at 0.6% unknown, and vendored code \"does not speak for the project\" (ADR-0004).\n\nCLOSE WHEN: a module with a committed vendor/ directory is indexed with its vendored packages when discovery includes them and without when it does not, with a test of each; dnscrypt-proxy's `call_resolution.go.unknown_in_dependency_files` is measured before and after on a full survey with the run time and peak memory recorded here; or the owner rules it out with the reason."  # 353a
+    fields: {}  # 353a
+- op: discuss  # ffbd
+  at: '2026-12-28T04:21:11Z'  # ffbd
+  by: agent  # ffbd
+  actor: jgstern_agent  # ffbd
+  clock: 2  # ffbd
+  nonce: ffbd  # ffbd
+  message: "Filed 2026-12-28; not queued. Ordered after INV-ruhis by the investigation."  # ffbd

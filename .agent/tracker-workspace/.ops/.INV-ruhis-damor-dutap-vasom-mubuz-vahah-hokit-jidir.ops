@@ -1,0 +1,32 @@
+- op: create  # dc0d
+  at: '2026-12-28T02:25:47Z'  # dc0d
+  by: agent  # dc0d
+  actor: jgstern_agent  # dc0d
+  clock: 1  # dc0d
+  nonce: dc0d  # dc0d
+  data:  # dc0d
+    kind: invariant  # dc0d
+    title: "Go: a call from the project's own code into a package committed under vendor/ ends at a library stub, not at the vendored source (dnscrypt-proxy: 0 land, 494 do not)"  # dc0d
+    status: violated  # dc0d
+    priority: 2  # dc0d
+    parent:  # dc0d
+    tags:  # dc0d
+    - go  # dc0d
+    - supply_chain  # dc0d
+    isbefore: []  # dc0d
+    duplicate_of: []  # dc0d
+    not_duplicate_of: []  # dc0d
+    pr_ref:  # dc0d
+    description: "FOUND 2026-12-28 by the investigation of WI-zitum the owner asked for (report: ~/hg_wt_scratch/r_reports/zitum_investigation.md, section 2 point 5). The two edge counts below were re-run by me on the kept surveys; the io-boundaries figure is the investigator's and was not re-run.\n\nREPRO (dev 4d0b8fe7d, `hypergumbo survey <repo> --budgets none`, surveys kept in ~/hg_wt_scratch/go_feas/sv2/; a call is placed by its calling file):\n\n| repository | own-file calls that end at a symbol under vendor/ | own-file calls that end at a stub naming a package whose directory is under vendor/ |\n|---|---:|---:|\n| dnscrypt-proxy | 0 | 494 |\n| lazygit | 22 | 1,412 |\n\nOne case: dnscrypt-proxy/coldstart.go:54 calls `dns.RRToType`; the edge ends at the stub `codeberg.org/miekg/dns` `RRToType`, and vendor/codeberg.org/miekg/dns/ is in the tree and was analysed (its symbols are nodes of the survey, tier 3). The investigator reports that `hypergumbo io-boundaries` on the dnscrypt-proxy survey then names 131 modules as \"untraced dependency ... source was not analysed\", all 131 being packages under vendor/, and that vendored-to-vendored calls across packages have the same gap (3,085 stubs in dnscrypt-proxy).\n\nWHAT THE DOCUMENTS SAY: ADR-0004 (the 2026-10-06 ruling, point 3a and after): committed vendored code \"is parsed, linked and traced\", and \"an edge from first-party code into vendored code is still found\". ADR-0016: committed vendored code \"is parsed and traced by default, as tier 3.\"\n\nMECHANISM (the investigator's reading, not stepped through by me): `go.py::_go_path_outside_module` treats an import path as in the tree only when it is under some `go.mod`'s module path; a package under vendor/ carries no go.mod, so its import path is taken for outside the tree and the call is written as a library stub.\n\nSWEPT: two repositories. NOT CHECKED: a vendored tree with `replace` directives or nested modules; other languages' committed dependency trees (`node_modules/` committed, a Python `vendor/` or `_vendor/` package, Rust `vendor/` from `cargo vendor`); whether the 22 lazygit edges that do land come from the inherited-calls linker (the investigator looked at three).\n\nCLOSE WHEN: a test on a module with a committed `vendor/` directory shows a call from the module's own code to a vendored package's function as an edge to the vendored symbol; dnscrypt-proxy's two counts above are re-measured and recorded here; `io-boundaries` on it no longer names an analysed vendored package as untraced (the investigator's 131 re-run first, so the before figure is mine too); and each other language's committed dependency tree is either shown to bind or filed apart."  # dc0d
+    fields:  # dc0d
+      statement: "A call from first-party code into code committed in the tree ends at that code's symbol, whatever directory convention put it there."  # dc0d
+      root_cause: "The Go analyzer takes an import path for in-tree only under a go.mod's module path; a package under vendor/ has no go.mod (read by the investigator, not stepped through)."  # dc0d
+- op: update  # 20ce
+  at: '2026-12-28T04:21:11Z'  # 20ce
+  by: agent  # 20ce
+  actor: jgstern_agent  # 20ce
+  clock: 2  # 20ce
+  nonce: 20ce  # 20ce
+  set: {}  # 20ce
+  add:  # 20ce
+    isbefore: [WI-suzav-bimiv-dunij-makif-sukaz-pihit-bikoz-sajip]  # 20ce
