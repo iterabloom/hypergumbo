@@ -1565,6 +1565,47 @@ def _edge_call_lines(edge: Edge) -> list[int]:
     return [edge.line]
 
 
+def call_meeting_lines(edge: Edge) -> "dict[int, tuple[int, ...]]":
+    """For each call line of *edge*, the lines another producer's edge for
+    that call can carry: the line itself, then the line of each callee token
+    the site states.
+
+    ``Edge.line`` is where a call EXPRESSION starts. A type backend places
+    its edge for the same call where the callee's NAME is, and in a chain
+    written over several lines those differ::
+
+        t.Views().
+            Commits().
+            Press(key)      # the expression starts two lines up
+
+    A producer that states the name's position (``meta["callee_token"]``)
+    has said where its call can be met, so the two accounts are compared
+    there. An edge that states no token is met on its own line only.
+
+    A collapsed edge holds its sites' lines (``call_lines``) and their tokens
+    (``callee_token_values``) as two sets, not as pairs. A token is given to
+    the LAST call line at or above it: the expression that starts nearest
+    above the name. That is the token's own call except when a second call of
+    the same name starts between a call's first line and its name (one
+    chained call nested in the receiver of another, both of one name); there
+    the token is credited to the inner call's line. The count of calls met
+    is the same either way; which of the two lines is reported met is not.
+    A token above every call line is no site of this edge and is left out.
+    """
+    lines = sorted(set(_edge_call_lines(edge)))
+    meeting: dict[int, list[int]] = {line: [line] for line in lines}
+    meta = edge.meta or {}
+    values = meta.get("callee_token_values")
+    for token in values if isinstance(values, list) else [meta.get("callee_token")]:
+        if not (isinstance(token, (list, tuple)) and len(token) == 2
+                and isinstance(token[0], int)):
+            continue
+        owner = max((line for line in lines if line <= token[0]), default=None)
+        if owner is not None and token[0] not in meeting[owner]:
+            meeting[owner].append(token[0])
+    return {line: tuple(found) for line, found in meeting.items()}
+
+
 _MISSING = object()
 
 
