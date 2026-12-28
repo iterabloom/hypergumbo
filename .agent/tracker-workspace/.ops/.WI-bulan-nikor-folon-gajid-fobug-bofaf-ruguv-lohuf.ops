@@ -1,0 +1,20 @@
+- op: create  # 5f31
+  at: '2026-12-27T19:26:38Z'  # 5f31
+  by: agent  # 5f31
+  actor: jgstern_agent  # 5f31
+  clock: 1  # 5f31
+  nonce: 5f31  # 5f31
+  data:  # 5f31
+    kind: work_item  # 5f31
+    title: "Three stale texts found beside the Go backend: the architecture document's package count, a dangling node link after remove, a sinks file against the claims"  # 5f31
+    status: todo_hard  # 5f31
+    priority: 3  # 5f31
+    parent:  # 5f31
+    tags:  # 5f31
+    - docs  # 5f31
+    isbefore: []  # 5f31
+    duplicate_of: []  # 5f31
+    not_duplicate_of: []  # 5f31
+    pr_ref:  # 5f31
+    description: "FOUND while integrating the scip-go backend (PR #2832, dev 382d681eb). Three defects in what was already on dev, each seen and left alone because the PR was not about them.\n\n(a) docs/ARCHITECTURE.md says \"a Python monorepo with eleven packages\" and its package table and dependency tree do not name hypergumbo-social; `ls packages` lists twelve folders. `grep -c hypergumbo-social docs/ARCHITECTURE.md` -> 0. The text comes from scripts/generate-architecture, which lists the packages by hand.\n(b) `hypergumbo install-backend --remove` of a backend that brought a private Node.js leaves `<backends>/bin/node` pointing at a folder that is gone (reported by the worker that wrote the scip-go installer, reading backend_install.remove_backend; NOT reproduced by me).\n(c) docs/hypergumbo-self-catalog/analyser_backend_sinks.yaml says the analysed repository's .hypergumbo.toml may enable scip-python; docs/hypergumbo.claims.yaml and ADR-0045 ruling 3 say a project file may not (reported by the same worker; NOT re-read by me).\n\nCLOSE WHEN: (a) the generator derives the package list from the packages folder (or a test fails when a folder is missing from it) and the document names hypergumbo-social; (b) has a repro or a statement that it does not reproduce, and a test of `remove` after an install that brought Node.js; (c) the two texts agree, with the one that is wrong named."  # 5f31
+    fields: {}  # 5f31

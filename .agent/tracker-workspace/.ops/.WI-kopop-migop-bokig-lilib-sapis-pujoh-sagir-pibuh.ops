@@ -1,0 +1,21 @@
+- op: create  # 684e
+  at: '2026-12-27T19:27:03Z'  # 684e
+  by: agent  # 684e
+  actor: jgstern_agent  # 684e
+  clock: 1  # 684e
+  nonce: 684e  # 684e
+  data:  # 684e
+    kind: work_item  # 684e
+    title: "Go: a run that leaves cgo files out of the scip-go index does not say how many"  # 684e
+    status: todo_hard  # 684e
+    priority: 3  # 684e
+    parent:  # 684e
+    tags:  # 684e
+    - scip_go  # 684e
+    - disclosure  # 684e
+    isbefore: []  # 684e
+    duplicate_of: []  # 684e
+    not_duplicate_of: []  # 684e
+    pr_ref:  # 684e
+    description: "FOUND while measuring the scip-go backend (PR #2832, dev 382d681eb).\n\nREPRO (2026-12-27; HYPERGUMBO_SCIP_GO=0 then 1, `metrics.call_resolution.go.unknown`):\n  glfw: 74 unknown of 1,920 calls off, 74 of 1,920 on (no change).\n  go-sqlite3: 601 of 2,237 off, 571 of 2,238 on.\n\nMECHANISM: the run sets CGO_ENABLED=0 (pin 11: no C compiler is started in the analysed repository). Go's build then leaves out every file that imports \"C\", and with it every package that cannot build without those files, so scip-go writes no record for them. Both repositories are bindings to a C library.\n\nSWEPT: two repositories. NOT CHECKED: how common cgo files are outside binding libraries (the other 19 repositories were not counted for files importing \"C\"); whether a package with one cgo file and a pure-Go fallback is indexed through the fallback.\n\nNOT A DEFECT of the setting: starting a C compiler in an analysed repository is what the setting forbids, and no switch lets it through. This item is for the DISCLOSURE.\n\nCLOSE WHEN: a run that leaves Go files out for this reason says so (a count of the Go files of the tree that scip-go's index does not hold, in the pass's own line or `analysis_runs`), with a test on a module holding one file that imports \"C\"."  # 684e
+    fields: {}  # 684e

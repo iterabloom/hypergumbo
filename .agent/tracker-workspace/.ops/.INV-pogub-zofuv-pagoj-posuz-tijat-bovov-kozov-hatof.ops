@@ -1,0 +1,37 @@
+- op: create  # b57b
+  at: '2026-12-27T20:01:00Z'  # b57b
+  by: agent  # b57b
+  actor: jgstern_agent  # b57b
+  clock: 1  # b57b
+  nonce: b57b  # b57b
+  data:  # b57b
+    kind: invariant  # b57b
+    title: "A channel catalogue file with a misspelled or foreign provenance value is trusted as the reader's own, with no warning"  # b57b
+    status: violated  # b57b
+    priority: 2  # b57b
+    parent:  # b57b
+    tags:  # b57b
+    - catalogue  # b57b
+    isbefore: []  # b57b
+    duplicate_of: []  # b57b
+    not_duplicate_of: []  # b57b
+    pr_ref:  # b57b
+    description: "STATEMENT: a catalogue file in the user's channel whose `provenance:` value is not one hypergumbo knows is refused by name, and is never given the trust of the reader's own file.\n\nFOUND by the concept audit of 2026-12-27 (docs/audits/0036-catalogue-file-provenance.md). Reproduced by me on dev 382d681eb for the frameworks family.\n\nREPRO (same set-up as the sibling item: a one-pattern Flask file in frameworks.d under a pull's file name; a fresh process per line):\n  `provenance: community`  -> 32 patterns (added, untrusted)\n  `provenance: comunity`   -> 1 pattern  (trusted as the reader's own; replaces the shipped definition; no warning)\n  `provenance: builtin`    -> 1 pattern  (the same; a word that means \"hypergumbo vouches for this\" grants the reader's trust to a file in the reader's folder)\n\nMECHANISM: the three predicates compare the value with one exact word each (yaml_catalogs.py:343, :359, :368), and for a file in the channel only `declares_community` is asked. Every other value, a misspelling included, is \"not community\", which every loader reads as \"the reader's own\": its rows replace shipped rows, grant completeness, clean a verdict and print. The key is on each loader's list of allowed keys; its VALUE is checked by none (io_boundary.py:1032, taint.py:1945, function_summaries/__init__.py:287, library_signatures.py:342, dataflow.py:176, framework_patterns.py:995). So the one line that withholds trust fails open.\n\nEXTENT. Run: frameworks. By reading only: io_primitives, the three taint families, function_summaries, library_signatures, dataflow_patterns (each asks `declares_community` and nothing else). A file a pull installs cannot carry such a value (pull rewrites the line to `community`), so the route is a file copied in by hand or edited: `init-catalogs` copies community overlays into the channel for exactly that. NOT CHECKED: a value of another YAML type (a list, a number); a file named with a CLI flag or a claims file.\n\nCLOSE WHEN: a channel or named catalogue file whose provenance value is none of the known ones is refused with exit 2 and a message naming the file and the values allowed, in every family that reads the key, with a test per family; `builtin` on a file hypergumbo does not ship is refused the same way or its meaning is written down and tested."  # b57b
+    fields:  # b57b
+      statement: "A catalogue file in the user's channel whose provenance value is not one hypergumbo knows is refused by name, and is never given the trust of the reader's own file."  # b57b
+      root_cause: "The predicates compare with one exact word each and a channel file is asked only declares_community, so every other value means the reader's own; no loader checks the value."  # b57b
+- op: update  # cc53
+  at: '2026-12-28T00:29:38Z'  # cc53
+  by: agent  # cc53
+  actor: jgstern_agent  # cc53
+  clock: 2  # cc53
+  nonce: cc53  # cc53
+  set:  # cc53
+    status: satisfied  # cc53
+- op: discuss  # 4a79
+  at: '2026-12-28T00:29:38Z'  # 4a79
+  by: agent  # 4a79
+  actor: jgstern_agent  # 4a79
+  clock: 3  # 4a79
+  nonce: 4a79  # 4a79
+  message: "Satisfied on its CLOSE WHEN line. PR #2835 (dev 7ea630028).\n\nBEHAVIOUR, the filed repro re-run with the installed command on dev 7ea630028 (scratch XDG homes; a one-pattern Flask file under a pull's name in frameworks.d whose line reads `provenance: comunity`): `hypergumbo survey <two-line Flask repo>` exits 2 with \"Error: framework pattern file <path>: its `provenance:` line holds a value hypergumbo does not know (the values are builtin, community, vouched), so the file is not read. ...\"; the word on the line appears 0 times in stdout and stderr. On dev 12664b9f1 the same file loaded as the reader's own and Flask had 1 pattern.\n\nEVERY FAMILY, A TEST EACH: the `provenance` mode added to packages/hypergumbo-core/tests/test_catalogue_error_exit_code.py puts the misspelled line through every (channel, family) pair that file enumerates, each asserting exit 2 and the file's path on the `Error:` line: function_summaries.d, taint_sources.d, taint_sinks.d, taint_sanitizers.d; the flags --taint-sources/--taint-sinks/--taint-sanitizers; a claims file's extra_catalogs for sources, sinks, sanitizers and io_primitives; --io-primitives, io_primitives.d, the config entry and the in-repository overlay (each with and without --no-default-overlays); `io-boundaries` by flag and channel; and the three analysis-stage loaders (frameworks.d, library_signatures.d, dataflow_patterns.d). One function decides (yaml_catalogs.refuse_unknown_provenance), called by the shared reader and the two I/O parse sites; tests of the rule itself in test_provenance_line_fails_closed.py (11 refused values including a wrong case, a trailing space inside quotes, a list, a number, an empty value; that the message holds none of the line).\n\n`builtin` ON A FILE HYPERGUMBO DOES NOT SHIP: its meaning is written down and tested, not refused. It is the reader's own file (a copy of a shipped file kept for editing): test_builtin_on_a_file_of_the_reader_s_own_is_the_reader_s_own, and docs/CATALOGUES.md says a line that holds any other value is refused.\n\nBy hand I ran one family (frameworks); the others are shown by the parametrized tests only.\nNOT ASSERTED: that every reader of a catalogue file goes through the three parse sites. I grepped the loaders the concern audit listed (docs/audits/0036); a reader added later that parses YAML itself would not be covered, and no test enumerates the parse sites.\nRESIDUAL: WI-ravol (one resolver every loader calls; needs the owner's ruling) would make that structural."  # 4a79
