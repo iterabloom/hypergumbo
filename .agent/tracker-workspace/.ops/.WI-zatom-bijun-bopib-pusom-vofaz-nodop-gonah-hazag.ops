@@ -1,0 +1,21 @@
+- op: create  # 76a3
+  at: '2026-12-28T20:22:29Z'  # 76a3
+  by: agent  # 76a3
+  actor: jgstern_agent  # 76a3
+  clock: 1  # 76a3
+  nonce: 76a3  # 76a3
+  data:  # 76a3
+    kind: work_item  # 76a3
+    title: "No document or configuration file presents Codeberg or Forgejo as the live forge"  # 76a3
+    status: todo_hard  # 76a3
+    priority: 3  # 76a3
+    parent:  # 76a3
+    tags:  # 76a3
+    - ci_infrastructure  # 76a3
+    - developer_experience  # 76a3
+    isbefore: []  # 76a3
+    duplicate_of: []  # 76a3
+    not_duplicate_of: []  # 76a3
+    pr_ref:  # 76a3
+    description: "Residual of WI-hajif, split off when that item was re-scoped on 2026-12-28 (it was step 4 of the owner's sequence of 2026-08-01). Filed, not queued. Do it after WI-hajif's script change, so the documents describe the scripts as they then are.\n\nWHAT. Documents and configuration that still present Codeberg or Forgejo as live are corrected or removed. Found by `grep -rIil codeberg` on dev 579e19a06, outside scripts/, tests and the tracker's data:\n- to read and correct: CONTRIBUTING.md (the AGit sections and the FORGEJO_USER / FORGEJO_TOKEN credential table: the live credential is HG_GITHUB_TOKEN), docs/sops/RELEASE_SOP.md, docs/sops/TOKEN_ROTATION_SOP.md, the release-workflow playbook, .env.template, deploy/htrac-serve.service, .github/workflows/release.yml;\n- governance files, changed only with the owner's approval: ALLOWED_WEBSITES.md, CODEOWNERS, AGENTS.md's secrets line (it names FORGEJO_TOKEN);\n- regenerate, never hand-edit: docs/ARCHITECTURE.md and docs/example-output.md where they derive from script descriptions or captured output.\nKEEP, do not sweep (history, or a feature): both CHANGELOGs; docs/RELEASE-NOTES-7.X.md; ADRs 0010, 0011, 0013; audits 0013, 0014; sketch.py and docs/hypergumbo-spec.md where they RECOGNISE Codeberg URLs in analysed repositories; the tracker package's sync.py and its changelog (its Forgejo support stays).\nNOT CHECKED: each listed file line by line (the list is by file name); mentions of \"forgejo\" or \"AGit\" in files that do not say \"codeberg\".\n\nCLOSE WHEN: every file the grep above lists is either in the keep list or no longer presents Codeberg or Forgejo as live; the same check is made for \"forgejo\" and \"agit\"; and the governance-file edits are merged or left with the owner's word."  # 76a3
+    fields: {}  # 76a3
