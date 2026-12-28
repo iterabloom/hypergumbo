@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Trackerize Playbook
 
-When the user says "trackerize", parse the plan under discussion into individual tracker items.
+When the user says "trackerize", parse the plan under discussion into tracker items: one item for each unit of work that is closed together.
 
 ## Trigger
 
@@ -23,13 +23,17 @@ If it's ambiguous what to trackerize, ask the user to clarify before proceeding.
 
 ### 2. Decompose into items
 
-Break the plan into **individual, self-contained items** — each one should be actionable on its own without re-reading the original plan. Prefer more items over fewer; the cost of an extra item is near zero, but the cost of accidentally skipping a step buried inside a larger item is real.
+Break the plan into **self-contained items, one per unit of work that is closed together**. Each one should be actionable on its own without re-reading the original plan.
+
+An item is what gets finished and closed at one time. In practice that is one pull request, or one step that waits on something a pull request does not (another person, a later event, a ruling). Parts that ship in one pull request are ONE item: list them as numbered points in its description and repeat them in its `CLOSE WHEN:` line, so none can be skipped. Split when parts would ship separately, are done by different people, wait on different things, or could reasonably be done and the rest dropped.
+
+An extra item is not free. It is a title read in every list, a close note someone writes, and a dependency edge to keep right. A step that waits on something else may stay inside the item, as its last close condition, when it is small.
 
 Guidelines:
 - Each item's title should be specific enough to act on without context.
 - Each item's description should include whatever detail is needed to execute — don't assume the agent will have the original plan in context.
 - Reference the source plan file path in the description if one exists (e.g., "Per docs/plan.md §3").
-- If a single plan step has multiple independently-verifiable parts, split them.
+- Split a plan step when its parts can be merged independently and each is worth having alone. Parts that can only be checked separately, and not shipped separately, are numbered points of one item.
 - A defect item (a bug, a violated property) follows "Filing a defect item" in `structural-fix-scope-expansion-protocol.md`: one checkable condition in the title, the repro, MECHANISM and EXTENT, and a `CLOSE WHEN:` line.
 
 ### 3. Choose kind
@@ -81,11 +85,12 @@ Create items in dependency order (blockers first) so that `--isbefore` reference
 
 ### 10. Summarize
 
-After creating all items, show the user a summary: item IDs, titles, priorities, and dependency edges. This lets them sanity-check the decomposition before work begins.
+After creating all items, show the user a summary: item IDs, titles, priorities, and dependency edges. Say how many pull requests the items amount to: more items than pull requests plus waiting steps is the sign of over-splitting. This lets them sanity-check the decomposition before work begins.
 
 ## Anti-patterns
 
-- **One giant item** — defeats the purpose. If an item has "and" in the title, it's probably two items.
+- **One giant item** — defeats the purpose when its parts would close at different times. A title with "and" is two items only if the two halves would.
+- **One item per sentence of the plan** — five items that one pull request closes are one item with five numbered points. If you would close them all in the same note, they were one.
 - **Over-sequencing** — a fully-linear chain of `isbefore` edges means nothing can be parallelized. Most real plans have some items that are independent.
 - **Copying the plan verbatim** — item descriptions should be self-contained, not "see plan step 3". Include enough context that the item stands alone.
 - **Skipping the duplicate check** — creating items that already exist clutters the tracker and confuses priority.

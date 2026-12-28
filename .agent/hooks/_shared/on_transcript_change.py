@@ -581,12 +581,18 @@ PLAYBOOKS = [
 
     ("trackerize",
      ".agent/agent_playbooks_protocols_sops_skills/trackerize-playbook.md",
-     "When the user says 'trackerize', decompose the plan under discussion into individual "
-     "self-contained tracker items. Check existing tracker items first to avoid duplicates and "
+     "When the user says 'trackerize', decompose the plan under discussion into "
+     "self-contained tracker items, one per unit of work that is closed together: one pull "
+     "request, or one step that waits on something a pull request does not (another person, a "
+     "later event, a ruling). Parts that ship in one pull request are ONE item, listed as "
+     "numbered points in its description and its CLOSE WHEN line; split only what would ship "
+     "separately, is done by different people, or waits on different things. An extra item is "
+     "not free. Check existing tracker items first to avoid duplicates and "
      "inform priority assignment (0-4). Use --isbefore for real dependencies between items, tags "
      "for filterability, and parent relationships only when structurally compelling. Prefer flat "
      "lists. If what to trackerize is ambiguous, ask the user to clarify. Create items in "
-     "dependency order so --isbefore references are valid. Summarize created items for the user."),
+     "dependency order so --isbefore references are valid. Summarize created items for the user, "
+     "saying how many pull requests they amount to."),
 
     ("tracker-reply-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/tracker-reply-playbook.md",
