@@ -1,0 +1,70 @@
+{
+  "files": {
+    "Audit.lean": "683efeca8dc96a890a2d16fc63658a444929c4049613efd774e88057ef83d751",
+    "SocialInvariants.lean": "f06f4abed803101db7ae18245e317b1400b4c1a79888b24bbbaa7b1afaab1662",
+    "SocialInvariants/Refused.lean": "53c270c44233d95fbae8a884428bdadc8a069d134d50e757b24dc26e26896628",
+    "SocialInvariants/Rounding.lean": "a24abf49b63036d7e619570b96863672d02bc40570de5f3e09d1c826b9866569",
+    "SocialInvariants/Tiers.lean": "c17a685a34719b01fa0f788b9d0a738c7cf7af32377e0dc15140847f99f70787",
+    "lake-manifest.json": "a4ee988d102087c4deda47070f268c0f690228feb72805892c166b78757fdc35",
+    "lakefile.toml": "ffc51ecd3d79333fb18e077328ea28e9849373b9af19989bd5528570e2cef1ae",
+    "lean-toolchain": "8fb7c58358b1b6d48fcc33c9b1346e0b3e1e0fca517e1e3c0f8d36860b75c205"
+  },
+  "lean": "4.37.1",
+  "theorems": {
+    "a_community_row_never_makes_a_verdict_cleaner": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "a_refused_key_changes_nothing": [
+      "Quot.sound",
+      "propext"
+    ],
+    "an_unopted_in_repo_row_never_makes_a_verdict_cleaner": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "bucket_allows": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "bucket_low_eq_zero_iff": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "community_rows_never_make_a_verdict_cleaner": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "no_upper_limit_past_the_last_edge": [
+      "propext"
+    ],
+    "nothing_refused_is_admitted": [
+      "Quot.sound",
+      "propext"
+    ],
+    "refused_keys_take_no_part_in_the_decision": [
+      "Quot.sound",
+      "propext"
+    ],
+    "rounded_passes_only_where_exact_passes": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "rounding_never_hides_a_lost_true_finding": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ],
+    "withinLimits_of_allowed": [
+      "Classical.choice",
+      "Quot.sound",
+      "propext"
+    ]
+  }
+}

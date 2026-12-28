@@ -1,0 +1,5 @@
+name = "SocialInvariants"
+defaultTargets = ["SocialInvariants"]
+
+[[lean_lib]]
+name = "SocialInvariants"
