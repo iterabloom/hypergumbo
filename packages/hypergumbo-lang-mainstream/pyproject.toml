@@ -42,7 +42,11 @@ dependencies = [
   "tree-sitter-rust~=0.24.2",
   "tree-sitter-ruby~=0.23.1",
   "tree-sitter-kotlin~=1.1.0",
-  "tree-sitter-swift~=0.7.4",
+  # Exactly this version: swift.py reads its trees. 0.7.4 parsed a static
+  # call on a generic type (`Box<Int>.make()`) as two comparisons and kept a
+  # swallowed type header's name as a child of the ERROR node; 0.7.5 and
+  # 0.7.6 do neither, and each needs its own reading.
+  "tree-sitter-swift==0.7.6",
   "tree-sitter-scala~=0.24.0",
   "tree-sitter-bash~=0.25.1",
   "tree-sitter-lua~=0.4.1",

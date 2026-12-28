@@ -7,7 +7,7 @@ class body; error recovery then re-parents the class header, so a class like
 Alamofire's ``open class Session: @unchecked Sendable`` is never minted as a
 class, its methods surface as top-level FUNCTIONS, and every ``session.x``
 receiver in the repository is treated as an external type. The pinned grammar
-(``tree-sitter-swift~=0.7.4``) parses the shape cleanly; this test fails under
+(``tree-sitter-swift==0.7.6``) parses the shape cleanly; this test fails under
 a grammar that does not.
 """
 from __future__ import annotations
