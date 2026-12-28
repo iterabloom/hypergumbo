@@ -296,6 +296,12 @@
 #   https://services.gradle.org/distributions/<file>
 #     -> https://github.com/gradle/gradle-distributions/releases/download/...
 #     -> https://release-assets.githubusercontent.com/... (a signed URL)
+#   https://github.com/leanprover/lean4/releases/download/<tag>/<file>
+#   https://github.com/leanprover/elan/releases/download/<tag>/<file>
+#   https://github.com/leanprover-community/static-curl/releases/download/<tag>/<file>
+#     -> https://release-assets.githubusercontent.com/... (a signed URL)
+#   (owner, 2026-12-28: the Lean toolchain, its installer, and the curl
+#   build Mathlib's cache tool fetches; see "The Lean toolchain" below)
 # HOW IT IS KEPT, since a host entry alone cannot say "only by this route":
 # the download is made by hand, one hop at a time with redirects not
 # followed automatically, and stops if a hop is not the one written above;
@@ -347,6 +353,35 @@
 - go.dev
 - proxy.golang.org
 - sum.golang.org
+
+# The Lean toolchain, for a machine-checked model of hypergumbo-social's
+# three invariants (a community row never makes a verdict cleaner; a rounded
+# count never hides a lost true finding; a refused key changes nothing a
+# reader sees). Owner approval 2026-12-28: "you have my go-ahead to do that
+# and add official lean websites to the allow list"; "you can include
+# mathlib and the github fallback too".
+#   lean-lang.org                  Lean's own site: install instructions and
+#                                  the language reference
+#   release.lean-lang.org          the release index elan reads (elan's
+#                                  source, src/elan-dist/src/manifestation.rs)
+#   cache.mathlib.org              Mathlib's prebuilt-olean cache (mathlib4,
+#                                  Cache/Infra.lean, publicCacheEndpoint)
+#   leanprover-community.github.io Mathlib's documentation
+# The toolchain archive and elan themselves are GitHub release assets of
+# leanprover/lean4 and leanprover/elan: github.com is listed above, and the
+# last hop is in the release-assets carve-out above, kept as that carve-out
+# says (by hand, one hop at a time, checksum checked).
+# SCOPE LIMIT: read-only GET, to install one pinned Lean toolchain on the
+# development machine and, if the model comes to need it, Mathlib with its
+# cache. CI installs none of it. The host names were read from elan's and
+# Mathlib's own source on raw.githubusercontent.com before any could be
+# opened: a download that is redirected to a host not listed here stops
+# there, and the host goes back to the owner with what asked for it
+# (cache.mathlib.org may hand a request on to a storage host).
+- lean-lang.org
+- release.lean-lang.org
+- cache.mathlib.org
+- leanprover-community.github.io
 
 ## Security advisories / CVEs
 - osv.dev
