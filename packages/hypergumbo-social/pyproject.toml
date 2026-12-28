@@ -22,7 +22,7 @@ classifiers = [
 dependencies = [
   # Where the catalogue channels live, and each family's own loader, which
   # validates an overlay before it is published or installed.
-  "hypergumbo-core>=11.1.0",
+  "hypergumbo-core>=12.0.0",
   # ed25519 signing and verification; the standard library has neither.
   "cryptography>=42",
   "pyyaml~=6.0.3",

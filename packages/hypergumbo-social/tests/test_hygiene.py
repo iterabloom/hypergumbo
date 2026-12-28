@@ -68,8 +68,8 @@ def test_the_wheel_is_configured_to_hold_exactly_the_scanned_tree():
 
 #: The last released core that LACKS what this package calls: the
 #: ``user_config`` wrappers of ``hypergumbo_core.safety_zones`` and the plugin
-#: dispatch of ``hypergumbo social``. Core on the development branch still
-#: carries this number, so "the next release" has no number to pin yet.
+#: dispatch of ``hypergumbo social``. The minimum in pyproject.toml names a
+#: later one (12.0.0, the first release that has them).
 _LAST_CORE_WITHOUT_THE_WRAPPERS = (11, 5, 2)
 
 

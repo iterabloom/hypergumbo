@@ -3,14 +3,16 @@
 
 All notable changes to hypergumbo are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-- Released **tool** is at: v11.5.2
-- Released **schema** is at: v0.29.2
+- Released **tool** is at: v12.0.0
+- Released **schema** is at: v0.30.1
 
 This changelog tracks the **tool version** (package releases). The **schema version** is tracked separately in `schema.py` as `SCHEMA_VERSION`. The schema version changes when `docs/schema.json` has significant updates: breaking changes to the behavior map output format (minor bump) or additions like new type definitions for YAML validation (patch bump).
 
 > **Looking for the reader-friendly summary?** See **[docs/RELEASE-NOTES-12.X.md](docs/RELEASE-NOTES-12.X.md)** for the audience-organized release notes of the current line — each opens with a TL;DR naming the breaking changes. Earlier lines: [11.x](docs/RELEASE-NOTES-11.X.md), [10.x](docs/RELEASE-NOTES-10.X.md), [9.x](docs/RELEASE-NOTES-9.X.md), [8.x](docs/RELEASE-NOTES-8.X.md), [7.x](docs/RELEASE-NOTES-7.X.md), [6.x](docs/RELEASE-NOTES-6.X.md), [5.x](docs/RELEASE-NOTES-5.X.md). This file is the **implementer log**: structured, mechanism-level entries per release.
 
 ## [Unreleased]
+
+## [12.0.0] - 2026-12-28
 
 ### Summary
 
@@ -107,11 +109,13 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - Envelopes sign the UTC day (`created_day`), not the second, and the relay commits whatever git shows uncommitted, so a failed commit or a restart loses nothing.
 - `pull` and the relay start `git` by its resolved path and read no Git attributes file of the home folder. The dead-code commands run no module of the directory they are typed in.
 - The README covers key files, retractions, the project-key offer, a key's record, and what goes over the network and when.
+- It needs hypergumbo-core 12.0.0 or later.
 
 ### Development tools and CI
 
 - **`auto-pr` handles a pull request into a branch other than `dev` or `main`**: it opens it and stops, never merging, rebasing or re-pushing. `merge-pr`, the offline queue and the post-merge cleanup leave it to a human.
 - **The full suite's typed self-map runs beside the tests on a machine with 46 GB free**, and after them on a smaller one; the step's log says which.
+- **`prepare-release VERSION --resume`** continues at the release checks once a fix is amended into the release commit.
 - A test manifest's baseline is the remote target branch, never a stale local copy. A merge branch is never rebased, and tracker data is no longer reverted to a stale base.
 - A scheduled run whose self-analysis was stopped for low memory is published as "not known", not red, and no longer stops merges.
 - **The contributor guide is GitHub only.** `contribute` reads the fork owner from `HG_GITHUB_USER` (`FORGEJO_USER` still works), names the setting its upstream reads when a credential is missing, scrubs pull-request text on both paths, and leaves the tracker workspace out of a signed commit without touching the checkout.
@@ -3596,7 +3600,7 @@ Initial public release with comprehensive static analysis capabilities.
 
 | Version | Date       | Highlights                                                   |
 | ------- | ---------- | ------------------------------------------------------------ |
-| Unreleased | — | Type backends name library code (TypeScript, JavaScript, Rust, Java, Kotlin) and one is added for Go; an answered call's placeholder leaves `edges` for `superseded_stubs` (schema 0.30.1); `metrics.call_resolution`; `new Date()` and `new Function(code)` are findings; community catalogue files can no longer clean a verdict or print their author's text; new exit codes 74 and 130 |
+| 12.0.0 | 2026-12-28 | Type backends name library code (TypeScript, JavaScript, Rust, Java, Kotlin) and one is added for Go; an answered call's placeholder leaves `edges` for `superseded_stubs` (schema 0.30.1); `metrics.call_resolution`; `new Date()` and `new Function(code)` are findings; community catalogue files can no longer clean a verdict or print their author's text; new exit codes 74 and 130 |
 | 11.5.2 | 2026-12-22 | A forked analyzer worker no longer hangs on another thread's import; a stalled worker is stopped and its share runs in the main process |
 | 11.5.1 | 2026-12-21 | `verify-claims --help` explains every exit code a new user meets; no internal references in help or verdicts; help into a closed pipe exits 141 |
 | 11.5.0 | 2026-12-21 | The security commands teach their own use after a `pip install` (`verify-claims --help` vocabulary, `--show TOPIC`, `--brief`, flow routes, `catalog-inventory --guide`, `config` security section); a catalogue row matching no call is listed, and a clean verdict resting on an unverifiable one is `confirmed_with_caveats` (verify-claims schema 3.3); an entry point nothing calls is followed; `io-boundaries` exits 2 on an unknown filter value |
@@ -3642,7 +3646,8 @@ Initial public release with comprehensive static analysis capabilities.
 | 0.6.0   | 2025-12-29 | Lean, Wolfram, Agda analyzers; release automation            |
 | 0.5.0   | 2025-12-26 | Initial release: 32 analyzers, 12 linkers                    |
 
-[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v11.5.2...HEAD
+[Unreleased]: https://github.com/iterabloom/hypergumbo/compare/v12.0.0...HEAD
+[12.0.0]: https://github.com/iterabloom/hypergumbo/compare/v11.5.2...v12.0.0
 [11.5.2]: https://github.com/iterabloom/hypergumbo/compare/v11.5.1...v11.5.2
 [11.5.1]: https://github.com/iterabloom/hypergumbo/compare/v11.5.0...v11.5.1
 [11.5.0]: https://github.com/iterabloom/hypergumbo/compare/v11.4.0...v11.5.0
