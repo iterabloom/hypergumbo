@@ -81,6 +81,8 @@ from .invoke import (
     RustAnalyzerRefused,
     run_rust_analyzer_scip,
 )
+from hypergumbo_core.scip.sites import SiteTable
+
 from .translate import SourceReader, translate_scip_to_hg
 # The axis constants are ``Final[str]`` in hypergumbo-core but resolve as
 # ``Any`` across the package boundary under ``mypy --strict``, so returning
@@ -104,6 +106,7 @@ class TranslateFn(Protocol):
     def __call__(
         self, scip_bytes: bytes, source_reader: SourceReader, *, run_id: str = ...,
         log: Optional[Callable[[str], None]] = ...,
+        sites: Optional[SiteTable] = ...,
     ) -> Tuple[List[Symbol], List[Edge]]: ...
 
 @dataclass(frozen=True)
@@ -239,6 +242,7 @@ def try_analyze_with_rust_analyzer(
     translate: Optional[TranslateFn] = None,
     log: Optional[Callable[[str], None]] = None,
     run_id: str = "",
+    sites: Optional[SiteTable] = None,
 ) -> ScipAttempt:
     """Run rust-analyzer + SCIP translate on *workspace* as a :class:`ScipAttempt`.
 
@@ -251,7 +255,8 @@ def try_analyze_with_rust_analyzer(
     including when the decoded index is empty (WI-luvud).
 
     ``source_reader`` is forwarded to :func:`translate_scip_to_hg` for
-    the rust.py stable-id parity pass.
+    the rust.py stable-id parity pass, and ``sites`` for the translation to
+    fill with the index's site table.
 
     ``invoke`` defaults to :func:`run_rust_analyzer_scip`;
     ``translate`` defaults to :func:`translate_scip_to_hg`. Both are
@@ -309,7 +314,7 @@ def try_analyze_with_rust_analyzer(
 
     try:
         symbols, edges = translate_fn(
-            scip_bytes, source_reader, run_id=run_id, log=emit,
+            scip_bytes, source_reader, run_id=run_id, log=emit, sites=sites,
         )
         # An EMPTY index is a success, not a failure: rust-analyzer ran to
         # completion and found nothing to index. Reporting it as a failure is

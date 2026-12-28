@@ -72,7 +72,14 @@ edge source here is `scip_index_to_call_edges`.
   at them resolved across files. Every other hypergumbo backend leaves locals
   out of the map for the same reason — a binding no other file can name is not
   part of a behavior map.
-- **Calls into dependencies and the standard library.** A SCIP symbol with no
+- **Call edges into dependencies and the standard library.** A SCIP symbol with no
   in-workspace definition resolves to `None` and the edge is dropped rather
   than dangling into an `external_symbol` boundary node (WI-gojum
-  sub-component 1, parked).
+  sub-component 1, parked). The backend does say what such a call names, in its
+  site table: where the tree-sitter analyzer wrote a call with no module
+  (`m.insert(k, v)` on a value whose type it could not read), the call takes the
+  module the index names at that token (`std::collections::HashMap`). A module
+  is named only when it is a primitive, a name of the standard prelude, or a
+  path some `use` declaration of the workspace writes; a type the workspace
+  never imports stays unnamed, and so does a call the analyzer emits no edge
+  for.

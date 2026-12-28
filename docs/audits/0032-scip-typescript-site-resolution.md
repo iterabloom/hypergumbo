@@ -117,6 +117,29 @@ precision for repositories outside these two TypeScript monorepos; anything abou
 `.js` files (not measured); the grant's effect, which was not surveyed (one
 measurement, without it).
 
+## Rust, through rust-analyzer (2026-12-28)
+
+The rust-analyzer backend hands over a site table too, and the Rust analyzer states
+callee tokens, so the pass now reads Rust stubs under the same grant. Measured on
+ripgrep and mini-redis (rust-analyzer 1.94.0), by running the Rust analyzer, the
+translation of the kept index, the merge pass and `resolve_at_sites` in that order:
+
+| tree | edges made | stubs stated consumed | token names the target | other |
+|---|---:|---:|---:|---:|
+| ripgrep | 11 | 3,471 | 3,472 | 10 |
+| mini-redis | 1 | 178 | 179 | 0 |
+
+The 10 others are one shape, all in `crates/core/main.rs`: a function called under
+the name a `pub use ... as ...` gives it (`flags::generate_man_page()` for
+`man::generate`), read against `crates/core/flags/mod.rs`, and each is the right
+function. Read by hand: the 7 linker edges that reach ripgrep's survey (a function
+called through a re-exported path, and methods called on a closure's parameter),
+and 25 consumption statements drawn at random (seed 11): 32 of 32 name the function
+the source calls.
+
+Not measured for Rust: an A/B of two surveys by (src, dst, edge type), which the
+TypeScript measurement above has; any other Rust repository.
+
 ## Other measurements
 
 - The schema-coverage corpus with the backend on, both arms: the same 3
