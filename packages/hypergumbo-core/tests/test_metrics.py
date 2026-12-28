@@ -422,6 +422,42 @@ class TestCallResolution:
             "c": {"edges": 0, "in_repository": 0, "unknown": 0, "answered_stubs": 1},
         }
 
+    def test_calls_made_in_a_dependency_kept_in_the_tree_are_counted_and_also_said(self) -> None:
+        """A tree that vendors its dependencies has most of its unknown calls
+        in files no type backend indexes (dnscrypt-proxy: 4,024 of 4,038).
+        They stay in ``edges`` and ``unknown``; two more counts say how many
+        they are, for a language that has any."""
+        from hypergumbo_core.metrics import call_resolution
+
+        nodes = (
+            {"id": "go:own", "language": "go", "supply_chain": {"tier": 1}},
+            {"id": "go:vendored", "language": "go", "supply_chain": {"tier": 3}},
+            {"id": "go:generated", "language": "go", "supply_chain": {"tier": 4}},
+            {"id": "py:a", "language": "python", "supply_chain": {"tier": 1}},
+            {"id": "js:dep", "language": "javascript", "supply_chain": {"tier": 3}},
+        )
+        edges = [
+            self._call("go:own", "go:vendored", resolved=True),
+            self._call("go:own", "go:external:0-0:m:external_symbol", resolved=False),
+            self._call("go:vendored", "go:own", resolved=True),
+            self._call("go:vendored", "go:fmt:0-0:Println:external_symbol", resolved=False),
+            self._call("go:vendored", "go:external:0-0:a:external_symbol", resolved=False),
+            self._call("go:vendored", "go:external:0-0:b:external_symbol", resolved=False),
+            self._call("go:generated", "go:external:0-0:c:external_symbol", resolved=False),
+            self._call("py:a", "python:external:0-0:n:external_symbol", resolved=False),
+            self._call("js:dep", "js:dep", resolved=True),
+        ]
+        assert call_resolution(nodes, edges) == {
+            "go": {"edges": 7, "in_repository": 2, "module_named": 1, "unknown": 4,
+                   "answered_stubs": 0,
+                   "in_dependency_files": 4, "unknown_in_dependency_files": 2},
+            # every call from a dependency file placed: the second count is 0, and listed
+            "javascript": {"edges": 1, "in_repository": 1, "unknown": 0, "answered_stubs": 0,
+                           "in_dependency_files": 1, "unknown_in_dependency_files": 0},
+            # a language with no call from a dependency file has neither count
+            "python": {"edges": 1, "in_repository": 0, "unknown": 1, "answered_stubs": 0},
+        }
+
     def test_edges_of_other_types_and_edges_with_no_type_are_not_calls(self) -> None:
         from hypergumbo_core.metrics import call_resolution
 
