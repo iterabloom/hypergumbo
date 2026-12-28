@@ -76,7 +76,7 @@ def _run(tree: Path, version: str = "9.9.9") -> subprocess.CompletedProcess:
 
 
 def _release(version: str = "9.9.9") -> "dict[str, str]":
-    return {name: version for name in _listed()}
+    return dict.fromkeys(_listed(), version)
 
 
 def test_a_package_that_is_in_no_release_is_named_and_not_compared(tmp_path: Path) -> None:
