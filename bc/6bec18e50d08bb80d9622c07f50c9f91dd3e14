@@ -1,0 +1,52 @@
+Original commit body from b17cf37057f2c6d9e34d1a8a2c16027fc7a67346:
+
+`./scripts/tag-release 12.0.0` stopped at step 2, so 12.0.0 is merged to main and not tagged:
+
+```
+Error: Package version mismatch in packages/hypergumbo-social/pyproject.toml
+  Expected: 12.0.0
+  Found:    0.1.0
+```
+
+Nothing was signed or pushed.
+
+## Cause
+
+Step 2 walked every folder under `packages/` and skipped the tracker by name. `hypergumbo-social` is built and tested in this repository, is in no release, and keeps its own version. 12.0.0 is the first release prepared since it arrived.
+
+## Fix
+
+Step 2 checks the packages the release ships, by list, as `bump-version`, `release-check` and the release workflow do. Each must be there and state the version. Every other package in the folder is printed with its own version and not compared.
+
+On this tree at 12.0.0 the step now prints:
+
+```
+✓ All 10 packages of the release state 12.0.0
+✓ Its own version, not compared: hypergumbo-social 0.1.0
+✓ Its own version, not compared: hypergumbo-tracker 0.13.0
+```
+
+## Why nothing saw it earlier
+
+`test_release_package_lists.py` holds four release lists against the packages on disk. `tag-release` was not one of them, and it is the one script only a person runs, after everything else has passed.
+
+## Tests
+
+`tests/test_tag_release_version_check.py` (6 tests), written first and failing:
+
+- the step's block, lifted from the script and run in a throwaway tree: an unreleased package beside the release passes and is named; a released package at another version stops the tag; a released package that is missing stops it;
+- the script's list equals the lockstep set read from the filesystem, the set the other four lists are held to;
+- the script names no unreleased package;
+- the block passes on this repository at core's version.
+
+Not run: the whole of `tag-release`, which signs and pushes. Its step 4 probes credentials even with `--dry-run`.
+
+## Evidence
+
+Pre-PR gate, verdict DONE: 4,390 passed in the self-selected run, which includes the new file, `tests/test_tag_release.py`, `tests/test_release_package_lists.py` and `tests/test_release_check_gates.py`.
+
+## After this merges
+
+It has to reach main before the tag: a pull request from dev to main, then `git pull` on main, then `./scripts/tag-release 12.0.0`. The pull comes first because the script replaces itself when its step 1 pulls.
+
+The 12.0.0 changelog section gets one line for this, since the tag will include it.
