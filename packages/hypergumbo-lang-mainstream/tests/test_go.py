@@ -2651,14 +2651,14 @@ class TestGoModulePathHelpers:
         from hypergumbo_lang_mainstream.go import GoModule, _GoTree
 
         tree = _GoTree(modules=(GoModule("github.com/example/trivy", "/r"),), root="/r")
-        assert tree.package_dir("github.com/example/trivy/pkg/log") == "/r/pkg/log"
+        assert tree.package_dir("github.com/example/trivy/pkg/log", "/r/main.go") == "/r/pkg/log"
 
     def test_the_module_path_itself_names_the_root(self) -> None:
         """The module path itself names the go.mod's directory."""
         from hypergumbo_lang_mainstream.go import GoModule, _GoTree
 
         tree = _GoTree(modules=(GoModule("github.com/example/trivy", "/r"),), root="/r")
-        assert tree.package_dir("github.com/example/trivy") == "/r"
+        assert tree.package_dir("github.com/example/trivy", "/r/main.go") == "/r"
 
     def test_an_import_outside_the_module_names_no_directory(self) -> None:
         """A library's import path, and a path that only shares a prefix
@@ -2667,9 +2667,9 @@ class TestGoModulePathHelpers:
         from hypergumbo_lang_mainstream.go import GoModule, _GoTree
 
         tree = _GoTree(modules=(GoModule("github.com/example/trivy", "/r"),), root="/r")
-        assert tree.package_dir("github.com/stretchr/testify/assert") is None
-        assert tree.package_dir("github.com/example/trivyx/pkg") is None
-        assert _GoTree(root="/r").package_dir("github.com/example/trivy/pkg") is None
+        assert tree.package_dir("github.com/stretchr/testify/assert", "/r/main.go") is None
+        assert tree.package_dir("github.com/example/trivyx/pkg", "/r/main.go") is None
+        assert _GoTree(root="/r").package_dir("github.com/example/trivy/pkg", "/r/main.go") is None
 
 
 class TestParseGoModDependencies:
