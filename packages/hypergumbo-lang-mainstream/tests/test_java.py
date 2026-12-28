@@ -5291,6 +5291,7 @@ public class Sub extends Base {
         assert helper_unresolved[0].meta == {
             "callee_name": "helper", "enclosing_class": "Sub",
             "enclosing_class_id": sub_id, "argument_count": 0, "arguments": [],
+            "callee_token": [4, 8],
         }
 
     def test_this_else_emits_single_unresolved_edge(

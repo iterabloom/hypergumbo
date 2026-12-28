@@ -83,7 +83,8 @@ def test_java_sites_that_agree_keep_the_one_key(tmp_path: Path) -> None:
     meta = _stub_meta(tmp_path, {"src/App.java": _JAVA}, "App.twice", "put")
     assert meta["call_lines"] == [11, 12]
     assert meta["receiver_type_hint"] == "Store" and meta["argument_count"] == 1
-    assert not [key for key in meta if key.endswith("_values")]
+    # The two sites agree on every fact but where the callee's name is written.
+    assert [key for key in meta if key.endswith("_values")] == ["callee_token_values"]
 
 
 def test_cpp_two_constructions_with_different_argument_counts(tmp_path: Path) -> None:
