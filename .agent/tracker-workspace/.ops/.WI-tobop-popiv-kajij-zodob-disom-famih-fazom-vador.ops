@@ -1,0 +1,30 @@
+- op: create  # 9c32
+  at: '2026-12-28T04:20:16Z'  # 9c32
+  by: agent  # 9c32
+  actor: jgstern_agent  # 9c32
+  clock: 1  # 9c32
+  nonce: 9c32  # 9c32
+  data:  # 9c32
+    kind: work_item  # 9c32
+    title: "test-all-packages and self-claims-gate write a marker file on exit, pass or fail"  # 9c32
+    status: todo_hard  # 9c32
+    priority: 3  # 9c32
+    parent:  # 9c32
+    tags:  # 9c32
+    - ci_infrastructure  # 9c32
+    - full_suite  # 9c32
+    isbefore: []  # 9c32
+    duplicate_of: []  # 9c32
+    not_duplicate_of: []  # 9c32
+    pr_ref:  # 9c32
+    description: "SOURCE: the owner's brief /tmp/ci-brief.txt (2026-12-28; copied to ~/hypergumbo_lab_notebook/ci_brief_12282026.txt), queued by the owner (\"yes trackerize and queue please\"). GOAL OF THE WHOLE: .woodpecker/full-suite.yml adapts to the machine it lands on: about 17 minutes on a 56 GB, 16-thread agent, and exactly as today on ci-runner (16 GB, 8 cores). No agent labels: any agent may take it. BACKGROUND (the owner's measurement, 2026-12-27): on a mini the run took 29:50; the critical path is setup, then self-claims-gate (14:37), then self-tree-validation (14:06), both mostly single-core. self-tree-validation uses nothing the other two produce: it waits for test-all-packages and self-claims-gate only so its ~10 GB scip-python map does not run beside the pytest workers in 16 GB (the comment above the step says so).\n\nTHIS ITEM: test-all-packages and self-claims-gate each write a marker file when they end, whether they pass or fail (a trap on EXIT set as the step's FIRST command: Woodpecker joins a step's commands into one script), so a step that waits for them never waits for ever. The step's own exit code is unchanged, and publish-verdict still sees every step's real result.\n\nFROM THE REVIEW: put the markers under .git/ (a file in the workspace root is seen by the tree analysis and by tests that read git status), and put the pipeline number in the name (CI_PIPELINE_NUMBER), in case a workspace is ever reused and a stale marker lets the waiter straight through.\n\nCLOSE WHEN: both steps set the trap first, a repo test pins that (the step's first command, the marker path, the pipeline number in it), and the marker is shown to be written on a failing step (a test of the trap line run under a shell with a failing command after it)."  # 9c32
+    fields: {}  # 9c32
+- op: update  # a54a
+  at: '2026-12-28T04:20:46Z'  # a54a
+  by: agent  # a54a
+  actor: jgstern_agent  # a54a
+  clock: 2  # a54a
+  nonce: a54a  # a54a
+  set: {}  # a54a
+  add:  # a54a
+    isbefore: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # a54a

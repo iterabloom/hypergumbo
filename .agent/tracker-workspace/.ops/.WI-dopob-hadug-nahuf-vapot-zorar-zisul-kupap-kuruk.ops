@@ -1,0 +1,21 @@
+- op: create  # e2ab
+  at: '2026-12-28T00:48:15Z'  # e2ab
+  by: agent  # e2ab
+  actor: jgstern_agent  # e2ab
+  clock: 1  # e2ab
+  nonce: e2ab  # e2ab
+  data:  # e2ab
+    kind: work_item  # e2ab
+    title: "A type backend that could not import the project's dependencies says nothing: poetry has 14.4% of calls unknown outside its environment, 6.9% inside"  # e2ab
+    status: todo_hard  # e2ab
+    priority: 3  # e2ab
+    parent:  # e2ab
+    tags:  # e2ab
+    - backend  # e2ab
+    - disclosure  # e2ab
+    isbefore: []  # e2ab
+    duplicate_of: []  # e2ab
+    not_duplicate_of: []  # e2ab
+    pr_ref:  # e2ab
+    description: "FOUND 2026-12-28 while splitting unknown calls by cause for WI-holit (notebookjournal_12282026_0045.md; outputs ~/hg_wt_scratch/unknown_why/r2/).\n\nREPRO (dev 4d0b8fe7d, scip-python on): `hypergumbo survey ~/curriculum_repos/poetry --budgets none` run outside poetry's environment has 1,952 of 13,533 call edges with an unknown callee (14.4%); the same command with `VIRTUAL_ENV` naming a virtualenv that holds poetry's dependencies (and its `bin` first on PATH) has 997 of 14,508 (6.9%). Neither run says anything about it. One case: `io.write_line(msg)` in src/poetry/config/config_source.py:63, where `io` is a cleo type and cleo is not importable. The same for TypeScript: zustand's index names 455 more callees with `node_modules` in the tree than without.\n\nMECHANISM: the backend types a receiver only when the package that declares the type is importable where the indexer runs. The run does not compare what the repository's manifests declare with what the indexer could import, so a reader cannot tell \"half my unknown calls are a missing environment\" from \"the code is dynamic\".\n\nSWEPT: poetry and httpx (Python; httpx shows no difference), zustand and express (TypeScript, JavaScript). NOT CHECKED: Java, Rust and Go backends (cargo and Go modules fetch nothing here by design, so the same gap exists there in another form); what the cheapest true signal is (the indexer's own unresolved-import diagnostics, or declared dependency names from `profile.declared_dependency_names` against the packages the index names).\n\nCLOSE WHEN: a run whose type backend could not see a share of the repository's declared dependencies says so in one line (how many declared, how many seen, and how to run inside the project's environment), in the survey and on the terminal, with a test on a fixture that declares a dependency it does not have; or the owner rules that it is not worth a line."  # e2ab
+    fields: {}  # e2ab
