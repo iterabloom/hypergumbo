@@ -494,10 +494,13 @@ PLAYBOOKS = [
 
     ("changelog-audit-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/changelog-audit-playbook.md",
-     "Three-phase audit of the [Unreleased] sections of both CHANGELOG.md (main tool) and "
-     "packages/hypergumbo-tracker/CHANGELOG.md (tracker package). Phase 0 (relocation): move "
-     "misplaced entries to the correct changelog — tracker-only work (commits touching only "
-     "packages/hypergumbo-tracker/) belongs in the tracker changelog, not the main one. "
+     "Three-phase audit of the [Unreleased] sections of CHANGELOG.md (main tool), "
+     "packages/hypergumbo-tracker/CHANGELOG.md (tracker package) and "
+     "packages/hypergumbo-social/CHANGELOG.md (sharing package, not released yet). Phase 0 "
+     "(relocation): move misplaced entries to the correct changelog — tracker-only work "
+     "(commits touching only packages/hypergumbo-tracker/) belongs in the tracker changelog, "
+     "and work touching only packages/hypergumbo-social/ in that package's changelog, not "
+     "the main one. "
      "Phase 1 (completeness): compare each section against path-filtered git log; tracker "
      "commits are not 'missing' from the main changelog. Phase 2 (organization): calibrate "
      "detail level against recent released sections. Merge duplicates, normalize granularity, "

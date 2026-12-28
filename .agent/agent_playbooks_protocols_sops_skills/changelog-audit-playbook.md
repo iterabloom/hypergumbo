@@ -1,16 +1,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 ## Changelog Audit Playbook
 
-Periodic audit of the `[Unreleased]` sections of both `CHANGELOG.md` (main tool) and `packages/hypergumbo-tracker/CHANGELOG.md` (tracker package) to ensure they are complete, accurate, well-organized, and that entries live in the correct document. Run this before releases, after extended autonomous sessions, or whenever the Unreleased sections feel stale.
+Periodic audit of the `[Unreleased]` sections of `CHANGELOG.md` (main tool), `packages/hypergumbo-tracker/CHANGELOG.md` (tracker package) and `packages/hypergumbo-social/CHANGELOG.md` (sharing package, not released yet) to ensure they are complete, accurate, well-organized, and that entries live in the correct document. Run this before releases, after extended autonomous sessions, or whenever the Unreleased sections feel stale.
 
-### Scope: Two Changelogs
+### Scope: Three Changelogs
 
-The project maintains two changelogs:
+The project maintains three changelogs:
 
 - **`CHANGELOG.md`** — the main hypergumbo tool (core, language analyzers, linkers, CLI, CI, infrastructure).
 - **`packages/hypergumbo-tracker/CHANGELOG.md`** — the `hypergumbo-tracker` package (tracker CLI, TUI, web server, store, sync, governance).
+- **`packages/hypergumbo-social/CHANGELOG.md`** — the `hypergumbo-social` package. No release ships it yet, so everything in it is under `[Unreleased]`. Work that only touched `packages/hypergumbo-social/` is recorded there, not in the main changelog: a main release section that lists the package's features reads as releasing it. The main changelog keeps one paragraph for the package, which says it is in the repository only and links to this file, and it keeps the core work the package relies on (the plugin dispatch, the community tier's rules). **When the package is released,** its entries go into the main changelog's section for that release, or that section points here; the owner decides which.
 
-Each changelog tracks its own package's releases independently. The audit procedure below applies to both documents, run sequentially. Phase 0 (relocation) runs once before auditing either document.
+Each changelog tracks its own package's releases independently. The audit procedure below applies to each document, run sequentially. Phase 0 (relocation) runs once before auditing any of them. Where a step below says "tracker", do the same for the sharing package with `packages/hypergumbo-social/` as the path: move an entry for work that only touched that folder, and leave that folder out of the main changelog's commit list.
 
 ### Phase 0: Relocation
 
