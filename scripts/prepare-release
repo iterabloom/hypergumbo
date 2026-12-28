@@ -7,12 +7,16 @@
 #
 # Usage:
 #   ./scripts/prepare-release VERSION [--tracker TRACKER_VERSION] [--dry-run] [--no-pr]
+#   ./scripts/prepare-release VERSION [--tracker TRACKER_VERSION] --resume
 #
 # Arguments:
 #   VERSION              Version to release (e.g., 2.1.0)
 #   --tracker VERSION    Also bump hypergumbo-tracker to VERSION
 #   --dry-run            Show what would happen without making changes
 #   --no-pr              Skip PR creation (just prepare locally)
+#   --resume             Continue at step 5 on the release branch an earlier
+#                        run left: the release commit exists (steps 1-4), the
+#                        checks failed, and the fix was amended into it
 #
 # What this script does:
 #   1. Bumps version via bump-version (main + optional tracker)
@@ -48,6 +52,7 @@ NC='\033[0m'
 
 DRY_RUN=false
 NO_PR=false
+RESUME=false
 VERSION=""
 TRACKER_VERSION=""
 
@@ -62,12 +67,16 @@ while [[ $# -gt 0 ]]; do
             NO_PR=true
             shift
             ;;
+        --resume)
+            RESUME=true
+            shift
+            ;;
         --tracker)
             TRACKER_VERSION="$2"
             shift 2
             ;;
         -h|--help)
-            echo "Usage: $0 VERSION [--tracker TRACKER_VERSION] [--dry-run] [--no-pr]"
+            echo "Usage: $0 VERSION [--tracker TRACKER_VERSION] [--dry-run] [--no-pr] [--resume]"
             echo ""
             echo "Prepares a release for human approval."
             echo ""
@@ -76,6 +85,9 @@ while [[ $# -gt 0 ]]; do
             echo "  --tracker VERSION    Also bump hypergumbo-tracker to VERSION"
             echo "  --dry-run            Show what would happen without making changes"
             echo "  --no-pr              Skip PR creation (just prepare locally)"
+            echo "  --resume             Continue at step 5 on release/vVERSION, after the"
+            echo "                       checks failed and the fix was amended into the"
+            echo "                       release commit (give --tracker as the first run did)"
             exit 0
             ;;
         -*)
@@ -91,7 +103,7 @@ done
 
 if [[ -z "$VERSION" ]]; then
     echo -e "${RED}Error: VERSION is required${NC}"
-    echo "Usage: $0 VERSION [--tracker TRACKER_VERSION] [--dry-run] [--no-pr]"
+    echo "Usage: $0 VERSION [--tracker TRACKER_VERSION] [--dry-run] [--no-pr] [--resume]"
     exit 1
 fi
 
@@ -144,14 +156,55 @@ run() {
 echo "━━━ Step 1: Pre-flight checks ━━━"
 # ─────────────────────────────────────────────────────────────
 
-# Check we're on dev branch
-CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
-if [[ "$CURRENT_BRANCH" != "dev" ]]; then
-    echo -e "${RED}Error: Must be on 'dev' branch (currently on '$CURRENT_BRANCH')${NC}"
-    echo "Run: git checkout dev"
-    exit 1
+# The branch and the commit message of the release commit. Step 4 makes them;
+# --resume looks for them.
+RELEASE_BRANCH="release/v$VERSION"
+COMMIT_MSG="chore: release $VERSION"
+if [[ -n "$TRACKER_VERSION" ]]; then
+    COMMIT_MSG="chore: release $VERSION (tracker $TRACKER_VERSION)"
 fi
-echo -e "${GREEN}✓${NC} On dev branch"
+
+CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+
+# --resume: the release checks (step 5) failed in an earlier run, which says
+# "fix, amend, resume". Steps 1-4 are done and are not repeated: the branch
+# must be the release branch, and its last commit the release commit at this
+# version. Both are read from the commit, not from the working tree, so that
+# what is checked is what steps 5-7 will check, push and merge.
+# >>> resume checks
+if $RESUME; then
+    if [[ "$CURRENT_BRANCH" != "$RELEASE_BRANCH" ]]; then
+        echo -e "${RED}Error: --resume continues on '$RELEASE_BRANCH' (currently on '$CURRENT_BRANCH')${NC}"
+        echo "Without --resume, prepare-release starts from dev and makes that branch."
+        exit 1
+    fi
+    HEAD_SUBJECT=$(git log -1 --format=%s)
+    if [[ "$HEAD_SUBJECT" != "$COMMIT_MSG" ]]; then
+        echo -e "${RED}Error: the last commit is not the release commit${NC}"
+        echo "  expected: $COMMIT_MSG"
+        echo "  found:    $HEAD_SUBJECT"
+        echo "Amend the fix into the release commit (git commit --amend), and give"
+        echo "--tracker as the first run did."
+        exit 1
+    fi
+    HEAD_VERSION=$(git show HEAD:packages/hypergumbo-core/pyproject.toml | grep -E '^version\s*=' | head -1 | sed 's/^[^"]*"\([^"]*\)".*/\1/')
+    if [[ "$HEAD_VERSION" != "$VERSION" ]]; then
+        echo -e "${RED}Error: the release commit states version '$HEAD_VERSION', not '$VERSION'${NC}"
+        exit 1
+    fi
+    echo -e "${GREEN}✓${NC} Resuming on $RELEASE_BRANCH at the release commit ($(git log -1 --format=%h))"
+fi
+# <<< resume checks
+
+# Check we're on dev branch
+if ! $RESUME; then
+    if [[ "$CURRENT_BRANCH" != "dev" ]]; then
+        echo -e "${RED}Error: Must be on 'dev' branch (currently on '$CURRENT_BRANCH')${NC}"
+        echo "Run: git checkout dev"
+        exit 1
+    fi
+    echo -e "${GREEN}✓${NC} On dev branch"
+fi
 
 # Flush pending tracker ops so they don't dirty the tree.
 # NOTE: `find … | head -1` under `set -o pipefail` (line 30) exits this
@@ -184,7 +237,19 @@ echo -e "${GREEN}✓${NC} Working directory clean"
 # Sync with remote
 echo "  Syncing with remote..."
 run git fetch origin
-run git pull origin dev
+if ! $RESUME; then
+    run git pull origin dev
+fi
+
+# --resume: the checks must run on what will merge, so the release commit must
+# sit on top of everything dev holds now.
+# >>> resume base check
+if $RESUME && ! git merge-base --is-ancestor origin/dev HEAD; then
+    echo -e "${RED}Error: dev has commits the release branch lacks${NC}"
+    echo "Run: git rebase origin/dev    (then --resume again)"
+    exit 1
+fi
+# <<< resume base check
 
 # Check tag doesn't already exist
 if git rev-parse "v$VERSION" >/dev/null 2>&1; then
@@ -194,6 +259,11 @@ fi
 echo -e "${GREEN}✓${NC} Tag v$VERSION is available"
 
 # ─────────────────────────────────────────────────────────────
+if $RESUME; then
+    echo ""
+    echo "━━━ Steps 2-4: done by the earlier run (--resume) ━━━"
+else
+# >>> steps 2-4 (not indented: --resume skips the block whole)
 echo ""
 echo "━━━ Step 2: Bump version ━━━"
 # ─────────────────────────────────────────────────────────────
@@ -354,17 +424,11 @@ echo "━━━ Step 4: Commit changes ━━━"
 # Create feature branch before committing — dev is protected and auto-pr
 # requires a feature branch.  Branching here keeps dev clean if something
 # fails in later steps.
-RELEASE_BRANCH="release/v$VERSION"
 if ! $DRY_RUN; then
     git checkout -b "$RELEASE_BRANCH"
     echo -e "${GREEN}✓${NC} Created branch: $RELEASE_BRANCH"
 else
     echo -e "${BLUE}[dry-run]${NC} Would create branch: $RELEASE_BRANCH"
-fi
-
-COMMIT_MSG="chore: release $VERSION"
-if [[ -n "$TRACKER_VERSION" ]]; then
-    COMMIT_MSG="chore: release $VERSION (tracker $TRACKER_VERSION)"
 fi
 
 if ! $DRY_RUN; then
@@ -373,6 +437,8 @@ if ! $DRY_RUN; then
     echo -e "${GREEN}✓${NC} Committed: $COMMIT_MSG"
 else
     echo -e "${BLUE}[dry-run]${NC} Would commit: $COMMIT_MSG"
+fi
+# <<< steps 2-4
 fi
 
 # ─────────────────────────────────────────────────────────────
@@ -387,7 +453,8 @@ if ! $DRY_RUN; then
         echo -e "${RED}✗${NC} Release checks failed"
         echo ""
         echo "Options:"
-        echo "  1. Fix issues and run: git commit --amend"
+        echo "  1. Fix issues, amend them into the release commit (git commit --amend),"
+        echo "     then continue with: $0 $VERSION${TRACKER_VERSION:+ --tracker $TRACKER_VERSION} --resume"
         echo "  2. Reset: git reset --hard HEAD~1"
         exit 1
     fi
