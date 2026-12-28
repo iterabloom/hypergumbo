@@ -83,6 +83,10 @@ steps:
     image: python:3.11-bookworm
     depends_on: [build-grammars]
     commands:
+      # FIRST: say this step is done however it ends. self-tree-validation
+      # waits for the marker on a machine too small to run beside this step
+      # (scripts/ci-step-gate).
+      - trap 'scripts/ci-step-gate done test-all-packages' EXIT
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install pytest pytest-cov pytest-xdist jsonschema -c .ci/constraints.txt
       # INV-kazij discriminating experiment: `-e packages/hypergumbo` (the
@@ -159,11 +163,18 @@ steps:
   #  • Cost, measured locally: map 8m47s (plain 5m32s), summed process-tree
   #    peak 10.3 GB (plain 3.9 GB). V8's default heap aborts at 4.2 GB, hence
   #    NODE_OPTIONS. The ceiling is 11000 MB: 8192 MB is too small for this
-  #    tree, and the tree grows. The CI VM has 16 GB, so this step must not
-  #    share it with the other heavy steps: it waits for test-all-packages and
-  #    self-claims-gate, and runs on their FAILURE too (a red test suite must
-  #    not skip both ratchets: Woodpecker otherwise runs a step only while the
-  #    workflow has succeeded so far).
+  #    tree, and the tree grows.
+  #  • WHEN IT STARTS is decided on the machine it lands on, by its first
+  #    command (scripts/ci-step-gate, which holds the rule and the threshold's
+  #    derivation). It uses nothing test-all-packages or self-claims-gate
+  #    produce, so the workflow no longer orders it after them. On an agent
+  #    with 46 GB or more, in total and free, it runs beside them. On a
+  #    smaller one (ci-runner: 16 GB) it waits for the marker each of them
+  #    writes on exit, pass or fail, as it always did. It runs on their
+  #    FAILURE too: a red test suite must not skip both ratchets, and
+  #    Woodpecker otherwise runs a step only while the workflow has succeeded
+  #    so far. That is the `when` below; without it a failed test step would
+  #    skip this one.
   #  • Both of the backend's preconditions (opt-in, binary on PATH) fail
   #    silently into the plain map, so the reachability gate is told to
   #    --require-pass scip_python and exits 1 when the pass contributed nothing.
@@ -182,7 +193,7 @@ steps:
   #    is 18; the package was published with node 16 and declares no engines.
   - name: self-tree-validation
     image: python:3.11-bookworm
-    depends_on: [build-grammars, test-all-packages, self-claims-gate]
+    depends_on: [build-grammars]
     when:
       - status: [success, failure]
     environment:
@@ -191,6 +202,9 @@ steps:
       HYPERGUMBO_RUST_ANALYZER: "0"
       NODE_OPTIONS: "--max-old-space-size=11000"
     commands:
+      # FIRST: start now where memory allows, else after the two steps named
+      # have written their markers. The log says which, and the memory seen.
+      - scripts/ci-step-gate wait --for test-all-packages --for self-claims-gate --after build-grammars
       - apt-get update && apt-get install -y --no-install-recommends nodejs npm
       - npm install -g @sourcegraph/scip-python@0.6.6
       - pip install --upgrade pip -c .ci/constraints.txt && pip install jsonschema -c .ci/constraints.txt
@@ -250,6 +264,8 @@ steps:
     image: python:3.11-bookworm
     depends_on: [build-grammars]
     commands:
+      # FIRST: say this step is done however it ends (scripts/ci-step-gate).
+      - trap 'scripts/ci-step-gate done self-claims-gate' EXIT
       - pip install --upgrade pip -c .ci/constraints.txt && pip install jsonschema -c .ci/constraints.txt
       - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e "packages/hypergumbo-tracker[dev,serve]" -c .ci/constraints.txt
       - pip install --no-deps pytest-textual-snapshot==1.1.0 syrupy==4.8.0 -c .ci/constraints.txt

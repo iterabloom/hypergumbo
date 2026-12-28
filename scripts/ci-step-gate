@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Let a memory-hungry CI step run beside the others where the machine has
+room, and after them where it has not.
+
+The full suite's `self-tree-validation` step builds hypergumbo's typed map of
+itself. It uses nothing `test-all-packages` or `self-claims-gate` produce; it
+used to wait for both only because its peak does not fit beside them in
+16 GB. On a large agent that wait is the run's critical path for no reason.
+So the step no longer depends on them in the workflow, and decides at its
+start, on the machine it landed on:
+
+    ci-step-gate wait --for test-all-packages --for self-claims-gate
+
+- ENOUGH MEMORY: start at once. Both the machine's TOTAL and what is
+  AVAILABLE now must reach the threshold. Total alone is not enough (another
+  workflow on the same agent may hold half of it), and available alone is
+  not either: when this step starts, the test step is still installing
+  packages, so what is free now says little about the peak to come.
+- OTHERWISE: wait until each named step has finished, pass or fail, by its
+  marker file, then start.
+- THE WAIT ENDS. A step that is killed for memory or cancelled writes no
+  marker. After the timeout the memory is read again: with room for this
+  step alone it starts, and says so; without, it fails and names the
+  missing marker. A timeout by itself never fails the step: a red scheduled
+  run blocks every merge.
+- NOTHING TO WAIT FOR. The named steps run only after the step they depend
+  on has passed (`--after build-grammars`, read from that step's
+  `scheduled-verdict/<name>.passed` mark). Where it has not, they will
+  never start and never write a marker, so this step does not wait the
+  timeout out: it goes straight to the question of room for itself alone.
+
+The other two steps say they are done whatever their result, with a trap set
+as their first command:
+
+    trap 'scripts/ci-step-gate done test-all-packages' EXIT
+
+THE THRESHOLD (46 GB, `PARALLEL_GB`). What runs together: the typed map,
+summed process-tree peak 10.3 GB (measured; the comment above the step in
+`.woodpecker/full-suite.yml`); the plain map of the claims check, 3.9 GB
+(measured, same place); and the test suite, one pytest worker per core.
+The workers' memory together has not been measured: 46 GB is the owner's
+figure for a 56 GB, 16-thread agent, which leaves them about 32 GB. One
+workflow per agent at a time is assumed; a second one shows as memory in
+use, and the step then waits. `ALONE_GB` (12) is the typed map's peak with
+a margin: what must be free to start after a timeout.
+
+WHERE MEMORY IS READ. `/proc/meminfo` (`MemTotal`, `MemAvailable`), lowered
+to the container's cgroup limit when one is set: cgroup v2's `memory.max`
+(the word `max` is no limit) with `memory.current`, or v1's
+`memory.limit_in_bytes` (a number at or above 2**60 is no limit) with
+`memory.usage_in_bytes`.
+
+MARKERS live under `.git/ci-step-done/<pipeline number>/`: the workspace is
+shared by the steps of one workflow, a file in the tree itself would be seen
+by the analysis and by tests that read `git status`, and the pipeline number
+keeps a reused workspace's old markers out.
+
+Exit codes of `wait`: 0 start now; 1 nothing more to wait for and memory is
+short for this step alone.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Callable, List, NamedTuple, Optional, Sequence
+
+PARALLEL_GB = 46.0
+ALONE_GB = 12.0
+TIMEOUT_SEC = 3600.0
+POLL_SEC = 15.0
+
+_GB = float(1024 ** 3)
+#: cgroup v1 writes "no limit" as a page-rounded number near 2**63.
+_NO_LIMIT = 2 ** 60
+
+
+class Memory(NamedTuple):
+    """What this container may use, and what of it is free now, in GB."""
+
+    total: float
+    available: float
+
+    def says(self) -> str:
+        return f"total {self.total:.1f} GB, available {self.available:.1f} GB"
+
+
+def _number(path: Path) -> Optional[int]:
+    """The integer a one-value file holds; None when it is absent, unreadable
+    or says ``max``."""
+    try:
+        text = path.read_text().strip()
+    except OSError:
+        return None
+    return int(text) if text.isdigit() else None
+
+
+def _meminfo(path: Path) -> dict[str, int]:
+    """``/proc/meminfo`` as bytes per field (its values are in kB)."""
+    found: dict[str, int] = {}
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        name, _, rest = line.partition(":")
+        parts = rest.split()
+        if parts and parts[0].isdigit():
+            found[name.strip()] = int(parts[0]) * 1024
+    return found
+
+
+def read_memory(proc: Path = Path("/proc"), cgroup: Path = Path("/sys/fs/cgroup")) -> Memory:
+    """The memory of this container (module docstring, WHERE MEMORY IS READ).
+
+    A machine whose ``/proc/meminfo`` cannot be read reports nothing free:
+    the step then waits, which is the safe way to be wrong.
+    """
+    info = _meminfo(proc / "meminfo")
+    total = info.get("MemTotal", 0)
+    available = info.get("MemAvailable", 0)
+    for limit_file, used_file in (
+        (cgroup / "memory.max", cgroup / "memory.current"),
+        (cgroup / "memory" / "memory.limit_in_bytes", cgroup / "memory" / "memory.usage_in_bytes"),
+    ):
+        limit = _number(limit_file)
+        if limit is None or limit >= _NO_LIMIT:
+            continue
+        used = _number(used_file) or 0
+        total = min(total, limit) if total else limit
+        available = min(available, max(limit - used, 0))
+        break
+    return Memory(total / _GB, available / _GB)
+
+
+def marker_dir(environ: "os._Environ[str] | dict[str, str]" = os.environ) -> Path:
+    """Where this pipeline's steps say they are done."""
+    workspace = Path(environ.get("CI_WORKSPACE") or ".")
+    return workspace / ".git" / "ci-step-done" / (environ.get("CI_PIPELINE_NUMBER") or "0")
+
+
+def mark_done(step: str, directory: Path) -> Path:
+    """Write ``step``'s marker; return its path."""
+    directory.mkdir(parents=True, exist_ok=True)
+    marker = directory / step
+    marker.write_text("done\n")
+    return marker
+
+
+def wait(
+    steps: Sequence[str],
+    directory: Path,
+    *,
+    memory: Callable[[], Memory] = read_memory,
+    parallel_gb: float = PARALLEL_GB,
+    alone_gb: float = ALONE_GB,
+    timeout_sec: float = TIMEOUT_SEC,
+    poll_sec: float = POLL_SEC,
+    prerequisite: Optional[Path] = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    say: Callable[[str], None] = print,
+) -> int:
+    """Return 0 when the calling step may start, 1 when it may not (module
+    docstring). Says which path was taken and the memory it saw."""
+    seen = memory()
+    if seen.total >= parallel_gb and seen.available >= parallel_gb:
+        say(f"ci-step-gate: enough memory: running in parallel ({seen.says()}; "
+            f"needs {parallel_gb:.0f} GB of each)")
+        return 0
+    def missing() -> List[str]:
+        return [step for step in steps if not (directory / step).exists()]
+
+    if prerequisite is not None and not prerequisite.exists():
+        left = missing()
+        why = (f"{prerequisite.name} is absent, so {' and '.join(steps)} "
+               f"will not run: not waiting for them")
+    else:
+        say(f"ci-step-gate: waiting for {' and '.join(steps)} ({seen.says()}; "
+            f"running beside them needs {parallel_gb:.0f} GB of each)")
+        started = clock()
+        while True:
+            left = missing()
+            if not left:
+                say(f"ci-step-gate: {' and '.join(steps)} finished after "
+                    f"{clock() - started:.0f} s; starting")
+                return 0
+            if clock() - started >= timeout_sec:
+                break
+            sleep(poll_sec)
+        names = ", ".join(str(directory / step) for step in left)
+        why = (f"no marker after {timeout_sec:.0f} s from {', '.join(left)} ({names}); "
+               f"a step that was killed or cancelled writes none")
+    seen = memory()
+    if seen.available >= alone_gb:
+        say(f"ci-step-gate: {why}. There is room for this step alone "
+            f"({seen.says()}; needs {alone_gb:.0f} GB): starting")
+        return 0
+    say(f"ci-step-gate: {why}. Memory is short for this step alone "
+        f"({seen.says()}; needs {alone_gb:.0f} GB): not starting")
+    return 1
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="ci-step-gate", description=__doc__.split("\n\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    done = commands.add_parser("done", help="say that a step has finished, pass or fail")
+    done.add_argument("step")
+    waiting = commands.add_parser("wait", help="start now if memory allows, else after the named steps")
+    waiting.add_argument("--for", dest="steps", action="append", required=True, metavar="STEP")
+    waiting.add_argument("--after", metavar="STEP",
+                         help="the step the named ones depend on: where it did not pass, do not wait")
+    waiting.add_argument("--parallel-gb", type=float, default=PARALLEL_GB)
+    waiting.add_argument("--alone-gb", type=float, default=ALONE_GB)
+    waiting.add_argument("--timeout", type=float, default=TIMEOUT_SEC, metavar="SECONDS")
+    waiting.add_argument("--poll", type=float, default=POLL_SEC, metavar="SECONDS")
+    args = parser.parse_args(argv)
+    directory = marker_dir()
+    if args.command == "done":
+        print(f"ci-step-gate: {args.step} finished: {mark_done(args.step, directory)}")
+        return 0
+    sys.stdout.reconfigure(line_buffering=True)  # type: ignore[union-attr]
+    prerequisite = (
+        directory.parent.parent / "scheduled-verdict" / f"{args.after}.passed"
+        if args.after else None)
+    return wait(
+        args.steps, directory, parallel_gb=args.parallel_gb, alone_gb=args.alone_gb,
+        timeout_sec=args.timeout, poll_sec=args.poll, prerequisite=prerequisite,
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

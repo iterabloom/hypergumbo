@@ -39,9 +39,12 @@ WHAT THESE TESTS PIN.
 * RECEIVER TYPING (WI-losig): the map is built with the scip-python backend
   (opted in through the step's environment, the pinned producer installed),
   the gate is told to ``--require-pass scip_python`` so a silent fallback to
-  the plain map fails, and the step waits for every other step that starts
-  after the grammar build -- its ~10 GB peak needs the 16 GB VM to itself --
-  carrying the one when-clause that still runs it on their failure.
+  the plain map fails. The step's ~10 GB peak does not fit beside the other
+  heavy steps in 16 GB, and fits easily in 56: so it is ordered after none
+  of them in the workflow, and its FIRST command (``scripts/ci-step-gate
+  wait``) decides on the machine it lands on, waiting, where memory is
+  short, for the marker each of them writes on exit, pass or fail. It
+  carries the one when-clause that still runs it on their failure.
 
 NOT PINNED HERE: whether the Woodpecker cron actually fires, or the gate's own
 logic (``packages/hypergumbo-core/tests/test_test_only_reachability.py``). The
@@ -311,10 +314,19 @@ def test_the_gate_requires_the_backend_to_have_contributed() -> None:
     assert gate and all("--require-pass scip_python" in c for c in gate), gate
 
 
-def test_the_map_step_has_the_vm_to_itself() -> None:
-    """~10 GB summed peak on a 16 GB VM: every other step that starts after
-    the grammar build is one this step waits for. A step that itself waits
-    for this one (publish-verdict) cannot overlap it."""
+def _first_command(step: dict) -> str:
+    return str((step.get("commands") or [""])[0]).strip()
+
+
+def test_the_map_step_waits_for_every_step_it_could_overlap_where_memory_is_short() -> None:
+    """~10 GB summed peak: on a 16 GB machine the map must not run beside
+    another heavy step, and on a large one it may. Every step that starts
+    after the grammar build and does not itself wait for the map is one the
+    map either follows in the workflow or waits for at run time: its first
+    command names that step to ``ci-step-gate wait``, and that step's first
+    command is the EXIT trap that writes its marker, so the marker exists
+    whether the step passed or failed. A step that waits for the map
+    (publish-verdict) cannot overlap it."""
     name, _ = _map_step()
     steps = _steps()
     waits_for = set(steps[name].get("depends_on") or [])
@@ -323,5 +335,44 @@ def test_the_map_step_has_the_vm_to_itself() -> None:
         if other != name and "build-grammars" in (step.get("depends_on") or [])
         and name not in (step.get("depends_on") or [])
     }
-    assert concurrent and concurrent <= waits_for, (concurrent, waits_for)
+    assert concurrent, "reach: some step can overlap the map step"
+    first = shlex.split(_first_command(steps[name]))
+    assert first[:2] == ["scripts/ci-step-gate", "wait"], first
+    named = {first[i + 1] for i, word in enumerate(first) if word == "--for"}
+    assert concurrent <= waits_for | named, (concurrent, waits_for, named)
+    for other in named:
+        assert _first_command(steps[other]) == f"trap 'scripts/ci-step-gate done {other}' EXIT", other
+    # The steps waited for run only after the grammar build passed; told so,
+    # the wait does not last the timeout out when it failed.
+    assert first[first.index("--after") + 1] == "build-grammars"
+    assert all(steps[other].get("depends_on") == ["build-grammars"] for other in named)
 
+
+def test_the_map_step_is_ordered_after_no_step_it_does_not_use() -> None:
+    """On a large machine the map runs beside the tests: the workflow must
+    not order it after them. It still needs the grammar build's wheels."""
+    name, _ = _map_step()
+    assert _steps()[name].get("depends_on") == ["build-grammars"]
+
+
+def test_the_map_step_still_runs_when_the_tests_fail() -> None:
+    """Without this ``when``, Woodpecker runs a step only while the workflow
+    has succeeded so far, and a red test suite would skip both ratchets."""
+    name, _ = _map_step()
+    assert _steps()[name].get("when") == _EVERY_OUTCOME
+
+
+def test_a_marker_is_written_when_the_step_that_owns_it_fails(tmp_path: Path) -> None:
+    """The trap line, run as the runner runs a step (``/bin/sh -e``): the
+    step's command fails, the step exits with that code, and the marker of
+    this pipeline is there."""
+    name, _ = _map_step()
+    first = shlex.split(_first_command(_steps()[name]))
+    other = first[first.index("--for") + 1]
+    script = "\n".join([_first_command(_steps()[other]), "false", "echo not reached"])
+    done = subprocess.run(  # /bin/sh on a script built from the workflow file
+        ["/bin/sh", "-e", "-c", script], cwd=REPO_ROOT, capture_output=True, text=True,
+        env={**os.environ, "CI_WORKSPACE": str(tmp_path), "CI_PIPELINE_NUMBER": "41"},
+    )
+    assert done.returncode == 1 and "not reached" not in done.stdout
+    assert (tmp_path / ".git" / "ci-step-done" / "41" / other).is_file()
