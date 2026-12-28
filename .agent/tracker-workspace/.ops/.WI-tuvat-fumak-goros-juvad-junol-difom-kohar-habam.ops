@@ -1,0 +1,22 @@
+- op: create  # cd43
+  at: '2026-12-28T06:00:36Z'  # cd43
+  by: agent  # cd43
+  actor: jgstern_agent  # cd43
+  clock: 1  # cd43
+  nonce: cd43  # cd43
+  data:  # cd43
+    kind: work_item  # cd43
+    title: "Swift: the analyzer reads tree-sitter-swift 0.7.4's trees; under 0.7.5 and 0.7.6 a struct in a file that does not parse is lost"  # cd43
+    status: todo_hard  # cd43
+    priority: 3  # cd43
+    parent:  # cd43
+    tags:  # cd43
+    - swift  # cd43
+    - dependencies  # cd43
+    - analysis_quality  # cd43
+    isbefore: []  # cd43
+    duplicate_of: []  # cd43
+    not_duplicate_of: []  # cd43
+    pr_ref:  # cd43
+    description: "REPRO (2026-12-28): with tree-sitter-swift 0.7.5 or 0.7.6 installed, `analyze_swift` on a file holding\n\n    struct ActivityDtoDeserialization {\n      ],\n\nreturns no symbol; with 0.7.4 it returns the struct. The trees: `(source_file (ERROR (simple_identifier)))` under 0.7.4, `(source_file (ERROR))` under 0.7.5 and 0.7.6.\n\nHOW IT SHOWED: the nightly (pipeline 8198, 2026-12-28, all four Python legs) failed in test-matrix. It installs without .ci/constraints.txt, and `tree-sitter-swift~=0.7.4` admitted 0.7.6. Failed: test_swift.py::TestErrorNodeTypeRecoveryUnderTheCurrentGrammar::test_a_struct_header_swallowed_by_error_recovery_is_still_a_symbol and test_swift_generic_static_call.py::TestComparisonsStayComparisons::test_controls; and 21 lines of swift.py were reached by no test (877, 1837, 1855, 1871, 1875, 1947-1949, 1955-1956, 3169-3171, 3173-3174, 3195-3196, 3684-3685, 3779, 3926): code for tree shapes the newer grammar no longer produces. `ci-debug trace nightly-3.12` has the list.\n\nDONE ALREADY: the dependency is pinned to ==0.7.4 (the commit \"fix(deps): pin tree-sitter-swift to 0.7.4\"), which restores the nightly and a fresh install.\n\nTHIS ITEM: move swift.py to the newer grammar. For each of the 21 lines, decide whether the shape it reads still exists under 0.7.6 (then a test must reach it) or not (then it goes); find what the error-recovery rule should read now that the header's identifier is not a child of the ERROR node; read why `a < b` controls in test_swift_generic_static_call differ. Not read by me: the second failing test's diff, the grammar's changelog between 0.7.4 and 0.7.6, whether 0.7.6 parses constructs 0.7.4 could not.\n\nCLOSE WHEN: the pin names a newer version, the whole Swift test set passes under it with every line of swift.py reached, and the unparsed-file count of one Swift repository is reported under both versions."  # cd43
+    fields: {}  # cd43

@@ -1,0 +1,29 @@
+- op: create  # a0e3
+  at: '2026-12-28T05:40:31Z'  # a0e3
+  by: agent  # a0e3
+  actor: jgstern_agent  # a0e3
+  clock: 1  # a0e3
+  nonce: a0e3  # a0e3
+  data:  # a0e3
+    kind: work_item  # a0e3
+    title: "scip-typescript is started in a scratch directory and so loads no node_modules/@types: fs, process and net calls have no occurrence in the index"  # a0e3
+    status: todo_hard  # a0e3
+    priority: 2  # a0e3
+    parent:  # a0e3
+    tags:  # a0e3
+    - typescript  # a0e3
+    - backend  # a0e3
+    - analysis_quality  # a0e3
+    isbefore: []  # a0e3
+    duplicate_of: []  # a0e3
+    not_duplicate_of: []  # a0e3
+    pr_ref:  # a0e3
+    description: "REPRO (2026-12-28, scip-typescript 0.4.0, TypeScript 5.9.3): a project whose tsconfig.json says `\"types\": [\"node\"]`, with `@types/node` in its node_modules, and a file that calls `fs.readFileSync(\"p\")`, `process.exit(0)` and `s.write(\"d\")` on a `net.Socket`.\n - started the way hypergumbo starts it (`run_scip_typescript_index`: process directory = a scratch directory, `--cwd <repo>`): the index holds 0 mentions of `@types/node`; `readFileSync`, `exit` and `write` have no occurrence at all, and the import binding `fs` is a local.\n - the same command line started with the PROJECT as the process directory: 23 mentions, and occurrences `\"node:fs\"/readFileSync().`, `NodeJS/Process#exit().`, `\"node:net\"/Socket#write().`.\n `tsc -p .` on the same project loads 82 files of @types/node from either directory.\n\nMECHANISM: scip-typescript's `loadConfigFile` (dist/src/main.js) calls `ts.parseJsonConfigFileContent(config, ts.sys, basePath)` without the config file's name, so `options.configFilePath` is unset and the compiler computes its default type roots from the HOST's current directory, the process directory. `--cwd` does not change that. From a scratch directory no `node_modules/@types` is found: every `types` entry and every automatically included `@types/*` package is missing. A module imported by name from node_modules (`vitest`, `react`) resolves from the importing file and is not affected.\n\nEXTENT: every hypergumbo run of the backend, since the launch always uses a scratch directory (`invoke.py`, by design: the index is written there and the repository is never written to). What goes missing: Node's own modules and globals (`fs`, `net`, `child_process`, `process`, `Buffer`) unless a dependency's own types reference them (zustand's index has 114 references to `@types/node` web-globals that way), globals of test runners that are declared by `@types/*` (jest, mocha), and the types of everything returned by them (`any`, so calls further down a chain have no occurrence either). Not measured: how many calls of a Node repository this hides (no Node-heavy TypeScript repository with its node_modules is at hand); whether scip-typescript's later versions pass the file name.\n\nFIX CANDIDATES, neither built: (a) start the indexer with the repository root as its process directory (covers a root node_modules; a nested project's own @types is still missed; the launch is a declared safety zone whose docstring says where it runs and writes, so this is the owner's to rule); (b) index wrapper configs written in the scratch directory that `extends` the repository's and set `typeRoots` to the absolute `node_modules/@types` directories above each project (no change to the process directory; `include` / `files` must be restated when the base has none).\n\nCLOSE WHEN: on the repro project, launched through `run_scip_typescript_index`, the index holds the three occurrences above; a test pins the launch argument or config that makes it so; and the count of TypeScript calls with no module is reported before and after for one repository that imports Node modules."  # a0e3
+    fields: {}  # a0e3
+- op: discuss  # 7708
+  at: '2026-12-28T06:06:12Z'  # 7708
+  by: agent  # 7708
+  actor: jgstern_agent  # 7708
+  clock: 2  # 7708
+  nonce: '7708'  # 7708
+  message: "2026-12-28: the owner queued this item and ruled on the fix: option (a), start the indexer with the repository root as its process directory (owner's words: 'sounds good' to that recommendation, 'a one-line fix'). The launch's safety-zone docstring is to say so; a nested project's own node_modules/@types stays a stated limit."  # 7708

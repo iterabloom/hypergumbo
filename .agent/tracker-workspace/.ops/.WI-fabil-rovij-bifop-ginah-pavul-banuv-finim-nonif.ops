@@ -1,0 +1,22 @@
+- op: create  # 3c4c
+  at: '2026-12-28T07:07:19Z'  # 3c4c
+  by: agent  # 3c4c
+  actor: jgstern_agent  # 3c4c
+  clock: 1  # 3c4c
+  nonce: 3c4c  # 3c4c
+  data:  # 3c4c
+    kind: work_item  # 3c4c
+    title: "Rust catalogue: Option, Result, Vec, String, the primitives and the prelude traits have no completeness verdict, and calls on them are now named"  # 3c4c
+    status: todo_hard  # 3c4c
+    priority: 2  # 3c4c
+    parent:  # 3c4c
+    tags:  # 3c4c
+    - rust  # 3c4c
+    - catalogue  # 3c4c
+    - verify_claims  # 3c4c
+    isbefore: []  # 3c4c
+    duplicate_of: []  # 3c4c
+    not_duplicate_of: []  # 3c4c
+    pr_ref:  # 3c4c
+    description: "WHAT: with the rust-analyzer backend on, a Rust call the tree-sitter analyzer wrote with no module takes the module the index names at its callee token (the PR \"A Rust call on a value of a library type names that type\"). On ripgrep 1,872 calls are completed: `std::result::Result` 545, `std::option::Option` 416, `str` 179, `std::path::Path` 103, `slice` 90, `std::iter::Iterator` 70, `std::string::String` 46, `std::convert::AsRef` 39, `std::vec::Vec` 35, `std::default::Default` 27, `std::convert::From` 26, then dependencies' types.\n\nNone of the std names in that list except `std::path::Path` (refused) was among the 33 modules of docs/surveys/rust-stdlib-module-io-enumeration.md, so none has a `module_completeness` grant. `verify-claims` withholds its all-clear for a call that names a module with no row and no grant; before the completion these calls named no module and were skipped. So on a Rust repository with the backend on, the unexamined-module list now holds the most common types of the language.\n\nTHIS ITEM: audit, by that survey's method (the probe over the installed toolchain's library/, then adjudication with the source in hand; refuse by default), and grant or refuse each of: `std::option::Option`, `std::result::Result`, `std::vec::Vec`, `std::string::String`, `std::boxed::Box`, the primitives as the completion names them (`str`, `slice`, `array`, `bool`, `char`, the integer and float types), and the prelude traits (`std::iter::Iterator`, `IntoIterator`, `Extend`, `FromIterator`, `DoubleEndedIterator`, `ExactSizeIterator`, `std::clone::Clone`, `std::convert::{From, Into, TryFrom, TryInto, AsRef, AsMut}`, `std::default::Default`, `std::cmp::{PartialEq, Eq, PartialOrd, Ord}`, `std::string::ToString`, `std::borrow::ToOwned`, `std::ops::{Drop, Fn, FnMut, FnOnce}`, `std::future::{Future, IntoFuture}`).\n\nTWO THINGS THE AUDIT MUST HOLD TO, both from how the completion names things:\n1. A method of a trait impl is named by the TRAIT, never by the type it is called on (`\"h:80\".to_socket_addrs()` is `std::net::ToSocketAddrs`, not `str`). So a grant on a type covers its INHERENT methods only, and that is all that needs reading for it. The audit should confirm this on the real index: no trait method appears under a type's name.\n2. The primitives have inherent impls in more than one crate (`str` and `[T]` in core and alloc; `f32`/`f64` in std too). All of them are one name here.\nKnown traps to check, not conclusions: `Result`'s `Termination` impl prints (a trait, so not under `Result`); `Box<dyn Read>` delegates through `Read` (a trait); `unwrap`/`expect` panic, and the panic hook writes to stderr from std, not from core.\n\nCLOSE WHEN: each name above has a verdict in the survey's table with its reason, the granted ones are in rust.yaml with the retrieval date, the scope gate lists them, and the unexamined-module list of ripgrep with the backend on is reported before and after."  # 3c4c
+    fields: {}  # 3c4c

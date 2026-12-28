@@ -1,0 +1,22 @@
+- op: create  # 59d1
+  at: '2026-12-28T07:07:09Z'  # 59d1
+  by: agent  # 59d1
+  actor: jgstern_agent  # 59d1
+  clock: 1  # 59d1
+  nonce: 59d1  # 59d1
+  data:  # 59d1
+    kind: work_item  # 59d1
+    title: "Rust: a local bound to a module-qualified call (let s = fs::read_to_string(..)?) is typed as the module, and s.trim() is filed under std::fs"  # 59d1
+    status: todo_hard  # 59d1
+    priority: 2  # 59d1
+    parent:  # 59d1
+    tags:  # 59d1
+    - rust  # 59d1
+    - call_graph  # 59d1
+    - analysis_quality  # 59d1
+    isbefore: []  # 59d1
+    duplicate_of: []  # 59d1
+    not_duplicate_of: []  # 59d1
+    pr_ref:  # 59d1
+    description: "REPRO (2026-12-28, dev 01ba564c0): analyze_rust on a crate whose src/main.rs is\n\n    use std::fs;\n    fn run() -> std::io::Result<()> {\n        let s = fs::read_to_string(\"x\")?;\n        let t = s.trim().len();\n        Ok(())\n    }\n\ngives the edge `rust:std::fs:0-0:trim:unresolved` with `receiver_type_hint: \"fs\"` for `s.trim()`. `s` is a `String`; `trim` is `str`'s. The edge states a module that is wrong: `std::fs` has no `trim`.\n\nMECHANISM (not read in the source, inferred from the output): the local `s` is typed by the QUALIFIER of the call that initialises it (`fs` in `fs::read_to_string`), as if `fs::read_to_string(..)` constructed an `fs`, and the use table then turns `fs` into `std::fs`. A path call `T::f()` types its result as `T` only when `T` is a type and `f` returns `Self`; a module-qualified function returns whatever it declares.\n\nWHY IT MATTERS: a catalogue row or grant is matched by (module, name). A call misfiled under an I/O module (`std::fs`, `std::process`) is a call \"into\" that module for every consumer, and the real owner (`str`) is not stated. With the rust-analyzer backend on, the merge pass leaves this edge as written: only an edge with no module is completed from the index.\n\nEXTENT: seen for `fs::read_to_string` with `?`. Not checked: without `?`, other module-qualified functions, `Type::assoc()` that does not return `Self` (`File::open(..)?` returns a `File`, which is right by luck), the same binding rule in the Go, Java and Swift analyzers.\n\nCLOSE WHEN: the repro's `s.trim()` states no module or the right one, a control `let f = File::create(\"y\")?; f.sync_all()` still states `std::fs::File`, and the count of Rust edges whose module is a module path with a lower-case last segment and whose `call_construct` is `method` is reported on ripgrep before and after."  # 59d1
+    fields: {}  # 59d1
