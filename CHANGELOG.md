@@ -116,7 +116,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - A scheduled run whose self-analysis was stopped for low memory is published as "not known", not red, and no longer stops merges.
 - **The contributor guide is GitHub only.** `contribute` reads the fork owner from `HG_GITHUB_USER` (`FORGEJO_USER` still works), names the setting its upstream reads when a credential is missing, scrubs pull-request text on both paths, and leaves the tracker workspace out of a signed commit without touching the checkout.
 - The four GitHub Actions workflows that did not run (`ci`, `full-suite`, `nightly`, `tracker-ci`) are removed. `auto-pr`'s help, `AGENTS.md` and the CI comments describe the merge and CI as they run: a rebase merge on GitHub, CI on Woodpecker.
-- `ALLOWED_WEBSITES.md` lists the crates.io and Go download hosts the Rust and Go type backends need.
+- `ALLOWED_WEBSITES.md` lists the crates.io and Go download hosts the Rust and Go type backends need, and the Lean toolchain's hosts for a machine-checked model of the sharing package's invariants.
 - **Scheduled CI installs `hypergumbo-social` and measures its coverage.** The release lists leave it out until it is released, and a test keeps them in step.
 - The installed-backends job installs scip-go and asks it about a sample; the scip-java recording check holds library calls to the recording too.
 - Tests hold that no marker placed in a shared file reaches 24 commands' output, that three social invariants hold as properties (community rows never clean a verdict, rounded counts, refused keys), and that hypergumbo's own I/O overlay names each library class as the typed map labels it.
