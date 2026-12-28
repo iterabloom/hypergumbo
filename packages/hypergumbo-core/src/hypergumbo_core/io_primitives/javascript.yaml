@@ -368,6 +368,29 @@ host_info_read:
     functions: [now]
   - module: performance
     attributes: [timeOrigin]
+  - module: String
+    methods: [localeCompare, toLocaleLowerCase, toLocaleUpperCase]
+    notes: >-
+      Compares or changes case by the HOST's default locale when called with
+      no locale argument (ECMA-402 supplies the default from the host
+      environment). Host information by the argument that rows
+      navigator.language here and time.strftime in python.yaml. These are the
+      only members of String and StringConstructor that read anything outside
+      their arguments; the rest are granted complete below.
+  - module: Number
+    methods: [toLocaleString]
+    notes: "Formats by the host's default locale; see String."
+  - module: BigInt
+    methods: [toLocaleString]
+    notes: "Formats by the host's default locale; see String."
+  - module: Array
+    methods: [toLocaleString]
+    notes: "Formats each element by the host's default locale; see String."
+  - module: ReadonlyArray
+    methods: [toLocaleString]
+    notes: >-
+      The TypeScript library declares the members of a `readonly T[]` on its
+      own interface, so a call on one names this type; see Array.
   - module: process
     functions: [hrtime, uptime, getuid, geteuid, getgid, getegid, getgroups, cpuUsage, memoryUsage, resourceUsage, constrainedMemory, availableMemory, umask]
     notes: >-
@@ -527,6 +550,108 @@ module_completeness:
     completeness: complete
     retrieved: "2026-09-06"
     notes: "23 unrowed exports with a signal: the uid/gid getters, cpuUsage/memoryUsage/resourceUsage/constrainedMemory/availableMemory and umask rowed host_info_read; openStdin ipc_recv; chdir env_write; dlopen fs_read. Declared NOT I/O: exit/reallyExit/abort/kill/_kill (process control, no boundary in this vocabulary), binding/_rawDebug/_debug*/_fatalException/_getActive* (internal), nextTick/emitWarning/hrtime.bigint (no crossing)."
+
+  # The language's own built-in types (2026-12-28). With the scip-typescript
+  # backend on, a call on a value of one of these types names the type
+  # (`items.push(x)` is Array.push; ADR-0057 section 15.8), so the type is a
+  # module a call reaches and needs an audit like any other. AUDIT BASIS: every
+  # member the TypeScript library declares on `interface <Name>` and
+  # `interface <Name>Constructor` in the lib.es*.d.ts files of TypeScript
+  # 5.9.3 (the version the backend carries), listed by
+  # ~/hypergumbo_lab_notebook/kumor_12282026/es_members.py into es_members.txt
+  # and read against ECMA-262: none performs a host operation except the ones
+  # rowed above under host_info_read (the locale-default methods). A callback
+  # an array method or a promise is given runs the caller's own function,
+  # whose calls are edges of their own.
+  #
+  # DELIBERATELY WITHHELD, and why:
+  #   Date       its local-time getters, setters and formatters read the host
+  #              time zone (python.yaml rows time.localtime and strftime for
+  #              the same reason) and are not rowed; `new Date()` samples the
+  #              clock and a construction has no row to match.
+  #   Function   (and the library's CallableFunction / NewableFunction):
+  #              `new Function(code)` evaluates source.
+  #   Intl, Error and its subclasses, the typed arrays, ArrayBuffer, DataView,
+  #   Atomics, the iterator and generator interfaces, Reflect, Proxy, WeakRef,
+  #   FinalizationRegistry: not read.
+  #   Every DOM and Node type the backend can name (Element, Storage,
+  #   NodeJS.Process, ...): not read.
+  - module: Array
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "41 instance members and 7 static; toLocaleString rowed host_info_read. fromAsync awaits the iterable it is given."
+  - module: ReadonlyArray
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "32 instance members, a subset of Array's; toLocaleString rowed host_info_read."
+  - module: String
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "52 instance members and 5 static; localeCompare, toLocaleLowerCase and toLocaleUpperCase rowed host_info_read. normalize reads Unicode tables, not the host."
+  - module: Number
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "6 instance members and 16 static; toLocaleString rowed host_info_read."
+  - module: BigInt
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "4 instance members and 3 static; toLocaleString rowed host_info_read."
+  - module: Boolean
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "valueOf."
+  - module: Symbol
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "5 instance members and 19 static; Symbol.for and keyFor read the realm's own registry."
+  - module: Object
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "7 instance members and 25 static. Object.prototype.toLocaleString calls toString and reads no locale itself."
+  - module: JSON
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "parse and stringify, over their arguments."
+  - module: Math
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "45 members. random is granted on the recorded python precedent (random): a pseudo-random draw is not a boundary."
+  - module: Map
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "12 instance members and 4 static."
+  - module: ReadonlyMap
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "8 members, a subset of Map's."
+  - module: Set
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "18 instance members and 3 static."
+  - module: ReadonlySet
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "14 members, a subset of Set's."
+  - module: WeakMap
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "delete, get, has, set."
+  - module: WeakSet
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "add, delete, has."
+  - module: Promise
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "then, catch, finally and 11 static members: they schedule the callbacks they are given."
+  - module: PromiseLike
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "then."
+  - module: RegExp
+    completeness: complete
+    retrieved: "2026-12-28"
+    notes: "19 instance members: matching over the string given."
 
 # WI-zidam (owner rulings 2026-10-22 and 2026-10-28): the COMMAND LINE.
 # The launcher chose it, as it chose stdin, so it mints untrusted_input. An

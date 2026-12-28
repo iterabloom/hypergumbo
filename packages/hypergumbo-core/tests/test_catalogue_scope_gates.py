@@ -304,6 +304,16 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
             "url", "zlib", "crypto", "fs/promises", "stream/promises",
             "timers/promises", "JSON", "String", "Array", "Promise", "Buffer",
             "eval",
+            # The ECMAScript built-in types a call on a value names when a
+            # type backend is on (ADR-0057 section 15.8), each granted
+            # complete in javascript.yaml. `ReadonlyArray`, `ReadonlyMap`,
+            # `ReadonlySet` and `PromiseLike` are the TypeScript library's
+            # own interfaces for the same built-ins (`lib.es*.d.ts`): a call
+            # on a `readonly T[]` names `ReadonlyArray`. The language's own,
+            # every one; none comes through npm.
+            "BigInt", "Boolean", "Map", "Math", "Number", "Object",
+            "PromiseLike", "ReadonlyArray", "ReadonlyMap", "ReadonlySet",
+            "RegExp", "Set", "Symbol", "WeakMap", "WeakSet",
         }),
     ),
     "kotlin": Scope(
