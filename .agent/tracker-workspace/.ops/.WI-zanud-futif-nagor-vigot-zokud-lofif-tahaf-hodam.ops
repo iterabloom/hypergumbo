@@ -1,0 +1,21 @@
+- op: create  # e29c
+  at: '2026-12-28T14:39:15Z'  # e29c
+  by: agent  # e29c
+  actor: jgstern_agent  # e29c
+  clock: 1  # e29c
+  nonce: e29c  # e29c
+  data:  # e29c
+    kind: work_item  # e29c
+    title: "No check before the release check runs the secret scanner: a credential-shaped line on dev is found only when a release is prepared"  # e29c
+    status: todo_hard  # e29c
+    priority: 3  # e29c
+    parent:  # e29c
+    tags:  # e29c
+    - dev_tooling  # e29c
+    - release_process  # e29c
+    isbefore: []  # e29c
+    duplicate_of: []  # e29c
+    not_duplicate_of: []  # e29c
+    pr_ref:  # e29c
+    description: "REPRO: on dev ecf186675, `gitleaks detect --source . --no-git --no-banner --redact` exits 1 with one finding, rule generic-api-key, at `PROJECT_KEY = \"<64 hex>\"` in packages/hypergumbo-social/src/hypergumbo_social/lists.py (the project's PUBLIC key). The line was merged on 2026-12-25 (7d2d7b5cf). It was first reported on 2026-12-28, by `release-check` section 3 during `prepare-release 12.0.0`, which failed on it.\n\nMECHANISM: the scanner is called by `scripts/release-check` only. `scripts/prepr`, `scripts/smart-test`, the pre-commit hook and the three Woodpecker workflows do not run it (grep for \"gitleaks\" in them: no call). So a credential-shaped line, a false positive or a real one, sits on dev until someone prepares a release, and the release preparation is where it is found, an hour-long run later.\n\nEXTENT: one instance this time (3 days on dev). The header of .gitleaksignore records an earlier one: a suppression dead for seven weeks whose finding \"was reaching the release gate\". NOT CHECKED: how many earlier releases hit a scanner finding at the gate.\n\nTHIS INSTANCE is fixed apart from this item (the line carries `gitleaks:allow`).\n\nCLOSE WHEN: a check that runs before a pull request merges scans the files the change touches with the repository's .gitleaks.toml when gitleaks is installed, fails on a finding, and says in one line when the scanner is not installed (scripts/prepr is not a governance file; the pre-commit hook is, and needs the owner); a test pins that a credential-shaped line fails the step and the same line with `gitleaks:allow` passes; and the release check keeps its whole-tree scan."  # e29c
+    fields: {}  # e29c
