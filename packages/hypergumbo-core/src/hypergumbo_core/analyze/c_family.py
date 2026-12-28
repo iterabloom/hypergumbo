@@ -83,8 +83,8 @@ Other shared readers
 the ``static`` storage-class specifier; the caller says what it means
 (internal linkage, or a member with no ``this``). :func:`c_family_reparse`
 keeps the parse of a respelled source only when it has strictly fewer ERROR
-and MISSING nodes than the original; ``cpp.py`` (class macros) and
-``objc.py`` (members under ``#ifdef``) use it.
+and MISSING nodes than the original; ``objc.py`` (members under ``#ifdef``)
+uses it.
 
 Preprocessor branches
 ---------------------
@@ -109,9 +109,10 @@ A function named as a VALUE (META-mino) -- a pointer initialiser
 designated or positional aggregate element (``{ .run = f }``, ``{ "n", f }``)
 -- is how C-family code builds callbacks and dispatch tables.
 :func:`c_family_is_value_operand` says whether an identifier stands in one of
-those places; a call's callee, a call ARGUMENT (each analyzer's own
-``function_pointer_arg`` arm), an assignment's target and an operand of an
-operator are not. :func:`c_family_array_declarator` finds the array an
+those places; a call's callee, a call ARGUMENT (``c.py``'s
+``function_pointer_arg`` arm, ``cpp.py``'s ``report_callback_arguments``), an
+assignment's target and an operand of an operator are not.
+:func:`c_family_array_declarator` finds the array an
 ``init_declarator`` declares through the wrappers an array of function
 POINTERS adds (``int (*t[])(void)`` is function_declarator ->
 parenthesized_declarator -> pointer_declarator -> array_declarator), so a
@@ -132,8 +133,10 @@ outside the program can call it: a C API, a plugin entry point, a
 foreign-function binding. Nothing in the tree has to call such a function, so
 it is public API. :func:`c_family_has_c_linkage` reads the linkage where the
 DEFINITION is written, and ``cpp.py`` and ``cuda.py`` set
-``Symbol.is_exported`` from it. A function outside such a block stays
-unobserved: its definition says nothing about who may call it.
+``Symbol.is_exported`` from it. The definition of a function outside such a
+block says nothing about who may call it, so the function stays unobserved,
+except that ``cpp.py`` also marks a non-member function that the file or a
+header it reaches declares with an export macro.
 """
 from __future__ import annotations
 

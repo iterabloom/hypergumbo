@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/cli_parser.py, packages/hypergumbo-core/src/hypergumbo_core/cli_arguments.py, packages/hypergumbo-core/src/hypergumbo_core/cli_help.py
 """The help says one thing one way.
 
 Seen by a reader given only ``hypergumbo --help --all``: ``--input``
@@ -46,12 +46,19 @@ def _help_all() -> str:
 def test_input_is_described_once() -> None:
     """Ten commands resolve ``--input`` through one discover-or-analyse step
     and five of them said "default: survey.json". Every parser whose
-    ``--input`` is optional now takes its help from one definition."""
+    ``--input`` is optional takes its help from one of two definitions: the
+    discover-or-analyse one, or, for the command that never runs an analysis
+    (``jank``), one that does not promise a fresh one."""
     optional = {name: action.help for name, parser in _parsers().items()
                 for action in parser._actions
                 if "--input" in action.option_strings and not action.required}
     assert len(optional) >= 11
-    assert set(optional.values()) == {cli.INPUT_HELP}
+    discover_only = {"jank"}
+    assert {name for name, text in optional.items()
+            if text == cli.INPUT_HELP_DISCOVER_ONLY} == discover_only
+    assert {text for name, text in optional.items()
+            if name not in discover_only} == {cli.INPUT_HELP}
+    assert "fresh analysis" not in cli.INPUT_HELP_DISCOVER_ONLY
     assert "default: survey.json" not in _help_all()
 
 

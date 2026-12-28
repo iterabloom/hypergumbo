@@ -1,0 +1,50 @@
+- op: create  # 5d62
+  at: '2026-12-26T19:12:12Z'  # 5d62
+  by: agent  # 5d62
+  actor: jgstern_agent  # 5d62
+  clock: 1  # 5d62
+  nonce: 5d62  # 5d62
+  data:  # 5d62
+    kind: work_item  # 5d62
+    title: "social vouch: one command shows a community file's rows and marks it trusted (whole file, rows, lock, undo, list; terminal only)"  # 5d62
+    status: todo_hard  # 5d62
+    priority: 2  # 5d62
+    parent:  # 5d62
+    tags:  # 5d62
+    - hypergumbo_social  # 5d62
+    - catalogue_tiers  # 5d62
+    isbefore: []  # 5d62
+    duplicate_of: []  # 5d62
+    not_duplicate_of: []  # 5d62
+    pr_ref:  # 5d62
+    description: "OWNER RULING 2026-12-26 (pin 1). Principles stated by the owner for all of it: safe, powerful, low cognitive load (no decision fatigue).\nTODAY. A reader vouches for a pulled file by deleting its `provenance: community` line in an editor; to trust some rows only, they copy rows by hand.\nRULED.\n- `hypergumbo social vouch <id>` shows the file's rows in plain form, asks once, and marks the file as the reader's own. The whole file is the default.\n- `hypergumbo social vouch` with no id lists the community files as a numbered list, the ones that touched this repository first; the reader types a number. Any unique prefix of an id is accepted.\n- `--rows 2,5` trusts only the rows picked; the rest stay community. Row-level trust stays tied to the original, so a withdrawal reaches it.\n- `--lock` keeps the file when its author withdraws it. Never the default. `pull` says each time that the author withdrew something the reader locked.\n- `social unvouch <id>` undoes any of it; `social vouched` lists what the reader trusts and since when.\n- TERMINAL ONLY, no `--yes`: an agent reading a hint in output must not be able to vouch for the reader.\n- Wherever output prints a count in place of a community row's text, it prints the id inside the full command to look at it.\n- README text is proposed to the owner first, not applied.\nCLOSE WHEN: each bullet has a test through the command's entry point (including a refusal with no terminal), the marker test for shared text still passes with a vouched and an unvouched file, and ADR-0069 says all of it."  # 5d62
+    fields: {}  # 5d62
+- op: discuss  # 4294
+  at: '2026-12-27T16:03:39Z'  # 4294
+  by: agent  # 4294
+  actor: jgstern_agent  # 4294
+  clock: 2  # 4294
+  nonce: '4294'  # 4294
+  message: "BUILT in PR #2831 (dev 29b711a87), NOT CLOSED. Met, each with a test through the command's entry point (packages/hypergumbo-social/tests/test_vouch.py, 29 tests): whole-file vouch after one question; the numbered list with no id and any unique prefix; --rows; --lock, never the default; unvouch; vouched; refusal where no person is at a terminal and no flag that answers for them. The marker test passes with a vouched and an unvouched file. ADR-0069 says it. NOT MET: 'wherever output prints a count in place of a community row's text, it prints the id inside the full command to look at it'. Re-run today: the NOTE under a token names the FILE (00-social--aaaaaaaa--bbbbbbbb.yaml) and says that 'hypergumbo social vouch' shows its rows; it does not print 'hypergumbo social vouch <id>'. Mine to finish next: the note prints the command with the id."  # 4294
+- op: discuss  # 5e7c
+  at: '2026-12-27T20:18:44Z'  # 5e7c
+  by: agent  # 5e7c
+  actor: jgstern_agent  # 5e7c
+  clock: 3  # 5e7c
+  nonce: 5e7c  # 5e7c
+  message: "CORRECTION of my note of 2026-12-27 ('ADR-0069 says it'): it did not. ADR-0069 named vouching in five places and described the command nowhere. PR #2833 (merged, dev 7714ac25a) made the note print the whole command: re-run of INV-naliv's repro today, verify-claims and io-boundaries both end the note with 'To see a pulled file's rows and vouch for it: `hypergumbo social vouch bbbbbbbb`.' The ADR section ('Vouching is a command') is written on the docs branch and merges with it; this item closes then."  # 5e7c
+- op: update  # c43f
+  at: '2026-12-27T22:29:21Z'  # c43f
+  by: agent  # c43f
+  actor: jgstern_agent  # c43f
+  clock: 4  # c43f
+  nonce: c43f  # c43f
+  set:  # c43f
+    status: done  # c43f
+- op: discuss  # 01f9
+  at: '2026-12-27T22:29:21Z'  # 01f9
+  by: agent  # 01f9
+  actor: jgstern_agent  # 01f9
+  clock: 5  # 01f9
+  nonce: 01f9  # 01f9
+  message: "Closed on its CLOSE WHEN line. PRs #2831, #2833 and #2834, on dev (the merge of #2834).\n\nEach condition, and what shows it:\n1. \"each bullet has a test through the command's entry point (including a refusal with no terminal)\": packages/hypergumbo-social/tests/test_vouch.py, 29 tests driving `cli.main`: the whole file after one question (test_a_yes_shows_the_rows_and_makes_the_file_the_reader_s_own); the numbered list with no id, and any unique prefix (test_with_no_id_it_lists_the_community_files_and_takes_a_number, test_any_start_of_the_id_that_names_one_file_works); --rows (test_rows_vouches_for_the_picked_rows_and_leaves_the_file_community); --lock, never the default (test_lock_is_never_the_default_and_keeps_a_withdrawn_file); unvouch and vouched (test_unvouch_makes_it_community_again_removes_picked_rows_and_unlocks, test_vouched_lists_every_installed_file_with_its_state); terminal only, no flag that answers (test_it_is_refused_where_no_person_is_at_a_terminal, test_there_is_no_flag_that_answers_for_the_person).\n2. \"wherever output prints a count in place of a community row's text, it prints the id inside the full command\": #2833. BEHAVIOUR, re-run on dev 7714ac25a with the installed command on the kept files of INV-naliv's repro: `hypergumbo verify-claims repo --claims claims.yaml` (exit 4) and `hypergumbo io-boundaries repo` (exit 0) both end their note with \"To see a pulled file's rows and vouch for it: `hypergumbo social vouch bbbbbbbb`.\"; the author's text appears 0 times. Tests: packages/hypergumbo-core/tests/test_vouch_hint.py (the command with its id; three spelled out then a count; no command for a reader without the package) and test_community_type_token.py::test_the_note_gives_the_whole_command_for_the_file_behind_the_token.\n3. \"the marker test for shared text still passes with a vouched and an unvouched file\": packages/hypergumbo-social/tests/test_shared_text_reaches_no_output.py, in the gates of #2831 and #2833.\n4. \"ADR-0069 says all of it\": the section \"Vouching is a command\" (#2834). My note of 2026-12-27 that the ADR already said it was wrong; corrected above.\n5. \"README text is proposed to the owner first\": the social README's vouch text is the text the owner approved for #2831.\n\nSWEPT for condition 2: the four messages that named the vouch command (the note under a type token, the withheld-grants note of verify-claims, the I/O overlay notice, the frameworks warning). NOT ASSERTED: that no other message prints a count in place of a community file's text without the command; I did not search for one beyond those four.\nRESIDUAL: a pulled file whose provenance line was deleted by hand is listed as community by `social vouched` and cannot be unvouched (INV-morid, fix in progress)."  # 01f9

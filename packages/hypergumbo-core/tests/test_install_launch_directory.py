@@ -23,7 +23,7 @@ functions seen launching are compared with every function under
 ``packages/*/src`` that names ``sys.executable``, so a launch added later is
 in this test or the test is red.
 """
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/extras.py, packages/hypergumbo-core/src/hypergumbo_core/commands/backends.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/build_grammars.py
 from __future__ import annotations
 
@@ -130,19 +130,19 @@ def _install_backend(monkeypatch: pytest.MonkeyPatch) -> None:
 _COMMANDS: dict[str, tuple[Callable[[pytest.MonkeyPatch], None], dict[str, int]]] = {
     "add-extras": (_add_extras, {
         "build_grammars.build_grammar": len(build_grammars.SOURCE_GRAMMARS),
-        "cli._install_embeddings_impl": 1,
-        "cli._fetch_embedding_models": 1,
+        "extras._install_embeddings_impl": 1,
+        "extras._fetch_embedding_models": 1,
     }),
     "remove-extras": (_remove_extras, {
-        "cli._uninstall_grammars": 1,
-        "cli._uninstall_embeddings_impl": 1,
+        "extras._uninstall_grammars": 1,
+        "extras._uninstall_embeddings_impl": 1,
     }),
     "install-embeddings": (_install_embeddings, {
-        "cli.cmd_install_embeddings": 1,
-        "cli._fetch_embedding_models": 1,
+        "extras.cmd_install_embeddings": 1,
+        "extras._fetch_embedding_models": 1,
     }),
     "uninstall-embeddings --all": (_uninstall_embeddings, {
-        "cli.cmd_uninstall_embeddings": 4,
+        "extras.cmd_uninstall_embeddings": 4,
     }),
     "install-backend": (_install_backend, {"backend_install.install_backend": 1}),
     "build-grammars": (_build_grammars, {
@@ -184,9 +184,23 @@ def _planted_module_ran(cmd: list[str], kwargs: dict[str, Any], typed_in: Path) 
     return marker.exists(), done.returncode
 
 
+#: A function of another package that starts this interpreter, and the test
+#: file of ITS package that plants a module and starts its launch. Driving it
+#: from here would make core's tests import that package, and core's tests run
+#: alone too. The entry is checked: the file exists and names the function.
+_DRIVEN_IN_THEIR_OWN_PACKAGE = {
+    "zones.run_own_dead_code":
+        "packages/hypergumbo-social/tests/test_social_launch_and_root.py",
+}
+
+
 def test_every_function_that_starts_this_interpreter_is_reached_by_a_command_below() -> None:
     reached = {name for _drive, functions in _COMMANDS.values() for name in functions}
-    assert reached == _functions_naming_this_interpreter()
+    for name, test_file in _DRIVEN_IN_THEIR_OWN_PACKAGE.items():
+        text = (REPO_ROOT / test_file).read_text(encoding="utf-8")
+        assert name.split(".")[-1] in text and "planted" in text, (name, test_file)
+    assert reached | set(_DRIVEN_IN_THEIR_OWN_PACKAGE) == _functions_naming_this_interpreter()
+    assert not reached & set(_DRIVEN_IN_THEIR_OWN_PACKAGE)
 
 
 @pytest.mark.parametrize("command", sorted(_COMMANDS))

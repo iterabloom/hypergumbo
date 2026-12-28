@@ -1,0 +1,21 @@
+- op: create  # 11ed
+  at: '2026-12-24T20:14:45Z'  # 11ed
+  by: agent  # 11ed
+  actor: jgstern_agent  # 11ed
+  clock: 1  # 11ed
+  nonce: 11ed  # 11ed
+  data:  # 11ed
+    kind: work_item  # 11ed
+    title: "A closed stdout or stderr makes every command exit 1 (stdout: with a traceback): _silence_broken_std_streams flushes None"  # 11ed
+    status: todo_hard  # 11ed
+    priority: 3  # 11ed
+    parent:  # 11ed
+    tags:  # 11ed
+    - cli  # 11ed
+    - error_handling  # 11ed
+    isbefore: []  # 11ed
+    duplicate_of: []  # 11ed
+    not_duplicate_of: []  # 11ed
+    pr_ref:  # 11ed
+    description: "REPRO (dev 1a305ce48, re-run 2026-12-24; S.json = a survey written with `survey --out`, NAME = a symbol in it):\n  bash -c 'hypergumbo search NAME --input S.json >&-'\n  -> Traceback ... cli.py line 876, in _silence_broken_std_streams: stream.flush()  AttributeError: 'NoneType' object has no attribute 'flush'; rc 1.\n  The same with `symbols --input S.json >&-`.\n  With stderr closed (2>&-) and stdout open: the 14 lines of the report are printed and rc is 1 (rc 0 with both open).\n  A refusal (`search NAME --input nosuch.json`) exits 2 with both streams open and 1 with stderr closed.\n  With stdin closed (<&-): rc 0.\n\nMECHANISM. Python sets sys.stdout or sys.stderr to None when its descriptor is closed at start. main() ends with _silence_broken_std_streams() (cli.py line 849), which flushes both streams and catches BrokenPipeError and OSError (its docstring also names ValueError for a closed stream); None is neither.\n\nEXTENT. Two commands tried (search, symbols); the failure is in main() after the command returned, so it does not depend on the command. Recorded on WI-kavaz, not re-checked: the helper has been there since 249704ee4. NOT CHECKED: a command that writes to --out with stdout closed.\n\nCLOSE WHEN: with stdout closed, and with stderr closed, a command exits with the code it would have had and prints no traceback; a test through main() for each stream.\n\nMoved from WI-kavaz at the owner's word (2026-12-24). Not queued."  # 11ed
+    fields: {}  # 11ed

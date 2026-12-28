@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The four type-checker backends with the REAL programs: installed by
-# `hypergumbo install-backend` on a machine that has no Node.js, no JDK and no
-# Rust, then asked about one small sample per language
+# The five type-checker backends with the REAL programs: installed by
+# `hypergumbo install-backend` on a machine that has no Node.js, no JDK, no
+# Rust and no Go, then asked about one small sample per language
 # (`scripts/check-installed-backends`).
 #
 # WHY. Every pull request tests the installer against stand-ins and the
 # backends against recorded output. Neither sees a pinned download that has
 # gone or changed, or a real program that no longer answers as recorded. This
-# is the one job that runs rust-analyzer and scip-typescript themselves;
+# is the one job that runs rust-analyzer, scip-typescript and scip-go themselves;
 # scip-python also has the self-map (full-suite.yml) and scip-java its
 # recording (scip-java.yml).
 #
@@ -22,7 +22,8 @@
 #
 # NETWORK, every host on ALLOWED_WEBSITES.md: the image; Debian's mirrors;
 # PyPI; nodejs.org and registry.npmjs.org; static.rust-lang.org; cdn.azul.com;
-# raw.githubusercontent.com (the coursier launcher); Maven Central.
+# raw.githubusercontent.com (the coursier launcher); Maven Central; go.dev and
+# dl.google.com (the Go release), proxy.golang.org and sum.golang.org.
 
 when:
   - event: cron
@@ -49,5 +50,5 @@ steps:
       # Debian's maven brings a JRE and no compiler, so the private JDK is used.
       - apt-get update && apt-get install -y --no-install-recommends maven
       - pip install --upgrade pip -c .ci/constraints.txt
-      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-java -e packages/hypergumbo-lang-rust-analyzer -c .ci/constraints.txt
+      - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-go -e packages/hypergumbo-lang-scip-java -e packages/hypergumbo-lang-rust-analyzer -c .ci/constraints.txt
       - python scripts/check-installed-backends

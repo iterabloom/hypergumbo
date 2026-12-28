@@ -55,10 +55,12 @@ only revoking the token removes the risk.
   value (step 5):
   - `.env` in this clone, and in any other clone or machine that uses the same
     token.
-  - The repository's CI secrets. GitHub Actions workflows read
-    `secrets.FORGEJO_TOKEN` (`tracker-ci.yml`, `nightly.yml`, `full-suite.yml`).
-    Check under Settings → Secrets and variables → Actions whether a secret there
-    holds the leaked value.
+  - The repository's CI secrets. No workflow in the tree reads the forge token
+    from a CI secret: `.github/workflows/release.yml` reads only `PYPI_TOKEN`,
+    and the Woodpecker pipelines only `badges_deploy_key`. A secret named
+    `FORGEJO_TOKEN` may still be stored from workflows that have been removed:
+    check under Settings → Secrets and variables → Actions whether a secret there
+    holds the leaked value, and delete it.
   - Any password manager entry.
 
 ## 2. Quiesce

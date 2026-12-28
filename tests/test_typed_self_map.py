@@ -364,7 +364,9 @@ def test_the_script_builds_the_map_the_scheduled_step_builds() -> None:
         f"the scheduled step's environment changed ({sorted(stated)}): give the script the same"
     for name, value in stated.items():
         assert f"{name}={value} " in script, name
-    assert re.search(r"^      - python -m hypergumbo_core run \. --out /tmp/self-tree\.json$",
+    # One line of a block that keeps the exit code, to record a stop for low
+    # memory (exit 75) before the step fails.
+    assert re.search(r"^        python -m hypergumbo_core run \. --out /tmp/self-tree\.json \|\| rc=\$\?$",
                      step, re.M), "the scheduled step's build command changed"
     assert re.search(r'"\$PY" -m hypergumbo_core run \. --out "\$MAP" > ', script)
 

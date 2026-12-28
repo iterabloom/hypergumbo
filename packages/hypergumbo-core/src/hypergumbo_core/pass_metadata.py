@@ -34,11 +34,12 @@ today, but the introspection is correct by construction for any future one.
 Discovery prerequisite
 ----------------------
 Analyzers self-register via entry-points (triggered here by :func:`ensure_discovered`);
-linkers register as an import side-effect of ``hypergumbo_core.cli`` (its bulk
-``import … as _x_linker`` block). The finalize caller lives in ``cli``, so both registries
+linkers register as an import side-effect of ``hypergumbo_core.all_linkers`` (its bulk
+``import … as _x_linker`` block), which ``commands.survey`` and ``cli`` import. The
+finalize caller lives in ``commands.survey``, so both registries
 are fully populated by the time this runs in production. Tests that call this directly must
 import ``cli`` first (see ``test_pass_metadata.py``). This module deliberately does **not**
-import ``cli`` (that would be circular: cli → finalize → pass_metadata).
+import ``cli`` (that would be circular: cli → commands.survey → finalize → pass_metadata).
 """
 from __future__ import annotations
 
@@ -53,11 +54,11 @@ from .linkers.registry import RegisteredLinker, get_all_linkers
 # (pass_id, defining module). Their pass_version is the module's code-hash.
 GAP_PASSES: list[tuple[str, str]] = [
     ("orchestrator_file_symbol_synthesis", "hypergumbo_core.analyze.all_analyzers"),
-    ("boundary_external_symbol_synthesis", "hypergumbo_core.cli"),
+    ("boundary_external_symbol_synthesis", "hypergumbo_core.commands.survey"),
     ("enclosure-linker", "hypergumbo_core.linkers.registry"),
     # WI-tufil: the two route-materialization post-passes (see catalog.py
     # _BUILTIN_PIPELINE_PASS_IDS). Both are defined in framework_patterns and
-    # emit a real AnalysisRun from cli.run_behavior_map.
+    # emit a real AnalysisRun from commands.survey.run_behavior_map.
     ("route-materializer", "hypergumbo_core.framework_patterns"),
     ("framework-patterns", "hypergumbo_core.framework_patterns"),
     ("django-cbv-method-expander", "hypergumbo_core.framework_patterns"),
@@ -113,7 +114,7 @@ def build_pass_metadata() -> PassMetadataLookup:
     """Build the per-pass metadata lookup from the live analyzer + linker registries.
 
     Auto-discovers analyzers (via :func:`ensure_discovered`) and linkers (assumed already
-    registered by the ``cli`` import side-effect), then adds the :data:`GAP_PASSES`.
+    registered by the ``all_linkers`` import side-effect), then adds the :data:`GAP_PASSES`.
     """
     ensure_discovered()
     toolchain = _get_python_toolchain()

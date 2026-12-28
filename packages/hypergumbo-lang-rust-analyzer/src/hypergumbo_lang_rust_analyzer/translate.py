@@ -76,6 +76,21 @@ shim cannot do on its own:
    backend, where the tree-sitter analyzer would emit an ``:unresolved``
    one (WI-gojum).
 
+5. **The site table.** What the backend does say of such a call is in the
+   table :func:`site_table` builds when the caller asks for one: per
+   Document, per token, what the index references there. A token that
+   references a record of the workspace says which, and the site-resolution
+   linker binds the tree-sitter analyzer's unresolved call at that token to
+   it. A token that references a member of the standard library or of a
+   dependency says the module and the name a call of it is written against
+   (``std::collections::HashMap`` and ``insert``), and the merge pass gives
+   that module to the analyzer's call when the analyzer wrote none
+   (ADR-0057 section 15.8). Which module a symbol is given, and when it is
+   given none, is ``library_names``'s rule: a primitive, a prelude name, or
+   a path some ``use`` declaration of the workspace writes. Positions need
+   no conversion: rust-analyzer counts columns in UTF-8 bytes, as the
+   analyzer's ``callee_token`` does.
+
 Why This Design
 ---------------
 rust-analyzer leaves ``SymbolInformation.relationships`` empty
@@ -101,20 +116,23 @@ does abort the translate.
 from __future__ import annotations
 
 import dataclasses
-from typing import Callable, Iterable, List, Optional
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from hypergumbo_core.analyze.base import make_symbol_id
 from hypergumbo_core.ir import Edge, Symbol
-from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.edges import scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols
+from hypergumbo_core.scip.read import read_index
 from hypergumbo_core.scip.resolve import MonikerResolver
+from hypergumbo_core.scip.sites import LibraryTarget, SiteTable, site_references
 from hypergumbo_lang_mainstream.rust_scip import (
     compute_rust_stable_id_from_source,
+    rust_use_paths,
 )
 
 from .crate_units import crate_owners, same_crate
+from .library_names import GLOB_PRELUDES, Member, WrittenPaths, member, module_of
 
 
 SourceReader = Callable[[str], Optional[bytes]]
@@ -222,11 +240,16 @@ def translate_scip_to_hg(
     *,
     run_id: str = "",
     log: Optional[Callable[[str], None]] = None,
+    sites: Optional[SiteTable] = None,
 ) -> tuple[List[Symbol], List[Edge]]:
     """Parse *scip_bytes* and return ``(symbols, edges)`` with parity.
 
     ``log`` receives one line when edge endpoints were refused as ambiguous
     (INV-sipod; :class:`~hypergumbo_core.scip.resolve.MonikerResolver`).
+
+    ``sites``, when given, is filled with the index's site table
+    (:func:`site_table`): what each token references, in the workspace or
+    outside it.
 
     The three core SCIP shim passes, the kind refinement and the parity
     pass run in order:
@@ -246,8 +269,7 @@ def translate_scip_to_hg(
     the raw signal and ``deduplicate_edges`` is the only place the
     dedup rule lives).
     """
-    index = scip_pb2.Index()
-    index.ParseFromString(scip_bytes)
+    index = read_index(scip_bytes)
     symbols = reassign_rust_stable_ids(
         refine_rust_kinds(scip_index_to_symbols(index)), source_reader,
     )
@@ -296,12 +318,10 @@ def translate_scip_to_hg(
     # ``None`` still tells the shim to skip the edge: a symbol no record
     # carries is external (a dependency / stdlib symbol, absent from the Symbol
     # set), and an ambiguous one is refused and counted.
-    resolve = MonikerResolver(
-        symbols,
-        same_unit=same_crate(
-            crate_owners(index, lambda p: _read_source(source_reader, p)),
-        ),
+    same_unit = same_crate(
+        crate_owners(index, lambda p: _read_source(source_reader, p)),
     )
+    resolve = MonikerResolver(symbols, same_unit=same_unit)
 
     edges: List[Edge] = []
     edges.extend(
@@ -310,7 +330,78 @@ def translate_scip_to_hg(
     edges.extend(
         scip_index_to_call_edges(index, run_id=run_id, resolve_symbol=resolve)
     )
+    if sites is not None:
+        # A resolver of its own: the edges' resolver counts what it refused,
+        # and the report says how many edge endpoints that was.
+        sites.update(site_table(
+            index, symbols, MonikerResolver(symbols, same_unit=same_unit),
+            source_reader, run_id,
+        ))
     report = resolve.ambiguity_report()
     if report is not None and log is not None:
         log(report)
     return symbols, edges
+
+
+def _token_position(_document: str, line: int, column: int) -> Tuple[int, int]:
+    """A token's start as the syntax analyzer states it: the line 1-indexed,
+    the column in UTF-8 bytes. rust-analyzer counts columns in UTF-8 bytes
+    (``position_encoding`` 1 on every Document), so only the line moves."""
+    return line + 1, column
+
+
+def site_table(
+    index: "object", symbols: Sequence[Symbol], record_id: MonikerResolver,
+    source_reader: SourceReader, run_id: str,
+) -> SiteTable:
+    """The site table of ``index`` (``hypergumbo_core.scip.sites``).
+
+    A token that references a record of the workspace says which. A token
+    whose every symbol is outside the workspace says the module and the name
+    a call of it is written against, when all of them name one and the same
+    (``library_names``); a symbol the workspace defines but the resolver
+    refused as ambiguous makes the token say nothing.
+
+    The use tables the library names are read through come from the files
+    themselves (``source_reader``), one parse per Document; a file that
+    cannot be read contributes no table.
+    """
+    record_by_id = {symbol.id: symbol for symbol in symbols}
+
+    def record_of(moniker: str, document: str) -> Optional[Symbol]:
+        found = record_id(moniker, document)
+        return record_by_id.get(found) if found is not None else None
+
+    tables: Dict[str, Dict[str, str]] = {}
+    for document in index.documents:  # type: ignore[attr-defined]
+        source = _read_source(source_reader, document.relative_path)
+        if source is None:
+            continue
+        table, globs = rust_use_paths(source)
+        for glob in globs:
+            for name, path in GLOB_PRELUDES.get(glob, {}).items():
+                table.setdefault(name, path)
+        tables[document.relative_path] = table
+    written = WrittenPaths(tables)
+    members: Dict[str, Optional[Member]] = {}
+
+    def library_of(
+        document: str, _token: Tuple[int, int], scip_symbols: Sequence[str],
+    ) -> Optional[LibraryTarget]:
+        named = set()
+        for scip_symbol in scip_symbols:
+            if scip_symbol not in members:
+                members[scip_symbol] = (
+                    None if record_id.defines(scip_symbol) else member(scip_symbol))
+            found = members[scip_symbol]
+            module = module_of(found, document, written) if found is not None else None
+            if found is None or module is None:
+                return None
+            named.add((module, found.name))
+        if len(named) != 1:
+            return None
+        (module, name), = named
+        return LibraryTarget(module=module, name=name, run_id=run_id)
+
+    return site_references(
+        index, record_of=record_of, site_position=_token_position, library_of=library_of)

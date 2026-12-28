@@ -1,0 +1,56 @@
+- op: create  # 1bea
+  at: '2026-12-28T04:20:08Z'  # 1bea
+  by: agent  # 1bea
+  actor: jgstern_agent  # 1bea
+  clock: 1  # 1bea
+  nonce: 1bea  # 1bea
+  data:  # 1bea
+    kind: work_item  # 1bea
+    title: "A script decides whether a CI step starts at once or waits for marker files, from the machine's memory"  # 1bea
+    status: todo_hard  # 1bea
+    priority: 2  # 1bea
+    parent:  # 1bea
+    tags:  # 1bea
+    - ci_infrastructure  # 1bea
+    - full_suite  # 1bea
+    isbefore: []  # 1bea
+    duplicate_of: []  # 1bea
+    not_duplicate_of: []  # 1bea
+    pr_ref:  # 1bea
+    description: "SOURCE: the owner's brief /tmp/ci-brief.txt (2026-12-28; copied to ~/hypergumbo_lab_notebook/ci_brief_12282026.txt), queued by the owner (\"yes trackerize and queue please\"). GOAL OF THE WHOLE: .woodpecker/full-suite.yml adapts to the machine it lands on: about 17 minutes on a 56 GB, 16-thread agent, and exactly as today on ci-runner (16 GB, 8 cores). No agent labels: any agent may take it. BACKGROUND (the owner's measurement, 2026-12-27): on a mini the run took 29:50; the critical path is setup, then self-claims-gate (14:37), then self-tree-validation (14:06), both mostly single-core. self-tree-validation uses nothing the other two produce: it waits for test-all-packages and self-claims-gate only so its ~10 GB scip-python map does not run beside the pytest workers in 16 GB (the comment above the step says so).\n\nTHIS ITEM: a script (not shell inside the YAML) that a CI step runs first to decide whether to start at once or wait. It reads available memory (the cgroup limit if one is set, else MemAvailable). At 46 GB or more it returns at once. Below that it waits until each named marker file exists, polling. It logs which path it took (\"enough memory: running in parallel\" or \"waiting for tests and claims check\") and the figures it saw. It has a timeout (the brief: e.g. 60 minutes) that ends with a clear message.\n\nAMENDMENTS FROM THE REVIEW OF THE BRIEF (the agent's, told to the owner before this was queued; the owner may strike any):\n (1) A timeout must not turn the scheduled run red by itself: a red scheduled run blocks every auto-pr merge. An EXIT trap does not fire when a step is OOM-killed, cancelled or never starts (build-grammars failing skips both). On timeout: read memory again and proceed if there is room; fail only if there is not, naming the marker that is missing.\n (2) Decide on the machine's TOTAL memory as well as what is free: at the start the test step is still installing, so \"available\" is optimistic, and nothing reserves it (two workflows on one agent would both read \"enough\"). Say in the file how the threshold is derived (map ~10 GB, one pytest worker per core, the plain claims map ~4 GB) and how many workflows an agent runs at once.\n (3) cgroup v2 says \"max\" and v1 a very large number for \"no limit\": both read as no limit. In a container MemAvailable is the host's figure (wanted here; say so in a comment).\n (4) Tests with fake memory files, fake markers and a fake clock: each path, the timeout with and without room, a missing cgroup file, both cgroup versions.\n\nCLOSE WHEN: the script exists with tests for every path above and 100% of its lines run by them, and it is not yet called from any workflow (the wiring is its own item)."  # 1bea
+    fields: {}  # 1bea
+- op: update  # 4158
+  at: '2026-12-28T04:20:45Z'  # 4158
+  by: agent  # 4158
+  actor: jgstern_agent  # 4158
+  clock: 2  # 4158
+  nonce: '4158'  # 4158
+  set: {}  # 4158
+  add:  # 4158
+    isbefore: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # 4158
+- op: update  # e631
+  at: '2026-12-28T04:42:43Z'  # e631
+  by: agent  # e631
+  actor: jgstern_agent  # e631
+  clock: 3  # e631
+  nonce: e631  # e631
+  set: {}  # e631
+  remove:  # e631
+    isbefore: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # e631
+- op: update  # 3d72
+  at: '2026-12-28T04:42:43Z'  # 3d72
+  by: agent  # 3d72
+  actor: jgstern_agent  # 3d72
+  clock: 4  # 3d72
+  nonce: 3d72  # 3d72
+  set:  # 3d72
+    status: wont_do  # 3d72
+  add:  # 3d72
+    duplicate_of: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # 3d72
+- op: discuss  # 84f8
+  at: '2026-12-28T04:42:43Z'  # 84f8
+  by: agent  # 84f8
+  actor: jgstern_agent  # 84f8
+  clock: 5  # 84f8
+  nonce: 84f8  # 84f8
+  message: "Folded into WI-zumon at the owner's word (2026-12-28, \"one\"): this item's text is in that item's description. Nothing here was built."  # 84f8

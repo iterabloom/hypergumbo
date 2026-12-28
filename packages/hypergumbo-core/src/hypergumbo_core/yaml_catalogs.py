@@ -51,17 +51,33 @@ an "internal error" with exit 1, which ``verify-claims`` reserves for
 ``violated``. :func:`read_catalogue_yaml` is the parse-and-shape check the
 loaders share, so the message a reader gets names the file the same way in
 every family.
+
+A community file's own words are not in the refusal. A file that declares
+``provenance: community`` was written by somebody the reader may never have
+heard of, and a refusal is output that people and agents read. The loaders
+quote what they refuse (an unknown key, a bad value, the line a YAML error
+points at), which for such a file prints a stranger's text on stderr of every
+command that loads the family. So each loader reads a file's rows inside
+:func:`unquoted_if_community`, which replaces any refusal raised for a
+community file by one built from the file's path and the kind of failure, and
+:func:`read_catalogue_yaml` does the same for a file that does not parse,
+going by the text (:func:`text_declares_community`), since there is no parsed
+value to ask. The user's own files, and files with no provenance line, are
+quoted as before: removing that line is how a reader says a file is theirs.
 """
 
 from __future__ import annotations
 
 import copy
+import datetime
 import os
+import re
 import threading
 from collections import OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import yaml
 
@@ -327,6 +343,22 @@ def declares_builtin(data: object) -> bool:
     return isinstance(data, dict) and data.get("provenance") == PROVENANCE_BUILTIN
 
 
+#: What a community file says once its reader has vouched for it with a
+#: command (``hypergumbo social vouch`` writes it). TRUSTED LIKE THE READER'S
+#: OWN: every loader asks :func:`declares_community`, which this value does
+#: not satisfy, so its rows replace and grant as the reader's own rows do. It
+#: differs from a file with no provenance line in one place, the frameworks
+#: loader, which ADDS a vouched file's rows to the definition where the
+#: reader's own file replaces it whole (``framework_patterns``): the file
+#: came from someone else and holds a few rows, not a definition.
+PROVENANCE_VOUCHED = "vouched"
+
+
+def declares_vouched(data: object) -> bool:
+    """True when a parsed catalogue file declares ``provenance: vouched``."""
+    return isinstance(data, dict) and data.get("provenance") == PROVENANCE_VOUCHED
+
+
 def declares_community(data: object) -> bool:
     """True when a parsed catalogue file declares ``provenance: community``.
 
@@ -334,6 +366,73 @@ def declares_community(data: object) -> bool:
     2), so the loaders that merge by key ask this of each shipped file.
     """
     return isinstance(data, dict) and data.get("provenance") == PROVENANCE_COMMUNITY
+
+
+#: Every value a catalogue file's ``provenance:`` line may hold.
+KNOWN_PROVENANCE: tuple[str, ...] = (
+    PROVENANCE_BUILTIN, PROVENANCE_COMMUNITY, PROVENANCE_VOUCHED)
+
+
+def refuse_unknown_provenance(
+    data: object, path: object, *, what: str = "catalogue file",
+    error: "type[CatalogueError] | None" = None,
+) -> None:
+    """Refuse a parsed catalogue file whose ``provenance:`` value is not known.
+
+    THE LINE FAILS CLOSED. The predicates above compare with one exact word
+    each, and a file in the reader's folder is asked only
+    :func:`declares_community`: any other value means "the reader's own", whose
+    rows replace shipped rows, grant completeness and can make a verdict
+    cleaner. So a misspelled ``community`` would hand a stranger's file the
+    trust the line exists to withhold, with nothing said. A file with the key
+    and a value outside :data:`KNOWN_PROVENANCE` (a string not on the list, or
+    no string at all) is refused instead, in every family, wherever it sits.
+
+    The message names the file and the words allowed and holds none of the
+    line: what stands there is the file author's text, and the author of such
+    a file is not known to be the reader. A file with no line is untouched.
+    """
+    if not isinstance(data, dict) or "provenance" not in data:
+        return
+    value = data["provenance"]
+    if isinstance(value, str) and value in KNOWN_PROVENANCE:
+        return
+    raise (error or CatalogueError)(
+        f"{what} {path}: its `provenance:` line holds a value hypergumbo does "
+        f"not know (the values are {', '.join(KNOWN_PROVENANCE)}), so the file "
+        "is not read. Write `community` for rows you do not vouch for, or "
+        "delete the line if the file is your own. The value is not quoted "
+        "here: open the file to see it."
+    )
+
+
+#: What stands in for a ``retrieved:`` value that is not a calendar day.
+NOT_A_DATE = "not a date"
+
+_ISO_DAY = re.compile(r"\A[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
+
+
+def displayed_retrieved(value: object, missing: str = "undated") -> str:
+    """How a catalogue file's ``retrieved:`` value is shown: as a day, or not at all.
+
+    The value is the file author's, no loader checks its shape, and a run
+    prints it whether or not a row of the file matched anything: for a file
+    that declares ``provenance: community`` that is text from a stranger in
+    output people and agents read. So only a calendar day is shown: a YAML
+    date, or a string of the form ``YYYY-MM-DD`` in ASCII digits and nothing
+    else. A value that is absent or empty is ``missing``. Anything else (other
+    text, a number, a list or mapping, which ``str()`` would expand alias by
+    alias) is :data:`NOT_A_DATE`, a fixed phrase that holds none of it.
+    """
+    if value is None or value == "":
+        return missing
+    if isinstance(value, datetime.datetime):
+        return value.date().isoformat()
+    if isinstance(value, datetime.date):
+        return value.isoformat()
+    if isinstance(value, str) and _ISO_DAY.match(value):
+        return value
+    return NOT_A_DATE
 
 
 class CatalogueError(Exception):
@@ -345,6 +444,61 @@ class CatalogueError(Exception):
     never ``violated`` (1) and, for ``verify-claims``, never ``inconclusive``
     (4).
     """
+
+
+#: What a refusal says in place of a community file's own words.
+COMMUNITY_TEXT_WITHHELD = (
+    "The file declares provenance: community, so its own words are not quoted "
+    "here: open it to see what is wrong, or remove it."
+)
+
+_COMMUNITY_LINE = re.compile(
+    r"""^provenance:[ \t]*(?P<q>['"]?)community(?P=q)[ \t]*(?:#.*)?$""", re.MULTILINE)
+
+#: What a loader can raise on a file whose rows are the wrong shape. ``re.error``
+#: is not a ``ValueError``: a pattern that does not compile reached the CLI as
+#: an internal error, quoting the pattern.
+LOAD_FAILURES: "tuple[type[Exception], ...]" = (
+    KeyError, TypeError, ValueError, AttributeError, re.error)
+
+#: Those, and a loader's own refusal: what :func:`unquoted_if_community` replaces.
+_REPLACED: "tuple[type[Exception], ...]" = (CatalogueError, *LOAD_FAILURES)
+
+
+def text_declares_community(text: str) -> bool:
+    """Whether a file's TEXT has a top-level ``provenance: community`` line.
+
+    For a file that does not parse, where there is no value to hand
+    :func:`declares_community`. It errs toward not quoting: a line that only
+    looks like the declaration (inside a block scalar, say) withholds the
+    quoted line of an error and changes nothing else."""
+    return _COMMUNITY_LINE.search(text) is not None
+
+
+@contextmanager
+def unquoted_if_community(
+    path: Path, data: object, *, what: str = "catalogue file",
+    error: "type[CatalogueError]" = CatalogueError,
+) -> "Iterator[None]":
+    """Read one parsed catalogue file's rows inside this.
+
+    For a file that declares ``provenance: community``, any refusal
+    (:class:`CatalogueError`) and any of :data:`LOAD_FAILURES` raised inside
+    is replaced by ``error`` naming ``path`` and the failure's type, with no
+    word of the file and no chained exception (whose message would carry
+    them). For any other file nothing changes: the refusal passes as raised,
+    quoting what it refuses.
+    """
+    if not declares_community(data):
+        yield
+        return
+    try:
+        yield
+    except _REPLACED as exc:
+        raise error(
+            f"{what} {path} was refused ({type(exc).__name__}). "
+            + COMMUNITY_TEXT_WITHHELD
+        ) from None
 
 
 def reject_unknown_keys(
@@ -464,10 +618,20 @@ def read_catalogue_yaml(
     as-is, for a question (``declares_community``) that has an answer for any
     shape and leaves the shape to the real load.
     """
+    text = path.read_text(encoding="utf-8")
     try:
-        data = safe_load_once(path.read_text(encoding="utf-8"))
+        data = safe_load_once(text)
     except yaml.YAMLError as exc:
+        if text_declares_community(text):
+            mark = getattr(exc, "problem_mark", None)
+            where = (f" at line {mark.line + 1}, column {mark.column + 1}"
+                     if mark is not None else "")
+            raise error(
+                f"could not parse {what} {path}: not valid YAML{where}. "
+                + COMMUNITY_TEXT_WITHHELD
+            ) from None
         raise error(f"could not parse {what} {path}: {exc}") from exc
+    refuse_unknown_provenance(data, path, what=what, error=error)
     if not mapping:
         return data
     if data is None:

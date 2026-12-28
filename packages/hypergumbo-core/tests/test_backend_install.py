@@ -48,6 +48,12 @@ def archive(**members: "str | None") -> bytes:
     return out.getvalue()
 
 
+def go_modules() -> "dict[tuple[str, str], str]":
+    """The shipped lock's modules, each with its hash (none has a capital letter to escape)."""
+    return {(module, version): digest for module, version, digest in (
+        line.split() for line in bi._lock("scip-go-0.2.10.sum").splitlines())}
+
+
 class World:
     """The machine: what is on PATH, what each URL serves, and what was run."""
 
@@ -58,6 +64,8 @@ class World:
         self.answers: "dict[str, str]" = {}
         self.fails: "dict[str, str]" = {}
         self.jar = b"a jar"
+        #: What ``go install`` downloads: (module, version) as the cache spells them -> hash.
+        self.modules: "dict[tuple[str, str], str]" = go_modules()
         self.bin = tmp_path / "usr-bin"
         self.bin.mkdir()
         self.said: "list[str]" = []
@@ -98,6 +106,14 @@ class World:
         if name == "coursier":
             (Path(env["COURSIER_CACHE"]) / "maven").mkdir(parents=True)
             (Path(env["COURSIER_CACHE"]) / "maven" / "lib.jar").write_bytes(self.jar)
+        if name == "go" and argv[1] == "install":
+            for (module, version), digest in self.modules.items():
+                kept = Path(env["GOMODCACHE"]) / "cache" / "download" / module / "@v"
+                kept.mkdir(parents=True, exist_ok=True)
+                (kept / f"{version}.ziphash").write_text(digest)
+            Path(env["GOCACHE"]).mkdir()
+            Path(env["GOBIN"]).mkdir()
+            (Path(env["GOBIN"]) / "scip-go").write_text("built")
         return subprocess.CompletedProcess(argv, 0, self.answers.get(argv[0], f"{name} 22.23.5"), "")
 
     def halves(self, package: bool, program: "list[bool]") -> None:
@@ -172,7 +188,7 @@ def test_no_network_is_a_failure_with_the_address(world: World) -> None:
 def test_a_system_nothing_is_built_for_is_not_a_failure(world: World) -> None:
     world.monkeypatch.setattr(bi, "machine", lambda: None)
     world.halves(True, [False])
-    for name, needs in (("scip-python", "Node.js 18"), ("scip-java", "a JDK, 17"), ("rust-analyzer", "needs Rust")):
+    for name, needs in (("scip-python", "Node.js 18"), ("scip-go", "Go 1.26 or newer"), ("scip-java", "a JDK, 17"), ("rust-analyzer", "needs Rust")):
         with pytest.raises(bi.CannotInstall, match=needs):
             bi.install_backend(name, world.said.append)
 
@@ -227,6 +243,121 @@ def test_a_library_that_is_not_the_pinned_one_is_refused(world: World, tmp_path:
         (cache / "lib.jar").write_bytes(jar)
     with pytest.raises(bi.InstallFailed, match=says):
         bi._check_jars(cache)
+
+
+def serve_go(world: World) -> None:
+    """The archive Go publishes, in small: its top directory is ``go/``."""
+    platform_name, _ = bi._GO_SHA256["linux-x64"]
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tf:
+        for name in ("go/bin/go", "go/src/fmt/print.go"):
+            info = tarfile.TarInfo(name)
+            info.mode, info.size = 0o755, 2
+            tf.addfile(info, io.BytesIO(b"go"))
+    digest = world.serve(f"https://go.dev/dl/go{bi.GO_VERSION}.{platform_name}.tar.gz", out.getvalue())
+    world.monkeypatch.setitem(bi._GO_SHA256, "linux-x64", (platform_name, digest))
+
+
+def test_scip_go_is_built_with_the_users_go_from_the_pinned_modules_alone(world: World) -> None:
+    world.has(go="go version go1.26.0 linux/amd64")
+    for name in [name for name in os.environ if name.startswith(("GO", "CGO"))]:
+        world.monkeypatch.delenv(name)  # this machine's own Go settings
+    world.monkeypatch.setenv("GOFLAGS", "-mod=mod")
+    world.monkeypatch.setenv("GOPROXY", "direct")
+    # Settings that would build for another machine or fetch from elsewhere.
+    for name, value in (("GOOS", "windows"), ("GOROOT", "/opt/old-go"), ("GOPRIVATE", "*"),
+                        ("GONOPROXY", "github.com/*"), ("GO111MODULE", "off"), ("CGO_CFLAGS", "-O0"),
+                        ("GO_EXTLINK_ENABLED", "1")):
+        world.monkeypatch.setenv(name, value)
+    world.monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/k.json")  # no setting of Go's
+    world.halves(True, [False, True])
+    bi.install_backend("scip-go", world.said.append)
+    root = backend_tools_root()
+    home = root / "scip-go"
+    assert world.commands == [
+        [str(world.bin / "go"), "version"],
+        [str(world.bin / "go"), "install", "github.com/scip-code/scip-go/cmd/scip-go@v0.2.10"]]
+    asked, env = world.environments
+    assert env.pop("GOOGLE_APPLICATION_CREDENTIALS") == "/k.json"
+    assert {name: value for name, value in env.items() if name.startswith(("GO", "CGO"))} == {
+        "GOBIN": str(home / "bin"), "GOMODCACHE": str(home / "mod"), "GOCACHE": str(home / "build"),
+        "GOPATH": str(home / "gopath"), "GOFLAGS": "-modcacherw", "GOPROXY": "https://proxy.golang.org",
+        "GOSUMDB": "sum.golang.org", "GOTOOLCHAIN": "local", "GOENV": "off", "CGO_ENABLED": "0",
+        "GOTELEMETRY": "off"}
+    assert asked["GOTOOLCHAIN"] == "local" and asked["GOENV"] == "off", "asked as it is then used"
+    assert env["PATH"].split(os.pathsep)[0] == str(world.bin)
+    assert not (home / "build").exists(), "the compiler's cache is of no use after the build"
+    starter = (root / "bin" / "scip-go").read_text()
+    assert f'export PATH={world.bin}:"$PATH"' in starter and f'exec {home / "bin" / "scip-go"} "$@"' in starter
+    assert not (root / "go").exists() and not (root / "bin" / "go").exists(), "the user's Go is used"
+
+
+@pytest.mark.parametrize("version", [
+    None, "go version go1.25.9 linux/amd64", "go version devel go1.28-0f3ab1c Thu Dec 3 linux/amd64",
+    "go version go1.26rc1 linux/amd64",
+])
+def test_a_missing_or_old_go_gets_a_private_one(world: World, version: "str | None") -> None:
+    if version:
+        world.has(go=version)
+    serve_go(world)
+    world.halves(True, [False, True])
+    bi.install_backend("scip-go", world.said.append)
+    root = backend_tools_root()
+    private = root / "go" / "bin"
+    assert (private / "go").read_text() == "go" and os.access(private / "go", os.X_OK)
+    assert (root / "go" / "src" / "fmt" / "print.go").exists()
+    assert world.commands[-1][:2] == [str(private / "go"), "install"]
+    assert world.environments[-1]["PATH"].split(os.pathsep)[0] == str(private)
+    assert (root / "bin" / "go").exists(), "scip-go's probe looks for go itself"
+    assert any("Downloading Go" in line for line in world.said)
+    # Asked again, the private copy that answers with the pinned version is used again.
+    world.served.clear()
+    world.answers[str(private / "go")] = f"go version go{bi.GO_VERSION} linux/amd64"
+    assert bi._go(world.said.append) == private
+
+
+def test_a_private_go_of_another_version_is_replaced(world: World) -> None:
+    """Its starter is found on hypergumbo's own ``PATH`` entry and is not the user's Go."""
+    serve_go(world)
+    root = backend_tools_root()
+    for path in (root / "go" / "bin" / "go", root / "bin" / "go"):
+        path.parent.mkdir(parents=True)
+        path.write_text("older")
+        path.chmod(0o755)
+        world.answers[str(path)] = "go version go1.26.3 linux/amd64"
+    assert bi._go(world.said.append) == root / "go" / "bin"
+    assert (root / "go" / "bin" / "go").read_text() == "go"
+
+
+def test_go_modules_other_than_the_pinned_ones_are_refused(world: World) -> None:
+    """Another hash, one more module and one missing are each named, and nothing starts the program."""
+    world.has(go="go version go1.27.5 linux/amd64")
+    world.halves(True, [False])
+    whole = go_modules()
+    kong = ("github.com/alecthomas/kong", "v1.17.0")
+    for modules, named in (
+        ({**whole, kong: "h1:other"}, r": github.com/alecthomas/kong v1.17.0$"),
+        # The cache writes a capital letter as `!` and its small letter.
+        ({**whole, ("github.com/!burnt!sushi/toml", "v1.0.0-!r!c1"): "h1:x"}, r": github.com/BurntSushi/toml v1.0.0-RC1$"),
+        ({key: digest for key, digest in whole.items() if key != kong}, r": github.com/alecthomas/kong v1.17.0$"),
+        (dict.fromkeys(whole, "h1:x"), r"expects: ([^,]+, ){4}[^,]+$"),
+        ({}, "none was downloaded"),
+    ):
+        world.modules = modules
+        with pytest.raises(bi.InstallFailed, match=named):
+            bi.install_backend("scip-go", world.said.append)
+        assert not (backend_tools_root() / "bin" / "scip-go").exists()
+
+
+def test_the_lock_folder_holds_one_lock_per_backend_that_needs_one() -> None:
+    folder = Path(bi.__file__).parent / "backend_locks"
+    assert sorted(path.name for path in folder.iterdir()) == [
+        "scip-go-0.2.10.sum", "scip-java-0.14.2.sha256", "scip-python.lock.json", "scip-typescript.lock.json"]
+    from hypergumbo_core.scip_go_install import SCIP_GO_MODULE, SCIP_GO_PINNED_VERSION
+
+    modules = go_modules()
+    assert len(modules) == 10 and (SCIP_GO_MODULE, f"v{SCIP_GO_PINNED_VERSION}") in modules
+    assert all(digest.startswith("h1:") for digest in modules.values())
 
 
 def rust_manifest(**hashes: str) -> str:
@@ -324,15 +455,17 @@ def test_a_program_that_fails_is_quoted_and_one_that_does_not_answer_is_said(wor
 def test_remove_takes_only_what_was_installed_here(world: World) -> None:
     root = backend_tools_root()
     assert bi.remove_backend("scip-python") is False
-    for name in ("scip-python", "scip-typescript", "scip-java", "node", "jdk"):
+    for name in ("scip-python", "scip-typescript", "scip-go", "scip-java", "node", "go", "jdk"):
         (root / name).mkdir(parents=True)
     (root / "bin").mkdir()
-    for name in ("scip-python", "scip-typescript", "scip-java"):
+    for name in ("scip-python", "scip-typescript", "scip-go", "scip-java", "go"):
         backend_tools_write(root / "bin" / name, b"", executable=True)
     assert bi.remove_backend("scip-python")
     assert (root / "node").exists(), "scip-typescript still uses it"
     assert bi.remove_backend("scip-typescript")
-    assert not (root / "node").exists() and (root / "jdk").exists()
+    assert not (root / "node").exists() and (root / "jdk").exists() and (root / "go").exists()
+    assert bi.remove_backend("scip-go")
+    assert not (root / "go").exists() and not (root / "bin" / "go").exists(), "nothing else uses Go"
     assert bi.remove_backend("scip-java")
     assert not root.exists(), "the last one takes the folder with it"
 

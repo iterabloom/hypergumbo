@@ -57,7 +57,7 @@ Y.Doc
     projection (§2).
 - **The stealth tier is not projected.** Stealth items are gitignored and
   "never leave the machine" (ADR-0013). The serve frontend exists to be reached
-  from a phone over Tor (ADR-0019 Part A), so a doc that contains stealth items
+  from a phone over the onion router (ADR-0019 Part A), so a doc that contains stealth items
   would carry them off the machine.
 
 ### 2. Authority: the ops log wins, and a live edit becomes real only as an op

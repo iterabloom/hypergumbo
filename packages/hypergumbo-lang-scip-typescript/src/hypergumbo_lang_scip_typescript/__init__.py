@@ -2,7 +2,7 @@
 """Hypergumbo SCIP-backed TypeScript and JavaScript analyzer (scip-typescript).
 
 The third optional fidelity backend, the second that executes nothing from
-the analysed repository, and the one that is on by default when its binary
+the analysed repository, and one that is on by default when its binary
 is installed. Its parts mirror ``hypergumbo_lang_scip_python``:
 
 - ``invoke.py`` finds the projects to index (the repository's own
@@ -29,7 +29,7 @@ from hypergumbo_lang_scip_typescript.invoke import (
 )
 from hypergumbo_lang_scip_typescript.translate import translate_scip_typescript_to_hg
 
-__version__ = "11.5.2"
+__version__ = "12.0.0"
 
 #: Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 ANALYZER_MODULES = [

@@ -1,0 +1,23 @@
+- op: create  # e0dc
+  at: '2026-12-26T20:53:28Z'  # e0dc
+  by: agent  # e0dc
+  actor: jgstern_agent  # e0dc
+  clock: 1  # e0dc
+  nonce: e0dc  # e0dc
+  data:  # e0dc
+    kind: invariant  # e0dc
+    title: "Node ranking counts a call once: a stub another edge answered is not also counted in its caller's out-degree"  # e0dc
+    status: violated  # e0dc
+    priority: 3  # e0dc
+    parent:  # e0dc
+    tags:  # e0dc
+    - ranking  # e0dc
+    - adr_0057  # e0dc
+    isbefore: []  # e0dc
+    duplicate_of: []  # e0dc
+    not_duplicate_of: []  # e0dc
+    pr_ref:  # e0dc
+    description: "RESIDUAL of INV-ditit-puzuh (same mechanism, a reader that runs before the fix can apply).\n\nSTATEMENT: the ranking of nodes counts each call once.\n\nWHAT HAPPENS: `rank_symbols` (commands/survey.py, \"Ranking symbols\") runs before finalize. A stub another edge answered is still in the edge list there, beside the edge that answered it, so the caller's out-degree counts that call twice (ranking.py `compute_centrality`, the out-degree multiplier 1 + ln(1 + out_degree)). finalize sub-step 7a2 takes the stub out afterwards (ADR-0057 section 14.2), too late for the order.\n\nREPRO (the sweep of 2026-12-26, notebook superseded_stub_sweep_12262026.md, rows 16 and 17, each against a control survey in which the answered stubs were removed before ranking):\n  fixture f2, `hypergumbo sketch -t 500`: Key Symbols `push, push_all, make, save`; control `push, make, push_all, save`.\n  fixture f13, `hypergumbo survey`: first-party node order `_push` before `_sum`; control the reverse.\nNot re-run by me after the 7a2 change; by reading, ranking is untouched by it.\n\nEXTENT: `rank_symbols` and whatever reads the node order it fixes (sketch's Key Symbols, the survey's node order, the tiered files). NOT in the extent: compact's own centrality and the token tiers, which are computed from the survey's lists after finalize and so from the open set. NOT CHECKED: whether any other pass between the linkers and finalize reads out-degree.\n\nPOSSIBLE FIXES, none chosen: (a) order the nodes inside finalize, after 7a2, through a callable the survey command hands over (ranking then reads the set that serializes; ADR-0043 says ranking precedes finalize and would be amended); (b) hand ranking the answered stubs to leave out, computed before the verdict with same_site.before_the_verdict plus the two stated routes. Either changes node order on every repository where a stub is answered, including single-backend runs (the inherited-calls linker answers stubs with no type backend), so tests that pin an order may move.\n\nCLOSE WHEN: on fixture f2 the Key Symbols order of `hypergumbo sketch -t 500` equals the control's, shown by a test through the survey pipeline in which an answered stub exists and the caller's out-degree counts the call once."  # e0dc
+    fields:  # e0dc
+      statement: "The ranking of nodes counts each call once: a stub another edge answered adds nothing to its caller's out-degree."  # e0dc
+      root_cause: "rank_symbols runs before finalize, where the answered stub is still in the edge list beside the edge that answered it."  # e0dc

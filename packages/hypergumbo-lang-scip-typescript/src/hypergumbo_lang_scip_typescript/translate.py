@@ -77,7 +77,9 @@ scip-typescript 0.4.0 does that the other SCIP producers do not.
    reference.
 
 Only edges between two in-repository records are kept: a reference to a
-library or dependency declaration names no node here.
+library or dependency declaration names no node here. What such a reference
+names is said in the site table instead (WHAT A TOKEN NAMES OUTSIDE THE
+REPOSITORY, below).
 
 WHERE A CALL'S NAME IS. Each ``calls`` edge carries ``meta["callee_token"]``,
 the position of the referencing token, in the unit the syntax arm uses
@@ -96,13 +98,49 @@ one of this arm's records. The analyzer hands it over
 (``AnalysisResult.site_references``) for the site-resolution linker, which
 answers the syntax arm's unresolved calls from it. Its positions are in the
 same unit as ``callee_token``.
+
+WHAT A TOKEN NAMES OUTSIDE THE REPOSITORY (:func:`name_library_token`). The
+index names where a library member is DECLARED (``lib.dom.d.ts``,
+``Console#log()``), often in several declarations for one token; code
+writes ``console.log``, and so do the syntax arm and the I/O catalogue. The
+site table's entry for such a token is one
+:class:`~hypergumbo_core.scip.sites.LibraryTarget`, the module and name code
+writes, which the merge pass gives to a call the syntax arm left without a
+module (ADR-0057 section 15.8). The name:
+
+- a member written directly on a global of the platform is named by that
+  global (``console.log``, ``JSON.parse``, ``process.exit``,
+  ``localStorage.setItem``), and one written on a value a package exports
+  by the package. This needs the source text, to see that the two tokens
+  are joined by ``.``, ``?.`` or ``!.``; without the repository root no
+  receiver is read;
+- any other member, a method or a property, is named by the type that
+  declares it, the static side under the name code writes
+  (``ArrayConstructor#isArray`` is ``Array.isArray``): ``Array.push``,
+  ``Map.get``, ``WebSocket.send``; inside a module of the platform by that
+  module (``fs.readFileSync``, ``net.Socket.write``,
+  ``fs/promises.readFile``), inside a dependency by its package
+  (``@types/react`` is ``react``), whose own namespaces are left out;
+- a function, value or type of the global scope is its own module, as the
+  catalogue rows a global function (``fetch.fetch``, ``Date.Date`` for
+  ``new Date()``);
+- a declared constructor names its type, in the type's module.
+
+One token is one name: the declarations the index lists for it (an overload
+in two library files, an interface merged with a value, ``window.fetch``
+beside the global ``fetch``) are named together, by a declared constructor,
+else by the receiver, else by a function of the global scope, else by the
+first name in order. A token with any occurrence this arm cannot name so
+(a local, a record of the repository, a symbol of a package the repository
+itself defines symbols for) gets no name. A receiver written on another
+line than its member is not read: that member is named by its type.
 """
 from __future__ import annotations
 
 import dataclasses
 import re
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from hypergumbo_core.analyze.base import make_symbol_id
 from hypergumbo_core.ir import Edge, Span, Symbol
@@ -111,8 +149,9 @@ from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
 from hypergumbo_core.scip.edges import absorb_heritage_references, scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols, symbol_information_kind_values
+from hypergumbo_core.scip.read import read_index
 from hypergumbo_core.scip.resolve import MonikerResolver
-from hypergumbo_core.scip.sites import SiteTable, site_references
+from hypergumbo_core.scip.sites import LibraryTarget, SiteTable, site_references
 
 #: Symbol kinds the importer mints for descriptors the syntax arm never models.
 DROPPED_KINDS = frozenset({"parameter", "type_parameter", "declaration", "namespace"})
@@ -253,6 +292,21 @@ def package_roots(index: Any) -> Dict[str, str]:
     return roots
 
 
+def defining_packages(index: Any) -> Set[str]:
+    """The npm package names the index holds a Definition under: the
+    repository's own packages."""
+    packages: Set[str] = set()
+    for doc in index.documents:
+        for occ in doc.occurrences:
+            if not occ.symbol_roles & _ROLE_DEFINITION or is_local_symbol(occ.symbol):
+                continue
+            try:
+                packages.add(parse_scip_symbol(occ.symbol).package_name)
+            except ValueError:
+                continue
+    return packages
+
+
 def indexed_paths(scip_bytes: bytes) -> Set[str]:
     """The repository-relative paths ``scip_bytes`` holds a Document for."""
     index = _generated.Index()
@@ -323,6 +377,168 @@ def _placed(symbol: Symbol) -> Symbol:
     ))
 
 
+#: Packages whose declarations are the platform's: the language's own library
+#: (``lib.*.d.ts``) and Node's.
+_PLATFORM_PACKAGES = frozenset({"typescript", "@types/node"})
+
+#: A namespace descriptor that is a file, not a declared namespace.
+_SOURCE_FILE = re.compile(r"\.(?:d\.)?[cm]?[jt]sx?$")
+
+_CONSTRUCTOR_NAME = "<constructor>"
+_STATIC_SIDE = "Constructor"
+
+
+@dataclasses.dataclass(frozen=True)
+class Declared:
+    """Where an outside symbol is declared, in the names code writes.
+
+    ``scope`` is the module or namespaces: ``("fs",)`` for a member of the
+    ambient module ``"fs"`` (``node:`` taken off), ``()`` for the global
+    scope, ``("Intl",)`` for a namespace of it, ``("react",)`` for a
+    dependency (its package, ``@types/`` taken off; a namespace the package
+    declares is not part of the name). ``types`` are the enclosing types,
+    the platform's static sides under the name code writes
+    (``ArrayConstructor`` is ``Array``). ``kind`` is ``method`` (a method
+    or function), ``value``, ``type`` or ``namespace`` (one a declaration
+    file declares: ``Intl``, and the ``setTimeout`` Node merges with the
+    function; never a file or an ambient module).
+    """
+
+    scope: Tuple[str, ...]
+    types: Tuple[str, ...]
+    name: str
+    kind: str
+    platform_global: bool
+    package: str
+
+
+def _package_module(package: str) -> str:
+    """The module a dependency's declarations are imported from:
+    ``@types/react`` is ``react``, ``@types/babel__core`` is ``@babel/core``."""
+    if not package.startswith("@types/"):
+        return package
+    bare = package[len("@types/"):]
+    scope, joined, rest = bare.partition("__")
+    return f"@{scope}/{rest}" if joined else bare
+
+
+_DECLARED_KIND = {
+    DescriptorKind.METHOD: "method", DescriptorKind.TERM: "value", DescriptorKind.TYPE: "type",
+    DescriptorKind.NAMESPACE: "namespace",
+}
+
+
+def declared(symbol: str) -> Optional[Declared]:
+    """:class:`Declared` for a method, function, value, type or declared
+    namespace symbol of a file, under namespaces and types only; else None."""
+    try:
+        parsed = parse_scip_symbol(symbol)
+    except ValueError:
+        return None
+    descriptors = parsed.descriptors
+    if not descriptors or descriptors[-1].kind not in _DECLARED_KIND:
+        return None
+    slot = descriptors[:-1]
+    kinds = [d.kind for d in slot]
+    types = kinds.count(DescriptorKind.TYPE)
+    spaces = len(kinds) - types
+    if (kinds[:spaces] != [DescriptorKind.NAMESPACE] * spaces
+            or kinds[spaces:] != [DescriptorKind.TYPE] * types):
+        return None
+    names = [d.name for d in slot[:spaces]]
+    files = [i for i, name in enumerate(names) if _SOURCE_FILE.search(name)]
+    if not files:
+        return None
+    platform = parsed.package_name in _PLATFORM_PACKAGES
+    ambient: Optional[str] = None
+    namespaces: List[str] = []
+    in_global = False
+    for name in names[files[-1] + 1:]:
+        if name == "global":
+            ambient, namespaces, in_global = None, [], True
+        elif name[:1] in ("\"", "'"):
+            ambient, namespaces = name[1:-1].removeprefix("node:"), []
+        else:
+            namespaces.append(name)
+    if ambient is not None:
+        scope = (ambient, *namespaces)
+    elif platform or in_global:
+        scope = tuple(namespaces)
+    else:
+        scope = (_package_module(parsed.package_name),)
+    def as_written(type_name: str) -> str:
+        if platform and type_name.endswith(_STATIC_SIDE) and type_name != _STATIC_SIDE:
+            return type_name[: -len(_STATIC_SIDE)]
+        return type_name
+
+    kind = _DECLARED_KIND[descriptors[-1].kind]
+    name = descriptors[-1].name
+    if kind == "namespace" and (name == "global" or name[:1] in ("\"", "'")):
+        return None  # the global scope or an ambient module, not a namespace in one
+    return Declared(
+        scope=scope, types=tuple(as_written(d.name) for d in slot[spaces:]),
+        name=as_written(name) if kind == "type" else name, kind=kind,
+        platform_global=ambient is None and (platform or in_global),
+        package=parsed.package_name,
+    )
+
+
+def written_owner(value: Declared) -> Optional[str]:
+    """The module a member call written ON ``value`` is named by: a global of
+    the platform by its own name (``console``, ``Intl.DateTimeFormat``), a
+    value a dependency exports by the package. None for a property of a type
+    and for a member of a platform module (``fs.promises``: the member's own
+    declaration names the module)."""
+    if value.kind != "value" or value.types:
+        return None
+    if value.platform_global:
+        return ".".join((*value.scope, value.name))
+    if value.package in _PLATFORM_PACKAGES:
+        return None
+    return ".".join(value.scope)
+
+
+def _named(member: Declared) -> Tuple[str, str]:
+    """``(module, name)`` of a declaration by where it is declared: a
+    declared constructor names its type, in the type's module; anything
+    declared in the global scope is its own module."""
+    if member.name == _CONSTRUCTOR_NAME and member.types:
+        owner, name = (*member.scope, *member.types[:-1]), member.types[-1]
+    else:
+        owner, name = (*member.scope, *member.types), member.name
+    return ".".join(owner) or name, name
+
+
+def name_library_token(
+    members: Sequence[Declared], receiver: Optional[str],
+) -> Tuple[str, str]:
+    """``(module, name)`` of the ONE thing a token names, given the
+    declarations the index lists for it and the module it is written on
+    (None when no receiver was read): a declared constructor's type, else a
+    member by its receiver, else a function, value or type of the global
+    scope, else the first name in order."""
+    constructors = sorted(
+        _named(member) for member in members
+        if member.name == _CONSTRUCTOR_NAME and member.types)
+    if constructors:
+        return constructors[0]
+    named = sorted(_named(member) for member in members)
+    if receiver is not None and any(member.types for member in members):
+        return receiver, named[0][1]
+    own_module = [found for found in named if found[0] == found[1]]
+    return (own_module or named)[0]
+
+
+def _token(occurrence: Any) -> Optional[Tuple[int, int, int]]:
+    """``(line, start, end)`` of an occurrence on one line, else None."""
+    span = list(occurrence.range)
+    if len(span) == 3:
+        return span[0], span[1], span[2]
+    if len(span) == 4 and span[0] == span[2]:
+        return span[0], span[1], span[3]
+    return None
+
+
 def utf16_to_byte_column(line: str, column: int) -> int:
     """The UTF-8 byte offset in ``line`` of the UTF-16 code unit offset ``column``.
 
@@ -373,6 +589,38 @@ class ByteColumns:
         return line + 1, column
 
 
+_MEMBER_ACCESS = {b".": 1, b"?.": 2, b"!.": 2}
+
+
+def written_receivers(
+    index: Any, owner_of: Callable[[str], Optional[str]], columns: ByteColumns,
+) -> Dict[Tuple[str, int, int], str]:
+    """``(document, line, byte column of a member token) -> the module the
+    member is written on``, for each token ``owner_of`` names an owner for
+    that is followed on its line by ``.``, ``?.`` or ``!.``. The position is
+    in the unit of ``callee_token``. A document whose text cannot be read
+    gives nothing."""
+    table: Dict[Tuple[str, int, int], str] = {}
+    for doc in index.documents:
+        lines = columns.lines(doc.relative_path)
+        if lines is None:
+            continue
+        for occ in doc.occurrences:
+            if occ.symbol_roles & _ROLE_DEFINITION or is_local_symbol(occ.symbol):
+                continue
+            owner = owner_of(occ.symbol)
+            token = _token(occ)
+            if owner is None or token is None or not 0 <= token[0] < len(lines):
+                continue
+            text = lines[token[0]]
+            end = utf16_to_byte_column(text, token[2])
+            after = text.encode("utf-8")[end:end + 2]
+            gap = _MEMBER_ACCESS.get(after[:1]) or _MEMBER_ACCESS.get(after)
+            if gap is not None:
+                table.setdefault((doc.relative_path, token[0] + 1, end + gap), owner)
+    return table
+
+
 def translate_scip_typescript_to_hg(
     scip_bytes: bytes, *, run_id: str,
     log: Optional[Callable[[str], None]] = None,
@@ -391,8 +639,7 @@ def translate_scip_typescript_to_hg(
     where the indexed files are read to give a token's column in bytes
     (module docstring).
     """
-    index = _generated.Index()
-    index.ParseFromString(scip_bytes)
+    index = read_index(scip_bytes)
     keep_first_document_per_path(index)
     keep_last_definition_per_symbol(index)
     declare_kinds(index)
@@ -428,7 +675,39 @@ def translate_scip_typescript_to_hg(
             found = record_id(moniker, document)
             return record_by_id.get(found) if found is not None else None
 
-        sites.update(site_references(index, record_of=record_of, site_position=columns))
+        own_packages = defining_packages(index)
+        found: Dict[str, Optional[Declared]] = {}
+
+        def outside_of(scip_symbol: str) -> Optional[Declared]:
+            """What ``scip_symbol`` declares when the repository does not: a
+            symbol of a package the index defines symbols for is the
+            repository's own, whether or not this index holds its file."""
+            if scip_symbol not in found:
+                value = None if internal_of.defines(scip_symbol) else declared(scip_symbol)
+                if value is not None and value.package in own_packages:
+                    value = None
+                found[scip_symbol] = value
+            return found[scip_symbol]
+
+        def owner_of(scip_symbol: str) -> Optional[str]:
+            value = outside_of(scip_symbol)
+            return written_owner(value) if value is not None else None
+
+        receivers = written_receivers(index, owner_of, columns)
+
+        def library_of(
+            document: str, token: Tuple[int, int], scip_symbols: Sequence[str],
+        ) -> Optional[LibraryTarget]:
+            members = [outside_of(scip_symbol) for scip_symbol in scip_symbols]
+            if any(member is None for member in members):
+                return None
+            module, name = name_library_token(
+                [member for member in members if member is not None],
+                receivers.get((document, *token)))
+            return LibraryTarget(module=module, name=name, run_id=run_id)
+
+        sites.update(site_references(
+            index, record_of=record_of, site_position=columns, library_of=library_of))
     report = internal_of.ambiguity_report()
     if report is not None and log is not None:
         log(report)

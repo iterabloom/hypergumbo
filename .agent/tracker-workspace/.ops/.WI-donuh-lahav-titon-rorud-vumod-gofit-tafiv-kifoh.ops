@@ -1,0 +1,22 @@
+- op: create  # d182
+  at: '2026-12-28T04:56:53Z'  # d182
+  by: agent  # d182
+  actor: jgstern_agent  # d182
+  clock: 1  # d182
+  nonce: d182  # d182
+  data:  # d182
+    kind: work_item  # d182
+    title: "Rust: a path call split over two lines keeps the line break in its name and stays an unknown stub"  # d182
+    status: todo_hard  # d182
+    priority: 3  # d182
+    parent:  # d182
+    tags:  # d182
+    - rust  # d182
+    - analysis_quality  # d182
+    - call_graph  # d182
+    isbefore: []  # d182
+    duplicate_of: []  # d182
+    not_duplicate_of: []  # d182
+    pr_ref:  # d182
+    description: "REPRO (branch of INV-ruzon, 2026-12-28; the name handling is the same on dev):\n\n    pub fn two_lines() -> Foo {\n        Foo::\n            new()\n    }\n\n`analyze_rust` gives `rust:external:0-0:Foo..\\n        new:unresolved`: the callee's name holds the line break and the indentation, so it matches no declaration and stays an unknown stub. Written on one line (`Foo::new()`) the same call resolves to `Foo..new`.\n\nMECHANISM: the path call's name is the raw text of the path node (`_rust_path_call`), not its segments joined.\n\nEXTENT: found by the Rust worker of INV-ruzon while reading rust.py; the one form above is reproduced. Not checked: a path of three or more segments split at another `::`, a turbofish on its own line, a comment between segments, the same reading in `use` paths or in macro bodies, how many such calls a real repository has (rustfmt splits long paths this way).\n\nCLOSE WHEN: a path call split over lines resolves as the one-line form does (test with the repro above, and with a comment between the segments), and the count of `calls` edges whose name holds whitespace is reported for one Rust repository before and after."  # d182
+    fields: {}  # d182

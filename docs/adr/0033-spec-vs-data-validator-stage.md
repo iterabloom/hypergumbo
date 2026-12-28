@@ -12,7 +12,7 @@
 
 ### The architectural absence
 
-The pipeline at `packages/hypergumbo-core/src/hypergumbo_core/cli.py` runs ordered passes (file index → analyzers → linkers → fingerprint post-pass → supply-chain classification → boundary synthesis → route promotion → tier filtering → metrics/ranking → write artifact) and produces a behavior-map dict that is serialized to disk. **Each pass is a writer; no pass is a reader.** Nothing reads the emitted Symbols / Edges / AnalysisRuns and checks them against the schema axioms, axis catalogs, or producer contracts.
+The pipeline at `packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py` runs ordered passes (file index → analyzers → linkers → fingerprint post-pass → supply-chain classification → boundary synthesis → route promotion → tier filtering → metrics/ranking → write artifact) and produces a behavior-map dict that is serialized to disk. **Each pass is a writer; no pass is a reader.** Nothing reads the emitted Symbols / Edges / AnalysisRuns and checks them against the schema axioms, axis catalogs, or producer contracts.
 
 The consequences are visible across multiple META umbrellas:
 
@@ -41,7 +41,7 @@ Introduce a **spec-vs-data validator stage** as a post-pass in the orchestrator.
 
 The validator stage runs after **all enrichment passes** have populated the IR (including fingerprint stamping, supply-chain classification, route promotion, tier filtering, boundary synthesis) and **before** the optional compact transformation reshapes the output. This placement lets the validator see the final form of every Symbol and Edge that will appear in the artifact.
 
-Concretely, the validator stage drops in immediately before `del all_symbols / del all_edges` in `run_behavior_map` (`cli.py`), reading those live dataclass instances rather than the serialized dict form. The `validation_report` is then merged into the `behavior_map` dict before the write step.
+Concretely, the validator stage drops in immediately before `del all_symbols / del all_edges` in `run_behavior_map` (`commands/survey.py`), reading those live dataclass instances rather than the serialized dict form. The `validation_report` is then merged into the `behavior_map` dict before the write step.
 
 ### Validator classes
 

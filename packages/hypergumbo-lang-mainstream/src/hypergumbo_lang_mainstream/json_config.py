@@ -11,8 +11,8 @@ This analyzer parses JSON configuration files and extracts:
 Generic JSON files (tool configs like ``.eslintrc.json``,
 ``.prettierrc``, etc.) are intentionally not extracted — too noisy.
 
-If tree-sitter-json is not installed, the analyzer
-gracefully degrades and returns an empty result.
+If tree-sitter-language-pack is not installed, the analyzer
+returns a skipped result.
 
 How It Works
 ------------
@@ -25,7 +25,6 @@ How It Works
 
 Why This Design
 ---------------
-- Optional dependency keeps base install lightweight
 - package.json: Extract npm/yarn dependency graph
 - tsconfig.json: Extract TypeScript project references
 - composer.json: Extract PHP Composer dependencies

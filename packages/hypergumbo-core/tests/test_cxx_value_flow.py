@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-core/src/hypergumbo_core/cxx_value_flow.py
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/verify_claims.py, packages/hypergumbo-core/src/hypergumbo_core/commands/io_catalogs.py, packages/hypergumbo-core/src/hypergumbo_core/commands/taint_coverage.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/taint.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/verify_claims.py
 """C++ value flow: an IPC read's out-argument to the position that uses it.

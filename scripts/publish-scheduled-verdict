@@ -27,13 +27,29 @@ depends on failed": the marker cannot tell those apart, and this script does
 not pretend to. It also covers a step whose ``mark`` itself failed. It never
 means "passed".
 
+A STEP STOPPED FOR LOW MEMORY IS NOT A FAILED STEP. hypergumbo stops an
+analysis with exit 75 when the machine runs short of memory. That says nothing
+about the commit: the scheduled run of 2026-12-25 went red on a commit the run
+before had passed, because a pull-request pipeline ran beside it, and a red
+verdict stops every merge until the next scheduled run. A step that runs
+hypergumbo therefore ends, on exit 75, with ``mark --stopped-for-memory <its
+own name>`` before it exits non-zero. Such a step's result is
+``stopped_for_memory``, and a run whose only steps short of ``passed`` are
+those has status ``not_known``: the gate (``scripts/scheduled-gate``) and the
+session-start reader take any status but ``passed`` / ``failed`` as "not
+known" and do not block on it. ONE ``not_passed`` step still makes the run
+``failed``. What this gives up (owner ruling 2026-12-26): a change that makes
+the analysis itself need more memory than the runner has also reads "not
+known", and does not stop merges.
+
 THE VERDICT (``scheduled/<workflow>[-<leg>].json``, schema 1)::
 
     {"schema": 1, "workflow": "full-suite", "leg": null,
      "commit": "<40 hex>", "pipeline": 6480, "url": "<CI_PIPELINE_URL>",
      "finished_at": "2026-11-17T13:40:00Z",        # UTC, when publish ran
-     "status": "passed" | "failed",                # passed iff every step passed
-     "steps": [{"name": "prepare-git", "result": "passed" | "not_passed"}, ...],
+     "status": "passed" | "failed" | "not_known",  # passed iff every step passed
+     "steps": [{"name": "prepare-git",
+                "result": "passed" | "not_passed" | "stopped_for_memory"}, ...],
      "coverage": null | {"percent": 99.97, "statements": N, "missing": M,
                          "uncovered": {"<path>": [lines]},   # at most 200 lines
                          "uncovered_truncated": bool}}
@@ -44,7 +60,8 @@ that exists but cannot be read also gives ``null``, with a warning on stderr:
 the verdict still publishes and the coverage badge reads ``unknown``.
 
 Next to it, ``scheduled/<workflow>[-<leg>]-badge.json`` is a shields.io
-endpoint object (``passing`` / ``failing``). Only a run WITHOUT a leg writes
+endpoint object (``passing`` / ``failing``, or ``unknown`` in ``lightgrey``
+for a ``not_known`` run). Only a run WITHOUT a leg writes
 ``scheduled/coverage-badge.json``: the percentage rounded DOWN to a whole
 number, so 99.97 reads ``99%`` and ``100%`` appears only when no line is
 missing; ``brightgreen`` at 100, ``red`` below; ``unknown`` / ``lightgrey``
@@ -114,6 +131,14 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 SCHEMA = 1
+#: The marker a step leaves when hypergumbo stopped it for low memory.
+MEMORY_STOP_SUFFIX = ".stopped_for_memory"
+#: Run status -> (badge message, badge colour).
+STATUS_BADGE = {
+    "passed": ("passing", "brightgreen"),
+    "failed": ("failing", "red"),
+    "not_known": ("unknown", "lightgrey"),
+}
 DIR = "scheduled"
 MARKER_DIR = "scheduled-verdict"
 MAX_UNCOVERED = 200
@@ -238,11 +263,32 @@ def _commit() -> str:
     return sha
 
 
+def step_result(markers: Path, step: str) -> str:
+    """``passed`` when the step's last command ran; ``stopped_for_memory`` when
+    it said so and did not pass; ``not_passed`` otherwise (see the module
+    docstring for what that can and cannot mean)."""
+    if (markers / f"{step}.passed").is_file():
+        return "passed"
+    if (markers / f"{step}{MEMORY_STOP_SUFFIX}").is_file():
+        return "stopped_for_memory"
+    return "not_passed"
+
+
+def run_status(results: Sequence[str]) -> str:
+    """``passed`` iff every step passed; ``failed`` when any step is
+    ``not_passed``; ``not_known`` when the only steps short of ``passed`` were
+    stopped for low memory."""
+    if all(result == "passed" for result in results):
+        return "passed"
+    if any(result == "not_passed" for result in results):
+        return "failed"
+    return "not_known"
+
+
 def build_verdict(*, workflow: str, leg: Optional[str], steps: Sequence[str],
                   markers: Path, coverage: Optional[dict[str, Any]], commit: str,
                   now: datetime) -> dict[str, Any]:
-    results = [{"name": s, "result": "passed" if (markers / f"{s}.passed").is_file()
-                else "not_passed"} for s in steps]
+    results = [{"name": s, "result": step_result(markers, s)} for s in steps]
     pipeline = os.environ.get("CI_PIPELINE_NUMBER", "").strip()
     return {
         "schema": SCHEMA,
@@ -252,7 +298,7 @@ def build_verdict(*, workflow: str, leg: Optional[str], steps: Sequence[str],
         "pipeline": int(pipeline) if pipeline.isdigit() else None,
         "url": os.environ.get("CI_PIPELINE_URL") or None,
         "finished_at": now.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "status": "passed" if all(r["result"] == "passed" for r in results) else "failed",
+        "status": run_status([r["result"] for r in results]),
         "steps": results,
         "coverage": coverage,
     }
@@ -274,13 +320,11 @@ def files_for(verdict: dict[str, Any]) -> dict[str, dict[str, Any]]:
     workflow, leg = verdict["workflow"], verdict["leg"]
     base = f"{DIR}/{workflow}-{leg}" if leg else f"{DIR}/{workflow}"
     label = LABELS.get(workflow, workflow) + (f" {leg}" if leg else "")
-    passed = verdict["status"] == "passed"
+    message, colour = STATUS_BADGE[verdict["status"]]
     out = {
         f"{base}.json": verdict,
         f"{base}-badge.json": {
-            "schemaVersion": 1, "label": label,
-            "message": "passing" if passed else "failing",
-            "color": "brightgreen" if passed else "red"},
+            "schemaVersion": 1, "label": label, "message": message, "color": colour},
     }
     if not leg:
         message, colour = coverage_message(verdict["coverage"])
@@ -486,6 +530,9 @@ def _parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
     m = sub.add_parser("mark", help="record that STEP passed (its last command)")
     m.add_argument("step")
+    m.add_argument("--stopped-for-memory", action="store_true",
+                   help="record instead that STEP was stopped for low memory "
+                        "(hypergumbo's exit 75): not a pass, and not a failure")
     m.add_argument("--markers", type=Path, default=None,
                    help="marker directory (default: <git dir>/scheduled-verdict)")
     pub = sub.add_parser("publish", help="build the verdict and push it to the badges branch")
@@ -533,7 +580,8 @@ def main(argv: Sequence[str]) -> int:
         markers = args.markers if args.markers is not None else _default_markers()
         if args.command == "mark":
             markers.mkdir(parents=True, exist_ok=True)
-            (markers / f"{args.step}.passed").touch()
+            suffix = MEMORY_STOP_SUFFIX if args.stopped_for_memory else ".passed"
+            (markers / f"{args.step}{suffix}").touch()
             return 0
         coverage_path = args.coverage_json or markers / "coverage.json"
         try:

@@ -100,12 +100,13 @@ trusted as the user's, whatever it holds.
 
 One rule for every launch of a user-installed program on behalf of an
 analysis: every backend's availability probe and index run (rust-analyzer,
-scip-python, scip-java, scip-typescript), ``git`` and gitleaks resolve their
+scip-python, scip-java, scip-typescript, scip-go), ``git`` and gitleaks resolve their
 program here. For an index run the working directory, and what the indexer
 does once started, stay the backend's: rust-analyzer and scip-java build
-the project under a trust grant, and scip-python runs pip and python with
-the project as working directory, so which python it gets is settled first,
-from a neutral directory (its ``invoke.settle_python``).
+the project under a trust grant, scip-go runs ``go list`` with the module as
+working directory, and scip-python runs pip and python with the project as
+working directory, so which python it gets is settled first, from a neutral
+directory (its ``invoke.settle_python``).
 """
 from __future__ import annotations
 

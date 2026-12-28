@@ -11,11 +11,14 @@ from pathlib import Path
 from typing import Optional
 
 from hypergumbo_core.install_steps import (
+    GO_REFERENCE,
     NVM_REFERENCE,
     NVM_VERSION,
     RUSTUP_REFERENCE,
+    SCIP_GO_REFERENCE,
     SCIP_PYTHON_REFERENCE,
     rust_analyzer_install_steps,
+    scip_go_install_steps,
     scip_python_install_steps,
 )
 
@@ -140,6 +143,50 @@ class TestRustAnalyzer:
 
     def test_defaults_read_the_real_machine(self) -> None:
         assert "rust-analyzer --version" in rust_analyzer_install_steps()
+
+
+class TestScipGo:
+    INSTALL = "go install github.com/scip-code/scip-go/cmd/scip-go@v0.2.10"
+
+    def _steps(self, *present: str, **environ: str) -> str:
+        return scip_go_install_steps(which=_which(*present), home=HOME, platform="linux",
+                                     environ={"PATH": "/usr/bin", "SHELL": "/bin/bash", **environ})
+
+    def test_with_go_and_its_bin_folder_on_path_one_install_line_and_a_check(self) -> None:
+        text = self._steps("go", PATH="/usr/bin:/home/u/go/bin")
+        assert _commands(text) == [self.INSTALL, "scip-go --version"]
+        assert text.startswith("scip-go 0.2.10 is not installed, or not on PATH.")
+        assert "Go 1.26 or newer is needed" in text and "was not found" not in text
+        assert f"Reference: {SCIP_GO_REFERENCE}" in text and f"Reference: {GO_REFERENCE}" in text
+
+    def test_its_bin_folder_off_path_is_added_now_and_in_the_shell_profile(self) -> None:
+        assert _commands(self._steps("go")) == [
+            self.INSTALL,
+            'export PATH="$(go env GOPATH)/bin:$PATH"',
+            "echo 'export PATH=\"$(go env GOPATH)/bin:$PATH\"' >> ~/.bashrc",
+            "scip-go --version",
+        ]
+
+    def test_the_folder_go_install_writes_to_is_the_one_looked_for(self) -> None:
+        """``GOBIN`` when set, else ``bin`` under the first entry of ``GOPATH``."""
+        assert "export PATH" not in self._steps("go", GOPATH="/g:/h", PATH="/usr/bin:/g/bin")
+        assert "export PATH" in self._steps("go", GOPATH="/g:/h", PATH="/usr/bin:/h/bin:/home/u/go/bin")
+        assert "export PATH" not in self._steps("go", GOBIN="/b", PATH="/usr/bin:/b")
+        assert 'export PATH="$GOBIN:$PATH"' in _commands(self._steps("go", GOBIN="/b", PATH="/usr/bin:/home/u/go/bin"))
+
+    def test_without_go_the_download_page_comes_first(self) -> None:
+        text = self._steps()
+        assert "Go, 1.26 or newer, is needed and was not found" in text
+        assert text.index(f"install it from {GO_REFERENCE}") < text.index(self.INSTALL)
+
+    def test_a_binary_that_does_not_run_and_one_without_go_are_told_apart(self) -> None:
+        assert self._steps("go", "scip-go").startswith(
+            "/usr/bin/scip-go was found, but `scip-go --version` failed.")
+        assert self._steps("scip-go").startswith(
+            "/usr/bin/scip-go was found, but no `go`. scip-go needs the Go toolchain, 1.26 or newer.")
+
+    def test_defaults_read_the_real_machine(self) -> None:
+        assert "scip-go --version" in scip_go_install_steps()
 
 
 def test_every_backend_has_steps_and_coursier_is_the_pinned_one() -> None:

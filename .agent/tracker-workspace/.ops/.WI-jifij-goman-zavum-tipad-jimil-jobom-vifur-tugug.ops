@@ -1,0 +1,21 @@
+- op: create  # 5905
+  at: '2026-12-28T08:57:54Z'  # 5905
+  by: agent  # 5905
+  actor: jgstern_agent  # 5905
+  clock: 1  # 5905
+  nonce: '5905'  # 5905
+  data:  # 5905
+    kind: work_item  # 5905
+    title: "A JavaScript member call on a file's own variable named like a runtime global is given the global's module"  # 5905
+    status: todo_hard  # 5905
+    priority: 3  # 5905
+    parent:  # 5905
+    tags:  # 5905
+    - javascript  # 5905
+    - io_boundary  # 5905
+    isbefore: []  # 5905
+    duplicate_of: []  # 5905
+    not_duplicate_of: []  # 5905
+    pr_ref:  # 5905
+    description: "REPRO (dev 4818a65ac and the WI-mihor branch alike):\n\n  a.js:\n    const process = make();\n    export function run() { process.send({ a: 1 }); }\n\n  analyze_javascript gives the edge `javascript:process:0-0:send:unresolved`, which the I/O catalogue\n  reads as the runtime's `process.send` (ipc_send). `process` here is the file's own variable.\n\n  The same with any name of JS_KNOWN_GLOBALS (console, localStorage, sessionStorage, document,\n  navigator, window, Deno, caches, indexedDB, process, performance, and Date once WI-mihor merges):\n  `const Date = make(); Date.now()` gives `javascript:Date:0-0:now:unresolved`.\n\nMECHANISM: js_ts.py \"Case 3b\" types a bare receiver as the runtime global when the name is in\nJS_KNOWN_GLOBALS and is neither a named import nor a key of var_types. var_types holds a variable only\nwhen its type is known (`const process = new Worker(..)`, a typed parameter). A variable bound to a value\nof unknown type (`= make()`, `= require(..)` of a form not tracked, a destructured name, an untyped\nparameter) is in neither, so the guard does not see it.\n\nThe construction path added by WI-mihor asks the scope binder (`binder.bind(node, name) is not None`:\nany class, variable, parameter or import the file binds) and does not have this gap; Case 3b could ask\nthe same question.\n\nSWEPT: the Case 3b guard only (one site). Probed: `const X = make()` at module level (wrong), a named\nimport (right), a namespace import (right), `const X = new Worker()` (right).\nNOT CHECKED: an untyped parameter of that name, a destructured binding, a function-scoped `let`, the\nbare-call set JS_KNOWN_GLOBAL_CALLS (`fetch`, `eval`) under the same shadowing, and other analyzers'\nknown-global lists.\n\nCLOSE WHEN: the repro above gives no edge under the module `process`, the control\n(`export function run() { process.send(x) }` with no binding of the name) still does, and the same pair\nholds for an untyped parameter named like a global."  # 5905
+    fields: {}  # 5905

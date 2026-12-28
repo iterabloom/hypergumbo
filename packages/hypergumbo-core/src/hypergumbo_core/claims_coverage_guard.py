@@ -218,7 +218,7 @@ def claim_catalogs(
 ) -> dict[str, IoBoundaryCatalog]:
     """The catalogue the cron adjudicates with, assembled BY the CLI's resolver.
 
-    ``cli._resolve_io_catalogs``, the function verify-claims calls, with what
+    ``commands.io_catalogs._resolve_io_catalogs``, the function verify-claims calls, with what
     the cron's ``check-self-claims`` passes it: no ``--io-primitives``, the
     shipped community overlays on, and the claims file's ``extra_catalogs:
     io_primitives:`` overlays -- for this repository, the self overlay that

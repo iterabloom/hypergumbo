@@ -356,12 +356,24 @@ def test_end_to_end_the_stated_types_choose_the_overload(tmp_path: Path) -> None
     # Control: an ``object`` argument fits none definitely: a tie, unresolved.
     assert 7 not in found
     # The three sites fold into one stub, which lists each site's candidates.
-    (stub,) = [e for e in data["edges"] if e["type"] == "calls"
-               and not e.get("is_resolved", True) and e["meta"].get("callee_name") == "Put"]
-    assert stub["meta"]["call_lines"] == [5, 6, 7]
-    assert stub["meta"]["arguments_values"] == [
-        [{"type": "byte[]"}], [{"type": "object"}], [{"type": "string"}]]
-    assert [len(c) for c in stub["meta"]["candidates_values"] if c] == [3]
+    # The linker answered lines 5 and 6 and said so, so the stub is split:
+    # the open call on line 7 stays in the edge list, and the record for the
+    # answered lines is kept beside it (ADR-0057 §14.1, §14.2). The per-site
+    # value lists are sets, not aligned with the lines, and stay on both.
+    def of_put(records: list) -> list:
+        return [e for e in records if e["type"] == "calls"
+                and not e.get("is_resolved", True) and e["meta"].get("callee_name") == "Put"]
+
+    (stub,) = of_put(data["edges"])
+    (answered,) = of_put(data["superseded_stubs"]["edges"])
+    assert (stub["line"], "call_lines" in stub["meta"]) == (7, False)
+    assert "superseded_by" not in stub["meta"] and "answered_lines" not in stub["meta"]
+    assert answered["meta"]["call_lines"] == [5, 6]
+    assert [entry[0] for entry in answered["meta"]["answered_lines"]["inherited-calls-linker"]] == [5, 6]
+    for record in (stub, answered):
+        assert record["meta"]["arguments_values"] == [
+            [{"type": "byte[]"}], [{"type": "object"}], [{"type": "string"}]]
+        assert [len(c) for c in record["meta"]["candidates_values"] if c] == [3]
 
 
 # ------------------------------------------- a name error recovery invented
@@ -369,8 +381,8 @@ def test_end_to_end_the_stated_types_choose_the_overload(tmp_path: Path) -> None
 def test_a_label_the_parser_invented_states_no_label(tmp_path: Path) -> None:
     """``N( : is )`` does not parse: tree-sitter's recovery gives the
     argument a zero-width ``name``. The source writes no label there, so the
-    entry states none (an empty label is no label the contract accepts, and
-    stating it ended the file's edge pass); the call is still read."""
+    entry states none: the contract refuses an empty label, and the error
+    would end the file's edge pass. The call is still read."""
     result = analyze_csharp(_write(tmp_path, {
         "Main.cs": "class Main { void Run() { N( : is ); } void N(int a) {} }\n",
     }))

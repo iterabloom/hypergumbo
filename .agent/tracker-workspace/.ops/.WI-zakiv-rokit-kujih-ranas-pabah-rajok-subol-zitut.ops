@@ -1,0 +1,37 @@
+- op: create  # de6b
+  at: '2026-12-26T19:12:05Z'  # de6b
+  by: agent  # de6b
+  actor: jgstern_agent  # de6b
+  clock: 1  # de6b
+  nonce: de6b  # de6b
+  data:  # de6b
+    kind: work_item  # de6b
+    title: "A type backend registered but absent from one of core's backend name tables fails a test"  # de6b
+    status: todo_hard  # de6b
+    priority: 3  # de6b
+    parent:  # de6b
+    tags:  # de6b
+    - backends  # de6b
+    - results_cache  # de6b
+    isbefore: []  # de6b
+    duplicate_of: []  # de6b
+    not_duplicate_of: []  # de6b
+    pr_ref:  # de6b
+    description: "OWNER RULING 2026-12-26 (pin 2, part B): no shared runner; the three local failure-reporting fixes (WI-kitid-gofij-soraz-vagad-lumol-rutom-limaj-gahod) and this test.\nMECHANISM. Core keeps several hand-written lists of the type backends (`BACKEND_NAMES` in backend_selection.py, which has no reader; `resolved_backend_set`; the per-backend clauses of the results cache key in sketch_embeddings.py and commands/substrate.py). Dropping an EXISTING backend's clause fails tests. A NEW backend left off one list fails none, and its runs with the backend on and off would share cached results (true for a flag, an environment variable, a trust grant or a newly installed binary; a config-file switch still separates runs).\nEXTENT SWEPT. By reading (the review's section C of the memo). NOT CHECKED: no fifth backend was added to see it happen.\nCLOSE WHEN: a test takes the backends from the analyzer registry and fails, naming the table, when one of them is absent from any core table that lists backends; shown able to fail by removing one existing name from each table in turn."  # de6b
+    fields: {}  # de6b
+- op: update  # 5574
+  at: '2026-12-27T05:41:35Z'  # 5574
+  by: agent  # 5574
+  actor: jgstern_agent  # 5574
+  clock: 2  # 5574
+  nonce: '5574'  # 5574
+  set:  # 5574
+    status: done  # 5574
+    title: "A type backend registered but absent from one of eight core tables (names, cache-key set, flag choices, languages, install table, install steps, two presence probes) fails a test"  # 5574
+- op: discuss  # 43c3
+  at: '2026-12-27T05:41:35Z'  # 43c3
+  by: agent  # 43c3
+  actor: jgstern_agent  # 43c3
+  clock: 3  # 43c3
+  nonce: 43c3  # 43c3
+  message: "Merged in PR #2824. Closed on what was shown; the title is narrowed to it and the rest moved to WI-vitim-pisuh-fimon-hihut-pahun-zizur-tofas-buval.\n\nEVIDENCE, on dev b944e7f93: packages/hypergumbo-core/tests/test_backend_name_tables.py takes the backends from the analyzer registry (with a reach test: the four are registered) and holds eight tables to it. Shown able to fail after the merge, in a scratch worktree, by removing scip-java from each table in turn and running the file (control before and after: 10 passed):\n- backend_selection.BACKEND_NAMES -> test_backend_names_lists_every_registered_backend fails\n- the scip-java clause of resolved_backend_set (the results-cache key) -> test_the_cache_key_set_can_name_every_registered_backend fails\n- commands/backends.BACKEND_CHOICES -> test_the_backend_flag_accepts_every_registered_backend fails\n- commands/backends._BACKEND_LANGUAGES -> test_every_registered_backend_says_what_it_reads fails\n- backend_install.BACKENDS -> test_install_backend_knows_every_registered_backend fails\n- install_steps.steps_by_hand, backend_presence.has_package, backend_presence.has_program -> test_every_registered_backend_has_install_steps_and_presence_probes fails for each (one test for the three; its KeyError names the dictionary, the test name does not)\n8 of 8 caught, 1 failed and 9 passed each time. sketch_embeddings.py and commands/substrate.py key the cache through resolved_backend_set and hold no list of their own.\n\nNOT ASSERTED:\n- \"Any core table that lists backends\", as the close condition says. Thirteen more core files name all four backends and were not read for lists.\n- That a fifth backend was added to see it happen.\nRESIDUAL: WI-vitim-pisuh-fimon-hihut-pahun-zizur-tofas-buval (read those files; hold or explain each list found)."  # 43c3

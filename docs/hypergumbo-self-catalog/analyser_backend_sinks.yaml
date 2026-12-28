@@ -27,6 +27,12 @@
 #                                     the analysed repo's own .hypergumbo.toml. Static
 #                                     inference by the TypeScript compiler; runs none of
 #                                     the project's code and launches no program.
+#   scip-go index ...                 --backend scip-go, HYPERGUMBO_SCIP_GO, or
+#                                     [backends] scip_go in the user's config.toml; the
+#                                     analysed repo's own .hypergumbo.toml may not carry
+#                                     the key. Static inference by Go's type checker;
+#                                     runs none of the project's code, but launches go
+#                                     from PATH in the module's directory (go list).
 #   scip-java index ...               --backend scip-java, HYPERGUMBO_SCIP_JAVA=1, or a
 #                                     `trust-backend scip-java` grant for the repository.
 #                                     EXECUTES the project's Maven or Gradle build: its
@@ -44,5 +50,6 @@ sinks:
       functions:
         - backend_index_scip_python
         - backend_index_scip_typescript
+        - backend_index_scip_go
         - backend_index_scip_java
         - backend_index_rust_analyzer

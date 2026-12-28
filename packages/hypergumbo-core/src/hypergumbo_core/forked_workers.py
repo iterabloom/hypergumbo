@@ -40,11 +40,11 @@ import of a module must not lose what it adds there.
 Setup done once, before the first fork
 --------------------------------------
 Some memos are loaded on first use and then kept for the process: the
-language catalog that ``Edge.create`` reads loads every analyzer module (one
-to three seconds). Filled in a child, such a memo is lost with it, and every
-child of every fork pays for it again. A module registers the function that
-fills it with :func:`before_fork`, and :func:`fork_map` calls each one in the
-parent before it forks, so the children inherit the memo filled.
+language catalog that ``Edge.create`` reads loads every analyzer and linker
+module, which is slow. Filled in a child, such a memo is lost with it, and
+every child of every fork pays for it again. A module registers the function
+that fills it with :func:`before_fork`, and :func:`fork_map` calls each one in
+the parent before it forks, so the children inherit the memo filled.
 
 Forking a process that runs other threads
 -----------------------------------------
@@ -65,11 +65,13 @@ can meet, and how each is handled:
   ``confidence``; tree-sitter bindings load on first use), so this is not a
   corner case. :func:`_import_safe_fork` therefore forks only while no other
   thread holds a module lock: it holds the global import lock, which a
-  thread needs to take a module lock, so no import can start between the
-  check and the fork. It reads CPython private names; where they are
-  missing it forks plainly. It waits at most :data:`_IMPORT_WAIT_SECONDS`,
-  since an import that waits on something the forking thread holds would
-  otherwise never end.
+  thread needs to look up a module's lock, so no thread can begin an import
+  between the check and the fork. One gap stays open: a thread that looked
+  its lock up before the check, and had not yet taken it, can take it before
+  the fork; the stall watch below then answers a child that blocks on it.
+  It reads CPython private names; where they are missing it forks plainly.
+  It waits at most :data:`_IMPORT_WAIT_SECONDS`, since an import that waits
+  on something the forking thread holds would otherwise never end.
 
 A worker that stops making progress
 -----------------------------------
@@ -89,6 +91,12 @@ Only on Linux by default, where ``fork`` is the platform's own way to start
 a process; elsewhere (macOS forbids much in a forked child of a threaded
 process, Windows has no fork) the work runs serially unless
 ``HYPERGUMBO_ANALYZER_WORKERS`` asks for workers. See :func:`worker_count`.
+
+Both settings are read when an analyzer pass forks, and that read raises on
+a value that is not a number; inside a pass the error would only crash that
+pass, and the run would finish at exit 0 without it. So the CLI calls
+:func:`check_settings` before a command analyses anything, and a bad value
+stops the command with exit 2.
 """
 from __future__ import annotations
 
@@ -213,20 +221,41 @@ def worker_count(items: int) -> int:
     """
     if not hasattr(os, "fork"):  # pragma: no cover - Windows
         return 1
-    raw = os.environ.get("HYPERGUMBO_ANALYZER_WORKERS", "").strip()
-    if raw:
-        try:
-            wanted = int(raw)
-        except ValueError:
-            raise ValueError(
-                f"HYPERGUMBO_ANALYZER_WORKERS={raw!r}: give a whole number "
-                f"of workers (0 or 1 to run serially)."
-            ) from None
+    requested = _requested_workers()
+    if requested is not None:
+        wanted = requested
     elif sys.platform.startswith("linux"):
         wanted = min(available_cpus(), DEFAULT_MAX_WORKERS)
     else:  # pragma: no cover - the suite runs on Linux
         wanted = 1
     return max(1, min(wanted, items // MIN_ITEMS_PER_WORKER))
+
+
+def _requested_workers() -> Optional[int]:
+    """``HYPERGUMBO_ANALYZER_WORKERS`` as a number, ``None`` when unset. A
+    value that is not a whole number is refused (``ValueError``)."""
+    raw = os.environ.get("HYPERGUMBO_ANALYZER_WORKERS", "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise ValueError(
+            f"HYPERGUMBO_ANALYZER_WORKERS={raw!r}: give a whole number "
+            f"of workers (0 or 1 to run serially)."
+        ) from None
+
+
+def check_settings() -> None:
+    """Read both worker settings now; ``ValueError`` names a bad one.
+
+    The CLI calls this before a command analyses anything. A bad value first
+    read inside a pass raises where the per-pass crash handling catches it:
+    the pass is recorded as crashed and the run finishes at exit 0 with
+    every language big enough to fork missing.
+    """
+    _requested_workers()
+    _stall_seconds()
 
 
 def fork_map(work: Callable[[int], Any], n: int) -> list[Optional[Any]]:
@@ -314,9 +343,11 @@ def _other_thread_importing(
 def _import_safe_fork() -> int:
     """``os.fork()``, made while no other thread is part-way through an import.
 
-    Taking a module lock needs CPython's global import lock first, so while
-    this thread holds that lock no import can start; the check and the fork
-    happen under it, and ``os.fork`` makes the global lock new in the child.
+    Looking up a module's lock needs CPython's global import lock, so while
+    this thread holds that one no other thread can begin an import; the check
+    and the fork happen under it, and ``os.fork`` makes the global lock new in
+    the child. (A thread between looking its lock up and taking it is not
+    seen: the module docstring says what answers that.)
     An import in flight is waited for, at most :data:`_IMPORT_WAIT_SECONDS`.
     """
     deadline = time.monotonic() + _IMPORT_WAIT_SECONDS

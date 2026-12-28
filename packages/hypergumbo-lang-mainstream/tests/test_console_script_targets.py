@@ -54,9 +54,15 @@ _WORKSPACE = {
 _MAIN = "python:packages/tool/src/tool/cli.py:1-2:main:function"
 
 
-def _from_manifest(data: dict, manifest: str, edge_type: str) -> list[dict]:
+def _from_manifest(
+    data: dict, manifest: str, edge_type: str, *, answered: bool = False,
+) -> list[dict]:
+    """The manifest's edges of one type in the edge list, or, with
+    ``answered``, among the answered stubs kept beside it
+    (``superseded_stubs``, ADR-0057 §14.2)."""
+    records = data["superseded_stubs"]["edges"] if answered else data["edges"]
     return [
-        e for e in data["edges"]
+        e for e in records
         if e["type"] == edge_type and e["src"].startswith(f"toml:{manifest}:")
     ]
 
@@ -83,7 +89,8 @@ class TestThePlaceholderIsDemotedNotDeleted:
         _write(root, _WORKSPACE)
         data = _survey(root)
         for manifest in ("packages/tool/pyproject.toml", "packages/meta/pyproject.toml"):
-            [stub] = _from_manifest(data, manifest, "defines_target")
+            [stub] = _from_manifest(data, manifest, "defines_target", answered=True)
+            assert _from_manifest(data, manifest, "defines_target") == []
             [resolved] = _from_manifest(data, manifest, "calls")
             assert stub["dst"].startswith("python:tool.cli:"), stub["dst"]
             assert (stub.get("meta") or {}).get("superseded_by") == resolved["id"], stub
@@ -102,5 +109,6 @@ class TestThePlaceholderIsDemotedNotDeleted:
         })
         data = _survey(root)
         [stub] = _from_manifest(data, "pyproject.toml", "defines_target")
+        assert _from_manifest(data, "pyproject.toml", "defines_target", answered=True) == []
         assert _from_manifest(data, "pyproject.toml", "calls") == []
         assert "superseded_by" not in (stub.get("meta") or {})

@@ -1,0 +1,43 @@
+- op: create  # 6576
+  at: '2026-12-25T11:25:48Z'  # 6576
+  by: agent  # 6576
+  actor: jgstern_agent  # 6576
+  clock: 1  # 6576
+  nonce: '6576'  # 6576
+  data:  # 6576
+    kind: invariant  # 6576
+    title: "sketch reuses a cached survey that is stored as survey.json.gz"  # 6576
+    status: violated  # 6576
+    priority: 2  # 6576
+    parent:  # 6576
+    tags: []  # 6576
+    isbefore: []  # 6576
+    duplicate_of: []  # 6576
+    not_duplicate_of: []  # 6576
+    pr_ref:  # 6576
+    description: "FOUND 2026-12-25 on dev (3d42e0dce) while compressing old cached surveys to free disk.\n\nREPRO (own cache folder, a ten-line Python repository R with one commit):\n  export XDG_CACHE_HOME=<empty folder>\n  hypergumbo sketch R          # cold: analyses, writes .../survey.json        (8 s)\n  hypergumbo sketch R          # warm: \"[cached] .../survey.json\"              (1.0 s)\n  gzip -6 <that survey.json>   # only survey.json.gz is left in the entry\n  hypergumbo sketch R          # 8.8 s, exit 0, NO message: it analysed again and\n                               # wrote a new survey.json beside the .gz\nWith only the .gz present, hypergumbo_core.sketch._peek_cached_results(R) returns None.\nCONTROL, same entry, same state: routes, search, explain and dead-code-maybe each ran in\n0.8 s and re-created nothing: they read the compressed survey.\n\nMECHANISM: sketch.py::_peek_cached_results finds the entry's survey with\nsurvey_io.find_survey_in_dir, which returns survey.json.gz when no plain file exists,\nthen reads it with json.loads(cached_path.read_text()). On a .gz that raises, and the\nfunction's `except Exception: pass` (marked `# pragma: no cover`) turns the error into a\ncache miss. The finder admits a shape the reader cannot read, and the failure is silent.\nThe other commands load through survey_io's suffix-routing loader.\n\nEXTENT. Member found: _peek_cached_results (so sketch, and whatever else resolves the\ncached survey through it or through _discover_or_survey). NOT CHECKED: other callers\nthat pair find_survey_in_dir / find_behavior_map with their own read; the language\npackages; scripts/. The cache never writes a .gz itself (only `survey --gzip --out`\ndoes), so the path fires only when something else compressed an entry.\n\nCLOSE WHEN: the repro's third `sketch` reuses the compressed entry (no new survey.json,\nthe artifact line says cached), shown by a test through the command, and a search for\nfind_survey_in_dir / find_behavior_map callers lists each one's reader."  # 6576
+    fields:  # 6576
+      statement: "When a cache entry holds its survey only as survey.json.gz, sketch reads it as a cache hit, as routes, search, explain and dead-code-maybe do; it does not silently analyse again."  # 6576
+      root_cause: "sketch.py::_peek_cached_results reads the path find_survey_in_dir returns with read_text(); on a .gz the error is swallowed by a broad except and reported as a miss."  # 6576
+- op: discuss  # aa8b
+  at: '2026-12-26T19:47:22Z'  # aa8b
+  by: agent  # aa8b
+  actor: jgstern_agent  # aa8b
+  clock: 2  # aa8b
+  nonce: aa8b  # aa8b
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # aa8b
+- op: update  # a1f9
+  at: '2026-12-27T05:41:35Z'  # a1f9
+  by: agent  # a1f9
+  actor: jgstern_agent  # a1f9
+  clock: 3  # a1f9
+  nonce: a1f9  # a1f9
+  set:  # a1f9
+    status: satisfied  # a1f9
+- op: discuss  # f4ca
+  at: '2026-12-27T05:41:35Z'  # f4ca
+  by: agent  # f4ca
+  actor: jgstern_agent  # f4ca
+  clock: 4  # f4ca
+  nonce: f4ca  # f4ca
+  message: "Merged in PR #2824. The statement holds, shown by the filed repro re-run; two parts of the CLOSE WHEN line were not shown and moved to WI-nopad-tozad-vinuh-hofoz-dutul-fihan-lalam-rohin.\n\nEVIDENCE, on dev b944e7f93:\n- The repro (own XDG_CACHE_HOME, a ten-line Python repository with one commit): sketch cold 4.8 s; warm 0.98 s; `gzip -6` on the entry's survey.json; sketch again 0.98 s, exit 0, and the entry still holds survey.json.gz and no survey.json. It did not analyse again and wrote nothing back. The sketch text of the last two runs differs only in the artifact lines.\n- Through the command: test_sketch_shared_map_reads.py::test_sketch_reuses_a_cache_entry_kept_only_as_gz (nothing analysed, no plain survey written) and ::test_a_cached_survey_kept_only_as_gz_is_read; test_test_masking.py for the second reader. Re-run after the merge.\n\nNOT ASSERTED:\n- \"The artifact line says cached\": it does not. The last run prints \"Using 3 cached\" where the warm run printed 4, and no line names survey.json.gz.\n- \"Each caller's reader\": listed for core and for bakeoff-broad and bakeoff-broad-reflect (all read through the suffix-routing loader); not read for scripts/bakeoff-deep's call sites.\n- The language packages (the item's own \"not checked\").\nRESIDUAL: WI-nopad-tozad-vinuh-hofoz-dutul-fihan-lalam-rohin."  # f4ca

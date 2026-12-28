@@ -92,8 +92,12 @@ class TestTheProbeRunsNothingOfTheRepository:
             seen.update(kwargs, argv=argv)
             return _Completed()
 
+        # XDG_DATA_HOME: where hypergumbo's own backend programs would be. Named
+        # here, and empty, so the PATH below does not depend on what this machine
+        # has installed.
         environ = {"PATH": os.pathsep.join(
-            [".", "", "node_modules/.bin", str(repo / "node_modules" / ".bin"), "/usr/bin"])}
+            [".", "", "node_modules/.bin", str(repo / "node_modules" / ".bin"), "/usr/bin"]),
+                   "XDG_DATA_HOME": str(tmp_path / "data")}
         assert is_scip_typescript_available(
             repo_root=repo, environ=environ, which=which, runner=runner) is True
         assert asked_paths == ["/usr/bin", "/usr/bin"]  # scip-typescript, then node

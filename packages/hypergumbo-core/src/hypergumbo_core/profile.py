@@ -2116,6 +2116,60 @@ def _collect_python_deps(repo_root: Path) -> set[str]:
     return deps
 
 
+def _collect_json_manifest_deps(
+    repo_root: Path, filename: str, keys: tuple[str, ...],
+) -> set[str]:
+    """The keys of each mapping named in ``keys`` across every ``filename``
+    manifest under ``repo_root`` (``package.json``'s ``dependencies``,
+    ``composer.json``'s ``require`` and so on). A manifest that is not a JSON
+    object, or a section that is not a mapping, adds nothing."""
+    deps: set[str] = set()
+    for manifest in _find_manifest_files(repo_root, filename):
+        try:
+            data = json.loads(manifest.read_text(errors="ignore"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for key in keys:
+            section = data.get(key)
+            if isinstance(section, dict):
+                deps.update(section)
+    return deps
+
+
+def declared_dependency_names(repo_root: Path) -> dict[str, set[str]]:
+    """The dependency names ``repo_root``'s manifests declare, per package
+    ecosystem, as the manifest parsers above return them.
+
+    Keys are ecosystem names (``pypi``, ``npm``, ``cargo``, ``go``,
+    ``packagist``, ``maven``, ``rubygems``); an ecosystem with no manifest maps
+    to an empty set. Development and build dependencies are included and not
+    told apart. Maven names come as ``group``, ``artifact`` and
+    ``group:artifact``. Only names are read, never versions, and nothing is
+    resolved: transitive dependencies are absent.
+
+    This is the profile's dependency reading made public for hypergumbo-social
+    (``suggest`` matches shared assertions to a repository by these names,
+    ADR-0069 answer 5). It adds nothing to :class:`RepoProfile`, so the
+    profile's schema does not change.
+    """
+    maven = _collect_parsed_deps(repo_root, "pom.xml", _parse_pom_xml_deps)
+    maven |= _collect_parsed_deps(repo_root, "build.gradle", _parse_gradle_deps)
+    maven |= _collect_parsed_deps(repo_root, "build.gradle.kts", _parse_gradle_deps)
+    return {
+        "pypi": _collect_python_deps(repo_root),
+        "npm": _collect_json_manifest_deps(
+            repo_root, "package.json", ("dependencies", "devDependencies")),
+        "cargo": _collect_parsed_deps(repo_root, "Cargo.toml", _parse_cargo_toml_deps),
+        "go": _collect_parsed_deps(repo_root, "go.mod", _parse_go_mod_deps),
+        "packagist": _collect_json_manifest_deps(
+            repo_root, "composer.json", ("require", "require-dev")),
+        "maven": maven,
+        "rubygems": _collect_parsed_deps(repo_root, "Gemfile", _parse_gemfile_deps),
+    }
+
+
 def _detect_python_frameworks(repo_root: Path) -> list[str]:
     """Detect Python frameworks from dependency files.
 
@@ -2145,20 +2199,8 @@ def _detect_js_frameworks(repo_root: Path) -> list[str]:
     (e.g., frontend/package.json in monorepos).
     """
     detected = []
-    deps: set[str] = set()
-
-    # Find all package.json files recursively
-    for package_json in _find_manifest_files(repo_root, "package.json"):
-        try:
-            content = package_json.read_text(errors="ignore")
-            data = json.loads(content)
-            # Skip non-dict package.json files (e.g., string or array at top level)
-            if not isinstance(data, dict):
-                continue
-            deps.update(data.get("dependencies", {}).keys())
-            deps.update(data.get("devDependencies", {}).keys())
-        except (OSError, IOError, json.JSONDecodeError):
-            pass
+    deps = _collect_json_manifest_deps(
+        repo_root, "package.json", ("dependencies", "devDependencies"))
 
     for framework, patterns in JS_FRAMEWORKS.items():
         for pattern in patterns:
@@ -2215,20 +2257,7 @@ def _detect_php_frameworks(repo_root: Path) -> list[str]:
     Scans recursively up to 3 levels deep to find manifests in subdirectories.
     """
     detected = []
-    deps: set[str] = set()
-
-    # Find all composer.json files recursively
-    for composer_json in _find_manifest_files(repo_root, "composer.json"):
-        try:
-            content = composer_json.read_text(errors="ignore")
-            data = json.loads(content)
-            # Skip non-dict composer.json files
-            if not isinstance(data, dict):
-                continue
-            deps.update(data.get("require", {}).keys())
-            deps.update(data.get("require-dev", {}).keys())
-        except (OSError, IOError, json.JSONDecodeError):
-            pass
+    deps = _collect_json_manifest_deps(repo_root, "composer.json", ("require", "require-dev"))
 
     for framework, patterns in PHP_FRAMEWORKS.items():
         for pattern in patterns:
@@ -3501,6 +3530,7 @@ def refine_frameworks(
     profile: "RepoProfile",
     edges: "list[Edge]",
     symbols: "list[Symbol]",
+    repo_root: "Path | None" = None,
 ) -> "RepoProfile":
     """Validate and supplement detected frameworks using import edges.
 
@@ -3659,6 +3689,10 @@ def refine_frameworks(
 
     confirmed: list[str] = []
     dev_only: list[str] = list(profile.dev_frameworks)
+    by_package_use = _community_frameworks_in_use(
+        repo_root, existing | set(promoted), module_importers, module_languages,
+        is_test_file,
+    ) if repo_root is not None else []
 
     for fw in working_frameworks:
         # Some frameworks are loaded by convention (Bundler / mix / etc.),
@@ -3691,6 +3725,10 @@ def refine_frameworks(
         else:
             dev_only.append(fw)
 
+    # After the shipped ones, and not through the demotion above: each was
+    # just shown to have a production import.
+    confirmed.extend(by_package_use)
+
     # Persist the module→importer join as per-framework provenance (WI-napuj).
     # Only the confirmed (production) frameworks get an entry, and only when at
     # least one prod importer exists — "evidence where the graph supports it".
@@ -3710,6 +3748,48 @@ def refine_frameworks(
         requested_frameworks=profile.requested_frameworks,
         framework_evidence=framework_evidence,
     )
+
+
+def _community_frameworks_in_use(
+    repo_root: Path, taken: "set[str]",
+    module_importers: dict[str, list[str]],
+    module_languages: dict[str, set[str]],
+    is_test_fn: Callable[[str], bool],
+) -> list[str]:
+    """The community definitions for frameworks hypergumbo does not ship
+    (``framework_patterns.community_package_definitions``) that this
+    repository both DECLARES, in a manifest of the definition's ecosystem,
+    and IMPORTS, from a production file in one of its languages.
+
+    Both, because either alone is weak: a declared package nothing imports
+    is not used, and an import of a name alone could be another package of
+    the same name. An id already in ``taken`` is left to what took it.
+    The manifests are read only when the channel holds such a definition.
+    """
+    from .framework_patterns import community_package_definitions, package_key
+
+    found: list[str] = []
+    declared: dict[str, set[str]] | None = None
+    for definition in community_package_definitions():
+        if definition.id in taken or definition.package is None:
+            # Defensive: such a definition always states its package, and its
+            # id is no shipped framework's, so nothing detected has taken it.
+            continue  # pragma: no cover
+        if declared is None:
+            declared = {
+                ecosystem: {package_key(ecosystem, n) for n in names}
+                for ecosystem, names in declared_dependency_names(repo_root).items()
+            }
+        ecosystem, name = definition.package
+        if package_key(ecosystem, name) not in declared.get(ecosystem, set()):
+            continue
+        if _has_prod_import_match(
+            [m.lower() for m in definition.imports], module_importers, is_test_fn,
+            module_languages=module_languages,
+            allowed_langs=set(definition.languages) if definition.languages else None,
+        ):
+            found.append(definition.id)
+    return found
 
 
 def detect_profile(

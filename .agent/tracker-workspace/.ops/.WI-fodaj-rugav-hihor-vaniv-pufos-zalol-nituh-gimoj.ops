@@ -1,0 +1,21 @@
+- op: create  # effe
+  at: '2026-12-27T19:27:18Z'  # effe
+  by: agent  # effe
+  actor: jgstern_agent  # effe
+  clock: 1  # effe
+  nonce: effe  # effe
+  data:  # effe
+    kind: work_item  # effe
+    title: "Go backend: not measured with an empty module cache, on gvisor, or on a go.work workspace"  # effe
+    status: todo_hard  # effe
+    priority: 3  # effe
+    parent:  # effe
+    tags:  # effe
+    - scip_go  # effe
+    - measurement  # effe
+    isbefore: []  # effe
+    duplicate_of: []  # effe
+    not_duplicate_of: []  # effe
+    pr_ref:  # effe
+    description: "FOUND while building the scip-go backend (PR #2832, dev 382d681eb). Not measured, so the claim in the package README rests on one kind of run.\n\nWHAT WAS MEASURED: 21 Go repositories with every dependency already in the Go module cache (put there by `go mod download` in a copy): 19.0% -> 5.5% unknown calls.\n\nWHAT WAS NOT:\n(a) THE SAME RUN WITH AN EMPTY MODULE CACHE, which is what a reader has who never built the repository. The run downloads nothing (GOPROXY=off), so every dependency is untyped. scip-go alone was run that way (~/hg_wt_scratch/go_feas/feas.tsv, \"empty\" rows: it exits 0 and indexes the module's own code and the standard library); the survey was not, so the share of unknown calls in that case is not known.\n(b) gvisor, the largest Go repository of the set (90,410 Go calls, 18,784 unknown with the backend off). It holds 27% of the set's Go calls.\n(c) A WORKSPACE (`go.work`). The run sets GOWORK=off and indexes each go.mod alone; references between two modules of one tree are joined by normalising the in-tree module version. One two-module sample is recorded; no repository with a go.work was measured.\n\nCLOSE WHEN: the lab notebook has the off/on table for (a) on at least five of the 21 repositories and for (b), the package README's measured section says which case each figure is, and (c) is either measured on one repository with a go.work or stated in the README as not measured."  # effe
+    fields: {}  # effe

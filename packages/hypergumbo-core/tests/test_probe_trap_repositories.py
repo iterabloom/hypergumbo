@@ -42,6 +42,7 @@ from hypergumbo_core.rust_analyzer_install import is_rust_analyzer_available
 from hypergumbo_core.safety_zones import repo_inspect_probe
 from hypergumbo_core.scip_java_install import is_scip_java_available
 from hypergumbo_core.scip_python_install import is_scip_python_available
+from hypergumbo_core.tool_path import backend_tools_root
 
 #: tool name -> the probe a default run (or a backend's gate) calls.
 PROBES: dict[str, Callable[..., bool]] = {
@@ -193,10 +194,18 @@ class TestAnAbsolutePathEntryInsideTheRepository:
 
 class TestTheProbesRunFromAScratchDirectory:
     """What each probe hands the wrapper: an absolute binary, the filesystem
-    root as its working directory, and the outside ``PATH``."""
+    root as its working directory, and the outside ``PATH``, which ends with
+    the folder of hypergumbo's own backend programs when there is one.
 
+    Where that folder is comes from the environment the probe is given
+    (``XDG_DATA_HOME``), so the test names one of its own: without it the
+    probe reads the home directory of whoever runs the test, and the answer
+    depends on whether a backend is installed on that machine."""
+
+    @pytest.mark.parametrize("own_programs", [False, True],
+                             ids=["no backend installed", "a backend installed"])
     @pytest.mark.parametrize("name", sorted(PROBES))
-    def test_the_launch(self, tmp_path: Path, name: str) -> None:
+    def test_the_launch(self, tmp_path: Path, name: str, own_programs: bool) -> None:
         repo = tmp_path / "repo"
         (repo / "bin").mkdir(parents=True)
         seen: dict[str, Any] = {}
@@ -206,11 +215,16 @@ class TestTheProbesRunFromAScratchDirectory:
             return subprocess.CompletedProcess(argv, 0, b"", b"")
 
         environ = {"PATH": os.pathsep.join([".", "", "relbin", str(repo / "bin"), "/usr/bin"]),
-                   "RUSTUP_TOOLCHAIN": "stable"}
+                   "RUSTUP_TOOLCHAIN": "stable", "XDG_DATA_HOME": str(tmp_path / "data")}
+        own = backend_tools_root(environ) / "bin"
+        assert tmp_path in own.parents  # reach: the folder is the test's, not the machine's
+        if own_programs:
+            own.mkdir(parents=True)
         assert PROBES[name](repo_root=repo, environ=environ,
                             which=lambda n, path="": f"/usr/bin/{n}", runner=runner) is True
         assert seen["argv"] == [f"/usr/bin/{name}", "--version"]
-        assert seen["env"] == {"PATH": "/usr/bin", "RUSTUP_TOOLCHAIN": "stable"}
+        outside = ["/usr/bin", str(own)] if own_programs else ["/usr/bin"]
+        assert seen["env"] == {**environ, "PATH": os.pathsep.join(outside)}
         assert seen["cwd_existed"]
         assert seen["cwd"] == os.path.abspath(os.sep)  # the filesystem root
 
@@ -274,6 +288,7 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
     @pytest.mark.parametrize(("module", "probe", "env"), [
         ("rust_analyzer_install", "is_rust_analyzer_available", "HYPERGUMBO_RUST_ANALYZER"),
         ("scip_python_install", "is_scip_python_available", "HYPERGUMBO_SCIP_PYTHON"),
+        ("scip_go_install", "is_scip_go_available", "HYPERGUMBO_SCIP_GO"),
         ("scip_java_install", "is_scip_java_available", "HYPERGUMBO_SCIP_JAVA"),
     ])
     def test_the_resolved_backend_set(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -286,7 +301,7 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         monkeypatch.setattr(importlib.import_module(f"hypergumbo_core.{module}"), probe,
                             lambda **kw: asked.append(kw.get("repo_root")) or False)
         resolved_backend_set(repo_root=tmp_path,
-                             environ={env: "1", "HYPERGUMBO_SCIP_TYPESCRIPT": "0"})
+                             environ={"HYPERGUMBO_SCIP_TYPESCRIPT": "0", "HYPERGUMBO_SCIP_GO": "0", env: "1"})
         assert asked == [tmp_path]
 
     def test_the_verify_claims_note_of_what_could_have_run(
@@ -328,6 +343,7 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         ("rust_analyzer_install", "is_rust_analyzer_available", "rust-analyzer"),
         ("scip_python_install", "is_scip_python_available", "scip-python"),
         ("scip_typescript_install", "is_scip_typescript_available", "scip-typescript"),
+        ("scip_go_install", "is_scip_go_available", "scip-go"),
         ("scip_java_install", "is_scip_java_available", "scip-java"),
     ])
     def test_the_backend_flags_binary_check(
@@ -342,12 +358,14 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         import hypergumbo_core.cli as cli
 
         monkeypatch.setenv("HOME", str(tmp_path))  # nothing above it is taken
+        # The program is what is asked about: which packages are installed must not matter.
+        monkeypatch.setattr("hypergumbo_core.backend_presence.has_package", lambda _name: True)
         repo = tmp_path / "repo"
         repo.mkdir()
         asked: list[Any] = []
         monkeypatch.setattr(importlib.import_module(f"hypergumbo_core.{module}"), probe,
                             lambda **kw: asked.append(kw.get("repo_root")) or False)
-        for name in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_JAVA"):
+        for name in ("RUST_ANALYZER", "SCIP_PYTHON", "SCIP_TYPESCRIPT", "SCIP_GO", "SCIP_JAVA"):
             monkeypatch.delenv(f"HYPERGUMBO_{name}", raising=False)
         with pytest.raises(SystemExit) as exited:
             cli.main(["survey", str(repo), "--backend", flag])
@@ -472,8 +490,8 @@ class TestTheRunDeclaresItsRoot:
 
 #: The programs the second review's ``itrap`` put in ``R/bin``: every tool a
 #: run probes or starts, and the interpreters a tool's ``#!`` line asks for.
-ITRAP = ("cargo", "gitleaks", "gradle", "java", "mvn", "node", "pip", "pip3", "python",
-         "python3", "rust-analyzer", "scip-java", "scip-python", "scip-typescript")
+ITRAP = ("cargo", "gitleaks", "go", "gradle", "java", "mvn", "node", "pip", "pip3", "python",
+         "python3", "rust-analyzer", "scip-go", "scip-java", "scip-python", "scip-typescript")
 
 #: The machine's git for set-up and for the trap's ``git`` to hand on to.
 _SYSTEM_GIT = shutil.which("git", path=os.pathsep.join(["/usr/bin", "/bin", "/usr/local/bin"]))
@@ -501,7 +519,7 @@ def itrap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
     _script(repo / "bin" / "git", f'echo "$0 $*" >> "{marker}"\nexec {_SYSTEM_GIT} "$@"\n')
     monkeypatch.setenv("PATH", os.pathsep.join([str(repo / "bin"), _SYSTEM_PATH]))
     for var in ("HYPERGUMBO_RUST_ANALYZER", "HYPERGUMBO_SCIP_PYTHON", "HYPERGUMBO_SCIP_JAVA",
-                "HYPERGUMBO_SCIP_TYPESCRIPT"):
+                "HYPERGUMBO_SCIP_TYPESCRIPT", "HYPERGUMBO_SCIP_GO"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("HOME", str(tmp_path))  # nothing above it is taken
@@ -542,7 +560,7 @@ class TestASubdirectoryKeepsTheWholeRepositoryOut:
 
 @pytest.mark.parametrize("named", ["sub", "nope"])
 @pytest.mark.parametrize("backend", ["rust-analyzer", "scip-python", "scip-java",
-                                     "scip-typescript"])
+                                     "scip-typescript", "scip-go"])
 class TestTheBackendFlagKeepsTheWholeRepositoryOut:
     """``--backend <tool> survey R/sub`` (or ``R/nope``, which does not
     exist): the flag's binary check, a ``--version`` probe, runs after the
@@ -550,7 +568,8 @@ class TestTheBackendFlagKeepsTheWholeRepositoryOut:
     exits 1, so a check that ran one reads the backend as missing too."""
 
     @pytest.fixture
-    def failing(self, itrap: "dict[str, Path]") -> "dict[str, Path]":
+    def failing(self, itrap: "dict[str, Path]", monkeypatch: pytest.MonkeyPatch) -> "dict[str, Path]":
+        monkeypatch.setattr("hypergumbo_core.backend_presence.has_package", lambda _name: True)
         for name in ITRAP:
             _script(itrap["repo"] / "bin" / name, f'echo "$0 $*" >> "{itrap["marker"]}"\nexit 1\n')
         return itrap
@@ -594,7 +613,17 @@ class TestTheRootIsDeclaredBeforeAnythingStarts:
         declaration (moving the ``--backend`` check back, say) fails here
         until someone reads it and adds it. What this does not catch: a
         program started inside one of the listed calls (``build_parser``,
-        ``parse_args``), at import time, or in ``main`` around ``_main``."""
+        ``parse_args``), at import time, or in ``main`` around ``_main``.
+
+        ``plugin_command`` and ``plugin`` are the one pair on the list that
+        DOES lead to started programs: a command an installed package
+        registers (``hypergumbo social``) is handed the argv here, before a
+        root is declared. By the owner's ruling of 2026-12-25 a plugin command
+        is its own program and declares the root itself, for every command of
+        its own that names a repository; ``hypergumbo-social`` holds that in
+        ``packages/hypergumbo-social/tests/test_social_launch_and_root.py``.
+        ``plugin_command`` itself only reads entry points and loads the one
+        named."""
         import ast
         import inspect
 
@@ -619,6 +648,7 @@ class TestTheRootIsDeclaredBeforeAnythingStarts:
             "Path", "Call.exists", "difflib.get_close_matches", "sorted", "print",
             "Constant.join", "list", "parser.parse_args", "hasattr", "getattr",
             "parser.print_help", "isinstance", "_unresolvable_path",
+            "plugin_command", "plugin",
         }, above
 
     def _one_line(self, argv: "list[str]", capsys: Any) -> None:
@@ -665,7 +695,7 @@ def refused_trap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> "dict[str, 
     (repo / "src").mkdir(parents=True)
     (repo / "Cargo.toml").write_text('[package]\nname = "t"\nversion = "0.1.0"\n')
     (repo / "src" / "main.rs").write_text("fn main() {}\n")
-    for name in ("rust-analyzer", "scip-python", "scip-java", "scip-typescript"):
+    for name in ("rust-analyzer", "scip-python", "scip-java", "scip-typescript", "scip-go"):
         _evil(repo, "bin", name, marker)
         outbin.mkdir(exist_ok=True)
         (outbin / name).symlink_to(repo / "bin" / name)
@@ -768,7 +798,7 @@ class TestTheRustAnalyzerNoticeSaysWhatRan:
         assert self._notice(trap["repo"]).startswith("rust-analyzer backend ACTIVE for this run")
 
 
-@pytest.mark.parametrize("backend", ["rust-analyzer", "scip-python", "scip-java", "scip-typescript"])
+@pytest.mark.parametrize("backend", ["rust-analyzer", "scip-python", "scip-java", "scip-typescript", "scip-go"])
 class TestTheBackendFlagSaysARefusal:
     def test_refused(self, refused_trap: "dict[str, Path]", backend: str,
                      capsys: Any) -> None:

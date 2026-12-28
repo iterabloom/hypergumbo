@@ -1,0 +1,50 @@
+- op: create  # d5a0
+  at: '2026-12-26T05:37:51Z'  # d5a0
+  by: agent  # d5a0
+  actor: jgstern_agent  # d5a0
+  clock: 1  # d5a0
+  nonce: d5a0  # d5a0
+  data:  # d5a0
+    kind: work_item  # d5a0
+    title: "A backend failure that one backend names ends as pass_crashed, or loses the tool's error text, in the others"  # d5a0
+    status: todo_hard  # d5a0
+    priority: 3  # d5a0
+    parent:  # d5a0
+    tags:  # d5a0
+    - backends  # d5a0
+    - analysis_quality  # d5a0
+    isbefore: []  # d5a0
+    duplicate_of: []  # d5a0
+    not_duplicate_of: []  # d5a0
+    pr_ref:  # d5a0
+    description: "A failure one type-checker backend reports as a named, actionable skip ends as `pass_crashed` (or with the tool's own error text thrown away) in the others. Found 2026-12-26 by two Opus sub-agents reading dev 76ae5710c for the backend-sharing design (memo + review: ~/hypergumbo_lab_notebook/backend_sharing_memo_12262026.md). BY READING ONLY: no indexer was run, nothing reproduced. I read four of the cited places myself; they agree.\n\nMEMBERS (RA/PY/TS/JV = the rust-analyzer, scip-python, scip-typescript, scip-java packages' source directories):\n1. `OSError` at launch, after the gate's `--version` probe passed (binary gone, not executable, bad interpreter line). TS/invoke.py:226 turns it into \"not installed\" -> `dependency_unavailable` + install steps. RA (graceful_degrade.py:300), PY (analyzer.py:129), JV (analyzer.py:128) catch only their own classes, so it reaches core/analyze/all_analyzers.py:591-595 and the skip reads `crashed: FileNotFoundError: ...` (`pass_crashed`). Rare: needs a failure between probe and launch.\n2. scip-java, exit 0 with no index: `pass_crashed` through a catch-all `else` (JV/analyzer.py:143); RA and PY report `unreported`; TS retries per project. JV's docstring covers only failed builds and its crash test omits this case.\n3. scip-python and scip-typescript capture the tool's stderr and show only \"exited N on <repo>\" (PY/invoke.py:232-244, TS/invoke.py:230-245; stderr is searched for heap exhaustion only). scip-java also drops its captured output on timeout and on exit 0 without an index (JV/invoke.py:237, :266).\n4. A typed-range-only index (SCIP occurrence fields 8-11 instead of the `range` array) from a user's own newer indexer: only scip-java calls `adopt_typed_ranges` (JV/translate.py:141). In RA, PY and TS the first definition would raise `ValueError: SCIP range must have 3 or 4 elements; got 0` (core/scip/index.py:341, :517), uncaught (only `DecodeError` is caught), so the whole pass is `pass_crashed`. NOT REPRODUCED and conditional: the recorded indexes of those three tools all use the old array (4,597 of 4,597 occurrences); nobody checked whether newer releases write typed fields. A variant that moves only `enclosing_range` would not crash but would silently lose calls inside bodies (core/scip/calls.py:270-276).\n\nNOT CHECKED: any real run; newer indexer releases; the other failure paths of the four packages.\n\nRELATED DECISION (owner): pin 2 in ~/hypergumbo_lab_notebook/pins_12252026.md (typed ranges into core; small runner or not). Member 4 goes away if typed ranges move into core; members 1-3 are small local edits either way.\n\nCLOSE WHEN: for each member, a test in the package shows the named skip reason (or the shown stderr tail) for that failure, or the owner rules a member out with the reason recorded here."  # d5a0
+    fields: {}  # d5a0
+- op: discuss  # 3ce9
+  at: '2026-12-26T19:12:43Z'  # 3ce9
+  by: agent  # 3ce9
+  actor: jgstern_agent  # 3ce9
+  clock: 2  # 3ce9
+  nonce: 3ce9  # 3ce9
+  message: "OWNER RULING 2026-12-26 (pin 2, part B): no shared runner; fix the three differences where they are, in the same pull request as the typed-range reader (WI-jusih-lumom-bizor-fofaz-hakud-jiluk-jarof-piris) and the name-table test (WI-zakiv-rokit-kujih-ranas-pabah-rajok-subol-zitut)."  # 3ce9
+- op: discuss  # f17c
+  at: '2026-12-26T19:47:21Z'  # f17c
+  by: agent  # f17c
+  actor: jgstern_agent  # f17c
+  clock: 3  # f17c
+  nonce: f17c  # f17c
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # f17c
+- op: update  # bf1a
+  at: '2026-12-27T05:41:34Z'  # bf1a
+  by: agent  # bf1a
+  actor: jgstern_agent  # bf1a
+  clock: 4  # bf1a
+  nonce: bf1a  # bf1a
+  set:  # bf1a
+    status: done  # bf1a
+- op: discuss  # b585
+  at: '2026-12-27T05:41:35Z'  # b585
+  by: agent  # b585
+  actor: jgstern_agent  # b585
+  clock: 5  # b585
+  nonce: b585  # b585
+  message: "Merged in PR #2824. Closed on the CLOSE WHEN line, member by member (tests re-run on dev b944e7f93 after the merge).\n\n1. A launch that fails after the probe: test_a_launch_that_fails_after_the_probe_is_not_installed in the rust-analyzer, scip-python and scip-java packages' invoke tests (scip-typescript: test_a_binary_that_cannot_be_launched_is_not_installed) shows the package's \"not installed\" error. Each analyzer reports that error as a skip with the install steps: test_missing_binary_is_reported_as_dependency_unavailable (rust-analyzer), test_a_missing_binary_warning_carries_the_install_steps (scip-python), test_a_missing_launcher_is_a_skip_with_the_install_steps (scip-java).\n2. scip-java, exit 0 with no index: test_scip_java_analyzer.py::test_a_build_that_exits_zero_and_leaves_no_index_is_unreported.\n3. The tool's last output in the message: scip-python test_the_warning_carries_what_the_tool_printed_last (and the no-output control beside it); scip-typescript test_a_failed_run_is_retried_one_project_at_a_time, whose lines carry what the tool printed last; scip-java test_a_timeout_raises_with_what_was_captured and test_exit_zero_with_no_index_raises (with its no-output control); the helper, core's test_tool_output.py.\n4. A typed-range-only index: closed with WI-jusih-lumom-bizor-fofaz-hakud-jiluk-jarof-piris.\n\nNOT ASSERTED:\n- Any real run: no indexer was made to fail on a real project. Every test drives the launch through a stand-in runner.\n- For member 1, no single test goes from the failed launch to the skip reason in one step: one test shows the error raised, another that the analyzer reports that error as the named skip.\n- The other failure paths of the four packages (the item's own \"not checked\").\nRESIDUAL: none."  # b585

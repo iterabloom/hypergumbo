@@ -1,0 +1,36 @@
+- op: create  # f6fe
+  at: '2026-12-23T23:17:20Z'  # f6fe
+  by: agent  # f6fe
+  actor: jgstern_agent  # f6fe
+  clock: 1  # f6fe
+  nonce: f6fe  # f6fe
+  data:  # f6fe
+    kind: work_item  # f6fe
+    title: "split-suggest cannot tell a Python annotation from a use: no link under tree-sitter (a load-time cycle reads lazy_import_fixes), a load-time link under scip-python despite the future import (reads load_failure)"  # f6fe
+    status: todo_hard  # f6fe
+    priority: 3  # f6fe
+    parent:  # f6fe
+    tags:  # f6fe
+    - refactoring_leads  # f6fe
+    - disclosure  # f6fe
+    isbefore: []  # f6fe
+    duplicate_of: []  # f6fe
+    not_duplicate_of: []  # f6fe
+    pr_ref:  # f6fe
+    description: "PURPOSE\nsplit-suggest says what a cycle between two parts costs from when each closing link binds (ADR-0068 section 3). For Python it cannot tell an annotation from a use, and errs in both directions, by which backend made the survey.\n\nREPRO 1, UNDERSTATED (tree-sitter survey of mitmproxy at b5d1444; dev f7a3b9f58)\n  hypergumbo split-suggest mitmproxy/http.py --input <survey>\n  part-1 <-> part-2: lazy_import_fixes; no cycle is left without part-1 -> part-2 (1 link, 1 at load time)\npart-1 holds Response, Headers, MessageData; part-2 holds Request, Message, HTTPFlow. Seen: class Response(Message) at line 1013 (part-1 -> part-2, load). Not seen: in class Message (part-2), `data: MessageData` at line 246 and `def headers(self) -> Headers` at line 292, both names of part-1. The file has no `from __future__ import annotations` and the project requires Python >= 3.12, where a class-body annotation and a function's annotations are evaluated as the class body runs. Both directions bind at load: by the ADR's table, load_failure.\nThe survey's edges between two definitions of that file: calls 27, instantiates 6, extends 4. None for an annotation.\n\nREPRO 2, OVERSTATED (this repository at f7a3b9f58, default backends)\n  hypergumbo split-suggest packages/hypergumbo-core/src/hypergumbo_core/cxx_value_flow.py --input <survey>\n  part-1 <-> part-2: load_failure\nIts two load-time links are `references` edges from a class: Answer -> Use at line 618 (`uses: tuple[Use, ...] = ()`) and FunctionFacts -> Origins at line 218 (`exits: list[Origins] = ...`). Both are annotations, and line 83 is `from __future__ import annotations`: neither is evaluated when the module loads.\n\nMECHANISM\ngraph.binds_at reads the edge type and the kind of the source node. The tree-sitter Python analyzer emits no edge for a name in an annotation; the scip-python map emits a `references` edge whose source is the class, which binds_at calls load. Nothing reads the file's future import, and unseen.LIMITS[\"python\"] names getattr dispatch and dicts of functions, not annotations.\n\nEXTENT\nTwo files read, one per direction. Not counted: how many of the Python cycles reading lazy_import_fixes have an annotation the other way (6 such cycles on the trial's 256 outside files; 105 of 107 cycles on this repository's 3,038 files read lazy_import_fixes, 2 load_failure: the other is tests/test_swift_label_choice.py, whose load links are calls from class bodies and were not read). Where the load-time reading does not hold: a file with the future import, a quoted annotation, Python 3.14 (annotations evaluated lazily), an annotation inside a function body. TypeScript's type-only uses were not looked at.\n\nCLOSE WHEN: an annotation use is told from another use (its binds_at follows the file's future import, or it is left out of the cost and the report says so), with both repros as tests; and the cycles above are counted again."  # f6fe
+    fields: {}  # f6fe
+- op: update  # 454f
+  at: '2026-12-24T02:46:16Z'  # 454f
+  by: agent  # 454f
+  actor: jgstern_agent  # 454f
+  clock: 2  # 454f
+  nonce: 454f  # 454f
+  set:  # 454f
+    status: done  # 454f
+- op: discuss  # b7d8
+  at: '2026-12-24T02:46:16Z'  # b7d8
+  by: agent  # b7d8
+  actor: jgstern_agent  # b7d8
+  clock: 3  # b7d8
+  nonce: b7d8  # b7d8
+  message: "Done in PR #2785 (commits \"feat(split-suggest): say what the survey could not give: a partly read file, its backends, annotations\" and \"fix(split-suggest): a name inside a quoted annotation is never evaluated\").\n\nMECHANISM FIXED. split_suggest/annotation_uses.py parses the file's own text with ast. graph.build binds a `references` link whose line holds the linked name only in an annotation as Python reads it: `annotation` (never evaluated) under `from __future__ import annotations`, inside a function body, or inside quotes; `load` at module and class level and in a signature defined there, whatever the edge's source. An annotation read at load that names another definition and has no link is listed in annotations.read_at_load_without_link and, when it crosses parts, named under the cycles. No link is made from the text. unseen.LIMITS[\"python\"] names annotations.\n\nREPRO 1 RE-RUN (dev 4a54c49cf, after the merge; mitmproxy/http.py, tree-sitter survey at b5d1444), rc 0. The cycle still reads lazy_import_fixes, and under it: \"6 annotations name a definition in another part with no link recorded, and this file has no `from __future__ import annotations`, so Python reads them while the module loads; what a cycle costs above does not count them: line 246, MessageData (part-2 -> part-1); line 292, Headers (part-2 -> part-1); ...\". This is the close condition's second branch: left out of the cost, and the report says so.\n\nREPRO 2 RE-RUN (dev 4a54c49cf, after the merge; cxx_value_flow.py, default-backend survey of f7a3b9f58), rc 0: the cycle reads lazy_import_fixes (was load_failure); the links at lines 218 and 618 carry binds_at \"annotation\"; annotations.deferred is true.\n\nTESTS, both repros' shapes (test_split_suggest_third_trial.py): test_under_the_future_import_an_annotation_is_no_load_time_link, test_an_annotation_python_reads_at_load_with_no_link_is_listed, with test_without_the_import_a_signature_annotation_binds_at_load_whatever_its_source, test_when_an_annotation_binds (ten cases, quoted ones among them), test_a_signature_line_that_only_annotates_binds_at_load. With the future-import flag inverted in the source, six of them fail.\n\nTHE CYCLES, COUNTED AGAIN. The 6 Python cycles reading lazy_import_fixes on the 256 outside files: 2 files have an annotation read at load crossing the other way with no link. All 882 outside Python files: 173 annotations read at load with no link in 50 files, 100 of them crossing parts in 26 files. This repository's 3,038 files: 1,167 cut links bind as `annotation`; cycles read lazy_import_fixes 106 and load_failure 1 (were 105 and 2). The one left, tests/test_swift_label_choice.py, has calls in a class body (`ONE: ClassVar[Symbol] = _method(...)`, lines 180, 205-206, 233-234), which do run at load.\n\nNOT ASSERTED: Python 3.14, where every annotation is evaluated lazily (the survey does not say which Python the code is for; the command reads as 3.13 does, and ADR-0068 section 3 says so); code that evaluates annotations itself (typing.get_type_hints, dataclass or pydantic machinery reading quoted names); an annotation with no link is named beside the cycle's cost and not counted in it, so the cost line can still understate; TypeScript's type-only uses were not looked at.\nRESIDUAL: none filed."  # b7d8

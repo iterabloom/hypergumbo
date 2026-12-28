@@ -34,6 +34,7 @@ from hypergumbo_core.analyze.registry import (
 )
 from hypergumbo_core.finalize import SUPERSEDED_STUB_RANK_FACTOR, demote_superseded_stubs
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol
+from hypergumbo_core.linkers.registry import LinkerResult, stamp_answered
 
 
 def _noop(repo_root: Any) -> AnalysisResult:  # pragma: no cover - never called
@@ -319,6 +320,18 @@ class TestADerivationStampSupersedesWhatItConsumed:
     """
 
     @staticmethod
+    def _stated(*edges: Edge) -> list[Edge]:
+        """*edges* as the linker registry leaves them: an edge that names
+        another in ``derived_from`` is its pass's answer to it, written on
+        the named edge (``stamp_answered``). Finalize reads that statement,
+        never ``derived_from`` itself."""
+        graph = list(edges)
+        for edge in graph:
+            if edge.derived_from:
+                stamp_answered(LinkerResult(edges=[edge]), edge.origin[0], graph)
+        return graph
+
+    @staticmethod
     def _pair(origin: str) -> tuple[Edge, Edge]:
         stub = _edge(STUB, origin=["python"], resolved=False)
         resolved = _edge(WRAP, origin=[origin], resolved=True, line=99)
@@ -327,7 +340,7 @@ class TestADerivationStampSupersedesWhatItConsumed:
 
     def test_a_declared_pass_demotes_the_stub_it_names(self) -> None:
         stub, resolved = self._pair("inherited-calls-linker")
-        assert demote_superseded_stubs(_symbols(), [stub, resolved]) == 1
+        assert demote_superseded_stubs(_symbols(), self._stated(stub, resolved)) == 1
         assert stub.meta["superseded_by"] == resolved.id
         assert stub.meta["superseded_by_origin"] == ["inherited-calls-linker"]
         assert stub.rank_score == pytest.approx(0.5 * SUPERSEDED_STUB_RANK_FACTOR)
@@ -340,7 +353,7 @@ class TestADerivationStampSupersedesWhatItConsumed:
         stub = _edge(STUB, origin=["python"], resolved=False, line=5)
         resolved = _edge(OTHER, origin=["inherited-calls-linker"], resolved=True, line=4242)
         resolved.derived_from = [stub.id]
-        assert demote_superseded_stubs(_symbols(), [stub, resolved]) == 1
+        assert demote_superseded_stubs(_symbols(), self._stated(stub, resolved)) == 1
 
     def test_an_undeclared_pass_stamps_without_effect(self) -> None:
         """``method-call-recovery-linker`` resolves a material share of its
@@ -349,7 +362,7 @@ class TestADerivationStampSupersedesWhatItConsumed:
         (docs/audits/0020). It stamps its consumed edge, because the
         provenance is true and useful; it does not get to demote on it."""
         stub, resolved = self._pair("method-call-recovery-linker")
-        assert demote_superseded_stubs(_symbols(), [stub, resolved]) == 0
+        assert demote_superseded_stubs(_symbols(), self._stated(stub, resolved)) == 0
         assert "superseded_by" not in (stub.meta or {})
 
     def test_a_symbol_reference_in_derived_from_demotes_nothing(self) -> None:
@@ -359,12 +372,23 @@ class TestADerivationStampSupersedesWhatItConsumed:
         stub = _edge(STUB, origin=["python"], resolved=False)
         resolved = _edge(WRAP, origin=["inherited-calls-linker"], resolved=True)
         resolved.derived_from = [CALLER, WRAP, OTHER]
-        assert demote_superseded_stubs(_symbols(), [stub, resolved]) == 0
+        assert demote_superseded_stubs(_symbols(), self._stated(stub, resolved)) == 0
 
     def test_a_named_edge_that_is_resolved_is_not_demoted(self) -> None:
+        """The registry states on it all the same (it cannot tell yet);
+        finalize takes the statement off an edge its verdict resolved."""
         stub, resolved = self._pair("inherited-calls-linker")
         stub.is_resolved = True
+        assert demote_superseded_stubs(_symbols(), self._stated(stub, resolved)) == 0
+        assert "answered_lines" not in stub.meta and "superseded_by" not in stub.meta
+
+    def test_an_edge_that_names_a_stub_demotes_nothing_without_the_statement(self) -> None:
+        """``derived_from`` alone is not read: a folded record keeps one
+        stub's id, and the edge that names it says nothing of the record's
+        other lines."""
+        stub, resolved = self._pair("inherited-calls-linker")
         assert demote_superseded_stubs(_symbols(), [stub, resolved]) == 0
+        assert "superseded_by" not in (stub.meta or {})
 
     def test_a_stub_is_demoted_once_not_twice(self) -> None:
         """The stated relation and the same-site key can both hold. The stated
@@ -374,7 +398,7 @@ class TestADerivationStampSupersedesWhatItConsumed:
         stated = _edge(WRAP, origin=["inherited-calls-linker"], resolved=True)
         stated.derived_from = [stub.id]
         same_site = _edge(WRAP, origin=["scip"], resolved=True)
-        assert demote_superseded_stubs(_symbols(), [stub, stated, same_site]) == 1
+        assert demote_superseded_stubs(_symbols(), self._stated(stub, stated, same_site)) == 1
         assert stub.rank_score == pytest.approx(0.5 * SUPERSEDED_STUB_RANK_FACTOR)
         assert stub.meta["superseded_by_origin"] == ["inherited-calls-linker"]
 
@@ -384,7 +408,7 @@ class TestADerivationStampSupersedesWhatItConsumed:
         the pass that consumed the stub is the only witness required."""
         _registry_mod._ANALYZER_REGISTRY.pop("pyscip")
         stub, resolved = self._pair("inherited-calls-linker")
-        assert demote_superseded_stubs(_symbols(), [stub, resolved]) == 1
+        assert demote_superseded_stubs(_symbols(), self._stated(stub, resolved)) == 1
 
     def test_two_resolutions_naming_one_stub_demote_it_once(self) -> None:
         """A stub can be consumed by more than one resolution — the walk
@@ -397,7 +421,7 @@ class TestADerivationStampSupersedesWhatItConsumed:
         second = _edge(OTHER, origin=["inherited-calls-linker"], resolved=True)
         first.derived_from = [stub.id]
         second.derived_from = [stub.id]
-        assert demote_superseded_stubs(_symbols(), [stub, first, second]) == 1
+        assert demote_superseded_stubs(_symbols(), self._stated(stub, first, second)) == 1
         assert stub.rank_score == pytest.approx(0.5 * SUPERSEDED_STUB_RANK_FACTOR)
         assert stub.meta["superseded_by"] == first.id
 

@@ -93,6 +93,7 @@ _SITES = {
     "sketch_embeddings.py": "repo_inspect_git",
     "gitleaks.py": "repo_inspect_scan",
     "scip_typescript_install.py": "repo_inspect_probe",
+    "scip_go_install.py": "repo_inspect_probe",
     # The shared probe every backend's availability check goes through.
     "tool_probe.py": "repo_inspect_probe",
     "rust_analyzer_install.py": "unavailable_reason",

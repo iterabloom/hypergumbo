@@ -1,0 +1,21 @@
+- op: create  # 383b
+  at: '2026-12-25T06:47:57Z'  # 383b
+  by: agent  # 383b
+  actor: jgstern_agent  # 383b
+  clock: 1  # 383b
+  nonce: 383b  # 383b
+  data:  # 383b
+    kind: work_item  # 383b
+    title: "hypergumbo-social: a person can list the delegations issued from their config folder (agent key and expiry day)"  # 383b
+    status: todo_soft  # 383b
+    priority: 2  # 383b
+    parent:  # 383b
+    tags:  # 383b
+    - hypergumbo_social  # 383b
+    - identity  # 383b
+    isbefore: []  # 383b
+    duplicate_of: []  # 383b
+    not_duplicate_of: []  # 383b
+    pr_ref:  # 383b
+    description: "WHAT IS MISSING. After `hypergumbo social delegate AGENT_KEY --out FILE`, the person's side holds no record of what it delegated. The output file is the only evidence of which agent key was authorised and until which day, and no command lists delegations issued.\n\nREPRO (run 2026-12-25 on social branch tip 431dd75ec, throwaway keys in two scratch config folders):\n1. XDG_CONFIG_HOME=<person> hypergumbo social init\n2. XDG_CONFIG_HOME=<agent> hypergumbo social init --agent\n3. XDG_CONFIG_HOME=<person> hypergumbo social delegate <agent public key> --days 90 --out <file>\n4. List the files under <person>/hypergumbo/social/.\nOBSERVED: identity.key and role, nothing else. `hypergumbo social --help` lists no command that shows delegations issued; `whoami` on the person's side prints the key and role only. (The AGENT's side does keep what it accepted, in delegation.json, and `whoami` there shows the person and the expiry day.)\n\nWHY IT MATTERS. A delegation cannot be withdrawn early (its own item), so the expiry day is the only limit on an agent key, and the person has to remember it. A person who loses the output file cannot say which agent keys may still sign for them.\n\nMECHANISM. roles.py builds and signs the statement and cli.py writes it to --out (or prints it); neither writes anything under the person's config folder.\n\nWHAT TO BUILD.\n- `social delegate` appends the statement it signed to a file in the person's config folder (a new write site: an I/O allowlist entry and a test).\n- A command (name to choose, e.g. `social delegations`) lists, for this config folder: agent key, day created, day of expiry, and whether it has expired.\n- The record is a convenience, never an authority: a delegation is valid because of its signature, whatever this file says. The list says so, and says it shows only delegations issued FROM THIS FOLDER (the same key used on another machine leaves no trace here).\n- No text from outside goes into the file or the listing: the statement holds keys, days and a signature only.\n\nNOT CHECKED: whether a delegation made by an AGENT key for another agent (a chain) should be recorded the same way on the agent's side; chains up to 4 links exist in roles.py.\n\nCLOSE WHEN: after step 3 above, one command run with the person's config folder prints the agent key and the expiry day of that delegation, a test in packages/hypergumbo-social covers it, and the README's key section names the command."  # 383b
+    fields: {}  # 383b

@@ -34,22 +34,50 @@ a call count as examined, and its `module_completeness` grants and
 community taint sanitizer is not a barrier (the flow is reported and names it,
 `withheld_community_sanitizer`); a community terminating summary never closes
 a taint branch (`withheld_community_summary`); a community sink's
-`trust_level: trusted` is withheld (`withheld_community_trust`). Community `frameworks`,
-`dataflow_patterns` and `library_signatures` rows are disclosed rather than
-withheld: measured with every one of them removed, they made no verdict
-cleaner, only added structure and flows.
+`trust_level: trusted` is withheld (`withheld_community_trust`); a community
+`library_signatures` row still types a receiver, but a clean verdict then says
+that calls rest on that file (`community_typed_receiver`, exit 3), as it would
+have said the receiver was untyped. Community `frameworks` and
+`dataflow_patterns` rows are disclosed rather than withheld: measured with
+every one of them removed, they made no verdict cleaner, only added structure
+and flows.
 
 **A file's tier is its own `provenance:` line**, never the directory it sits
 in or the flag that named it. A community file you copy into your config home,
 or name with `--io-primitives`, `--taint-*` or a claims file's
 `extra_catalogs:`, is still community; deleting its `provenance: community`
-line is how you vouch for it, and it is then yours.
+line is how you vouch for it, and it is then yours. A command that vouches
+for you writes `provenance: vouched` there instead; such a file counts as
+yours, except that a vouched `frameworks` file adds its rows to the
+framework's definition where a file of your own replaces it. A `frameworks`
+file that a pull installed adds its rows whichever way you vouched for it. A
+line that holds any other value is refused, naming the file: a misspelled
+`community` is never read as yours.
+
+**A type name that only a community file in your config home gives is
+printed as `community_type_<hex>`**, in every command and in the survey, until
+you vouch for the file. `io-boundaries` and `verify-claims` say which files
+give the names. Such a row still types its receiver in Python, Go, Java,
+Kotlin, Scala, Rust, Swift and Objective-C; in another language it types
+nothing until you vouch.
+
+**A community file for a framework hypergumbo does not ship** is a definition
+of its own. It runs when you name its id (`--frameworks <id>`). It also runs
+by itself, for a repository that declares its package in a manifest and
+imports it from production code, when the file is anchored to that package:
+it states `package:` (an ecosystem and a name), its `id` is that name (both
+in the spelling the ecosystem compares names by: for pypi, lowercase with
+`-`), and its `imports:` are that package's own modules. Such a file's rows label only
+a name the code takes from those modules: written qualified by one
+(`pkg.route`) or imported from one by the file itself (`from pkg import
+route`), never a value's attribute (`app.route`) and never a name of another
+package, however wide the pattern.
 
 ## Every family
 
 | family | built-in files | community files | your channel | what it is for |
 |---|---|---|---|---|
-| `frameworks` | 11 | 106 | `frameworks.d/` | Without these, a symbol is just a function: decorators, annotations and naming conventions stop being read as routes, handlers or entrypoints, so reachability starts from less than it should. |
+| `frameworks` | 11 | 107 | `frameworks.d/` | Without these, a symbol is just a function: decorators, annotations and naming conventions stop being read as routes, handlers or entrypoints, so reachability starts from less than it should. |
 | `dataflow_patterns` | 20 | 1 | `dataflow_patterns.d/`, `library_patterns` only | Decides whether a call READS or MUTATES its receiver. Without them the taint walk cannot tell `x.append(secret)` from `len(x)`. |
 | `io_primitives` | 15 | 0 | `io_primitives.d/` | The rows that make a call count as I/O at all. Without them no boundary is recognised, every boundary claim goes inconclusive, and a repository looks clean because nothing was examined. |
 | `io_primitives_overlays` | 0 | 11 | none | Third-party I/O that hypergumbo ships but does NOT vouch for. Without them a call to `requests.post` is invisible, because hypergumbo analyses your repository and not site-packages. |

@@ -71,6 +71,7 @@ from pathlib import Path
 from .. import resolved_by
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
+from ..same_site import before_the_verdict
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -303,9 +304,15 @@ def link_napi(
                 target_sym.id, (target_sym, evidence_type, is_fallback),
             )
 
-    # Match unresolved JS/TS edges against the export map
+    # Match unresolved JS/TS edges against the export map. A call a type
+    # backend already answered, at every line the stub stands for, is not
+    # open: an addon's export of the same name is no second answer to
+    # ``box.send()`` on the repository's own ``Outbox``.
+    answers = before_the_verdict(js_symbols, edges)
     for edge in edges:
         if not edge.dst.endswith(":unresolved"):
+            continue
+        if answers.wholly(edge):
             continue
 
         # Extract the function name from the unresolved dst

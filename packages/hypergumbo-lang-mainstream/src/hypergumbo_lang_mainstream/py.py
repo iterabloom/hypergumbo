@@ -28,7 +28,8 @@ Analysis proceeds in two passes for cross-file resolution:
 - Alias names re-exported by ``__init__.py`` and by plain facade modules, so
   ``from pkg import helper`` resolves to the defining module's symbol
 - Type unannotated parameters from their call sites, keeping a position only
-  when every call site across the repo agrees on one type
+  when every argument of a known external type passed there, across the repo,
+  has the same one (an argument of unknown type is not counted)
 - Build every class's ``__init__`` field-type map once, keyed by class id, so
   ``obj.field.method()`` binds in files that only import the class
 - Resolve route registrations whose handler another file declares, through
@@ -64,8 +65,10 @@ Analysis proceeds in two passes for cross-file resolution:
   (``FileAnalysis.symbol_by_name``) and the run-wide ``(module, name)`` table
   built from it key every declaration by its FULL SCOPE CHAIN: ``f`` / ``A``
   at module level, ``A.B`` and ``A.B.go`` for a nested class and its method,
-  ``outer.Local`` / ``outer.inner`` for a class or function declared in a
-  function. A key without a dot is therefore a module-level binding, which is
+  ``outer.Local`` for a class declared in a function, and ``outer.inner`` for
+  a function declared in one, where each enclosing ``def`` is written as its
+  ``python_callable_label`` (``outer(int).inner`` when ``outer`` takes an
+  ``int``). A key without a dot is therefore a module-level binding, which is
   all a bare name can mean outside a function: a bare-name call cannot reach a
   method or a class nested in a class (a class body is not an enclosing
   scope), and a bare key for them would bind ``open(...)`` / ``list(...)`` to
@@ -84,7 +87,8 @@ Analysis proceeds in two passes for cross-file resolution:
   that body as ``self.<Nested>()``. A miss is an inherited (or absent) method:
   its unresolved edge carries ``enclosing_class`` / ``enclosing_class_id`` so
   the ``inherited_calls`` linker walks the MRO, and an unresolved
-  ``self.field.method()`` carries ``inherited_field_receiver`` the same way
+  ``self.field.method()`` carries ``inherited_field_receiver`` the same way,
+  unless the class's own ``__init__`` assigns the field
 - Detect self.field.method() calls using field type inference from __init__
 - Walk a dotted name from what its ROOT denotes (``_resolve_dotted_name``): a
   class in scope, a from-import, an imported module; then one member at a
@@ -106,6 +110,10 @@ Analysis proceeds in two passes for cross-file resolution:
   (``_chain_receiver_class_from_return_types``, WI-fikoh)
 - Create import edges from files to imported symbols
 - Annotate call edges with dataflow access modes (``annotate_dataflow_ast``)
+- State where a call's callee NAME is written: ``_stamp_callee_token`` writes
+  ``callee_token`` (line and byte column) on each ``calls`` edge whose callee
+  that name spells. ``Edge.line`` is where the call expression starts, which
+  for a call lower in a chain is another line
 
 Between the passes, every ``pyproject.toml`` under the repo is parsed once
 (``py_deps.parse_python_dependencies``). The module lookup reads it, so a module
@@ -193,7 +201,7 @@ Detected Patterns
   ``module_attr_ref`` edges so IO-primitive catalog ``attributes:``
   entries become reachable by ``io-boundaries`` (WI-guhok).
 - Imports: from X import Y, import X
-- Django URL patterns: path(), re_path(), url() calls
+- Django URL patterns: path(), re_path(), url() calls, and Tornado's url()
 - Flask / FastAPI / flask-restful URL rules: the call-based registration
   family in ``FLASK_URL_FUNCTIONS`` — ``add_url_rule``, ``add_api_route``,
   ``add_resource``
@@ -219,8 +227,8 @@ Flask add_url_rule() and FastAPI add_api_route() produce only the first
 (UsageContext records, the YAML-only path) and emit no route marker:
 
 1. **UsageContext records** — matched by YAML framework patterns (django.yaml,
-   flask.yaml, fastapi.yaml, flask-restful.yaml, starlette.yaml) to enrich
-   *handler* symbols with ``concept: route`` metadata.
+   flask.yaml, fastapi.yaml, flask-restful.yaml, starlette.yaml,
+   tornado.yaml) to enrich *handler* symbols with ``concept: route`` metadata.
    This lets the enrichment layer tag view functions as route handlers.
 
 2. **Route-marker symbols** — ``kind="function"`` with
@@ -231,9 +239,12 @@ Flask add_url_rule() and FastAPI add_api_route() produce only the first
 
 The handler reference of a registration (``symbol_ref``, and the marker's
 ``handler_ref``) is resolved in the registering file by Python's scoping rule
-(``_resolve_local_ref``): the root name is a def or class of an enclosing
-function of the call, else a module-level binding, and a dotted reference
-(``Outer.LoginView``) is walked member by member. A reference rooted at an
+(``_resolve_local_ref``): the root name is a class of an enclosing function of
+the call, or a def of one when the ``python_callable_label`` of every ``def``
+around it is its bare name (a parameter other than ``self`` / ``cls``, a return
+annotation, a decorator or ``async`` makes it longer), else a module-level
+binding, and a dotted reference (``Outer.LoginView``) is walked member by
+member. A reference rooted at an
 import (``views.LoginView``, or a bare ``index`` after ``from .views import
 index``) is not a declaration of this file, whatever local class shares its
 last segment: it is resolved between the passes, once every file's symbols
@@ -368,7 +379,7 @@ from hypergumbo_core.axis_meta_keys import call_family_edge_types
 from hypergumbo_core.dataflow import annotate_dataflow_ast, get_dataflow_config
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.run_status import count_step, stage_begin, stage_end
-from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, make_pass_id
+from hypergumbo_core.ir import AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, ShapeId, Span, StableId, Symbol, UsageContext, callee_name_of, make_pass_id
 from hypergumbo_core.analyze.base import (
     AnalysisResult,
     skipping_failed_file,
@@ -8136,7 +8147,7 @@ def _extract_edges(
 
         The returned inner closure is reachable whenever ``F`` is reached at its
         own call / decoration sites, but the reachability BFS in
-        ``cli._REACHABILITY_EDGE_TYPES`` traverses only the call family plus
+        ``commands.dead_code._REACHABILITY_EDGE_TYPES`` traverses only the call family plus
         ``dispatches_to`` / ``wraps`` — a ``return <closure>`` is none of those.
         Without this edge the nested closure has zero reachability in-edges and
         ``dead-code-maybe`` falsely flags it dead. We emit ``F -> nested`` of type ``dispatches_to`` with
@@ -11650,6 +11661,55 @@ def _stamp_call_arg_shape(
         edge.meta = meta
 
 
+def _callee_name_token(func: ast.expr) -> tuple[str, list[int]] | None:
+    """The name a call's function part ``func`` ends with, and where it starts.
+
+    The identifier of a bare call (``helper(x)``), the attribute of a call on
+    a receiver (``load`` in ``store.load(k)``). No other callee form
+    (``f()()``, ``table["k"]()``) writes a name token: ``None``.
+
+    The position is ``[line, column]``: the line 1-indexed, the column in
+    UTF-8 bytes, the units ``ast`` reports. ``ast`` keeps no position for an
+    attribute's name, but the name is the last token of ``a.b``, so it starts
+    its own length before the expression's end. That length is the name's as
+    ``ast`` reports it, NFKC-normalized (PEP 3131): for an attribute written
+    in a compatibility form (the ``fi`` ligature) the column is off by the
+    difference in bytes.
+    """
+    if isinstance(func, ast.Name):
+        return func.id, [func.lineno, func.col_offset]
+    if isinstance(func, ast.Attribute):
+        return func.attr, [
+            func.end_lineno or func.lineno,
+            (func.end_col_offset or 0) - len(func.attr.encode("utf-8")),
+        ]
+    return None
+
+
+def _stamp_callee_token(edges: list[Edge], first_new: int, func: ast.expr) -> None:
+    """Stamp ``callee_token`` on the ``calls`` edges one call site produced.
+
+    Only an edge whose callee the token names gets it (its callee's last name
+    segment is the token's text): ``h = g; h()`` reaches ``g`` through the
+    token ``h``, and that position does not name ``g``. The meta dict is
+    replaced, not mutated: producers share dict literals across edges.
+    """
+    token = _callee_name_token(func)
+    if token is None:
+        return
+    text, position = token
+    for edge in edges[first_new:]:
+        if edge.edge_type != "calls":
+            continue
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        if name.rsplit(".", 1)[-1] != text:
+            continue
+        edge.meta = {**(edge.meta or {}), "callee_token": list(position)}
+
+
 #: Builtins whose call builds a value of the builtin type they name. A receiver
 #: holding one is never an instance of a class the repository declares.
 _BUILTIN_VALUE_CONSTRUCTORS = frozenset({
@@ -13135,6 +13195,7 @@ def _process_call(
     _stamp_call_arg_shape(
         edges, _edges_before_this_call, call_node, module_imports
     )
+    _stamp_callee_token(edges, _edges_before_this_call, call_node.func)
 
 
 def extract_nodes(py_file: Path, global_symbols: dict[str, Symbol] | None = None) -> AnalysisResult:

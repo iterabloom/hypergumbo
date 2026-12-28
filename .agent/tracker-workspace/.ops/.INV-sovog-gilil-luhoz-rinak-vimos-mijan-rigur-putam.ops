@@ -1,0 +1,22 @@
+- op: create  # 9968
+  at: '2026-12-27T01:30:50Z'  # 9968
+  by: agent  # 9968
+  actor: jgstern_agent  # 9968
+  clock: 1  # 9968
+  nonce: '9968'  # 9968
+  data:  # 9968
+    kind: invariant  # 9968
+    title: "A person's delete of a never-synced item is not undone by another account's journal recovery"  # 9968
+    status: violated  # 9968
+    priority: 3  # 9968
+    parent:  # 9968
+    tags:  # 9968
+    - tracker  # 9968
+    isbefore: []  # 9968
+    duplicate_of: []  # 9968
+    not_duplicate_of: []  # 9968
+    pr_ref:  # 9968
+    description: "A person's `tracker delete` of an item that was never synced leaves the item's pending\nops in the journal of every OTHER account that wrote to it, and journal recovery then\nputs the item back.\n\nREPRO (observed 2026-12-27, two accounts on one checkout):\n1. Account A (the agent) runs `tracker --no-auto-sync add ...` and one `update`: the\n   item's ops file is untracked in the worktree and mirrored into A's journal\n   (`~/hypergumbo_lab_notebook/tracker-ops-journal/<repo id>/...`).\n2. Account B (a person) runs `tracker delete <ID>`. `tracker show <ID>` now exits 1\n   (\"No items match prefix\"), and the worktree holds no file of that name.\n3. A's journal still holds the item's file (6896 bytes here, unchanged).\n4. NOT RUN, read from the code: `journal.recover` walks every file under the journal\n   directory and \"recreat[es] the file if the worktree lost it entirely\", and the\n   reference-transaction and post-checkout hooks and `tracker reconcile` call it. So A's\n   next checkout or reconcile restores the deleted item, and the next sync commits it.\n\nMECHANISM: the journal is append-only and keyed by the home of the account that wrote\nit; `delete` removes the worktree file (and at most the deleting account's own journal\ncopy; not checked which) and writes nothing that tells another account's journal the\nitem is gone. Recovery cannot tell \"the worktree lost this file\" from \"a person deleted\nthis item\".\n\nEXTENT: found for delete of a never-synced item. Not checked: delete of a synced item\nwhose later ops are still pending in another account's journal; the same account's own\njournal after its own delete; `delete-msg`.\n\nWORKAROUND USED: the journal's one file for the deleted item was removed by hand before\nany git operation ran.\n\nCLOSE WHEN: a test deletes a never-synced item as one account while another account's\njournal holds its ops, runs `journal.recover` for that other account, and the item stays\nabsent (`tracker show` exits 1 and the worktree holds no ops file of that name)."  # 9968
+    fields:  # 9968
+      statement: "After a person deletes an item, no journal recovery by any account restores it."  # 9968
+      root_cause: "journal recovery recreates any worktree ops file the journal holds; delete leaves no mark another account's journal can read"  # 9968

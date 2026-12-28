@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/symbols.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/sketch.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/compact.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/metrics.py

@@ -330,15 +330,13 @@ def test_load_substrate_legacy_gzip_name_warns(tmp_path, capsys):
 def test_cli_has_no_raw_behavior_map_reads():
     """Regression guard: every CLI consumer must route through
     ``load_behavior_map``. Catches future hand-rolled
-    ``json.loads(path.read_text())`` reintroductions in ``cli.py`` that
-    would silently drop ``.gz`` support."""
-    cli_path = (
-        Path(__file__).parent.parent
-        / "src"
-        / "hypergumbo_core"
-        / "cli.py"
+    ``json.loads(path.read_text())`` reintroductions in the command line's
+    source files that would silently drop ``.gz`` support."""
+    from test_cli_module_surface import cli_source_paths
+
+    source = "".join(
+        path.read_text(encoding="utf-8") for path in cli_source_paths()
     )
-    source = cli_path.read_text()
     assert "json.loads(input_path.read_text())" not in source
     assert "json.loads(input_file.read_text())" not in source
 

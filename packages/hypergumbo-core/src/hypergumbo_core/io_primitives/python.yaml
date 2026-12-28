@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # ADR-0016: I/O primitive catalog for Python
 #
 # Maps stdlib functions/methods to I/O boundary types. Used by the
@@ -2531,6 +2531,15 @@ module_completeness:
       register, unregister, select and close on descriptors the caller
       holds (epoll/poll/select under it); exact matching means the
       selectors grant does not cover this slot.
+  - module: selectors.BaseSelector
+    completeness: complete
+    retrieved: "2026-12-26"
+    notes: >-
+      The base selectors.DefaultSelector's typeshed stub inherits modify,
+      close and get_key from, so a type-aware map labels those calls here.
+      register, unregister, modify, select and close on descriptors the
+      caller holds, as the DefaultSelector entry says; get_key and get_map
+      read the selector's own table.
   - module: itertools.chain
     completeness: complete
     retrieved: "2026-12-18"
@@ -2709,6 +2718,15 @@ module_completeness:
       os.urandom, which is entropy rather than a host DESCRIPTION or a secret
       -- no boundary in this vocabulary, and INV-tutar's split is what keeps
       that from being filed as one.
+  - module: _random.Random
+    completeness: complete
+    retrieved: "2026-12-26"
+    notes: >-
+      The C base random.Random's typeshed stub inherits seed / getstate /
+      setstate / random / getrandbits from, so a type-aware map labels those
+      calls here. The Mersenne state in process, as random.Random's entry
+      says; `seed()` with no argument reads os.urandom, entropy and not a
+      boundary in this vocabulary.
   - module: concurrent.futures.ThreadPoolExecutor
     completeness: complete
     retrieved: "2026-09-14"
@@ -3251,6 +3269,10 @@ module_completeness:
     completeness: complete
     retrieved: "2026-09-06"
     notes: "See optparse."
+  - module: optparse.OptionContainer
+    completeness: complete
+    retrieved: "2026-12-26"
+    notes: "The base optparse.OptionParser's typeshed stub inherits add_option / get_option / has_option / remove_option / set_description / format_* from, so a type-aware map labels those calls here. Option tables and help STRINGS built in memory; the printing methods (print_help / error / exit) are OptionParser's own, rowed at its key."
   - module: optparse.Values
     completeness: complete
     retrieved: "2026-09-06"
@@ -3279,6 +3301,10 @@ module_completeness:
     completeness: complete
     retrieved: "2026-09-06"
     notes: "start rowed subprocess, kill / terminate rowed ipc_send; join / is_alive / exitcode wait on or read the child's state (os.waitpid) -- a process-state read of a child THIS process launched, the same class as os.getpid on the 08-15 os grant -- disclosed here."
+  - module: multiprocessing.process.BaseProcess
+    completeness: complete
+    retrieved: "2026-12-26"
+    notes: "The class multiprocessing.Process's typeshed stub declares its methods on, so a type-aware map labels a Process call here. Same adjudication as multiprocessing.Process: start rowed subprocess and kill / terminate rowed ipc_send at this key; run is the caller's own target; close / join / is_alive and the exitcode / pid / ident / sentinel properties wait on or read the state of a child THIS process launched -- disclosed there."
   - module: multiprocessing.Pool
     completeness: complete
     retrieved: "2026-09-06"

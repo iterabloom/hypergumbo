@@ -25,7 +25,8 @@ Pass 2 (Edge Extraction):
   statement, taken by the header's POSITION (``symbol_declared_by``); paragraph
   and section symbols span only their header line.
 - A target binds, in order, a paragraph or section of the PERFORMING program,
-  one of this file, and only then the repo-wide registry (INV-lutaj, WI-kosar):
+  a paragraph, section or program of this file, and only then the repo-wide
+  registry (INV-lutaj, WI-kosar):
   before, ``PERFORM INIT-PARA`` could bind another file's ``INIT-PARA``, and a
   statement inside a section was credited to the paragraph before it.
 

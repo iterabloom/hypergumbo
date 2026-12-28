@@ -1,0 +1,34 @@
+- op: create  # 89ea
+  at: '2026-12-24T15:55:53Z'  # 89ea
+  by: agent  # 89ea
+  actor: jgstern_agent  # 89ea
+  clock: 1  # 89ea
+  nonce: 89ea  # 89ea
+  data:  # 89ea
+    kind: work_item  # 89ea
+    title: "Owner rulings after the cli.py split: the CI core-file list no longer catches the pipeline module, and cli.py keeps a file-wide unused-import suppression"  # 89ea
+    status: needs_human_review  # 89ea
+    priority: 2  # 89ea
+    parent:  # 89ea
+    tags:  # 89ea
+    - cli_split  # 89ea
+    isbefore: []  # 89ea
+    duplicate_of: []  # 89ea
+    not_duplicate_of: []  # 89ea
+    pr_ref:  # 89ea
+    description: "Two things the review of the cli.py split (PR #2791) listed and the split did not do, because each is a choice and not a defect of the move. Both are the owner's.\n\n1. .github/workflows/ci.yml, the list of core files whose change forces the full suite in pull-request CI: `sketch.py slice.py cli.py ir.py all_analyzers.py base.py registry.py`, matched as a suffix of the changed path. Before the split a change to the analysis pipeline (`run_survey`) or to any command changed cli.py and so forced the full suite. Now `run_survey` is in commands/survey.py, which the list does not match; of the command modules only commands/sketch.py and commands/slice.py match, by sharing a name. A change to commands/survey.py therefore runs the manifest's tests only. Options: add `commands/survey.py` (the pipeline) alone; add every file under `commands/` and `cli_*.py`; leave it (the manifest and the import closure select by what the change reaches).\n\n2. cli.py carries a file-wide `# ruff: noqa: F401, RUF100`, because about 500 names are imported there only to be re-exported. An unused import added to cli.py is never reported. Options: an `__all__` naming the surface; per-line suppressions on the re-export block; or shrinking the surface to the names something imports from `hypergumbo_core.cli` (which needs a census of importers: tests, scripts, hg-eval, the RCT variants).\n\nAlso for the owner to know, not a defect: `run_survey` / `run_behavior_map` are now defined in `hypergumbo_core.commands.survey`. The import path the RCT variants use (`from hypergumbo_core.cli import run_behavior_map`) is unchanged and tests/test_rct_public_api_pinned.py holds it; the test's \"coordinate with the variant authors\" step is this note.\n\nCLOSE WHEN: the owner has ruled on each of the two, and the ruling is carried out or recorded as \"leave\"."  # 89ea
+    fields: {}  # 89ea
+- op: discuss  # 4d2f
+  at: '2026-12-24T18:03:05Z'  # 4d2f
+  by: agent  # 4d2f
+  actor: jgstern_agent  # 4d2f
+  clock: 2  # 4d2f
+  nonce: 4d2f  # 4d2f
+  message: "CORRECTION to this item's point 1 (2026-12-24, found when making the change the owner approved). The description says the ci.yml list \"forces the full suite\". It does not. The loop at ci.yml:637 sets CORE_CHANGED and prints \"will run full suite\"; the only use of CORE_CHANGED (ci.yml:673) prints a warning when the manifest is not a full-suite one. The tests pull-request CI runs are the committed manifest's in every case, and scripts/smart-test has no core-file rule: it writes a full-suite manifest only as a fallback (no stable hypergumbo, no changed files, slice failed, empty slice). So before the split a change to cli.py did not force the full suite either; the split PR's own manifest was \"Mode: targeted\" with 2,184 test files, selected by the import closure.\n\nWhat the approved change does: adds commands/survey.py to that list, so a change to the pipeline's module prints the same line and the same warning a change to cli.py does. It changes no test selection.\n\nWhat selects tests for a change to commands/survey.py: the manifest (static slice, the tests' covers headers, which now name the command modules, and the import closure)."  # 4d2f
+- op: discuss  # f87a
+  at: '2026-12-24T18:13:27Z'  # f87a
+  by: agent  # f87a
+  actor: jgstern_agent  # f87a
+  clock: 3  # f87a
+  nonce: f87a  # f87a
+  message: "Merged as PR #2792, dev SHA eb6f6f68f48b."  # f87a

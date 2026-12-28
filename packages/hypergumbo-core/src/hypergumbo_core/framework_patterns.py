@@ -19,8 +19,14 @@ Also provides:
   that ``enrich_symbols`` applies on every repo regardless of framework
   detection.
 - A user-channel override: a file in the user's ``frameworks.d`` channel whose
-  stem matches a framework id (or its alias) replaces the shipped YAML whole
-  rather than merging into it (ADR-0047 ruling 10, ``load_framework_patterns``).
+  stem or ``id:`` matches a framework id (or its alias) replaces the shipped
+  YAML whole rather than merging into it (ADR-0047 ruling 10,
+  ``load_framework_patterns``). A file that declares ``provenance: community``
+  never replaces a definition: its patterns are added after the definition's
+  own (ADR-0061 ruling 2), or stand alone for a framework nothing else defines.
+  Such a file cannot name a route in words of its own: a row of it that
+  extracts more than ``path`` and ``method``, or states a literal other than
+  an HTTP verb, is not applied (``community_extract_ok``).
 - Route-marker hygiene at enrichment: on a symbol that already carries a
   route marker, a redundant path-less ``route`` concept is dropped and its
   framework lifted onto ``route_framework`` (``_dedup_route_marker_concepts``,
@@ -108,9 +114,12 @@ Usage
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import json
 import re
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -138,7 +147,13 @@ from .reference_candidates import (
     two_tier_name_table,
 )
 from .type_visibility import without_type_arguments
-from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_keys
+from .yaml_catalogs import (
+    LOAD_FAILURES,
+    CatalogueError,
+    read_catalogue_yaml,
+    reject_unknown_keys,
+    unquoted_if_community,
+)
 
 # Note for YAML authors: if your framework's canonical usage is manifest-declared
 # but never imported in app code (Rails-style autoload-by-convention), also add
@@ -978,6 +993,7 @@ def _extract_from_metadata(metadata: dict[str, Any], path: str) -> str | None:
 #: and ``retrieved`` are read for the ADR-0061 tier and its disclosure.
 _FILE_KEYS: frozenset[str] = frozenset({
     "id", "language", "patterns", "provenance", "retrieved", "evidence", "imports",
+    "package",
 })
 
 #: The values of a pattern file's ``evidence:`` (:class:`FrameworkPatternDef`).
@@ -1014,6 +1030,17 @@ class FrameworkPatternDef:
         imports: The module names (or prefixes) whose import is evidence of
             the framework. Empty: the import names the profile knows for the
             framework's detection ids (``profile._import_modules_for_framework``).
+        package: ``(ecosystem, name)`` of the package the file is about, from
+            its ``package:`` key, or ``None``. Read for a definition that
+            consists of community files alone (:attr:`names_only`).
+        names_only: The definition is community files alone, for a framework
+            hypergumbo does not ship, and they state their package and its
+            modules. Such a definition is switched on when the analysed
+            project declares that package and imports it
+            (``profile.refine_frameworks``), and its rows label ONLY a name
+            the code takes from those modules (``_LabelGate``): written
+            qualified by one, or imported from one by the file itself. Set by
+            :func:`_read_framework_patterns`, never by a file.
 
     There is no ``linkers`` field: a linker's activation is its
     ``LinkerActivation`` in code, so a YAML list of the linkers a framework
@@ -1026,6 +1053,8 @@ class FrameworkPatternDef:
     patterns: list[Pattern] = field(default_factory=list)
     evidence: str = "import"
     imports: list[str] = field(default_factory=list)
+    package: tuple[str, str] | None = None
+    names_only: bool = False
     languages: frozenset[str] | None = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -1108,7 +1137,22 @@ class FrameworkPatternDef:
             patterns=patterns,
             evidence=data.get("evidence", "import"),
             imports=[str(m) for m in data.get("imports") or []],
+            package=_package_of(data.get("package")),
         )
+
+
+def _package_of(stated: Any) -> tuple[str, str] | None:
+    """A file's ``package:`` as ``(ecosystem, name)``; ``None`` when absent.
+
+    The key is a mapping of exactly ``ecosystem`` and ``name``, both text."""
+    if stated is None:
+        return None
+    if (not isinstance(stated, dict) or set(stated) != {"ecosystem", "name"}
+            or not all(isinstance(v, str) and v for v in stated.values())):
+        raise ValueError(
+            "framework pattern definition: package must give exactly an "
+            "ecosystem and a name")
+    return stated["ecosystem"], stated["name"]
 
 
 # Cache for loaded framework patterns, keyed on (frameworks_dir, framework_id).
@@ -1225,29 +1269,372 @@ def _read_framework_patterns(
     # framework id replaces the shipped one entirely, which is also the only
     # sensible reading for the case this channel exists for: an IN-HOUSE
     # framework hypergumbo has never heard of.
+    # A file in the channel names its framework by its ``id:`` or by its
+    # file name, so a file whose name says nothing about the framework (one a
+    # tool installed under a name of its own) is read too.
+    from .plugin_commands import pulled_file_id
+    from .yaml_catalogs import declares_vouched
+
+    trusted, community = _user_framework_files({framework_id, resolved_id})
+    # A file the reader vouched for came from someone else and holds rows, not
+    # a definition: it is trusted like the reader's own and ADDED, so vouching
+    # for one pulled Flask row does not discard the Flask definition. The
+    # reader vouches by command (``yaml_catalogs.PROVENANCE_VOUCHED``) or by
+    # deleting the file's provenance line, which the messages that withhold a
+    # community file's rows advise; a pulled file is known by its name, so the
+    # second way adds too. A file the reader wrote, under a name of their own
+    # and with no provenance line, still replaces.
+    def adds(pair: "tuple[Path, dict[str, Any]]") -> bool:
+        return declares_vouched(pair[1]) or pulled_file_id(pair[0]) is not None
+
+    own = [pair for pair in trusted if not adds(pair)]
+    vouched = [pair for pair in trusted if adds(pair)]
+    if own:
+        pattern_def: FrameworkPatternDef | None = _framework_def(*own[0])
+    else:
+        shipped = frameworks_dir / f"{resolved_id}.yaml"
+        pattern_def = (_framework_def(shipped, read_catalogue_yaml(
+            shipped, what="framework pattern file")) if shipped.exists() else None)
+    for path, data in vouched:
+        added = _framework_def(path, data)
+        pattern_def = added if pattern_def is None else dataclasses.replace(
+            pattern_def, patterns=[*pattern_def.patterns, *added.patterns])
+    # ADR-0061 ruling 2 for frameworks: a COMMUNITY file never replaces a
+    # definition. Its rows are added after the definition's own (the user's
+    # or the shipped one), so they can add a match and never remove one, and
+    # every other field stays the definition's: ``evidence:`` and ``imports:``
+    # say what counts as evidence of the framework for ALL its rows, so taking
+    # them from the community file, or resetting them, changes which of the
+    # shipped rows match. With no definition at all, the community files
+    # together are the definition, under the first one's fields.
+    alone = pattern_def is None
+    extras = [_channel_community_def(path, data) for path, data in community]
+    for extra in extras:
+        if pattern_def is None:
+            pattern_def = extra
+        else:
+            pattern_def = dataclasses.replace(
+                pattern_def, patterns=[*pattern_def.patterns, *extra.patterns])
+    if alone and pattern_def is not None:
+        pattern_def = _by_package_use(pattern_def, extras)
+    return pattern_def
+
+
+#: ecosystem -> (a package name as its top module, what joins a module under
+#: it). Only ecosystems where the module a program imports is the package's
+#: own name: a Maven artifact or a Composer package names no namespace.
+_PACKAGE_MODULES: "dict[str, tuple[Callable[[str], str], str]]" = {
+    "pypi": (lambda name: re.sub(r"[-.]+", "_", name).lower(), "."),
+    "cargo": (lambda name: name.replace("-", "_").lower(), "::"),
+    "rubygems": (lambda name: name.lower(), "/"),
+    "npm": (lambda name: name, "/"),
+    "go": (lambda name: name, "/"),
+}
+_CASELESS_MODULES = frozenset({"pypi", "cargo", "rubygems"})
+
+
+def package_key(ecosystem: str, name: str) -> str:
+    """A package name as its ecosystem compares names: the rule the sharing
+    package's ``applies_to`` conditions are compared by (ADR-0069)."""
+    if ecosystem == "pypi":
+        return re.sub(r"[-_.]+", "-", name).lower()
+    if ecosystem == "cargo":
+        return name.replace("_", "-").lower()
+    if ecosystem in ("packagist", "rubygems"):
+        return name.lower()
+    return name
+
+
+def within_package(ecosystem: str, name: str, module: str) -> bool:
+    """Whether ``module`` is the package ``name``'s own top module or one
+    under it, by the naming of ``ecosystem``: ``zzfw`` and ``zzfw.web`` for
+    the pypi package ``zzfw``, ``@scope/pkg/sub`` for that npm package. False
+    for an ecosystem whose packages name no module."""
+    form = _PACKAGE_MODULES.get(ecosystem)
+    if form is None:
+        return False
+    top, joiner = form[0](name), form[1]
+    if ecosystem in _CASELESS_MODULES:
+        module = module.lower()
+    return module == top or module.startswith(top + joiner)
+
+
+def anchored_to_package(
+    framework_id: str, package: "tuple[str, str] | None", modules: "Sequence[str]",
+) -> bool:
+    """THE ANCHORING CHECK (ADR-0069): whether a definition for a framework
+    hypergumbo does not ship names the package it is about in a way that can
+    be held to. Its id is the package's name, and every module it gives as
+    evidence is that package's own (:func:`within_package`), at least one.
+
+    THE NAME IN ONE SPELLING. The id and the stated name are both the form
+    the ecosystem compares names by (:func:`package_key`: for pypi,
+    lowercase with ``-``). An id is printed, in a survey's framework list and
+    in node labels, once the definition is switched on, and by then it is a
+    name the analysed project's own manifest declares: the file's author
+    chose which package, and nothing else about the word.
+
+    hypergumbo-social asks this at publish and at install; core asks it
+    again when it reads a community file, because a file may have been
+    copied in by hand."""
+    if package is None or not modules:
+        return False
+    ecosystem, name = package
+    return (framework_id == name == package_key(ecosystem, name)
+            and all(within_package(ecosystem, name, m) for m in modules))
+
+
+def own_framework_id(framework_id: str) -> bool:
+    """Whether ``framework_id`` is one of hypergumbo's own words: a shipped
+    framework file's id, an alias of one, or a convention file's id. Any
+    other id in a community file is a word its author chose."""
+    return (framework_id in _FRAMEWORK_ALIASES or framework_id in _CONVENTION_PATTERN_IDS
+            or (get_frameworks_dir() / f"{framework_id}.yaml").exists())
+
+
+def _by_package_use(
+    pattern_def: FrameworkPatternDef, files: "list[FrameworkPatternDef]",
+) -> FrameworkPatternDef:
+    """A definition that is community files alone, marked ``names_only``
+    when every one of ``files`` states the same package and is anchored to
+    it (:func:`anchored_to_package`): then its modules are all of theirs,
+    and its evidence is an import whatever a file says. Otherwise
+    ``pattern_def`` as it is, which runs only when the user names its id
+    (``--frameworks``)."""
+    packages = {f.package for f in files}
+    if len(packages) != 1 or not all(
+            anchored_to_package(f.id, f.package, f.imports) for f in files):
+        return pattern_def
+    modules = list(dict.fromkeys(m for f in files for m in f.imports))
+    return dataclasses.replace(
+        pattern_def, evidence="import", imports=modules, names_only=True)
+
+
+def community_package_definitions() -> "list[FrameworkPatternDef]":
+    """The ``names_only`` definitions the user's channel holds: community
+    files for an id that no shipped file, alias or convention file has and
+    the user has no file of their own for, which state their package and its
+    modules. ``profile.refine_frameworks`` switches one on when the analysed
+    project declares the package and imports it. In id order."""
     from .catalogue_home import user_channel_files
+    from .yaml_catalogs import declares_community
 
-    user_path = next(
-        (path for path in user_channel_files("frameworks")
-         if path.stem in (framework_id, resolved_id)),
-        None,
-    )
-    yaml_path = user_path or frameworks_dir / f"{resolved_id}.yaml"
-    if not yaml_path.exists():
-        return None
+    ids: "set[str]" = set()
+    for path in user_channel_files("frameworks"):
+        data = read_catalogue_yaml(path, what="framework pattern file")
+        declared = data.get("id")
+        if declares_community(data) and isinstance(declared, str):
+            ids.add(declared)
+    found = []
+    for framework_id in sorted(ids):
+        if own_framework_id(framework_id):
+            continue
+        definition = load_framework_patterns(framework_id)
+        if definition is not None and definition.names_only:
+            found.append(definition)
+    return found
 
+
+#: What each file of the user's frameworks channel declares as its ``id:``,
+#: kept with the file's identity on disk (inode, size, modification time) so a
+#: file that changed is read again. See :func:`_declared_framework_id`.
+_DECLARED_IDS: "dict[Path, tuple[tuple[int, int, int], str | None]]" = {}
+
+
+def _declared_framework_id(path: Path) -> "str | None":
+    """The ``id:`` the channel file at ``path`` declares, read once per file.
+
+    WHY. One command asks for hundreds of framework definitions (418 in one
+    ``sketch``), and each ask must look at every file of the channel, because
+    a file names its framework by its ``id:`` as well as by its file name.
+    Parsing every file for every ask is asks x files parses: 125,000 for 300
+    files, minutes for the 1,000 a reader of shared catalogues can come to
+    hold. The answer to "which id does this file declare" does not depend on
+    the ask, so it is kept, and an ask then parses only the files it wants.
+
+    A file is read again when its inode, size or modification time changed,
+    and :func:`clear_pattern_cache` forgets every answer. A file that does
+    not parse is refused here on every ask, naming it, and nothing is kept
+    for it.
+    """
+    kept_work.used(_declared_framework_id, path)
+    stat = path.stat()
+    identity = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    kept = _DECLARED_IDS.get(path)
+    if kept is not None and kept[0] == identity:
+        return kept[1]
+    with kept_work.filling(_declared_framework_id, path):
+        declared = read_catalogue_yaml(path, what="framework pattern file").get("id")
+        answer = declared if isinstance(declared, str) else None
+        _DECLARED_IDS[path] = (identity, answer)
+    return answer
+
+
+#: The files of each frameworks channel directory with the id each declares,
+#: kept with the directory's identity (inode, modification time). See
+#: :func:`_channel_declared_ids`.
+_CHANNEL_IDS: "dict[Path, tuple[tuple[int, int], list[tuple[Path, str | None]]]]" = {}
+
+#: A listing is kept only when its directory last changed longer ago than this.
+#: A file system stamps a change with a clock that ticks in steps (milliseconds
+#: on ext4, up to two seconds elsewhere), so a file added in the same step as
+#: the last change leaves the directory's time as it was.
+_UNSETTLED_NS = 2_000_000_000
+
+
+def _channel_declared_ids() -> "list[tuple[Path, str | None]]":
+    """Every file of the user's frameworks channel with the id it declares, in
+    channel order.
+
+    WHY IT IS KEPT. Listing the directory and checking each file on disk for
+    every definition asked for is asks x files again: 1,118 asks over 1,000
+    files were a million checks, 11 s of a 17 s ``sketch``. The listing is
+    kept per directory and used again while the directory has the same inode
+    and modification time, which adding, removing or replacing a file
+    changes. :func:`clear_pattern_cache` forgets it.
+
+    WHEN IT IS NOT KEPT. While the directory changed less than
+    ``_UNSETTLED_NS`` ago, every ask lists it and checks each file again: a
+    second change in the same clock step could not be told from none.
+
+    WHAT IT DOES NOT SEE. A file rewritten in place, under the same name, to
+    declare ANOTHER ``id:`` while a process holds a kept listing keeps its old
+    id until the directory changes or the cache is cleared. The file's rows
+    are not kept here: an ask parses the files it wants each time.
+    """
+    from .catalogue_home import user_channel_dir, user_channel_files
+
+    directory = user_channel_dir("frameworks")
+    if directory is None:
+        return []
+    kept_work.used(_channel_declared_ids, directory)
+    stat = directory.stat()
+    identity = (stat.st_ino, stat.st_mtime_ns)
+    kept = _CHANNEL_IDS.get(directory)
+    if kept is not None and kept[0] == identity:
+        return kept[1]
+    with kept_work.filling(_channel_declared_ids, directory):
+        listed = [(path, _declared_framework_id(path))
+                  for path in user_channel_files("frameworks")]
+        if time.time_ns() - stat.st_mtime_ns > _UNSETTLED_NS:
+            _CHANNEL_IDS[directory] = (identity, listed)
+    return listed
+
+
+def _user_framework_files(
+    wanted: "set[str]",
+) -> "tuple[list[tuple[Path, dict[str, Any]]], list[tuple[Path, dict[str, Any]]]]":
+    """``(yours, community)``: the user-channel files whose name or ``id:``
+    is in ``wanted``, split by their provenance line, each list in channel
+    order. A broken file is refused naming it, whatever its name. Which id a
+    file declares is read once per file (:func:`_declared_framework_id`) and
+    the channel is listed once (:func:`_channel_declared_ids`), so an ask
+    parses only the files it wants."""
+    from .yaml_catalogs import declares_community
+
+    own: "list[tuple[Path, dict[str, Any]]]" = []
+    community: "list[tuple[Path, dict[str, Any]]]" = []
+    for path, declared in _channel_declared_ids():
+        if path.stem in wanted or (declared is not None and declared in wanted):
+            data = read_catalogue_yaml(path, what="framework pattern file")
+            (community if declares_community(data) else own).append((path, data))
+    return own, community
+
+
+def community_channel_framework_files() -> "list[tuple[Path, FrameworkPatternDef]]":
+    """Every file in the user's ``frameworks.d`` that declares
+    ``provenance: community``, each read as its own definition, in channel
+    order. ``dead-code-maybe`` uses them to say what each one keeps reachable
+    (ADR-0069, ruling of 2026-12-20)."""
+    from .catalogue_home import user_channel_files
+    from .yaml_catalogs import declares_community
+
+    found: "list[tuple[Path, FrameworkPatternDef]]" = []
+    for path in user_channel_files("frameworks"):
+        data = read_catalogue_yaml(path, what="framework pattern file")
+        if declares_community(data):
+            found.append((path, _channel_community_def(path, data)))
+    return found
+
+
+#: The HTTP verbs. The one kind of ``literal:`` text a community file in the
+#: user's channel may put into what a row extracts (:func:`community_extract_ok`).
+HTTP_VERBS: frozenset[str] = frozenset({
+    "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"})
+
+#: The names such a file's ``extract:`` may give a value.
+COMMUNITY_EXTRACT_KEYS: frozenset[str] = frozenset({"path", "method"})
+
+
+def community_extract_ok(extract: "dict[str, str] | None") -> bool:
+    """Whether a row's ``extract:`` puts none of its file's own words into
+    the output.
+
+    What a row extracts becomes a route: its name, its id, a label in the
+    sketch, a line of ``routes``. ``metadata.X`` and ``context_name`` select
+    text of the analysed repository, which is the point of a route. A
+    ``literal:TEXT`` is text of the FILE, and a key of ``extract:`` is too (it
+    becomes a key of the node's concept in the behaviour map). So for a
+    community file in the user's channel, a file a stranger may have written,
+    the keys are ``path`` and ``method`` and a literal is an HTTP verb, in
+    either case. The shipped files are not held to this (they state ``/``,
+    ``ALL``, ``RESOURCES`` and their own keys); neither are the user's own.
+    """
+    for key, expr in (extract or {}).items():
+        if key not in COMMUNITY_EXTRACT_KEYS or not isinstance(expr, str):
+            return False
+        head = expr.split(" | ")[0].strip()
+        if head.startswith("literal:") and head[8:].upper() not in HTTP_VERBS:
+            return False
+    return True
+
+
+def _channel_community_def(path: Path, data: "dict[str, Any]") -> FrameworkPatternDef:
+    """The definition of a community file in the user's channel: its rows
+    without those whose ``extract:`` :func:`community_extract_ok` refuses.
+
+    A refused row is NOT APPLIED, and the file's other rows are: a community
+    file adds what it can and is never the reason a command stops. A warning
+    says how many rows of which file, and how a reader who wants them takes
+    the file as their own; it holds the file's path and a count, no word of
+    the file."""
+    definition = _framework_def(path, data)
+    kept = [p for p in definition.patterns if community_extract_ok(p.extract)]
+    dropped = len(definition.patterns) - len(kept)
+    if not dropped:
+        return definition
+    import warnings
+
+    from .plugin_commands import vouch_hint
+
+    warnings.warn(
+        f"community framework file {path}: {dropped} row(s) not applied: a row "
+        "of a community file may extract only path and method, and state no "
+        "literal text but an HTTP verb. To use the file in full, read it and "
+        "write `provenance: vouched` in place of its `provenance: community` "
+        "line: its rows are then yours, added to the framework's other rows. "
+        "(With the line deleted, a file under a name of your own is the "
+        "framework's whole definition.)"
+        + vouch_hint([path]),
+        UserWarning, stacklevel=2)
+    return dataclasses.replace(definition, patterns=kept)
+
+
+def _framework_def(path: Path, data: "dict[str, Any]") -> FrameworkPatternDef:
+    """``data``, read from ``path``, as a definition; refused naming the file."""
     # A broken file -- the user's or shipped -- is refused naming it
     # (CatalogueError -> exit 2), never a raw parser or AttributeError that
     # surfaces as an internal error with exit 1.
-    data = read_catalogue_yaml(yaml_path, what="framework pattern file")
-    try:
-        pattern_def = FrameworkPatternDef.from_dict(data)
-    except (KeyError, TypeError, ValueError, AttributeError) as exc:
-        raise CatalogueError(
-            f"framework pattern file {yaml_path} could not be read "
-            f"({type(exc).__name__}: {exc})."
-        ) from exc
-    return pattern_def
+    # ``re.error`` is in LOAD_FAILURES and is not a ValueError: a pattern that
+    # does not compile used to pass this net and exit as an internal error.
+    with unquoted_if_community(path, data, what="framework pattern file"):
+        try:
+            return FrameworkPatternDef.from_dict(data)
+        except LOAD_FAILURES as exc:
+            raise CatalogueError(
+                f"framework pattern file {path} could not be read "
+                f"({type(exc).__name__}: {exc})."
+            ) from exc
 
 
 def match_patterns(
@@ -1299,7 +1686,11 @@ def _call_usage_rows(
     from .catalogue_home import user_channel_files
 
     stems = {path.stem for path in Path(frameworks_dir).glob("*.yaml")}
-    stems |= {path.stem for path in user_channel_files("frameworks")}
+    for path in user_channel_files("frameworks"):
+        stems.add(path.stem)
+        declared = read_catalogue_yaml(path, what="framework pattern file").get("id")
+        if isinstance(declared, str):
+            stems.add(declared)
     loaded = [d for d in map(load_framework_patterns, sorted(stems)) if d is not None]
     return tuple(
         (_usage_languages(pattern_def), spec._name_re, spec._position_re)
@@ -1892,14 +2283,16 @@ _QUALIFIABLE_MATCH_KEYS = (
 )
 
 
-def _qualified_by(match: dict[str, Any], modules: frozenset[str]) -> bool:
+def _qualified_by(
+    match: dict[str, Any], modules: frozenset[str], called: str | None = None,
+) -> bool:
     """Whether the text a row matched is written qualified by one of
     ``modules`` (``actix_web::get``, ``celery.Task``): the name then comes
-    from the framework without an import of it."""
+    from the framework without an import of it. ``called``, the callee a
+    usage row matched, is read the same way when given."""
     from .profile import _module_match_kind
 
-    for key in _QUALIFIABLE_MATCH_KEYS:
-        text = match.get(key)
+    for text in (called, *(match.get(key) for key in _QUALIFIABLE_MATCH_KEYS)):
         if isinstance(text, str) and any(
             _module_match_kind(text, m) == "prefix" for m in modules
         ):
@@ -1966,7 +2359,13 @@ class _LabelGate:
                 for name in (ctx.metadata or {}).get("bridge_names") or ():
                     self._page_globals.setdefault(name, set()).add(ctx.path)
         self._needs_import: dict[str, tuple[frozenset[str], frozenset[str] | None]] = {}
+        #: a ``names_only`` definition's id -> its modules (lowercased)
+        self._names_only: dict[str, frozenset[str]] = {}
         for pattern_def in pattern_defs:
+            if pattern_def.names_only:
+                self._names_only[pattern_def.id] = frozenset(
+                    m.lower() for m in pattern_def.imports)
+                continue
             if (
                 pattern_def.id in _CONVENTION_PATTERN_IDS
                 or pattern_def.evidence == "dependency"
@@ -1988,9 +2387,12 @@ class _LabelGate:
     ) -> bool:
         """Whether the label ``match`` may be written on a symbol of ``path``
         (in ``language``); ``called`` is the callee a usage row matched."""
+        framework = match.get("framework", "")
+        only = self._names_only.get(framework)
+        if only is not None:
+            return self._takes_the_name_from(only, match, path, language, called)
         if self._evidence is None:
             return True
-        framework = match.get("framework", "")
         needs = self._needs_import.get(framework)
         if needs is None:
             return True
@@ -2010,6 +2412,32 @@ class _LabelGate:
             return True
         name = _matched_name(match, called)
         return name is not None and self._evidence.carries(unit, name, reach)
+
+    def _takes_the_name_from(
+        self, modules: frozenset[str], match: dict[str, Any], path: str,
+        language: str | None, called: str | None,
+    ) -> bool:
+        """The rule for a ``names_only`` definition (community files for a
+        framework hypergumbo does not ship): the label rests on a name the
+        code takes from the package's ``modules``, never on the file merely
+        importing the package.
+
+        Admitted: text written qualified by a module (``pkg.route``), and a
+        name whose root the file itself imports from one (``from pkg import
+        route``; ``from pkg.web import View``). Not admitted: a name reached
+        through a value (``app = pkg.App()`` then ``@app.route``), a name
+        the file renames on import, a row that matched no name of the file,
+        a caller with no import graph, and a language whose names come by
+        convention. A stranger's file then cannot label code that does not
+        use its package by name, however wide its patterns are."""
+        if _qualified_by(match, modules, called):
+            return True
+        if self._evidence is None:
+            return False
+        unit = unit_of(path, language)
+        name = _matched_name(match, called)
+        return (unit is not None and name is not None
+                and self._evidence.binds(unit, name, modules))
 
     def _through_page_global(self, called: str | None, reach: dict[str, int]) -> bool:
         """Whether ``called`` goes through ``window.<name>.`` that a file
@@ -2908,5 +3336,7 @@ def expand_class_based_view_routes(
 def clear_pattern_cache() -> None:
     """Clear the pattern cache. For testing only."""
     _PATTERN_CACHE.clear()
+    _DECLARED_IDS.clear()
+    _CHANNEL_IDS.clear()
     _call_usage_rows.cache_clear()
     _names_call.cache_clear()

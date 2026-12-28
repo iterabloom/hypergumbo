@@ -1,0 +1,43 @@
+- op: create  # aca6
+  at: '2026-12-26T19:12:27Z'  # aca6
+  by: agent  # aca6
+  actor: jgstern_agent  # aca6
+  clock: 1  # aca6
+  nonce: aca6  # aca6
+  data:  # aca6
+    kind: work_item  # aca6
+    title: "Why a quarter to a half of call edges keep an unknown callee with scip-python or scip-typescript running"  # aca6
+    status: todo_hard  # aca6
+    priority: 2  # aca6
+    parent:  # aca6
+    tags:  # aca6
+    - backends  # aca6
+    - analysis_quality  # aca6
+    isbefore: []  # aca6
+    duplicate_of: []  # aca6
+    not_duplicate_of: []  # aca6
+    pr_ref:  # aca6
+    description: "OWNER RULING 2026-12-26 (pin 5): investigate this before any Go backend.\nMEASURED (notebookjournal_12262026_0515.md, \"C2 RESULTS\"; 75 repositories, dev 76ae5710c, fresh surveys, no repository's dependencies installed): with scip-python running, Python has 24.6% of its call edges with an unknown callee (27 repositories, 337,839 edges); TypeScript 38.0% with scip-typescript running in 18 of 18; JavaScript 51.8%. In all three, 89% to 100% of the unknown calls are method calls on a receiver of unknown type.\nNOT KNOWN: why. Candidates named, none checked: (1) the backend resolves library types only when the repository's dependencies are installed, and none were; (2) the syntax pass's edges are kept beside the backend's and counted unknown; (3) the receivers are dynamic and no static source can type them.\nCLOSE WHEN: the notebook has, for at least three Python and three JS/TS repositories, the unknown calls split by cause with counts (each cause shown by a case, and candidate 1 tested by surveying the same repository with and without its dependencies installed), and says what share a fix could recover; the owner then rules on Go."  # aca6
+    fields: {}  # aca6
+- op: discuss  # 17ec
+  at: '2026-12-27T16:04:23Z'  # 17ec
+  by: agent  # 17ec
+  actor: jgstern_agent  # 17ec
+  clock: 2  # 17ec
+  nonce: 17ec  # 17ec
+  message: "NUMBERS CORRECTED 2026-12-27 (notebookjournal_12272026_1610.md): the MEASURED figures above came from a count with one arm that read answered stubs as unknown. The two-arm recount on dev d9270558d (75 repositories, backends off then on, no dependencies installed): python 26.9% unknown -> 17.1% with scip-python (29 repositories), typescript 45.9% -> 35.3%, javascript 58.4% -> 52.4% (scip-typescript in 31), rust 41.7% -> 28.6% (rust-analyzer in 15 of 19). So about a third of Python's and a quarter of TypeScript's unknown calls are answered by the backend, and 17% to 52% stay unknown with it running. The item's own question (why, split by cause, with and without dependencies installed) is NOT answered by the recount; the close condition stands unmet. The owner has since ruled on Go without waiting for it (2026-12-27: build it), so its last clause no longer gates anything."  # 17ec
+- op: update  # 168c
+  at: '2026-12-28T00:48:47Z'  # 168c
+  by: agent  # 168c
+  actor: jgstern_agent  # 168c
+  clock: 3  # 168c
+  nonce: 168c  # 168c
+  set:  # 168c
+    status: done  # 168c
+- op: discuss  # 6c18
+  at: '2026-12-28T00:48:47Z'  # 6c18
+  by: agent  # 6c18
+  actor: jgstern_agent  # 6c18
+  clock: 4  # 6c18
+  nonce: 6c18  # 6c18
+  message: "Closed on its CLOSE WHEN line. The notebook entry is ~/hypergumbo_lab_notebook/notebookjournal_12282026_0045.md (dev 4d0b8fe7d; 12 fresh surveys with the backends' indexes kept, ~/hg_wt_scratch/unknown_why/r2/).\n\nEach clause:\n- \"at least three Python and three JS/TS repositories, split by cause with counts\": httpx, poetry, mitmproxy; zustand, vite, rxjs, and express. Table in the entry (call edges, unknown, and five buckets per row).\n- \"each cause shown by a case\": five causes, each with a file and line read against the source (a dependency type not importable: poetry config_source.py:63; a receiver the checker cannot type: httpx _auth.py:325, zustand devtools.ts:252, express examples/auth/index.js:16; a library callee the index names and hypergumbo makes no edge for: zustand combine.ts:14, vite docs/.vitepress/config.ts:19; a repository callee through a function-typed property: zustand devtools.ts:134; an interface member, by design: httpx _main.py:262).\n- \"candidate 1 tested with and without dependencies installed\": httpx (system, an empty virtualenv, its dependencies: 160 / 169 / 162 unknown, no difference), poetry (1,952 to 997, 14.4% to 6.9%), zustand (the index answers 455 more with node_modules; the survey does not change because the TypeScript translation uses none of it), express (no real difference: 95% of its unknown calls stay unanswered by the checker).\n- \"says what share a fix could recover\": the entry's last table. TypeScript, an edge for a library callee the index names: 18% to 32% of the unknown calls with nothing installed, 68% for zustand with node_modules. Python, running where the dependencies are importable: half for poetry, nothing for httpx. Untyped JavaScript: nothing.\n- \"the owner then rules on Go\": ruled 2026-12-27 (built, PR #2832).\n\nThe three candidate causes of the item: (1) dependencies not installed: TRUE for some repositories and not others; (2) the syntax pass's edges kept beside the backend's and counted unknown: TRUE of my first count, and no longer of the product (answered stubs left `edges` at schema 0.30.0); (3) dynamic receivers: TRUE and the largest part, 64% to 98% of what stays unknown.\n\nNOT ASSERTED: that these repositories stand for their languages; the bucket counts to the last edge (calls are matched by line and name); anything about Java, Rust or Go; vite, rxjs and mitmproxy with their dependencies installed (not run).\nRESIDUAL: WI-kumor (the edge for a library callee), WI-dopob (a run outside the project's environment says nothing), WI-lofag (a call through a function-typed property). Not filed: the \"twin\" bucket (1% to 4% of the unknown, an answered edge at the same place; not looked into) and Python's 15 to 109 library callees the index names with no edge (one case read, a call at module level)."  # 6c18

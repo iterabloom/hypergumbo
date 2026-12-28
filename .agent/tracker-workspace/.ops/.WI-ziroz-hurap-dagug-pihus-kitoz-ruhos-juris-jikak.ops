@@ -1,0 +1,21 @@
+- op: create  # 7c04
+  at: '2026-12-27T19:27:25Z'  # 7c04
+  by: agent  # 7c04
+  actor: jgstern_agent  # 7c04
+  clock: 1  # 7c04
+  nonce: 7c04  # 7c04
+  data:  # 7c04
+    kind: work_item  # 7c04
+    title: "The Go build cache under hypergumbo's cache folder is outside the cache cap"  # 7c04
+    status: todo_hard  # 7c04
+    priority: 3  # 7c04
+    parent:  # 7c04
+    tags:  # 7c04
+    - scip_go  # 7c04
+    - cache  # 7c04
+    isbefore: []  # 7c04
+    duplicate_of: []  # 7c04
+    not_duplicate_of: []  # 7c04
+    pr_ref:  # 7c04
+    description: "FOUND while measuring the scip-go backend (PR #2832, dev 382d681eb).\n\nFACT: the backend points Go's build cache at `$XDG_CACHE_HOME/hypergumbo/go-build` (hypergumbo_lang_scip_go.invoke.build_cache_directory). After 21 repositories it held 2.4 GB. `hypergumbo cache-clear` removes it (run 2026-12-27: \"Deleted 1 entries (1.5 GB)\").\n\nWHAT IS NOT BOUNDED: the cache cap (HYPERGUMBO_CACHE_MAX_GB, 5 GB) evicts only folders of the layout `<repo>/results/<state>` (commands/cache_housekeeping._collect_evictable_entries skips everything else on purpose). The Go folder has no such layout, so the cap never shrinks it. Go itself trims entries unused for five days.\n\nNOT CHECKED: whether the cache-size notice counts the folder (if it does, a reader is told the cache is over a size that eviction cannot bring down); what `cache-clear --dry-run` and the per-repository breakdown say of it.\n\nCLOSE WHEN: a test states what the size notice, the cap and `cache-clear` each do with a `go-build` folder beside survey entries, and the notice names the folder apart from the surveys if it counts it."  # 7c04
+    fields: {}  # 7c04

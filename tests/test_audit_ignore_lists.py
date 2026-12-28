@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The four pip-audit ``--ignore-vuln`` lists must stay in lockstep.
+"""The three pip-audit ``--ignore-vuln`` lists must stay in lockstep.
 
 Background
 ----------
-The dependency audit runs in four places, each with its own hand-copied
-ignore list: per-PR CI (``.github/workflows/ci.yml``), the dormant Woodpecker
-pipeline (``.woodpecker/woodpecker.yml``), the release gate
-(``.github/workflows/release.yml``) and the local go/no-go script
-(``scripts/release-check``). Each file's comments claimed the lists were
-"identical" or "kept in sync", and nothing checked it.
+The dependency audit runs in three places, each with its own hand-copied
+ignore list: per-PR CI (``.woodpecker/woodpecker.yml``, which also holds the
+reason for each id), the release gate (``.github/workflows/release.yml``) and
+the local go/no-go script (``scripts/release-check``). Each file's comments
+say the lists are "identical" or "kept in sync"; this test checks it.
 
 The lists are an allowance, so drift in either direction is a defect. A list
 that is LONGER than the others accepts advisories the other gates reject; a
@@ -18,14 +17,14 @@ torch / transformers / joblib carve-out for exactly that reason).
 
 What is pinned
 --------------
-* The three CI lists are the same set.
+* The two CI lists are the same set.
 * ``release-check`` is that set plus its declared LOCAL-ONLY carve-outs (no-fix
   advisories in packages only a dev box carries), and nothing else.
 
 Whether an id still fires cannot be checked offline; that is the WI-totak
 re-audit cadence, not this test.
 """
-# covers: .github/workflows/ci.yml, .github/workflows/release.yml, .woodpecker/woodpecker.yml, scripts/release-check
+# covers: .github/workflows/release.yml, .woodpecker/woodpecker.yml, scripts/release-check
 
 from __future__ import annotations
 
@@ -34,10 +33,10 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+#: The per-PR pipeline first: it is the reference the others are compared with.
 CI_FILES = (
-    ".github/workflows/ci.yml",
-    ".github/workflows/release.yml",
     ".woodpecker/woodpecker.yml",
+    ".github/workflows/release.yml",
 )
 
 #: No-fix advisories in packages absent from every CI audit env. Empty since

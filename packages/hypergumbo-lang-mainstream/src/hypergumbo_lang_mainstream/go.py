@@ -57,7 +57,7 @@ How It Works
 1. Check if tree-sitter-go is available
 2. If not available, return skipped result (not an error)
 3. Read the module path of every ``go.mod`` of the tree (e.g.
-   ``github.com/aquasecurity/trivy``; ``_go_modules``). An import path under
+   ``github.com/aquasecurity/trivy``; ``go_modules``). An import path under
    one names a DIRECTORY of the tree, exactly (the longest module path that
    prefixes it stripped, the rest joined to that ``go.mod``'s directory:
    ``_GoTree.package_dir``); any other import path is a library's. The
@@ -300,6 +300,7 @@ if TYPE_CHECKING:
 
 from hypergumbo_core.dataflow import annotate_dataflow as _annotate_dataflow, get_dataflow_config as _get_dataflow_config
 from hypergumbo_core.library_signatures import (
+    is_community_token,
     load_library_package_variables,
     load_library_signatures,
 )
@@ -307,9 +308,9 @@ from hypergumbo_core.discovery import find_files
 from hypergumbo_core.framework_patterns import usage_row_names_call
 from hypergumbo_core.ir import (
     AnalysisRun, Edge, ExternalRef, PASS_VERSION, Span, Symbol, UsageContext,
-    make_pass_id,
+    callee_name_of, make_pass_id,
 )
-from hypergumbo_core.qualified_name_axis import separator_for_language
+from hypergumbo_core.qualified_name_axis import QUALIFIED_NAME_SEPARATORS, separator_for_language
 from hypergumbo_core import resolved_by
 from hypergumbo_core.analyze.base import (
     file_outcome,
@@ -352,7 +353,12 @@ from hypergumbo_lang_mainstream.symbol_introspection import (
     compute_cyclomatic_complexity,
     extract_preceding_doc_comment,
 )
-from hypergumbo_core.analyze.registry import register_analyzer
+from hypergumbo_core.analyze.registry import (
+    SPAN_ROLE_ITEM,
+    MergeAnchor,
+    last_segment,
+    register_analyzer,
+)
 from hypergumbo_core.symbol_resolution import ListNameResolver, LookupResult
 
 if TYPE_CHECKING:
@@ -881,27 +887,33 @@ def _import_path_to_dir_hint(import_path: str) -> str | None:
     return None
 
 
-class _GoModule(NamedTuple):
+#: The directory, at a module's root, a module commits its dependencies in.
+_GO_VENDOR_DIR = "vendor"
+
+
+class GoModule(NamedTuple):
     """One ``go.mod`` of the tree: its ``module`` line and its directory."""
 
     path: str
     directory: str
 
 
-def _go_modules(repo_root: Path) -> tuple[_GoModule, ...]:
+def go_modules(repo_root: Path) -> tuple[GoModule, ...]:
     """The modules of the tree, longest module path first: the order in which
     an import path is asked whose module it is (Go: the longest prefix).
 
-    Every ``go.mod`` the file discovery reaches is one, wherever it sits. A
-    module of the tree that another imports is bound to its source here; Go
-    itself would need a ``replace`` or a ``go.work`` to take it from the tree
-    rather than from the module cache, and neither is read.
+    Every ``go.mod`` the file discovery reaches is one, wherever it sits (the
+    scip-go backend indexes each of them, so both Go arms agree on which
+    modules the tree has). A module of the tree that another imports is bound
+    to its source here; Go itself would need a ``replace`` or a ``go.work`` to
+    take it from the tree rather than from the module cache, and neither is
+    read.
     """
     found = []
     for go_mod in find_files(repo_root, ["go.mod"]):
         path = _read_go_module_path(go_mod.parent)
         if path:
-            found.append(_GoModule(path, str(go_mod.parent)))
+            found.append(GoModule(path, str(go_mod.parent)))
     return tuple(sorted(found, key=lambda m: (-len(m.path), m.path, m.directory)))
 
 
@@ -1090,11 +1102,20 @@ _GO_NAMED_TYPE = re.compile(r"^(?:[A-Za-z_]\w*\.)?[A-Za-z_]\w*$")
 
 class _GoTypeRef(NamedTuple):
     """A named type by its IDENTITY: the package and the name. ``package`` is
-    the package's directory (``in_tree``) or, for a library, its import path."""
+    the package's directory (``in_tree``) or, for a library, its import path.
+
+    A community type token (``library_signatures.is_community_token``) is a
+    library type with no package: the token stands for the whole path."""
 
     package: str
     name: str
     in_tree: bool
+
+    @property
+    def library_slot(self) -> str:
+        """The module slot of a library type: ``<import path>.<name>``, or the
+        token alone."""
+        return f"{self.package}.{self.name}" if self.package else self.name
 
 
 @dataclass
@@ -1103,8 +1124,13 @@ class _GoTree:
 
     An import names a directory, exactly: its path with the module path of
     the ``go.mod`` that provides it stripped, the rest joined to that
-    ``go.mod``'s directory (``package_dir``; ``modules`` holds every
-    ``go.mod`` of the tree). Every lookup the analyzer still makes itself goes
+    ``go.mod``'s directory, or, for a dependency the importing module
+    commits, ``vendor/<import path>`` under that module's root
+    (``package_dir``; ``modules`` holds every ``go.mod`` of the tree). A
+    vendored package is a package of the tree like any other: a call into it
+    ends at its source. What stays a library's is its NAME for a catalogue
+    row (``_go_path_outside_module``, which asks the module paths alone): a
+    vendored ``cobra.Command`` is still ``cobra.Command`` to a row. Every lookup the analyzer still makes itself goes
     through these keys, never through a short name looked up among
     everything: the declarations of a package (``members``), the methods of a
     type (``methods``: Go declares a method in its type's package), the
@@ -1115,8 +1141,8 @@ class _GoTree:
     in a file that imports ``pkg/db`` as ``db``.
     """
 
-    #: Every ``go.mod`` of the tree, longest module path first (``_go_modules``).
-    modules: tuple[_GoModule, ...] = ()
+    #: Every ``go.mod`` of the tree, longest module path first (``go_modules``).
+    modules: tuple[GoModule, ...] = ()
     #: The analysis root: a table names a directory relative to it, as the
     #: linkers spell ``Symbol.path`` (``module``).
     root: str = ""
@@ -1139,7 +1165,7 @@ class _GoTree:
     def build(
         cls,
         file_analyses: Mapping[Path, "_GoFileAnalysis"],
-        modules: tuple[_GoModule, ...],
+        modules: tuple[GoModule, ...],
         root: str,
     ) -> "_GoTree":
         tree = cls(modules=modules, root=root)
@@ -1164,23 +1190,37 @@ class _GoTree:
                 })
         return tree
 
-    def package_dir(self, import_path: str) -> Optional[str]:
-        """The directory ``import_path`` names in this tree; ``None`` for a
-        path outside every module of the tree (a library), or when the tree
-        has no ``go.mod`` (then nothing can be told apart).
+    def package_dir(self, import_path: str, file: str) -> Optional[str]:
+        """The directory ``import_path`` names in this tree for an import
+        written in ``file``; ``None`` for a path the tree does not hold (a
+        library), or when the tree has no ``go.mod`` (then nothing can be
+        told apart).
 
         Go's rule: the module whose path is the longest prefix of the import
         path provides it, and a directory under a nested ``go.mod`` belongs
-        to that nested module, not to the one around it."""
+        to that nested module, not to the one around it.
+
+        A path under no module of the tree is a dependency, and a module
+        that commits its dependencies holds it at ``vendor/<import path>``
+        under the module's own root: Go builds from there and nowhere else
+        once the directory exists. So the importing file's module is asked,
+        and the directory is the package when it holds a Go file of the
+        analysis (an uncommitted ``vendor/`` is not read, so it names
+        none). Another module's ``vendor/`` is not asked: its copy is that
+        module's."""
         for module in self.modules:
             if import_path == module.path:
                 return module.directory
             if import_path.startswith(module.path + "/"):
                 directory = str(Path(module.directory) / import_path[len(module.path) + 1:])
                 return directory if self.owner(directory) == module else None
-        return None
+        importer = self.owner(os.path.dirname(file))
+        if importer is None:
+            return None
+        vendored = str(Path(importer.directory) / _GO_VENDOR_DIR / import_path)
+        return vendored if vendored in self.clauses else None
 
-    def owner(self, directory: str) -> Optional[_GoModule]:
+    def owner(self, directory: str) -> Optional[GoModule]:
         """The module ``directory`` belongs to: the nearest ``go.mod`` at or
         above it."""
         held = [
@@ -1199,7 +1239,11 @@ class _GoTree:
         """The type ``written`` means in ``file``: ``T`` is the file's own
         package's, ``a.T`` the package its import ``a`` names. A spelling
         ``spell`` made for a type the file cannot name (its import path, then
-        the name) is read back. ``None``: a builtin, or not a named type."""
+        the name) is read back. ``None``: a builtin, or not a named type.
+        A community type token is a library's type, never the file's own
+        package's, however bare it is written."""
+        if is_community_token(written):
+            return _GoTypeRef("", written, False)
         if not _GO_NAMED_TYPE.match(written) and "/" not in written:
             return None
         owner, _, name = written.rpartition(".")
@@ -1216,7 +1260,7 @@ class _GoTree:
         path = self.imports.get(file, {}).get(owner, owner if "/" in owner else None)
         if path is None:
             return None
-        directory = self.package_dir(path)
+        directory = self.package_dir(path, file)
         if directory is not None:
             return _GoTypeRef(directory, name, True)
         return _GoTypeRef(path, name, False)
@@ -1232,19 +1276,22 @@ class _GoTree:
         if ref.in_tree and ref.package in self.dot_dirs(file) and self.ref(ref.name, file) == ref:
             return ref.name
         for alias, path in self.imports.get(file, {}).items():
-            if (self.package_dir(path) if ref.in_tree else path) == ref.package:
+            if (self.package_dir(path, file) if ref.in_tree else path) == ref.package:
                 return f"{alias}.{ref.name}"
         if ref.in_tree:
             module = self.owner(ref.package)
             assert module is not None, "a type crosses directories only through an import a go.mod names"
             rel = normalize_path(os.path.relpath(ref.package, module.directory))
+            if rel.startswith(_GO_VENDOR_DIR + "/"):
+                # A vendored package is imported by its own path.
+                return f"{rel[len(_GO_VENDOR_DIR) + 1:]}.{ref.name}"
             path = module.path if rel == "." else f"{module.path}/{rel}"
             return f"{path}.{ref.name}"
-        return f"{ref.package}.{ref.name}"
+        return ref.library_slot
 
     def dot_dirs(self, file: str) -> list[str]:
         """The directories of this tree that ``file`` dot-imports."""
-        found = (self.package_dir(path) for path in self.dots.get(file, ()))
+        found = (self.package_dir(path, file) for path in self.dots.get(file, ()))
         return [d for d in found if d is not None]
 
     def imported(self, directory: str, name: str) -> list[Symbol]:
@@ -1344,8 +1391,9 @@ def _go_import_scope(
     package's own name (the ``package`` clause of the directory's non-test
     files) and ``import l "m/pkg/log"`` the alias; a dot import brings every
     exported name of the directory into scope; a blank import binds nothing.
-    A path outside the module (a library, ``"C"``) is not recorded, nor is one
-    that names a directory holding no Go file of the analysis. The caller's
+    A path the tree does not hold (a library that is not vendored, ``"C"``)
+    is not recorded, nor is one that names a directory holding no Go file of
+    the analysis. The caller's
     own package is its directory (``own_namespace``).
 
     ``import_specs``: (import path, alias as written or ``None``) per import.
@@ -1366,7 +1414,7 @@ def _go_import_scope(
         if alias == "_":
             left_out("blank")
             continue
-        directory = tree.package_dir(import_path)
+        directory = tree.package_dir(import_path, file)
         if directory is None:
             left_out("library" if tree.modules else "no go.mod")
             continue
@@ -4032,7 +4080,7 @@ def _go_selector_reference_target(
         if method_expr is not None and method_expr.kind == "method":
             return method_expr, None, resolved_by.QUALIFIED
     if alias in import_aliases and alias not in bound:
-        directory = tree.package_dir(import_aliases[alias])
+        directory = tree.package_dir(import_aliases[alias], file_key)
         functions = [
             s for s in tree.imported(directory, name) if s.kind == "function"
         ] if directory is not None else []
@@ -4347,7 +4395,7 @@ def _go_result_type(
     operand_name, name = node_text(operand, source), node_text(field_node, source)
     receiver_type = var_types.get(operand_name)
     if receiver_type is None and operand_name in import_aliases:
-        directory = tree.package_dir(import_aliases[operand_name])
+        directory = tree.package_dir(import_aliases[operand_name], file_key)
         if directory is None:
             return (
                 _type_from_constructor_call(call_node, source)
@@ -4486,6 +4534,69 @@ def _go_registration_callee(
     if operand.type == "identifier" and import_path is not None and receiver not in bound:
         return f"{_go_package_identifier(import_path)}.{method}", None, method
     return f"{receiver}.{method}", receiver, method
+
+
+def _go_callee_name_token(
+    func_node: "Optional[tree_sitter.Node]",
+) -> "Optional[tree_sitter.Node]":
+    """The token that NAMES the callee of a call whose function part is ``func_node``.
+
+    The identifier of a bare call (``helper(x)``, ``T(x)``), the field of a
+    call on a receiver or a package (``Press`` in ``v.Commits().Press(k)``,
+    ``Println`` in ``fmt.Println(x)``, ``T`` in ``pkg.T(x)``). Every other
+    callee form (a parenthesised expression, a function literal, an index)
+    writes no name token: ``None``.
+    """
+    if func_node is None:  # pragma: no cover - every call node has a function part
+        return None
+    if func_node.type in ("identifier", "type_identifier"):
+        return func_node
+    if func_node.type == "selector_expression":
+        return func_node.child_by_field_name("field")
+    if func_node.type == "qualified_type":
+        return func_node.child_by_field_name("name")
+    return None
+
+
+def _go_stamp_callee_token(
+    edges: list[Edge], first_new: int, func_node: "Optional[tree_sitter.Node]",
+    source: bytes,
+) -> None:
+    """Stamp ``callee_token`` on the ``calls`` edges one call site produced.
+
+    ``Edge.line`` is where the call EXPRESSION starts, and in a chain written
+    over several lines that is the chain's first line for every call of it::
+
+        t.Views().
+            Commits().
+            Press(key)
+
+    The token's position is where the callee's NAME is (the third line for
+    ``Press``), which is what a type backend's account of the same call
+    carries. Two producers' edges for one call meet there
+    (``axis_meta_keys``, ``callee_token``).
+
+    Only an edge whose callee the token names gets it (the last segment of
+    its callee name is the token's text). Both guards below are defensive:
+    every edge a call site writes is a ``calls`` edge named as the token is
+    (178,515 of 178,515 in lazygit, dnscrypt-proxy and caddy). The meta dict
+    is replaced, not mutated: producers share dict literals across edges.
+    """
+    token = _go_callee_name_token(func_node)
+    if token is None:
+        return
+    text = node_text(token, source)
+    position = [token.start_point[0] + 1, token.start_point[1]]
+    for edge in edges[first_new:]:
+        if edge.edge_type != "calls":  # pragma: no cover - see the docstring
+            continue
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        if name.rsplit(".", 1)[-1] != text:  # pragma: no cover - see the docstring
+            continue
+        edge.meta = {**(edge.meta or {}), "callee_token": list(position)}
 
 
 def _go_instantiated_callee(
@@ -4922,7 +5033,7 @@ def _extract_edges_from_file(
                             )
                             if (
                                 result_unknown and _inner_path is not None
-                                and tree.package_dir(_inner_path) is None
+                                and tree.package_dir(_inner_path, file_key) is None
                             ):
                                 full_import_path = _inner_path
                                 result_unknown = False
@@ -4930,7 +5041,7 @@ def _extract_edges_from_file(
                             full_import_path = full_import_path or recv_ref.package
                         in_tree_callee = (recv_ref is not None and recv_ref.in_tree) or (
                             package_qualified and full_import_path is not None
-                            and tree.package_dir(full_import_path) is not None
+                            and tree.package_dir(full_import_path, file_key) is not None
                         )
 
                     # WI-bivin: a BARE name with a local binding in scope here
@@ -4959,7 +5070,7 @@ def _extract_edges_from_file(
                             if callee_shape == "identifier"
                             else tree.imported(_package_dir, callee_name)
                             if full_import_path is not None
-                            and (_package_dir := tree.package_dir(full_import_path)) is not None
+                            and (_package_dir := tree.package_dir(full_import_path, file_key)) is not None
                             else []
                         )
                         if any(
@@ -4989,7 +5100,7 @@ def _extract_edges_from_file(
                         unshared = (_method, resolved_by.RECEIVER_TYPE) if _method else None
                     elif (
                         callee_name and package_qualified and full_import_path is not None
-                        and (_package := tree.package_dir(full_import_path)) is not None
+                        and (_package := tree.package_dir(full_import_path, file_key)) is not None
                     ):
                         _value = _go_package_value(tree.imported(_package, callee_name))
                         unshared = (_value, resolved_by.IMPORT) if _value else None
@@ -5153,7 +5264,7 @@ def _extract_edges_from_file(
                         # host_path, ``os.Pipe()`` -> pipe).
                         _alias = str(alias)
                         assert recv_ref is not None
-                        _slot = f"{recv_ref.package}.{recv_ref.name}"
+                        _slot = recv_ref.library_slot
                         _meta_e: dict[str, object] = {
                             "call_construct": "method", "receiver": "external",
                             "callee_name": callee_name,
@@ -5227,8 +5338,7 @@ def _extract_edges_from_file(
                         # nobody could type. The dst names the package or the
                         # library type when known: the catalogue reads it.
                         receiver_owner = (
-                            f"{recv_ref.package}.{recv_ref.name}"
-                            if recv_ref is not None else None
+                            recv_ref.library_slot if recv_ref is not None else None
                         )
                         _meta: dict[str, object] = {
                             "call_construct": call_construct,
@@ -5282,6 +5392,8 @@ def _extract_edges_from_file(
                             stamp_io_mode_from_call(
                                 edges, _first_new, node, source, "go",
                             )
+
+                _go_stamp_callee_token(edges, call_edges_start, func_node, source)
 
                 # Detect function references passed as arguments
                 # e.g., register(handler), r.Get("/path", ViewIssue)
@@ -6745,7 +6857,22 @@ def _extract_go_usage_contexts(
     return contexts
 
 
-@register_analyzer("go", priority=50)
+# One of two Go backends. Its records pair with the SCIP arm's (ADR-0057 §10)
+# by the last ``.`` segment of the name -- a method is ``Store.Put`` here and
+# ``Put`` in scip-go's descriptor -- over the ITEM span it emits for every
+# declaration. The separator is the taxonomy's declared one.
+@register_analyzer(
+    "go",
+    priority=50,
+    backend="tree-sitter",
+    merge=MergeAnchor(
+        name_key=last_segment(QUALIFIED_NAME_SEPARATORS["go"]),
+        span_role=SPAN_ROLE_ITEM,
+        # Nothing to declare: every tracked attribute's default is absent,
+        # so each record says for itself whether this producer observed it.
+        observes=(),
+    ),
+)
 def analyze_go(repo_root: Path, max_files: int | None = None) -> AnalysisResult:
     """Analyze all Go files in a repository.
 
@@ -6806,7 +6933,7 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
 
     # Every go.mod of the tree: an import path under one's module path names
     # a directory of this tree (``_GoTree.package_dir``); any other is a library.
-    go_modules = _go_modules(repo_root)
+    tree_modules = go_modules(repo_root)
 
     # Parse go.mod dependencies for tier classification of boundary nodes
     # (WI-vovuk). Direct deps → tier 2, indirect/stdlib → tier 3.
@@ -6853,7 +6980,7 @@ def _analyze_go_impl(repo_root: Path, max_files: int | None = None) -> AnalysisR
     # identifier resolves in; and the packages by directory, for what an
     # import, a type or a field names (ADR-0064).
     package_scopes = _go_package_scopes(file_analyses)
-    go_tree = _GoTree.build(file_analyses, go_modules, str(repo_root))
+    go_tree = _GoTree.build(file_analyses, tree_modules, str(repo_root))
     import_scopes: dict[str, ImportScope] = {}
     package_vars = _go_package_var_types(file_analyses, parser, go_tree, package_scopes)
 

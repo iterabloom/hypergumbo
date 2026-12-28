@@ -139,7 +139,9 @@ class TestTheNotice:
         assert str(community) in err and str(yours) not in err
         assert "retrieved 2026-01-01" in err
         assert "provenance: community" in err
-        assert "vendorlib" in err
+        # Counted, never named: the module names are the community file's text.
+        assert "1 module_completeness grant(s) are withheld" in err
+        assert "vendorlib" not in err
 
     def test_a_missing_file_is_left_to_the_real_load(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str],

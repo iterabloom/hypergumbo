@@ -1,0 +1,21 @@
+- op: create  # 4a34
+  at: '2026-12-28T00:48:23Z'  # 4a34
+  by: agent  # 4a34
+  actor: jgstern_agent  # 4a34
+  clock: 1  # 4a34
+  nonce: 4a34  # 4a34
+  data:  # 4a34
+    kind: work_item  # 4a34
+    title: "A call through a property of function type that the index resolves inside the repository stays an unknown call (zustand: 141 of 905)"  # 4a34
+    status: todo_hard  # 4a34
+    priority: 3  # 4a34
+    parent:  # 4a34
+    tags:  # 4a34
+    - backend  # 4a34
+    - scip_typescript  # 4a34
+    isbefore: []  # 4a34
+    duplicate_of: []  # 4a34
+    not_duplicate_of: []  # 4a34
+    pr_ref:  # 4a34
+    description: "FOUND 2026-12-26 (first counted in WI-kumor's body) and counted again 2026-12-28 (notebookjournal_12282026_0045.md).\n\nREPRO (dev 4d0b8fe7d, scip-typescript on, `hypergumbo survey ~/curriculum_repos/zustand --budgets none`): 141 of zustand's 905 call edges with an unknown callee are calls for which the backend's index holds, on that line and under that name, a reference to a symbol the repository itself defines. One case: `api.getState()` in src/middleware/devtools.ts:134, where `getState` is a property of function type on the store's API interface. vite has 73 such calls, rxjs 68; Python has the like through an attribute that holds a function (`self._func(request)`, httpx/_auth.py:123: httpx 10, poetry 17, mitmproxy 76).\n\nMECHANISM (read, not stepped through): the shared builder makes a `calls` edge for a reference whose symbol is a method or function by declared kind or by descriptor; a property whose TYPE is a function is declared a property, so the reference is a `references` edge to the property (or nothing), and the syntax arm's `calls` stub for the same site is not answered.\n\nSWEPT: the three TypeScript and three Python repositories of the notebook entry. NOT CHECKED: whether the reference becomes a `references` edge today or nothing; whether the property's declaration says it is callable in a way the translation can read (a hover text, a signature); Java, Kotlin, Rust and Go.\n\nCLOSE WHEN: a test on a recorded or hand-built TypeScript index shows a call through a function-typed property as an answered call (or the stub for it retired), zustand's unknown call count falls by the calls this covers with both numbers recorded here, and the Python case is either covered or filed apart."  # 4a34
+    fields: {}  # 4a34

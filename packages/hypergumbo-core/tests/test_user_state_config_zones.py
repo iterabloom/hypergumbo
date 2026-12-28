@@ -43,7 +43,8 @@ _CATALOG = _DOCS / "hypergumbo-self-catalog"
 #: zone -> its wrappers, as the zone files must declare them.
 _ZONES = {
     "user_state": ["user_state_write"],
-    "user_config": ["user_config_mkdir", "user_config_write"],
+    "user_config": ["user_config_create_private", "user_config_mkdir",
+                    "user_config_publish", "user_config_unlink", "user_config_write"],
     "developer_checkout": ["developer_checkout_write"],
 }
 _WRAPPERS = [w for ws in _ZONES.values() for w in ws]
@@ -129,7 +130,7 @@ def test_every_writing_handler_is_a_runtime_source() -> None:
     by_module = {e["module"]: set(e["functions"]) for e in doc["sources"]["python"]}
     assert {"cmd_trust_backend", "cmd_trust_catalogues", "cmd_init_catalogs",
             "cmd_backend_agreement", "cmd_repeat_finder",
-            "cmd_catalog_inventory"} <= by_module["hypergumbo_core.cli"]
+            "cmd_catalog_inventory"} <= set().union(*by_module.values())
     assert "maybe_offer_repo_tier_examples" in by_module["hypergumbo_core.repo_tier_offer"]
 
 

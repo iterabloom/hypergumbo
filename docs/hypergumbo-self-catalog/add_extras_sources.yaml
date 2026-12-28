@@ -8,7 +8,7 @@ taint_label: add_extras_entry
 
 sources:
   python:
-    - module: hypergumbo_core.cli
+    - module: hypergumbo_core.commands.extras
       start_at: callee
       functions:
         - cmd_add_extras

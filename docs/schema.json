@@ -8,7 +8,7 @@
     "schema_version": {
       "type": "string",
       "description": "Schema version (semver)",
-      "const": "0.29.2"
+      "const": "0.30.1"
     },
     "confidence_model": {
       "type": "string",
@@ -206,6 +206,54 @@
           "description": "Per-language node/edge/file counts. A compact or tiered view has nodes and edges only: files counts file nodes, which a selection does not hold",
           "additionalProperties": {
             "type": "object"
+          }
+        },
+        "call_resolution": {
+          "type": "object",
+          "description": "Per caller language, what the map knows of each call's callee: one count per call-family edge (a caller and callee pair, not a call site). in_repository: the callee is a symbol of the map. module_named: unresolved, the edge names the callee's module. module_candidates (C and C++ callees, in place of module_named): the module slot lists the headers the calling file can see. unknown: unresolved and nothing says where the callee lives. answered_stubs: stubs another edge answered, kept in superseded_stubs and in none of the other counts. edges: the sum without answered_stubs. in_dependency_files and unknown_in_dependency_files (only for a language that calls from such a file): how many of edges, and of unknown, are made in a dependency kept in the tree (supply-chain tier 3). Full map only",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "edges": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "in_repository": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "module_named": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "module_candidates": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "answered_stubs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "in_dependency_files": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown_in_dependency_files": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "edges",
+              "in_repository",
+              "unknown",
+              "answered_stubs"
+            ],
+            "additionalProperties": false
           }
         },
         "by_supply_chain_tier": {
@@ -540,6 +588,29 @@
         "$ref": "#/$defs/UsageContext"
       },
       "description": "Concept-tagged call/usage sites (per ADR-3ccc usage_context_patterns)"
+    },
+    "superseded_stubs": {
+      "type": "object",
+      "description": "Unresolved edges whose every call was answered by another edge (ADR-0057 section 14.2), and the placeholder nodes only they pointed at. Kept here and never in `edges` / `nodes`, which hold open questions and answers. Each edge carries meta.superseded_by, the id of the answering edge in `edges`. A stub answered at some of its call lines appears in both lists: in `edges` for its open lines, here for the answered ones, under a different id. Full map only: a compact or tiered view does not carry it",
+      "properties": {
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Edge"
+          }
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Symbol"
+          }
+        }
+      },
+      "required": [
+        "edges",
+        "nodes"
+      ],
+      "additionalProperties": false
     },
     "module_sets": {
       "type": "object",
@@ -1736,6 +1807,9 @@
             "action_ref": {
               "description": "React Router route edge with role 'action': the action function's name as the route declared it."
             },
+            "answered_lines": {
+              "description": "ADR-0057 \u00a714.1: on an unresolved edge (a stub), what each pass that may supersede said it answered: pass id -> ``[[line, src, dst, edge_type], ...]``. ``line`` is a call line the stub stood for when the pass answered it; the other three name an edge the pass gave as the stub's answer (an edge it returned naming the stub in ``derived_from``; or, where the pass stated the stub consumed, the stub's ``src``, the target, and ``null`` for a type: the stub's own, or a call-family sibling's). A stub that stood for several lines pairs each line with each such edge. Stated by the linker registry (``linkers.registry.stamp_answered``) while the stub is still the record the pass read; the fold of same-name stubs unions it. Finalize sub-step 7a marks a record whose every line is stated and whose stated edge is in the graph, splits one stated at some lines, infers nothing where the key is absent, and drops it from an edge the verdict resolved. On a record in ``superseded_stubs`` it names the answer at each line; on a record left in ``edges`` it names lines a pass answered whose record could not be retired (at the 50-line cap, or the stated edge is gone)."
+            },
             "argparse_kwarg": {
               "description": "The keyword through which an argparse ``set_defaults(<kw>=<handler>)`` registered the handler (e.g. 'func')."
             },
@@ -1797,7 +1871,7 @@
               "description": "The callee's name at FULL FIDELITY, as the producer saw it at the call site -- the lossless home ADR-0036 Ruling 1 designates. The id's name slot is deliberately LOSSY (names containing ':' fold to '.') because the id is a location-addressed key, not a fidelity surface, and Ruling 1 says in as many words that consumers needing the exact name MUST read it from elsewhere and never re-derive it from the id. Until this key existed there was no elsewhere for an unresolved external: an Objective-C selector (writeToFile:atomically:) ENDS in a colon, so the id's second-to-last token was the EMPTY STRING, the boundary node synthesised from that id had name='', and the selector existed nowhere in the output (INV-divuf / WI-nakut). Stamped on EVERY edge make_unresolved_edge builds, including the cell where WI-huzuv correctly withholds dst_ref because the module is unknown -- carrying the name in dst_ref sometimes and here otherwise would give one fact two homes."
             },
             "callee_token": {
-              "description": "Where the callee's NAME is written at this call site: ``[line, column]``, the line 1-indexed like ``Edge.line`` and the column 0-indexed in UTF-8 bytes from the start of the line (the unit tree-sitter reports). The token is the called name itself: ``load`` in ``store.load(k)``, the second ``foo`` in ``this.foo.foo()``, ``Track`` in ``@Track()``. ``Edge.line`` is where the call EXPRESSION starts, which for a call written over several lines (``store`` on one line, ``.load(k)`` on the next) is not the token's line. Two producers' accounts of one call agree on it exactly, which is what lets a pass ask a semantic backend about the very token the syntax arm saw, with no name and no line-only match in between. Written by the JavaScript / TypeScript analyzer on each ``calls`` edge of a call expression whose callee the token names (not on an edge reached through another name, ``const h = f; h()``, and not for a computed member ``obj['m']()``), by the shared SCIP ingest on its ``calls`` edges for a producer that asks for it (scip-typescript). PER CALL SITE: two calls of one name from one caller leave ``callee_token_values``."
+              "description": "Where the callee's NAME is written at this call site: ``[line, column]``, the line 1-indexed like ``Edge.line`` and the column 0-indexed in UTF-8 bytes from the start of the line (the unit tree-sitter reports). The token is the called name itself: ``load`` in ``store.load(k)``, the second ``foo`` in ``this.foo.foo()``, ``Track`` in ``@Track()``. ``Edge.line`` is where the call EXPRESSION starts, which for a call written over several lines (``store`` on one line, ``.load(k)`` on the next) is not the token's line. Two producers' accounts of one call agree on it exactly, which is what lets a pass ask a semantic backend about the very token the syntax arm saw, with no name and no line-only match in between. Written by the JavaScript / TypeScript, Go, Python, Java, Kotlin and Rust analyzers on each ``calls`` edge of a call expression whose callee the token names (not on an edge reached through another name, ``const h = f; h()``, and not for a callee form that writes no name, a computed member ``obj['m']()``), by the JavaScript / TypeScript analyzer on the unresolved ``instantiates`` edge of a ``new`` expression (the constructed name's token, when it spells the name constructed), by the shared SCIP ingest on its ``calls`` edges for a producer that asks for it (scip-typescript). An edge of a backend that does not ask for it carries the token's LINE as its own line, so a stub that states a token is also met on the token's line (``ir.call_meeting_lines``). PER CALL SITE: two calls of one name from one caller leave ``callee_token_values``."
             },
             "callee_token_values": {
               "description": "Every distinct ``callee_token`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written ONLY when the values disagreed (by ``ir._absorb_call_site`` when collapsed sites disagree, and by ``ir._absorb_same_site`` when two producers' accounts of one site do), in which case the singular ``callee_token`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``callee_token`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
@@ -2187,7 +2261,7 @@
               "description": "Every distinct ``super_receiver`` among the call sites that collapsed into this edge, sorted, capped at ``ir._CALL_LINES_CAP``. Written ONLY when the values disagreed (by ``ir._absorb_call_site`` when collapsed sites disagree, and by ``ir._absorb_same_site`` when two producers' accounts of one site do), in which case the singular ``super_receiver`` is removed \u2014 its presence would state one site's value of the whole relationship (INV-vukiv). A site that carried no ``super_receiver`` is listed as ``null``, sorted first and never capped away, so one site's value cannot read as every site's (INV-rajak). Absence of this key therefore means every collapsed site agreed, exactly as absence of ``call_lines`` means there was one site."
             },
             "superseded_by": {
-              "description": "ADR-0057 \u00a714 (WI-lihis): the id of the RESOLVED edge that superseded this unresolved edge to an external stub \u2014 same src, a shared call line, the same edge type and the same declared callee name, from a producer this edge's origin lacks. Stamped by finalize sub-step 7a when it multiplies this edge's rank_score by SUPERSEDED_STUB_RANK_FACTOR, so the low rank is a stated fact rather than an unexplained number. Present only on a superseded edge; confidence is untouched and the edge is never deleted."
+              "description": "ADR-0057 \u00a714 (WI-lihis): the id of the RESOLVED edge that answered every call this unresolved edge stands for \u2014 same src, the same call lines, the same edge type and the same declared callee name, from a producer this edge's origin lacks; or the edge of a granted pass that consumed it. A record that carries it is listed in the survey's ``superseded_stubs``, never in ``edges`` (\u00a714.2). Stamped by finalize sub-step 7a when it multiplies this edge's rank_score by SUPERSEDED_STUB_RANK_FACTOR, so the low rank is a stated fact rather than an unexplained number. Present only on a superseded edge; confidence is untouched and the edge is never deleted."
             },
             "superseded_by_origin": {
               "description": "ADR-0057 \u00a714: the origin (pass ids) of the superseding edge named in ``superseded_by`` \u2014 which producer saw the site as first-party. Present only beside ``superseded_by``."

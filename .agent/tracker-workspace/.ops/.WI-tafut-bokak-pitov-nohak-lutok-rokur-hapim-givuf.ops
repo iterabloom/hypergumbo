@@ -1,0 +1,58 @@
+- op: create  # 75ba
+  at: '2026-12-26T07:02:39Z'  # 75ba
+  by: agent  # 75ba
+  actor: jgstern_agent  # 75ba
+  clock: 1  # 75ba
+  nonce: 75ba  # 75ba
+  data:  # 75ba
+    kind: work_item  # 75ba
+    title: "frameworks.d is read again for every framework definition asked for: 1,000 community files make sketch and verify-claims take 4.5 minutes"  # 75ba
+    status: todo_hard  # 75ba
+    priority: 2  # 75ba
+    parent:  # 75ba
+    tags:  # 75ba
+    - hypergumbo_social  # 75ba
+    - performance  # 75ba
+    - frameworks  # 75ba
+    isbefore: []  # 75ba
+    duplicate_of: []  # 75ba
+    not_duplicate_of: []  # 75ba
+    pr_ref:  # 75ba
+    description: "With a few hundred community files in frameworks.d, every command that loads framework definitions takes minutes: the channel is read again for each definition asked for, and the parse cache holds 256 files.\n\nREPRO (dev 76ae5710c, backends off, scratch catalogue home; ~/hg_wt_scratch/scaling_curve/bin/run.py; table in ~/hypergumbo_lab_notebook/notebookjournal_12262026_0515.md):\n  1,000 community files in frameworks.d ONLY (each `id: flask`, one row), a 17-line Flask repository:\n    hypergumbo sketch repo            274 s   (6.7 s with no community file)\n    hypergumbo verify-claims ...      266 s   (6.4 s)\n  The same 1,000 files in each OTHER channel alone add 0 to 10 s (library_signatures +10 s on verify-claims; the rest under 2 s).\n  On a real repository (python-dependency-injector, 421 Python files): sketch 76 s with no community file, 313 s with 1,000 files in frameworks.d and dataflow_patterns.d.\n  Profile at 300 files (cProfile, sketch, 259 s under the profiler on a busy machine): `_user_framework_files` (framework_patterns.py:1269) called 418 times, 229 s cumulative; 126,047 `read_catalogue_yaml` calls, of which 125,870 are real `yaml.safe_load` parses (418 x 300 = 125,400).\n\nMECHANISM: `load_framework_patterns(id)` -> `_read_framework_patterns` -> `_user_framework_files(wanted)` lists the channel and reads EVERY file to see whether its `id:` is wanted, once per definition asked for (418 asks in one sketch; 318 in a verify-claims at 200 files). `parse_yaml_once` keeps at most 256 parsed texts (`_PARSED_YAML_MAX`, yaml_catalogs.py), shared with every shipped catalogue the run reads, so past roughly that many files each ask parses each file afresh: asks x files parses per command. Below the cache's size the reads are hits and cheap (100 files per channel in seven channels: +1.7 s).\n\nEXTENT: the frameworks channel through `load_framework_patterns` (also reached 6 times through `usage_row_names_call` -> `_call_usage_rows`, 233 s of the 259 s in that profile). NOT CHECKED: whether the other channels' loaders re-read their channel per call in some command (their per-command cost at 1,000 files was under 11 s, so not at this scale); memory.\n\nA FIX IS NOT STARTED (efficiency work is parked by the owner; this measurement was approved separately). The cheap one by reading: read the channel once per process into id -> files, emptied by `clear_pattern_cache`.\n\nCLOSE WHEN: `hypergumbo sketch` on the 17-line repository with 1,000 community files in frameworks.d takes under 10 s more than with none, recorded here; or the owner rules a ceiling on installed files instead."  # 75ba
+    fields: {}  # 75ba
+- op: discuss  # bbe7
+  at: '2026-12-26T07:35:11Z'  # bbe7
+  by: agent  # bbe7
+  actor: jgstern_agent  # bbe7
+  clock: 2  # bbe7
+  nonce: bbe7  # bbe7
+  message: "CORRECTION to the description's side figure, 2026-12-26: \"library_signatures +10 s on verify-claims; the rest under 2 s\" is not shown. A closing run with no community file, taken while the machine was busier, took four times the opening one (27 s against 6.4 s), so differences of a few seconds between runs taken at different times are within the noise. What stands: frameworks 266 s and 274 s against about 6.5 s (forty times), the seven-channel curve (8 s at 100 per channel, 253 s and 269 s at 1,000, over 600 s at 3,000), and the profile's call counts (418 asks, 125,870 parses for 300 files), which do not depend on the clock."  # bbe7
+- op: discuss  # 1911
+  at: '2026-12-26T19:47:21Z'  # 1911
+  by: agent  # 1911
+  actor: jgstern_agent  # 1911
+  clock: 3  # 1911
+  nonce: '1911'  # 1911
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # 1911
+- op: discuss  # 298c
+  at: '2026-12-26T22:29:13Z'  # 298c
+  by: agent  # 298c
+  actor: jgstern_agent  # 298c
+  clock: 4  # 298c
+  nonce: 298c  # 298c
+  message: "PROGRESS 2026-12-26 22:30Z (fix committed on the branch jgstern-agent/fix/backend-typed-ranges-and-failure-reports, commit \"fix(frameworks): the user's frameworks folder is read once, not once per definition asked for\"; not merged yet). The item's timing re-run with the branch's code (~/hg_wt_scratch/scaling_curve/bin/run.py, 17-line repository, median of 3, fresh cache each; out_tafut2/): sketch 6.31 s with no community file, 7.95 s with 1,000 in frameworks.d (+1.6 s; the condition is under 10 s; it was 274 s); verify-claims 6.04 s and 8.39 s. A FIRST version of the fix (id per file kept, folder still listed and every file checked on disk per ask) measured 17.3 s: the profile showed 1,118 asks x 1,000 files = 1.1 million stat calls and 1,118 listings, so the listing is kept too, per directory, while the directory's inode and mtime are unchanged and it changed over two seconds ago. STATED LIMIT (in the docstring and a test): a file rewritten in place to declare ANOTHER id while a process holds a kept listing keeps its old id until the directory changes or the cache is cleared; a file's rows are never kept. NOT CHECKED: whether the other channels' loaders re-read their channel per call (the item's own open extent). To close after the merge: re-run the timing on dev."  # 298c
+- op: update  # 758c
+  at: '2026-12-27T05:41:36Z'  # 758c
+  by: agent  # 758c
+  actor: jgstern_agent  # 758c
+  clock: 5  # 758c
+  nonce: 758c  # 758c
+  set:  # 758c
+    status: done  # 758c
+- op: discuss  # e5e3
+  at: '2026-12-27T05:41:36Z'  # e5e3
+  by: agent  # e5e3
+  actor: jgstern_agent  # e5e3
+  clock: 6  # e5e3
+  nonce: e5e3  # e5e3
+  message: "Merged in PR #2824. Closed on the CLOSE WHEN line.\n\nEVIDENCE, the item's timing re-run on dev b944e7f93 (~/hg_wt_scratch/scaling_curve/bin/run.py, the 17-line repository, frameworks channel only, median of 3, a fresh process and a fresh cache each; out_tafut3/):\n- sketch: 6.12 s with no community file, 8.21 s with 1,000 in frameworks.d: +2.1 s (the condition is under 10 s; it was 274 s).\n- verify-claims: 6.03 s and 8.63 s: +2.6 s.\nThe three runs of each figure lie within 0.5 s of one another. Held by packages/hypergumbo-core/tests/test_frameworks_channel_read_once.py, re-run after the merge.\n\nNOT ASSERTED:\n- The other channels: whether their loaders read their folder again per call was not checked (the item's own open extent). The seven-channel curve was not re-run.\n- More than 1,000 files.\n- STATED LIMIT of the fix (in the docstring and a test): a file rewritten in place to declare another id while a process holds a kept listing keeps its old id until the directory changes or the cache is cleared.\nRESIDUAL: none filed. The other channels' loaders stay unchecked."  # e5e3

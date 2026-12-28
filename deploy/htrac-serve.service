@@ -7,7 +7,7 @@
 #   sudo systemctl enable --now htrac-serve
 #
 # The service runs as a dedicated user (htrac) and binds to 127.0.0.1:7380.
-# External access is provided by a Tor onion service (see deploy/torrc.example)
+# External access is provided by an onion service (see deploy/onion-service.conf.example)
 # that forwards to the local listener.
 
 [Unit]

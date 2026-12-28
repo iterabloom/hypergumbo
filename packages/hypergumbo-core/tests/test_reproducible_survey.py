@@ -242,7 +242,7 @@ class TestCli:
     def test_cmd_run_threads_the_flag(
         self, tree: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        monkeypatch.setattr("hypergumbo_core.cli._housekeep_cache", lambda base: None)
+        monkeypatch.setattr("hypergumbo_core.cli._housekeep_cache", lambda base, **keep: None)
         out = tmp_path / "cli.json"
         args = build_parser().parse_args([
             "survey", str(tree), "--out", str(out), "--reproducible",

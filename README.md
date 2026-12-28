@@ -172,7 +172,7 @@ The second caveat is that hypergumbo is *deliberately* overambitious; it support
 **How I check what it touches.** Three separate checks:
 
 1. **Every risky call, found mechanically.** A scan that doesn't use hypergumbo at all (`scripts/check-io-allowlist`, standard library and PyYAML only) finds every place in the source that writes or deletes a file, starts a process, opens a network connection or a server, imports code dynamically, or changes the environment: 376 places today. Each one must be listed in a reviewed allowlist with its purpose and the commands that reach it. An unlisted place fails CI, and so does a command list that disagrees with a call graph of the code.
-2. **hypergumbo checks itself.** Its own dataflow analysis (inspired by [Joern](https://joern.io/)) checks 25 claims about its own source, such as "analysis commands never touch the network". All 25 currently pass *with caveats*: the analysis can't see inside the programs it launches, eight of the claims take hypergumbo's own path checks on trust, and it can't work out the receiver type of every method call in its own code. With the scip-python analysis, which the daily CI check uses as of 12/16/2026, that is 10% of them.
+2. **hypergumbo checks itself.** Its own dataflow analysis (inspired by [Joern](https://joern.io/)) checks 37 claims about its own source, such as "analysis commands never touch the network". All 37 currently pass *with caveats*: the analysis can't see inside the programs it launches, fourteen of the claims take hypergumbo's own path checks on trust, and it can't work out the receiver type of every method call in its own code. With the scip-python analysis, which the daily CI check uses as of 12/16/2026, that is 10% of them.
 3. **Watching it run.** At each release, the installed tool runs over six real repositories under `strace`, which watches the process itself. So it also sees what dependencies and compiled extensions do, but only on the runs it watched.
 
 Finding the risky calls is mechanical. Deciding which kinds of call count as risky, and whether each listed place is benign, rests on judgement. The kinds were chosen by me and an LLM, from research on the Python standard library. The listed places in hypergumbo itself (116 entries; the tracker package's 202 are not included) I reviewed with an LLM on December Xth, 2026 [LINK TO TRANSCRIPT FORTHCOMING], from reports that include hypergumbo's own slices of the code ([the steps](https://github.com/iterabloom/hypergumbo/blob/dev/docs/reviewing-the-io-allowlist.md)). LLM-assisted reviews have found bugs in places that were already listed. That's how I've been thinking about security: hypergumbo is a black box, or perhaps a grey box, and I don't know everything going on inside it. But if we know every place it writes, connects or executes, and what each of those does, that's most of what matters; the rest is what it reads and where that ends up, what its dependencies and the programs it starts do, and whether its answers are right. That is a big "if", but it's the sort of thing that can keep improving through small contributions from many contributors.
@@ -180,7 +180,7 @@ Finding the risky calls is mechanical. Deciding which kinds of call count as ris
 **Before you point it at code you don't trust:**
 
 - **Two analyzers run the repository's code as you: rust-analyzer** (its build scripts and macros) **and scip-java** (its Maven or Gradle build). hypergumbo asks before it starts either one. With no terminal to ask at, as in CI, it stops until the command line says which you want: `--backend tree-sitter` for no, `--backend rust-analyzer` or `--backend scip-java` for yes. Nothing inside the repository can answer for you.
-- **scip-python and scip-typescript are used whenever they are installed, without asking,** because they run nothing from the repository. `--backend tree-sitter` turns every backend off for one run.
+- **scip-python, scip-typescript and scip-go are used whenever they are installed, without asking,** because they run nothing from the repository. `--backend tree-sitter` turns every backend off for one run.
 - **hypergumbo has no sandbox of its own:** a file crafted to exploit a parser bug would run with your permissions.
 - **A sketch quotes the repository's text,** and some of it may be written as instructions to a language model. hypergumbo says at the top of the sketch that quoted text is data, but it doesn't detect or remove such text.
 
@@ -292,6 +292,7 @@ packages/
 ├── hypergumbo-core/           # CLI, IR, slice, sketch, linkers
 │   └── src/hypergumbo_core/
 │       ├── cli.py             # Entry point
+│       ├── commands/          # One module per subcommand
 │       ├── ir.py              # Symbol, Edge, Span
 │       ├── sketch.py          # Token-budgeted Markdown
 │       ├── slice.py           # Subgraph extraction
@@ -304,6 +305,7 @@ packages/
 ├── hypergumbo-lang-scip-python/   # SCIP-backed Python backend (extra: hypergumbo[scip-python])
 ├── hypergumbo-lang-scip-typescript/ # SCIP-backed TypeScript and JavaScript backend (extra: hypergumbo[scip-typescript])
 ├── hypergumbo-lang-scip-java/      # SCIP-backed Java and Kotlin backend; runs the build (extra: hypergumbo[scip-java])
+├── hypergumbo-lang-scip-go/        # SCIP-backed Go backend (extra: hypergumbo[scip-go])
 ├── hypergumbo-tracker/           # Structured work tracker for agent governance (MPL-2.0)
 └── hypergumbo/                  # Meta-package (installs core + the three language packs; not the tracker or the SCIP backends)
 ```
@@ -333,7 +335,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for PR workflow (including fork-based wor
 
 - [docs/USE-CASES.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/USE-CASES.md) — Practical workflows and examples
 - [docs/VERIFY-CLAIMS-SCOPE.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/VERIFY-CLAIMS-SCOPE.md) — What `verify-claims` can and cannot see: the verdict ladder and exit-code contract, the caveat vocabulary, and what a clean verdict does **not** mean. Read this before gating CI on it.
-- [docs/RELEASE-NOTES-11.X.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-11.X.md) — User-facing release notes for the current (11.x) line; earlier lines are [10.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-10.X.md), [9.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-9.X.md), [8.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-8.X.md), [7.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-7.X.md), [6.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-6.X.md), [5.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-5.X.md)
+- [docs/RELEASE-NOTES-12.X.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-12.X.md) — User-facing release notes for the current (12.x) line; earlier lines are [11.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-11.X.md), [10.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-10.X.md), [9.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-9.X.md), [8.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-8.X.md), [7.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-7.X.md), [6.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-6.X.md), [5.x](https://github.com/iterabloom/hypergumbo/blob/dev/docs/RELEASE-NOTES-5.X.md)
 - [CHANGELOG.md](https://github.com/iterabloom/hypergumbo/blob/dev/CHANGELOG.md) — Implementation history
 - [docs/LANGUAGES.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/LANGUAGES.md) — Supported languages
 - [docs/LINKERS.md](https://github.com/iterabloom/hypergumbo/blob/dev/docs/LINKERS.md) — Linkers catalogue (Protocol / Bridge / Framework / Infrastructure)
@@ -347,7 +349,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for PR workflow (including fork-based wor
 
 ## License
 
-[AGPL-3.0-or-later](https://github.com/iterabloom/hypergumbo/blob/dev/LICENSE)
+The code is [AGPL-3.0-or-later](https://github.com/iterabloom/hypergumbo/blob/dev/LICENSE). The shipped catalogue data (the YAML files in hypergumbo-core's catalogue directories) is [ODbL-1.0](packages/hypergumbo-core/src/hypergumbo_core/ODbL-1.0.txt), with its entries under the [Database Contents License](packages/hypergumbo-core/src/hypergumbo_core/LicenseRef-DbCL-1.0.txt), and the tracker package is MPL-2.0; [LICENSING.md](LICENSING.md) says which file is which.
 
 ![Hypergumbo logo](https://raw.githubusercontent.com/iterabloom/hypergumbo/dev/docs/hypergumbo%20FINAL%20halfres.jpg)
 

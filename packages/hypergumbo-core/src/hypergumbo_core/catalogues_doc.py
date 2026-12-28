@@ -16,12 +16,13 @@ filed about. ``scripts/generate-catalogues-doc`` writes the page and
 ``test_catalogues_doc.py`` fails when the committed page differs from what this
 module renders.
 
-THE PROSE THAT CANNOT BE DERIVED IS KEYED BY FAMILY. What a family is for comes
-from :data:`catalogue_inventory.FAMILY_CONSEQUENCE`; how to add a row is
+THE PER-FAMILY PROSE IS KEYED BY FAMILY. What a family is for comes from
+:data:`catalogue_inventory.FAMILY_CONSEQUENCE`; how to add a row is
 :data:`HOW_TO_ADD`, one example per extensible family. Tests assert
 FAMILY_CONSEQUENCE covers every family the registry declares and HOW_TO_ADD
 covers every family with a user channel, so a new family cannot reach this
-page with a blank answer.
+page with a blank answer. The rest of the prose is hand-written text in this
+module, most of it in ``_INTRO`` and ``_OUTRO``, and is not keyed by family.
 """
 
 from __future__ import annotations
@@ -166,16 +167,44 @@ a call count as examined, and its `module_completeness` grants and
 community taint sanitizer is not a barrier (the flow is reported and names it,
 `withheld_community_sanitizer`); a community terminating summary never closes
 a taint branch (`withheld_community_summary`); a community sink's
-`trust_level: trusted` is withheld (`withheld_community_trust`). Community `frameworks`,
-`dataflow_patterns` and `library_signatures` rows are disclosed rather than
-withheld: measured with every one of them removed, they made no verdict
-cleaner, only added structure and flows.
+`trust_level: trusted` is withheld (`withheld_community_trust`); a community
+`library_signatures` row still types a receiver, but a clean verdict then says
+that calls rest on that file (`community_typed_receiver`, exit 3), as it would
+have said the receiver was untyped. Community `frameworks` and
+`dataflow_patterns` rows are disclosed rather than withheld: measured with
+every one of them removed, they made no verdict cleaner, only added structure
+and flows.
 
 **A file's tier is its own `provenance:` line**, never the directory it sits
 in or the flag that named it. A community file you copy into your config home,
 or name with `--io-primitives`, `--taint-*` or a claims file's
 `extra_catalogs:`, is still community; deleting its `provenance: community`
-line is how you vouch for it, and it is then yours.
+line is how you vouch for it, and it is then yours. A command that vouches
+for you writes `provenance: vouched` there instead; such a file counts as
+yours, except that a vouched `frameworks` file adds its rows to the
+framework's definition where a file of your own replaces it. A `frameworks`
+file that a pull installed adds its rows whichever way you vouched for it. A
+line that holds any other value is refused, naming the file: a misspelled
+`community` is never read as yours.
+
+**A type name that only a community file in your config home gives is
+printed as `community_type_<hex>`**, in every command and in the survey, until
+you vouch for the file. `io-boundaries` and `verify-claims` say which files
+give the names. Such a row still types its receiver in Python, Go, Java,
+Kotlin, Scala, Rust, Swift and Objective-C; in another language it types
+nothing until you vouch.
+
+**A community file for a framework hypergumbo does not ship** is a definition
+of its own. It runs when you name its id (`--frameworks <id>`). It also runs
+by itself, for a repository that declares its package in a manifest and
+imports it from production code, when the file is anchored to that package:
+it states `package:` (an ecosystem and a name), its `id` is that name (both
+in the spelling the ecosystem compares names by: for pypi, lowercase with
+`-`), and its `imports:` are that package's own modules. Such a file's rows label only
+a name the code takes from those modules: written qualified by one
+(`pkg.route`) or imported from one by the file itself (`from pkg import
+route`), never a value's attribute (`app.route`) and never a name of another
+package, however wide the pattern.
 """
 
 _OUTRO = """\

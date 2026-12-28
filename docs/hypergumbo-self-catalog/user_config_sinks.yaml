@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # hypergumbo's in-repo self-audit catalogue — user_config zone sinks (INV-kuroj).
 #
-# The catalogue home `init-catalogs` seeds: $XDG_CONFIG_HOME/hypergumbo/ (or the
-# directory --home names) and its channel directories. Never written during
-# analysis (ADR-0047 ruling 4).
+# The catalogue home: $XDG_CONFIG_HOME/hypergumbo/ (or the directory --home
+# names), its channel directories, and the social/ directory in it where
+# `hypergumbo social` keeps its key and lists. `init-catalogs` seeds it and
+# `social` installs into it. Never written during analysis (ADR-0047 ruling 4).
 zone: user_config
 trust_level: untrusted
 
@@ -13,3 +14,6 @@ sinks:
       functions:
         - user_config_mkdir
         - user_config_write
+        - user_config_publish
+        - user_config_create_private
+        - user_config_unlink

@@ -1,0 +1,55 @@
+- op: create  # 1471
+  at: '2026-12-25T21:39:48Z'  # 1471
+  by: agent  # 1471
+  actor: jgstern_agent  # 1471
+  clock: 1  # 1471
+  nonce: '1471'  # 1471
+  data:  # 1471
+    kind: invariant  # 1471
+    title: "A scheduled full run is not made red by a pull-request pipeline running beside it"  # 1471
+    status: violated  # 1471
+    priority: 2  # 1471
+    parent:  # 1471
+    tags:  # 1471
+    - ci  # 1471
+    - scheduled_run  # 1471
+    isbefore: []  # 1471
+    duplicate_of: []  # 1471
+    not_duplicate_of: []  # 1471
+    pr_ref:  # 1471
+    description: "STATEMENT: a scheduled full run on a commit that is green stays green when a pull-request pipeline runs beside it on the same runner.\n\nREPRO (observed 2026-12-25, not re-run on purpose): the 21:00Z full suite, pipeline 8112, on dev 3d42e0dce, the commit the 09:00Z run had passed. Every step passed except self-tree-validation (exit 75). Its log ends: 'scip-python backend did not run ... scip-python index exited -9' and then 'hypergumbo: error: stopped: out of memory. Available memory (501 MB) is below the threshold HYPERGUMBO_MIN_MEMORY_MB (512 MB) in pass python (edges)'. `ci-debug trace` finds no commit between green and red (range 3d42e0dce..3d42e0dce, 0 commits).\n\nWHAT RAN BESIDE IT: at 21:04Z I pushed PR #2814 with auto-pr (its pipeline ran 2,220 test files and passed at about 21:37Z); from 21:10Z to 21:25Z I also ran 14 short local test runs in a worktree. The runner showed 501 MB free. By reading, not measured: scip-python's heap alone is set to 11,000 MB by the scripts, on a machine with 22 GB.\n\nMECHANISM: nothing keeps a pull-request pipeline from starting while the scheduled pipeline runs, and nothing in auto-pr looks at the clock or at what the runner is doing before it pushes. The scheduled run's verdict then goes red for a cause no commit has, and scripts/scheduled-gate stops every merge until the next scheduled run (up to twelve hours; here four), because the red has no commit to name in a Fixes-scheduled-run trailer.\n\nSWEPT: this one run. NOT CHECKED: whether the runner is this machine (the memory figures suggest it); how many earlier red runs had this cause (publish-scheduled-verdict's docstring mentions runners killed); the nightly and installed-backends workflows; whether Woodpecker can be told to run one pipeline at a time.\n\nPOSSIBLE FIXES, none chosen: (a) the runner takes one pipeline at a time; (b) auto-pr holds its push while a scheduled run is going (it can read that from the forge) or within a window after 01:00, 09:00 and 21:00 UTC; (c) a step that exits 75 (stopped for memory) is published as 'not known' instead of red, as a run that died with its runner already is; (d) the step retries once after waiting for memory.\n\nCLOSE WHEN: a test or a recorded run shows a scheduled full run and a pull-request pipeline started inside it both finishing with the scheduled verdict green or 'not known', never red for memory; or the owner rules that the overlap is the operator's to avoid and the session-start text says so."  # 1471
+    fields:  # 1471
+      statement: "A scheduled full run on a commit that is green stays green when a pull-request pipeline runs beside it on the same runner."  # 1471
+      root_cause: "Nothing keeps a pull-request pipeline from starting while the scheduled pipeline runs; the two together exhaust the runner's memory, the self-analysis step stops with exit 75, and the verdict goes red with no commit to name."  # 1471
+- op: discuss  # 92da
+  at: '2026-12-26T19:47:21Z'  # 92da
+  by: agent  # 92da
+  actor: jgstern_agent  # 92da
+  clock: 2  # 92da
+  nonce: 92da  # 92da
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # 92da
+- op: discuss  # fd38
+  at: '2026-12-26T21:22:17Z'  # fd38
+  by: agent  # fd38
+  actor: jgstern_agent  # fd38
+  clock: 3  # fd38
+  nonce: fd38  # fd38
+  message: "OWNER RULING 2026-12-26 (~21:15Z, in session), after a plain statement of both changes and their costs: 'I approve change 1 only'. Change 1: a step of a scheduled run that hypergumbo stopped for low memory (exit 75) is published as 'not known', not red; scripts/scheduled-gate already lets 'not known' through. Stated cost, accepted: a code change that makes the analysis itself use too much memory would also read 'not known' and would not block merges. NOT approved: auto-pr refusing to push inside the scheduled windows (scripts/auto-pr is a governance file and is not touched); keeping pushes and local test runs out of the windows stays a rule the operator follows by hand. Not checked, said to the owner: whether the CI runner is this machine; whether Woodpecker can run one pipeline at a time."  # fd38
+- op: update  # 662c
+  at: '2026-12-27T05:41:44Z'  # 662c
+  by: agent  # 662c
+  actor: jgstern_agent  # 662c
+  clock: 4  # 662c
+  nonce: 662c  # 662c
+  set:  # 662c
+    status: satisfied  # 662c
+    title: "A scheduled full run whose self-analysis hypergumbo stopped for low memory is published as not known, not red"  # 662c
+    fields:  # 662c
+      statement: "A scheduled full run whose only failing step is one hypergumbo stopped for low memory (exit 75) is published as 'not known', and the merge gate lets 'not known' through."  # 662c
+- op: discuss  # 96a0
+  at: '2026-12-27T05:41:44Z'  # 96a0
+  by: agent  # 96a0
+  actor: jgstern_agent  # 96a0
+  clock: 5  # 96a0
+  nonce: 96a0  # 96a0
+  message: "Merged in PR #2824: the one change the owner approved (2026-12-26: \"I approve change 1 only\"). Closed on what that change shows; the title and the statement are narrowed to it.\n\nEVIDENCE, on dev b944e7f93 (tests re-run after the merge, 195 passed in the run that held them):\n- A scheduled run whose only shortfall is a step hypergumbo stopped for low memory (exit 75) is published as \"not known\": tests/test_publish_scheduled_verdict.py::test_a_run_whose_only_shortfall_is_a_memory_stop_is_not_known, with ::test_a_step_that_failed_beside_a_memory_stop_still_fails_the_run and ::test_a_memory_stop_marker_does_not_pass_the_step as the controls.\n- The workflow's commands as written: tests/test_scheduled_verdict_ci_wiring.py::test_the_commands_as_written_publish_not_known_for_a_memory_stop and ::test_a_memory_stop_mark_is_written_only_on_exit_75_and_the_step_still_fails.\n- The merge gate lets it through and says why: tests/test_scheduled_gate.py::test_a_run_stopped_for_low_memory_is_not_known_and_says_so.\n\nNOT ASSERTED:\n- That the run stays GREEN beside a pull-request pipeline, which is what the statement said. It reads \"not known\".\n- A recorded run: no scheduled run has overlapped a pull-request pipeline since the change.\n- A step the runner or the kernel kills (exit 137, or a child killed with -9 before hypergumbo's own stop). Only hypergumbo's exit 75 is read.\n- Accepted cost, as put to the owner: a change that makes the analysis itself use too much memory also reads \"not known\" and does not block merges.\nRESIDUAL: nothing keeps a pull-request pipeline from starting inside a scheduled run. The owner did not approve auto-pr holding its push; keeping pushes and local test runs out of the three windows stays a rule followed by hand. Not checked: whether the CI runner is this machine; whether the CI system can run one pipeline at a time."  # 96a0

@@ -52,19 +52,15 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from hypergumbo_core.interface_declarers import is_interface_declarer
 from hypergumbo_core.ir import Edge, ExternalRef, Symbol, format_legacy_dst
-from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.descriptor import DescriptorKind, parse_scip_symbol
 from hypergumbo_core.scip.edges import absorb_heritage_references, scip_index_to_edges
 from hypergumbo_core.scip.index import scip_index_to_symbols
+from hypergumbo_core.scip.read import read_index
 from hypergumbo_core.scip.resolve import MonikerResolver
 
 #: Symbol kinds the importer mints for descriptors the syntax arm never models.
 DROPPED_KINDS = frozenset({"parameter", "declaration"})
-
-#: The generated protobuf module carries no type information; read it as Any
-#: (the same accommodation the Java and TypeScript translations make).
-_generated: Any = scip_pb2
 
 
 #: The module slot the syntax arm writes when it did not determine the
@@ -134,8 +130,7 @@ def translate_scip_python_to_hg(
     ``run_id`` is the analyzer's own run: every Symbol and Edge names it, so
     the artifact's provenance resolves to a serialized run (WI-didag).
     """
-    index = _generated.Index()
-    index.ParseFromString(scip_bytes)
+    index = read_index(scip_bytes)
     symbols = [s for s in scip_index_to_symbols(index) if s.kind not in DROPPED_KINDS]
     for symbol in symbols:
         symbol.origin_run_id = run_id

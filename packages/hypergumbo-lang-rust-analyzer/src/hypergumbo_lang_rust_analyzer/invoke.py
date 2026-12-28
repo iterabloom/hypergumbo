@@ -183,6 +183,10 @@ def run_rust_analyzer_scip(
             exc.stderr or b"",
             returncode=None,
         ) from exc
+    except OSError as exc:
+        # Gone since the probe, not executable, a bad interpreter line: the
+        # backend is skipped with this reason, not recorded as a crash.
+        raise RustAnalyzerNotInstalled(f"could not launch {resolved!r}: {exc}") from exc
 
     if completed.returncode != 0:
         raise RustAnalyzerInvocationFailed(

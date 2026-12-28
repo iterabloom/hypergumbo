@@ -7,7 +7,7 @@ field carries a ``# axis: <category>`` annotation. This module checks the
 *emitted IR at runtime* — that every value populated into those axis-tagged
 fields conforms to the axis the annotation declares.
 
-The pipeline (``cli.run_survey``) constructs ``Symbol`` / ``Edge`` /
+The pipeline (``commands.survey.run_survey``) constructs ``Symbol`` / ``Edge`` /
 ``AnalysisRun`` records through ordered passes (analyzers → linkers →
 fingerprint stamping → supply-chain classification → route promotion →
 tier filtering → boundary synthesis → finalize (validate) → metrics →
@@ -16,7 +16,7 @@ reader: it checks the emitted records against the schema axioms, axis
 catalogs, and producer contracts (INV-sugat).
 
 ``validate_ir`` runs inside ``finalize()`` as sub-step 10, structurally
-last (ADR-0043 §6); ``cli.py`` keeps only the stderr summary. It runs every
+last (ADR-0043 §6); ``commands/survey.py`` keeps only the stderr summary. It runs every
 validator class below (ADR-0033 §"Validator classes"), and the corpus
 surfaces real violations (see "The gate's realized form" below for how the
 CI ratchet holds those counts shrink-only):
@@ -808,7 +808,7 @@ def _check_axis_conformance(
             violations.append(v)
 
     # ---- AnalysisRun-side checks ----
-    # AnalysisRuns reach validate_ir as dicts (cli.py accumulates
+    # AnalysisRuns reach validate_ir as dicts (commands/survey.py accumulates
     # ``linker_result.run.to_dict()`` rather than the dataclass), so
     # use ``_read`` to handle both shapes. The serialized form names
     # ``pass_id`` as ``"pass"`` (``ir.py::AnalysisRun.to_dict``) — check both.
@@ -829,7 +829,7 @@ def _read(obj: Any, attr: str, default: Any = None) -> Any:
     """Read an attribute or dict-key from a record, whichever shape it has.
 
     AnalysisRuns frequently reach the validator as already-serialized
-    dicts (the orchestrator at ``cli.py`` accumulates
+    dicts (the orchestrator at ``commands/survey.py`` accumulates
     ``run.to_dict()`` instances). Symbols and Edges typically reach
     as dataclass instances. This helper lets the same axis-conformance
     code branch handle both without per-call ``isinstance`` checks.

@@ -604,7 +604,7 @@ class TestBridgeLinkerDependsOnPopulated:
 
     def test_cgo_linker_cnf(self) -> None:
         p = self._pass_by_id("cgo-linker")
-        assert p.depends_on == [["go"], ["c", "cpp"]]
+        assert p.depends_on == [["go", "scip_go"], ["c", "cpp"]]
 
     def test_rust_c_ffi_linker_cnf(self) -> None:
         p = self._pass_by_id("rust-c-ffi-linker")

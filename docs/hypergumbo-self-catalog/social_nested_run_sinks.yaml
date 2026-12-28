@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# hypergumbo's in-repo self-audit catalogue: the social_nested_run zone.
+#
+# One of the three places the optional hypergumbo-social package sends to the
+# network or starts a program (owner ruling 2026-12-25: the package stays
+# inside the security claims, with declared zones, as the 2026-08-11 ruling
+# did for repo_inspection: declare the capability through a wrapper, do not
+# merely reword the claim).
+#
+# Starts hypergumbo's own dead-code-maybe on a directory, as a child process with a fixed argument list. Refuses a seed view outside the fixed choices and a path that is not a directory.
+#
+# The wrapper lives in the social package, not in hypergumbo_core.safety_zones:
+# core may not import, depend on or name that package
+# (hypergumbo_core/plugin_commands.py). It calls core's _safety_zone_barrier()
+# first, so the transforms in zone_barrier_sanitizers.yaml make it a sink the
+# analysis records and does not descend through. The barrier does nothing at
+# run time; what the zone permits is what the wrapper refuses, and
+# packages/hypergumbo-social/tests/test_zones.py holds that, with the rule
+# that no other module of the package imports a sending or launching library.
+zone: social_nested_run
+trust_level: untrusted
+
+sinks:
+  python:
+    - module: hypergumbo_social.zones
+      functions:
+        - run_own_dead_code

@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Hypergumbo SCIP-backed Python analyzer (scip-python / pyright), WI-nanom.
 
-The second opt-in fidelity backend and the first that executes nothing from
+The second optional fidelity backend and the first that executes nothing from
 the analysed repository. Its parts mirror ``hypergumbo_lang_rust_analyzer``:
 
 - ``invoke.py`` shells out to ``scip-python index`` to produce a SCIP blob.
 - ``translate.py`` turns that blob into ``(symbols, edges)`` through the
-  shared importer, plus two things the Rust arm never needed: it drops the
-  PARAMETER and META symbols the syntax arm never models, and external
-  callees keep the receiver's MODULE.
-- ``gate.py`` answers "did the user ask?" — flag > environment > config
-  tiers (a preference, ADR-0045 ruling 5) — and whether the binary is there.
+  shared importer, plus three things the Rust arm does not need: it drops
+  the PARAMETER and META symbols the syntax arm never models, an external
+  callee keeps the class or module that declares it, and a callee declared
+  at an interface (``typing.Mapping``) states no module.
+- ``gate.py`` answers "is the backend on?" — flag > environment > config
+  tiers (a preference, ADR-0045 ruling 5) > a default of on — and whether
+  the binary is there.
 - ``analyzer.py`` registers ``scip_python`` beside the ``python`` analyzer
   with the merge anchor the ADR-0057 pass pairs on.
 """
@@ -25,7 +27,7 @@ from hypergumbo_lang_scip_python.invoke import (
 )
 from hypergumbo_lang_scip_python.translate import translate_scip_python_to_hg
 
-__version__ = "11.5.2"
+__version__ = "12.0.0"
 
 #: Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 ANALYZER_MODULES = [

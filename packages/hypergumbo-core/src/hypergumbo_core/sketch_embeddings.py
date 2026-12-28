@@ -12,7 +12,7 @@ and extraction load the same model through ``_load_embedding_model``.
 
 The install path has its own entry point: ``fetch_embedding_models()``
 downloads every model in ``EMBEDDING_MODELS`` that is not yet cached,
-lifting ``HF_HUB_OFFLINE`` while it runs. ``cli.py`` calls it, in a fresh
+lifting ``HF_HUB_OFFLINE`` while it runs. ``commands/extras.py`` calls it, in a fresh
 interpreter, only for ``install-embeddings`` and ``add-extras``; it is the
 one place a model is fetched. Analysis loads from the cache only.
 
@@ -49,7 +49,7 @@ The module also hosts the per-repo XDG cache layout under
 backend set, trace_deps token,
 digests of the analysis-stage user catalogue channels and the config tiers,
 a digest of the run's ``--exclude`` patterns, and analyzer identity.
-``cli.py`` and ``sketch.py`` import the results-cache helpers from here;
+The ``commands`` modules and ``sketch.py`` import the results-cache helpers from here;
 they have nothing to do with embeddings.
 
 Degradation contract — TWO failure modes, not one
@@ -1380,9 +1380,14 @@ def _get_xdg_cache_base() -> Path:
 
 
 def _get_results_cache_dir(
-    repo_root: Path, *, extra_excludes: "Sequence[str] | None" = None,
+    repo_root: Path, *, extra_excludes: "Sequence[str] | None" = None, create: bool = True,
 ) -> Path:
     """Get or create the results cache directory for current repo state.
+
+    ``create=False`` only names the directory: a command that LOOKS for a
+    survey must not leave an empty entry behind when it finds none. Such a
+    folder was newer than the entry a later survey wrote into, and the cache's
+    housekeeping then took the survey for the stale one (WI-dojot).
 
     Cache structure (WI-panih):
         ~/.cache/hypergumbo/<fingerprint>/results/<state_hash>[-<backends>]/<analyzer_identity>/
@@ -1469,8 +1474,8 @@ def _get_results_cache_dir(
         / analyzer_identity
     )
 
-    # Create the full path including parent directories
-    cache_mkdir(cache_dir, parents=True, exist_ok=True)
+    if create:
+        cache_mkdir(cache_dir, parents=True, exist_ok=True)
     return cache_dir
 
 

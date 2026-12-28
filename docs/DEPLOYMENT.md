@@ -1,23 +1,23 @@
-<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # htrac serve Deployment Guide
 
 This guide covers deploying `htrac serve` with systemd process supervision
-and Tor onion service for remote access (ADR-0019 Part A).
+and an onion service for remote access (ADR-0019 Part A).
 
 ## Architecture
 
 ```
-[iOS/macOS app] ──Tor──▶ [Tor onion service] ──127.0.0.1:7380──▶ [htrac serve]
-                                                                      │
-                                                                      ▼
-                                                                [TrackerSet]
-                                                                  ◄──────►
-                                                                [CLI / TUI]
+[iOS/macOS app] ──onion router──▶ [onion service] ──127.0.0.1:7380──▶ [htrac serve]
+                                                                           │
+                                                                           ▼
+                                                                     [TrackerSet]
+                                                                       ◄──────►
+                                                                     [CLI / TUI]
 ```
 
 - `htrac serve` binds to `127.0.0.1:7380` (never `0.0.0.0`)
-- Tor daemon publishes an onion service forwarding to the local listener
-- iOS/macOS native app connects via Tor to the onion address
+- The onion router's daemon publishes an onion service forwarding to the local listener
+- iOS/macOS native app connects through the onion router to the onion address
 - CLI and TUI coexist via filesystem-level locking (flock + inotify)
 
 ## Prerequisites
@@ -32,8 +32,7 @@ sudo -u htrac pip install --user hypergumbo-tracker
 # Initialize tracker
 sudo -u htrac htrac init /home/htrac/.agent
 
-# Install Tor
-sudo apt install tor
+# Then install the onion router from your system's packages.
 ```
 
 ## systemd Setup
@@ -54,21 +53,16 @@ sudo journalctl -u htrac-serve -f
 The unit file includes security hardening (NoNewPrivileges, ProtectSystem,
 MemoryDenyWriteExecute, etc.) and automatic restart on crash.
 
-## Tor Onion Service
+## Onion Service
 
-Configure Tor to forward to the htrac local listener:
+Configure the onion router to forward to the htrac local listener:
 
-```bash
-# Add to /etc/tor/torrc:
-HiddenServiceDir /var/lib/tor/htrac-serve/
-HiddenServicePort 7380 127.0.0.1:7380
-
-# Restart Tor
-sudo systemctl restart tor
-
-# Get the onion address
-sudo cat /var/lib/tor/htrac-serve/hostname
-```
+1. Append `deploy/onion-service.conf.example` to the onion router's
+   configuration file. It names the service directory and forwards port 7380
+   to `127.0.0.1:7380`.
+2. Restart the onion router's service.
+3. Read the onion address from the `hostname` file in the service directory
+   the example names.
 
 The onion address is the endpoint the iOS/macOS app connects to.
 

@@ -240,6 +240,33 @@ class TestTheLaunch:
         with pytest.raises(ScipJavaNoOutput) as info:
             _run(tmp_path, _repo(tmp_path, "pom.xml"), _Fake(index=None, output=b"ok"))
         assert info.value.output == b"ok"
+        assert str(info.value).endswith("; the build's last lines:\nok")
+
+    def test_exit_zero_with_no_index_and_no_output_says_no_more(self, tmp_path: Path) -> None:
+        with pytest.raises(ScipJavaNoOutput) as info:
+            _run(tmp_path, _repo(tmp_path, "pom.xml"), _Fake(index=None, output=b""))
+        assert "last lines" not in str(info.value)
+
+    def test_a_launch_that_fails_after_the_probe_is_not_installed(self, tmp_path: Path) -> None:
+        """Gone, not executable, a bad interpreter line: a named skip, not a crash."""
+        def gone(argv: List[str], **kwargs: Any) -> _Completed:
+            raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+        with pytest.raises(ScipJavaNotInstalled, match="could not launch") as info:
+            _run(tmp_path, _repo(tmp_path, "pom.xml"), gone)
+        assert "No such file or directory" in str(info.value)
+
+    def test_an_aggregation_that_cannot_launch_raises_the_build_failure(
+        self, tmp_path: Path,
+    ) -> None:
+        class _Gone(_Shards):
+            def __call__(self, argv: List[str], **kwargs: Any) -> _Completed:
+                if argv[1] == "aggregate":
+                    raise FileNotFoundError(2, "No such file or directory", argv[0])
+                return super().__call__(argv, **kwargs)
+
+        with pytest.raises(ScipJavaInvocationFailed, match="exited 1"):
+            _run(tmp_path, _repo(tmp_path, "build.gradle"), _Gone(aggregate_writes=None))
 
     @pytest.mark.parametrize("captured,expected", [(b"partial", b"partial"), (None, b"")])
     def test_a_timeout_raises_with_what_was_captured(
@@ -251,6 +278,9 @@ class TestTheLaunch:
         with pytest.raises(ScipJavaInvocationFailed, match="timed out after 1800s") as info:
             _run(tmp_path, _repo(tmp_path, "pom.xml"), hangs)
         assert info.value.output == expected and info.value.returncode is None
+        # what the build printed before it was stopped is in the message, when it printed
+        assert ("; the build's last lines:\npartial" in str(info.value)) is bool(expected)
+        assert ("last lines" in str(info.value)) is bool(expected)
 
     def test_the_defaults_are_the_process_environment_and_the_zone_wrapper(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

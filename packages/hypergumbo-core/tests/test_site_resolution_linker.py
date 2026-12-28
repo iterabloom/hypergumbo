@@ -29,7 +29,7 @@ from hypergumbo_core.linkers.site_resolution import (
     site_tokens,
 )
 from hypergumbo_core.scip._generated import scip_pb2
-from hypergumbo_core.scip.sites import SiteTable, SiteTarget, site_references
+from hypergumbo_core.scip.sites import LibraryTarget, SiteTable, SiteTarget, site_references
 
 _generated: Any = scip_pb2
 
@@ -64,7 +64,7 @@ def _symbols(kind: str = "method") -> list[Symbol]:
     ]
 
 
-def _table(*refs: Optional[SiteTarget], at: tuple[int, int] = (5, 10)) -> SiteTable:
+def _table(*refs: Any, at: tuple[int, int] = (5, 10)) -> SiteTable:
     return {"src/app.ts": {at: tuple(refs)}}
 
 
@@ -94,6 +94,14 @@ class TestTheRule:
         """A library or local occurrence beside the record's: two occurrences."""
         assert resolve_at_sites([_stub([5, 10])], _symbols(), _table(_LOAD, None), _run()).edges == []
         assert resolve_at_sites([_stub([5, 10])], _symbols(), _table(None), _run()).edges == []
+
+    def test_a_token_that_names_a_library_member_resolves_nothing(self) -> None:
+        """What a token names outside the repository is a module and a name,
+        and no node: the merge pass reads it, this pass does not."""
+        named = LibraryTarget(module="Store", name="load", run_id="a-backend-run")
+        assert resolve_at_sites([_stub([5, 10])], _symbols(), _table(named), _run()).edges == []
+        assert resolve_at_sites(
+            [_stub([5, 10])], _symbols(), _table(named, _LOAD), _run()).edges == []
 
     def test_no_occurrence_at_the_token_resolves_nothing(self) -> None:
         """The line alone, or the column one off, is no match."""
@@ -167,7 +175,7 @@ class TestTheRegistration:
     def test_declared_priority_dependencies_and_grant(self) -> None:
         (linker,) = [lk for lk in get_all_linkers() if lk.name == "site-resolution-linker"]
         assert linker.priority == 17
-        assert linker.depends_on == [["javascript"], ["scip_typescript"]]
+        assert linker.depends_on == [["javascript", "rust"], ["scip_typescript", "rust_analyzer"]]
         assert linker.supersedes_consumed_stub is True
 
 
@@ -220,4 +228,45 @@ class TestTheSiteTable:
             (7, 4): (None,),
             (8, 0): (None,),
             (9, 0): (_LOAD,),
+        }}
+
+    def test_what_a_token_names_outside_the_repository_is_asked_once_per_token(self) -> None:
+        """``library_of`` is given every symbol at a token that names no
+        record, and its one answer is the entry of each of them. The record's
+        own entry, a local's and a Definition's are not its to name."""
+        push = "scip-typescript npm typescript 5.9.3 lib/`lib.es5.d.ts`/Array#push()."
+        push_too = "scip-typescript npm typescript 5.9.3 lib/`lib.es2015.core.d.ts`/Array#push()."
+        doc = _generated.Document()
+        doc.relative_path = "src/app.ts"
+        _occurrence(doc, push, [4, 10, 14])
+        _occurrence(doc, push_too, [4, 10, 14])
+        _occurrence(doc, MONIKER, [5, 3, 7])
+        _occurrence(doc, push, [5, 3, 7])
+        _occurrence(doc, "unnamed", [6, 0, 2])
+        _occurrence(doc, "local 3", [7, 2, 3])
+        _occurrence(doc, push, [8, 0, 4], roles=1)
+        index = _generated.Index()
+        index.documents.append(doc)
+        record = _symbols()[1]
+        asked: list[tuple[str, tuple[int, int], list[str]]] = []
+        named = LibraryTarget(module="Array", name="push", run_id="a-backend-run")
+
+        def library_of(document: str, token: tuple[int, int], symbols: Any) -> Optional[LibraryTarget]:
+            asked.append((document, token, list(symbols)))
+            return None if "unnamed" in symbols else named
+
+        table = site_references(
+            index, record_of=lambda moniker, _document: record if moniker == MONIKER else None,
+            site_position=lambda d, line, col: (line + 1, col), library_of=library_of)
+        assert asked == [
+            ("src/app.ts", (5, 10), [push, push_too]),
+            ("src/app.ts", (6, 3), [push]),
+            ("src/app.ts", (7, 0), ["unnamed"]),
+        ]
+        assert table == {"src/app.ts": {
+            (5, 10): (named, named),
+            (6, 3): (_LOAD, named),
+            (7, 0): (None,),
+            (8, 2): (None,),
+            (9, 0): (None,),
         }}

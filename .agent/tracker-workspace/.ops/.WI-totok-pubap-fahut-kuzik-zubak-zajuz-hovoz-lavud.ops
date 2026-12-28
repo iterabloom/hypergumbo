@@ -1,0 +1,37 @@
+- op: create  # e785
+  at: '2026-12-23T19:08:19Z'  # e785
+  by: agent  # e785
+  actor: jgstern_agent  # e785
+  clock: 1  # e785
+  nonce: e785  # e785
+  data:  # e785
+    kind: work_item  # e785
+    title: "'no survey found' is also what a read command says when the repository was surveyed before the last edit to any file"  # e785
+    status: todo_hard  # e785
+    priority: 3  # e785
+    parent:  # e785
+    tags:  # e785
+    - cli  # e785
+    - disclosure  # e785
+    isbefore: []  # e785
+    duplicate_of: []  # e785
+    not_duplicate_of: []  # e785
+    pr_ref:  # e785
+    description: "REPRO (dev ffcc7295e; ~/hg_wt_scratch/split_uat_1223b/synth/repo/, surveyed with --backend tree-sitter): append one comment line to pkg/user.py, then\n  hypergumbo --backend tree-sitter split-suggest three_clusters.py\n  -> rc 2 \"no survey found for <repo>; run 'hypergumbo survey' there first (a survey is cached per repository root and per set of backends, so with the same --backend flags), or pass --input\"\nUndo the edit and the proposal comes back. A change of modification time alone does not cause it. ~/.cache/hypergumbo/<root>/results/ holds one folder per state of the tree, so the survey of the earlier state is there to be named.\n\nMECHANISM. cli.py::_discover_input_file looks under the key of the tree's present state only, and the message has one wording for two cases: the repository was never surveyed, or it was surveyed before the last edit to any file.\n\nWHY IT MATTERS FOR split-suggest: it is a command one runs while editing. On hypergumbo itself a survey took 816 s and 10.8 GB (2026-12-23); after one edit anywhere the command says \"no survey found\", and the user has no way to learn that `--input <the earlier survey>` would answer.\n\nEXTENT. Every read command that uses _discover_input_file. Only split-suggest was run. NOT CHECKED: whether the other commands print the same sentence.\n\nCLOSE WHEN: when surveys of the same root and backend set exist under other states, the message says so and names the newest one's path for --input; a test covers \"never surveyed\" and \"surveyed, then edited\". Or the owner rules that the present wording stays, recorded on this item.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # e785
+    fields: {}  # e785
+- op: update  # ed4a
+  at: '2026-12-23T21:59:26Z'  # ed4a
+  by: agent  # ed4a
+  actor: jgstern_agent  # ed4a
+  clock: 2  # ed4a
+  nonce: ed4a  # ed4a
+  set:  # ed4a
+    status: done  # ed4a
+    title: "split-suggest says 'no survey found' when the repository was surveyed before the last edit to any file"  # ed4a
+- op: discuss  # 6a85
+  at: '2026-12-23T21:59:26Z'  # 6a85
+  by: agent  # 6a85
+  actor: jgstern_agent  # 6a85
+  clock: 3  # 6a85
+  nonce: 6a85  # 6a85
+  message: "Fixed in PR #2783 (dev f7a3b9f58, 2026-12-23). Root cause: cmd_split_suggest had one message for \"never surveyed\" and \"surveyed before the last edit\". Fix: sketch_embeddings.surveys_of_other_states lists the surveys cached for the same root under the same run settings (the key's suffix: backends, traced dependencies, catalogues, config, excludes) in other states' and other builds' folders, newest first, and the refusal names the newest with when it was made.\nTHE FILED REPRO, RE-RUN ON MERGED dev (synth/repo, a fresh tree-sitter survey): the proposal prints; one comment line appended to pkg/user.py; then rc 2 with \"no survey of <repo> as it is now. The newest one in the cache was made 2026-12-23 16:58, and a file of the repository, or hypergumbo itself, has changed since: <path>/survey.json / Pass it with --input ...\". That path given to --input prints the proposal. The edit undone: the proposal prints again. A repository never surveyed under these settings keeps \"no survey found for ...\" (tests cover both, and that a survey made with other settings is not named).\nTHE EXTENT, SWEPT (the item said \"every read command\", not checked): of the commands that look for a cached survey, split-suggest is the only one that refuses without one. jank goes on without it; search, explain, routes, slice, symbols and the others that call _get_or_run_analysis print \"No cached results found, running analysis...\" and run one. So the title is narrowed to split-suggest.\nNOT ASSERTED: anything about those other commands: that running a whole analysis after one edit is what their user expects, or that jank says it went on without a survey. Neither was examined.\nRESIDUAL: none filed. The cost of computing the key is WI-kipin, open."  # 6a85

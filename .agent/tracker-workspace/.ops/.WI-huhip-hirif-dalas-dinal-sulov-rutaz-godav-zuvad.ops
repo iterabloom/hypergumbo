@@ -50,3 +50,32 @@
   clock: 5  # 5db5
   nonce: 5db5  # 5db5
   message: "Fold 2026-12-02 (owner: fold the cross-priority duplicates found from the WI-sagiv cleanup). Survivor of its group; folded in: WI-bilas-nakut-lotal-vizij-kamom-gozam-munib-gokum. The description now opens with a CONSOLIDATED header saying what is open and where each part came from; this item's own text follows it unchanged. Title was: CLI reports a full disk (OSError ENOSPC/EDQUOT) as 'internal error ... This is a bug'"  # 5db5
+- op: discuss  # 1e5b
+  at: '2026-12-23T09:12:49Z'  # 1e5b
+  by: agent  # 1e5b
+  actor: jgstern_agent  # 1e5b
+  clock: 6  # 1e5b
+  nonce: 1e5b  # 1e5b
+  message: "ANOTHER INSTANCE (2026-12-23, dev 58de1ce88): `--out` into a folder that does not exist on jank and split-suggest prints \"hypergumbo: internal error: FileNotFoundError: [Errno 2] No such file or directory: '...' / This is a bug; re-run with --debug for a full traceback.\" and exits 70 (the exit code is 70 now; this item's text records rc 1 from 2026-11-01). Why those commands reach the safety net at all (they do not create the parent folder, where survey, sketch, slice and compact do) is its own item: WI-gopir-gufur-fufiz-mohag-hizit-hatat-burin-mogos."  # 1e5b
+- op: update  # e516
+  at: '2026-12-23T12:58:57Z'  # e516
+  by: agent  # e516
+  actor: jgstern_agent  # e516
+  clock: 7  # e516
+  nonce: e516  # e516
+  set:  # e516
+    status: done  # e516
+- op: discuss  # 469f
+  at: '2026-12-23T12:58:58Z'  # 469f
+  by: agent  # 469f
+  actor: jgstern_agent  # 469f
+  clock: 8  # 469f
+  nonce: 469f  # 469f
+  message: "DONE in PR #2776 (dev 3c147e104, 2026-12-23). The item has no CLOSE WHEN line; it closes on its title's condition, with its filed repros re-run.\n\nWHAT CHANGED (cli.py). An OSError whose number is ENOSPC, EDQUOT, EROFS, EACCES or EPERM prints the condition by name and number, the path when the error carries one, and \"This is a condition of the machine, not a bug in hypergumbo\", and exits 74 (EXIT_ENVIRONMENT, sysexits' EX_IOERR). The same condition at the final flush of stdout or stderr answers 74 too, with the stream pointed at /dev/null. KeyboardInterrupt prints \"hypergumbo: interrupted; nothing more was written.\" and exits 130 (EXIT_INTERRUPTED). Any other OSError is still \"internal error\", exit 70; --debug still re-raises.\n\nTHE FILED REPROS, RE-RUN (before on dev c2ae17405, after on the branch and again on merged dev; fixture ~/hg_wt_scratch/huhip_1223/):\n- `survey fx --out <chmod 555 dir>/x.json`: rc 70 \"internal error: PermissionError ... This is a bug\" -> rc 74 \"hypergumbo: permission denied (EACCES): <dir>/.x.json.<pid>.<id>.writing\".\n- `survey fx --out <symlink to /dev/full>`: rc 70 (PermissionError on the scratch sibling in /dev; the 2026-11-01 text records ENOSPC, the atomic publish has changed what fails) -> rc 74, permission denied.\n- `sketch fx > /dev/full`: rc 120, \"Exception ignored in <stdout> ... OSError: [Errno 28]\" -> rc 74 \"hypergumbo: the disk is full (ENOSPC)\". `search ... > /dev/full`: 120 -> 74. `verify-claims fx --claims docs/example-claims/generic-taint-claims.yaml --json > /dev/full` (the original filing): -> rc 74, the same message.\n- Ctrl-C (WI-bilas, folded in): `timeout --preserve-status -s INT 3 hypergumbo survey <tree> --out X.json`: rc 130 and 35 lines ending in KeyboardInterrupt -> rc 130 and 3 lines (one from a worker: \"worker 1 failed (KeyboardInterrupt: ); its share runs in the main process\"), no output file. SIGINT to the whole process group (what a terminal sends): rc 130, one line, no traceback, no output file.\n- Tests: test_cli_environment_failures.py (17; 13 failed before). The exit status onto /dev/full is checked in a real process, since the 120 was decided at interpreter shutdown.\n\nNOT ASSERTED: a real full disk on a FILE write (ENOSPC is reached here through stdout onto /dev/full and through a raised error in tests, not a full file system); EDQUOT and EROFS live (tests only); `--help` onto a full device, which exits 0 with nothing printed (the help text is larger than the stream's buffer, argparse's write fails straight through and argparse swallows the error; stated in the test file); that the five numbers are the right set (EIO, EMFILE, ENOTDIR and ENOENT stay internal errors, by choice); commands of other packages that have their own main().\nRESIDUAL: none filed. Seen and left: on Ctrl-C to the parent alone a forked worker's interruption is reported as \"worker 1 failed (KeyboardInterrupt: ); its share runs in the main process\" before the interrupted line."  # 469f
+- op: discuss  # be1a
+  at: '2026-12-23T17:19:45Z'  # be1a
+  by: agent  # be1a
+  actor: jgstern_agent  # be1a
+  clock: 9  # be1a
+  nonce: be1a  # be1a
+  message: "OWNER RULING, 2026-12-23 (in session): the choices made in PR #2776 are KEPT AS THEY ARE (\"keep it as is\"). Exit 74 for a condition of the machine, with ENOSPC, EDQUOT, EROFS, EACCES and EPERM as the set; exit 130 for Ctrl-C; every other OSError (ENOENT, EMFILE, EIO, ENOTDIR among them) stays an internal error, exit 70. Offered and not taken: adding EMFILE and EIO to the set; keeping exit 70 for everything with only the messages changed."  # be1a

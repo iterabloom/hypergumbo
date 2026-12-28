@@ -44,8 +44,24 @@ longer binds, for example, `Object.assign(...)` to the repository's one
   target at up to 1,181 and 7,593 calls the syntax analyzer leaves
   unresolved, and at only 185 and 1,875 of them do the two analyzers agree
   on the caller.
-- **Only edges between two declarations of the repository are kept.** A
-  call into the TypeScript library or a dependency is not an edge.
+- **Its own edges are between two declarations of the repository.** A call
+  into the TypeScript library, Node or a dependency is not an edge of this
+  package. What the index says such a call reaches goes to the syntax
+  analyzer's own edge for the call instead: where that edge names no module
+  (`items.push(x)`, `JSON.stringify(v)`), it takes the module the index
+  names at the callee's token, as code writes it (`Array.push`,
+  `JSON.stringify`, `vitest.JestAssertion.toBe`). On zustand with its
+  dependencies installed, TypeScript calls with no module fall from 936 to
+  308 of 1,963. A construction is completed the same way (`new Map()`,
+  `new Error(..)`). Not completed: a call the syntax analyzer already names
+  a module for, and a call at a token where the index lists a record of the
+  repository or a local beside the library member.
+- **Type packages are found at the repository's root only.** scip-typescript
+  0.4.0 looks for `node_modules/@types` under the directory it is started
+  in, not under each project, and this package starts it in the repository's
+  root (it writes nothing there). A project deeper in the repository whose
+  own `node_modules/@types` is not hoisted to the root loads none of it, and
+  `fs.readFileSync` then has no occurrence in that project's index.
 - **No `node_modules` is installed for you.** Without it everything that
   flows from a dependency's types is `any` to the compiler.
 - **Vue and Svelte files are not read**, and neither is a file over one

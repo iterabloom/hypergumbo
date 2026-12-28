@@ -1,0 +1,21 @@
+- op: create  # ecba
+  at: '2026-12-28T13:55:44Z'  # ecba
+  by: agent  # ecba
+  actor: jgstern_agent  # ecba
+  clock: 1  # ecba
+  nonce: ecba  # ecba
+  data:  # ecba
+    kind: work_item  # ecba
+    title: "The controller_routes linker's marker is absent from the map: its contains edge loses to the containment linker's in deduplication"  # ecba
+    status: todo_hard  # ecba
+    priority: 3  # ecba
+    parent:  # ecba
+    tags:  # ecba
+    - linker_framework  # ecba
+    - analysis_quality  # ecba
+    isbefore: []  # ecba
+    duplicate_of: []  # ecba
+    not_duplicate_of: []  # ecba
+    pr_ref:  # ecba
+    description: "REPRO (dev cdeafa475): a NestJS file\n\n  @Controller('users')\n  export class UsersController {\n    @Get()  list() { return []; }\n    @Post() create() { return {}; }\n  }\n\nwith `@nestjs/common` in package.json, committed, then `hypergumbo run`. The map holds two `contains` edges UsersController -> UsersController.list / .create, origin `containment-linker`, with NO `meta.framework_dispatch`. No edge of the map carries `framework_dispatch: controller_routes`.\n\nWHAT THE LINKER IS FOR: linkers/controller_routes.py links a class tagged `controller` to its methods tagged `route` with a `contains` edge marked `meta.framework_dispatch=\"controller_routes\"`, so that filtering on the marker lists the routes a controller handles.\n\nMECHANISM (read by the docstring audit's verifier, not traced by me step by step): the containment linker runs first and emits a `contains` edge for the same class and method by naming or span; `ir.deduplicate_edges` keeps the first edge per (src, dst, type), so the controller_routes edge is dropped and the marker with it. NOT CHECKED: whether the controller_routes linker produced its edge at all in the repro (the outcome is the same either way), and whether the marker survives in any framework where containment does not link the pair.\n\nEXTENT: every framework the linker's docstring lists as working out of the box (Spring, NestJS, ASP.NET, Micronaut), if the mechanism is as read. One repro, NestJS.\n\nThe module docstring now says what happens (PR with the 12-28 docstring audit); this item is the behaviour.\n\nCLOSE WHEN: on the repro, the `contains` edge from the controller to each route method carries `framework_dispatch: controller_routes` (merged onto the surviving edge, or by the linker's edge winning), a test pins it for one framework per language family the linker covers, and the control (a plain class with plain methods) carries no marker; or the owner rules the marker out and the linker is removed."  # ecba
+    fields: {}  # ecba

@@ -65,6 +65,7 @@ from google.protobuf.message import DecodeError
 from hypergumbo_core import kept_work
 from hypergumbo_core.ir import Edge, Symbol
 from hypergumbo_core.safety_zones import tmp_artifact_dir
+from hypergumbo_core.tool_output import output_tail
 
 from hypergumbo_core.pass_silence import (
     DEPENDENCY_UNAVAILABLE as _DEPENDENCY_UNAVAILABLE,
@@ -80,6 +81,8 @@ from .invoke import (
     RustAnalyzerRefused,
     run_rust_analyzer_scip,
 )
+from hypergumbo_core.scip.sites import SiteTable
+
 from .translate import SourceReader, translate_scip_to_hg
 # The axis constants are ``Final[str]`` in hypergumbo-core but resolve as
 # ``Any`` across the package boundary under ``mypy --strict``, so returning
@@ -103,6 +106,7 @@ class TranslateFn(Protocol):
     def __call__(
         self, scip_bytes: bytes, source_reader: SourceReader, *, run_id: str = ...,
         log: Optional[Callable[[str], None]] = ...,
+        sites: Optional[SiteTable] = ...,
     ) -> Tuple[List[Symbol], List[Edge]]: ...
 
 @dataclass(frozen=True)
@@ -165,30 +169,11 @@ class ScipAttempt:
 # multiple workspaces in a single process (monorepo analysis).
 _LOGGED_FALLBACK: set[str] = set()
 
-# Stderr tail length when surfacing rust-analyzer / cargo diagnostics. ~512
-# chars keeps the failure cause readable without dragging a 200-line panic
-# trace into the user's terminal.
-_STDERR_TAIL_BYTES = 512
-
 # Exit codes that indicate SIGKILL — almost always OOM-kill in practice for
 # rust-analyzer on memory-pressured machines (e.g. wasmtime-class workspaces
 # on <32 GiB RAM, the original WI-todon trigger). -9 = Linux signal-based,
 # 137 = shell convention (128 + signal number).
 _SIGKILL_EXIT_CODES = frozenset({-9, 137})
-
-
-def _stderr_tail(stderr: bytes) -> str:
-    """Decode the last ``_STDERR_TAIL_BYTES`` of stderr for surfacing in a log line.
-
-    Trailing newlines are stripped so the result lays out cleanly inline; the
-    caller wraps it in its own framing. Decoding uses ``errors="replace"`` so
-    a stray non-UTF-8 byte from rust-analyzer cannot crash the diagnostic
-    pipeline.
-    """
-    if not stderr:
-        return ""
-    tail = stderr[-_STDERR_TAIL_BYTES:] if len(stderr) > _STDERR_TAIL_BYTES else stderr
-    return tail.decode("utf-8", errors="replace").rstrip()
 
 
 def _format_invocation_failed(exc: RustAnalyzerInvocationFailed) -> str:
@@ -207,7 +192,7 @@ def _format_invocation_failed(exc: RustAnalyzerInvocationFailed) -> str:
                 "process killed by SIGKILL (likely OOM — rust-analyzer on "
                 "wasmtime-class workspaces may need >16 GiB RAM)",
             )
-    tail = _stderr_tail(exc.stderr)
+    tail = output_tail(exc.stderr)
     if tail:
         parts.append(f"stderr-tail: {tail}")
     return " | ".join(parts)
@@ -220,7 +205,7 @@ def _format_no_output(exc: RustAnalyzerNoOutput) -> str:
     when present, since cargo's diagnostic is the load-bearing signal here.
     """
     parts: list[str] = [str(exc)]
-    tail = _stderr_tail(exc.stderr)
+    tail = output_tail(exc.stderr)
     if tail:
         parts.append(f"stderr-tail: {tail}")
     return " | ".join(parts)
@@ -257,6 +242,7 @@ def try_analyze_with_rust_analyzer(
     translate: Optional[TranslateFn] = None,
     log: Optional[Callable[[str], None]] = None,
     run_id: str = "",
+    sites: Optional[SiteTable] = None,
 ) -> ScipAttempt:
     """Run rust-analyzer + SCIP translate on *workspace* as a :class:`ScipAttempt`.
 
@@ -269,7 +255,8 @@ def try_analyze_with_rust_analyzer(
     including when the decoded index is empty (WI-luvud).
 
     ``source_reader`` is forwarded to :func:`translate_scip_to_hg` for
-    the rust.py stable-id parity pass.
+    the rust.py stable-id parity pass, and ``sites`` for the translation to
+    fill with the index's site table.
 
     ``invoke`` defaults to :func:`run_rust_analyzer_scip`;
     ``translate`` defaults to :func:`translate_scip_to_hg`. Both are
@@ -327,7 +314,7 @@ def try_analyze_with_rust_analyzer(
 
     try:
         symbols, edges = translate_fn(
-            scip_bytes, source_reader, run_id=run_id, log=emit,
+            scip_bytes, source_reader, run_id=run_id, log=emit, sites=sites,
         )
         # An EMPTY index is a success, not a failure: rust-analyzer ran to
         # completion and found nothing to index. Reporting it as a failure is

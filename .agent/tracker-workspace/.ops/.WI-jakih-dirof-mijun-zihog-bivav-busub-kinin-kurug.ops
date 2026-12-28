@@ -1,0 +1,44 @@
+- op: create  # 26f1
+  at: '2026-12-22T07:26:04Z'  # 26f1
+  by: agent  # 26f1
+  actor: jgstern_agent  # 26f1
+  clock: 1  # 26f1
+  nonce: 26f1  # 26f1
+  data:  # 26f1
+    kind: work_item  # 26f1
+    title: "A non-numeric HYPERGUMBO_ANALYZER_WORKERS or HYPERGUMBO_WORKER_STALL_SECONDS silently drops languages and exits 0"  # 26f1
+    status: todo_hard  # 26f1
+    priority: 2  # 26f1
+    parent:  # 26f1
+    tags:  # 26f1
+    - reliability  # 26f1
+    - parallelism  # 26f1
+    - ux  # 26f1
+    isbefore: []  # 26f1
+    duplicate_of: []  # 26f1
+    not_duplicate_of: []  # 26f1
+    pr_ref:  # 26f1
+    description: "FOUND verifying 11.5.2 from PyPI (2026-12-22), against a claim in the 11.5.2 release notes (\"A value that is not a number is refused before any worker starts\"), which is false as the user meets it.\n\nREPRO (hypergumbo 11.5.2 from PyPI, fresh venv, fresh XDG_CACHE_HOME; TREE = 400 Rust files beside 6 Python and 6 Go files):\n- `HYPERGUMBO_WORKER_STALL_SECONDS=soon hypergumbo survey TREE --out s.json` exits 0; the Rust pass is recorded as crashed (limits.skipped_passes: rust, \"crashed: ValueError: HYPERGUMBO_WORKER_STALL_SECONDS='soon': ...\"), stderr says only \"1 of 169 did not run: pass_crashed=1\", and the survey has 36 nodes where a good run has 1,236.\n- `HYPERGUMBO_ANALYZER_WORKERS=lots hypergumbo survey TREE` exits 0 with pass_crashed=26 and 18 nodes. Present since 11.4.0 (worker_count raises the same way).\n\nMECHANISM: both settings are parsed lazily, inside an analyzer pass (forked_workers.worker_count, and _stall_seconds at the top of fork_map). Their ValueError is caught by the per-pass crash handling, which records the pass as crashed and lets the run finish: a mistyped setting silently drops every language big enough to fork, and the run exits 0. Extent checked: these two settings. Not checked: other HYPERGUMBO_* settings read inside passes.\n\nCLOSE WHEN: a value of either setting that is not a number makes every command that analyses exit 2 before any analysis, naming the setting (a test per setting through main()); and the 11.5.2 release-notes sentence is corrected or the owner rules it stays."  # 26f1
+    fields: {}  # 26f1
+- op: update  # 9585
+  at: '2026-12-22T09:05:11Z'  # 9585
+  by: agent  # 9585
+  actor: jgstern_agent  # 9585
+  clock: 2  # 9585
+  nonce: '9585'  # 9585
+  set:  # 9585
+    status: done  # 9585
+- op: discuss  # 6565
+  at: '2026-12-22T09:05:11Z'  # 6565
+  by: agent  # 6565
+  actor: jgstern_agent  # 6565
+  clock: 3  # 6565
+  nonce: '6565'  # 6565
+  message: "Closed by PR #2762 (3f0efb9a2122) via Closes-with-evidence. (PR #N; repro: main([\"survey\", repo]) with HYPERGUMBO_ANALYZER_WORKERS=lots or HYPERGUMBO_WORKER_STALL_SECONDS=soon -> exit 2 naming the setting, no output written, in test_worker_settings_refused_up_front.py; the 11.5.2 release-notes sentence is corrected in the same PR)"  # 6565
+- op: discuss  # a1f6
+  at: '2026-12-22T09:05:56Z'  # a1f6
+  by: agent  # a1f6
+  actor: jgstern_agent  # a1f6
+  clock: 4  # a1f6
+  nonce: a1f6  # a1f6
+  message: "CLEAN-INSTALL RE-RUN after the merge (PR #2762; dev 2345946e8): wheels of hypergumbo-core, -lang-mainstream, -lang-common and -lang-extended1 built from dev into a fresh venv (hypergumbo_core loaded from it), `python -m hypergumbo_core survey TREE --out s.json` on the 400-Rust/6-Python/6-Go tree:\n- HYPERGUMBO_WORKER_STALL_SECONDS=soon: exit 2, no output written, stderr \"hypergumbo: error: HYPERGUMBO_WORKER_STALL_SECONDS='soon': give a number of seconds (0 turns the watch off).\"\n- HYPERGUMBO_ANALYZER_WORKERS=lots: exit 2, no output written, stderr \"hypergumbo: error: HYPERGUMBO_ANALYZER_WORKERS='lots': give a whole number of workers (0 or 1 to run serially).\"\n- HYPERGUMBO_WORKER_STALL_SECONDS=120: exit 0, 1,236 nodes (as a run with neither set).\nThe 11.5.2 release-notes sentence is corrected in the same PR (marked \"Corrected after release\").\nNOT ASSERTED: other HYPERGUMBO_* settings read inside passes were not swept for the same pattern.\nRESIDUAL: none filed."  # a1f6

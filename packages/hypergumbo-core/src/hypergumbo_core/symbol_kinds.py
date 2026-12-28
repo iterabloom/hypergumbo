@@ -8,29 +8,32 @@ participation queried from ``Symbol.meta`` and edge-shaped relationships
 queried from the ``Edge`` rather than smuggled into the kind label.
 
 This module is the single source of truth: ``scripts/generate-schema``
-imports ``SYMBOL_KINDS`` to emit both the JSON Schema enum and per-value
-axis annotations (under the ``x-axis-of-values`` extension keyword).
+imports ``SYMBOL_KINDS`` to emit the per-value axis annotations of
+``Symbol.kind`` (under the ``x-axis-of-values`` extension keyword). The
+schema puts no ``enum`` on the field: its type is an open string.
 Consumers that need a subset of kinds (for example, a "callable kinds"
 filter) should call ``symbol_kinds_on_axis(...)`` rather than maintain
 their own hardcoded set; the property test in
 ``packages/hypergumbo-core/tests/test_symbol_kinds.py`` enforces that every
 hardcoded set in the codebase whose name contains ``KIND`` is a subset of this
 registry, except for the names on :func:`find_axis_drift`'s explicit exclusion
-list (consumers that are deliberately not registry-derived, each carrying its
-own reason and, where one exists, the tracker ID that will remove it).
+list (constants of other vocabularies that only share the ``KIND`` substring,
+plus one real consumer, the SCIP ``_KIND_MAP``, suppressed as a debt; each
+carries its reason in a comment).
 
 Axis taxonomy (per ADR-0027 §1):
 
 - ``language_construct`` — ADR-0027 compliant. The value names the
   source-language syntactic construct the symbol represents (Cluster A
-  in the WI-dumiz audit, plus the Cluster B/G/H promotions per the
+  in the WI-dumiz audit, plus the Cluster B/E/F/G/H promotions per the
   per-cluster audit-findings docs).
 - ``pending_classification`` — deferred values still on the registry:
   the residual Cluster B / G members, the Cluster H shading/storage
-  qualifiers awaiting their audit, ``operation`` (registered under
-  id-format:F3; its id-changing fold to ``query`` is deferred and not yet
-  scheduled), and ``multimethod`` (Clojure ``defmulti``). Per-value
-  verdicts arrive with each cluster's audit-findings doc.
+  qualifiers and ``helper`` (Handlebars block helper) awaiting their
+  audit, ``operation`` (registered under id-format:F3; its id-changing
+  fold to ``query`` is deferred and not yet scheduled), and
+  ``multimethod`` (Clojure ``defmulti``). Per-value verdicts arrive with
+  each cluster's audit-findings doc.
 
 Beyond the axis taxonomy this module also owns the **type-family** surface
 (audit-findings 0018): :data:`TYPE_FAMILY_ABSTRACT` / :data:`TYPE_FAMILY_CONCRETE`,
@@ -47,11 +50,19 @@ class (``C::C``; ``_CLASS_NAMED_INITIALIZER_LANGUAGES``). It also owns
 :data:`SOLIDITY_CALLABLE_DECLARATION_KINDS`, kept in core because both the
 Solidity producer and the ``solidity_abi`` linker read it.
 
+It also owns :func:`container_kind_names` (the nominal types plus
+:data:`SCOPE_CONTAINER_KINDS`), the one set of kinds whose members are
+reached through ``contains`` edges, read by the containment linker, slice and
+the ``solidity_abi`` linker; and the receiver predicates:
+:func:`takes_no_receiver` reads ``meta["static"]``, and
+:func:`runs_on_a_value` and :func:`runs_on_the_type` say, per language,
+whether a call written on a value or on the type can run such a member.
+
 There is no ``endpoint_shape`` axis: values that name an endpoint shape
 rather than a construct are not registered. Each folds to a canonical
 ``Symbol.kind`` plus ``Symbol.meta`` keys (see
 :mod:`hypergumbo_core.axis_meta_keys`); the per-cluster audit-findings docs
-(0009 / 0010 / 0011 / 0013 / 0005-0008) give the per-value canonical /
+(0005-0007 / 0009-0011 / 0013) give the per-value canonical /
 fold-target map (WI-butol).
 """
 
@@ -1157,7 +1168,7 @@ def find_axis_drift(repo_root: Path) -> list[str]:
             # constant that shares the ``KIND`` substring but none of the
             # vocabulary is a different axis.
             #
-            # ``_RELATED_ENDPOINT_KINDS`` (cli.py) is the
+            # ``_RELATED_ENDPOINT_KINDS`` (commands/routes.py) is the
             # ``meta["framework_role"]`` vocabulary -- these are not
             # Symbol.kinds (ADR-0027 / audit-findings 0013), and
             # ``_count_related_endpoint_kinds`` reads

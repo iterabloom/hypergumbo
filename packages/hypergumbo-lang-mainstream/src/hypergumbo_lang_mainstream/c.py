@@ -29,6 +29,9 @@ This analyzer uses tree-sitter-c to parse C files and extract:
   whose source value reaches one. A plain ASSIGNMENT into such memory is not
   a call, so it is recorded on the function instead:
   ``meta.non_local_store_lines``.
+- ``is_exported`` on a function definition, not ``static``, whose name the
+  file or a repository header it reaches declares with an export macro or
+  attribute (``include_closure.exported_functions``); left unset on any other
 
 The analyzer also extracts function signatures (``_extract_c_signature``)
 and applies ADR-0015 Tier 1 dataflow annotation to the resulting edges.
@@ -86,11 +89,11 @@ Call-edge details:
   so ``#ifdef`` / ``#else`` definitions of one name in one file anchor to the
   right alternative. The dispatch-table body scan uses the same lookup.
 - **Function names at any declarator depth**: ``c_family_declarator``
-  (``hypergumbo_core.analyze.c_family``, shared with cpp.py and cuda.py) walks
-  the whole declarator chain (``char **f()``, ``int (f)(int)``, a function
-  returning a function pointer), so no definition is left without a symbol
-  and its calls unemitted because its name sat under a second
-  ``pointer_declarator`` (WI-saduj).
+  (``hypergumbo_core.analyze.c_family``, shared with cpp.py, cuda.py and
+  objc.py) walks the whole declarator chain (``char **f()``,
+  ``int (f)(int)``, a function returning a function pointer), so no
+  definition is left without a symbol and its calls unemitted because its
+  name sat under a second ``pointer_declarator`` (WI-saduj).
 - **Block scope in identity** (INV-punig, scheme v9): a ``struct``,
   ``enum``, ``typedef`` or prototype declared inside a function, and a GNU
   nested function, hash the functions around it (``_block_scope``), so
@@ -104,11 +107,13 @@ Call-edge details:
   evaluated; ``#if 0`` is a branch like any other; a whole-file include
   guard is not one, so renaming its macro moves no id.
 - **A definition with no honest name** (WI-tikop): one named by a macro
-  tree-sitter cannot expand -- ``TEST_BEGIN(test_x) {..}``, ``PFX(f)(args)``,
-  ``LUALIB_API int (f)(args)`` -- gets no symbol (a name read off the macro
-  would be invented). Every edge drawn from inside it (calls, callback
-  arguments, ``&f``, a dispatch-table use) comes from the nearest enclosing
-  definition that has a symbol, else the file anchor, and carries
+  tree-sitter cannot expand -- ``TEST_BEGIN(test_x) {..}``,
+  ``int PFX(f)(args)``, ``LUALIB_API int (f)(args)`` -- gets no symbol (a
+  name read off the macro would be invented). With no return type written,
+  ``PFX(f)(args)`` is read as a function ``f``. Every edge drawn from inside
+  a definition with no symbol (calls, callback arguments, ``&f``, a
+  dispatch-table use) comes from the nearest enclosing definition that has a
+  symbol, else the file anchor, and carries
   ``meta["src_stands_in_for"] = "unnamed_definition"``
   (``hypergumbo_core.analyze.edge_source``), so those calls are neither
   dropped nor silently credited to a named outer definition.
@@ -132,14 +137,14 @@ How It Works
    prototype are remapped to the definition (the last definition of that
    name in analysis order: headers first, then ``.c`` files). Which
    definition a call is bound to is ``_CNames``'s rule, above; it asks for a
-   prototype only when nothing defines the name
+   prototype only when no definition is the file's own, reached by its
+   includes or linkable from another file
 
 Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
 - C support is separate from other languages to keep modules focused
 - Two-pass allows cross-file call resolution
-- Same two-pass registry pattern as the PHP analyzer
 - .h dedup: C, C++ and ObjC all claim .h, and each header must be parsed by
   exactly one grammar: otherwise a C/C++ repo's headers are analyzed twice,
   inflating C orphans, and the C grammar fails on ObjC headers (WI-rizas,

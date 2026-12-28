@@ -104,6 +104,7 @@ def _hg_installed_backends_off_for_shared_setup() -> "Iterator[None]":
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
         patch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
+        patch.setenv("HYPERGUMBO_SCIP_GO", "0")
         _count_no_backend_as_installed(patch)
         yield
 
@@ -112,8 +113,8 @@ def _hg_installed_backends_off_for_shared_setup() -> "Iterator[None]":
 def _hg_installed_backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep installed backends out of every test that does not ask for one.
 
-    scip-python and scip-typescript are on by default whenever their binary is
-    installed, so a test that surveys a Python or TypeScript fixture would measure the merged
+    scip-python, scip-typescript and scip-go are on by default whenever their binary is
+    installed, so a test that surveys a Python, TypeScript or Go fixture would measure the merged
     map of both arms on a machine that has the binary and the syntax arm
     alone on one (CI) that does not: whether it passed would depend on what
     is installed where it ran. Turned off here by their environment variables,
@@ -129,6 +130,7 @@ def _hg_installed_backends_off(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
     monkeypatch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
+    monkeypatch.setenv("HYPERGUMBO_SCIP_GO", "0")
     _count_no_backend_as_installed(monkeypatch)
 
 

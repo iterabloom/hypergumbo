@@ -182,6 +182,12 @@ def _tail(output: bytes) -> str:
     return "\n".join(lines[-_TAIL_LINES:])
 
 
+def _last_lines(output: bytes) -> str:
+    """The clause that carries the build's last lines, or nothing when it printed nothing."""
+    tail = _tail(output)
+    return f"; the build's last lines:\n{tail}" if tail else ""
+
+
 def run_scip_java_index(
     repo_root: Path,
     *,
@@ -235,8 +241,13 @@ def run_scip_java_index(
     except subprocess.TimeoutExpired as exc:
         captured = exc.output if isinstance(exc.output, bytes) else b""
         raise ScipJavaInvocationFailed(
-            f"scip-java index timed out after {timeout_sec:.0f}s on {repo_root}", captured,
+            f"scip-java index timed out after {timeout_sec:.0f}s on {repo_root}"
+            f"{_last_lines(captured)}", captured,
         ) from exc
+    except OSError as exc:
+        # Gone since the probe, not executable, a bad interpreter line: the
+        # backend is skipped with this reason, not recorded as a crash.
+        raise ScipJavaNotInstalled(f"could not launch '{resolved}': {exc}") from exc
     captured = completed.stdout or b""
     if not output.is_file() and completed.returncode != 0:
         shards = sum(1 for _ in targetroot.rglob("*.scip")) if targetroot.is_dir() else 0
@@ -252,7 +263,8 @@ def run_scip_java_index(
                     cwd=str(scratch), env=child_env, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, timeout=timeout_sec, check=False,
                 )
-            except subprocess.TimeoutExpired:
+            except (subprocess.TimeoutExpired, OSError):
+                # No index from the shards either: the build's failure is raised below.
                 pass
             if output.is_file():
                 return output.read_bytes()
@@ -263,7 +275,9 @@ def run_scip_java_index(
                 f"no index; the build's last lines:\n{_tail(captured)}",
                 captured, returncode=completed.returncode,
             )
-        raise ScipJavaNoOutput(f"scip-java index exited 0 but wrote no {output}", captured)
+        raise ScipJavaNoOutput(
+            f"scip-java index exited 0 but wrote no {output}{_last_lines(captured)}", captured,
+        )
     if completed.returncode != 0:
         log(
             f"scip-java index ({tool}) exited {completed.returncode} on {repo_root} but wrote an "

@@ -852,36 +852,32 @@ def _find_child_by_field(node: "tree_sitter.Node", field_name: str) -> Optional[
 _CLASS_KEYWORDS = frozenset({"class", "struct", "enum", "protocol"})
 
 
+#: A name at the start of the text a type keyword is followed by, backquoted
+#: or not.
+_NAME_AFTER_KEYWORD = re.compile(r"\s*(`?[^\W\d][\w$]*`?)")
+
+
 def _recover_class_from_error_node(
     node: "tree_sitter.Node", source: bytes,
 ) -> tuple[str, str] | None:
-    """Try to recover a class/struct/enum/protocol name from an ERROR node.
+    """The ``(name, kind)`` of a class/struct/enum/protocol whose header
+    error recovery swallowed into the ERROR node ``node``, else ``None``.
 
-    tree-sitter-swift fails on certain patterns (preprocessor directives like
-    #if/#else/#endif, _$ identifiers, @dynamicMemberLookup) and produces ERROR
-    nodes instead of proper class_declaration nodes. When this happens, the
-    ERROR node still contains the keyword (class/struct/enum/protocol) and
-    a simple_identifier with the type name.
-
-    Returns (name, kind) or None if recovery isn't possible.
+    A type header the grammar accepts, followed by a token it cannot place
+    (``struct A {`` and then ``],``), comes back as one ERROR node. Its
+    children are the header's tokens (the keyword, then ``:``, a
+    ``type_parameters``, a ``type_constraints`` or ``{``) and the NAME is not
+    among them: recovery skips it, so it is only in the source text after the
+    keyword (tree-sitter-swift 0.7.6; for ``_$Name`` a nested ERROR covers
+    the ``_``). The first type keyword among the children decides, and the
+    name is what the text right after it starts with.
     """
-    # Look for a class/struct/enum/protocol keyword child followed by a name
-    keyword_kind: str | None = None
     for child in node.children:
-        if child.type in _CLASS_KEYWORDS:
-            keyword_kind = child.type
+        if child.type not in _CLASS_KEYWORDS:
             continue
-        if keyword_kind and child.type == "simple_identifier":
-            name = _swift_name(child, source)
-            if name:
-                return (name, keyword_kind)
-            return None
-        # type_identifier also works (some grammar versions)
-        if keyword_kind and child.type == "type_identifier":
-            name = _swift_name(child, source)
-            if name:
-                return (name, keyword_kind)
-            return None
+        text = source[child.end_byte:node.end_byte].decode("utf-8", errors="replace")
+        found = _NAME_AFTER_KEYWORD.match(text)
+        return (_swift_unescaped(found.group(1)), child.type) if found else None
     return None
 
 
@@ -1832,9 +1828,6 @@ def _swift_split_call_head(
             # ``await = } { }``: error recovery leaves the operand out.
             return None
         first = first.named_children[-1]
-    generic = _swift_generic_comparison_call(first, source)
-    if generic is not None:
-        first = generic[0]  # ``T<X>.f(a) { .. }``
     if first.type != "call_expression" or _is_subscript(first, source):
         return None
     return first
@@ -1851,8 +1844,6 @@ def _swift_is_split_call_head(node: "tree_sitter.Node", source: bytes) -> bool:
     """Is ``node`` the head of a split trailing-closure call? The call walk
     reads that call at its outer node, so the head is not a call of its own."""
     parent = node.parent
-    if _swift_generic_head(node, source) is not None:
-        parent = node.parent.parent.parent  # type: ignore[union-attr]
     while parent is not None and parent.type in ("try_expression", "await_expression"):
         parent = parent.parent
     if parent is None or parent.type != "call_expression":
@@ -1916,59 +1907,10 @@ def _swift_type_head_member(
     return head
 
 
-def _swift_generic_comparison_call(
-    node: "tree_sitter.Node", source: bytes,
-) -> "tuple[tree_sitter.Node, tree_sitter.Node] | None":
-    """``(call, type)`` when ``node`` is a static call on a generic type that
-    the grammar parsed as a comparison, else ``None``.
-
-    tree-sitter-swift parses ``T<X>.f(..)`` (one type argument, the call
-    directly after it) as ``T < (X > .f(..))``: two comparisons, the second
-    the right operand of the first, its own right operand an implicit member
-    call. Swift's comparison operators do not associate, so ``a < b > c``
-    without parentheses is never a valid pair of comparisons: the only Swift
-    that tree spells is the generic call. The rule, on the grammar's nodes:
-    a ``comparison_expression`` of exactly ``L < R``; ``R`` a
-    ``comparison_expression`` of exactly ``X > C``; ``C`` a
-    ``call_expression`` whose callee is ``.name``; ``L`` a name or a chain of
-    names spelled as a type (``_swift_type_path``: ``T``, ``A.B``). ``X`` is
-    anything: the type argument is not read. Not re-read, so they keep their
-    reading: a value-spelled head (``p < q > .z()``), a member read with no
-    call (``MemoryLayout<T>.size``), a chain after the call (the grammar
-    parses ``T<X>.f().g()`` right, on a ``user_type``), and the type
-    arguments the grammar splits otherwise (``T<X?>``, ``T<U<V>>``).
-    """
-    kids = node.children
-    if node.type != "comparison_expression" or len(kids) != 3 or kids[1].type != "<":
-        return None
-    rest = kids[2].children
-    if kids[2].type != "comparison_expression" or len(rest) != 3 or rest[1].type != ">":
-        return None
-    call = rest[2]
-    callee = call.children[0] if call.type == "call_expression" else None
-    if (
-        callee is None
-        or callee.type != "prefix_expression"
-        or [c.type for c in callee.children] != [".", "simple_identifier"]
-        or _swift_type_path(kids[0], source) is None
-    ):
-        return None
-    return call, kids[0]
-
-
-def _swift_generic_head(call: "tree_sitter.Node", source: bytes) -> "tree_sitter.Node | None":
-    """The TYPE node a re-read generic static call is made on
-    (:func:`_swift_generic_comparison_call`), or ``None``."""
-    outer = call.parent.parent if call.parent is not None else None
-    hit = _swift_generic_comparison_call(outer, source) if outer is not None else None
-    return hit[1] if hit is not None and hit[0].id == call.id else None
-
-
 def _swift_call_line(call: "tree_sitter.Node", source: bytes) -> int:
-    """The line a call is reported on: its callee's, or its type's for a
-    re-read generic static call, as for ``T.f()``."""
-    head = _swift_call_head(call, source)
-    return (_swift_generic_head(head, source) or head).start_point[0] + 1
+    """The line a call is reported on: its callee's (a split call's outer
+    node starts at a ``try`` / ``await`` in front, the head at the callee)."""
+    return _swift_call_head(call, source).start_point[0] + 1
 
 
 #: The node types a parameter's declared TYPE parses as. ``some P``, ``any P``
@@ -3677,12 +3619,6 @@ def _extract_call_target(
     """
     # A split trailing-closure call is read at its head (``_swift_call_head``).
     call_node = _swift_call_head(call_node, source)
-    generic = _swift_generic_head(call_node, source)
-    if generic is not None:
-        # ``T<X>.f()`` re-read from the grammar's comparison: ``T.f()``,
-        # ``A.B<X>.f()`` as ``A.B.f()`` (the whole type, never ``A``).
-        callee = call_node.children[0].children[1]
-        return (_swift_name(callee, source), _swift_type_path(generic, source), True)
     # Case 1: Direct call — call_expression has a simple_identifier child
     id_node = find_child_by_type(call_node, "simple_identifier")
     if id_node:
@@ -3754,10 +3690,7 @@ def _swift_implicit_member(call: "tree_sitter.Node", source: bytes) -> str | Non
     which the call does not write."""
     head = _swift_call_head(call, source)
     prefix = find_child_by_type(head, "prefix_expression")
-    if (
-        prefix is None or not prefix.children or prefix.children[0].type != "."
-        or _swift_generic_head(head, source) is not None
-    ):
+    if prefix is None or not prefix.children or prefix.children[0].type != ".":
         return None
     name = find_child_by_type(prefix, "simple_identifier")
     return _swift_name(name, source) if name is not None else None
@@ -3774,9 +3707,6 @@ def _swift_nav_receiver(
     This returns the node itself so its type can be computed rather than named.
     """
     head = _swift_call_head(call, source)
-    generic = _swift_generic_head(head, source)
-    if generic is not None:
-        return generic
     nav = find_child_by_type(head, "navigation_expression")
     if nav is None:  # pragma: no cover - the caller only asks about nav calls
         return None
@@ -3921,9 +3851,6 @@ def _swift_receiver_expr_type(
             if _is_subscript(node, source):
                 return None  # an element's type is not tracked
             return _swift_call_type(node, source, env, depth + 1)
-        generic = _swift_generic_comparison_call(node, source)
-        if generic is not None:
-            return _swift_call_type(generic[0], source, env, depth + 1)  # ``T<X>.f()``
         if node.type == "navigation_expression":
             head = node.children[0] if node.children else None
             suffix = find_child_by_type(node, "navigation_suffix")
@@ -5009,8 +4936,7 @@ def _extract_edges_from_file(
                 if callee_name:
                     resolved = False
                     # The callee's line: a split call's outer node starts at
-                    # a ``try`` / ``await`` in front, the head at the callee
-                    # (a re-read ``T<X>.f()`` at ``T``, as ``T.f()``).
+                    # a ``try`` / ``await`` in front, the head at the callee.
                     _line = _swift_call_line(node, source)
                     # Every stub says how many arguments the call writes, a
                     # trailing closure one each (``overload_arity``: the
@@ -5155,9 +5081,13 @@ def _extract_edges_from_file(
                             _receiver.type in ("self_expression", "super_expression")
                             or (_self_type and _owner_type is None)
                         )
+                        # A receiver the grammar reads as a TYPE (``Box<Int>``,
+                        # ``A.B<X>``) names no variable, whatever its spelling.
+                        _written_as_type = _receiver is not None and _receiver.type == "user_type"
                         receiver_type = (
                             _type_of(receiver_hint, node)
-                            if receiver_hint and not (_self_like or _self_type) else None
+                            if receiver_hint and not (_self_like or _self_type or _written_as_type)
+                            else None
                         )
                         _qualifier: str | None = _owner_type if _self_type else None
                         # INV-kotob: the chain head ``FileManager`` in

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # Google Guice dependency injection patterns (ADR-3aaa)
 #
 # Guice is Google's lightweight DI framework for Java. It uses annotations

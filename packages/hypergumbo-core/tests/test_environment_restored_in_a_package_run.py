@@ -32,6 +32,7 @@ import pytest
 
 from hypergumbo_core.backend_selection import (
     RUST_ANALYZER_ENV_VAR,
+    SCIP_GO_ENV_VAR,
     SCIP_JAVA_ENV_VAR,
     SCIP_PYTHON_ENV_VAR,
     SCIP_TYPESCRIPT_ENV_VAR,
@@ -39,12 +40,12 @@ from hypergumbo_core.backend_selection import (
 from hypergumbo_core.cli import main
 
 _SET_HERE = ("HG_PACKAGE_LEAK_PROBE_SET", RUST_ANALYZER_ENV_VAR, SCIP_PYTHON_ENV_VAR,
-             SCIP_TYPESCRIPT_ENV_VAR, SCIP_JAVA_ENV_VAR)
+             SCIP_TYPESCRIPT_ENV_VAR, SCIP_GO_ENV_VAR, SCIP_JAVA_ENV_VAR)
 
 
 @pytest.fixture(scope="module")
 def _probe_after_module() -> Iterator[None]:
-    # Read here, not at import: the conftest's session fixture has set its two by now.
+    # Read here, not at import: the conftest's session fixture has set its own by now.
     before = {name: os.environ.get(name) for name in _SET_HERE}
     yield
     after = {name: os.environ.get(name) for name in _SET_HERE}
@@ -64,6 +65,7 @@ def test_the_backend_flag_called_in_process() -> None:
         assert main(["--backend", "tree-sitter", "cache-status", "--quiet"]) == 0
     assert os.environ.get(SCIP_TYPESCRIPT_ENV_VAR) == "0"
     assert os.environ.get(SCIP_JAVA_ENV_VAR) == "0"
+    assert os.environ.get(SCIP_GO_ENV_VAR) == "0"
 
 
 def test_the_fixture_is_this_packages_own() -> None:
@@ -78,3 +80,7 @@ def test_the_scip_typescript_backend_is_off_unless_a_test_asks() -> None:
     """The conftest pins the default-on backend off, so no test's result
     depends on whether this machine has the binary."""
     assert os.environ.get(SCIP_TYPESCRIPT_ENV_VAR) == "0"
+
+
+def test_the_scip_go_backend_is_off_unless_a_test_asks() -> None:
+    assert os.environ.get(SCIP_GO_ENV_VAR) == "0"

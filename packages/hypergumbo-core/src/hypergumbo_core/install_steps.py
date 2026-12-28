@@ -7,8 +7,9 @@ built for): :func:`steps_by_hand` gives a backend's. ``install-rust-analyzer``
 also prints rust-analyzer's when rustup or the binary is missing.
 
 The SCIP backends run programs hypergumbo does not ship: ``scip-python``
-and ``scip-typescript`` (npm packages), ``rust-analyzer`` (a rustup
-component) and ``scip-java`` (a Coursier launcher). Where hypergumbo cannot
+and ``scip-typescript`` (npm packages), ``scip-go`` (a Go program built by
+``go install``), ``rust-analyzer`` (a rustup component) and ``scip-java`` (a
+Coursier launcher). Where hypergumbo cannot
 install one, the next best thing is the exact commands that do, in order,
 ready to paste into a terminal, plus a reference page for the reader who
 wants the background.
@@ -23,7 +24,8 @@ So each renderer looks at the machine first — which of ``npm`` / ``rustup``
 resolve, whether ``~/.local/bin`` is on ``PATH``, whether rustup sits in
 ``~/.cargo/bin`` unseen — and emits only the steps that machine still needs.
 The looking is lookups only (``which``, an environment read, one
-``Path.is_file``): rendering advice runs no program.
+``Path.is_file``): rendering advice runs no program. So the Go steps cannot
+see how old a ``go`` on ``PATH`` is; they name the version scip-go needs.
 
 Choices the steps make, and why:
 
@@ -38,6 +40,11 @@ Choices the steps make, and why:
   (scip-python requires Node 16 or newer, scip-typescript 0.4.0 Node 18).
 * rustup comes from its official installer one-liner, as the Rust book
   gives it.
+* scip-go is built by ``go install`` at the pinned version, which puts it in
+  ``$GOBIN`` when that is set, else in ``$(go env GOPATH)/bin`` (``~/go/bin``
+  with no ``GOPATH`` in the environment). A missing Go is named with its
+  download page, not installed: how Go is installed differs by system, and
+  the page says how.
 
 * scip-java comes as a launcher Coursier writes into ``~/.local/bin``
   (``coursier bootstrap``, never ``--standalone``: :mod:`.scip_java_install`
@@ -59,7 +66,8 @@ import sys
 from pathlib import Path
 from typing import Callable, Mapping, Optional
 
-from .backend_install import COURSIER_SHA256, COURSIER_URL
+from .backend_install import COURSIER_SHA256, COURSIER_URL, MINIMUM_GO
+from .scip_go_install import SCIP_GO_BINARY, SCIP_GO_MODULE, SCIP_GO_PINNED_VERSION
 from .scip_python_install import (
     SCIP_PYTHON_BINARY,
     SCIP_PYTHON_NPM_PACKAGE,
@@ -82,6 +90,8 @@ NVM_VERSION = "v0.41.0"
 
 SCIP_PYTHON_REFERENCE = "https://github.com/sourcegraph/scip-python#readme"
 SCIP_TYPESCRIPT_REFERENCE = "https://github.com/sourcegraph/scip-typescript#readme"
+SCIP_GO_REFERENCE = "https://github.com/scip-code/scip-go#readme"
+GO_REFERENCE = "https://go.dev/dl/"
 NVM_REFERENCE = "https://github.com/nvm-sh/nvm#install--update-script"
 RUSTUP_REFERENCE = "https://doc.rust-lang.org/book/ch01-01-installation.html"
 SCIP_JAVA_REFERENCE = "https://github.com/scip-code/scip-java#readme"
@@ -197,6 +207,60 @@ def scip_typescript_install_steps(
         SCIP_TYPESCRIPT_REFERENCE, 18,
         which=which, environ=environ, home=home, platform=platform,
     )
+
+
+def scip_go_install_steps(
+    *,
+    which: Optional[Which] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    home: Optional[Path] = None,
+    platform: Optional[str] = None,
+) -> str:
+    """The steps that get a working ``scip-go`` onto ``PATH`` on this machine."""
+    resolve = which if which is not None else shutil.which
+    env = environ if environ is not None else os.environ
+    home_dir = home if home is not None else Path.home()
+    found = resolve(SCIP_GO_BINARY)
+    has_go = resolve("go") is not None
+    needed = ".".join(map(str, MINIMUM_GO))
+
+    if found is None:
+        intro = f"{SCIP_GO_BINARY} {SCIP_GO_PINNED_VERSION} is not installed, or not on PATH."
+    elif not has_go:
+        intro = f"{found} was found, but no `go`. {SCIP_GO_BINARY} needs the Go toolchain, {needed} or newer."
+    else:
+        intro = (f"{found} was found, but `{SCIP_GO_BINARY} --version` failed. "
+                 "Building it again fixes a broken install.")
+    commands: list[str] = []
+    references = [SCIP_GO_REFERENCE]
+    if has_go:
+        commands.append(f"# Go {needed} or newer is needed; if `go version` prints an older one, "
+                        f"update it from {GO_REFERENCE}")
+    else:
+        commands += [
+            f"# Go, {needed} or newer, is needed and was not found (no go on PATH):",
+            f"# install it from {GO_REFERENCE}, then open a new terminal.",
+        ]
+    references.append(GO_REFERENCE)
+    commands += [
+        f"# {SCIP_GO_BINARY}, into Go's own bin folder (no root needed):",
+        f"go install {SCIP_GO_MODULE}/cmd/scip-go@v{SCIP_GO_PINNED_VERSION}",
+    ]
+    # GOPATH may list several folders; `go install` uses the first.
+    gobin, gopath = env.get("GOBIN"), env.get("GOPATH", "").split(os.pathsep)[0]
+    folder = Path(gobin) if gobin else (Path(gopath) if gopath else home_dir / "go") / "bin"
+    if not _on_path(folder, env):
+        written = "$GOBIN" if gobin else "$(go env GOPATH)/bin"
+        commands += [
+            "# put that folder on PATH, in this terminal and in new ones:",
+            f'export PATH="{written}:$PATH"',
+            f"echo 'export PATH=\"{written}:$PATH\"' >> {_profile(env)}",
+        ]
+    commands += [
+        f"# check: this prints {SCIP_GO_PINNED_VERSION}",
+        f"{SCIP_GO_BINARY} --version",
+    ]
+    return _render(intro, commands, references, platform if platform is not None else sys.platform)
 
 
 def rust_analyzer_install_steps(
@@ -322,6 +386,7 @@ def steps_by_hand(backend: str) -> str:
     return {
         "scip-python": scip_python_install_steps,
         "scip-typescript": scip_typescript_install_steps,
+        "scip-go": scip_go_install_steps,
         "scip-java": scip_java_install_steps,
         "rust-analyzer": rust_analyzer_install_steps,
     }[backend]()

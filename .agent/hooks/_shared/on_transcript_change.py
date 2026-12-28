@@ -425,8 +425,8 @@ PLAYBOOKS = [
     ("ci-debug-protocol",
      ".agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md",
      "When CI fails but tests pass locally, use ci-debug runs/status/analyze-deps. Four CI "
-     "workflows: ci.yml (per-PR smart-test), full-suite (three times daily at 01:00, 09:00 and 21:00 UTC, all packages), "
-     "nightly (multi-Python matrix + integration tests), release (on tag push). Common root "
+     "workflows: .woodpecker/woodpecker.yml (per-PR smart-test), .woodpecker/full-suite.yml (three times daily at 01:00, 09:00 and 21:00 UTC, all packages), "
+     ".woodpecker/nightly.yml (multi-Python matrix + integration tests), all on Woodpecker, and .github/workflows/release.yml (on tag push) on GitHub Actions. Common root "
      "causes: missing pyproject.toml dependencies, version mismatches, platform differences. "
      "Never use pytest.skip() to hide failures. Also covers `auto-pr` exit-code recovery — "
      "when ./scripts/auto-pr exits non-zero, recover by code: Exit 0 (success — PR merged "
@@ -581,12 +581,18 @@ PLAYBOOKS = [
 
     ("trackerize",
      ".agent/agent_playbooks_protocols_sops_skills/trackerize-playbook.md",
-     "When the user says 'trackerize', decompose the plan under discussion into individual "
-     "self-contained tracker items. Check existing tracker items first to avoid duplicates and "
+     "When the user says 'trackerize', decompose the plan under discussion into "
+     "self-contained tracker items, one per unit of work that is closed together: one pull "
+     "request, or one step that waits on something a pull request does not (another person, a "
+     "later event, a ruling). Parts that ship in one pull request are ONE item, listed as "
+     "numbered points in its description and its CLOSE WHEN line; split only what would ship "
+     "separately, is done by different people, or waits on different things. An extra item is "
+     "not free. Check existing tracker items first to avoid duplicates and "
      "inform priority assignment (0-4). Use --isbefore for real dependencies between items, tags "
      "for filterability, and parent relationships only when structurally compelling. Prefer flat "
      "lists. If what to trackerize is ambiguous, ask the user to clarify. Create items in "
-     "dependency order so --isbefore references are valid. Summarize created items for the user."),
+     "dependency order so --isbefore references are valid. Summarize created items for the user, "
+     "saying how many pull requests they amount to."),
 
     ("tracker-reply-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/tracker-reply-playbook.md",

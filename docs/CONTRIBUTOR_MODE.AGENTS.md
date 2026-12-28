@@ -16,10 +16,20 @@ cd hypergumbo
 # 3. Add upstream remote
 git remote add upstream https://github.com/iterabloom/hypergumbo.git
 
-# 4. Set credentials (in .env or exported)
-export FORGEJO_USER=your-username
-export FORGEJO_TOKEN=your-token
+# 4. Install the packages, git hooks and test wrapper (dev-install needs an
+#    active virtualenv)
+python3 -m venv .venv && source .venv/bin/activate
+./scripts/dev-install
+
+# 5. Credentials for ./scripts/contribute (in .env, which is git-ignored, or exported)
+export HG_GITHUB_TOKEN=your-github-token   # can push to your fork and open PRs upstream
+export HG_GITHUB_USER=your-github-username
 ```
+
+The code and its pull requests are on GitHub. `scripts/contribute` pushes your branch to your fork and
+opens a PR against upstream `dev`. You can also do that by hand
+(`git push -u origin <branch>` then `gh pr create --repo iterabloom/hypergumbo --base dev`);
+if you do, leave any `.agent/tracker-workspace/` files out of the PR.
 
 ## Workflow
 ```bash
@@ -45,8 +55,8 @@ git commit -s -m "feat: description"
 
 | Aspect | Maintainer (`auto-pr`) | Contributor (`contribute`) |
 |--------|------------------------|---------------------------|
-| Push target | Upstream directly | Your fork |
-| PR creation | refs/for/dev/branch | Fork → upstream/dev PR |
+| Push target | A branch on upstream | A branch on your fork |
+| PR creation | Upstream branch → `dev` | Your fork's branch → upstream `dev` |
 | CI polling | Waits and auto-merges | Exits after PR creation |
 | Merge | Automatic on CI pass | Requires maintainer approval |
 

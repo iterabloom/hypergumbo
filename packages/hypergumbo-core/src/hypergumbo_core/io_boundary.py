@@ -26,7 +26,9 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   (ADR-0047; ``default_overlays``, ``load_catalog(include_defaults=True)``,
   off via ``--no-default-overlays``) beneath any project-local ones. Their rows
   are stamped ``IoPrimitive.unvouched``: they can add a detection but never
-  count as examined for a clean verdict, and a shipped default may not declare
+  count as examined for a clean verdict, never replace a row that already
+  holds the same qualified name (``load_catalog``; the run counts the rows
+  not applied, ``community_rows_not_applied``), and a shipped default may not declare
   ``module_completeness`` (``validate_default_overlays``). The stamp follows the
   FILE's ``provenance: community`` line wherever the file sits (ADR-0061,
   ``overlay_declares_community``), so a copy seeded into the user's
@@ -56,7 +58,7 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   not analysed -- installed dependency source is not parsed by default -- and
   that no row classifies. Each chain carries ``dst_ecosystem``, the ADR-0041
   §3 stamp already on the boundary node (``module_ecosystem`` is its one
-  predicate, shared with ``cli._make_ecosystem_classifier``), and
+  predicate, shared with ``commands.supply_chain_summary._make_ecosystem_classifier``), and
   ``untraced_modules`` groups the modules by it: ``third_party`` is an
   untraced dependency, ``stdlib`` a runtime module the catalogue has not
   enumerated, ``unknown`` a language whose standard library is not enumerated
@@ -131,7 +133,9 @@ Beyond the catalogue itself, this module owns the whole ADR-0016 pipeline:
   ``abstains_to`` names the row an unstamped call falls back to (INV-fatok);
   ``requires_target_kind`` drops a row unless every collapsed site's
   ``io_target_kind`` resolves to it, with no fallback (WI-dorus, for
-  ``java.io.PrintStream``); ``boundary_ruling`` records why a primitive carries
+  ``java.io.PrintStream``); ``requires_argument_count`` drops a row unless
+  some collapsed site states one of the listed numbers of arguments (``new
+  Date()`` reads the clock, ``new Date(ms)`` does not); ``boundary_ruling`` records why a primitive carries
   several boundaries, and ``multi_boundary_reason`` is the one predicate that
   combines it with mode discrimination and ``simultaneous`` (INV-vaduk).
   ``returns_handle`` marks an inbound row whose call hands back a handle rather
@@ -206,6 +210,7 @@ from typing import (
 import yaml
 
 from . import kept_work
+from .arbitration import is_superseded_stub
 from .axis_meta_keys import write_meta_key
 from .candidates import every_site_tied
 from .construction import construction_calls
@@ -236,7 +241,11 @@ from .yaml_catalogs import (
     CatalogueError,
     declares_community,
     parse_yaml_once,
+    refuse_unknown_provenance,
     reject_unknown_keys,
+    unquoted_if_community,
+    COMMUNITY_TEXT_WITHHELD,
+    text_declares_community,
 )
 
 if TYPE_CHECKING:
@@ -248,7 +257,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # The ``io-boundaries`` JSON envelope is a *separate* wire contract from
 # the behavior-map envelope (which has its own ``schema_version`` value
-# starting at 0.1.0, emitted by ``cli.py`` at the run/sketch/slice
+# starting at 0.1.0, emitted by the ``commands`` modules at the run/sketch/slice
 # sites). This constant versions the top-level envelope shape produced
 # by :meth:`BoundaryMap.to_dict` (and by the filtered-output path in
 # ``cmd_io_boundaries``).
@@ -914,6 +923,26 @@ class IoPrimitive:
     PrintStream is also a buffer, a file or a socket, and classifying those as
     a log would stop them withholding a verdict they cannot support.
     """
+    requires_argument_count: Optional[tuple[int, ...]] = None
+    """The numbers of arguments a call may write for this row to apply.
+
+    For a primitive whose crossing depends on HOW MANY arguments it is
+    given, which no receiver, mode or stream decides. JavaScript's ``new
+    Date()`` samples the host clock; ``new Date(ms)`` builds a value from
+    what it is handed; ``new Date(y, m, d)`` reads its fields in the host's
+    time zone. A row states one count (``0``) or several (``[0, 2, 3]``).
+    It holds when SOME collapsed call site states one of them
+    (:func:`call_site_argument_counts`): one construction that reads the
+    clock is a clock read, whatever the function's other constructions do. A
+    site that states no count (a spread argument, an analyzer that does not
+    count) is none of them, so the row is dropped without a stated match:
+    there is no fallback, as for ``requires_target_kind``.
+
+    Taint derives no source from such a row (``taint.derive_sources``): its
+    matcher reads no argument count, and a source that fired on every
+    ``new Date(x)`` would be wrong more often than right.
+    """
+
     resource_naming_args: Optional[list[int]] = None
     """Argument positions that merely NAME the resource this sink acts on
     (WI-bulag / arc T9, owner ruling 2026-09-13 option (i)).
@@ -1029,7 +1058,8 @@ _CATALOGUE_KEYS: Final[frozenset[str]] = frozenset(CATALOG_BOUNDARY_TYPES) | {
 }
 _ROW_KEYS: Final[frozenset[str]] = frozenset(YAML_SECTIONS) | {
     "module", "notes", "simultaneous", "boundary_ruling", "abstains_to",
-    "requires_target_kind", "resource_naming", "returns_handle",
+    "requires_target_kind", "requires_argument_count", "resource_naming",
+    "returns_handle",
 }
 _STDLIB_OTHER_ROW_KEYS: Final[frozenset[str]] = frozenset(YAML_SECTIONS) | {
     "module", "notes",
@@ -1081,7 +1111,7 @@ class IoBoundaryCatalog:
     # project-local overlay (WI-guhuv). Such a catalogue classifies (is_supported)
     # but declares no stdlib, cites no provenance and dates no module the user
     # did not date, so it must never read as a curated catalogue; the CLI says
-    # so on stderr (``cli._warn_overlay_only_catalogs``).
+    # so on stderr (``commands.io_catalogs._warn_overlay_only_catalogs``).
     overlay_only: bool = False
     # Catalog status, named for what is CHECKED (INV-titih).
     # ``"provenance_declared"`` means the catalog cites its stdlib source
@@ -1382,6 +1412,7 @@ class IoBoundaryCatalog:
         allow_short_name_fallback: bool = True,
         io_modes: Sequence[Optional[str]] | None = None,
         io_target_kinds: Sequence[Optional[str]] | None = None,
+        argument_counts: Sequence[Optional[int]] | None = None,
     ) -> Optional[IoPrimitive]:
         """Look up a primitive with optional module context for disambiguation.
 
@@ -1416,6 +1447,10 @@ class IoBoundaryCatalog:
         predicate is inert until every call site passes it, and both abstain to
         the first-declared row so an unstamped call gets the catalogue's
         default classification.
+
+        ``argument_counts`` (:func:`call_site_argument_counts`) drops, before
+        either seam, each row that requires a count no site states
+        (``IoPrimitive.requires_argument_count``).
         """
         # The arm order, the slot split and the method-on-a-disjunction
         # refusal live in :func:`named_lookup_arm`, which taint's
@@ -1427,6 +1462,7 @@ class IoBoundaryCatalog:
             module_hint, call_construct=call_construct,
             language=self.language,
         )
+        hits = _narrow_by_argument_count(hits, argument_counts)
         if arm != NAMED_ARM_GATE:
             if not hits:
                 # A refusal, or nothing indexed under the name. After a
@@ -1478,7 +1514,7 @@ class IoBoundaryCatalog:
 
         RECOGNITION, NOT EXAMINATION — and the distinction is load-bearing.
         This answers "does this name ship with the interpreter", which is what
-        the supply-chain ecosystem classifier (``cli.py``'s
+        the supply-chain ecosystem classifier (``commands/supply_chain_summary.py``'s
         ``_make_ecosystem_classifier``) and the Python dependency manifest
         filter (``py_deps.py``) need. It says NOTHING about whether this
         catalogue enumerated the module's I/O: most enumerated stdlib modules
@@ -1770,6 +1806,7 @@ class IoBoundaryCatalog:
         # Strict, so a duplicated key is refused rather than silently
         # resolved to its last occurrence (INV-nular).
         data = load_yaml_strict(content, origin=str(path)) or {}
+        refuse_unknown_provenance(data, path, what="I/O catalogue")
         return cls._from_dict(data)
 
     @classmethod
@@ -1875,6 +1912,12 @@ class IoBoundaryCatalog:
                     _check_required_target_kind(
                         language, module, boundary, requires_target_kind,
                     )
+                # ``requires_argument_count``: row-level. Anything but a
+                # non-negative integer could never equal a stated count, and
+                # the row would read as a primitive that exists.
+                requires_argument_count = _required_argument_counts(
+                    language, module, boundary, entry.get("requires_argument_count"),
+                )
                 # ``resource_naming`` is row-level for the same reason
                 # ``boundary_ruling`` and ``abstains_to`` are, and validated at
                 # load for the same reason too: every failure mode is silent,
@@ -1913,6 +1956,7 @@ class IoBoundaryCatalog:
                             boundary_ruling=boundary_ruling,
                             abstains_to=abstains_to,
                             requires_target_kind=requires_target_kind,
+                            requires_argument_count=requires_argument_count,
                             returns_handle=returns_handle,
                             resource_naming_args=resource_args,
                             content_args=content_args,
@@ -2301,6 +2345,24 @@ def _apply_abstention_targets(
     return primitives
 
 
+def _token_twins(
+    primitives: "Iterable[IoPrimitive]", tokens: "Mapping[str, str]",
+) -> "list[IoPrimitive]":
+    """For each row owned by a type in ``tokens`` (type name -> token), the
+    same row under the token: ``zzlib.Handle.write`` gives ``<token>.write``,
+    whichever of ``module`` and ``name`` the type's last part was written in.
+    Empty when no type is hidden."""
+    twins: "list[IoPrimitive]" = []
+    for prim in primitives if tokens else ():
+        qualified = prim.qualified_name
+        for name, token in tokens.items():
+            if qualified.startswith(name + "."):
+                owner, _dot, member = (token + qualified[len(name):]).rpartition(".")
+                twins.append(replace(prim, module=owner, name=member))
+                break
+    return twins
+
+
 class IoPrimitiveOverlayError(CatalogueError):
     """A project-local I/O primitive overlay could not be loaded.
 
@@ -2322,14 +2384,23 @@ def _read_overlay_yaml(path: Path) -> Any:
     exception before the load runs. A repeated key is refused here too, under
     the same type.
     """
+    text = path.read_text(encoding="utf-8")
     try:
-        return load_yaml_strict(
-            path.read_text(encoding="utf-8"), origin=str(path),
-        )
+        data = load_yaml_strict(text, origin=str(path))
     except (yaml.YAMLError, DuplicateYamlKeyError) as exc:
+        if text_declares_community(text):
+            # The parser's message quotes a line of the file, and a repeated
+            # key is named: neither is printed for a community file.
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} is not valid YAML "
+                f"({type(exc).__name__}). " + COMMUNITY_TEXT_WITHHELD,
+            ) from None
         raise IoPrimitiveOverlayError(
             f"I/O primitive overlay {path} is not valid YAML: {exc}",
         ) from exc
+    refuse_unknown_provenance(
+        data, path, what="I/O primitive overlay", error=IoPrimitiveOverlayError)
+    return data
 
 
 def load_overlay_catalog(path: Path) -> IoBoundaryCatalog:
@@ -2370,70 +2441,72 @@ def load_overlay_catalog(path: Path) -> IoBoundaryCatalog:
             f"I/O primitive overlay {path} must be a mapping at the top level, "
             f"got {type(data).__name__}.",
         )
-    status = data.get("status")
-    if status == "provenance_declared":
-        raise IoPrimitiveOverlayError(
-            f"I/O primitive overlay {path} declares status: "
-            f"'provenance_declared', which is a claim about a language's "
-            f"stdlib citation and is not available to an overlay. Omit "
-            f"`status`.",
-        )
-    if status not in (None, _LEGACY_OVERLAY_STATUS):
-        raise IoPrimitiveOverlayError(
-            f"I/O primitive overlay {path} declares status: {status!r}. "
-            f"`status` is a shipped catalogue's completeness claim and an "
-            f"overlay makes none, so omit the key (to say a module's rows "
-            f"are complete, use `module_completeness`).",
-        )
-    # THE SPELLING IS REFUSED; THE DECLARATION IS NOT.
-    # An overlay describes THIRD-PARTY modules, so a key named ``stdlib_*`` in
-    # one is a claim about a stdlib the overlay is not describing — misleading
-    # in the file the user actually reads. The message steers rather than just
-    # rejects, because the author's intent is legitimate and only their key is
-    # wrong.
-    if data.get("stdlib_module_completeness"):
-        raise IoPrimitiveOverlayError(
-            f"I/O primitive overlay {path} declares "
-            f"stdlib_module_completeness; an overlay describes third-party "
-            f"modules, so that name asserts something about a stdlib it is "
-            f"not describing. Use `module_completeness` instead — same "
-            f"meaning, honest name, and available here.",
-        )
-    # Hand ``_from_dict`` a status it accepts. ``in_progress`` (partial) is
-    # what an overlay's own row set is, and it must not reach the
-    # stdlib-provenance validator, which exists for the shipped catalogues. It
-    # stays on the overlay object: ``load_catalog`` does not let it lower the
-    # catalogue it merges into (WI-donod).
-    #
-    # WHAT A COMPLETENESS ENTRY COSTS. It is the single grant of
-    # confirmability (INV-buzab), so it is the most powerful thing a user can
-    # write here: an overlay with zero primitive rows and one completeness
-    # entry for ``telnetlib`` turns the INV-buzab exfiltration fixture — which
-    # opens a telnet session and writes ``os.environ["API_KEY"]`` into it —
-    # from ``inconclusive`` rc 4 to ``confirmed`` rc 0, disclosed by nothing
-    # but a stderr line naming the overlay path.
-    #
-    # It is permitted anyway: overlays are where third-party goes, the user is
-    # the authority on their own dependencies, and without this a dependency
-    # could never leave the uncatalogued set no matter how carefully it was
-    # described — so `verify-claims` could never confirm anything for a repo
-    # that has dependencies. Two things keep the grant honest rather than
-    # blanket: ``retrieved:`` is MANDATORY, so an entry is an audit record
-    # with a date rather than a switch; and it does not promote the module
-    # into ``stdlib_modules`` (see ``_from_dict``), so vouching for a
-    # dependency's I/O never restates it as provenance. Known gap: the stderr
-    # disclosure names the overlay PATH but not which modules it vouched for.
-    payload = dict(data)
-    payload["status"] = "in_progress"
-    payload.pop("stdlib_modules", None)
-    payload.pop("stdlib_prefixes", None)
-    try:
-        catalog = IoBoundaryCatalog._from_dict(payload)
-    except ValueError as exc:
-        raise IoPrimitiveOverlayError(
-            f"I/O primitive overlay {path} is invalid: {exc}",
-        ) from exc
-    return catalog
+    with unquoted_if_community(
+            path, data, what="I/O primitive overlay", error=IoPrimitiveOverlayError):
+        status = data.get("status")
+        if status == "provenance_declared":
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} declares status: "
+                f"'provenance_declared', which is a claim about a language's "
+                f"stdlib citation and is not available to an overlay. Omit "
+                f"`status`.",
+            )
+        if status not in (None, _LEGACY_OVERLAY_STATUS):
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} declares status: {status!r}. "
+                f"`status` is a shipped catalogue's completeness claim and an "
+                f"overlay makes none, so omit the key (to say a module's rows "
+                f"are complete, use `module_completeness`).",
+            )
+        # THE SPELLING IS REFUSED; THE DECLARATION IS NOT.
+        # An overlay describes THIRD-PARTY modules, so a key named ``stdlib_*`` in
+        # one is a claim about a stdlib the overlay is not describing — misleading
+        # in the file the user actually reads. The message steers rather than just
+        # rejects, because the author's intent is legitimate and only their key is
+        # wrong.
+        if data.get("stdlib_module_completeness"):
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} declares "
+                f"stdlib_module_completeness; an overlay describes third-party "
+                f"modules, so that name asserts something about a stdlib it is "
+                f"not describing. Use `module_completeness` instead — same "
+                f"meaning, honest name, and available here.",
+            )
+        # Hand ``_from_dict`` a status it accepts. ``in_progress`` (partial) is
+        # what an overlay's own row set is, and it must not reach the
+        # stdlib-provenance validator, which exists for the shipped catalogues. It
+        # stays on the overlay object: ``load_catalog`` does not let it lower the
+        # catalogue it merges into (WI-donod).
+        #
+        # WHAT A COMPLETENESS ENTRY COSTS. It is the single grant of
+        # confirmability (INV-buzab), so it is the most powerful thing a user can
+        # write here: an overlay with zero primitive rows and one completeness
+        # entry for ``telnetlib`` turns the INV-buzab exfiltration fixture — which
+        # opens a telnet session and writes ``os.environ["API_KEY"]`` into it —
+        # from ``inconclusive`` rc 4 to ``confirmed`` rc 0, disclosed by nothing
+        # but a stderr line naming the overlay path.
+        #
+        # It is permitted anyway: overlays are where third-party goes, the user is
+        # the authority on their own dependencies, and without this a dependency
+        # could never leave the uncatalogued set no matter how carefully it was
+        # described — so `verify-claims` could never confirm anything for a repo
+        # that has dependencies. Two things keep the grant honest rather than
+        # blanket: ``retrieved:`` is MANDATORY, so an entry is an audit record
+        # with a date rather than a switch; and it does not promote the module
+        # into ``stdlib_modules`` (see ``_from_dict``), so vouching for a
+        # dependency's I/O never restates it as provenance. Known gap: the stderr
+        # disclosure names the overlay PATH but not which modules it vouched for.
+        payload = dict(data)
+        payload["status"] = "in_progress"
+        payload.pop("stdlib_modules", None)
+        payload.pop("stdlib_prefixes", None)
+        try:
+            catalog = IoBoundaryCatalog._from_dict(payload)
+        except ValueError as exc:
+            raise IoPrimitiveOverlayError(
+                f"I/O primitive overlay {path} is invalid: {exc}",
+            ) from exc
+        return catalog
 
 
 # ---------------------------------------------------------------------------
@@ -2617,8 +2690,9 @@ def load_catalog(
     a third state, distinct from both the stdlib rows it stands behind and the
     user rows the user stands behind. They sit lowest in precedence so a user
     entry displaces one on a qualified-name collision, and the caller can turn
-    them off entirely. Every run that loads one is required to say so; see
-    ``cli._warn_default_overlays``.
+    them off entirely. A community file's row, shipped or the user's copy,
+    never displaces another row: it applies only to a name no row holds. Every run that loads one is required to say so; see
+    ``commands.io_catalogs._warn_default_overlays``.
 
     ``overlay_paths`` layers project-local overlays on top (INV-fotav), in
     ASCENDING precedence — the last path wins a qualified-name collision, so a
@@ -2703,12 +2777,7 @@ def load_catalog(
             # CHECKED BEFORE "NOT MINE", on every overlay, because a load of the
             # typo'd language itself (the taint arm loads each overlay's own
             # language) would otherwise match its own name and apply.
-            raise IoPrimitiveOverlayError(
-                f"I/O primitive overlay {overlay_path} declares language "
-                f"{overlay.language!r}, which no hypergumbo analyzer "
-                f"produces. No run would ever apply it — check the "
-                f"spelling.",
-            )
+            raise _unknown_overlay_language(Path(overlay_path), overlay)
         # "Mine" is the catalogue's language, its alias or its PARENT -- the
         # same resolution ``default_overlays`` uses (``overlay_languages_for``).
         # A parent's overlay describes the API the child's builtin rows merged
@@ -2758,8 +2827,28 @@ def load_catalog(
             # unvouched file's word. (No verify-claims verdict depends on it:
             # the unclassified-module coverage signal is computed apart from
             # those chains.)
+            #
+            # NOR DOES A COMMUNITY ROW REPLACE A ROW THAT IS ALREADY THERE
+            # (INV-vijat). ``merge`` below is overlay-over-catalogue, so a
+            # community row with the qualified name of a built-in row, of a
+            # row of the user's own or of an earlier community row would take
+            # its place, and whatever the new category is, the finding in the
+            # old one is gone: ``os.remove`` listed under ``logging`` made
+            # "writes nothing to the file system" ``confirmed``. A community
+            # row applies only where no row holds the name. The user's own
+            # overlay (no provenance line) still replaces, here and when it
+            # comes later in ``_paths``.
+            #
+            # A ROW KEYED BY A TYPE THE ANALYZERS ONLY SEE AS A TOKEN is also
+            # registered under the token (``library_signatures``, "A TYPE NAME
+            # ONLY A PULLED FILE GIVES"): the receiver's node names the token,
+            # so the row as written would match nothing.
+            from .library_signatures import hidden_type_tokens
+            _twins = _token_twins(overlay.primitives, hidden_type_tokens(language))
+            _held = {prim.qualified_name for prim in catalog.primitives}
             overlay = replace(overlay, primitives=[
-                replace(prim, unvouched=True) for prim in overlay.primitives
+                replace(prim, unvouched=True) for prim in (*overlay.primitives, *_twins)
+                if prim.qualified_name not in _held
             ], module_completeness={}, stdlib_other=frozenset())
         # A COMMUNITY ROW IS NOT PART OF THE STDLIB ENUMERATION, so it must not
         # restate what the catalogue claims about it. ``status:
@@ -2797,6 +2886,84 @@ def load_catalog(
             catalog = replace(catalog, overlay_only=True)
 
     return catalog
+
+
+def _unknown_overlay_language(
+    path: Path, overlay: "IoBoundaryCatalog",
+) -> IoPrimitiveOverlayError:
+    """The refusal of an overlay whose ``language:`` no analyzer produces."""
+    return IoPrimitiveOverlayError(
+        f"I/O primitive overlay {path} declares language "
+        f"{overlay.language!r}, which no hypergumbo analyzer "
+        f"produces. No run would ever apply it — check the "
+        f"spelling.",
+    )
+
+
+def community_rows_not_applied(overlay_paths: Sequence[Path]) -> dict[Path, int]:
+    """Per community overlay, the rows :func:`load_catalog` does not apply.
+
+    A community row applies only where no row holds its qualified name
+    (INV-vijat); this replays the load, in the order given, and counts for each
+    file that declares ``provenance: community`` the rows that found the name
+    held. A COUNT, never the names: they are the file's own text, and a file
+    someone else wrote does not get to put text into a notice. A file with no
+    such row is absent from the result.
+
+    ONE PASS OVER THE FILES. The names held before file ``i`` are those of
+    ``load_catalog(language, paths[:i])``. A merge only ever adds names
+    (:meth:`IoBoundaryCatalog.merge` is a union by qualified name), so that
+    set is the language's own catalogue plus the names of every earlier
+    overlay that applies to the language, and it is kept running here, one
+    set per language a community file names. Calling :func:`load_catalog`
+    for each file instead reads every earlier file again for each one: the
+    work grows with the square of the number of files, and a reader with a
+    thousand pulled files waits minutes for a notice.
+
+    The files before a community file are read when that file is reached,
+    and not before, so a file after the last community one is not read here:
+    what is refused, and when, is what the whole load refuses.
+    """
+    out: dict[Path, int] = {}
+    paths = [Path(p) for p in overlay_paths]
+    held: dict[str, set[str]] = {}
+    scope: dict[str, frozenset[str]] = {}
+    earlier: list[IoBoundaryCatalog] = []
+    replayed = 0
+
+    def applies(loaded: IoBoundaryCatalog, language: str) -> bool:
+        return not loaded.language or loaded.language in scope[language]
+
+    for index, path in enumerate(paths):
+        if not overlay_declares_community(path):
+            continue
+        overlay = load_overlay_catalog(path)
+        for before in paths[replayed:index]:
+            loaded = load_overlay_catalog(before)
+            if loaded.language and not _is_known_overlay_language(loaded.language):
+                raise _unknown_overlay_language(before, loaded)
+            earlier.append(loaded)
+            for language, names in held.items():
+                if applies(loaded, language):
+                    names.update(prim.qualified_name for prim in loaded.primitives)
+        replayed = index
+        language = overlay.language
+        if language not in held:
+            base = load_catalog(language, [])
+            scope[language] = (
+                overlay_languages_for(language) | overlay_languages_for(base.language)
+            )
+            held[language] = {prim.qualified_name for prim in base.primitives}
+            for loaded in earlier:
+                if applies(loaded, language):
+                    held[language].update(
+                        prim.qualified_name for prim in loaded.primitives)
+        count = sum(
+            1 for prim in overlay.primitives if prim.qualified_name in held[language]
+        )
+        if count:
+            out[path] = count
+    return out
 
 
 def overlay_declares_community(path: Path) -> bool:
@@ -3222,6 +3389,37 @@ def call_site_target_kinds(
     return _call_site_values(edge_meta, "io_target_kind")
 
 
+def call_site_argument_counts(
+    edge_meta: Optional[Mapping[str, Any]],
+) -> tuple[Optional[int], ...]:
+    """How many arguments each of an edge's collapsed call sites writes.
+
+    ``argument_count`` when the sites agree, ``argument_count_values`` when
+    they do not; ``None`` there is a site that states no count. Empty when
+    the edge states none at all.
+    """
+    meta = edge_meta or {}
+    values = meta.get("argument_count_values")
+    if isinstance(values, list):
+        return tuple(
+            v if isinstance(v, int) and not isinstance(v, bool) else None for v in values)
+    single = meta.get("argument_count")
+    return (single,) if isinstance(single, int) and not isinstance(single, bool) else ()
+
+
+def _narrow_by_argument_count(
+    hits: Sequence[IoPrimitive], argument_counts: Optional[Sequence[Optional[int]]],
+) -> list[IoPrimitive]:
+    """Drop each row that requires an argument count no call site states
+    (``IoPrimitive.requires_argument_count``). A row that requires none is
+    kept whatever the sites say."""
+    stated = set(argument_counts or ())
+    return [
+        h for h in hits
+        if h.requires_argument_count is None or stated.intersection(h.requires_argument_count)
+    ]
+
+
 def call_site_attr_carriers(
     edge_meta: Optional[Mapping[str, Any]],
 ) -> tuple[Optional[str], ...]:
@@ -3454,6 +3652,27 @@ def _check_required_target_kind(
         f"requires_target_kind={kind!r}, but {boundary!r} is not a read or "
         f"write boundary a target kind can select."
     )
+
+
+def _required_argument_counts(
+    language: str, module: str, boundary: str, declared: Any,
+) -> Optional[tuple[int, ...]]:
+    """A row's ``requires_argument_count`` as a sorted tuple, or ``None``
+    when the row declares none. Refuses anything but a non-negative integer
+    or a non-empty list of them."""
+    if declared is None:
+        return None
+    listed = declared if isinstance(declared, list) else [declared]
+    if not listed or any(
+        isinstance(n, bool) or not isinstance(n, int) or n < 0 for n in listed
+    ):
+        raise ValueError(
+            f"Catalog for {language!r}: {boundary} row for {module!r} "
+            f"has requires_argument_count={declared!r}; it must be "
+            f"a non-negative integer or a list of them, the "
+            f"numbers of arguments a call may write."
+        )
+    return tuple(sorted(set(listed)))
 
 
 def _required_kind_holds(
@@ -4113,7 +4332,7 @@ def module_ecosystem(catalog: IoBoundaryCatalog, module: str) -> Optional[str]:
     """``"stdlib"`` / ``"third_party"`` for ``module`` under ``catalog``, or None.
 
     THE ONE HOME of the ADR-0041 §3 ecosystem predicate. Both the
-    boundary-node stamp (``cli._make_ecosystem_classifier``) and
+    boundary-node stamp (``commands.supply_chain_summary._make_ecosystem_classifier``) and
     ``verify_claims``'s raw-edge walk ask it (WI-pogar); a second copy of "is
     this a dependency" is how the stamp and the verdict would come to disagree
     about one module.
@@ -6104,11 +6323,14 @@ def short_name_fallback_withheld(
 
     * the dst IS a first-party callable (:func:`is_first_party_callable_dst`);
     * the edge is an unresolved stub that a resolved edge to an in-repo symbol
-      SUPERSEDED (``meta.superseded_by``, ADR-0057 §14). The stub is demoted,
-      never deleted, so it stays in the graph beside its resolution -- and its
-      ``external`` slot would send it to the short-name gate as if nothing had
-      bound it: a subclass's bare ``readInt()`` that the inherited-calls linker
-      resolved to the superclass's own ``readInt`` would still classify as
+      SUPERSEDED (``meta.superseded_by``, ADR-0057 §14). A survey lists such
+      a stub in ``superseded_stubs``, not in ``edges`` (§14.2), so a reader of
+      a survey's edges does not meet one. This arm is for edges that have not
+      been through that step (a survey of schema 0.29 or older, edges handed
+      over before finalize): there the stub sits beside its resolution, and
+      its ``external`` slot would send it to the short-name gate as if nothing
+      had bound it: a subclass's bare ``readInt()`` that the inherited-calls
+      linker resolved to the superclass's own ``readInt`` would classify as
       ``scala.io.StdIn.readInt``, a false ``ipc_recv`` edge (WI-vidof). A bare
       call with NO superseder
       (``import scala.io.StdIn._; readInt()``) is unaffected; ``ambiguous_names``
@@ -6122,7 +6344,7 @@ def short_name_fallback_withheld(
     """
     if is_first_party_callable_dst(edge_dst):
         return True
-    return bool((meta or {}).get("superseded_by"))
+    return is_superseded_stub(meta)
 
 
 def _extract_module_hint(edge_dst: str) -> str | None:
@@ -6382,6 +6604,7 @@ def classify_call_in_catalog(
             call_construct=construct,
             io_modes=call_site_modes(edge_meta),
             io_target_kinds=call_site_target_kinds(edge_meta),
+            argument_counts=call_site_argument_counts(edge_meta),
             allow_short_name_fallback=fallback,
         ))
 

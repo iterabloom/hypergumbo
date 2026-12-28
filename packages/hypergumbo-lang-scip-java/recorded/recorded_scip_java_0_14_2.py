@@ -223,12 +223,71 @@ CALLS: Dict[str, List[Tuple[str, str, str, str, int, int]]] = {
 CALLS_NOT_EMITTED: Dict[str, List[Tuple[str, int, str, str]]] = {
     "maven_sample": [
         (_APP, 14, "Registry", "no declared constructor: a reference to the class"),
-        (_APP, 15, "println", "a JDK method: no node"),
-        (_REGISTRY, 12, "add", "List.add, a JDK method: no node"),
     ],
     "gradle_sample": [
         (_CLIENT, 13, "Client", "no declared constructor: a reference to the class"),
-        (_CLIENT, 19, "listOf", "a Kotlin standard library function: no node"),
+    ],
+}
+
+#: Every call that leaves the repository, written from the SOURCE of the
+#: samples: (path, the record that calls, line, edge type, language, the
+#: module the edge names, the name). The module is the type that DECLARES the
+#: member: ``shapes.add(shape)`` on a ``List<Shape>`` field is ``List.add``.
+#: A construction is ``instantiates`` from Java and ``calls`` from Kotlin,
+#: under the class's name.
+LIBRARY_CALLS: Dict[str, List[Tuple[str, str, int, str, str, str, str]]] = {
+    "maven_sample": [
+        (_REGISTRY, "shapes", 9, "instantiates", "java", "java.util.ArrayList", "ArrayList"),
+        (_REGISTRY, "add", 12, "calls", "java", "java.util.List", "add"),
+        (_APP, "run", 15, "calls", "java", "java.io.PrintStream", "println"),
+        (_APP, "main", 20, "calls", "java", "java.io.PrintStream", "println"),
+    ],
+    "gradle_sample": [
+        (_CLIENT, "run", 19, "calls", "kotlin", "kotlin.collections", "listOf"),
+        (_SHAPES, "totalArea", 26, "calls", "kotlin", "kotlin.collections.Iterable", "sumOf"),
+    ],
+}
+
+#: The same calls after the merge pass has put this arm beside the live
+#: syntax arms: (line, edge type, destination, the arms the edge is from).
+#: Three outcomes. Both arms name one module: one edge from both
+#: (``println``). The syntax arm names none: its stub is absorbed and the
+#: edge names this arm's module (``listOf``, ``sumOf``). Both name a module
+#: and they differ: two edges (``shapes.add``: the Java arm reads the field's
+#: initialiser, ``new ArrayList<>()``; the compiler names ``List``, the
+#: field's type). The construction in a field initialiser is two edges for
+#: another reason: the syntax arm's is from the class, this arm's from the
+#: field.
+MERGED_LIBRARY_CALLS: Dict[str, List[Tuple[int, str, str, Tuple[str, ...]]]] = {
+    "maven_sample": [
+        (9, "instantiates", "java:external:0-0:ArrayList:unresolved", ("java",)),
+        (9, "instantiates", "java:java.util.ArrayList:0-0:ArrayList:unresolved", ("scip",)),
+        (12, "calls", "java:java.util.ArrayList:0-0:add:unresolved", ("java",)),
+        (12, "calls", "java:java.util.List:0-0:add:unresolved", ("scip",)),
+        (15, "calls", "java:java.io.PrintStream:0-0:println:unresolved", ("java", "scip")),
+        (20, "calls", "java:java.io.PrintStream:0-0:println:unresolved", ("java", "scip")),
+    ],
+    "gradle_sample": [
+        (19, "calls", "kotlin:kotlin.collections:0-0:listOf:unresolved", ("kotlin", "scip")),
+        (26, "calls", "kotlin:kotlin.collections.Iterable:0-0:sumOf:unresolved",
+         ("kotlin", "scip")),
+    ],
+}
+
+#: References to an outside method that the source does not write by its
+#: name, each left out: (path, line, the text written, the method the
+#: compiler chose). All are Kotlin operators on ``Double``.
+NOT_WRITTEN_BY_NAME: Dict[str, List[Tuple[str, int, str, str]]] = {
+    "maven_sample": [],
+    "gradle_sample": [
+        (_RUNCHECK, 5, ">", "compareTo"),
+        (_CLIENT, 19, "+", "plus"),
+        (_CLIENT, 19, "+", "plus"),
+        (_SHAPES, 11, "*", "times"),
+        (_SHAPES, 11, "*", "times"),
+        (_SHAPES, 13, "*", "times"),
+        (_SHAPES, 15, "*", "times"),
+        (_SHAPES, 23, "*", "times"),
     ],
 }
 
@@ -240,8 +299,9 @@ CALLS_NOT_EMITTED: Dict[str, List[Tuple[str, int, str, str]]] = {
 #: every relationship as source-implements-target. Pinned as it is, so that a
 #: fix of the reverse direction shows here.
 EDGE_COUNTS: Dict[str, Dict[str, int]] = {
-    "maven_sample": {"calls": 19, "references": 27, "implements": 2, "overrides": 4},
-    "gradle_sample": {"calls": 21, "references": 27, "implements": 2, "overrides": 4},
+    "maven_sample": {"calls": 22, "instantiates": 1, "references": 27, "implements": 2,
+                     "overrides": 4},
+    "gradle_sample": {"calls": 23, "references": 27, "implements": 2, "overrides": 4},
 }
 
 #: Under the declared anchors, against the live syntax arms (``java`` for

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/cli_parser.py, packages/hypergumbo-core/src/hypergumbo_core/commands/io_catalogs.py, packages/hypergumbo-core/src/hypergumbo_core/commands/io_boundaries.py, packages/hypergumbo-core/src/hypergumbo_core/commands/slice.py, packages/hypergumbo-core/src/hypergumbo_core/commands/verify_claims.py, packages/hypergumbo-core/src/hypergumbo_core/commands/taint_coverage.py, packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py
 """One I/O catalogue resolver, and each output names its question (WI-tobit).
 
 THE GAP. Each view that classifies I/O assembled its catalogues in a loop of

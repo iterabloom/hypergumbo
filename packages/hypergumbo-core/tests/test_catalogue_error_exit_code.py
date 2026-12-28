@@ -45,6 +45,10 @@ _MAIN = "python:app.py:5-8:main:function"
 
 SYNTAX = "key: [unclosed\n"
 SHAPE = "- a\n- b\n"
+#: A provenance line that is one letter off the word that withholds trust.
+#: Every loader reads a file that does not say ``community`` as the reader's
+#: own, so this line must be refused, not read (the ``provenance`` mode).
+MISSPELLED = "provenance: comunity\n"
 
 #: family -> {mode: body}. ``syntax`` and ``shape`` for every family, plus the
 #: family's own wrong-typed field.
@@ -55,18 +59,23 @@ _BODIES: "dict[str, dict[str, str]]" = {
         "field": "summaries: 5\n",
         "entry": "summaries:\n  - 5\n",
         "entry_field": "summaries:\n  - param_to_return: {}\n",
+        "provenance": MISSPELLED + "summaries: []\n",
     },
     "taint_sources": {
-        "syntax": SYNTAX, "shape": SHAPE, "field": "sources: 5\n"},
-    "taint_sinks": {"syntax": SYNTAX, "shape": SHAPE, "field": "sinks: 5\n"},
+        "syntax": SYNTAX, "shape": SHAPE, "field": "sources: 5\n",
+        "provenance": MISSPELLED + "sources: []\n"},
+    "taint_sinks": {"syntax": SYNTAX, "shape": SHAPE, "field": "sinks: 5\n",
+                    "provenance": MISSPELLED + "sinks: []\n"},
     "taint_sanitizers": {
-        "syntax": SYNTAX, "shape": SHAPE, "field": "transforms: 5\n"},
+        "syntax": SYNTAX, "shape": SHAPE, "field": "transforms: 5\n",
+        "provenance": MISSPELLED + "transforms: []\n"},
     "io_primitives": {
         "syntax": SYNTAX,
         "shape": SHAPE,
         "field": "language: python\nstatus: overlay\nnet_send: 5\n",
         "entry": "language: python\nstatus: overlay\nnet_send:\n  - 5\n",
         "dupkey": "language: python\nstatus: overlay\nstatus: overlay\n",
+        "provenance": MISSPELLED + "language: python\nstatus: overlay\n",
     },
 }
 
@@ -301,15 +310,18 @@ _ANALYSIS: "dict[str, tuple[str, object, dict[str, str]]]" = {
         "syntax": SYNTAX, "shape": SHAPE,
         "field": "id: acmeweb\nlanguage: python\npatterns: 5\n",
         "entry": "id: acmeweb\nlanguage: python\npatterns:\n  - 5\n",
+        "provenance": MISSPELLED + "id: acmeweb\nlanguage: python\npatterns: []\n",
     }),
     "library_signatures": ("python", _load_signatures, {
         "syntax": SYNTAX, "shape": SHAPE,
         "field": "language: python\nsignatures: 5\n",
+        "provenance": MISSPELLED + "language: python\nsignatures: {}\n",
     }),
     "dataflow_patterns": ("python", _load_dataflow, {
         "syntax": SYNTAX, "shape": SHAPE,
         "field": "library_patterns: 5\n",
         "entry": "library_patterns:\n  - 5\n",
+        "provenance": MISSPELLED + "library_patterns: []\n",
     }),
 }
 

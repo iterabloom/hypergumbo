@@ -334,6 +334,30 @@ def test_from_badges_refuses_what_it_cannot_trace(repo: Repo, tmp_path: Path) ->
     _publish(repo, [{"commit": repo.green, "status": "passed", "steps": []}])
     with pytest.raises(SystemExit, match=r"passed .*nothing to trace"):
         st.badges_range(repo.root, "full-suite")
+    _publish(repo, [
+        {"commit": repo.green, "status": "passed", "steps": []},
+        {"commit": repo.green, "status": "not_known",
+         "steps": [{"name": "self-tree-validation", "result": "stopped_for_memory"}]}])
+    with pytest.raises(SystemExit, match=r"stopped for low memory at self-tree-validation: "
+                                         r"nothing to trace"):
+        st.badges_range(repo.root, "full-suite")
+
+
+def test_the_ledger_lists_a_run_stopped_for_memory_as_not_known(repo: Repo) -> None:
+    """It found nothing and ruled nothing out: neither a pass nor a failure."""
+    _publish(repo, [
+        {"commit": repo.green, "status": "passed", "steps": [], "pipeline": 1},
+        {"commit": repo.green, "status": "not_known", "pipeline": 2,
+         "steps": [{"name": "self-tree-validation", "result": "stopped_for_memory"}]},
+        {"commit": repo.green, "status": "not_known", "pipeline": 3, "steps": []}])
+    rows = st.ledger(repo.root, "full-suite")
+    assert [(r.pipeline, r.status, r.failed_steps, r.findings) for r in rows] == [
+        (1, "passed", [], []), (2, "not known", [], None), (3, "not known", [], None)]
+    assert rows[1].unknown == "the run was stopped for low memory at self-tree-validation"
+    assert rows[2].unknown == "the run was stopped for low memory at no step named"
+    text = st.render_ledger(rows, "full-suite", pipelines=False)
+    assert f"run 2 at {repo.green[:10]}: not known" in text
+    assert "found: unknown: the run was stopped for low memory at self-tree-validation" in text
 
 
 def test_the_explicit_range_with_a_verdict_and_json(

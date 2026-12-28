@@ -34,12 +34,30 @@ _PROJECT = {
 }
 
 
+def _child_pythonpath(path: list[str]) -> str:
+    """``path`` for the child, the plugin's folder first, each entry once.
+
+    Each entry once because the kernel refuses a program whose single
+    environment string is longer than 128 KiB (``E2BIG``, "Argument list too
+    long"), and ``sys.path`` of a long test run holds the same folders many
+    times over: every test module that inserts a folder at import adds it
+    again. Dropping a repeat changes nothing about what an import finds, since
+    the first occurrence is the one that answers."""
+    return os.pathsep.join(dict.fromkeys([str(PLUGIN_DIR), *path]))
+
+
+def test_the_childs_path_names_each_folder_once() -> None:
+    grown = ["/a", "/b"] * 30_000 + ["/c"]
+    assert len(os.pathsep.join(grown)) > 128 * 1024, "reach: this would be refused"
+    assert _child_pythonpath(grown) == os.pathsep.join([str(PLUGIN_DIR), "/a", "/b", "/c"])
+
+
 def _run(tmp_path: Path, *args: str) -> subprocess.CompletedProcess:
     for name, text in _PROJECT.items():
         (tmp_path / name).write_text(text)
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("PYTEST_", "COV_CORE_", "COVERAGE_"))}
-    env["PYTHONPATH"] = os.pathsep.join([str(PLUGIN_DIR), *sys.path])
+    env["PYTHONPATH"] = _child_pythonpath(sys.path)
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "pytest_statement_deselect",
          "-o", "addopts=", "-p", "no:cacheprovider", "-q", "-rA", "--rootdir", str(tmp_path),

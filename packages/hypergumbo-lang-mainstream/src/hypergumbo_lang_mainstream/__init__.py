@@ -8,8 +8,9 @@ shell languages (Bash, Lua, Perl, PowerShell, Groovy), Objective-C,
 SQL, and the web markup / styling family (HTML, CSS, Markdown).
 
 It also bundles the high-volume *non-language* config-file analyzers
-that share the same tree-sitter machinery and IR — JSON, YAML/Ansible,
-XML, TOML, INI, properties, gitignore, requirements — plus build-system
+that share the same tree-sitter machinery and IR — JSON, Ansible YAML,
+XML, TOML, INI, properties, gitignore, requirements — plus a generic YAML
+pass that parses nothing and emits one file anchor per file, build-system
 descriptors (Dockerfile, Make, CMake), cross-language manifest target
 extraction, Jupyter notebooks, and the Play framework's routes DSL.
 
@@ -21,10 +22,11 @@ imports them by name, and importing each registers its extractor and (all but
 ``py_def_use``, whose spec lives in ``hypergumbo_core.ddg_build``) its DDG
 language spec.
 
-See `docs/LANGUAGES.md` for the authoritative inventory.
+``ANALYZER_MODULES`` below is the list analyzer discovery reads; see
+`docs/LANGUAGES.md` for an overview of the languages by category.
 """
 
-__version__ = "11.5.2"
+__version__ = "12.0.0"
 
 # Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 # Importing each module triggers the @register_analyzer decorator within it.

@@ -23,7 +23,10 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   not emitted
 - Module-level ``type`` aliases (``type_alias`` symbols; an impl's associated
   ``type`` is not one)
-- Function call relationships
+- Function call relationships. Each ``calls`` edge of a call expression
+  carries ``callee_token``, the line and byte column of the callee's name
+  token, where that token names the callee (``_rust_stamp_callee_token``);
+  a call read from a macro body's flat tokens carries none
 - ``instantiates`` edges for a construction, onto the struct, or onto the
   enum for a variant: a struct expression (``Point { x, y }``, ``Self { ..
   }``, ``Shape::Circle { r }``; evidence ``ast_new``) and a bound call whose
@@ -121,6 +124,10 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      ``qualified``; ``Self::new()``, ``own_type``); a path rooted at
      ``crate`` / ``self`` / ``super`` / an in-tree crate, followed to the
      file that declares the item (``_rust_path_target``, ``qualified``); a
+     path that starts at an inline ``mod m { }`` of the module the call is
+     written in (``m::f()`` is ``self::m::f()``: the module is in scope by
+     its declaration, so no import-table binding exists for the shared pass;
+     ``_rust_inline_module_item``, ``qualified``); a
      method of the receiver's known type declared in this file (``self``, a
      ``self`` field chain, a typed local or parameter, a call whose return
      type is known; ``receiver_type`` / ``own_type``); and, for a receiver of
@@ -259,11 +266,12 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, NamedTuple, Optional
 
 from hypergumbo_core.analyzer_disclosure import SUPPRESSED_METHOD_NAMES
 from hypergumbo_core.ir import (
-    Edge, ExternalRef, Span, Symbol, UsageContext, make_pass_id,
+    Edge, ExternalRef, Span, Symbol, UsageContext, callee_name_of, make_pass_id,
 )
 from hypergumbo_core.qualified_name_axis import (
     QUALIFIED_NAME_SEPARATORS,
@@ -316,7 +324,7 @@ from hypergumbo_lang_mainstream.symbol_introspection import (
 )
 
 from hypergumbo_core.import_scope import MODULES_ARE_FILES, ImportScope
-from hypergumbo_core.library_signatures import load_library_signatures
+from hypergumbo_core.library_signatures import is_community_token, load_library_signatures
 
 if TYPE_CHECKING:
     import tree_sitter
@@ -3732,6 +3740,77 @@ def _rust_import_scope(
 _RUST_PATH_CALLABLE_KINDS = frozenset({"function", "method", "struct", "field"})
 
 
+def _rust_declares_inline_module(
+    node: "tree_sitter.Node", name: str, source: bytes,
+) -> bool:
+    """Whether the module ``node`` is written in declares ``mod name { }``:
+    a direct item of the enclosing ``mod`` block, or of the file when there
+    is none. A bodyless ``mod name;`` is a file module, which the import
+    table binds (``_rust_use_bindings``)."""
+    holder = node.parent
+    while holder is not None and holder.type != "mod_item":
+        if holder.parent is None:
+            break
+        holder = holder.parent
+    if holder is None:
+        return False  # pragma: no cover - a call node always has a parent
+    body = holder.child_by_field_name("body") if holder.type == "mod_item" else holder
+    if body is None:
+        return False  # pragma: no cover - code is never written inside ``mod name;``
+    for item in body.named_children:
+        if item.type != "mod_item" or item.child_by_field_name("body") is None:
+            continue
+        name_node = item.child_by_field_name("name")
+        if name_node is not None and node_text(name_node, source) == name:
+            return True
+    # A declaration under ``name::...`` with no ``mod name { }`` here would be
+    # a type's member, and a path through a type of the file is settled
+    # before this is asked (``local_symbols``): the check states the evidence
+    # the bind rests on, and holds if that order ever changes.
+    return False  # pragma: no cover - see the comment above
+
+
+def _rust_inline_module_item(
+    path: str,
+    rel: str,
+    mod_path: list[str],
+    scope: ImportScope,
+    decls_by_path: "dict[tuple[str, str], list[Symbol]]",
+    node: "tree_sitter.Node",
+    source: bytes,
+    bound_here: "AbstractSet[str]",
+) -> "Symbol | None":
+    """The item a path names when it STARTS AT AN INLINE MODULE of the module
+    it is written in: ``convert::f()`` beside ``mod convert { pub fn f() {} }``.
+
+    An inline module is in scope by its declaration, with no ``use``, so the
+    import table holds no binding for the shared pass to read, and the path
+    is the same item ``self::convert::f()`` names. Read only on Rust's own
+    evidence (ADR-0064): the file declares exactly one callable item under
+    the caller's module path plus the path as written, the head IS a ``mod
+    name { }`` of the caller's own module (not a type, and not a module
+    declared one level out or in), and no ``use`` binds the head where the
+    call is written (``bound_here``: the module's ``use`` names and those of
+    the blocks around the call; a ``use`` in a block wins there over the
+    module's item of the same name). One declaration, or ``None``.
+    """
+    segments = path.split("::")
+    head = segments[0]
+    if (
+        head in bound_here
+        or scope.named(head) is not None
+        or scope.namespace(head) is not None
+    ):
+        return None
+    found = [
+        s for s in decls_by_path.get((rel, "::".join([*mod_path, *segments])), ())
+        if s.kind in _RUST_PATH_CALLABLE_KINDS
+    ]
+    if len(found) != 1 or not _rust_declares_inline_module(node, head, source):
+        return None
+    return found[0]
+
+
 def _rust_path_target(
     path: str,
     rel: str,
@@ -3739,6 +3818,9 @@ def _rust_path_target(
     scope: ImportScope,
     decls_by_path: "dict[tuple[str, str], list[Symbol]]",
     crates: "_InTreeCrates | None",
+    node: "tree_sitter.Node",
+    source: bytes,
+    bound_here: "AbstractSet[str]",
 ) -> "Symbol | None":
     """The item a path call names when the path is ROOTED where the module
     layout reads it: ``crate::db::connect()``, ``self::helper()``,
@@ -3747,8 +3829,15 @@ def _rust_path_target(
     segments left (``_InTreeCrates.locate``); the item is the declaration of
     that file whose qualified name they spell, inline modules included
     (``super::f`` two inline modules deep is ``outer::f``). One declaration,
-    or ``None``. A path whose head is a ``use`` or ``mod`` binding is not
-    looked at here: the import table is the shared pass's to read."""
+    or ``None``. A path that starts at an inline module of the module it is
+    written in is read first, with no layout needed
+    (``_rust_inline_module_item``). A path whose head is a ``use`` or
+    ``mod m;`` binding is not looked at here: the import table is the shared
+    pass's to read."""
+    inline = _rust_inline_module_item(
+        path, rel, mod_path, scope, decls_by_path, node, source, bound_here)
+    if inline is not None:
+        return inline
     if crates is None:
         return None
     head = path.split("::", 1)[0]
@@ -3848,6 +3937,7 @@ def _rust_struct_expression_target(
     import_scope: ImportScope,
     decls_by_path: "dict[tuple[str, str], list[Symbol]]",
     crates: "_InTreeCrates | None",
+    bound_here: "AbstractSet[str]",
 ) -> "tuple[Symbol | None, str, str]":
     """What a struct expression ``T { .. }`` names: ``(symbol, mark, path)``.
 
@@ -3887,7 +3977,7 @@ def _rust_struct_expression_target(
     else:
         target = local_symbols.get(path) or _rust_path_target(
             path, file_path, _get_rust_mod_path(node, source),
-            import_scope, decls_by_path, crates,
+            import_scope, decls_by_path, crates, node, source, bound_here,
         )
     return target, by, (path if target is None else "")
 
@@ -4589,6 +4679,55 @@ def _rust_unwrapped_value(
     return value
 
 
+def _rust_callee_name_token(callee: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The token that NAMES the callee of a call expression.
+
+    ``callee`` is the call's function part with a turbofish taken off. The
+    identifier of a bare call (``f()``), the field of a method call (``b`` in
+    ``a.b()``), the last segment of a path (``b`` in ``a::b()``).
+    """
+    if callee.type == "field_expression":
+        return _find_child_by_field(callee, "field")
+    if callee.type == "scoped_identifier":
+        return _find_child_by_field(callee, "name")
+    return callee
+
+
+def _rust_stamp_callee_token(
+    edges: list[Edge], first_new: int, callee: "tree_sitter.Node", source: bytes,
+) -> None:
+    """Stamp ``callee_token``, ``[line, byte column]`` of the callee's name
+    token, on the ``calls`` edges one call expression produced.
+
+    ``Edge.line`` is where the call EXPRESSION starts: for a method of a
+    chain written over several lines, the line of the chain's first token.
+    The token is where a semantic backend's index records the same call.
+    Only an edge whose callee the token names gets it (its callee's last name
+    segment is the token's text): ``use other::fetch as g; g()`` reaches
+    ``fetch`` through the token ``g``. The meta dict is replaced, not
+    mutated: producers share dict literals across edges.
+    """
+    token = _rust_callee_name_token(callee)
+    if token is None:
+        return  # pragma: no cover - a field or path callee always has its name
+    text = node_text(token, source)
+    for edge in edges[first_new:]:
+        if edge.edge_type != "calls":
+            continue
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        # A minted id spells a path's ``::`` as ``..``; a path broken over two
+        # lines keeps its layout in the name.
+        if name.replace("::", ".").rsplit(".", 1)[-1].strip() != text:
+            continue
+        edge.meta = {
+            **(edge.meta or {}),
+            "callee_token": [token.start_point[0] + 1, token.start_point[1]],
+        }
+
+
 def _rust_path_call(
     inner: "tree_sitter.Node", call: "tree_sitter.Node", source: bytes,
 ) -> "tuple[str, str, str]":
@@ -4855,7 +4994,9 @@ def _rust_unresolved_slots(
                 # Fall back to the path the
                 # source actually wrote.
                 _full = _var_type_paths.get(_rn) or _rt
-            if _full and "::" in _full:
+            # A community type token stands for a library type's whole
+            # path and has no ``::`` of its own.
+            if _full and ("::" in _full or is_community_token(_full)):
                 module_hint = _full
                 ext_ref = ExternalRef(
                     lang="rust",
@@ -5552,6 +5693,10 @@ def _extract_edges_from_file(
                             # Don't resolve spawn itself as a callee
                             resolved = True
 
+                        # The edges from here on are the call's own. A spawned task's, above,
+                        # is reached through an argument, which the callee's name does not name.
+                        _edges_before_call = len(edges)
+
                         # A PATH call, ``Type::f()`` / ``a::b::f()``. Bound here on two kinds of
                         # evidence only: this file declares the item the path spells (an ``impl``
                         # here of the type named here; ``Self::`` is the impl's own type), or the
@@ -5568,6 +5713,7 @@ def _extract_edges_from_file(
                                 target = _rust_path_target(
                                     full_scoped_name, file_path, _get_rust_mod_path(node, source),
                                     import_scope, decls_by_path or {}, crates,
+                                    node, source, _aliases_at(use_aliases, node).keys(),
                                 )
                                 _by = resolved_by.QUALIFIED
                             if target is not None:
@@ -5775,6 +5921,8 @@ def _extract_edges_from_file(
                                     ),
                                 ))
 
+                        _rust_stamp_callee_token(edges, _edges_before_call, inner, source)
+
         # Detect calls inside macro bodies (tokio::select!, assert!, etc.).
         # Tree-sitter parses macro bodies as flat token_tree, not structured
         # AST, so call_expression nodes are never created.  We pattern-match
@@ -5817,6 +5965,7 @@ def _extract_edges_from_file(
             named, built_by, unsettled = _rust_struct_expression_target(
                 node, source, _caller_path, local_symbols, _items_by_qname,
                 in_file_globs, import_scope, decls_by_path or {}, crates,
+                _aliases_at(use_aliases, node).keys(),
             )
             built = (
                 _rust_constructed_type(named, decls_by_path or {})

@@ -932,7 +932,7 @@ class TestUnaccountedReaderIsWiredUp:
         import ast
         import pathlib
         src = pathlib.Path(
-            "packages/hypergumbo-core/src/hypergumbo_core/cli.py"
+            "packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py"
         ).read_text()
         called = {
             node.func.id
@@ -940,7 +940,7 @@ class TestUnaccountedReaderIsWiredUp:
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
         }
         assert "emit_unaccounted_warning" in called, (
-            "cli.py must CALL emit_unaccounted_warning; importing it is not "
+            "survey.py must CALL emit_unaccounted_warning; importing it is not "
             "a reader"
         )
 

@@ -76,6 +76,7 @@ from hypergumbo_core.analyze.registry import (
     register_analyzer,
 )
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge
+from hypergumbo_core.scip.sites import SiteTable
 
 from hypergumbo_lang_rust_analyzer.gate import should_use_rust_analyzer_backend
 from hypergumbo_lang_rust_analyzer.graceful_degrade import (
@@ -250,11 +251,13 @@ def analyze_rust_with_scip(repo_root: Path) -> AnalysisResult:
         # Same false positive the analyzer registry already suppresses.
         pass_id="rust_analyzer", version=PASS_VERSION,
     )
+    sites: SiteTable = {}
     result = try_analyze_with_rust_analyzer(
         repo_root, _repo_anchored_reader(repo_root),
         # INV-sipod: the translator's refusals land on the run as well.
         log=run_recording_log(run, _emit_user_warning),
         run_id=run.execution_id,
+        sites=sites,
     )
     if result.failed:
         # A missing binary, a non-zero exit, an exit-0-with-no-index and an
@@ -295,4 +298,4 @@ def analyze_rust_with_scip(repo_root: Path) -> AnalysisResult:
     # analysis_runs, stamps the productivity counters and the silence reason at
     # the orchestrator chokepoint (INV-gizik / INV-bikaj), and its WI-mosil
     # backstop fills any Symbol the translator left unstamped.
-    return AnalysisResult(run=run, symbols=symbols, edges=edges)
+    return AnalysisResult(run=run, symbols=symbols, edges=edges, site_references=sites)

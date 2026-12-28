@@ -24,7 +24,8 @@ that).
 In the Woodpecker per-PR and full-suite pipelines every install also passes
 ``-c .ci/constraints.txt``, which fixes pytest's version outright
 (``tests/test_ci_constraints.py``). What this test adds is the nightly, which
-reads no constraints file on purpose, and the GitHub Actions copies.
+reads no constraints file on purpose, and the release workflow on GitHub
+Actions.
 
 The mypy pin in the same lines is held by ``test_smart_test_mypy_gate.py``;
 this file is its pytest counterpart, read from the files rather than from a
@@ -134,7 +135,6 @@ def test_every_unconstrained_pytest_install_carries_the_dev_spec() -> None:
 @pytest.mark.parametrize("where", [
     (".woodpecker/full-suite.yml", "test-agent-infra"),
     (".woodpecker/woodpecker.yml", "forge-arms"),
-    (".github/workflows/full-suite.yml", "test-agent-infra"),
 ])
 def test_the_steps_that_install_pytest_alone_are_seen(where: tuple[str, str]) -> None:
     """Reach: the scan above could pass by finding nothing."""

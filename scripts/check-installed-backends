@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Do the four type-checker backends still install, and still answer?
+"""Do the five type-checker backends still install, and still answer?
 
 Two things can go wrong without a line of hypergumbo changing: a pinned download
 disappears or changes, and a real program stops giving the answer the recorded
@@ -13,7 +13,7 @@ method name), and it must come from the backend (``origin`` holds ``scip``).
 The Rust sample's answer is also behind a build script, and the Java one behind a
 Maven build: this RUNS them, which is safe because they are the few lines below.
 
-Usage: check-installed-backends [--keep-installed] [NAME ...]   (default: all four)
+Usage: check-installed-backends [--keep-installed] [NAME ...]   (default: all five)
 
 ``--keep-installed`` uses what is installed already instead of a fresh copy.
 Exit codes: 0 every answer found, 1 one is missing or an install failed.
@@ -72,6 +72,13 @@ SAMPLES = {
         "src/main/java/sample/Use.java": "package sample;\n\npublic class Use {\n    static Square make() { return new Square(); }\n"
                                          "    static int total() { return make().area(); }\n}\n",
     }, "total", "src/main/java/sample/Square.java", 4),
+    "scip-go": Sample({
+        "go.mod": "module example.invalid/sample\n\ngo 1.26\n",
+        "shapes.go": "package sample\n\ntype Circle struct{}\n\nfunc (Circle) area() int { return 3 }\n\n"
+                     "type Square struct{}\n\nfunc (Square) area() int { return 4 }\n\n"
+                     "func makeShape() Square { return Square{} }\n",
+        "use.go": "package sample\n\nfunc total() int { return makeShape().area() }\n",
+    }, "total", "shapes.go", 9),
 }
 
 
@@ -116,7 +123,8 @@ def main(argv: "list[str] | None" = None) -> int:
     with tempfile.TemporaryDirectory(prefix="hg-installed-backends-") as scratch:
         # Nothing the others do: each sample is about one backend.
         env = {**os.environ, "XDG_CACHE_HOME": f"{scratch}/cache", "HYPERGUMBO_RUST_ANALYZER": "0",
-               "HYPERGUMBO_SCIP_PYTHON": "0", "HYPERGUMBO_SCIP_JAVA": "0", "HYPERGUMBO_SCIP_TYPESCRIPT": "0"}
+               "HYPERGUMBO_SCIP_PYTHON": "0", "HYPERGUMBO_SCIP_JAVA": "0", "HYPERGUMBO_SCIP_TYPESCRIPT": "0",
+               "HYPERGUMBO_SCIP_GO": "0"}
         if not args.keep_installed:
             env["XDG_DATA_HOME"] = f"{scratch}/data"
             install = [sys.executable, "-m", "hypergumbo_core", "install-backend", *names]

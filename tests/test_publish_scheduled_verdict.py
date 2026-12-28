@@ -160,6 +160,79 @@ def test_the_verdict_passes_only_when_every_named_step_passed(tmp_path: Path, ci
     assert psv.build_verdict(steps=[*STEPS, "never-marked"], **kw)["status"] == "failed"
 
 
+# ── a step stopped for low memory ─────────────────────────────────────────────
+
+def _stopped(markers: Path, step: str) -> None:
+    assert psv.main(["mark", "--stopped-for-memory", step, "--markers", str(markers)]) == 0
+
+
+def _status(markers: Path, steps: list[str]) -> dict:
+    return psv.build_verdict(workflow="full-suite", leg=None, steps=steps, markers=markers,
+                             coverage=None, commit=SHA,
+                             now=datetime(2026, 12, 25, 21, 40, tzinfo=timezone.utc))
+
+
+def test_a_run_whose_only_shortfall_is_a_memory_stop_is_not_known(tmp_path: Path) -> None:
+    """The run of 2026-12-25: every step passed but the self-analysis, which
+    hypergumbo stopped for low memory. That is no verdict on the commit."""
+    markers = _markers(tmp_path, ["prepare-git", "test-all-packages"])
+    _stopped(markers, "build-grammars")
+    verdict = _status(markers, STEPS)
+    assert verdict["status"] == "not_known"
+    assert verdict["steps"] == [{"name": "prepare-git", "result": "passed"},
+                                {"name": "build-grammars", "result": "stopped_for_memory"},
+                                {"name": "test-all-packages", "result": "passed"}]
+
+
+def test_a_step_that_failed_beside_a_memory_stop_still_fails_the_run(tmp_path: Path) -> None:
+    markers = _markers(tmp_path, ["prepare-git"])
+    _stopped(markers, "build-grammars")
+    verdict = _status(markers, STEPS)  # test-all-packages left no marker
+    assert verdict["status"] == "failed"
+    assert [s["result"] for s in verdict["steps"]] == ["passed", "stopped_for_memory", "not_passed"]
+
+
+def test_a_memory_stop_marker_does_not_pass_the_step(tmp_path: Path) -> None:
+    markers = _markers(tmp_path, [])
+    _stopped(markers, "prepare-git")
+    assert not (markers / "prepare-git.passed").exists()
+    assert psv.step_result(markers, "prepare-git") == "stopped_for_memory"
+
+
+def test_a_step_that_passed_is_passed_whatever_else_it_left(tmp_path: Path) -> None:
+    markers = _markers(tmp_path, ["prepare-git"])
+    _stopped(markers, "prepare-git")
+    assert psv.step_result(markers, "prepare-git") == "passed"
+
+
+@pytest.mark.parametrize(("results", "status"), [
+    ([], "passed"),
+    (["passed", "passed"], "passed"),
+    (["passed", "stopped_for_memory"], "not_known"),
+    (["stopped_for_memory", "stopped_for_memory"], "not_known"),
+    (["passed", "not_passed"], "failed"),
+    (["stopped_for_memory", "not_passed"], "failed"),
+])
+def test_the_run_status_table(results: list[str], status: str) -> None:
+    assert psv.run_status(results) == status
+
+
+def test_a_not_known_run_has_a_grey_badge_that_says_unknown() -> None:
+    files = psv.files_for(_verdict("full-suite", None, "not_known"))
+    assert files["scheduled/full-suite-badge.json"] == {
+        "schemaVersion": 1, "label": "full suite", "message": "unknown", "color": "lightgrey"}
+
+
+def test_the_memory_stop_mark_works_as_a_process_in_the_git_dir(tmp_path: Path) -> None:
+    repo = tmp_path / "ws"
+    _git("init", "-q", str(repo))
+    proc = subprocess.run([str(SCRIPT), "mark", "--stopped-for-memory", "self-tree-validation"],
+                          cwd=repo, capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr
+    kept = sorted(p.name for p in (repo / ".git" / "scheduled-verdict").iterdir())
+    assert kept == ["self-tree-validation.stopped_for_memory"]
+
+
 def test_pipeline_and_url_are_null_outside_ci(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("CI_PIPELINE_NUMBER", raising=False)
     monkeypatch.delenv("CI_PIPELINE_URL", raising=False)

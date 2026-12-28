@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: ODbL-1.0 AND LicenseRef-DbCL-1.0
 # Hapi.js framework patterns (ADR-3aaa v1.0.x + v1.1.x)
 #
 # Matches Hapi.js (@hapi/hapi) routing and plugin patterns.

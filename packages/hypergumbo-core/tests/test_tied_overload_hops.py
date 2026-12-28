@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/dead_code.py, packages/hypergumbo-core/src/hypergumbo_core/commands/dead_code_evidence.py, packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py
 """A call left tied among one callable's overloads reaches each of them in
 the dead-code walk (ADR-0064 ruling 4; ``cli.tied_overload_hops``).
 

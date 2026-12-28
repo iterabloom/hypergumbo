@@ -1,0 +1,20 @@
+- op: create  # af9a
+  at: '2026-12-27T07:29:25Z'  # af9a
+  by: agent  # af9a
+  actor: jgstern_agent  # af9a
+  clock: 1  # af9a
+  nonce: af9a  # af9a
+  data:  # af9a
+    kind: work_item  # af9a
+    title: "The git that fetches a source: environment-supplied git settings, Windows and macOS homes, and the netrc route are not checked"  # af9a
+    status: todo_hard  # af9a
+    priority: 3  # af9a
+    parent:  # af9a
+    tags:  # af9a
+    - social  # af9a
+    isbefore: []  # af9a
+    duplicate_of: []  # af9a
+    not_duplicate_of: []  # af9a
+    pr_ref:  # af9a
+    description: "Residual of INV-jodiv (closed on its CLOSE WHEN: on Linux the git that fetches a source is given HOME=/ and no XDG_CONFIG_HOME, and a re-encoding attributes file in the reader's home no longer changes a fetched record).\n\nNOT ESTABLISHED by that closure, and not checked by anyone:\n1. Environment-supplied git settings. `zones.mirror_git` starts git with the reader's environment minus HOME's value and XDG_CONFIG_HOME. Not looked at: GIT_CONFIG_COUNT / GIT_CONFIG_KEY_n / GIT_CONFIG_VALUE_n, GIT_ATTR_SOURCE, GIT_ASKPASS, GIT_SSL_NO_VERIFY, http_proxy / https_proxy. Whether any of them can change a fetched record's bytes or where the fetch goes has not been tried.\n2. Windows and macOS. Where git looks for a home there (USERPROFILE, HOMEDRIVE and HOMEPATH on Windows) was not read and not run.\n3. The `~/.netrc` route. HOME=/ puts the file out of curl's reach on Linux by construction; no test sends a login and checks it is absent.\n\nREPRO: none. This item lists populations not checked; it reports no observed failure.\n\nCLOSE WHEN: for each of the three, either a test shows the fetch unaffected (with a control arm that shows plain git affected), or the launch is changed and such a test added, or the owner rules it out of scope."  # af9a
+    fields: {}  # af9a

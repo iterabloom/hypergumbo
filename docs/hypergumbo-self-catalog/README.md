@@ -63,6 +63,20 @@ third-party libraries, not for one project's own dependencies.
   five `repo-content-no-*` claims take it; measurement
   [0032](../measurements/0032-analysed-repository-as-taint-source.md) says
   what such a claim can and cannot assert.
+- `social_cli_sources.yaml`, `social_local_sources.yaml`,
+  `social_send_sources.yaml`, `social_pull_sources.yaml` — the handlers of
+  the optional hypergumbo-social package's commands (`hypergumbo social ...`)
+  as sources: every one, and the three groups the `social-*` claims take
+  (commands that send nothing; publish and evidence; pull).
+  `tests/test_social_claims_declarations.py` holds that every handler is
+  declared, in exactly one group.
+- `social_record_send_sinks.yaml`, `social_nested_run_sinks.yaml`,
+  `social_mirror_fetch_sinks.yaml` — the three places that package sends to
+  the network or starts a program, each a declared zone whose wrapper lives
+  in the package (`hypergumbo_social/zones.py`; core may not name it). A
+  claim that prohibits `network` or `subprocess` does not see a crossing
+  into a declared zone, so every zone a group is not permitted has a claim of
+  its own; the same test holds that too.
 - `zone_barrier_sanitizers.yaml` — one `_safety_zone_barrier` transform PER
   TAINT LABEL, no wildcard. A new `*_sources.yaml` label needs its transform
   or its claims report every wrapper's internal stdlib call;

@@ -1,0 +1,20 @@
+- op: create  # b6df
+  at: '2026-12-27T19:27:10Z'  # b6df
+  by: agent  # b6df
+  actor: jgstern_agent  # b6df
+  clock: 1  # b6df
+  nonce: b6df  # b6df
+  data:  # b6df
+    kind: work_item  # b6df
+    title: "Go: three symbols a scip-go index lacks or names differently (error's methods, promoted methods, anonymous-struct fields)"  # b6df
+    status: todo_hard  # b6df
+    priority: 3  # b6df
+    parent:  # b6df
+    tags:  # b6df
+    - scip_go  # b6df
+    isbefore: []  # b6df
+    duplicate_of: []  # b6df
+    not_duplicate_of: []  # b6df
+    pr_ref:  # b6df
+    description: "FOUND while building the scip-go backend (PR #2832, dev 382d681eb); three smaller limits of what a scip-go index gives, one item because one mechanism: the index holds no symbol, or a symbol the syntax analyzer names differently, and the merge then has nothing to pair.\n\n(a) THE BUILT-IN error. `err.Error()` has no occurrence in a scip-go 0.2.10 index (the methods of the universe-scope `error` have no symbol). On the recorded sample (packages/hypergumbo-lang-scip-go/tests/recorded/sample_module) the call at store.go line 33 stays a module-less stub named \"Error\".\n(b) PROMOTED METHODS. scip-go names the type that DECLARES a method (`testing/common#Fatalf().`), the syntax analyzer the receiver's type (`testing.T.Fatalf`). On the sample the two edges fold into `testing.common` (ADR-0057 §15), so the catalogue row a reader would write for `testing.T.Fatalf` does not match the edge.\n(c) AMBIGUOUS FIELDS. Four of 21 repositories print one warning each that 3 to 7 edge endpoints were dropped because one symbol string names several records (fields of anonymous structs: watermill 4, grype 3, cosign 4, sops 7).\n\nSWEPT: the sample for (a) and (b); the 21 measured repositories for (c). NOT CHECKED: how many calls of the 21 repositories fall under (a) or (b); whether I/O catalogue rows keyed by a receiver type miss because of (b).\n\nCLOSE WHEN: each of the three has a test that states what the survey holds for it (a call to `err.Error()` with the backend on; a promoted method called through the embedding type; two anonymous-struct fields of one name), and for (b) the test shows a catalogue row keyed by the receiver's type still classifying the call, or the item is re-scoped to say it cannot."  # b6df
+    fields: {}  # b6df

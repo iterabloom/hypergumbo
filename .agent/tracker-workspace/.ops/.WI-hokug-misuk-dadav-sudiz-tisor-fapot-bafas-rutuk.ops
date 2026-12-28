@@ -1,0 +1,42 @@
+- op: create  # 4352
+  at: '2026-12-24T09:05:12Z'  # 4352
+  by: agent  # 4352
+  actor: jgstern_agent  # 4352
+  clock: 1  # 4352
+  nonce: '4352'  # 4352
+  data:  # 4352
+    kind: work_item  # 4352
+    title: "Remove `hypergumbo split-suggest` from dev before 11.6.0 (owner, 2026-12-24); kept on branch jgstern-agent/feat/split-suggest-archive"  # 4352
+    status: todo_hard  # 4352
+    priority: 1  # 4352
+    parent:  # 4352
+    tags:  # 4352
+    - split_suggest  # 4352
+    isbefore: []  # 4352
+    duplicate_of: []  # 4352
+    not_duplicate_of: []  # 4352
+    pr_ref:  # 4352
+    description: "Owner's decision, 2026-12-24: remove `hypergumbo split-suggest` from dev before 11.6.0 (it was never released).\n\nWhy: a blinded UAT (five files, four languages, 22 Opus workers that carried the split out, 60 blinded judgments) found no case where an agent given the proposal produced a better-judged split, built the proposed grouping, or spent less. On cli.py the workers given nothing were preferred in 12 of 12 judgments. Write-up: ~/hypergumbo_lab_notebook/notebookjournal_12232026_2341.md.\n\nThe subcommand is kept on branch `jgstern-agent/feat/split-suggest-archive` (= dev 16cd30e35).\n\nExtent: the `hypergumbo_core.split_suggest` package, the command and its parser entry in cli.py, its seven test files, its entries in CHANGELOG `[Unreleased]`, the spec, both READMEs, the self-catalog and the I/O allowlist, the CLI flag matrix; ADR-0068 becomes a tombstone.\n\nCLOSE WHEN: on dev `hypergumbo split-suggest x` exits 2 as an unknown command, `git grep -i split.suggest` finds only the ADR tombstone, its index row and the changelog, and the removal PR is merged."  # 4352
+    fields: {}  # 4352
+- op: discuss  # 44c9
+  at: '2026-12-24T11:38:30Z'  # 44c9
+  by: agent  # 44c9
+  actor: jgstern_agent  # 44c9
+  clock: 2  # 44c9
+  nonce: 44c9  # 44c9
+  message: "Merged as PR #2789, dev SHA 897948ae2193."  # 44c9
+- op: update  # 5b3b
+  at: '2026-12-24T11:38:56Z'  # 5b3b
+  by: agent  # 5b3b
+  actor: jgstern_agent  # 5b3b
+  clock: 3  # 5b3b
+  nonce: 5b3b  # 5b3b
+  set:  # 5b3b
+    status: done  # 5b3b
+- op: discuss  # 8b0e
+  at: '2026-12-24T11:38:56Z'  # 8b0e
+  by: agent  # 8b0e
+  actor: jgstern_agent  # 8b0e
+  clock: 4  # 8b0e
+  nonce: 8b0e  # 8b0e
+  message: "Done in PR #2789 (merged to dev, c14682f70 + ARCHITECTURE regeneration + manifest).\n\nEvidence, re-run on dev after the merge: `hypergumbo split-suggest x` exits 2 with \"'split-suggest' is not a valid subcommand\"; `hypergumbo --help` names it nowhere. `git grep -i split.suggest` outside the tracker finds three files: the ADR-0068 tombstone, its row in docs/adr/README.md, and .ci/affected-tests.txt (the PR's own test manifest, which lists the deleted source files as changed; the next PR's manifest replaces it). The changelog names it nowhere: the command was never released, so its [Unreleased] entry was deleted, not turned into a \"Removed\" line.\n\nTests: the affected tests run to completion, 53,654 passed; PREPR_FINAL=1 DONE (typed self-map, every package alone at 100% coverage); CI green.\n\nOne miss on the way, found by the pre-PR run and fixed in the same commit: test_declared_test_inputs.py counted 14 commands that read a survey; there are 13.\n\nThe command is kept on branch jgstern-agent/feat/split-suggest-archive (on origin, = 16cd30e35).\n\nNOT ASSERTED: that nothing outside this repository (a script, a note, a release-notes draft) still names the command. docs/RELEASE-NOTES-11.X.md was checked: no mention.\nRESIDUAL: the eight open findings filed against split-suggest (WI-zufaj and its family) were not touched; whether they close as moot is the owner's call."  # 8b0e

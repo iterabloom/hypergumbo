@@ -26,14 +26,14 @@ not threaded through them: it is INSTALLED here, as the process's one active
 :class:`Declaration`, and ``classify_test_file`` consults it after its path
 rules. Every installer restores what it found when its unit of work ends:
 
-- ``cli.run_survey`` (an analysis) from the project config, for the run;
+- ``commands.survey.run_survey`` (an analysis) from the project config, for the run;
 - ``survey_io.reading_substrate`` (a library caller, script or test reading a
   saved map) from the map's ``supply_chain_summary.declared_test_inputs``,
   for its ``with`` block;
-- ``cli._load_command_substrate`` (every CLI command that reads a saved map)
-  from the map, for the rest of the command; each such command is
-  decorated with ``cli._restores_declaration``, which restores on return
-  whoever called it (a gate test checks the pairing);
+- ``commands.substrate._load_command_substrate`` (every CLI command that reads
+  a saved map) from the map, for the rest of the command; each such command is
+  decorated with ``commands.substrate._restores_declaration``, which restores
+  on return whoever called it (a gate test checks the pairing);
 - ``sketch.generate_sketch`` from the map it summarises, for the sketch.
 
 ``survey_io.load_substrate`` itself installs nothing. The test trees'

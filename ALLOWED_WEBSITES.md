@@ -211,9 +211,34 @@
 # rustup-init (at a pinned version, checked against a pinned SHA-256) and the
 # toolchain rustup then fetches come from here (owner approval 2026-12-16).
 # SCOPE LIMIT, stated rather than left implicit: read-only GET of rustup and
-# Rust toolchain releases. Crates a project depends on come from other hosts,
-# which are not added here.
+# Rust toolchain releases. Crates a project depends on come from the two
+# hosts below.
 - static.rust-lang.org
+# The crates.io registry as Cargo reads it. RATIONALE: the rust-analyzer
+# backend does not read source alone. It loads the workspace through Cargo,
+# which resolves the project's declared dependencies against the registry
+# index and downloads each crate before the type checker can name a callee
+# in it. Without these two hosts every Rust repository with a dependency
+# gives no type-backend result. Needed for the per-language count of calls
+# the map cannot place, on the Rust repositories of the measurement set
+# (owner approval 2026-12-26: "you can add any allowlist entries needed. I
+# approve", after agreeing that rust-analyzer and scip-java may run
+# repository builds on this machine).
+#   index.crates.io    the sparse registry index (Cargo's default protocol)
+#   static.crates.io   the crate files the index points at
+# SCOPE LIMIT, stated rather than left implicit: these two hosts, read-only
+# GET, for loading a repository under analysis. Loading a Rust workspace
+# RUNS that repository's build scripts and procedural macros, so it is done
+# only on repositories the owner has agreed to (the measurement set), never
+# as part of a default hypergumbo run on an unknown repository. Not listed,
+# on purpose: alternative registries a project may configure, and any host
+# a build script downloads from; a load that asks for one stops there, and
+# the host goes back to the owner with what asked for it. A git dependency
+# is fetched from its own host and succeeds only if that host is listed
+# (github.com is). The two names were written from Cargo's documentation of
+# the sparse protocol and were not opened before this entry existed.
+- index.crates.io
+- static.crates.io
 # JVM builds, for a Java / Kotlin / Scala type-checker backend through
 # scip-java (WI-sopab). RATIONALE: scip-java does not read source alone. It
 # runs the project's own Maven or Gradle build with a compiler plugin, so it
@@ -271,6 +296,12 @@
 #   https://services.gradle.org/distributions/<file>
 #     -> https://github.com/gradle/gradle-distributions/releases/download/...
 #     -> https://release-assets.githubusercontent.com/... (a signed URL)
+#   https://github.com/leanprover/lean4/releases/download/<tag>/<file>
+#   https://github.com/leanprover/elan/releases/download/<tag>/<file>
+#   https://github.com/leanprover-community/static-curl/releases/download/<tag>/<file>
+#     -> https://release-assets.githubusercontent.com/... (a signed URL)
+#   (owner, 2026-12-28: the Lean toolchain, its installer, and the curl
+#   build Mathlib's cache tool fetches; see "The Lean toolchain" below)
 # HOW IT IS KEPT, since a host entry alone cannot say "only by this route":
 # the download is made by hand, one hop at a time with redirects not
 # followed automatically, and stops if a hop is not the one written above;
@@ -285,6 +316,72 @@
 # follows a redirect to any host it finds as such a bullet, and this host is
 # not to be followed by it (tests/test_ci_debug_actions.py checks that).
 - (by the routes named above only) release-assets.githubusercontent.com
+# The Go toolchain and module hosts, for a Go type-checker backend through
+# scip-go. RATIONALE: Go is the one language of the measurement set with a
+# large share of calls the map cannot place and no type backend (every one a
+# method call on a receiver whose type the syntax analyzer does not know).
+# scip-go does not read source alone: it is built with the Go toolchain
+# (`go install github.com/scip-code/scip-go/cmd/scip-go@<version>`), and it
+# loads the packages of the repository under analysis, which resolves that
+# repository's declared module dependencies (owner approval 2026-12-27: "you
+# should plan to build the Go backend ... I approve the needed URLs").
+#   go.dev             the Go release files (`https://go.dev/dl/<file>`) and
+#                      the list of releases with their SHA-256
+#                      (`https://go.dev/dl/?mode=json`)
+#   dl.google.com      where go.dev sends a release download (`/go/<file>`).
+#                      Already listed above for Google's Maven repository;
+#                      this adds that one path.
+#   proxy.golang.org   the Go module proxy: scip-go's own source and
+#                      dependencies, and the modules a repository under
+#                      analysis requires
+#   sum.golang.org     the checksum database the `go` command verifies each
+#                      module against
+# SCOPE LIMIT, stated rather than left implicit: these hosts exactly,
+# read-only GET, to install the Go toolchain and scip-go and to load a
+# repository under analysis. The toolchain tarball is checked against the
+# SHA-256 go.dev publishes for it. Loading a Go module downloads the modules
+# it requires and, for a package that uses cgo, may run the C compiler and
+# pkg-config; it runs no script of the repository's, and `go generate` is
+# never run. Not listed, on
+# purpose: a private or alternative module proxy a repository configures
+# (GOPROXY, GOPRIVATE, GONOSUMDB), a version-control host a module is fetched
+# from directly when the proxy does not have it (succeeds only if that host
+# is listed; github.com is), and storage.googleapis.com. The host names were
+# written from Go's and scip-go's documentation before any could be opened:
+# a download that is redirected to a host not listed here stops there, and
+# the host goes back to the owner with what asked for it.
+- go.dev
+- proxy.golang.org
+- sum.golang.org
+
+# The Lean toolchain, for a machine-checked model of hypergumbo-social's
+# three invariants (a community row never makes a verdict cleaner; a rounded
+# count never hides a lost true finding; a refused key changes nothing a
+# reader sees). Owner approval 2026-12-28: "you have my go-ahead to do that
+# and add official lean websites to the allow list"; "you can include
+# mathlib and the github fallback too".
+#   lean-lang.org                  Lean's own site: install instructions and
+#                                  the language reference
+#   release.lean-lang.org          the release index elan reads (elan's
+#                                  source, src/elan-dist/src/manifestation.rs)
+#   cache.mathlib.org              Mathlib's prebuilt-olean cache (mathlib4,
+#                                  Cache/Infra.lean, publicCacheEndpoint)
+#   leanprover-community.github.io Mathlib's documentation
+# The toolchain archive and elan themselves are GitHub release assets of
+# leanprover/lean4 and leanprover/elan: github.com is listed above, and the
+# last hop is in the release-assets carve-out above, kept as that carve-out
+# says (by hand, one hop at a time, checksum checked).
+# SCOPE LIMIT: read-only GET, to install one pinned Lean toolchain on the
+# development machine and, if the model comes to need it, Mathlib with its
+# cache. CI installs none of it. The host names were read from elan's and
+# Mathlib's own source on raw.githubusercontent.com before any could be
+# opened: a download that is redirected to a host not listed here stops
+# there, and the host goes back to the owner with what asked for it
+# (cache.mathlib.org may hand a request on to a storage host).
+- lean-lang.org
+- release.lean-lang.org
+- cache.mathlib.org
+- leanprover-community.github.io
 
 ## Security advisories / CVEs
 - osv.dev

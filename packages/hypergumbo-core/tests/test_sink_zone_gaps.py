@@ -57,7 +57,9 @@ def _verdict(verdict: str = "confirmed") -> ClaimVerdict:
 def test_the_shipped_zones_and_their_unreached_shapes() -> None:
     zones = shipped_non_boundary_sink_zones()
     assert set(zones) == {"code_execution", "dom_injection"}
-    assert any("new Function" in s for s in zones["code_execution"]["javascript"])
+    assert any("setTimeout" in s for s in zones["code_execution"]["javascript"])
+    # A construction is an edge: ``new Function(code)`` is a sink row, not a gap.
+    assert not any("new Function" in s for s in zones["code_execution"]["javascript"])
     assert any("innerHTML" in s for s in zones["dom_injection"]["typescript"])
     assert "python" not in zones["code_execution"]
 
@@ -112,12 +114,12 @@ def test_an_uncovered_language_withholds_a_clean_verdict() -> None:
 
 def test_an_unreached_shape_qualifies_a_clean_verdict() -> None:
     gap = SinkZoneGap(zone="code_execution", uncovered_languages=(),
-                      unreached_shapes=(("javascript", ("new Function(s)",)),))
+                      unreached_shapes=(("javascript", ("setTimeout(s)",)),))
     out = _apply_sink_zone_gap(_verdict(), gap)
     assert out.verdict == "confirmed_with_caveats"
     (caveat,) = out.caveats
     assert caveat["kind"] == CAVEAT_UNREACHED_SINK_SHAPES
-    assert caveat["entries"] == ["javascript: new Function(s)"]
+    assert caveat["entries"] == ["javascript: setTimeout(s)"]
     assert caveat["zone"] == "code_execution"
 
 

@@ -1,0 +1,21 @@
+- op: create  # e0d3
+  at: '2026-12-24T20:14:38Z'  # e0d3
+  by: agent  # e0d3
+  actor: jgstern_agent  # e0d3
+  clock: 1  # e0d3
+  nonce: e0d3  # e0d3
+  data:  # e0d3
+    kind: work_item  # e0d3
+    title: "go: building a type (new(T), a composite literal, a var, make) emits no edge to the type, and a conversion T(x) emits a calls edge"  # e0d3
+    status: todo_hard  # e0d3
+    priority: 3  # e0d3
+    parent:  # e0d3
+    tags:  # e0d3
+    - analysis_quality  # e0d3
+    - go  # e0d3
+    isbefore: []  # e0d3
+    duplicate_of: []  # e0d3
+    not_duplicate_of: []  # e0d3
+    pr_ref:  # e0d3
+    description: "PURPOSE\nIn Go a type is tied to the code that builds it by no edge, so a consumer that reads the edges into a type finds none from the functions that build it. The effect on dead-code-maybe and on slices was NOT measured.\n\nREPRO (dev 1a305ce48, re-run 2026-12-24; `hypergumbo --backend tree-sitter survey . --include-docs --out S.json` on a folder holding this a.go; edges read from S.json)\n  package a\n  type Thing struct{ n int }\n  type Other struct{ t Thing }\n  func byNew() *Thing              { return new(Thing) }\n  func byAddrLiteral() *Thing      { return &Thing{n: 1} }\n  func byLiteral() Thing           { return Thing{n: 2} }\n  func byVar() Thing               { var t Thing; return t }\n  func byMake() []Thing            { return make([]Thing, 0) }\n  func bySliceLiteral() []Thing    { return []Thing{{n: 3}} }\n  func byConversion(o Other) Thing { return Thing(o.t) }\nEdges into the node Thing, `contains` aside: one, from byConversion, of type `calls` (a conversion is not a call). None from the other six functions.\n\nMECHANISM\nNot read in the analyzer: this item states what the survey holds. The Go analyzer emits no `instantiates` (or `references`) edge for a composite literal, `&T{}`, `new(T)`, a `var` of the type, `make` of a slice of it or a slice literal of it, and records a conversion as a call.\n\nEXTENT\nThe seven forms above, same file. Recorded on WI-visol, NOT re-run today: viper.go, where the struct Viper built by `v := new(Viper)` at line 159 has no edge into it from its own file. NOT CHECKED: a type of another file or package (pkg.T{}), a generic instantiation, a struct embedded in another, map and channel types, the scip backends, and how many sites each form has on a real repository. Related, not the same mechanism: WI-ravav (a function VALUE emits a calls edge).\n\nCLOSE WHEN: on the probe file each of new(T), &T{}, T{} has a resolved `instantiates` edge from its function to Thing and the conversion is no `calls` edge, with a ruling recorded here on var, make and slice literals (an edge, or stated as not one), and the count of new edges is measured on one Go repository.\n\nMoved from WI-visol at the owner's word (2026-12-24). Not queued."  # e0d3
+    fields: {}  # e0d3

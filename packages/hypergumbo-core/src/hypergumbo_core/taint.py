@@ -60,6 +60,12 @@ collapse below then decide it exactly as they decide a direct read. The
 finding's ``source_returned_by`` names the functions the value came back
 through.
 
+A source row declaring ``start_at: callee`` names an entry point, not a value
+some call returns: both propagators start its BFS at the named function itself,
+and it is never lifted into a caller. When no call edge reaches that function,
+:func:`_uncalled_callee_seeds` still mints the source, provided the function
+makes a taint-carrying call of its own.
+
 A request handler's request PARAMETER is a source with no call edge at all
 (WI-sosov). :func:`parameter_seeds` mints a :class:`ParameterSeed` for each
 ``request_ingress`` entry whose kind has a framework contract
@@ -87,10 +93,11 @@ source_boundary, analysis_method, resource_naming_only, trusted_sink)`` (the
 last two because the consumer excludes on them, WI-gajir) — and the group's
 primitive names, sink symbols, sink call sites and ``sink_carriers``, its
 sanitizer credits (``sanitized_by``, ``sanitized_by_user_supplied``,
-``withheld_sanitizers``), its ``walk_verdict_values`` / ``walk_blocked_by_values``
-and its ``source_returned_by`` are unioned and carried as sorted tuples beside
-``collapsed_flow_count``; every other scalar is the first member's. ``ddg``
-findings pass through unchanged, since the walk earned their per-pair claim.
+``withheld_sanitizers``), its ``walk_verdict_values`` / ``walk_blocked_by_values``,
+its ``source_returned_by`` and its ``source_parameters`` are unioned and carried
+as sorted tuples beside ``collapsed_flow_count``; every other scalar is the first
+member's. ``ddg`` findings pass through unchanged, since the walk earned their
+per-pair claim.
 
 :func:`find_unfollowed_escapes` runs the same §3a walk with a different target
 set: the source function's call lines an analyzer stamped
@@ -172,15 +179,20 @@ module, or project-local catalogs provided via ``--taint-sources``, etc.
 Built-in I/O sinks are derived automatically from ``io_primitives/*.yaml``
 — every write-side IO primitive becomes an ``untrusted`` sink in a zone
 determined by its boundary category (see :data:`AUTO_SINK_ZONE_MAP` below);
-``taint_sinks/`` ships only ADR-0060's non-boundary sinks (below).
-Project-local sink overrides flow through the ``--taint-sinks`` CLI flag.
+the top level of ``taint_sinks/`` ships only ADR-0060's non-boundary sinks
+(below). Project-local sink overrides flow through the ``--taint-sinks`` CLI
+flag. Opt-in overlays, each for one code base's conventions, sit one level down
+in ``taint_sources/overlays/`` and ``taint_sinks/overlays/``: the default load
+never reads them, and ``--taint-overlay NAME`` loads one
+(:func:`shipped_taint_overlay_paths`).
 
 Built-in sources are auto-derived the same way: every primitive whose
 boundary is a key of :data:`AUTO_SOURCE_LABEL_MAP` (``env_read``,
 ``host_info_read``, ``net_recv``, ``ipc_recv``, ``db_read``,
 ``navigation_read``, ``command_line_read``) becomes a source
-carrying that label and its ``source_boundary``; ``taint_sources/`` adds only
-the labels no boundary implies (``plaintext``, ``key_material``). The entry
+carrying that label and its ``source_boundary``; the top level of
+``taint_sources/`` adds only the labels no boundary implies (``plaintext``,
+``key_material``). The entry
 point end-users hit is :func:`load_full_taint_catalog`, which stacks
 io_primitives-derived entries, the built-in YAML (``taint_sources/``,
 ``taint_sanitizers/``, and ``taint_sinks/`` for ADR-0060's non-boundary sinks:
@@ -249,7 +261,12 @@ from .io_boundary import (
     target_kinds_cross_no_boundary,
 )
 from .ir import symbol_name_slot, symbol_path_slot, target_module_slot
-from .yaml_catalogs import CatalogueError, read_catalogue_yaml, reject_unknown_keys
+from .yaml_catalogs import (
+    CatalogueError,
+    read_catalogue_yaml,
+    reject_unknown_keys,
+    unquoted_if_community,
+)
 
 if TYPE_CHECKING:
     from .cfg import DdgEdge, DefinitionExposure
@@ -2033,64 +2050,66 @@ def _load_source_yaml(path: Path) -> tuple[str, dict[str, list[TaintSource]]]:
     Returns (taint_label, per-language dict of TaintSource entries).
     """
     data = _safe_load_catalog_yaml(path, "sources", dict)
-    _reject_unknown_catalog_keys(data, _SOURCE_FILE_KEYS, path, "top-level")
-    label = _scalar_field(
-        data.get("taint_label", "unknown"), str, "a string", path, "taint_label")
-    sources_by_lang: dict[str, list[TaintSource]] = {}
+    with unquoted_if_community(
+            path, data, what="taint catalog", error=TaintCatalogError):
+        _reject_unknown_catalog_keys(data, _SOURCE_FILE_KEYS, path, "top-level")
+        label = _scalar_field(
+            data.get("taint_label", "unknown"), str, "a string", path, "taint_label")
+        sources_by_lang: dict[str, list[TaintSource]] = {}
 
-    for lang, entries in (data.get("sources") or {}).items():
-        lang_sources: list[TaintSource] = []
-        rows = _list_field(entries, object, "", path, f"sources.{lang}")
-        for index, entry in enumerate(rows):
-            if not isinstance(entry, dict):
-                continue
-            where = f"sources.{lang}[{index}]"
-            _reject_unknown_catalog_keys(
-                entry, _SOURCE_ENTRY_KEYS, path, f"sources.{lang} entry")
-            module = _scalar_field(
-                entry.get("module", ""), str, "a string", path, f"{where}.module")
-            return_tainted = _scalar_field(
-                entry.get("return_tainted", True), bool, "true or false", path,
-                f"{where}.return_tainted")
-            arg_tainted = tuple(_list_field(
-                entry.get("argument_tainted", []), int, "an integer", path,
-                f"{where}.argument_tainted"))
-            functions = _list_field(
-                entry.get("functions", []), str, "a string", path,
-                f"{where}.functions")
-            methods = _list_field(
-                entry.get("methods", []), str, "a string", path,
-                f"{where}.methods")
-            start_at = entry.get("start_at", "caller")
-            if start_at not in {"caller", "callee"}:
-                raise TaintCatalogError(
-                    f"Invalid start_at={start_at!r} in {path}; "
-                    f"must be 'caller' or 'callee'."
-                )
+        for lang, entries in (data.get("sources") or {}).items():
+            lang_sources: list[TaintSource] = []
+            rows = _list_field(entries, object, "", path, f"sources.{lang}")
+            for index, entry in enumerate(rows):
+                if not isinstance(entry, dict):
+                    continue
+                where = f"sources.{lang}[{index}]"
+                _reject_unknown_catalog_keys(
+                    entry, _SOURCE_ENTRY_KEYS, path, f"sources.{lang} entry")
+                module = _scalar_field(
+                    entry.get("module", ""), str, "a string", path, f"{where}.module")
+                return_tainted = _scalar_field(
+                    entry.get("return_tainted", True), bool, "true or false", path,
+                    f"{where}.return_tainted")
+                arg_tainted = tuple(_list_field(
+                    entry.get("argument_tainted", []), int, "an integer", path,
+                    f"{where}.argument_tainted"))
+                functions = _list_field(
+                    entry.get("functions", []), str, "a string", path,
+                    f"{where}.functions")
+                methods = _list_field(
+                    entry.get("methods", []), str, "a string", path,
+                    f"{where}.methods")
+                start_at = entry.get("start_at", "caller")
+                if start_at not in {"caller", "callee"}:
+                    raise TaintCatalogError(
+                        f"Invalid start_at={start_at!r} in {path}; "
+                        f"must be 'caller' or 'callee'."
+                    )
 
-            for func_name in functions:
-                lang_sources.append(TaintSource(
-                    taint_label=label,
-                    module=module,
-                    name=func_name,
-                    kind=KIND_FUNCTION,
-                    return_tainted=return_tainted,
-                    argument_tainted=arg_tainted,
-                    start_at=start_at,
-                ))
-            for method_name in methods:
-                lang_sources.append(TaintSource(
-                    taint_label=label,
-                    module=module,
-                    name=method_name,
-                    kind=KIND_METHOD,
-                    return_tainted=return_tainted,
-                    argument_tainted=arg_tainted,
-                    start_at=start_at,
-                ))
-        sources_by_lang[lang] = lang_sources
+                for func_name in functions:
+                    lang_sources.append(TaintSource(
+                        taint_label=label,
+                        module=module,
+                        name=func_name,
+                        kind=KIND_FUNCTION,
+                        return_tainted=return_tainted,
+                        argument_tainted=arg_tainted,
+                        start_at=start_at,
+                    ))
+                for method_name in methods:
+                    lang_sources.append(TaintSource(
+                        taint_label=label,
+                        module=module,
+                        name=method_name,
+                        kind=KIND_METHOD,
+                        return_tainted=return_tainted,
+                        argument_tainted=arg_tainted,
+                        start_at=start_at,
+                    ))
+            sources_by_lang[lang] = lang_sources
 
-    return label, sources_by_lang
+        return label, sources_by_lang
 
 
 def _load_sink_yaml(path: Path) -> dict[str, list[TaintSink]]:
@@ -2099,49 +2118,51 @@ def _load_sink_yaml(path: Path) -> dict[str, list[TaintSink]]:
     Returns dict mapping language → list of TaintSink entries.
     """
     data = _safe_load_catalog_yaml(path, "sinks", dict)
-    _reject_unknown_catalog_keys(data, _SINK_FILE_KEYS, path, "top-level")
-    zone = _scalar_field(data.get("zone", "unknown"), str, "a string", path, "zone")
-    trust_level = _scalar_field(
-        data.get("trust_level", "unknown"), str, "a string", path, "trust_level")
-    sinks_by_lang: dict[str, list[TaintSink]] = {}
+    with unquoted_if_community(
+            path, data, what="taint catalog", error=TaintCatalogError):
+        _reject_unknown_catalog_keys(data, _SINK_FILE_KEYS, path, "top-level")
+        zone = _scalar_field(data.get("zone", "unknown"), str, "a string", path, "zone")
+        trust_level = _scalar_field(
+            data.get("trust_level", "unknown"), str, "a string", path, "trust_level")
+        sinks_by_lang: dict[str, list[TaintSink]] = {}
 
-    for lang, entries in (data.get("sinks") or {}).items():
-        lang_sinks: list[TaintSink] = []
-        rows = _list_field(entries, object, "", path, f"sinks.{lang}")
-        for index, entry in enumerate(rows):
-            if not isinstance(entry, dict):
-                continue
-            where = f"sinks.{lang}[{index}]"
-            _reject_unknown_catalog_keys(
-                entry, _SINK_ENTRY_KEYS, path, f"sinks.{lang} entry")
-            module = _scalar_field(
-                entry.get("module", ""), str, "a string", path, f"{where}.module")
-            functions = _list_field(
-                entry.get("functions", []), str, "a string", path,
-                f"{where}.functions")
-            methods = _list_field(
-                entry.get("methods", []), str, "a string", path,
-                f"{where}.methods")
+        for lang, entries in (data.get("sinks") or {}).items():
+            lang_sinks: list[TaintSink] = []
+            rows = _list_field(entries, object, "", path, f"sinks.{lang}")
+            for index, entry in enumerate(rows):
+                if not isinstance(entry, dict):
+                    continue
+                where = f"sinks.{lang}[{index}]"
+                _reject_unknown_catalog_keys(
+                    entry, _SINK_ENTRY_KEYS, path, f"sinks.{lang} entry")
+                module = _scalar_field(
+                    entry.get("module", ""), str, "a string", path, f"{where}.module")
+                functions = _list_field(
+                    entry.get("functions", []), str, "a string", path,
+                    f"{where}.functions")
+                methods = _list_field(
+                    entry.get("methods", []), str, "a string", path,
+                    f"{where}.methods")
 
-            for func_name in functions:
-                lang_sinks.append(TaintSink(
-                    zone=zone,
-                    trust_level=trust_level,
-                    module=module,
-                    name=func_name,
-                    kind=KIND_FUNCTION,
-                ))
-            for method_name in methods:
-                lang_sinks.append(TaintSink(
-                    zone=zone,
-                    trust_level=trust_level,
-                    module=module,
-                    name=method_name,
-                    kind=KIND_METHOD,
-                ))
-        sinks_by_lang[lang] = lang_sinks
+                for func_name in functions:
+                    lang_sinks.append(TaintSink(
+                        zone=zone,
+                        trust_level=trust_level,
+                        module=module,
+                        name=func_name,
+                        kind=KIND_FUNCTION,
+                    ))
+                for method_name in methods:
+                    lang_sinks.append(TaintSink(
+                        zone=zone,
+                        trust_level=trust_level,
+                        module=module,
+                        name=method_name,
+                        kind=KIND_METHOD,
+                    ))
+            sinks_by_lang[lang] = lang_sinks
 
-    return sinks_by_lang
+        return sinks_by_lang
 
 
 def _load_sanitizer_yaml(path: Path) -> dict[str, list[TaintSanitizer]]:
@@ -2150,41 +2171,43 @@ def _load_sanitizer_yaml(path: Path) -> dict[str, list[TaintSanitizer]]:
     Returns dict mapping language → list of TaintSanitizer entries.
     """
     data = _safe_load_catalog_yaml(path, "transforms", list)
-    _reject_unknown_catalog_keys(data, _SANITIZER_FILE_KEYS, path, "top-level")
-    sanitizers_by_lang: dict[str, list[TaintSanitizer]] = {}
+    with unquoted_if_community(
+            path, data, what="taint catalog", error=TaintCatalogError):
+        _reject_unknown_catalog_keys(data, _SANITIZER_FILE_KEYS, path, "top-level")
+        sanitizers_by_lang: dict[str, list[TaintSanitizer]] = {}
 
-    for index, transform in enumerate(data.get("transforms") or []):
-        where = f"transforms[{index}]"
-        if not isinstance(transform, dict):
-            raise _shape_error(path, where, "a mapping", transform)
-        _reject_unknown_catalog_keys(
-            transform, _SANITIZER_ENTRY_KEYS, path, "transforms entry")
-        input_taint = _scalar_field(
-            transform.get("input_taint", "unknown"), str, "a string", path,
-            f"{where}.input_taint")
-        output_taint = _scalar_field(
-            transform.get("output_taint", "unknown"), str, "a string", path,
-            f"{where}.output_taint")
-        functions = transform.get("functions", {})
-        if functions is None:
-            functions = {}
-        if not isinstance(functions, dict):
-            raise _shape_error(
-                path, f"{where}.functions", "a mapping of language to names",
-                functions)
+        for index, transform in enumerate(data.get("transforms") or []):
+            where = f"transforms[{index}]"
+            if not isinstance(transform, dict):
+                raise _shape_error(path, where, "a mapping", transform)
+            _reject_unknown_catalog_keys(
+                transform, _SANITIZER_ENTRY_KEYS, path, "transforms entry")
+            input_taint = _scalar_field(
+                transform.get("input_taint", "unknown"), str, "a string", path,
+                f"{where}.input_taint")
+            output_taint = _scalar_field(
+                transform.get("output_taint", "unknown"), str, "a string", path,
+                f"{where}.output_taint")
+            functions = transform.get("functions", {})
+            if functions is None:
+                functions = {}
+            if not isinstance(functions, dict):
+                raise _shape_error(
+                    path, f"{where}.functions", "a mapping of language to names",
+                    functions)
 
-        for lang, func_names in functions.items():
-            lang_sans = sanitizers_by_lang.setdefault(lang, [])
-            for func_name in _list_field(
-                func_names, str, "a string", path, f"{where}.functions.{lang}",
-            ):
-                lang_sans.append(TaintSanitizer(
-                    input_taint=input_taint,
-                    output_taint=output_taint,
-                    qualified_name=func_name,
-                ))
+            for lang, func_names in functions.items():
+                lang_sans = sanitizers_by_lang.setdefault(lang, [])
+                for func_name in _list_field(
+                    func_names, str, "a string", path, f"{where}.functions.{lang}",
+                ):
+                    lang_sans.append(TaintSanitizer(
+                        input_taint=input_taint,
+                        output_taint=output_taint,
+                        qualified_name=func_name,
+                    ))
 
-    return sanitizers_by_lang
+        return sanitizers_by_lang
 
 
 def load_taint_catalog(
@@ -2425,8 +2448,8 @@ def _derive_auto_imports_from_io_primitives(
         # actually read — so bucketing by the catalogue's own name would feed
         # typescript's rows to javascript and leave typescript empty.
         #
-        # The boundary arm does the same: ``cli.py`` keys ``catalogs`` under
-        # both names.
+        # The boundary arm does the same: ``commands/io_catalogs.py`` keys
+        # ``catalogs`` under both names.
         lang = language
         ambiguous_by_lang[lang] = (
             ambiguous_by_lang.get(lang, frozenset()) | catalog.ambiguous_names
@@ -2467,6 +2490,11 @@ def _derive_auto_imports_from_io_primitives(
                 target_kind_fallback.get(key) == prim.boundary
                 and not prim.requires_target_kind
             )
+            if prim.requires_argument_count is not None:
+                # A row that depends on how many arguments the call writes
+                # derives nothing here: this matcher reads no argument
+                # count, and would fire on every call of the name.
+                continue
             if prim.boundary in AUTO_SOURCE_LABEL_MAP:
                 sources_by_lang[lang].append(TaintSource(
                     taint_label=AUTO_SOURCE_LABEL_MAP[prim.boundary],
@@ -3140,6 +3168,21 @@ def split_community_files(
     return yours, community
 
 
+def _token_twins(entries: "Sequence[TEntry]", tokens: "Mapping[str, str]") -> "list[TEntry]":
+    """For each source or sink owned by a type in ``tokens`` (type name ->
+    token), the same entry under the token: ``zzlib.Handle.read`` gives
+    ``<token>.read``. Empty when no type is hidden."""
+    twins: "list[TEntry]" = []
+    for entry in entries if tokens else ():
+        qualified = entry.qualified_name
+        for name, token in tokens.items():
+            if qualified.startswith(name + "."):
+                owner, _dot, member = (token + qualified[len(name):]).rpartition(".")
+                twins.append(replace(entry, module=owner, name=member))
+                break
+    return twins
+
+
 def load_builtin_taint_catalog(
     io_overlay_paths: "Sequence[Path] | None" = None,
     include_community: bool = True,
@@ -3206,20 +3249,33 @@ def load_builtin_taint_catalog(
     # built-in or auto-derived entry already holds is dropped, never the
     # other way round, and nothing it drops is a displacement worth
     # disclosing -- the vouched row stayed.
+    #
+    # A ROW KEYED BY A TYPE THE ANALYZERS ONLY SEE AS A TOKEN is also
+    # registered under the token (``library_signatures``, "A TYPE NAME ONLY A
+    # PULLED FILE GIVES"): the call's node names the token, so the row as
+    # written would match nothing, and for a source or a sink that is a
+    # finding lost without a word.
+    from .library_signatures import hidden_type_tokens
     community = load_taint_catalog(*community_paths)
     user_catalog._sources, _ = _merge_with_user_override(
-        {lang: [replace(src, community=True) for src in srcs]
+        {lang: [replace(src, community=True) for src in
+                (*srcs, *_token_twins(srcs, hidden_type_tokens(lang)))]
          for lang, srcs in community._sources.items()},
         user_catalog._sources,
     )
     user_catalog._sinks, _ = _merge_with_user_override(
-        {lang: [replace(sink, community=True) for sink in sinks]
+        {lang: [replace(sink, community=True) for sink in
+                (*sinks, *_token_twins(sinks, hidden_type_tokens(lang)))]
          for lang, sinks in community._sinks.items()},
         user_catalog._sinks,
     )
     for lang, sans in community._sanitizers.items():
+        tokens = hidden_type_tokens(lang)
+        twins = [replace(san, qualified_name=token + san.qualified_name[len(name):])
+                 for san in sans for name, token in tokens.items()
+                 if san.qualified_name.startswith(name + ".")]
         user_catalog._sanitizers.setdefault(lang, []).extend(
-            replace(san, community=True) for san in sans
+            replace(san, community=True) for san in (*sans, *twins)
         )
     # WI-razol: carry the io_primitives ambiguous_names onto the catalog so
     # match_source / match_sink disambiguate exactly as io-boundaries does.
@@ -5034,7 +5090,7 @@ def io_primitive_names(catalog: "IoBoundaryCatalog") -> frozenset[str]:
     The set INV-fumod's inheritance rule and the return lift both test a
     callee against: one derivation, so the two cannot disagree about what is
     an I/O boundary. verify-claims hands each walk the names of the catalogue
-    the run resolved (``cli._resolve_io_catalogs``: user channel, config,
+    the run resolved (``commands.io_catalogs._resolve_io_catalogs``: user channel, config,
     claims file, ``--io-primitives``, the community rows unless
     ``--no-default-overlays``), so a user-overlay primitive is a boundary here
     as it is to io-boundaries (WI-tobit).
@@ -7501,7 +7557,7 @@ def propagate_taint_ddg(
             # and did not confirm" (``ddg_mixed``) and "no reaching-def data
             # existed, so no walk was possible" (``structural``) are different
             # facts. The choice of propagator is made once for the whole repo
-            # (``cli.py``: ``if ddg_edges:``), so labelling by propagator
+            # (``commands/verify_claims.py``: ``if ddg_edges:``), so labelling by propagator
             # would make a JavaScript flow ``ddg_mixed`` or ``structural``
             # depending on whether the repo also held a Python file. Deciding
             # it here, on whether the DDG actually covered the source

@@ -11,8 +11,9 @@ from tree-sitter-language-pack. Single-pass analysis (no cross-file resolution
 needed — gitignore files are self-contained).
 
 1. extract_symbols_from_file: walks AST to find pattern nodes, categorizes them
-2. _find_source_files: overridden because find_files uses glob patterns but
-   the root .gitignore may not match the standard discovery path
+2. _find_source_files: overridden to add the root .gitignore when find_files
+   leaves it out (excluded by a pattern, ignored by git, or over the
+   file-size cap)
 
 Symbols Extracted
 -----------------

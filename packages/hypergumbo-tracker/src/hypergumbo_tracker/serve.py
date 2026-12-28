@@ -3,7 +3,7 @@
 
 Provides an HTTP server bound to 127.0.0.1 with a ``/health`` endpoint and
 REST API routes for TrackerSet operations (list, get, ready, add, update,
-discuss). External access is routed through Tor onion service or native
+discuss). External access is routed through an onion service or native
 iOS/macOS app; the server never binds to 0.0.0.0.
 
 How It Works
@@ -50,7 +50,7 @@ Why This Design
   state_snapshot / command / result / event / error protocol shipped in WI-fakud).
 - uvicorn is the standard ASGI server for Starlette.
 - PID file is simpler than systemd socket activation for the MVP.
-- Binding to 127.0.0.1 only is a security requirement: Tor and the native
+- Binding to 127.0.0.1 only is a security requirement: the onion router and the native
   app handle external routing (ADR-0019 Part A).
 """
 from __future__ import annotations

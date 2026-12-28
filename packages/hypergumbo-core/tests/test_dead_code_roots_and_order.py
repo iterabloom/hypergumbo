@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/commands/dead_code.py, packages/hypergumbo-core/src/hypergumbo_core/commands/dead_code_evidence.py
 # covers: packages/hypergumbo-core/src/hypergumbo_core/dead_code_structure.py
 """``dead-code-maybe``: the structure of the candidate list (WI-jatob).
 
@@ -151,7 +151,7 @@ class TestWithheldCodeTakesWhatOnlyItReaches:
         out = _run(tmp_path, capsys, [api, seen, helper], [_edge(api, seen)])
         assert out["withheld_reached_from_withheld"] == []
         assert out["summary"]["withheld_reached_from_withheld"] == 0
-        assert out["schema_version"] == DEAD_CODE_MAYBE_SCHEMA_VERSION == "0.7.0"
+        assert out["schema_version"] == DEAD_CODE_MAYBE_SCHEMA_VERSION == "0.8.0"
 
     def test_below_a_group_with_no_call_evidence(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str],

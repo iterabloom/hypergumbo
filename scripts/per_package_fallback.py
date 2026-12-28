@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Per-package fallback for ``scripts/smart-test``'s test selection.
 
-CI runs each ``packages/<P>/`` in isolation, so the manifest sanity check
-in ``ci.yml`` requires at least one test under ``packages/<P>/tests/``
-whenever any source file under ``packages/<P>/src/`` is changed.
-``hypergumbo slice --files`` resolves tests via transitive imports, so
-when the only changed source for package ``P`` is ``__init__.py`` and no
-test in ``packages/P/tests/`` imports ``__init__`` directly, the slice
-correctly reports zero matches — but the sanity check still expects
-≥1, and the merge is blocked. This recurs every release because
+The pull-request pipeline measures the coverage of the changed files from
+the tests the manifest lists. It does not check that every changed package
+has a test in the manifest. ``hypergumbo slice --files`` resolves tests via
+transitive imports, so when the only changed source for package ``P`` is
+``__init__.py`` and no test in ``packages/P/tests/`` imports ``__init__``
+directly, the slice correctly reports zero matches, and the changed file
+is then measured by no test: the pipeline warns that changed files were
+not exercised and gates nothing. This recurs every release because
 ``prepare-release`` bumps every package's ``__init__.py`` simultaneously.
 
 The fix is a per-package fallback layer applied after the slice: for any

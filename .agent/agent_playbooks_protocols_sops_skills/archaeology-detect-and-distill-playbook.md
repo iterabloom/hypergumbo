@@ -258,6 +258,12 @@ Sizes and yields to plan a round by, each from one round on this repository (202
   blocks (in 9 files) were new text. A round over those files (2026-12-20: 1,628 blocks, 4 groups)
   changed 41 blocks in 7 files and corrected 5 claims false about the code; the 0.5 count went
   171 to 170.
+- **A round over new text only:** 7 days and about 280 commits after the sixth round, 12 flagged
+  blocks (in 12 files) were new text, compared by block text so that text moved by a file split
+  does not count as new. A round over those files (2026-12-27: 340 blocks, 3 groups) changed 27
+  blocks in 10 files and corrected 28 claims false about the code; the 0.5 count went 181 to 175.
+  Its reviewers wrote helper scripts into one shared scratch directory and one overwrote
+  another's: give each reviewer a directory of its own in the brief.
 - **The scan** takes under 20 seconds on about 2,500 files.
 
 ## Appendix A. Helper listings

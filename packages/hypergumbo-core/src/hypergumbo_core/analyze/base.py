@@ -7,7 +7,7 @@ not each carry their own copy.
 
 Shared Components
 -----------------
-- **TreeSitterAnalyzer**: the analyzer base class itself, and the bulk of
+- **TreeSitterAnalyzer**: the analyzer base class itself, at the end of
   this module. It encapsulates the two-pass architecture every tree-sitter
   analyzer follows — Pass 1 extracts symbols per file, Pass 2 resolves calls
   and imports against the global symbol registry — plus grammar loading,
@@ -50,8 +50,9 @@ Shared Components
   After ``post_process``, ``claim_declaration_silence`` records why a run
   that read files emitted nothing: ``no_candidate_construct`` when Pass 1
   declared nothing, ``candidates_unresolved`` when post-processing dropped
-  what it declared; nine analyzers that override ``analyze()`` (c, csharp,
-  go, json_config, kotlin, latex, proto, ruby, vue) call the same helper.
+  what it declared; eight analyzers that override ``analyze()`` with their
+  own loop (csharp, go, json_config, kotlin, latex, proto, ruby, vue) call
+  the same helper.
   When the grammar is unavailable the run is returned skipped with
   ``skip_reason_code=DEPENDENCY_UNAVAILABLE``.
   Each file of each pass runs inside ``skipping_failed_file``: an exception
@@ -61,8 +62,23 @@ Shared Components
   naming the step, the exception and the innermost frame, and a line goes to
   stderr. A file whose Pass 1 raised adds no symbol and is counted skipped;
   one whose Pass 2 raised keeps its symbols and adds no edge or usage
-  context. Every analyzer with its own loop over files uses the same guard,
-  and ``failed_file_summary`` is the end-of-run stderr line naming them.
+  context. Most analyzers with their own loop over files use the same guard;
+  cmake, dockerfile, json_config, make, r_lang and xml_config catch what
+  their first pass raises themselves, with a reason that lacks the
+  ``analysis_error`` prefix, and gnuplot, manifest_targets and mermaid catch
+  only a failed read. ``failed_file_summary`` is the end-of-run stderr line
+  naming the files with an ``analysis_error`` record.
+  Either pass may share its files among forked workers (``forked_workers``)
+  when the subclass declares that it can: ``keeps_no_pass_state`` when it
+  keeps nothing of its own between files; else ``declares_pass1_state``
+  (with ``fresh_pass1_state`` and ``merge_pass1_state``) for Pass 1, and
+  ``declares_pass2_facts`` (with ``pass2_facts``, ``extract_file_edges`` and
+  ``merge_file_effects``) or ``pass2_file_tables`` for Pass 2. What a worker
+  leaves on ``self`` without declaring it is lost. Results are added in file
+  order, so the output is a serial run's. An analyzer with its own loop
+  shares its files through ``files_in_workers`` and ``file_outcome``
+  (``file_step`` and ``add_step`` for several steps per file) and sets
+  ``own_loop_in_workers``.
 - **AnalysisResult**: Universal result type returned by all analyzers
 - **FileAnalysis**: Intermediate per-file analysis result
 - **Tree-sitter helpers**: node_text (slices the source bytes),
@@ -183,12 +199,14 @@ Shared helpers
   ``cst_structure`` skeleton of one node or of a run of sibling nodes
   (``ShapeSource``), a skeleton without ``SHAPE_SKIP_TYPES``, punctuation
   or leaf text. ``stamp_shape_ids`` is the one per-file shape step:
-  the base loop calls it, and so does every analyzer that runs its own
-  loop over a ``FileAnalysis``; it never replaces a shape already set. An
-  analyzer whose grammar spells control flow as plain symbols (the Lisps,
-  Elixir, Wolfram) sets ``FileAnalysis.shape_keywords`` /
-  ``shape_keyword_heads`` / ``shape_keyword_casefold``, so a keyword in a
-  form's head position keeps its text in the skeleton.
+  the base loop calls it, and so does an analyzer whose own loop keeps its
+  nodes in a ``FileAnalysis`` (except ruby, which shapes each symbol by hand
+  as it makes it); it never replaces a shape already set. For a grammar that
+  spells control flow as plain symbols, the Clojure, Common Lisp, Elixir,
+  Racket, Scheme and Wolfram analyzers set ``FileAnalysis.shape_keywords``
+  and ``shape_keyword_heads`` (Common Lisp ``shape_keyword_casefold`` too),
+  so a keyword in a form's head position keeps its text in the skeleton;
+  the Fennel and Janet analyzers do not.
 - **Smaller helpers.** ``make_module_import_dst`` and
   ``make_manifest_target_dst`` build well-formed dst ids for ``imports``
   edges and manifest ``defines_target`` edges; ``visibility_from_modifiers``
@@ -1377,7 +1395,7 @@ def synthesize_file_anchors_for_node_bearing_paths(
     — no separate ``contains``-edge emission is needed here.
 
     SAFETY: these paths already carry content nodes, so they are already in the
-    Additional-Files exclusion set (``content_source_paths`` in cli.py) and minting their
+    Additional-Files exclusion set (``content_source_paths`` in commands/survey.py) and minting their
     anchors cannot empty that surface. Nodeless files (yaml/markdown/config files
     with zero nodes) are deliberately NOT anchored here;
     :func:`synthesize_file_anchors_for_paths` mints those for the candidates the

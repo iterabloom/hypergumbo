@@ -1,0 +1,20 @@
+- op: create  # 016f
+  at: '2026-12-27T19:56:04Z'  # 016f
+  by: agent  # 016f
+  actor: jgstern_agent  # 016f
+  clock: 1  # 016f
+  nonce: 016f  # 016f
+  data:  # 016f
+    kind: work_item  # 016f
+    title: "hypergumbo --help onto a full device exits 0 and prints nothing, where --version exits 74"  # 016f
+    status: todo_hard  # 016f
+    priority: 3  # 016f
+    parent:  # 016f
+    tags:  # 016f
+    - cli  # 016f
+    isbefore: []  # 016f
+    duplicate_of: []  # 016f
+    not_duplicate_of: []  # 016f
+    pr_ref:  # 016f
+    description: "FOUND by archaeology round 7 (reviewer group G03, 2026-12-27), re-run by me on dev 382d681eb (Python 3.12.3).\n\nREPRO:\n  hypergumbo --help > /dev/full; echo $?      -> 0, no help printed, nothing on stderr\n  hypergumbo --version > /dev/full; echo $?   -> 74, \"hypergumbo: the disk is full (ENOSPC)\"\n\nWHAT IS CLAIMED: the CHANGELOG and cli's safety net say a full disk is named as that and exits 74. The test file's own docstring (packages/hypergumbo-core/tests/test_cli_environment_failures.py, the block that starts \"The 120 is decided by the interpreter's shutdown\") records this case as NOT COVERED.\n\nA TEST WHOSE NAME SAYS MORE THAN IT SHOWS: test_help_onto_a_full_device_exits_74 in that file passes because its stand-in stream accepts every write and fails at the flush; the real command's help write to a full device ends in exit 0.\n\nNOT CHECKED: which write swallows the error (argparse's own print_help, or the parser class's broken-pipe handling, which may catch more than a broken pipe); subcommand help (`hypergumbo sketch --help > /dev/full`); Python versions other than 3.12.3.\n\nCLOSE WHEN: `hypergumbo --help > /dev/full` and one subcommand's `--help > /dev/full` exit 74 with the full-disk line, shown by a test that starts the real command as a process, or the changelog and the test's name are narrowed to what holds."  # 016f
+    fields: {}  # 016f

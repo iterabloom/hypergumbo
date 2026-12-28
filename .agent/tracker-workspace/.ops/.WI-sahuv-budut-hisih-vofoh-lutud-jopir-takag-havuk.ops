@@ -1,0 +1,43 @@
+- op: create  # 2de9
+  at: '2026-12-23T19:07:57Z'  # 2de9
+  by: agent  # 2de9
+  actor: jgstern_agent  # 2de9
+  clock: 1  # 2de9
+  nonce: 2de9  # 2de9
+  data:  # 2de9
+    kind: work_item  # 2de9
+    title: "split-suggest --input: a survey older than the file gives a report with no notice, even when definitions end past the file's end"  # 2de9
+    status: todo_hard  # 2de9
+    priority: 3  # 2de9
+    parent:  # 2de9
+    tags:  # 2de9
+    - refactoring_leads  # 2de9
+    - disclosure  # 2de9
+    isbefore: []  # 2de9
+    duplicate_of: []  # 2de9
+    not_duplicate_of: []  # 2de9
+    pr_ref:  # 2de9
+    description: "REPRO (dev ffcc7295e; ~/hg_wt_scratch/split_uat_1223b/synth/repo/; SV = the survey made before the change):\n- three_clusters.py (832 lines) cut to its first 100 lines: hypergumbo --backend tree-sitter split-suggest three_clusters.py --input SV -> rc 0, \"18 definitions in 792 lines -> 3 parts\", \"The file has 100 lines; 8 (8%) are outside every definition the survey records\". No notice.\n- The file deleted: rc 0, the same proposal, without the coverage sentence.\n- 300 comment lines added on top: rc 0, \"The file has 1,132 lines; 340 (30%) are outside every definition\". Every span is 300 lines off; no notice.\n\nMECHANISM. report.lines_in_definitions clips each span at the file's last line (its docstring names \"a survey older than the file\") and nothing reports that it clipped. A file that cannot be read gives null line counts and the proposal is printed all the same. The cached survey cannot meet this case: its key holds the state of the tree, so any edit makes the default lookup miss. Only --input can.\n\nEXTENT. split-suggest only. NOT CHECKED: the other read commands with --input; whether a survey records anything per file (a content hash, a line count) that would show the case where the file grew.\n\nCLOSE WHEN: when a unit ends past the file's last line, or the file is not there, the report says the survey does not match the file (the wording, and whether it refuses, are the owner's); the item's note states whether the grown-file case can be seen from what a survey records.\n\nFound by the second UAT of 2026-12-23 (WI-zufaj). Not queued."  # 2de9
+    fields: {}  # 2de9
+- op: discuss  # 487a
+  at: '2026-12-23T23:17:48Z'  # 487a
+  by: agent  # 487a
+  actor: jgstern_agent  # 487a
+  clock: 2  # 487a
+  nonce: 487a  # 487a
+  message: "THIRD TRIAL, 2026-12-23 (dev f7a3b9f58; ~/hg_wt_scratch/split_uat_1223c/edge3/): the same absence of a check lets ANOTHER repository's survey through. In a repository whose hubs.py has 6 lines, `hypergumbo split-suggest hubs.py --input <the survey of a different repository that also has a hubs.py>` exits 0 with \"26 definitions in 1,064 lines -> 6 parts\" and no notice; the sentence about lines outside definitions is absent, because the count is cut at the file's 6 lines. The signal named in this item's title is present here too: every definition but the first ends past the file's end. Wrong kinds of file are refused in one line (a tier preview: \"wrong view\"; a handler slice: \"missing required key(s): nodes\")."  # 487a
+- op: update  # 3f8b
+  at: '2026-12-24T20:15:40Z'  # 3f8b
+  by: agent  # 3f8b
+  actor: jgstern_agent  # 3f8b
+  clock: 3  # 3f8b
+  nonce: 3f8b  # 3f8b
+  set:  # 3f8b
+    status: needs_human_review  # 3f8b
+- op: discuss  # 5835
+  at: '2026-12-24T20:15:40Z'  # 5835
+  by: agent  # 5835
+  actor: jgstern_agent  # 5835
+  clock: 4  # 5835
+  nonce: '5835'  # 5835
+  message: "PARKED (owner, 2026-12-24, in session): the split-suggest workstream is parked. The command is off dev (PR #2789) and kept on branch jgstern-agent/feat/split-suggest-archive. Every open item that touches it is set to needs_human_review at the owner's word; nothing here is worked until the owner reopens the workstream.\nRESIDUAL OUTSIDE split-suggest: none established. The extent reads 'split-suggest only'. NOT CHECKED, as filed: the other read commands with --input and a survey that does not match the tree. No item was filed for that."  # 5835

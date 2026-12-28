@@ -5,8 +5,9 @@ WHY THIS MODULE EXISTS. A multi-fidelity backend (ADR-0012) can be selected
 from several places — a CLI flag, an environment variable, a project config
 file and a user config file (ADR-0045 ruling 4 fixes the order:
 **flag > env > project config > user config > built-in default**). The config
-tiers exist for non-executing backends (scip_python, scip_typescript; the
-project tier may not carry scip_python's key, ADR-0045 ruling 3); for
+tiers exist for non-executing backends (scip_python, scip_typescript,
+scip_go; the project tier may not carry scip_python's key or scip_go's,
+ADR-0045 ruling 3); for
 rust_analyzer and scip_java, whose indexing executes code, a per-repository
 trust store fills that role instead. Before this module there was no single place that
 owned that ordering, and the CLI expressed the flag by *writing the
@@ -20,13 +21,13 @@ in its own warning was inert — and for the SCIP backend that warning is a
 variable (then the only durable opt-in hypergumbo offered) and then deliberately
 opted out for one untrusted repo executed its build scripts anyway.
 
-THE FOUR BACKENDS. Each has its vocabulary here (``RUST_ANALYZER_*``,
-``SCIP_PYTHON_*``, ``SCIP_TYPESCRIPT_*``, ``SCIP_JAVA_*``; ``--backend
-tree-sitter`` turns all of them off) and a bound resolver.
-:func:`resolve_scip_python_optin` and :func:`resolve_scip_typescript_optin`
-consult flag > env > ``[backends] <name>`` in the config tiers
-(:func:`_config_tier`, project over user): neither indexer executes the
-analysed code. :func:`resolve_rust_analyzer_optin` and
+THE FIVE BACKENDS. Each has its vocabulary here (``RUST_ANALYZER_*``,
+``SCIP_PYTHON_*``, ``SCIP_TYPESCRIPT_*``, ``SCIP_GO_*``, ``SCIP_JAVA_*``;
+``--backend tree-sitter`` turns all of them off) and a bound resolver.
+:func:`resolve_scip_python_optin`, :func:`resolve_scip_typescript_optin` and
+:func:`resolve_scip_go_optin` consult flag > env > ``[backends] <name>`` in
+the config tiers (:func:`_config_tier`, project over user): none of the three
+indexers executes the analysed code. :func:`resolve_rust_analyzer_optin` and
 :func:`resolve_scip_java_optin` consult flag > env > the per-repository
 trust grant (``backend_trust.read_decision``): rust-analyzer runs the crate's
 ``build.rs`` and proc macros, scip-java runs the project's Maven or Gradle
@@ -34,10 +35,12 @@ build.
 :func:`resolved_backend_set` combines them into the names of the backends
 that will actually run (on AND installed), the run configuration the
 results-cache key is built from. The built-in default, the tier below all of
-them, is off for rust_analyzer and scip_java and ON for scip_python and
-scip_typescript (``SCIP_PYTHON_DEFAULT``, ``SCIP_TYPESCRIPT_DEFAULT``, read
-through :func:`scip_python_enabled` and :func:`scip_typescript_enabled`): with
-nothing said, every run probes for both binaries.
+them, is off for rust_analyzer and scip_java and ON for scip_python,
+scip_typescript and scip_go (``SCIP_PYTHON_DEFAULT``,
+``SCIP_TYPESCRIPT_DEFAULT``, ``SCIP_GO_DEFAULT``, read through
+:func:`scip_python_enabled`, :func:`scip_typescript_enabled` and
+:func:`scip_go_enabled`): with nothing said, every run probes for the three
+binaries.
 
 THE THREE-VALUED RETURN IS THE POINT. :func:`resolve_optin` returns
 ``True`` / ``False`` / ``None``, where ``None`` means *no tier consulted so far
@@ -107,6 +110,14 @@ SCIP_TYPESCRIPT_ON_FLAGS: FrozenSet[str] = frozenset(
     {"scip-typescript", "scip_typescript"},
 )
 SCIP_TYPESCRIPT_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS
+
+#: The scip-go backend: the Go type checker through scip-go, for Go. It
+#: executes nothing of the analysed repository, so it has scip-python's tiers
+#: (``[backends] scip_go``, in the user's config only: it starts ``go`` with
+#: the module as its directory).
+SCIP_GO_ENV_VAR = "HYPERGUMBO_SCIP_GO"
+SCIP_GO_ON_FLAGS: FrozenSet[str] = frozenset({"scip-go", "scip_go"})
+SCIP_GO_OFF_FLAGS: FrozenSet[str] = RUST_ANALYZER_OFF_FLAGS
 
 #: The scip-java backend: the Java and Kotlin compilers through scip-java
 #: (Scala is not claimed). Indexing RUNS THE PROJECT'S OWN BUILD (Maven or
@@ -272,6 +283,19 @@ def resolve_scip_typescript_optin(
     )
 
 
+def resolve_scip_go_optin(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> Optional[bool]:
+    """The scip-go backend's opt-in (the Go type checker executes nothing: a preference)."""
+    return _resolve_preference_optin(
+        "scip_go", SCIP_GO_ENV_VAR, SCIP_GO_ON_FLAGS, SCIP_GO_OFF_FLAGS,
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
+
+
 #: The scip-typescript backend's built-in default, the tier below all the
 #: others: ON. The TypeScript compiler executes nothing of the analysed
 #: repository, and its probe and launch find no program the repository
@@ -288,6 +312,14 @@ SCIP_TYPESCRIPT_DEFAULT = True
 #: and runs none of the project's code, so the repository may not choose the
 #: setting (ADR-0045 ruling 5's amendment) but a run need not ask.
 SCIP_PYTHON_DEFAULT = True
+
+#: The scip-go backend's: ON as well. The indexer runs the Go toolchain's
+#: package loader (``go list``) with the network switched off and the C bridge
+#: off, so it starts no compiler of C and downloads nothing, and it runs none
+#: of the repository's code. ``go`` is found outside the repository but starts
+#: with the module as its directory, so, as for scip-python, the repository
+#: may not choose the setting and a run need not ask.
+SCIP_GO_DEFAULT = True
 
 
 def scip_python_enabled(
@@ -314,6 +346,19 @@ def scip_typescript_enabled(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     )
     return SCIP_TYPESCRIPT_DEFAULT if decision is None else decision
+
+
+def scip_go_enabled(
+    *,
+    flag_choice: Optional[str] = None,
+    environ: Optional[Mapping[str, str]] = None,
+    repo_root: Optional["Path"] = None,
+) -> bool:
+    """Whether the scip-go backend is on: the chain's answer, else the default."""
+    decision = resolve_scip_go_optin(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    )
+    return SCIP_GO_DEFAULT if decision is None else decision
 
 
 def _resolve_trust_optin(
@@ -396,6 +441,14 @@ def resolve_rust_analyzer_optin(
     )
 
 
+#: Every name :func:`resolved_backend_set` can return, which is also the pass
+#: id each backend's run carries in a survey's ``analysis_runs``. A reader of
+#: a survey asks this which of its passes were backends.
+BACKEND_NAMES: "tuple[str, ...]" = (
+    "rust_analyzer", "scip_go", "scip_java", "scip_python", "scip_typescript",
+)
+
+
 def resolved_backend_set(
     *,
     repo_root: "Path",
@@ -404,6 +457,7 @@ def resolved_backend_set(
     is_available: Optional[Callable[[], bool]] = None,
     is_scip_python_available: Optional[Callable[[], bool]] = None,
     is_scip_typescript_available: Optional[Callable[[], bool]] = None,
+    is_scip_go_available: Optional[Callable[[], bool]] = None,
     is_scip_java_available: Optional[Callable[[], bool]] = None,
 ) -> "tuple[str, ...]":
     """The SCIP backends that WILL RUN for ``repo_root``, as registration names.
@@ -420,8 +474,8 @@ def resolved_backend_set(
     It names what will run, not what was asked for: each backend's answer
     comes from its own ADR-0045 ruling-4 chain (flag > environment > trust
     grant for rust_analyzer and scip_java; flag > environment > config > the
-    ON default for scip_python and scip_typescript), and it counts only when
-    that backend's binary answers the probe its gate makes, because a backend
+    ON default for scip_python, scip_typescript and scip_go), and it counts
+    only when that backend's binary answers the probe its gate makes, because a backend
     on with no binary falls through to the tree-sitter arm (WI-luvud) and must
     be keyed as tree-sitter-only. A run that starts and
     produces nothing (a wasmtime-class OOM) cannot be known before it runs
@@ -468,6 +522,18 @@ def resolved_backend_set(
                 repo_root=repo_root)
         if ts_available:
             names.append("scip_typescript")
+    if scip_go_enabled(
+        flag_choice=flag_choice, environ=environ, repo_root=repo_root,
+    ):
+        if is_scip_go_available is not None:
+            go_available = is_scip_go_available()
+        else:
+            from . import scip_go_install
+
+            # The probe finds the binary, and `go`, outside the analysed repository.
+            go_available = scip_go_install.is_scip_go_available(repo_root=repo_root)
+        if go_available:
+            names.append("scip_go")
     if resolve_scip_java_optin(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     ) is True:

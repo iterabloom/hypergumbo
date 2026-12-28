@@ -16,6 +16,8 @@ Code in this repository runs in several other ways, and the claims say nothing a
 | Execution context | What runs | Covered |
 |---|---|---|
 | `pip install` then run the CLI | `packages/*/src` only | **yes** |
+| `hypergumbo social ...`, when the optional hypergumbo-social package is installed | its commands, by the `social-*` claims; the three places it sends or launches are declared zones | **yes** |
+| `hypergumbo-social-relay` | the relay, a separate program of that package: an HTTP server that commits and pushes with git | no |
 | `pytest` inside the repo | every `conftest.py`, every test, and everything they import | no |
 | git / agent hooks | `.githooks/`, `.agent/hooks/` | no |
 | CI | whatever the workflow declares | no |
@@ -44,7 +46,7 @@ Both checks above read the Python. ``scripts/io-manifest`` watches the process i
 | **violated** | 0 | the tool found flows contradicting the claim |
 | **inconclusive** | 0 | the analysis could not see enough to confirm |
 | **confirmed** | 0 | checked and held |
-| **confirmed_with_caveats** | 25 | held, but on the strength of an entry this repository supplied about itself |
+| **confirmed_with_caveats** | 37 | held, but on the strength of an entry this repository supplied about itself |
 
 A ``confirmed_with_caveats`` verdict is the qualified form of confirmed: the claim held everywhere the analysis could see, and every caveat names something it could NOT see — control leaving the process at a subprocess launch, a sanitizer this repository declared about itself and the tool takes on trust, a method the sink catalogue declares reached through a receiver whose type could not be determined, or the verdict's own closed-world SCOPE over the receivers that could be typed.
 
@@ -85,13 +87,30 @@ through worker_pipe_write, which raises unless the descriptor is a pipe;
 the three sites where a repo-chosen value does sit in a path or argv
 position are enumerated by reading, not by this claim (0032 §5).
 
-**repo-content-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach a network send.
+**repo-content-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach a network send, with
+one stated exception. It exists only when the optional hypergumbo-social
+package is installed, and only when you run it: `hypergumbo social
+evidence dead-code REPO ... --via-onion` sends one signed record through
+the declared social_record_send zone, after showing you the exact record
+and asking you to confirm. What in that record depends on REPO: the
+counts of dead-code candidates before and after (none at `minimal`
+disclosure, rounded into buckets at `quantitative` and `contextual`,
+exact at `sanitized` and `full`), and, from `contextual` up, which of the
+assertion's own conditions REPO meets. The program puts no file name,
+path, symbol name or source text of REPO in the record. The repository's
+URL and commit (`full` only), the limitations text and the reproduction
+are what you typed.
 
 **repo-content-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach a process launch
-outside the declared repo_inspection and analyser_backend zones. The
-one repo-chosen value that does enter an argv is a directory name
-passed to `git ls-tree HEAD -- <dir>` after the `--` separator, in the
-superproject, with the GIT_* environment scrubbed (discovery._ls_tree_head).
+outside the declared repo_inspection, analyser_backend and
+social_nested_run zones. The one repo-chosen value that does enter an
+argv is a directory name passed to `git ls-tree HEAD -- <dir>` after the
+`--` separator, in the superproject, with the GIT_* environment scrubbed
+(discovery._ls_tree_head). When the optional hypergumbo-social package is
+installed, `social dead-code` and `social evidence dead-code` start
+hypergumbo's own `dead-code-maybe` as a child process through
+social_nested_run, with a fixed argument list; the one value in it that
+varies is the absolute path of the directory you named.
 
 **repo-content-no-install-artifact** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Data the analysed repository chose does not reach an install-artifact
 write (no analysed repository can install or replace a tool binary).
@@ -125,7 +144,7 @@ Prohibited zones (claim: zero unsanitized reach):
 **install-backend-no-host-fs** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — install-backend writes ONLY through the install_artifact wrappers,
 which raise on any path outside hypergumbo's own folder
 ($XDG_DATA_HOME/hypergumbo/backends). The installers it starts (npm,
-coursier, rustup-init) are pointed at that folder; pip writes the
+go install, coursier, rustup-init) are pointed at that folder; pip writes the
 hypergumbo package to site-packages on its own, and a rustup the user
 already has adds rust-analyzer where it keeps its components.
 
@@ -231,9 +250,9 @@ backend enabled starts none of these programs.
 **runtime-cli-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Runtime CLI subcommands shell out ONLY through two declared zones.
 By default, through repo_inspection, where every invocation is
 local, read-only, and executes no code originating in the analysed
-repository, and, on a machine where scip-typescript or scip-python
-is installed, through analyser_backend for those two indexers, which
-are on by default (below):
+repository, and, on a machine where scip-typescript, scip-python or
+scip-go is installed, through analyser_backend for those three
+indexers, which are on by default (below):
 
   - git, for cache-key fingerprinting and repo identity
     (rev-parse HEAD, rev-list --max-parents=0 HEAD,
@@ -251,7 +270,8 @@ are on by default (below):
     the analysed repository. Runs only when the optional binary is
     installed, found outside the analysed repository.
   - rust-analyzer --version, scip-python --version,
-    scip-typescript --version and scip-java --version, capability
+    scip-typescript --version, scip-go --version and
+    scip-java --version, capability
     probes that read nothing (scip-java's launcher, run for the
     first time, fetches its own jars into Coursier's cache; its
     install steps run it once, so the probe finds them there). NOT indexing requests: rust-analyzer
@@ -302,6 +322,26 @@ inside it, and run with that PATH:
     [backends] scip_typescript = false in the user's config.toml
     or the analysed repository's own .hypergumbo.toml, so a
     repository can turn it on or off for itself.
+  - scip-go index. Static inference by Go's own type checker;
+    runs none of the project's code. It launches go in each
+    module's directory (go list, which reads go.mod and starts
+    Go's compiler for the type information of dependencies). The
+    run's environment keeps that go from downloading (GOPROXY=off,
+    GOSUMDB=off; GONOPROXY=none and GOVCS=*:off, so a GOPRIVATE of
+    the user's sends no module to its version-control host;
+    GOTOOLCHAIN=local, so a go.mod asking for another Go version
+    fetches none), from reading a workspace file (GOWORK=off), from
+    starting a C compiler
+    (CGO_ENABLED=0) and from starting version control
+    (GOFLAGS=-buildvcs=false, in place of the user's own flags).
+    Both scip-go and go are found outside the analysed
+    repository, and scip-go runs in a scratch directory it writes
+    its index into. ON BY DEFAULT when the binary and go are
+    installed; turned off by --backend tree-sitter, by
+    HYPERGUMBO_SCIP_GO=0, or by [backends] scip_go = false in the
+    user's config.toml. The analysed repository's own
+    .hypergumbo.toml may not carry that key (the run refuses the
+    file).
   - scip-java index. EXECUTES the analysed project's Maven or
     Gradle build with a compiler plugin attached: its build
     scripts, the plugins its build declares and the build tool its
@@ -330,6 +370,91 @@ paths (tracker sync, agent supervisor, repository mutation).
 Hypergumbo's analyze-my-code path is separated from its
 development tooling by package boundaries; this claim makes the
 separation machine-verifiable.
+
+### Entry-point category: ``social_cli_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``host_fs``
+
+**social-cli-no-host-fs** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — No `hypergumbo social` command writes to an arbitrary filesystem path.
+All writes go through the safety_zones wrappers: the signing key, the
+follow, refuse, relay and source lists and the policy under the
+configuration home (user_config), installed community files in the
+catalogue home (user_config), the record store and the mirror caches
+(user_cache), a directory you named with --to-dir (user_out), and
+temporary copies of the catalogue home (tmp_artifact).
+
+### Entry-point category: ``social_local_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``network``
+- ``social_mirror_fetch``
+- ``social_record_send``
+- ``subprocess``
+
+**social-local-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — The `hypergumbo social` commands other than publish, evidence and pull
+(init, whoami, delegate, accept-delegation, follow, unfollow, following,
+refuse, unrefuse, refused, relays, sources, suggest, adopt, unadopt,
+policy, dead-code, schedule, vouch, unvouch, vouched) open no network
+connection.
+
+**social-local-no-record-send** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Those same commands never reach the social_record_send zone: none of
+them sends a record to a relay.
+
+**social-local-no-mirror-fetch** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Those same commands never reach the social_mirror_fetch zone: none of
+them clones or fetches a mirror or a Git source.
+
+**social-local-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — Those same commands start no program outside declared zones. `social
+dead-code` starts hypergumbo's own `dead-code-maybe` through
+social_nested_run.
+
+### Entry-point category: ``social_pull_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``network``
+- ``social_nested_run``
+- ``social_record_send``
+- ``subprocess``
+
+**social-pull-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social pull` opens no network connection of its own. What it reads from
+a remote, git fetches for it, through the social_mirror_fetch zone.
+
+**social-pull-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social pull` starts no program outside the social_mirror_fetch zone:
+git, found by absolute path, with only the https and local-file
+transports allowed, hooks and submodule recursion off, and no
+subcommand but clone, fetch, merge-base and reset.
+
+**social-pull-no-record-send** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social pull` never reaches the social_record_send zone: it sends no
+record to a relay.
+
+**social-pull-no-nested-run** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social pull` never reaches the social_nested_run zone: it starts no
+hypergumbo run of its own.
+
+### Entry-point category: ``social_send_entry``
+
+Prohibited zones (claim: zero unsanitized reach):
+
+- ``network``
+- ``social_mirror_fetch``
+- ``subprocess``
+
+**social-send-no-network** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social publish` and `social evidence` reach the network only through
+the social_record_send zone, and only with --via-onion: one signed record,
+which you were shown, to each relay in your list, through the onion router's SOCKS
+proxy. The wrapper refuses a record whose signature does not verify and
+an address that is not a v3 onion address.
+
+**social-send-no-subprocess** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social publish` and `social evidence` start no program outside declared
+zones: the secret scan runs gitleaks through core's repo_inspection
+zone, and `social evidence dead-code` starts hypergumbo's own
+`dead-code-maybe` through social_nested_run.
+
+**social-send-no-mirror-fetch** — ✓ confirmed WITH CAVEATS (rests on an entry this repository supplied about itself) — `social publish` and `social evidence` never reach the
+social_mirror_fetch zone: neither clones or fetches a mirror or a Git
+source.
 
 ### Three-Layer Catalog Discipline
 
@@ -385,13 +510,13 @@ Each statement below was checked against the code on 2026-11-06.
 
 - Reads the files of the repository you point it at.
 - Writes only under `~/.cache/hypergumbo/` (`$XDG_CACHE_HOME/hypergumbo/` if set) and short-lived files in the system temp directory. It never writes into the repository it analyses unless you name an `-o` path inside it ([ADR-0047](docs/adr/0047-catalogue-scope-and-user-visible-homes.md) ruling 9). The one write outside the cache and temp is the offer in the last bullet of this list. One command writes more than the file you name: `survey --out X.json` also writes `X.4k.json`, `X.16k.json` and `X.64k.json` (the same map compacted to those token budgets) and a directory `X.slices/` holding one slice per detected route handler, all beside `X.json`. `--no-sketch-fan-out --no-handler-slices` suppresses them, so exactly one file is written.
-- Runs `git` read-only: `rev-parse HEAD`, `rev-list --max-parents=0 HEAD` and `config --get remote.origin.url` for cache keys and repository identity, `ls-tree HEAD` when file discovery checks for submodules and committed directories, and `check-ignore --no-index --stdin` (file names on stdin) to leave out files git ignores and does not track. With in-repo catalogues opted in, it also runs `ls-files -s --error-unmatch` and `ls-tree HEAD` on the catalogue files and compares their blob ids with the files' contents itself; it never runs `git status`, which would run the repository's clean filter. If they are installed, it also runs `gitleaks` to scan for secrets and `rust-analyzer --version`; the version check does not index anything. The other backends you have installed may be asked `--version` as well. scip-typescript and scip-python are then used where the repository has their language; rust-analyzer and scip-java only after a yes.
+- Runs `git` read-only: `rev-parse HEAD`, `rev-list --max-parents=0 HEAD` and `config --get remote.origin.url` for cache keys and repository identity, `ls-tree HEAD` when file discovery checks for submodules and committed directories, and `check-ignore --no-index --stdin` (file names on stdin) to leave out files git ignores and does not track. With in-repo catalogues opted in, it also runs `ls-files -s --error-unmatch` and `ls-tree HEAD` on the catalogue files and compares their blob ids with the files' contents itself; it never runs `git status`, which would run the repository's clean filter. If they are installed, it also runs `gitleaks` to scan for secrets and `rust-analyzer --version`; the version check does not index anything. The other backends you have installed may be asked `--version` as well. scip-typescript, scip-python and scip-go are then used where the repository has their language; rust-analyzer and scip-java only after a yes.
 - Makes no network connection. With embeddings support installed, the sketch loads its model (`microsoft/unixcoder-base`) from `~/.cache/huggingface/` (or `$HF_HOME`) only. If it is not there, it runs without embeddings and says to run `hypergumbo install-embeddings`, which downloads it. `pip install 'hypergumbo[embeddings]'` installs the library but not the model. This relies on Hugging Face's offline mode, which hypergumbo turns on before the model library loads. If you have set `HF_HUB_OFFLINE` to a value that turns offline mode off (such as `0` or `false`), hypergumbo replaces it with `1` for that run.
 - If a directory `~/hypergumbo` exists (for example, a clone of this repository), an interactive run asks once whether to write example config files into `~/hypergumbo/.hypergumbo-examples/`. It records your answer in `~/.local/state/hypergumbo/offers.json` (`$XDG_STATE_HOME/hypergumbo/` if set). It does not ask while the path you analysed is `~/hypergumbo`, lies inside it, or contains it.
 
 ### Commands that download, compile or run other programs
 
-The install commands run only when you invoke them. The backends are the last rows: the two that execute the repository's code never start without a yes from you, and the analysed repository cannot switch on any of the three listed.
+The install commands run only when you invoke them. The backends are the last rows: the two that execute the repository's code never start without a yes from you, and the analysed repository cannot switch on any of the four listed.
 
 The commands that run pip (`install-backend`, `install-embeddings`, `uninstall-embeddings`, `build-grammars`, `add-extras`, `remove-extras`) start it as `python -m pip` with the interpreter hypergumbo itself runs under, in the filesystem root and not in the directory you type the command in. The same holds for the two checks they run as `python -c` (the model download and the import of each built grammar). Python puts the working directory first on its import path for both forms, so started in your directory, a `pip.py` there, or a folder named `hypergumbo_core` or `tree_sitter_lean`, would have run in place of the installed one. `install-rust-analyzer` and `uninstall-rust-analyzer` start rustup in the filesystem root too, so a `rust-toolchain.toml` in the directory you type them in is not read: the component is added to, or removed from, your default toolchain, the one hypergumbo's probe and its index run use.
 
@@ -399,12 +524,13 @@ The commands that run pip (`install-backend`, `install-embeddings`, `uninstall-e
 |---|---|
 | `install-gitleaks` | Downloads gitleaks 8.30.0 from github.com into `~/.local/bin/`, refusing an archive whose SHA-256 differs from the one gitleaks published for that release. gitleaks publishes no signatures. |
 | `install-embeddings` | Runs `pip install sentence-transformers`, which pulls in PyTorch (about 2 GB), then downloads the embedding model from huggingface.co: one fixed revision, whose files are compared with SHA-256 values in the hypergumbo release before anything loads them. Analysis never downloads it. |
-| `install-backend NAME` | Installs a type-checker backend: its `hypergumbo-lang-*` package with pip, and its program. Programs go into `~/.local/share/hypergumbo/backends/` (`$XDG_DATA_HOME/hypergumbo/backends/` if set), with a private Node.js (nodejs.org), JDK (cdn.azul.com) or Rust toolchain (static.rust-lang.org) when you have no suitable one; your `PATH` and shell files are not changed. Every program downloaded is compared with a SHA-256 in the hypergumbo release: Node.js, the JDK, the Coursier launcher, rustup's installer, the manifest of the one Rust release (rustup checks each component against its own copy, which is compared with the checked one before anything installed is started), and every jar of scip-java. The npm packages come from a shipped lockfile with a hash for each, installed with their install scripts turned off. A hash shows that a file is the one this release was tested with; it does not show that file was good. Not pinned: what pip installs, and the rust-analyzer that your own rustup adds when you have one. It never runs `sudo`: if Rust would lack a C compiler, it shows the command for your system and asks. |
+| `install-backend NAME` | Installs a type-checker backend: its `hypergumbo-lang-*` package with pip, and its program. Programs go into `~/.local/share/hypergumbo/backends/` (`$XDG_DATA_HOME/hypergumbo/backends/` if set), with a private Node.js (nodejs.org), Go (go.dev), JDK (cdn.azul.com) or Rust toolchain (static.rust-lang.org) when you have no suitable one; your `PATH` and shell files are not changed. Every program downloaded is compared with a SHA-256 in the hypergumbo release: Node.js, Go, the JDK, the Coursier launcher, rustup's installer, the manifest of the one Rust release (rustup checks each component against its own copy, which is compared with the checked one before anything installed is started), and every jar of scip-java. The npm packages come from a shipped lockfile with a hash for each, installed with their install scripts turned off. scip-go is built from source with `go install`; every Go module of that build is compared with a hash in the release before the program is used. A hash shows that a file is the one this release was tested with; it does not show that file was good. Not pinned: what pip installs, and the rust-analyzer that your own rustup adds when you have one. It never runs `sudo`: if Rust would lack a C compiler, it shows the command for your system and asks. |
 | `install-rust-analyzer` | Runs `rustup component add rust-analyzer` for your default toolchain. |
 | `build-grammars` | Compiles three tree-sitter grammars (Lean, Wolfram, Circom) with your compiler, from C source that ships inside `hypergumbo-core`, through `pip install`, which can download build tools from PyPI. |
 | `add-extras` | Runs all of the above, for every backend. What this machine cannot have is skipped, with the reason. Skip any of them with `--skip`. |
 | `--backend rust-analyzer` | Runs `rust-analyzer scip`, which **executes the analysed repository's `build.rs` and proc macros as you**. The flag is a yes for one run. So is `y` when hypergumbo asks, which it does when rust-analyzer is installed and nobody has answered for the repository; with no terminal it stops instead. `HYPERGUMBO_RUST_ANALYZER=1` is a yes for every repository, so do not export it from your shell profile. `always`, or `hypergumbo trust-backend rust_analyzer`, is a yes for one repository until its `build.rs` changes. No config file can say yes, including one inside the analysed repository ([ADR-0045](docs/adr/0045-user-config-and-backend-trust.md)). Do not say yes to code you don't trust. |
 | `--backend scip-java` | Runs `scip-java index`, which **executes the analysed repository's Maven or Gradle build as you**, with the plugins it declares and the build tool its wrapper names; the build downloads what it declares. Asked about and answered as rust-analyzer is, with `HYPERGUMBO_SCIP_JAVA=1` and `hypergumbo trust-backend scip-java`; a change to any build file ends a kept answer. |
+| `--backend scip-go` | Runs `scip-go index`, a static analyser that does not execute the project. It is on by default once it and Go are installed; `--backend tree-sitter`, `HYPERGUMBO_SCIP_GO=0` or your `config.toml` turns it off. It starts `go` with each Go module as its working directory, told to download nothing and to start no C compiler. The analysed repository's own `.hypergumbo.toml` may not carry the key, as for scip-python. |
 | `--backend scip-python` | Runs `scip-python index`, a static analyser that does not execute the project. It is on by default once installed; `--backend tree-sitter`, `HYPERGUMBO_SCIP_PYTHON=0` or your `config.toml` turns it off. It starts `pip` and `python` with the repository as their working directory. hypergumbo settles which python that is before it starts, from outside the repository, so a version manager's shim (asdf, mise and the like) does not read the repository's own version file. The analysed repository's own `.hypergumbo.toml` may not carry the key: hypergumbo refuses that file and exits 2, naming the key and the file. |
 
 ### The tracker (`htrac`) is a separate package
@@ -417,6 +543,16 @@ The commands that run pip (`install-backend`, `install-embeddings`, `uninstall-e
 - `htrac setup` adds the repository to your global git `safe.directory` list when git reports "dubious ownership".
 - The self-claims check described below does not cover the tracker yet (WI-sunan); the I/O allowlist does. The tracker was designed to stop an agent from accidentally undermining it, not to resist a determined attacker ([ADR-0013](docs/adr/0013-structured-tracker.md), Security Model).
 
+### hypergumbo-social is a separate, optional package
+
+`pip install hypergumbo` does not install it, and it is not released yet. If you install it, `hypergumbo social` gains commands, and some of them use the network. None runs unless you invoke it. Checked against the code on 2026-12-25:
+
+- `social publish --via-onion` and `social evidence dead-code REPO --via-onion` send one signed record, shown to you first, to each relay in your list, through the onion router's SOCKS proxy (127.0.0.1:9050 unless you give `--socks`). An evidence record carries counts of dead-code candidates in REPO (none, rounded or exact, by the disclosure level you choose) and which of the assertion's own conditions REPO meets. The program puts no file name, path, symbol name or source text of REPO in it.
+- `social pull` runs `git clone` and `git fetch` over HTTPS against each mirror and Git source you listed. That does not go over the onion router: those hosts see your IP address.
+- `social dead-code` and `social evidence dead-code` run `hypergumbo dead-code-maybe` on the directory you name, as a child process.
+- `hypergumbo-social-relay` is a server program for people who run a relay. The self-claims check does not cover it.
+- The self-claims check does cover the commands (the `social-*` claims above), and the package's README lists what each command sends.
+
 ### How these statements are checked
 
 1. **Self-claims.** The "Audited IO Surface" section above lists the claims about what each group of commands may touch, and about what the analysed repository itself can reach. hypergumbo checks them by analysing its own source (`scripts/check-self-claims`, on the scheduled full-suite CI run: once on the default tree-sitter map of the source, and once on a map built with the scip-python backend, which types far more receivers). Every claim currently reads `confirmed_with_caveats`. That means the analysis found no contradiction where it could see, and it names what it could not see: programs it launches, statements the repository made about itself, and the method calls whose receiver type it could not work out (the share is measured above). In auditing terms, this is a qualified opinion, not proof ([ADR-0016](docs/adr/0016-io-boundary-analysis.md)). It covers the `hypergumbo` command only.
@@ -428,12 +564,12 @@ The allowlist currently records no open finding. The tracker's OpenRouter call, 
 ### Analysing a repository you don't trust
 
 - Unless you say yes to the rust-analyzer or the scip-java backend, hypergumbo parses the repository's code and never runs it.
-- Catalogue data inside the repository (the catalogue keys in `.hypergumbo.toml` and the files in `.hypergumbo/<family>.d/`) is ignored until you opt in with `--in-repo-catalogues` or `hypergumbo trust-catalogues` ([ADR-0061](docs/adr/0061-catalogue-tiers-for-every-family.md)). Its preferences do load by default. They cannot switch on scip-python: a `.hypergumbo.toml` that names `scip_python` under `[backends]` is refused, and the run exits 2. It can switch scip-typescript on or off, which starts nothing in the repository.
+- Catalogue data inside the repository (the catalogue keys in `.hypergumbo.toml` and the files in `.hypergumbo/<family>.d/`) is ignored until you opt in with `--in-repo-catalogues` or `hypergumbo trust-catalogues` ([ADR-0061](docs/adr/0061-catalogue-tiers-for-every-family.md)). Its preferences do load by default. They cannot switch on scip-python or scip-go: a `.hypergumbo.toml` that names `scip_python` or `scip_go` under `[backends]` is refused, and the run exits 2. It can switch scip-typescript on or off, which starts nothing in the repository.
 - Its `test_input_dirs` key also loads by default: the directories it lists are classified as test code, so their code leaves the entry points and the dead-code candidates, and a taint flow from them is left out of a `verify-claims` verdict (counted as `declared_test_input_sourced`; `--include-non-production-sources` counts it again). The run names the declaration on stderr, in the sketch's Overview and in `supply_chain_summary.declared_test_inputs`.
 - It cannot say yes to the rust-analyzer or the scip-java backend, and it cannot make hypergumbo write into it. An automated agent that runs hypergumbo in a real terminal as you can: hypergumbo cannot tell it from a person there.
 - If gitleaks is installed, it runs in an empty directory of its own, so the repository's `.gitleaks.toml` and `.gitleaksignore` cannot hide secret-scan findings. Your own `GITLEAKS_CONFIG` still applies. gitleaks is handed the sketch's text, which quotes your source; hypergumbo runs `~/.local/bin/gitleaks` if present, otherwise the first `gitleaks` on your `PATH` outside the repository, and `install-gitleaks` puts 8.30.0 there only after checking the archive's SHA-256 against the one gitleaks published. A gitleaks installed any other way is not checked.
 - The repository's own `.git` cannot make git start a program. Every git command hypergumbo runs on it is given `-c` options that turn off `core.fsmonitor`, hooks, the pager, credential helpers and signature checks, and `log` and `show` get `--no-ext-diff --no-textconv`. Every transport is refused, so a partial clone cannot fetch: on a clone you made with `--filter`, `jank` cannot read the history: it prints git's error, says the repository may be a partial clone, and names `git fetch --refetch --no-filter`, to run inside it only if you trust its remotes, since a fetch starts what the repository's configuration names. Nothing in that advice is taken from the repository's configuration, and control characters in what `jank` prints of git's error or of the repository's paths and tags are shown as `\x1b`-style text, not passed to your terminal (`survey`, `sketch`, `search` and `verify-claims` read only what is checked out, and work). And `git status`, whose clean filter the repository picks through `.gitattributes`, is never run. The `GIT_*` variables that point git at another repository or name a program are not passed on. git is found on the `PATH` entries that are absolute and outside the repository.
-- The repository cannot choose which program answers a `--version` probe (rust-analyzer, scip-python, scip-java, scip-typescript). Each is found on the `PATH` entries that are absolute and outside the repository, and asked from the filesystem root, so a `rust-toolchain.toml` or `.tool-versions` in the repository, or one another user left in the system temp directory, is not read by the rustup proxy or a version manager's shim. The cost: from there rustup answers for your default toolchain, so a rust-analyzer installed only for a toolchain the repository pins reads as not installed.
+- The repository cannot choose which program answers a `--version` probe (rust-analyzer, scip-python, scip-java, scip-typescript, scip-go). Each is found on the `PATH` entries that are absolute and outside the repository, and asked from the filesystem root, so a `rust-toolchain.toml` or `.tool-versions` in the repository, or one another user left in the system temp directory, is not read by the rustup proxy or a version manager's shim. The cost: from there rustup answers for your default toolchain, so a rust-analyzer installed only for a toolchain the repository pins reads as not installed.
 - The cost of that rule: a tool you installed inside the repository you analyse is not used either. A `PATH` entry inside it is skipped, and a program that resolves into it is refused, for git, gitleaks and every backend: a monorepo's `node_modules/.bin/scip-typescript`, say, or `~/.local/bin` and `~/.cargo/bin` when you analyse your home directory. The probe then reads the backend as not installed, so it does not run; an index run is skipped with the reason that the program is not on `PATH`, or, when a program outside links into the repository, that it resolves inside the analysed repository. Install the tool outside the repository to use it.
 - The cost of starting git in the filesystem root: a git chosen per project by a version manager (asdf, mise), with the version pinned only in the project's `.tool-versions` and none set globally, is not used, because that pin is the repository's text choosing the program. The shim then refuses every git call. `survey` and the other analysing commands say so on stderr ("Ignore rules were not applied, so files git ignores are analysed: git exited 126: ...") and analyse the files git would ignore; `jank` prints git's error and exits 2. Set a global version or put a real git on `PATH`.
 - An absolute `PATH` entry is "inside the repository" when it is inside the repository that holds the directory you name, for every launch of that run, whatever directory hypergumbo then asks git about. That repository is the nearest of the directory you name and the directories above it (symlinks resolved) that holds an entry named `.git`, whatever that entry is (a directory, a file, a link, even an empty or dangling one), or the directory you name when none does, so analysing `repo/src` in a clone `repo` leaves an entry at `repo/bin` out. hypergumbo finds it by reading the file system; it starts no program to find it, and it finds it before it starts any program of the run, the `--backend` binary check included. Your home directory and the directories above it are never taken as the repository of a tree below them: if your home directory is itself a repository (a dotfiles checkout), analysing a tree under it that has no `.git` of its own keeps `~/.local/bin` and `~/.cargo/bin`, and the root is the tree you name. Not closed by this: the nearest `.git` wins, so when you analyse a submodule (or a linked work tree inside another repository), an entry in the superproject outside the submodule, such as `super/bin`, is not kept out, and the same holds for any entry named `.git` in a subdirectory, such as one an unpacked archive left there (a `git clone` cannot carry one): analysing that subdirectory or a directory inside it keeps out only that subdirectory. A bare repository has no `.git` entry, so analysing a directory inside one (`x.git/refs`) keeps out that directory alone. An entry elsewhere in a repository at or above your home directory is not kept out when you analyse a tree under it that has no `.git` of its own; with `HOME` pointing inside the checkout you analyse (some CI setups do this), the whole checkout is at or above your home directory, and the same holds for it. (`install-* --check` and `add-extras` name no repository.) When a backend is on, its index run finds its program the same way, refuses one that resolves inside the repository, and hands the program a `PATH` without those entries. What the program does once started is the backend's: rust-analyzer and scip-java run the repository's build (that is what the grant grants), and scip-python changes into the repository and starts `pip` and `python`, for which hypergumbo has put starters first on its `PATH`: they run the one interpreter it settled on from outside the repository, so a version manager's shim (asdf, mise and the like) does not pick one from the repository's own version file. One in-repository entry is kept for scip-python's index run: the `bin` of the virtual environment you activated (`VIRTUAL_ENV` set and its `bin` on your `PATH`), so that it reads the project's installed packages; without them it types about half the calls. Activating that environment is already your decision to run its programs, and its `pip`, `python` and `node` may then be the ones started. A `.venv` the repository merely ships is not used, and a conda environment inside the repository is not kept.

@@ -20,17 +20,21 @@
    "reviewed": "2026-11-24",
    "run": "2026-11-24"
   },
+  "packages/hypergumbo-core/src/hypergumbo_core/all_linkers.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
   "packages/hypergumbo-core/src/hypergumbo_core/analyze/all_analyzers.py": {
    "reviewed": "2026-12-20",
    "run": "2026-12-20"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/analyze/base.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/analyze/c_family.py": {
-   "reviewed": "2026-11-30",
-   "run": "2026-11-30"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/analyze/config_secrets.py": {
    "reviewed": "2026-10-31",
@@ -57,8 +61,8 @@
    "run": "2026-10-25"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/analyze/registry.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/analyze/var_scope.py": {
    "reviewed": "2026-11-30",
@@ -77,8 +81,8 @@
    "run": "2026-10-31"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/arbitration.py": {
-   "reviewed": "2026-10-17",
-   "run": "2026-10-17"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/argument_fit.py": {
    "reviewed": "2026-12-08",
@@ -97,8 +101,8 @@
    "run": "2026-11-07"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/axis_meta_keys.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/backend_agreement.py": {
    "reviewed": "2026-10-17",
@@ -169,8 +173,8 @@
    "run": "2026-10-16"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/catalogues_doc.py": {
-   "reviewed": "2026-10-14",
-   "run": "2026-10-14"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/cfg.py": {
    "reviewed": "2026-11-24",
@@ -191,6 +195,126 @@
   "packages/hypergumbo-core/src/hypergumbo_core/cli.py": {
    "reviewed": "2026-12-20",
    "run": "2026-12-20"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/cli_arguments.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/cli_help.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/cli_parser.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/backends.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/cache.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/cache_housekeeping.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/catalogs.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/compact.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/coverage.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/dead_code.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/dead_code_evidence.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/explain.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/extras.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/handler_slices.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/io_boundaries.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/io_catalogs.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/jank.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/output.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/repeat_finder.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/routes.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/search.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/sketch.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/slice.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/substrate.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/supply_chain_summary.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/symbols.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/taint_coverage.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/commands/verify_claims.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/community_framework_effects.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/compact.py": {
    "reviewed": "2026-12-20",
@@ -225,8 +349,8 @@
    "run": "2026-12-08"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/dataflow.py": {
-   "reviewed": "2026-10-14",
-   "run": "2026-10-14"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/dataflow_scope.py": {
    "reviewed": "2026-11-07",
@@ -269,8 +393,8 @@
    "run": "2026-10-16"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/fallback_coherence.py": {
-   "reviewed": "2026-10-14",
-   "run": "2026-10-14"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/finalize.py": {
    "reviewed": "2026-12-20",
@@ -309,8 +433,8 @@
    "run": "2026-11-24"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/identity_schemes.py": {
-   "reviewed": "2026-11-24",
-   "run": "2026-11-24"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/import_closure.py": {
    "reviewed": "2026-11-24",
@@ -349,8 +473,8 @@
    "run": "2026-10-17"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/ir.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/jank/history.py": {
    "reviewed": "2026-12-08",
@@ -457,8 +581,8 @@
    "run": "2026-10-20"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/beam_behaviour.py": {
-   "reviewed": "2026-10-14",
-   "run": "2026-10-14"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/build_target.py": {
    "reviewed": "2026-10-31",
@@ -469,16 +593,16 @@
    "run": "2026-12-20"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/cgo.py": {
-   "reviewed": "2026-10-31",
-   "run": "2026-10-31"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/containment.py": {
    "reviewed": "2026-11-07",
    "run": "2026-11-07"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/controller_routes.py": {
-   "reviewed": "2026-10-14",
-   "run": "2026-10-14"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/crypto_flow.py": {
    "reviewed": "2026-11-07",
@@ -561,8 +685,8 @@
    "run": "2026-10-31"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/js_module.py": {
-   "reviewed": "2026-10-31",
-   "run": "2026-10-31"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/kafka_streams_dispatch.py": {
    "reviewed": "2026-10-25",
@@ -609,8 +733,8 @@
    "run": "2026-10-16"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/pyffi.py": {
-   "reviewed": "2026-10-25",
-   "run": "2026-10-25"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/react_component.py": {
    "reviewed": "2026-10-25",
@@ -685,8 +809,8 @@
    "run": "2026-10-25"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/view_template_phoenix.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/linkers/view_template_spring.py": {
    "reviewed": "2026-10-25",
@@ -820,6 +944,10 @@
    "reviewed": "2026-11-24",
    "run": "2026-11-24"
   },
+  "packages/hypergumbo-core/src/hypergumbo_core/plugin_commands.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
   "packages/hypergumbo-core/src/hypergumbo_core/producer_coherence.py": {
    "reviewed": "2026-10-31",
    "run": "2026-10-31"
@@ -932,6 +1060,10 @@
    "reviewed": "2026-12-17",
    "run": "2026-12-17"
   },
+  "packages/hypergumbo-core/src/hypergumbo_core/same_site.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
   "packages/hypergumbo-core/src/hypergumbo_core/schema.py": {
    "reviewed": "2026-12-08",
    "run": "2026-12-08"
@@ -956,6 +1088,10 @@
    "reviewed": "2026-11-24",
    "run": "2026-11-24"
   },
+  "packages/hypergumbo-core/src/hypergumbo_core/scip/read.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
   "packages/hypergumbo-core/src/hypergumbo_core/scip/resolve.py": {
    "reviewed": "2026-10-25",
    "run": "2026-10-25"
@@ -963,6 +1099,10 @@
   "packages/hypergumbo-core/src/hypergumbo_core/scip/sites.py": {
    "reviewed": "2026-12-08",
    "run": "2026-12-08"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/scip_go_install.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/scip_java_install.py": {
    "reviewed": "2026-12-08",
@@ -975,6 +1115,14 @@
   "packages/hypergumbo-core/src/hypergumbo_core/scip_typescript_install.py": {
    "reviewed": "2026-12-15",
    "run": "2026-12-15"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/security_help.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/security_show.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/selection/__init__.py": {
    "reviewed": "2026-11-30",
@@ -1004,9 +1152,13 @@
    "reviewed": "2026-11-30",
    "run": "2026-11-30"
   },
+  "packages/hypergumbo-core/src/hypergumbo_core/shared_files_notice.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
   "packages/hypergumbo-core/src/hypergumbo_core/signature_axis.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/sketch.py": {
    "reviewed": "2026-12-08",
@@ -1053,16 +1205,16 @@
    "run": "2026-10-14"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/symbol_kinds.py": {
-   "reviewed": "2026-10-14",
-   "run": "2026-10-14"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/symbol_resolution.py": {
    "reviewed": "2026-11-07",
    "run": "2026-11-07"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/taint.py": {
-   "reviewed": "2026-12-15",
-   "run": "2026-12-15"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/taint_refine.py": {
    "reviewed": "2026-10-16",
@@ -1091,6 +1243,10 @@
   "packages/hypergumbo-core/src/hypergumbo_core/tier_projection.py": {
    "reviewed": "2026-11-24",
    "run": "2026-11-24"
+  },
+  "packages/hypergumbo-core/src/hypergumbo_core/tool_output.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-core/src/hypergumbo_core/tool_path.py": {
    "reviewed": "2026-12-17",
@@ -1141,8 +1297,8 @@
    "run": "2026-10-20"
   },
   "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/__init__.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-lang-common/src/hypergumbo_lang_common/_idl_text.py": {
    "reviewed": "2026-12-20",
@@ -1317,8 +1473,8 @@
    "run": "2026-12-20"
   },
   "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/__init__.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/ada.py": {
    "reviewed": "2026-11-30",
@@ -1341,8 +1497,8 @@
    "run": "2026-12-20"
   },
   "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/bitbake.py": {
-   "reviewed": "2026-10-25",
-   "run": "2026-10-25"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/blade.py": {
    "reviewed": "2026-11-30",
@@ -1357,8 +1513,8 @@
    "run": "2026-11-07"
   },
   "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/cobol.py": {
-   "reviewed": "2026-10-20",
-   "run": "2026-10-20"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-extended1/src/hypergumbo_lang_extended1/d_lang.py": {
    "reviewed": "2026-10-25",
@@ -1489,20 +1645,20 @@
    "run": "2026-10-20"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/__init__.py": {
-   "reviewed": "2026-10-17",
-   "run": "2026-10-17"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/_pyscope.py": {
    "reviewed": "2026-10-20",
    "run": "2026-10-20"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/bash.py": {
-   "reviewed": "2026-11-07",
-   "run": "2026-11-07"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c.py": {
-   "reviewed": "2026-11-30",
-   "run": "2026-11-30"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/c_def_use.py": {
    "reviewed": "2026-11-24",
@@ -1521,12 +1677,12 @@
    "run": "2026-12-20"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp_receivers.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp_templates.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/cpp_xpcom.py": {
    "reviewed": "2026-12-20",
@@ -1545,8 +1701,8 @@
    "run": "2026-12-20"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/gitignore.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/go.py": {
    "reviewed": "2026-11-30",
@@ -1593,8 +1749,8 @@
    "run": "2026-12-20"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/json_config.py": {
-   "reviewed": "2026-11-07",
-   "run": "2026-11-07"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/jupyter.py": {
    "reviewed": "2026-10-20",
@@ -1637,8 +1793,8 @@
    "run": "2026-12-15"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/objc.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/objcxx.py": {
    "reviewed": "2026-12-20",
@@ -1665,8 +1821,8 @@
    "run": "2026-12-17"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/py.py": {
-   "reviewed": "2026-12-15",
-   "run": "2026-12-15"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/py_def_use.py": {
    "reviewed": "2026-10-25",
@@ -1733,8 +1889,8 @@
    "run": "2026-11-07"
   },
   "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/__init__.py": {
-   "reviewed": "2026-10-16",
-   "run": "2026-10-16"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/analyzer.py": {
    "reviewed": "2026-10-17",
@@ -1756,13 +1912,41 @@
    "reviewed": "2026-10-17",
    "run": "2026-10-17"
   },
+  "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/library_names.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
   "packages/hypergumbo-lang-rust-analyzer/src/hypergumbo_lang_rust_analyzer/translate.py": {
    "reviewed": "2026-10-25",
    "run": "2026-10-25"
   },
+  "packages/hypergumbo-lang-scip-go/src/hypergumbo_lang_scip_go/__init__.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-lang-scip-go/src/hypergumbo_lang_scip_go/analyzer.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-lang-scip-go/src/hypergumbo_lang_scip_go/gate.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-lang-scip-go/src/hypergumbo_lang_scip_go/invoke.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-lang-scip-go/src/hypergumbo_lang_scip_go/modules.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-lang-scip-go/src/hypergumbo_lang_scip_go/translate.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
   "packages/hypergumbo-lang-scip-java/src/hypergumbo_lang_scip_java/__init__.py": {
-   "reviewed": "2026-12-08",
-   "run": "2026-12-08"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-scip-java/src/hypergumbo_lang_scip_java/analyzer.py": {
    "reviewed": "2026-12-17",
@@ -1781,8 +1965,8 @@
    "run": "2026-12-08"
   },
   "packages/hypergumbo-lang-scip-python/src/hypergumbo_lang_scip_python/__init__.py": {
-   "reviewed": "2026-10-17",
-   "run": "2026-10-17"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-scip-python/src/hypergumbo_lang_scip_python/analyzer.py": {
    "reviewed": "2026-12-17",
@@ -1801,8 +1985,8 @@
    "run": "2026-12-15"
   },
   "packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/__init__.py": {
-   "reviewed": "2026-12-08",
-   "run": "2026-12-08"
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
   },
   "packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/analyzer.py": {
    "reviewed": "2026-12-17",
@@ -1819,6 +2003,94 @@
   "packages/hypergumbo-lang-scip-typescript/src/hypergumbo_lang_scip_typescript/translate.py": {
    "reviewed": "2026-12-08",
    "run": "2026-12-08"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/__init__.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/applies_to.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/attestation.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/cli.py": {
+   "reviewed": "2026-12-27",
+   "run": "2026-12-27"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/envelope.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/evidence.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/experiment.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/families.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/fields.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/identity.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/lists.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/mirrors.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/paths.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/policy.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/publish.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/pull.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/relay/server.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/roles.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/secret_scan.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/socks5.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/vouch.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
+  },
+  "packages/hypergumbo-social/src/hypergumbo_social/zones.py": {
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-tracker/src/hypergumbo_tracker/__init__.py": {
    "reviewed": "2026-10-31",
@@ -1877,8 +2149,8 @@
    "run": "2026-12-15"
   },
   "packages/hypergumbo-tracker/src/hypergumbo_tracker/migration.py": {
-   "reviewed": "2026-12-20",
-   "run": "2026-12-20"
+   "reviewed": "2026-12-28",
+   "run": "2026-12-28"
   },
   "packages/hypergumbo-tracker/src/hypergumbo_tracker/models.py": {
    "reviewed": "2026-12-15",

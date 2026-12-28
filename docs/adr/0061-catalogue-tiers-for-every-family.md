@@ -45,16 +45,31 @@ The test is what a row can do, not which family it belongs to.
 | a row that… | examples | from community or un-opted in-repo |
 |---|---|---|
 | adds a finding or structure | a taint source or sink, a framework pattern, a propagating summary, an I/O row that matches a call | takes effect, disclosed |
-| removes a finding or an uncertainty | a sanitizer, a summary that ends a branch, a `module_completeness` grant, a `stdlib_other` entry (a call declared not I/O, which stops it being reported as possible I/O; WI-pofal), an I/O row that makes a call count as examined, a library signature that types a receiver | only the adding half takes effect; the removing half is withheld, and the verdict names the withheld rows |
+| removes a finding or an uncertainty | a sanitizer, a summary that ends a branch, a `module_completeness` grant, a `stdlib_other` entry (a call declared not I/O, which stops it being reported as possible I/O; WI-pofal), an I/O row that makes a call count as examined, an I/O row for a call another row already classifies, a library signature that types a receiver | only the adding half takes effect; the removing half is withheld, and the verdict names the withheld rows |
 
+- **A community I/O row applies only to a call no other row classifies.** A row
+  that names a call a built-in row, a row of yours or an earlier community row
+  already classifies would replace that classification, and the finding in
+  the old category with it (`os.remove` listed under `logging` made "writes
+  nothing to the file system" `confirmed`). Such a row is not applied; the run
+  counts the rows not applied per file and does not print their text.
 - **Built-in rows and your rows take full effect.** When your row removes a
   finding, the verdict still carries the existing user-supplied-sanitizer caveat
   (exit 3).
-- **Community `library_signatures` rows are disclosed, not withheld.** Typing a
-  receiver is in the second column because it can shrink the untyped-receiver
-  disclosures, but measured on the Django application the shipped community
-  signatures were written for, they added flows and made no verdict or caveat
-  set cleaner.
+- **A community `library_signatures` row types a receiver, and a clean verdict
+  says so.** Typing a receiver is in the second column because it takes the
+  calls on that receiver out of the untyped-receiver disclosures. Measured on
+  the Django application the shipped community signatures were written for,
+  they added flows and made no verdict or caveat set cleaner. A row can do it
+  all the same: with `copy.copy: io.StringIO` in a community file, "writes
+  nothing to the file system" went from `confirmed` with caveats (exit 3) to a
+  bare `confirmed` (exit 0), and a taint claim did the same. So the adding
+  half stays (the receiver is typed, and the catalogue is asked what its calls
+  do), and the removing half is withheld: a clean verdict with a method call
+  on a receiver of a type a community file gives carries
+  `community_typed_receiver`, which counts those calls and names the files.
+  The edge records the receiver's type and not the row that gave it, so the
+  caveat counts every receiver of such a type.
 - **`frameworks` and `dataflow_patterns` rows are disclosed, not withheld.**
   Measured with every community file in both families removed, on five
   repositories using the frameworks they describe: no verdict, flow or caveat
@@ -133,6 +148,67 @@ The test is what a row can do, not which family it belongs to.
 `yours` channels: `taint_sources.d/`, `taint_sanitizers.d/` and
 `taint_sinks.d/`, all of them read. The claims file travels with the
 repository, and flags last one run, so neither can be that home.
+
+**8. A community file the reader vouched for with a command says so** (owner's
+rulings, 2026-12-26).
+
+- **Deleting the `provenance: community` line still vouches for a file.** It
+  is then the reader's own, in every family.
+- **A command that vouches writes `provenance: vouched` in place of the
+  line** (`hypergumbo social vouch` does, for a file `pull` installed). Every
+  loader asks whether a file declares `community`, and this value does not, so
+  the file's rows count as the reader's own: they are examined, they replace,
+  and they grant.
+- **The one difference is the `frameworks` family.** A file of the reader's
+  own replaces the shipped definition of that framework whole. A vouched file
+  came from someone else and holds a few rows, so its rows are ADDED to the
+  definition and trusted.
+- **Core may name such a command in a message, and only when it is
+  installed.** Core does not import the package that provides it; it reads the
+  installed packages' entry points, which loads nothing.
+
+**9. A type name that only a community file gives is printed as a token**
+(owner's ruling, 2026-12-26).
+
+- **Why.** A `library_signatures` row's value is a type name its author
+  chose. It becomes the module of every call on a receiver the row types, and
+  so part of node ids, of the survey and of whatever a command prints about
+  the node. For a community file in the reader's own catalogue folder that is
+  a stranger's text on a terminal and in front of an agent.
+- **What is replaced.** A result type given by a community file in the
+  reader's folder, when no file hypergumbo ships and no file of the reader's
+  own names it, is handed to the analyzer as `community_type_<10 hex>` (the
+  hex is of the name's SHA-256, so two files that give the same type agree).
+  It is replaced at the loader, so no analyzer sees the name and no command
+  has to hide it. A name hypergumbo ships (`io.StringIO`) keeps its name, and
+  its shipped rows go on matching.
+- **Rows keyed by such a type still match.** A key owned by the type is
+  rewritten the same way, and the loaders of the I/O, function-summary and
+  taint families register a community row keyed by the type under the token
+  as well.
+- **What the reader is told.** A command whose output holds a token prints
+  once what the tokens are, which files give the names (by file name) and how
+  to vouch.
+- **Vouching brings the names back.** A vouched file is the reader's, and its
+  names are names the reader accepted. Node ids that held a token change at
+  the next analysis.
+- **Languages.** The name is replaced in every language: every analyzer
+  reads its rows from the one loader, and a shared file may name any language
+  hypergumbo knows. Whether the row still types its receiver afterwards
+  depends on the analyzer, which must take a token as a module by itself
+  (a token has no package, import or `::` path to qualify it by). A test per
+  language shows it, from the row to the node id: Python, Go, Java, Kotlin,
+  Scala, Rust, Swift, Objective-C. In any other language such a row types
+  nothing until the reader vouches for the file; no name is printed.
+- **Kotlin and Scala read Java's rows**, so a community Java file's names
+  reach them already replaced, and the other families register a row under
+  the same token for them.
+- **Not covered.** A type the analysed repository itself names (a declared
+  type, a constructor) is typed by the repository's own text, and a community
+  row keyed by that type then matches only through the token, so it does not
+  apply. For Go the I/O, summary and taint rows are keyed by import path and
+  the signature row by package name: whether a community I/O row for a hidden
+  Go type is registered under the token was not checked.
 
 ## Consequences
 

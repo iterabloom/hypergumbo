@@ -1,0 +1,35 @@
+- op: create  # 76f3
+  at: '2026-12-23T23:17:10Z'  # 76f3
+  by: agent  # 76f3
+  actor: jgstern_agent  # 76f3
+  clock: 1  # 76f3
+  nonce: 76f3  # 76f3
+  data:  # 76f3
+    kind: work_item  # 76f3
+    title: "split-suggest names a dominant definition under 80% of the lines in definitions when a type was opened (73 of 7,288 files)"  # 76f3
+    status: todo_hard  # 76f3
+    priority: 4  # 76f3
+    parent:  # 76f3
+    tags:  # 76f3
+    - refactoring_leads  # 76f3
+    isbefore: []  # 76f3
+    duplicate_of: []  # 76f3
+    not_duplicate_of: []  # 76f3
+    pr_ref:  # 76f3
+    description: "PURPOSE\nADR-0068 section 2: \"When one definition holds 80% or more of the lines in definitions and is not opened, the payload names it (dominant_unit) and the report says that no part can be smaller than it.\" When a type of the file was opened, the command names one at well under 80%.\n\nREPRO (tree-sitter survey of grpc/src/csharp at e26388c; dev f7a3b9f58)\n  hypergumbo split-suggest Grpc.Tools/ProtoToolsPlatform.cs --input <survey>\n  One definition, ProtoToolsPlatform.Execute (method), holds 31 of the 49 lines in definitions: no part can be smaller than it, ...\nJSON: dominant_unit.share 0.6327, settings.dominant_share 0.8. ProtoCompilerOutputs.cs: share 0.4267.\n\nMECHANISM\nunits.file_units tests dominance over the roots still pending in its loop: once a type is opened those are its members, and the opened type's own lines (its span less its members) are no longer in the total. report.build divides by unit_lines, which holds them. Two denominators for one threshold.\n\nEXTENT\n73 of 7,288 documents built from every file of the trial's 15 surveys (koel 41, jedis 10, poetry 7, commons-compress 6, rxjs 5, grpc 3, mitmproxy 1); 3 of the 256 run through the command line. All in files with an opened type (PHP, Java, C#, Python, TypeScript). This repository's own 3,038 files with a definition: none.\n\nCLOSE WHEN: no document carries a dominant_unit whose share is below settings.dominant_share (one denominator, the one the ADR's sentence names, or the ADR says otherwise), pinned by a test on an opened type whose largest member holds 80% of the members' lines and under 80% of the lines in definitions."  # 76f3
+    fields: {}  # 76f3
+- op: update  # e067
+  at: '2026-12-24T02:46:16Z'  # e067
+  by: agent  # e067
+  actor: jgstern_agent  # e067
+  clock: 2  # e067
+  nonce: e067  # e067
+  set:  # e067
+    status: done  # e067
+- op: discuss  # e8ba
+  at: '2026-12-24T02:46:16Z'  # e8ba
+  by: agent  # e8ba
+  actor: jgstern_agent  # e8ba
+  clock: 3  # e8ba
+  nonce: e8ba  # e8ba
+  message: "Done in PR #2785 (commit \"feat(split-suggest): an opened type stays in the facade, and a type goes with its members\").\n\nMECHANISM FIXED. One denominator: units.file_units drops `dominant` when its lines are under DOMINANT_SHARE of the lines in units, an opened type's own lines included, which is the total report.build divides by and the report prints. ADR-0068 section 2 says so.\n\nFILED REPRO RE-RUN (dev 4a54c49cf, after the merge; tree-sitter survey of grpc/src/csharp at e26388c): `hypergumbo split-suggest Grpc.Tools/ProtoToolsPlatform.cs --input <survey>`, rc 0: no \"One definition, ...\" sentence; JSON dominant_unit null, opened_types [\"ProtoToolsPlatform\"], 49 lines in definitions. Grpc.Tools/ProtoCompilerOutputs.cs: dominant_unit null.\n\nCLOSE CONDITION. No document carries a dominant_unit under settings.dominant_share: the checker's rule for it flags 0 of 10,326 documents built from every file of the 15 surveys and of this repository (73 before) and 0 of the 256 run through the command (3 before). The rule was made to fail on a mutated document in three repositories. Test: test_split_suggest_third_trial.py::test_a_member_that_dominates_the_members_but_not_the_file_is_not_named (a member with 31 of the 36 member lines and 31 of the 49 lines in definitions), beside ::test_a_definition_holding_eighty_percent_of_the_lines_in_definitions_is_named. With the drop removed from the source the first fails.\n\nWhat else moved under the same commit, so the count of named definitions is not comparable one to one: a type with fewer than two members besides constructors is no longer opened (133 of the outside files), and such a class is then named as the dominant definition when it holds 80% (dominant_unit on 2,438 -> 2,493 outside documents).\n\nNOT ASSERTED: nothing beyond the title.\nRESIDUAL: none."  # e8ba

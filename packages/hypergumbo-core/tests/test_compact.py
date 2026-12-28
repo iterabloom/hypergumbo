@@ -3247,6 +3247,26 @@ class TestTieredTokenBudget:
             "Tiered output should strip usage_contexts to save tokens"
         )
 
+    def test_tiered_strips_superseded_stubs(self):
+        """A view selects from the open map; the full survey's list of answered
+        stubs is unbounded and would be carried whole into a 4k-token file."""
+        symbols = [make_symbol("core")]
+        behavior_map = {
+            "nodes": [s.to_dict() for s in symbols],
+            "edges": [],
+            "entrypoints": [],
+            "superseded_stubs": {
+                "edges": [{"id": f"edge:{i}", "src": "a", "dst": "b"} for i in range(500)],
+                "nodes": [],
+            },
+        }
+
+        result = format_tiered_behavior_map(
+            behavior_map, symbols, [], target_tokens=4000
+        )
+
+        assert "superseded_stubs" not in result
+
     def test_tiered_strips_sketch_precomputed(self):
         """Tiered output should not include sketch_precomputed (irrelevant)."""
         symbols = [make_symbol("core")]

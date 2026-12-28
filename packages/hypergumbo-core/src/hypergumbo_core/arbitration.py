@@ -15,9 +15,10 @@ THE BUILT-IN. Incumbent first — the registry's ``incumbent_first`` order:
 producers whose backend is not an ALTERNATIVE arm (``ALTERNATIVE_BACKENDS``)
 before those that are, then registration priority. Levels 0.95 and 0.5.
 No per-attribute exception ships: the first backend-agreement table
-(``docs/audits/0019``, WI-dajif) found none warranted — the ``kind``
-disagreements are a producer gap (WI-bamar) and the ``is_exported`` ones a
-merge-pass defect (INV-huboz), neither a case for precedence.
+(``docs/audits/0019``, WI-dajif) found none warranted. The attributes it
+shows contested are ``name`` (a qualified form against its leaf, both true),
+``span`` (the item against its name token) and ``stable_id`` (each arm hashes
+different things), none of them a case for precedence.
 
 WHAT CONFIG CAN CHANGE (``[merge]`` in either ADR-0045 preference tier —
 it executes nothing, so it is not a trust key):
@@ -51,7 +52,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 if TYPE_CHECKING:  # pragma: no cover
     from .analyze.registry import RegisteredAnalyzer
@@ -65,6 +66,24 @@ CORROBORATED_CONFIDENCE = 0.95
 #: §14: a resolved first-party edge demotes a same-site external stub's
 #: ``rank_score`` by this factor. Never deleted, ``confidence`` untouched.
 SUPERSEDED_STUB_RANK_FACTOR = 0.5
+
+
+def is_superseded_stub(meta: Optional[Mapping[str, Any]]) -> bool:
+    """Whether an unresolved edge's record says another edge answered its calls.
+
+    §14 marks such a record with the superseding edge's id
+    (``meta["superseded_by"]``). The mark is on a record only when EVERY call
+    line the record stands for was answered: a stub with an open line left is
+    split, and the mark goes on the part that stands for the answered lines.
+
+    A survey keeps marked records in ``superseded_stubs``, never in ``edges``
+    (``finalize.retire_answered_stubs``), so a reader of ``edges`` meets open
+    calls only and needs no rule. This is the read for the code that does the
+    moving, and for a reader handed edges that have not been through it.
+
+    Takes the edge's ``meta`` (a serialised edge's dict or an ``Edge.meta``).
+    """
+    return bool((meta or {}).get("superseded_by"))
 
 #: Where a built-in exception's citation must live (mirrors the registry's
 #: ``AUDIT_CITATION_PREFIX`` for ``authoritative_for``).

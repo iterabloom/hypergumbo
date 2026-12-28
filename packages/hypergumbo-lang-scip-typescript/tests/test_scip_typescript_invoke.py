@@ -121,7 +121,11 @@ class TestTheRun:
             "/fake/bin/scip-typescript", "index", "--cwd", str(repo.resolve()),
             "--output", str(scratch / "index.scip"), "--no-progress-bar",
             str(repo.resolve()), str(repo.resolve() / "web")]
-        assert seen["kwargs"]["cwd"] == str(scratch) and seen["kwargs"]["timeout"] == 900.0
+        # Started in the repository's root, where the compiler looks for
+        # ``node_modules/@types``; the index is written to the scratch
+        # directory by absolute path.
+        assert seen["kwargs"]["cwd"] == str(repo.resolve()) != str(scratch)
+        assert seen["kwargs"]["timeout"] == 900.0
 
     @pytest.mark.parametrize("flag", [
         "--yarn-workspaces", "--yarn-berry-workspaces", "--pnpm-workspaces", "--infer-tsconfig",
@@ -149,12 +153,15 @@ class TestTheRun:
             (tmp_path / "index.scip").write_bytes(b"x")
             return _Completed()
 
+        # XDG_DATA_HOME: where hypergumbo's own backend programs would be. Named
+        # here, and empty, so the PATH below does not depend on what this machine
+        # has installed.
         environ = {"PATH": os.pathsep.join([".", str(repo), "/opt/node/bin"]), "NODE_PATH": "/n",
-                   "NODE_OPTIONS": "--max-old-space-size=5000"}
+                   "NODE_OPTIONS": "--max-old-space-size=5000",
+                   "XDG_DATA_HOME": str(tmp_path / "data")}
         run_scip_typescript_index(repo, [repo], cwd=tmp_path, which=_found, runner=runner,
                                   environ=environ)
-        assert seen["env"] == {"PATH": "/opt/node/bin", "NODE_PATH": "/n",
-                               "NODE_OPTIONS": "--max-old-space-size=5000"}
+        assert seen["env"] == {**environ, "PATH": "/opt/node/bin"}
 
     def test_the_heap_limit_is_set_from_the_machine(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setattr("hypergumbo_core.node_memory.machine_memory_mb", lambda: 12288)
@@ -305,6 +312,9 @@ class TestOneBadConfigDoesNotLoseTheRest:
         assert calls == [["a", "bad", "empty", "c"], ["a"], ["bad"], ["empty"], ["c"]]
         assert len(logged) == 2 and "one at a time" in logged[0]
         assert str(tmp_path / "bad") in logged[1]
+        # each line carries what the tool printed last, not only "exited 1"
+        assert "(exited 1 | stderr-tail: trace)" in logged[0]
+        assert logged[1].endswith("exited 1 | stderr-tail: trace")
 
     def test_each_single_run_writes_its_own_file(self, tmp_path: Path) -> None:
         names: List[str] = []
@@ -325,6 +335,7 @@ class TestOneBadConfigDoesNotLoseTheRest:
         out = index_projects(tmp_path, [tmp_path / "bad"], cwd=tmp_path, log=logged.append,
                              invoke=self._invoke({"bad"}, calls))
         assert out == b"" and calls == [["bad"]] and len(logged) == 1
+        assert logged[0].endswith(f"{tmp_path / 'bad'}: exited 1 | stderr-tail: trace")
 
     def test_projects_with_no_file_are_an_empty_index(self, tmp_path: Path) -> None:
         calls: List[List[str]] = []

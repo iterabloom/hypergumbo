@@ -1,0 +1,43 @@
+- op: create  # 9680
+  at: '2026-12-26T19:12:19Z'  # 9680
+  by: agent  # 9680
+  actor: jgstern_agent  # 9680
+  clock: 1  # 9680
+  nonce: '9680'  # 9680
+  data:  # 9680
+    kind: work_item  # 9680
+    title: "An author's retraction removes the file from a reader who vouched for it, unless the reader locked it"  # 9680
+    status: todo_hard  # 9680
+    priority: 2  # 9680
+    parent:  # 9680
+    tags:  # 9680
+    - hypergumbo_social  # 9680
+    - catalogue_tiers  # 9680
+    isbefore: []  # 9680
+    duplicate_of: []  # 9680
+    not_duplicate_of: []  # 9680
+    pr_ref:  # 9680
+    description: "OWNER RULING 2026-12-26 (pin 1), in the owner's words: \"If someone withdraws something they contributed and some users are already trusting it, that thing should still get withdrawn even from the users that trusted it. Unless they manually locked it in, which would not be default behavior.\"\nTODAY. The opposite: `pull` leaves a retracted file in place when the reader deleted its provenance line (`kept_vouched` in pull.py; ADR-0069 \"a retraction ... stays\"; test_publish_pull.py pins it).\nRULED. A retraction removes the installed file from every reader, vouched for or not, and `pull` says so in one line. The only exception is a file the reader locked (`social vouch <id> --lock`); `pull` then reminds the reader each time that its author withdrew it. Rows trusted one by one are removed with their original. A provenance line deleted by hand counts as vouching, not as locking.\nCLOSE WHEN: a test through `pull` shows a vouched file removed at its author's retraction and a locked one kept with the reminder; a property test states that after a retraction no row of the withdrawn assertion is loaded for a reader who did not lock it; ADR-0069 and the social README (text proposed to the owner first) say the new rule."  # 9680
+    fields: {}  # 9680
+- op: discuss  # bcc2
+  at: '2026-12-27T16:03:39Z'  # bcc2
+  by: agent  # bcc2
+  actor: jgstern_agent  # bcc2
+  clock: 2  # bcc2
+  nonce: bcc2  # bcc2
+  message: "BUILT in PR #2831 (dev 29b711a87), NOT CLOSED. Met: tests through pull show a vouched file removed at its author's retraction with pull saying so (test_retractions.py::test_a_withdrawn_file_goes_from_a_reader_who_vouched_for_it_and_pull_says_so) and a locked one kept with the reminder on every pull (test_vouch.py::test_lock_is_never_the_default_and_keeps_a_withdrawn_file); rows trusted one by one go with their original; ADR-0069 and the social README say the rule (README text as the owner approved it). NOT MET: the property test the close condition asks for. The property test there is (test_any_mix_in_any_order_from_any_mirrors) draws no vouching or locking reader. Mine to finish next: a property test over readers who vouched, picked rows or locked."  # bcc2
+- op: update  # 02c9
+  at: '2026-12-27T20:17:53Z'  # 02c9
+  by: agent  # 02c9
+  actor: jgstern_agent  # 02c9
+  clock: 3  # 02c9
+  nonce: 02c9  # 02c9
+  set:  # 02c9
+    status: done  # 02c9
+- op: discuss  # f7a2
+  at: '2026-12-27T20:17:53Z'  # f7a2
+  by: agent  # f7a2
+  actor: jgstern_agent  # f7a2
+  clock: 4  # f7a2
+  nonce: f7a2  # f7a2
+  message: "Closed on its CLOSE WHEN line. PRs #2831 and #2833, on dev 7714ac25a.\n\nEach condition, and what shows it:\n1. \"a test through `pull` shows a vouched file removed at its author's retraction and a locked one kept with the reminder\": packages/hypergumbo-social/tests/test_retractions.py::test_a_withdrawn_file_goes_from_a_reader_who_vouched_for_it_and_pull_says_so and ::test_a_locked_file_stays_and_every_pull_says_its_author_withdrew_it; through the vouch command itself, test_vouch.py::test_lock_is_never_the_default_and_keeps_a_withdrawn_file.\n2. \"a property test states that after a retraction no row of the withdrawn assertion is loaded for a reader who did not lock it\": test_retractions.py::test_after_a_withdrawal_no_row_of_it_is_left_to_a_reader_who_did_not_lock_it (#2833). It draws, for four pulled files, what the reader did with each (nothing, vouched whole, rows picked, rows then whole, either locked, the line deleted by hand) and when each withdrawal arrives, sets the standings through `social vouch` itself, and checks after every pull that no file of the catalogue folder holds a row of a withdrawn, unlocked assertion, and that a locked one is named in that pull's output. Run in #2833's gate (28,903 passed) and alone (43 passed in the file, 60 examples).\n3. \"ADR-0069 and the social README say the new rule\": ADR-0069 lines 605-611 (\"The file goes from every reader, one who vouched for it included ... LOCKED stays, and every pull says again that its author withdrew it\"); packages/hypergumbo-social/README.md lines 79-83 and 141-142, in the text the owner approved.\n\nBEHAVIOUR, re-run by hand is NOT part of this closure: the evidence is the production-path tests above, which drive `cli.main`.\n\nNOT ASSERTED: that a row already in a cached survey stops being used before the next analysis (the cache key covers the channel, by reading); unfollowing or refusing an author inside the property (they have tests of their own).\nRESIDUAL: none for this item. A pulled file whose provenance line was deleted by hand is treated as vouched by `pull` and as `community` by `social vouched`; that disagreement is INV-morid."  # f7a2

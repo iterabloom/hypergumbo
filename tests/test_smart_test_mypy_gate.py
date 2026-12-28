@@ -41,7 +41,6 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SMART_TEST = REPO_ROOT / "scripts" / "smart-test"
 WOODPECKER = REPO_ROOT / ".woodpecker" / "woodpecker.yml"
-GHA_CI = REPO_ROOT / ".github" / "workflows" / "ci.yml"
 RATCHET = REPO_ROOT / "scripts" / "check-mypy-ratchet"
 
 
@@ -72,11 +71,6 @@ class TestEveryInvocationIsStrict:
         assert "check-mypy-ratchet --mode=strict" in commands
         assert "--mode=warning" not in commands
 
-    def test_github_actions_runs_strict(self) -> None:
-        text = GHA_CI.read_text(encoding="utf-8")
-        assert "check-mypy-ratchet --mode=strict" in text
-        assert "check-mypy-ratchet --mode=warning" not in text
-
     def test_smart_test_runs_strict(self) -> None:
         text = SMART_TEST.read_text(encoding="utf-8")
         assert "check-mypy-ratchet\" --mode=strict" in text.replace("'", '"')
@@ -99,7 +93,7 @@ class TestEveryInvocationIsStrict:
         line that runs ``check-mypy-ratchet`` and assert each one is strict.
         """
         offenders = []
-        for path in (SMART_TEST, WOODPECKER, GHA_CI):
+        for path in (SMART_TEST, WOODPECKER):
             for line in path.read_text(encoding="utf-8").splitlines():
                 if line.lstrip().startswith("#"):
                     continue
@@ -132,16 +126,11 @@ class TestWoodpeckerActuallyFails:
             "exits 1 and the pipeline passes anyway"
         )
 
-    def test_github_actions_mypy_job_does_not_continue_on_error(self) -> None:
-        doc = yaml.safe_load(GHA_CI.read_text(encoding="utf-8"))
-        job = doc["jobs"]["mypy"]
-        assert job.get("continue-on-error") in (None, False)
-
 
 class TestInstrumentIsPinned:
     """A baseline's counts are only comparable against the mypy that made them."""
 
-    @pytest.mark.parametrize("path", [WOODPECKER, GHA_CI])
+    @pytest.mark.parametrize("path", [WOODPECKER])
     def test_mypy_is_pinned_to_the_baseline_minor(self, path: Path) -> None:
         """``~=2.1`` allows 2.2/2.3; ``~=2.1.0`` does not.
 

@@ -166,6 +166,7 @@ def test_of_several_overloads_the_one_with_as_many_parameters_as_arguments(tmp_p
     assert tie.meta == {
         "callee_name": "getPet", "enclosing_class": "Owner", "enclosing_class_id": owner_id,
         "argument_count": 1, "arguments": [{"type": "int"}],
+        "callee_token": [8, 17],
     }
 
 

@@ -13,7 +13,7 @@
 
 ### The `run_behavior_map` stage order is a shared seam with ~ten owners
 
-`run_behavior_map` (`packages/hypergumbo-core/src/hypergumbo_core/cli.py`) executes the analysis pipeline as a long straight-line sequence of ~29 stages: collect (run analyzers) → resolve deferred refs → relativize paths → framework refinement → route materialization → linkers → edge dedup → boundary-node synthesis → fingerprint stamping → supply-chain classification → tier filtering → noise filtering → centrality ranking → dict conversion → repo-fingerprint stamping → metrics / entrypoints / handler-slices / supply-summary / sketch → limits population → budget tiers → compact → `validate_ir` → serialize.
+`run_behavior_map` (`packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py`) executes the analysis pipeline as a long straight-line sequence of ~29 stages: collect (run analyzers) → resolve deferred refs → relativize paths → framework refinement → route materialization → linkers → edge dedup → boundary-node synthesis → fingerprint stamping → supply-chain classification → tier filtering → noise filtering → centrality ranking → dict conversion → repo-fingerprint stamping → metrics / entrypoints / handler-slices / supply-summary / sketch → limits population → budget tiers → compact → `validate_ir` → serialize.
 
 The correctness strategy (`~/hypergumbo_lab_notebook/correctness_strategy_06102026.md`, "Shared seams", seam (a)) identifies this stage list as a collision point with about ten distinct fix-families wanting to **insert or move** a stage: `synthetic-node-stamping` (edge finalization), `run-lifecycle-provenance` (the finalize stage), `projection-finalize` (the late projection stages), `identity-hash-coarseness` / `identity:F5` (fingerprint + shape_id stamping), `supply-verdict-truth` (tier classification + filtering), `entrypoint-surface-contract` (noise-filter exemption), `analyzer-emission-parity` / `dispatch` (relativization of `meta` ids), `validator-false-all-clear` (validation placement), `file-anchor-accounting` (file synthesis), and `vocab-axis-governance` (central derived-meta). Ten families editing one straight-line region independently is a structural hazard: each one's correctness depends on *where in the sequence* it lands, and the sequence has no declared contract. This ADR is the single owner the seam requires.
 
@@ -111,7 +111,7 @@ def finalize(ctx: FinalizeContext) -> FinalizedMap: ...
 
 | # | sub-step | responsibility / family | depends on |
 |---|----------|-------------------------|-----------|
-| — | *(entry precondition)* final node/edge set fixed (Phase D filter + Phase E boundary/edge-final complete); finalize never changes membership | R1 | — |
+| — | *(entry precondition)* final node/edge set fixed (Phase D filter + Phase E boundary/edge-final complete); finalize adds nothing, and takes out only the answered stubs and their orphaned placeholder nodes (sub-step 7a2, [ADR-0057](0057-attribute-level-coexistence.md) §14.2) | R1 | — |
 | 1 | `_finalize_re_relativize` | §2 idempotent re-relativize backstop (replaces the ad-hoc second normalize) | precondition |
 | 2 | `_finalize_stamp_run_lifecycle` | `WI-mipul`: backstop `pass_version` from pass_metadata (incl. override-analyze). `toolchain`/`origin_run_id` are populated upstream; `config_fingerprint` is producer-side (ratified #4). | 1 |
 | 3 | `_finalize_recompute_run_signature` | `META-hufaz`: re-hash from **final** AR fields | **2 (hard)** |
@@ -131,11 +131,11 @@ The numbers are the code's own (`finalize.py::finalize` comments); 5 and 9 are u
 **Not finalize sub-steps, and why.** Each would either reconcile nothing or grow the shrink-only validation ratchet (`test_validation_report_empty.py`) with net-new violations for a concern whose fix lives elsewhere:
 
 - **#5 — Emission counts** (`INV-gizik`). `files_analyzed` is contractually a *file* count (`== profile.languages[L].files`); a per-run recompute by `origin_run_id` yields a *node/path* count and leaves IR-consuming passes at 0. The fix is a new provenance field, tracked under `INV-gizik`.
-- **#7 — Confidence aggregates.** Per-edge confidence derivation and ranking-detection separation are producer-side (ADR-0039, `INV-suvil` / `META-ruhob`), and ADR-0039 keeps `Edge.confidence` out of finalize. The `behavior_map` aggregate already runs over the final set — `metrics.avg_confidence` is computed after `finalize()` in `cli.py`, and `sketch.confidence_mass` rolls up entrypoint/datamodel confidence — so there is no reconcile gap.
+- **#7 — Confidence aggregates.** Per-edge confidence derivation and ranking-detection separation are producer-side (ADR-0039, `INV-suvil` / `META-ruhob`), and ADR-0039 keeps `Edge.confidence` out of finalize. The `behavior_map` aggregate already runs over the final set — `metrics.avg_confidence` is computed after `finalize()` in `commands/survey.py`, and `sketch.confidence_mass` rolls up entrypoint/datamodel confidence — so there is no reconcile gap.
 - **#9 — Declared-fields population contract.** The writer-contract check already runs over the final substrate in sub-step 10's `validate_ir` (declared-fields:F1(a) / `INV-zotip`); the population-contract engine extends the writer-contract *validator* (`WI-libib`, inside `_check_writer_contract`) and producers (declared-fields:F5 / `INV-dubam`). A finalize-time re-check measured +2…+57 violations per substrate.
 - **#4 — `config_fingerprint` backstop.** `validate_ir` is silent on the default `config_fingerprint`, so backstop violations would be net-new (~+8/substrate) for a producer-side fix; it stays with `WI-mipul` / `INV-lidul`.
 
-**Dependency rules.** R1 entry-precondition (finalize never mutates membership);
+**Dependency rules.** R1 entry-precondition (finalize adds no node or edge; its one removal is sub-step 7a2, which needs the verdict of 7 and so cannot run in an earlier stage);
 **R2 (hard):** run_signature recompute strictly after the AR-field stamp (else it
 hashes create-time placeholders — the META-hufaz defect); **R3 (hard):** the FK /
 referential-integrity check is the last violation-appending sub-step (validates
@@ -236,5 +236,5 @@ This reorder is the owner of seam (a), but it sequences **after** the identity s
 
 - `~/hypergumbo_lab_notebook/correctness_strategy_06102026.md` — "Shared seams" seam (a) (the stage-order collision and its ~ten owners), the Decision-ADRs item (this ADR's scope), the `META-jalur` closure gate.
 - `~/hypergumbo_lab_notebook/decision_register_06102026.md` — the 2026-06-10 design-interview rulings (D1–D15) that govern this engineering artifact.
-- `packages/hypergumbo-core/src/hypergumbo_core/cli.py` — `run_behavior_map`, the stage sequence this ADR reorders.
+- `packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py` — `run_behavior_map`, the stage sequence this ADR reorders.
 - ADR-0033 (validator stage / ratchet), ADR-0035 (stable-id v6), ADR-0037 (edge resolution / single finalization verdict).

@@ -30,7 +30,11 @@ from hypergumbo_core.analyze.registry import (
 from hypergumbo_core.analyze.base import populate_kind_stable_ids
 from hypergumbo_core.analyze.merge_producers import merge_producer_records
 from hypergumbo_core.arbitration import ArbitrationPolicy
-from hypergumbo_core.finalize import SUPERSEDED_STUB_RANK_FACTOR, demote_superseded_stubs
+from hypergumbo_core.finalize import (
+    SUPERSEDED_STUB_RANK_FACTOR,
+    demote_superseded_stubs,
+    retire_answered_stubs,
+)
 from hypergumbo_core.ir import Symbol, deduplicate_edges
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.descriptor import is_local_symbol
@@ -311,10 +315,18 @@ def _two_arm_artifact(policy: "ArbitrationPolicy | None" = None) -> dict:
     for edge in edges:
         edge.is_resolved = edge.dst in ids
     demote_superseded_stubs(symbols, edges, policy=policy)
+    # As finalize does next (ADR-0057 §14.2): the answered stubs leave the
+    # edge list, with the placeholders only they pointed at, and are kept in
+    # ``superseded_stubs``, where the instrument counts them.
+    retired, placeholders = retire_answered_stubs(symbols, edges)
     return {
         "analysis_runs": runs,
         "nodes": [s.to_dict() for s in symbols],
         "edges": [e.to_dict() for e in edges],
+        "superseded_stubs": {
+            "edges": [e.to_dict() for e in retired],
+            "nodes": [s.to_dict() for s in placeholders],
+        },
     }
 
 
@@ -577,8 +589,10 @@ class TestSameSiteSupersessionOnBothArms:
         callee are superseded; those that share a line and type with a
         resolved call to a DIFFERENT callee stay (WI-lihis). The counts are
         the recorded module's; since ADR-0064 the tree-sitter arm reports
-        cross-file calls as stubs, so `Result::wrap` is one superseder of
-        fourteen."""
+        cross-file calls as stubs, so `Result::wrap` is one superseder among
+        several. No stub here is answered at only some of its call lines
+        (`wrap` in `parse_resolv_conf` was, at one of two, while a call whose
+        name is written below its first line was not met), so none is split."""
         symbols, edges, runs = _both_arms()
         merge_producer_records(symbols, edges, runs)
         edges = deduplicate_edges(edges)
@@ -590,9 +604,14 @@ class TestSameSiteSupersessionOnBothArms:
         before = {id(e): e.rank_score for e in edges}
         demoted = demote_superseded_stubs(symbols, edges)
         assert demoted == AARDVARK_DNS_CALL_SITE_TALLY["superseded_stubs"]
-        assert len(edges) == len(before)
         stamped = [e for e in edges if "superseded_by" in (e.meta or {})]
         assert len(stamped) == demoted
+        # The records added are the marked parts of the stubs that were split.
+        split_off = [e for e in edges if id(e) not in before]
+        assert len(edges) == len(before) + len(split_off)
+        assert split_off == []
+        assert all(e in stamped for e in split_off)
+        rank_before = lambda e: before.get(id(e), e.confidence)  # noqa: E731 - a part starts from its stub's confidence
         by_id = {e.id: e for e in edges}
         name_of = {s.id: s.name for s in symbols}
         for stub in stamped:
@@ -603,10 +622,10 @@ class TestSameSiteSupersessionOnBothArms:
                 stub.meta["callee_name"].rsplit("::", 1)[-1]
             )
             assert stub.meta["superseded_by_origin"] == ["scip"]  # only the type-aware arm resolved it
-            assert stub.confidence == before[id(stub)] or stub.rank_score == pytest.approx(
-                (before[id(stub)] or stub.confidence) * SUPERSEDED_STUB_RANK_FACTOR
+            assert stub.confidence == rank_before(stub) or stub.rank_score == pytest.approx(
+                (rank_before(stub) or stub.confidence) * SUPERSEDED_STUB_RANK_FACTOR
             )
-        # Everything else keeps its rank_score.
+        # Everything else keeps its rank_score, the open part of a split stub included.
         assert all(
             e.rank_score == before[id(e)] for e in edges if "superseded_by" not in (e.meta or {})
         )

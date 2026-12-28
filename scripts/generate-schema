@@ -434,6 +434,43 @@ def generate_behavior_map_schema() -> Dict[str, Any]:
                         ),
                         "additionalProperties": {"type": "object"}
                     },
+                    "call_resolution": {
+                        "type": "object",
+                        "description": (
+                            "Per caller language, what the map knows of each "
+                            "call's callee: one count per call-family edge "
+                            "(a caller and callee pair, not a call site). "
+                            "in_repository: the callee is a symbol of the "
+                            "map. module_named: unresolved, the edge names "
+                            "the callee's module. module_candidates (C and "
+                            "C++ callees, in place of module_named): the "
+                            "module slot lists the headers the calling file "
+                            "can see. unknown: unresolved and nothing says "
+                            "where the callee lives. answered_stubs: stubs "
+                            "another edge answered, kept in superseded_stubs "
+                            "and in none of the other counts. edges: the sum "
+                            "without answered_stubs. in_dependency_files and "
+                            "unknown_in_dependency_files (only for a language "
+                            "that calls from such a file): how many of edges, "
+                            "and of unknown, are made in a dependency kept in "
+                            "the tree (supply-chain tier 3). Full map only"
+                        ),
+                        "additionalProperties": {
+                            "type": "object",
+                            "properties": {
+                                "edges": {"type": "integer", "minimum": 0},
+                                "in_repository": {"type": "integer", "minimum": 0},
+                                "module_named": {"type": "integer", "minimum": 0},
+                                "module_candidates": {"type": "integer", "minimum": 0},
+                                "unknown": {"type": "integer", "minimum": 0},
+                                "answered_stubs": {"type": "integer", "minimum": 0},
+                                "in_dependency_files": {"type": "integer", "minimum": 0},
+                                "unknown_in_dependency_files": {"type": "integer", "minimum": 0},
+                            },
+                            "required": ["edges", "in_repository", "unknown", "answered_stubs"],
+                            "additionalProperties": False,
+                        },
+                    },
                     "by_supply_chain_tier": {
                         "type": "object",
                         "description": "Per-tier node/edge counts",
@@ -808,6 +845,29 @@ def generate_behavior_map_schema() -> Dict[str, Any]:
                     "Concept-tagged call/usage sites (per "
                     "ADR-3ccc usage_context_patterns)"
                 )
+            },
+            # ADR-0057 §14.2: the stubs another edge answered, kept beside
+            # the edge list, with the placeholder nodes only they pointed at.
+            "superseded_stubs": {
+                "type": "object",
+                "description": (
+                    "Unresolved edges whose every call was answered by "
+                    "another edge (ADR-0057 section 14.2), and the placeholder "
+                    "nodes only they pointed at. Kept here and never in "
+                    "`edges` / `nodes`, which hold open questions and "
+                    "answers. Each edge carries meta.superseded_by, the id "
+                    "of the answering edge in `edges`. A stub answered at "
+                    "some of its call lines appears in both lists: in `edges` "
+                    "for its open lines, here for the answered ones, under "
+                    "a different id. Full map only: a compact or tiered "
+                    "view does not carry it"
+                ),
+                "properties": {
+                    "edges": {"type": "array", "items": {"$ref": "#/$defs/Edge"}},
+                    "nodes": {"type": "array", "items": {"$ref": "#/$defs/Symbol"}},
+                },
+                "required": ["edges", "nodes"],
+                "additionalProperties": False,
             },
             # INV-jahuf: a C/C++ module slot naming two or more headers is a
             # `module-set-<16 hex>` handle; this table holds each list once.

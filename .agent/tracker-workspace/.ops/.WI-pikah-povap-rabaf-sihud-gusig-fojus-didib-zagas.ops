@@ -1,0 +1,22 @@
+- op: create  # 8bf9
+  at: '2026-12-28T08:40:49Z'  # 8bf9
+  by: agent  # 8bf9
+  actor: jgstern_agent  # 8bf9
+  clock: 1  # 8bf9
+  nonce: 8bf9  # 8bf9
+  data:  # 8bf9
+    kind: work_item  # 8bf9
+    title: "Go: an unaliased import of an in-tree package whose package clause is not its path's last segment leaves its calls unbound"  # 8bf9
+    status: todo_hard  # 8bf9
+    priority: 2  # 8bf9
+    parent:  # 8bf9
+    tags:  # 8bf9
+    - go  # 8bf9
+    - call_graph  # 8bf9
+    - analysis_quality  # 8bf9
+    isbefore: []  # 8bf9
+    duplicate_of: []  # 8bf9
+    not_duplicate_of: []  # 8bf9
+    pr_ref:  # 8bf9
+    description: "REPRO (2026-12-28, dev 3d7e49317; `run_behavior_map` on a committed tree):\n\n    go.mod                 module example.com/app\n    cmd/main.go            package main\n                           import \"example.com/app/go-minisign\"\n                           func main() { sig, _ := minisign.DecodeSignature(\"x\"); _ = sig }\n    go-minisign/minisign.go  package minisign\n                           func DecodeSignature(in string) (Signature, error) { ... }\n\n`minisign.DecodeSignature(\"x\")` is the edge `go:external:0-0:DecodeSignature:unresolved`: no module, not bound. Go binds an unaliased import under the name in the imported package's `package` clause (`minisign`), not under the last segment of its path (`go-minisign`).\n\nMECHANISM (inferred from the output and from `_go_import_scope`, not stepped through): the file's `import_aliases` is built before the tree is known, from the import path alone (`_go_package_identifier`), and the call walk asks it whether `minisign` is an import. `_go_import_scope` does read the directory's `package` clause for the shared resolution's table, but the call was already written as a call on no package.\n\nEXTENT: an unaliased import whose package clause is not what `_go_package_identifier` derives from the path. Same result for a package of the module and for a vendored one (dnscrypt-proxy: `github.com/jedisct1/go-minisign`, 3 calls from sources.go, which there end at a stub naming the import path). Not counted on any repository. Not checked: `gopkg.in/yaml.v3`-style paths, a `v2` suffix, a directory whose files state several clauses.\n\nCLOSE WHEN: the repro's call ends at `DecodeSignature`; a control with an explicit alias still binds; an import of a library (no directory in the tree) is named as it is now; and the number of unaliased in-tree imports whose clause differs from the derived identifier is reported on lazygit and dnscrypt-proxy."  # 8bf9
+    fields: {}  # 8bf9

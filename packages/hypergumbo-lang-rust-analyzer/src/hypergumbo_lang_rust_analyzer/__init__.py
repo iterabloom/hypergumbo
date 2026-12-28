@@ -6,10 +6,14 @@ The package is complete as scoped (WI-duzul, done). Its parts:
 - :func:`translate_scip_to_hg` (``translate.py``) converts a serialized
   SCIP ``Index`` blob into ``(symbols, edges)`` using the in-core shim
   modules plus the ``rust.py`` stable-id parity helper.
+- ``crate_units.py`` tells ``translate.py`` which crate targets each file
+  belongs to, so a moniker that several targets share resolves inside the
+  reference's own crate.
 - ``invoke.py`` shells out to ``rust-analyzer scip`` to produce that blob.
 - ``gate.py`` holds the opt-in machinery: the backend runs only when
   requested (ranked flag > env > per-repo trust grant, ADR-0045 rulings
-  4/7) AND the binary resolves on ``PATH``.
+  4/7) AND the binary, found outside the analysed repository (``PATH``,
+  then hypergumbo's own ``bin``), answers ``--version``.
 - ``analyzer.py`` registers the backend with the analyzer registry at
   priority 45 (lower runs earlier, so before ``rust.py``'s default 50);
   the two are peer backends for ``rust``.
@@ -42,7 +46,7 @@ from hypergumbo_lang_rust_analyzer.translate import (
     translate_scip_to_hg,
 )
 
-__version__ = "11.5.2"
+__version__ = "12.0.0"
 
 # Module paths for analyzer discovery via entry-points (ADR-0012 Step 1).
 # Importing the listed module triggers the @register_analyzer decorator.

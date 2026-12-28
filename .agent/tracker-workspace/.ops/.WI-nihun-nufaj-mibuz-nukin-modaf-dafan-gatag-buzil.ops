@@ -1,0 +1,21 @@
+- op: create  # 52c6
+  at: '2026-12-25T07:01:33Z'  # 52c6
+  by: agent  # 52c6
+  actor: jgstern_agent  # 52c6
+  clock: 1  # 52c6
+  nonce: 52c6  # 52c6
+  data:  # 52c6
+    kind: work_item  # 52c6
+    title: "Owner reminder: investigate tracker state changing when a different branch is checked out (a thread read 1 entry on a feature branch and 4 on dev)"  # 52c6
+    status: needs_human_review  # 52c6
+    priority: 2  # 52c6
+    parent:  # 52c6
+    tags:  # 52c6
+    - tracker  # 52c6
+    - agent_infrastructure  # 52c6
+    isbefore: []  # 52c6
+    duplicate_of: []  # 52c6
+    not_duplicate_of: []  # 52c6
+    pr_ref:  # 52c6
+    description: "OWNER REMINDER (asked for by the owner in chat, 2026-12-25): investigate the behaviour of tracker state changing when different branches are checked out. This item is a reminder to the owner; the agent does not act on it.\n\nWHAT WAS SEEN, 2026-12-25, on the development box:\n1. The main checkout was switched from dev to jgstern-agent/feat/social-f346af (a branch whose last merge of dev was 17726cd63, 2026-12-24). Immediately before, every pending tracker write had been synced to dev (PR #2811).\n2. On that branch, `tracker show WI-posod` listed ONE discussion entry where dev had four: the owner's three messages of 05:42Z to 05:59Z were absent. The item's log file in the working tree had 28 lines; dev's had 49; no line was present on the branch that dev lacked.\n3. Cause, as read: tracker state is a set of git-tracked log files under .agent/tracker-workspace/.ops/ and .agent/tracker/.ops/, and the CLI compiles whatever the checked-out working tree holds. A branch carries the committed copy it had when it last took in dev. After a checkout the hook restores pending writes from the journal, which is why 6 other files came back identical to dev's; for this file it restored only the agent's own lines.\n4. The agent levelled that one working copy with dev by hand (unstaged), so the owner saw the whole thread while working on that branch.\n5. Switching back to dev later dropped an unsynced message the owner had written from their own account, until it was restored from a saved copy: filed separately as INV-tobaz-vikom-piroj-lasuv-huzuh-janok-zotom-havut (the journal is per account).\n\nQUESTIONS THE INVESTIGATION MIGHT ANSWER (the owner's to choose among):\n- Should the tracker show the same state whatever branch is checked out (for example by always reading dev's committed logs plus pending writes), or is per-branch state intended?\n- If per-branch state is intended, should a read on a branch that is behind dev say so (how many items differ from dev), so that nobody reads a stale thread as current?\n- What should a WRITE do on a branch that is behind dev for that item: the write lands on an older log, and the merge is by lines.\n- Does the documented production setup (the tracker installed from a wheel in each of two accounts, coordinating through a neutral location) behave the same, or is this specific to one shared checkout and one editable install?\n\nNOT CHECKED BY THE AGENT: the canonical and stealth tiers; a branch that is AHEAD of dev in tracker data; what the TUI shows (only the CLI was used); the hooks' behaviour for the owner's account.\n\nCLOSE WHEN: the owner records on this item what they found and either rules that the behaviour is as intended or files the change they want."  # 52c6
+    fields: {}  # 52c6

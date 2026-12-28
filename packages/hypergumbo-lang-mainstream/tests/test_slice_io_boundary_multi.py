@@ -8,7 +8,7 @@ row only. ``io-boundaries`` reads the list; the slice filter read the scalar,
 so ``slice --entry main --io-boundary subprocess`` reported one edge where
 two calls launch a process, at exit 0 and with no warning.
 """
-# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/cli.py, packages/hypergumbo-core/src/hypergumbo_core/cli_parser.py, packages/hypergumbo-core/src/hypergumbo_core/commands/slice.py, packages/hypergumbo-core/src/hypergumbo_core/commands/io_catalogs.py, packages/hypergumbo-core/src/hypergumbo_core/commands/survey.py
 from __future__ import annotations
 
 import json

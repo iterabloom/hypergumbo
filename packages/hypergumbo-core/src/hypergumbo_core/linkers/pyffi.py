@@ -8,7 +8,8 @@ PyO3-annotated Rust functions.
 
 How It Works
 ------------
-Four FFI mechanisms are detected by scanning Python source files:
+Four FFI mechanisms are detected, the first three by scanning Python source
+files:
 
 1. **ctypes**: Scans for ``ctypes.CDLL`` / ``ctypes.cdll.LoadLibrary`` (also
    ``WinDLL`` / ``OleDLL`` / ``PyDLL``) patterns, then finds ``lib.funcname()``
@@ -28,8 +29,10 @@ Four FFI mechanisms are detected by scanning Python source files:
 
 4. **PyO3**: Finds Rust functions/methods with a PyO3 attribute (``pyfunction``,
    ``pymethods``, ``pyclass``, ``pyo3``, bare or path-qualified) in their
-   ``annotations`` metadata. When Python code has unresolved call edges whose
-   name matches a PyO3-annotated Rust function, creates ``calls`` edges.
+   ``annotations`` metadata. For an unresolved edge whose name matches a
+   PyO3-annotated Rust function, creates a ``calls`` edge, unless a type
+   backend already answered the call. The match is by name: neither the
+   edge's type nor its source's language is checked.
 
 Python test files are excluded as edge sources in every mechanism, so test
 fixtures that exercise ctypes/cffi don't become the linker's output. When
@@ -59,6 +62,7 @@ from .. import resolved_by
 from ..analyze.base import make_symbol_id
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Symbol, make_pass_id
 from ..paths import is_test_node
+from ..same_site import before_the_verdict
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -470,10 +474,16 @@ def link_pyffi(
     pyo3_lookup = _find_pyo3_symbols(rust_symbols)
 
     if pyo3_lookup:
+        # A call a type backend already answered, at every line the stub
+        # stands for, is not open: a same-named Rust export is no second
+        # answer to ``box.settle()`` on the repository's own ``Outbox``.
+        answers = before_the_verdict(python_symbols, edges)
         for edge in edges:
             if edge.src in test_symbol_ids:
                 continue
             if not edge.dst.endswith(":unresolved"):
+                continue
+            if answers.wholly(edge):
                 continue
             # Extract the function name from the unresolved dst
             # Format: "python:path:0-0:name:unresolved"

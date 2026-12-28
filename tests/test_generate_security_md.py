@@ -297,3 +297,61 @@ def test_independent_gate_section_survives_missing_allowlist(
     monkeypatch.setattr(mod, "IO_ALLOWLIST_PATH", tmp_path / "missing.yaml")
     text = "\n".join(mod._render_independent_gate_section())
     assert "not found" in text
+
+
+# ---------------------------------------------------------------------------
+# The typed map's verdicts are read from the typed snapshot, not written by hand.
+# ---------------------------------------------------------------------------
+
+def test_typed_verdicts_that_all_agree_with_the_default_map_say_so() -> None:
+    mod = _load_script_module()
+    both = {"a": "confirmed_with_caveats", "b": "confirmed_with_caveats"}
+    assert mod._typed_verdicts_phrase(both, both) == (
+        "the typed map's verdicts, all ``confirmed_with_caveats`` as well,")
+
+
+def test_typed_verdicts_that_agree_among_themselves_only_drop_as_well() -> None:
+    mod = _load_script_module()
+    typed = {"a": "confirmed_with_caveats", "b": "confirmed_with_caveats"}
+    default = {"a": "confirmed_with_caveats", "b": "inconclusive"}
+    assert mod._typed_verdicts_phrase(typed, default) == (
+        "the typed map's verdicts, all ``confirmed_with_caveats``,")
+
+
+def test_typed_verdicts_that_differ_are_counted_by_value() -> None:
+    """The sentence was once fixed text saying "all ``confirmed_with_caveats``
+    as well". With one typed verdict violated it must say so."""
+    mod = _load_script_module()
+    typed = {"a": "confirmed_with_caveats", "b": "violated", "c": "confirmed_with_caveats"}
+    assert mod._typed_verdicts_phrase(typed, typed) == (
+        "the typed map's verdicts (2 ``confirmed_with_caveats``, 1 ``violated``),")
+
+
+def test_no_typed_snapshot_claims_nothing_about_its_verdicts() -> None:
+    mod = _load_script_module()
+    assert mod._typed_verdicts_phrase({}, {"a": "confirmed"}) == "the typed map's verdicts"
+
+
+def test_the_typed_sentence_is_built_from_the_typed_snapshot(tmp_path, monkeypatch) -> None:
+    mod = _load_script_module()
+    typed = tmp_path / "typed.json"
+    typed.write_text('{"a": {"verdict": "violated"}, "b": "confirmed_with_caveats"}')
+    import yaml
+
+    claims = yaml.safe_load(mod.CLAIMS_PATH.read_text(encoding="utf-8"))
+    # Reach: on the committed snapshots the sentence is rendered at all.
+    assert "the typed map's verdicts, all " in mod._render_full_generated_block(claims)
+    monkeypatch.setattr(mod, "TYPED_VERDICTS_PATH", typed)
+    block = mod._render_full_generated_block(claims)
+    assert "(1 ``confirmed_with_caveats``, 1 ``violated``), are pinned in" in block
+    monkeypatch.setattr(mod, "TYPED_VERDICTS_PATH", tmp_path / "absent.json")
+    assert "the typed map's verdicts are pinned in" in mod._render_full_generated_block(claims)
+
+
+def test_scope_says_the_social_commands_are_covered_and_the_relay_is_not() -> None:
+    mod = _load_script_module()
+    rows = [line for line in mod._render_scope_section() if line.startswith("| `hypergumbo")]
+    social = next(r for r in rows if r.startswith("| `hypergumbo social"))
+    relay = next(r for r in rows if r.startswith("| `hypergumbo-social-relay`"))
+    assert social.endswith("| **yes** |") and "`social-*` claims" in social
+    assert relay.endswith("| no |")

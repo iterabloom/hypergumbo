@@ -28,7 +28,9 @@ set -Eeuo pipefail
 #   3 = hung (no CI jobs started; retries exhausted)
 #
 # Merge Strategy:
-#   Default: fast-forward merge (preserves commit bodies + DCO sign-offs)
+#   Default: on GitHub a rebase merge (keeps each commit's body and DCO
+#   sign-off; the commit ids change), a merge commit when GitHub refuses it.
+#   On the dormant Forgejo backend, a fast-forward merge.
 #   If diverged: prompts to rebase first
 #   --squash: fallback that preserves body via git notes, adds [from <sha>] to subject
 #
@@ -852,7 +854,8 @@ _autopr_post_merge() {
 # Problem (see WI-mokak): when the agent resolves a tracker item via
 # auto-pr, it previously had to manually record a pre-merge discussion
 # entry citing the feature-branch commit SHA. That SHA is fragile —
-# fast-forward preserves it, but rebase-before-merge and --squash change
+# a fast-forward preserves it, but GitHub's rebase merge, a rebase before
+# the merge and --squash change
 # it, so readers have no guaranteed-durable identifier to follow.
 #
 # Fix: if the caller passes --tracker-id <FULL_ID>, auto-pr appends a
@@ -878,7 +881,9 @@ _autopr_append_tracker_discussion() {
 	local tracker_bin="${AUTOPR_TRACKER_CMD:-$SCRIPT_DIR/tracker}"
 	local short_sha="${merged_sha:0:12}"
 	local pr_display="${pr_num:-unknown}"
-	local msg="Merged as PR #${pr_display}, dev SHA ${short_sha}."
+	local merged_into
+	merged_into="$(pr_target_name "${BASE_BRANCH:-dev}")"
+	local msg="Merged as PR #${pr_display}, ${merged_into} SHA ${short_sha}."
 
 	# WI-kifuh guard. The only correct caller is _autopr_finish_merged, which
 	# reaches here after cleanup has removed PR_PENDING. If the gate is still
@@ -1251,6 +1256,19 @@ queue_tip() {
 queue_vpr() {
 	local branch="$1" base="$2" title="$3" desc="$4" sha="$5"
 	local ts vpr_num
+
+	# The queue is one chain, flushed as one pull request and merged. A
+	# pull request into a branch other than dev or main is never merged by
+	# this tool (lib/pr-target.sh), so it has no place in the chain: say so
+	# and fail, with the branch as it is.
+	if ! pr_target_is_trunk "$base"; then
+		echo ""
+		echo "❌ $branch → $base was not pushed, and is not queued: the offline queue"
+		echo "   is flushed as one pull request into dev and merged, and nothing is"
+		echo "   merged into '$base' by this tool. Re-run when the remote answers."
+		_autopr_state_final="failed_not_queued_outside_trunk"
+		exit 1
+	fi
 
 	ts="$(date -Iseconds)"
 	vpr_num=$(($(queue_count) + 1))
@@ -1649,6 +1667,19 @@ flush_queue() {
 	tip_sha=$(git rev-parse --verify "$tip_branch^{commit}")
 	base_branch=$(head -1 "$QUEUE_FILE" | json_field "base")
 
+	# A flush pushes the chain as one pull request and MERGES it. Nothing is
+	# merged into a branch other than dev or main by this tool, and nothing
+	# is queued for one any more; an entry written before that rule is
+	# refused here, before anything is pushed.
+	if ! pr_target_is_trunk "$base_branch"; then
+		echo "❌ The queue's target '$base_branch' is not dev or main: a flush merges, and"
+		echo "   this tool merges nothing there. Push that branch by itself:"
+		echo "     git checkout $tip_branch && BASE_BRANCH=$base_branch ./scripts/auto-pr --detach"
+		echo "   then remove its line from $QUEUE_FILE."
+		_autopr_state_final="failed_flush_outside_trunk"
+		exit 1
+	fi
+
 	# Build PR title and description
 	local pr_title pr_desc vpr_list=""
 
@@ -1697,28 +1728,11 @@ Individual commits are preserved in the history."
 	# IMPORTANT: Use index-only operations to avoid overwriting the working
 	# tree. `git checkout <base> -- <file>` would destroy locally-appended
 	# ops (status updates, discussion entries) that haven't synced yet.
-	local ops_diff_base="$base_branch"
-	local ops_files
-	ops_files=$(git diff --name-only "$ops_diff_base"..HEAD -- '.agent/tracker*/.ops/' 2>/dev/null || true)
-	if [[ -n "$ops_files" ]]; then
-		echo "🔧 Excluding tracker ops from flush PR (flows through tracker sync)..."
-		while IFS= read -r f; do
-			if git cat-file -e "$ops_diff_base:$f" 2>/dev/null; then
-				# Restore base version in index only (working tree keeps local ops)
-				git show "$ops_diff_base:$f" | git hash-object -w --stdin | \
-					xargs -I {} git update-index --cacheinfo 100644,{},"$f"
-			else
-				git rm --cached --quiet "$f" 2>/dev/null || true
-			fi
-		done <<<"$ops_files"
-		_assert_branch_owns_head "$ops_diff_base" || {
-			_autopr_state_final="failed_branch_ownership"
-			exit 1
-		}
-		git commit --amend --no-edit -s
-		tip_sha=$(git rev-parse HEAD)
-		echo "🔑 Commit: ${tip_sha:0:7} (tracker ops excluded)"
-	fi
+	_autopr_exclude_tracker_ops "$base_branch" "flush PR" || {
+		_autopr_state_final="failed_branch_ownership"
+		exit 1
+	}
+	tip_sha=$(git rev-parse HEAD)
 
 	detect_api_base
 
@@ -1929,7 +1943,8 @@ Individual commits are preserved in the history."
 		exit 1
 	fi
 
-	# Merge PR using fast-forward (default) or squash (if --squash flag)
+	# Merge PR by the backend's default (GitHub: rebase merge, then a merge
+	# commit; Forgejo: fast-forward) or squash (if --squash flag)
 	echo "---------------------------------------------------"
 	echo "🔀 Merging PR #$PR_NUM..."
 
@@ -2043,6 +2058,147 @@ ensure_stacked_on_tip() {
 # ------------------------------------------------------------------
 # Main PR workflow (push, poll, merge) - or queue if offline
 # ------------------------------------------------------------------
+# Take tracker op logs out of the commit about to be pushed. $1 the branch the
+# pull request merges into, $2 what to call the push in the message.
+#
+# Op logs reach the base through tracker sync, not through a feature branch's
+# pull request. A branch that committed some has them put back, in the index
+# only, to what the branch started from (the working tree keeps what was
+# appended, for the next sync), and HEAD is amended.
+#
+# "What the branch started from" is the merge-base with the REMOTE target
+# (lib/pr-target.sh). Compared with the target's own tip, or with a local copy
+# of it that is behind, every log the target gained since would look like a
+# change of this branch, and the amend would put the old copies back: a pull
+# request that reverts tracker data. A branch that holds a merge commit is
+# left alone for the same reason: the logs a merge brings are the other
+# side's, and belong to the merge.
+#
+# Returns 1 when HEAD may not be amended (_assert_branch_owns_head) or the
+# amend fails; 0 otherwise, whether or not anything was excluded.
+_autopr_exclude_tracker_ops() {
+	local target="$1" label="${2:-PR}" base_ref base ops_files f
+	base_ref="$(pr_target_remote_ref "$target")"
+	if pr_branch_has_merges "$base_ref"; then
+		return 0
+	fi
+	base=$(git merge-base "$base_ref" HEAD 2>/dev/null) || return 0
+	ops_files=$(git diff --name-only "$base" HEAD -- \
+		.agent/tracker/.ops .agent/tracker-workspace/.ops 2>/dev/null || true)
+	[[ -n "$ops_files" ]] || return 0
+
+	echo "---------------------------------------------------"
+	echo "🔧 Excluding tracker ops from $label (flows through tracker sync)..."
+	while IFS= read -r f; do
+		if git cat-file -e "$base:$f" 2>/dev/null; then
+			# Restore the base's version in the index only (the working tree
+			# keeps the local ops).
+			git show "$base:$f" | git hash-object -w --stdin |
+				xargs -I {} git update-index --cacheinfo 100644,{},"$f"
+		else
+			git rm --cached --quiet "$f" 2>/dev/null || true
+		fi
+	done <<<"$ops_files"
+	_assert_branch_owns_head "$base_ref" || return 1
+	# With the logs put back, a last commit that held nothing else would be
+	# amended into an empty one, which git refuses. Dropping a commit is the
+	# author's to do, so say which one and stop.
+	if git diff --cached --quiet "HEAD~1" 2>/dev/null; then
+		echo "❌ The last commit ($(git rev-parse --short=7 HEAD)) holds tracker ops and nothing else,"
+		echo "   so there is nothing of it to push. Drop it, then re-run:"
+		echo "     git reset --soft HEAD~1 && git reset -q -- .agent/tracker/.ops .agent/tracker-workspace/.ops"
+		return 1
+	fi
+	git commit --amend --no-edit -s || return 1
+	echo "🔑 Commit: $(git rev-parse --short=7 HEAD) (tracker ops excluded)"
+	return 0
+}
+
+# After a human merged a pull request into a branch other than dev or main.
+# $1 the merged branch, $2 the branch it went into, $3 the remote.
+#
+# That branch is never checked out here. A local copy of it can be far behind
+# the remote, the checkout would move the whole working tree onto a
+# long-lived branch nobody asked for, and the work this checkout is for is on
+# dev. So: fetch; fast-forward a local copy of the target if there is one
+# (a stale copy is what a later diff would be taken against); leave the merged
+# branch for dev if it is checked out; and delete it once its commits are in
+# the remote target.
+_autopr_cleanup_outside_trunk() {
+	local branch="$1" base="$2" remote="$3" unmerged
+	if ! git fetch --prune "$remote" --quiet; then
+		echo "⚠️  Could not fetch $remote; nothing cleaned up."
+		return 0
+	fi
+	if [[ "$(git branch --show-current)" == "$branch" ]]; then
+		git checkout dev || {
+			echo "⚠️  Could not leave $branch for dev; $branch is kept."
+			return 0
+		}
+	fi
+	if git rev-parse --quiet --verify "refs/heads/$base" >/dev/null &&
+		[[ "$(git branch --show-current)" != "$base" ]]; then
+		git fetch "$remote" "$base:$base" --quiet 2>/dev/null ||
+			echo "ℹ️  Local $base was not fast-forwarded to $remote/$base (it has diverged)."
+	fi
+	if git merge-base --is-ancestor "$branch" "$remote/$base" 2>/dev/null; then
+		unmerged=0
+	else
+		unmerged=$(git cherry "$remote/$base" "$branch" 2>/dev/null | grep -c '^+' || true)
+	fi
+	if [[ "${unmerged:-1}" -eq 0 ]]; then
+		git branch -D "$branch" >/dev/null 2>&1 ||
+			echo "⚠️  Could not delete local branch $branch"
+	else
+		echo "⚠️  Keeping local branch $branch — $unmerged commit(s) not in $base"
+	fi
+	return 0
+}
+
+# 0 when HEAD is a merge commit (it has a second parent).
+_autopr_head_is_merge() {
+	git rev-parse --quiet --verify "HEAD^2^{commit}" >/dev/null 2>&1
+}
+
+# The end of a run whose target is neither dev nor main (lib/pr-target.sh).
+# $1 PR number, $2 head SHA, $3 "true" when the CI workflow builds pull
+# requests into the target. Polls CI at most once and reports what it sees;
+# leaves the pull request exactly as it is, and exits. PR_PENDING goes with
+# the exit: that gate keeps dev from moving under a pull request into dev,
+# and this one is not.
+_autopr_finish_outside_trunk() {
+	local pr_num="$1" head_sha="$2" ci_built="$3" poll_result=0
+	echo "---------------------------------------------------"
+	if [[ "$ci_built" == "false" ]]; then
+		echo "ℹ️  PR #$pr_num is open against '$BASE_BRANCH'. There is no CI for this target"
+		echo "    (the workflow's branch filter leaves it out), so nothing is polled."
+		_autopr_state_final="opened_no_ci"
+	else
+		echo "⏳ Polling CI Status (once: no retry here touches the pull request)..."
+		if [[ -n "${CI_POLL_TIMEOUT:-}" ]]; then
+			export CI_TIMEOUT_SECONDS="$CI_POLL_TIMEOUT"
+		fi
+		poll_ci "$head_sha" || poll_result=$?
+		case $poll_result in
+		0)
+			echo "✅ CI passed for PR #$pr_num."
+			_autopr_state_final="opened_ci_passed"
+			;;
+		3)
+			echo "⚠️  CI never started for PR #$pr_num (exit code 3)."
+			_autopr_state_final="opened_ci_not_started"
+			;;
+		*)
+			echo "⚠️  CI did not pass for PR #$pr_num (poll exit $poll_result)."
+			_autopr_state_final="opened_ci_not_passed"
+			;;
+		esac
+	fi
+	echo "   Not merged by this run: a human merges PR #$pr_num into '$BASE_BRANCH'."
+	echo "   🔗 $(pr_web_url "$pr_num")"
+	exit "$poll_result"
+}
+
 do_pr() {
 	_autopr_install_traps
 
@@ -2155,6 +2311,23 @@ do_pr() {
 	echo "🌿 Branch: $BRANCH → $BASE_BRANCH"
 	echo "🔑 Commit: ${LOCAL_SHA:0:7}"
 
+	# What the target allows (lib/pr-target.sh). For dev and main everything
+	# below runs as it always has. Any other target is a long-lived branch
+	# of its own: this run pushes, opens the pull request, reports CI when
+	# the workflow builds that target, and stops there.
+	local _target_trunk=true _target_ci=true
+	if ! pr_target_is_trunk "$BASE_BRANCH"; then
+		_target_trunk=false
+		pr_target_ci_built "$BASE_BRANCH" \
+			"${AUTOPR_CI_WORKFLOW:-$REPO_ROOT/.woodpecker/woodpecker.yml}" || _target_ci=false
+		echo "ℹ️  Target '$BASE_BRANCH' is not dev or main: this run pushes, opens the"
+		echo "    pull request and stops. It does not merge, rebase, close or re-push;"
+		echo "    a human merges it (with a merge commit, if the branch holds one)."
+		if [[ "$_target_ci" == "false" ]]; then
+			echo "    CI does not build pull requests into '$BASE_BRANCH': none will run."
+		fi
+	fi
+
 	# Regenerate test manifest to match current commit's diff
 	# (AUTO_PR_SKIP_MANIFEST=1 bypasses for tests that don't need a real
 	# hypergumbo install in the fake-repo fixture.)
@@ -2171,7 +2344,8 @@ do_pr() {
 	_mf_err="$(mktemp)"
 	if [[ "${AUTO_PR_SKIP_MANIFEST:-}" == "1" ]]; then
 		echo "📋 Skipping manifest regen (AUTO_PR_SKIP_MANIFEST=1)"
-	elif "$SCRIPT_DIR/smart-test" --manifest >/dev/null 2>"$_mf_err"; then
+	elif BASE_BRANCH="$(pr_target_remote_ref "$BASE_BRANCH")" \
+		"$SCRIPT_DIR/smart-test" --manifest >/dev/null 2>"$_mf_err"; then
 		echo "📋 Regenerating test manifest..."
 		# Guard: don't stage a full-suite manifest (pre-commit hook rejects it,
 		# and the existing committed manifest is likely better anyway)
@@ -2196,14 +2370,23 @@ do_pr() {
 				echo "   🛡  kept $(( _mf_final - _mf_sliced )) committed manifest entry/entries the slicer did not select (INV-bigaz)"
 			fi
 			if ! git diff --quiet -- .ci/affected-tests.txt 2>/dev/null; then
-				echo "   Manifest updated — amending commit"
+				echo "   Manifest updated (HEAD was ${LOCAL_SHA:0:7})"
 				git add .ci/affected-tests.txt
-				_assert_branch_owns_head "$BASE_BRANCH" \
-					"origin/$BASE_BRANCH" || {
-					_autopr_state_final="failed_branch_ownership"
-					exit 1
-				}
-				git commit --amend --no-edit -s
+				if _autopr_head_is_merge; then
+					# A merge commit is never amended: what the amend adds is
+					# in neither parent, and the merge's message would go on
+					# describing a tree it no longer has.
+					echo "   HEAD is a merge commit — the manifest gets a commit of its own"
+					git commit -s -m "ci: test manifest refreshed by auto-pr"
+				else
+					echo "   amending commit (its message is kept; the manifest in it is new)"
+					_assert_branch_owns_head "$BASE_BRANCH" \
+						"origin/$BASE_BRANCH" || {
+						_autopr_state_final="failed_branch_ownership"
+						exit 1
+					}
+					git commit --amend --no-edit -s
+				fi
 				LOCAL_SHA="$(git rev-parse HEAD)"
 				echo "🔑 Commit: ${LOCAL_SHA:0:7} (manifest refreshed)"
 			else
@@ -2231,35 +2414,18 @@ do_pr() {
 	# tree. `git checkout <base> -- <file>` would destroy locally-appended
 	# ops (status updates, discussion entries) that haven't synced yet.
 	#
-	# When failover is active, the self-hosted Forgejo's dev may be ahead
-	# of local origin/dev (tracker auto-sync merges happen there).  Diff
-	# against the actual PR target so CI's base matches what we exclude.
-	local ops_diff_base="$BASE_BRANCH"
-	local ops_files
-	ops_files=$(git diff --name-only "$ops_diff_base"..HEAD -- '.agent/tracker*/.ops/' 2>/dev/null || true)
-	if [[ -n "$ops_files" ]]; then
-		echo "---------------------------------------------------"
-		echo "🔧 Excluding tracker ops from PR (flows through tracker sync)..."
-		while IFS= read -r f; do
-			if git cat-file -e "$ops_diff_base:$f" 2>/dev/null; then
-				# Restore base version in index only (working tree keeps local ops)
-				git show "$ops_diff_base:$f" | git hash-object -w --stdin | \
-					xargs -I {} git update-index --cacheinfo 100644,{},"$f"
-			else
-				git rm --cached --quiet "$f" 2>/dev/null || true
-			fi
-		done <<<"$ops_files"
-		_assert_branch_owns_head "$ops_diff_base" || {
-			_autopr_state_final="failed_branch_ownership"
-			exit 1
-		}
-		git commit --amend --no-edit -s
-		LOCAL_SHA="$(git rev-parse HEAD)"
-		echo "🔑 Commit: ${LOCAL_SHA:0:7} (tracker ops excluded)"
-	fi
+	_autopr_exclude_tracker_ops "$BASE_BRANCH" "PR" || {
+		_autopr_state_final="failed_branch_ownership"
+		exit 1
+	}
+	LOCAL_SHA="$(git rev-parse HEAD)"
 
 	# Check if queue is non-empty - if so, queue this too (maintain atomicity)
-	if [[ "$queue_count_val" -gt 0 ]]; then
+	if [[ "$queue_count_val" -gt 0 && "$_target_trunk" == "false" ]]; then
+		echo ""
+		echo "📦 The queue holds $queue_count_val vPR(s) waiting for dev: left as they are."
+		echo "   This pull request goes into '$BASE_BRANCH' by itself."
+	elif [[ "$queue_count_val" -gt 0 ]]; then
 		echo ""
 		echo "📦 Queue already has $queue_count_val vPR(s) - adding to queue for atomic flush"
 
@@ -2320,9 +2486,15 @@ do_pr() {
 
 	# WI-kidop: refuse before anything is pushed when the last scheduled
 	# full run is red and this branch does not name the red step.
-	if ! _scheduled_run_gate "$BASE_BRANCH"; then
-		_autopr_state_final="blocked_scheduled_red"
-		exit 1
+	# The gate judges a merge into the trunk; this run merges nothing into
+	# any other target, so it is not asked there.
+	if ! pr_target_is_trunk "$BASE_BRANCH"; then
+		echo "scheduled gate: not asked (this pull request goes into '$BASE_BRANCH', and this run does not merge it)"
+	else
+		if ! _scheduled_run_gate "$BASE_BRANCH"; then
+			_autopr_state_final="blocked_scheduled_red"
+			exit 1
+		fi
 	fi
 
 	# --- INV-rahib fix: create gate BEFORE push ---
@@ -2510,6 +2682,13 @@ do_pr() {
 	echo "✅ Found PR #$PR_NUM"
 	echo "🔗 $_autopr_state_pr_url"
 
+	# A target outside the trunk ends here: one CI poll when the workflow
+	# builds that target, a report, and no merge. Nothing below (the retries
+	# that close and reopen a pull request, the rebase, the merge) runs.
+	if [[ "$_target_trunk" == "false" ]]; then
+		_autopr_finish_outside_trunk "$PR_NUM" "$HEAD_SHA" "$_target_ci"
+	fi
+
 	# Poll CI
 	echo "---------------------------------------------------"
 	echo "⏳ Polling CI Status..."
@@ -2688,7 +2867,7 @@ do_pr() {
 		exit 0
 	fi
 
-	# --- INV-rahib fix: proactive rebase if dev advanced during CI poll ---
+	# --- INV-rahib fix: proactive rebase if the base advanced during the CI poll ---
 	# Mirrors tracker sync's proactive approach (sync.py:998-1009).
 	# Without this, do_merge discovers the divergence reactively and must
 	# rebase + force-push + re-poll CI, wasting time and risking failures.
@@ -2698,7 +2877,15 @@ do_pr() {
 		new_base_sha=$(git rev-parse --verify "origin/$BASE_BRANCH^{commit}" 2>/dev/null || true)
 		if [[ -n "$new_base_sha" && "$BASE_SHA_BEFORE_PUSH" != "$new_base_sha" ]]; then
 			echo "---------------------------------------------------"
-			echo "⚠️  dev advanced during CI poll (${BASE_SHA_BEFORE_PUSH:0:8}→${new_base_sha:0:8}) — rebasing..."
+			if pr_branch_has_merges "origin/$BASE_BRANCH"; then
+				echo "⚠️  $BASE_BRANCH advanced during CI poll (${BASE_SHA_BEFORE_PUSH:0:8}→${new_base_sha:0:8})."
+				echo "   Not rebasing: $BRANCH holds a merge commit, which a rebase would flatten."
+				echo "   PR #$PR_NUM is open and its CI passed on the old base; it is not merged."
+				echo "   Merge origin/$BASE_BRANCH into $BRANCH again, then re-run."
+				_autopr_state_final="blocked_merge_branch_base_moved"
+				exit 1
+			fi
+			echo "⚠️  $BASE_BRANCH advanced during CI poll (${BASE_SHA_BEFORE_PUSH:0:8}→${new_base_sha:0:8}) — rebasing..."
 			if git rebase "origin/$BASE_BRANCH" --quiet 2>/dev/null; then
 				HEAD_SHA=$(git rev-parse HEAD)
 				_rebase_pushed=false
@@ -2747,7 +2934,8 @@ do_pr() {
 		exit 1
 	fi
 
-	# Merge PR using fast-forward (default) or squash (if --squash flag)
+	# Merge PR by the backend's default (GitHub: rebase merge, then a merge
+	# commit; Forgejo: fast-forward) or squash (if --squash flag)
 	echo "---------------------------------------------------"
 	echo "🔀 Merging PR #$PR_NUM..."
 
@@ -2809,6 +2997,11 @@ cleanup_local() {
 	local remote="origin"
 
 	rm -f "$REPO_ROOT/.git/PR_PENDING"
+
+	if ! pr_target_is_trunk "$base"; then
+		_autopr_cleanup_outside_trunk "$branch" "$base" "$remote"
+		return 0
+	fi
 
 	git checkout "$base"
 
@@ -3084,7 +3277,7 @@ help | --help | -h)
 	echo "  --description TEXT  PR description. Alternative to positional \$2; flag form wins if both."
 	echo ""
 	echo "Commands:"
-	echo "  (default)       Push branch as PR (uses fast-forward merge by default)"
+	echo "  (default)       Push branch as PR (merged by GitHub's rebase merge by default)"
 	echo "  list            Show queued vPRs (annotates stale entries)"
 	echo "  flush           Push all vPRs as single atomic PR"
 	echo "  status          Show queue status and recommended next steps"
@@ -3100,7 +3293,8 @@ help | --help | -h)
 	echo "  2  Timeout (CI still pending after deadline)"
 	echo ""
 	echo "Merge Strategy:"
-	echo "  Default: fast-forward merge (preserves commit bodies and DCO sign-offs)"
+	echo "  Default: GitHub's rebase merge (keeps commit bodies and DCO sign-offs; commit ids change),"
+	echo "           a merge commit when GitHub refuses it"
 	echo "  If branch has diverged: you'll be prompted to rebase first"
 	echo "  --squash: emergency fallback (preserves body via git notes)"
 	echo ""
@@ -3118,7 +3312,12 @@ help | --help | -h)
 	echo "  HG_GITHUB_TOKEN         API token (github backend — the live one)"
 	echo "  FORGEJO_USER            Codeberg username (forgejo backend only)"
 	echo "  FORGEJO_TOKEN           Codeberg API token (forgejo backend only)"
-	echo "  BASE_BRANCH             Target branch (default: dev)"
+	echo "  BASE_BRANCH             Target branch (default: dev). For a target other than"
+	echo "                          dev or main the run pushes, opens the pull request,"
+	echo "                          polls CI once if the workflow builds that target, and"
+	echo "                          stops: it never merges, rebases, closes or re-pushes"
+	echo "                          there, and exits 0 once the pull request is open"
+	echo "                          (non-zero only when that one CI poll did not pass)."
 	echo "  CI_TIMEOUT_SECONDS      CI polling timeout (default: 2400)"
 	echo "  AUTO_PR_SIMULATE_OUTAGE Set to 1 to simulate remote outage (for testing)"
 	echo ""

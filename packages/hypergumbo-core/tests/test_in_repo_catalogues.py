@@ -462,9 +462,11 @@ class TestCatalogProvenance:
         assert {(g["path"], g["origin"]) for g in prov["completeness_grants"]} == {
             (str(flag), "cli"), (str(yours), "config"),
         }
-        assert [(g["path"], g["modules"]) for g in
+        # A withheld grant is counted, never named: the names are the
+        # community file's own text.
+        assert [(g["path"], g["count"], "modules" in g) for g in
                 prov["withheld_completeness_grants"]] == [
-            (str(community), ["vendorlib"]),
+            (str(community), 1, False),
         ]
         assert prov["user_supplied"] is True
 
@@ -488,9 +490,9 @@ class TestCatalogProvenance:
         assert [(g["path"], g["origin"]) for g in prov["completeness_grants"]] == [
             (str(mine), origin),
         ]
-        assert [(g["path"], g["origin"], g["modules"]) for g in
+        assert [(g["path"], g["origin"], g["count"]) for g in
                 prov["withheld_completeness_grants"]] == [
-            (str(community), origin, ["vendorlib"]),
+            (str(community), origin, 1),
         ]
         # The load agrees: the community file's grant never applied.
         catalog = iob.load_catalog("python", [community])
@@ -534,7 +536,7 @@ class TestTheTextRendering:
             }],
             "withheld_completeness_grants": [{
                 "path": "c.yaml", "origin": "user_channel",
-                "language": "python", "modules": ["vendorlib"],
+                "language": "python", "count": 1,
             }],
         }))
         assert "io_primitives: f.yaml  [CLI flag]" in text
@@ -542,7 +544,8 @@ class TestTheTextRendering:
         assert "frameworks: fw.yaml  [yours]" in text
         assert "io_primitives: deps.yaml  [in-repo, modified]" in text
         assert "the repository's .hypergumbo.toml, opted in" in text
-        assert "WITHHELD GRANTS" in text and "vendorlib" in text
+        assert "WITHHELD GRANTS" in text and "python: 1 grant(s)" in text
+        assert "vendorlib" not in text
         # A withheld grant names where its file came from, as an applied one
         # does.
         assert "from c.yaml  [your io_primitives.d]" in text

@@ -19,7 +19,7 @@ Tiers
 
 Classification Algorithm
 ------------------------
-Classification runs after analysis, over the symbols: ``cli._classify_symbols``
+Classification runs after analysis, over the symbols: ``commands.supply_chain_summary._classify_symbols``
 calls :func:`classify_file` once per file path and stamps every symbol in that
 file. Signals are checked in order; first match wins:
 
@@ -73,14 +73,14 @@ The ``SupplyChainConfig`` arms (``derived_patterns``,
 ``internal_package_roots``, ``first_party_patterns``) are honoured in steps
 1, 5 and 9 when a caller passes ``classify_file(config=...)``, but no CLI
 flag or config key feeds them: its one production caller,
-``cli._classify_symbols`` (which ``sketch._run_analysis`` also goes through),
+``commands.supply_chain_summary._classify_symbols`` (which ``sketch._run_analysis`` also goes through),
 passes no ``config``, and ``.hypergumbo.toml`` rejects these keys as unknown
 settings, so a CLI run emits no tier-2 node.
 
 Dependency Declarations
 -----------------------
 A ``kind='dependency'`` node is not a file of the project: it stands for the
-package it names. ``cli._classify_symbols`` gives a declaration naming an
+package it names. ``commands.supply_chain_summary._classify_symbols`` gives a declaration naming an
 in-tree package (:func:`collect_in_tree_packages`) the tier that package's
 manifest classifies to, and every other declaration tier 3, so the declaration
 and the package node it names carry one tier (INV-kutub, ADR-0041 §1). It
@@ -1580,7 +1580,7 @@ def _installed_dependency_root(
 #
 # A declaration stands for the package it names, so a declaration naming a
 # package whose source is in the analysed tree carries THAT package's tier
-# (one package, one tier). ``cli._classify_symbols`` asks
+# (one package, one tier). ``commands.supply_chain_summary._classify_symbols`` asks
 # :class:`InTreePackages` for the naming manifest and classifies it; every other
 # declaration is tier 3. The Python half parallels the workspace-member
 # *subtraction* in ``hypergumbo_lang_mainstream.py_deps.parse_python_dependencies``
@@ -1879,7 +1879,7 @@ class InTreePackages:
     a Maven ``${project.groupId}``.
 
     Built by :func:`collect_in_tree_packages` in one walk; read by
-    ``cli._classify_symbols`` through :meth:`manifests_named_by`."""
+    ``commands.supply_chain_summary._classify_symbols`` through :meth:`manifests_named_by`."""
 
     by_name: dict[tuple[str, str], tuple[str, ...]] = field(default_factory=dict)
     own: dict[str, str] = field(default_factory=dict)

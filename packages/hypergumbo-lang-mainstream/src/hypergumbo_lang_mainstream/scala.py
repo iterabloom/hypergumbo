@@ -262,6 +262,7 @@ from typing import TYPE_CHECKING, ClassVar, Final, Iterable, Iterator, NamedTupl
 
 from hypergumbo_core import resolved_by
 from hypergumbo_core.import_scope import ImportScope
+from hypergumbo_core.library_signatures import is_community_token
 from hypergumbo_core.ir import Edge, ExternalRef, Span, Symbol, make_pass_id
 from hypergumbo_core.analyze.base import (
     normalize_with_type_parameters,
@@ -1215,7 +1216,12 @@ def _qualify_scala_receiver(
     than unbounded: a dotted name is far less collision-prone than the bare name
     INV-fazim refused, and a path that names nothing simply matches no catalogue
     row.
+
+    A community type token (``library_signatures.is_community_token``) is
+    the whole path of the library type it stands for, and names itself.
     """
+    if is_community_token(receiver_type):
+        return receiver_type
     imported: "str | None" = import_aliases.get(receiver_type)
     if imported:
         return imported

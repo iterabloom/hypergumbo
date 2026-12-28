@@ -26,9 +26,13 @@ from hypergumbo_core.analyze.merge_producers import merge_producer_records
 from hypergumbo_core.analyze.registry import MergeAnchor, ensure_discovered, get_analyzer
 from hypergumbo_core.ir import Edge, Symbol
 from hypergumbo_core.scip._generated import scip_pb2
+from hypergumbo_core.scip.read import read_index
 from hypergumbo_lang_mainstream.java import analyze_java
 from hypergumbo_lang_mainstream.kotlin import analyze_kotlin
-from hypergumbo_lang_scip_java.translate import translate_scip_java_to_hg
+from hypergumbo_lang_scip_java.translate import (
+    drop_outside_calls_not_written_by_name,
+    translate_scip_java_to_hg,
+)
 
 from recorded_scip_java_0_14_2 import (
     CALLS,
@@ -36,6 +40,9 @@ from recorded_scip_java_0_14_2 import (
     COUNTS,
     EDGE_COUNTS,
     INDEX_ONLY,
+    LIBRARY_CALLS,
+    MERGED_LIBRARY_CALLS,
+    NOT_WRITTEN_BY_NAME,
     PAIRS_THAT_DISAGREE,
     PAIRING,
     PRODUCER_VERSION,
@@ -99,8 +106,58 @@ class TestTheTranslationAgainstTheSource:
         calls = sorted(
             (by_id[e.src].path, by_id[e.src].name, by_id[e.dst].path, by_id[e.dst].name,
              by_id[e.dst].span.start_line, e.line)
-            for e in edges if e.edge_type == "calls")
+            for e in edges if e.edge_type == "calls" and e.dst in by_id)
         assert calls == sorted(CALLS[name])
+
+    def test_the_calls_that_leave_the_repository(self, name: str) -> None:
+        symbols, edges = _translated(name)
+        by_id = {s.id: s for s in symbols}
+        leaving = [e for e in edges if e.dst not in by_id]
+        assert sorted(
+            (by_id[e.src].path, by_id[e.src].name, e.line, e.edge_type, e.dst_ref.lang,
+             e.dst_ref.module_path, e.dst_ref.name)
+            for e in leaving) == sorted(LIBRARY_CALLS[name])
+        for edge in leaving:
+            assert edge.is_resolved is False and edge.resolved_by is None
+            assert edge.dst == (f"{edge.dst_ref.lang}:{edge.dst_ref.module_path}:0-0:"
+                                f"{edge.dst_ref.name}:unresolved")
+            assert edge.dst_ref.lang == by_id[edge.src].language
+            assert edge.meta["scip_dst_symbol"].startswith("scip-java maven ")
+            assert edge.origin_run_id == "scip-run"
+
+    def test_what_the_outside_edges_say_of_the_call(self, name: str) -> None:
+        """``call_construct`` on a call, never on a construction; the package
+        of the declaring type wherever there is one."""
+        symbols, edges = _translated(name)
+        ids = {s.id for s in symbols}
+        stamps = {
+            (e.dst_ref.module_path, e.dst_ref.name):
+                (e.meta.get("call_construct"), e.meta.get("slot_type_owner"))
+            for e in edges if e.dst not in ids}
+        assert stamps == {
+            "maven_sample": {
+                ("java.util.ArrayList", "ArrayList"): (None, "java.util"),
+                ("java.util.List", "add"): ("method", "java.util"),
+                ("java.io.PrintStream", "println"): ("method", "java.io"),
+            },
+            "gradle_sample": {
+                ("kotlin.collections", "listOf"): ("function", None),
+                ("kotlin.collections.Iterable", "sumOf"): ("method", "kotlin.collections"),
+            },
+        }[name]
+
+    def test_a_reference_not_written_by_the_callee_s_name_is_left_out(self, name: str) -> None:
+        index = read_index(sample_index_bytes(name))  # positions as core's reader gives them
+        before = sum(len(doc.occurrences) for doc in index.documents)
+        root = sample_root(name)
+        for path, line, written, _method in NOT_WRITTEN_BY_NAME[name]:
+            assert written in (root / path).read_text().splitlines()[line - 1]
+        assert drop_outside_calls_not_written_by_name(index) == len(NOT_WRITTEN_BY_NAME[name])
+        assert before - sum(len(doc.occurrences) for doc in index.documents) == len(
+            NOT_WRITTEN_BY_NAME[name])
+        _, edges = _translated(name)
+        named = {e.dst_ref.name for e in edges if e.dst_ref is not None}
+        assert not named & {method for *_rest, method in NOT_WRITTEN_BY_NAME[name]}
 
     def test_the_edge_types(self, name: str) -> None:
         _, edges = _translated(name)
@@ -109,7 +166,9 @@ class TestTheTranslationAgainstTheSource:
     def test_every_edge_joins_two_records_of_the_arm(self, name: str) -> None:
         symbols, edges = _translated(name)
         ids = {s.id for s in symbols}
-        assert all(e.src in ids and e.dst in ids for e in edges)
+        assert all(e.src in ids for e in edges)
+        assert all(e.dst in ids or e.dst_ref is not None for e in edges)
+        assert {e.edge_type for e in edges if e.dst not in ids} <= {"calls", "instantiates"}
         assert {s.kind for s in symbols} & {"parameter", "type_parameter", "namespace"} == set()
 
     def test_the_calls_the_arm_does_not_emit_are_the_ones_listed(self, name: str) -> None:
@@ -120,7 +179,7 @@ class TestTheTranslationAgainstTheSource:
         by_id = {s.id: s for s in symbols}
         emitted = set()
         for e in edges:
-            if e.edge_type == "calls":
+            if e.edge_type == "calls" and e.dst in by_id:
                 dst = by_id[e.dst]
                 callee = Path(dst.path).stem if dst.name == "<init>" else dst.name
                 emitted.add((by_id[e.src].path, e.line, callee))
@@ -225,4 +284,27 @@ class TestTheDeclaredAnchorsPairTheRecording:
         assert len(symbols) == len(syntax) + len(scip_symbols) - PAIRING[name]["paired"]
         ids = {s.id for s in symbols}
         assert all(e.src in ids for e in scip_edges)
-        assert all(e.dst in ids for e in scip_edges)
+        assert all(e.dst in ids or e.dst_ref is not None for e in scip_edges)
+
+    def test_how_the_library_calls_meet_the_syntax_arms(self, name: str, scratch_copy) -> None:
+        syntax, syntax_edges, runs = _syntax_arms(scratch_copy(name))
+        scip_symbols, scip_edges = _translated(name)
+        names = {callee for *_rest, callee in LIBRARY_CALLS[name]}
+        symbols = [*syntax, *scip_symbols]
+        edges = [*syntax_edges, *scip_edges]
+        merge_producer_records(symbols, edges, [
+            {"execution_id": runs["java"], "pass": "java"},
+            {"execution_id": runs["kotlin"], "pass": "kotlin"},
+            {"execution_id": "scip-run", "pass": "scip_java"}])
+        ids = {s.id for s in symbols}
+        lines = {line for _p, _s, line, *_rest in LIBRARY_CALLS[name]}
+
+        def callee(edge: Edge) -> str:
+            return edge.dst_ref.name if edge.dst_ref else (edge.meta or {}).get("callee_name", "")
+
+        met = sorted(
+            (e.line, e.edge_type, e.dst, tuple(sorted(e.origin)))
+            for e in edges
+            if e.dst not in ids and e.line in lines and callee(e) in names
+            and e.edge_type in ("calls", "instantiates"))
+        assert met == sorted(MERGED_LIBRARY_CALLS[name])

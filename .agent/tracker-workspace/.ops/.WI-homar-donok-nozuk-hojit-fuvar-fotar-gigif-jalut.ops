@@ -1,0 +1,21 @@
+- op: create  # 8f53
+  at: '2026-12-27T20:00:31Z'  # 8f53
+  by: agent  # 8f53
+  actor: jgstern_agent  # 8f53
+  clock: 1  # 8f53
+  nonce: 8f53  # 8f53
+  data:  # 8f53
+    kind: work_item  # 8f53
+    title: "Vouching for a pulled file of an unshipped framework stops it switching on by package use"  # 8f53
+    status: todo_hard  # 8f53
+    priority: 3  # 8f53
+    parent:  # 8f53
+    tags:  # 8f53
+    - social  # 8f53
+    - catalogue  # 8f53
+    isbefore: []  # 8f53
+    duplicate_of: []  # 8f53
+    not_duplicate_of: []  # 8f53
+    pr_ref:  # 8f53
+    description: "FOUND by the concept audit of 2026-12-27 (docs/audits/0036-catalogue-file-provenance.md). Read by me; the sub-agent that inventoried the readers ran it once with a throw-away script; NOT re-run by me.\n\nWHAT HAPPENS: a community frameworks file for a framework hypergumbo does not ship can switch itself on when the analysed project declares and imports its package (`community_package_definitions`, framework_patterns.py, which lists only files that `declares_community`). Once the reader vouches for that file (`provenance: vouched`), or vouches for some of its rows, the file is no longer in that list and the framework is no longer switched on by package use; it loads only when its id is named (`--frameworks`). More trust, less effect.\n\nMECHANISM: activation by package use is keyed on the word that also withholds trust. The question it means to ask is \"did someone other than the reader write this file as a few rows for a package\", which vouching does not change.\n\nNOT CHECKED: whether a reader's own file for an unshipped framework is meant to switch on by package use too (today it does not: it needs its id named or detected by convention).\n\nCLOSE WHEN: a test shows a pulled file for an unshipped framework switching on by package use before and after `social vouch`, whole and with `--rows`, or the owner rules that a vouched file needs its id named and the vouch command says so when it is run on such a file."  # 8f53
+    fields: {}  # 8f53

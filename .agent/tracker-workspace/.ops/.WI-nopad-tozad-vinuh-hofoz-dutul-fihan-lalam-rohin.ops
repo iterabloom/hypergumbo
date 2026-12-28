@@ -1,0 +1,29 @@
+- op: create  # 54fd
+  at: '2026-12-27T05:40:31Z'  # 54fd
+  by: agent  # 54fd
+  actor: jgstern_agent  # 54fd
+  clock: 1  # 54fd
+  nonce: 54fd  # 54fd
+  data:  # 54fd
+    kind: work_item  # 54fd
+    title: "sketch's artifact list names and counts a cached survey kept only as survey.json.gz"  # 54fd
+    status: todo_hard  # 54fd
+    priority: 3  # 54fd
+    parent:  # 54fd
+    tags:  # 54fd
+    - sketch  # 54fd
+    isbefore: []  # 54fd
+    duplicate_of: []  # 54fd
+    not_duplicate_of: []  # 54fd
+    pr_ref:  # 54fd
+    description: "RESIDUAL of INV-zulob-gisit-mujug-vidit-hisom-mifad-kasub-rarof (sketch now reads a cache entry kept only as survey.json.gz). Two parts of that item's close condition were not shown.\n\n1. THE ARTIFACT LIST LEAVES THE COMPRESSED SURVEY OUT.\nREPRO on dev b944e7f93 (own XDG_CACHE_HOME, a ten-line Python repository with one commit):\n  hypergumbo sketch R     # cold\n  hypergumbo sketch R     # warm: \"Generated 1 artifact(s), Using 4 cached\", one line \"[cached] .../survey.json\"\n  gzip -6 .../survey.json\n  hypergumbo sketch R     # 0.98 s, exit 0, nothing analysed, no survey.json written:\n                          # \"Generated 1 artifact(s), Using 3 cached\"; no line names survey.json.gz\nMECHANISM (by reading): commands/sketch.py lists artifacts with _glob_survey_artifacts, whose patterns (_SURVEY_ARTIFACT_GLOBS) match the plain names only. The survey that was read is not in the list, and the count is one short.\nNOT CHECKED: whether another command prints its artifacts through the same patterns.\n\n2. READERS NOT READ. The search for callers of find_survey_in_dir / find_behavior_map on dev: sketch.py (_peek_cached_results) and test_masking.py read through load_behavior_map; commands/substrate.py returns the path to callers that load it with load_substrate; cli.py re-exports the name; scripts/bakeoff-broad and scripts/bakeoff-broad-reflect read through load_behavior_map. scripts/bakeoff-deep wraps find_behavior_map in _find_hg_json, which returns a path as text; what each of that script's call sites does with the path was not read.\n\nCLOSE WHEN: the repro's last run lists the compressed survey as cached and counts it, held by a test through the command; and each call site of scripts/bakeoff-deep's _find_hg_json is listed here with the reader it uses."  # 54fd
+    fields: {}  # 54fd
+- op: update  # b855
+  at: '2026-12-27T05:41:36Z'  # b855
+  by: agent  # b855
+  actor: jgstern_agent  # b855
+  clock: 2  # b855
+  nonce: b855  # b855
+  set: {}  # b855
+  add:  # b855
+    not_duplicate_of: [INV-zulob-gisit-mujug-vidit-hisom-mifad-kasub-rarof]  # b855

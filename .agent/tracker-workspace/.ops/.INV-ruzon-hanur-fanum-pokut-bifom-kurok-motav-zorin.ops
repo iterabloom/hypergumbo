@@ -1,0 +1,55 @@
+- op: create  # 7558
+  at: '2026-12-28T00:53:27Z'  # 7558
+  by: agent  # 7558
+  actor: jgstern_agent  # 7558
+  clock: 1  # 7558
+  nonce: '7558'  # 7558
+  data:  # 7558
+    kind: invariant  # 7558
+    title: "A chained call written over several lines is recorded at the chain's first line, so a backend's answer at the callee's line does not retire the stub (lazygit: 3,829 answered calls counted unknown)"  # 7558
+    status: violated  # 7558
+    priority: 2  # 7558
+    parent:  # 7558
+    tags:  # 7558
+    - backend  # 7558
+    - call_resolution  # 7558
+    isbefore: []  # 7558
+    duplicate_of: []  # 7558
+    not_duplicate_of: []  # 7558
+    pr_ref:  # 7558
+    description: "FOUND 2026-12-28 while splitting lazygit's unknown calls by path for WI-zitum (scripts and surveys: ~/hg_wt_scratch/go_feas/sv2/, by_path.py, other_line.py).\n\nREPRO (dev 4d0b8fe7d, scip-go 0.2.10 on, `hypergumbo survey ~/curriculum_repos/lazygit --budgets none`): `metrics.call_resolution.go.unknown` is 6,518. Of those, 3,971 are calls made in the module's own files (not under vendor/), and for 3,829 of the 3,971 the survey holds an answered call edge from the same caller to the same callee name on ANOTHER line (3,009 of them 1 to 5 lines below the stub's line; 9 on the same line; 133 have none). One case, pkg/integration/tests/bisect/basic.go:\n\n    22:  t.Views().Commits().\n    23:      Press(keys.Commits.ViewBisectOptions)\n\nThe Go analyzer's edge for `Press` says line 22; the backend's resolved edge for the same call says line 23, where the name is. The two are not seen as one call, so the stub stays in `edges` as an unknown call beside its own answer. 3,524 of the 3,971 are in pkg/integration/tests, which is written as such chains.\n\nMECHANISM (read): the Go analyzer takes a call's line from the call expression's first line (`node.start_point[0] + 1`, go.py, ten sites near line 5032). For a chained call the expression starts where its receiver starts, which is the first line of the chain. The backend's edge is at the callee token. The same-site rule that retires an answered stub compares lines. The JavaScript/TypeScript analyzer is the only one that stamps the callee token's own position (`meta.callee_token`).\n\nSWEPT, with the same count (unknown stubs with an answer only on another line of the same caller): Go lazygit 3,829 of 3,971, dnscrypt-proxy 1 of 14; TypeScript zustand 1 of 936, vite 13 of 8,208, rxjs 17 of 8,299; JavaScript express 3 of 5,948; Python httpx 12 of 160, poetry 160 of 1,952, mitmproxy 57 of 1,969 (the Python figures include two different calls of one name in one function, which this count cannot tell apart). NOT CHECKED: Rust, Java and Kotlin (no survey with their backends kept; method chains over several lines are the idiom in Rust, so its 28.6% unknown with rust-analyzer running is suspect); every other analyzer's line rule; what else reads a call's line (the line shown to a reader is the chain's first line too).\n\nCONSEQUENCE FOR NUMBERS ALREADY PUBLISHED: the \"unknown calls with the backend on\" figures of the scip-go package README and of the recount (notebookjournal_12272026_1610.md) count these stubs. For lazygit the own-file share is 14.4% as counted and about 0.5% (142 of 27,572) once they are taken out. The other 20 Go repositories were not recounted.\n\nCLOSE WHEN: a test shows a chained call written over several lines, in Go, as ONE answered call when a backend answers it (the stub retired), with the edge's line the line of the callee's name; lazygit's own-file unknown count is re-measured and recorded here; and each other language with a type backend (Python, Rust, Java, Kotlin, TypeScript) is either shown by the same count to be unaffected or fixed the same way."  # 7558
+    fields:  # 7558
+      statement: "A call edge's line is the line of the callee's name in every producer, so two producers' edges for one call are seen as one call."  # 7558
+      root_cause: "The syntax analyzers take a call's line from the call expression's first line; a chained call's expression starts where its receiver starts, and the same-site rule that retires an answered stub compares lines."  # 7558
+- op: discuss  # 4315
+  at: '2026-12-28T02:41:43Z'  # 4315
+  by: agent  # 4315
+  actor: jgstern_agent  # 4315
+  clock: 2  # 4315
+  nonce: '4315'  # 4315
+  message: "2026-12-28, queued by the owner (\"please add INV-ruzon to the queue\"). CORRECTION TO THIS ITEM AS I FILED IT, before any fix lands.\n\nThe statement above (\"a call edge's line is the line of the callee's name in every producer\") is WRONG against what the project declares, and so is the first clause of CLOSE WHEN (\"with the edge's line the line of the callee's name\"). `axis_meta_keys` declares, under `callee_token`: \"`Edge.line` is where the call EXPRESSION starts, which for a call written over several lines ... is not the token's line. Two producers' accounts of one call agree on [the token] exactly\". Other stages depend on the line being the expression's: the taint walk joins a call to the statement that starts on its line, and `annotate_dataflow` derives `access_mode` from it. I had the four language workers move the line first; the Rust worker showed a taint source on a continuation line going from `reached` to `not_attempted`, and the Kotlin worker 174 edges of okhttp changing `access_mode`. That change is discarded.\n\nTHE REPRO AND THE MECHANISM STAND: a chained call written over several lines is not recognised as answered, because the rule that recognises two producers' edges as one call compares the syntax edge's line (the chain's first line) with the backend's (the name's line).\n\nWHAT THE INVARIANT IS, as it will be shown: two producers' edges for one call are recognised as one wherever the callee's name is written; a syntax producer that has a type backend beside it states that position (`meta[\"callee_token\"]`), and the rule compares there.\n\nTHE FIX BEING BUILT (branch jgstern-agent/fix/call-line-is-the-callee-line and four worker branches): the Go, Python, Java, Kotlin and Rust analyzers stamp `callee_token` on each `calls` edge of a call site, as the JavaScript/TypeScript analyzer already does, and leave the line alone; `same_site` and the merge pass's two pairing rules meet a stub on its token's line (`ir.call_meeting_lines`).\n\nCLOSE WHEN, restated for the owner to overrule: a test shows a chained call written over several lines, in Go, as ONE answered call when a backend answers it, the stub's line unchanged and its `callee_token` on the name; lazygit's own-file unknown count is re-measured and recorded here; and Python, Java, Kotlin and Rust stamp the token the same way, each with a test (TypeScript already does)."  # 4315
+- op: update  # ddc0
+  at: '2026-12-28T08:33:14Z'  # ddc0
+  by: agent  # ddc0
+  actor: jgstern_agent  # ddc0
+  clock: 3  # ddc0
+  nonce: ddc0  # ddc0
+  set:  # ddc0
+    status: satisfied  # ddc0
+    title: "Two producers' edges for one call are met at the callee's name: a chained call written over several lines is one answered call (lazygit: 3,971 own-file unknown calls to 164)"  # ddc0
+- op: discuss  # ef39
+  at: '2026-12-28T08:33:14Z'  # ef39
+  by: agent  # ef39
+  actor: jgstern_agent  # ef39
+  clock: 4  # ef39
+  nonce: ef39  # ef39
+  message: "SATISFIED 2026-12-28, PR #2842 (merged, dev 3d7e49317).\n\nWHAT WAS DONE. The Go, Python, Java, Kotlin and Rust analyzers state `meta[\"callee_token\"]` (line and byte column of the callee's name) on each `calls` edge of a call site; `Edge.line` stays where the call expression starts. A stub that states a token is met on the token's line as well as its own in the three places two producers' accounts of one call are paired (retiring an answered stub, folding two edges with one target, folding a module-less stub with a library edge).\n\nBEHAVIOURAL EVIDENCE, the filed repro re-run on the merged code: lazygit, scip-go 0.2.10 on, `hypergumbo survey --budgets none`, calls made in the module's own files: unknown 3,971 of 27,572 (14.4%) on dev 4d0b8fe7d, 164 of 23,765 (0.7%) after. `metrics.call_resolution.go`: unknown 6,518 to 2,711, answered stubs 18,874 to 22,573. Survey kept in ~/hg_wt_scratch/go_feas/sv3/lazygit.on.\nTests on the production path: `test_go_call_edges_state_the_callee_token.py` (a chained call over several lines is ONE answered call when a backend's edge is at the name's line, the stub's line unchanged; controls: an edge on a line that is neither answers nothing); `test_a_call_is_met_at_its_callee_token.py` (the core rule); one test file per language for Python, Java, Kotlin and Rust. The recorded rust-analyzer fixture: superseded stubs 26 to 34, each of the nine read against the source.\nGate: 56,485 passed, every package alone at 100%, typed self-map PASS.\n\nTHE CLOSE CONDITION used is the restated one in this thread (the first clause of the original, \"the edge's line the line of the callee's name\", contradicts what `axis_meta_keys` declares and was not built; the owner did not overrule the restatement). The title and the statement are narrowed to what was shown.\n\nNOT ASSERTED: any Python, Java, Kotlin or Rust repository's unknown count with its backend on, before and after (the workers compared every edge of okhttp, detekt-rules-style, firecracker, hypergumbo-core and the tracker before and after and found only the new key; no backend-on count was taken). The other 20 Go repositories of the scip-go table. That a collapsed stub with two same-named calls between one call's first line and its name reports the right LINE as met (the count is right; `ir.call_meeting_lines` says so).\nRESIDUAL: WI-jarir (five producers that state no token), WI-vifah (a `new` expression states no token), WI-donuh (Rust split path call), WI-vitim (Java this()/super()), WI-kokun (access_mode on a continuation line): each filed, none queued."  # ef39
+- op: update  # 80e9
+  at: '2026-12-28T08:34:19Z'  # 80e9
+  by: agent  # 80e9
+  actor: jgstern_agent  # 80e9
+  clock: 5  # 80e9
+  nonce: '80e9'  # 80e9
+  set:  # 80e9
+    fields:  # 80e9
+      statement: "Two producers' edges for one call are recognised as one call where the callee's name is written (the callee token), whatever line the call expression starts on."  # 80e9

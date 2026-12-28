@@ -450,7 +450,7 @@ def test_a_row_dropped_in_the_channel_reaches_a_run(tmp_path: Path,
     channel = tmp_path / "xdg" / "hypergumbo" / "io_primitives.d"
     channel.mkdir(parents=True)
     (channel / "mine.yaml").write_text(
-        "language: python\nstatus: overlay\nprovenance: user\n"
+        "language: python\nstatus: overlay\n"  # no provenance line: the reader's own
         "net_send:\n  - module: wiretest_module\n    functions: [beam_it_out]\n"
     )
 

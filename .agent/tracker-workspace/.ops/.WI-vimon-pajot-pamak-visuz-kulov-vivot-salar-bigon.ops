@@ -1,0 +1,36 @@
+- op: create  # 8a2c
+  at: '2026-12-23T23:17:01Z'  # 8a2c
+  by: agent  # 8a2c
+  actor: jgstern_agent  # 8a2c
+  clock: 1  # 8a2c
+  nonce: 8a2c  # 8a2c
+  data:  # 8a2c
+    kind: work_item  # 8a2c
+    title: "split-suggest lists an unresolved call as naming a definition here though the survey's edge names another module or receiver type (651 of 1,268 listed calls)"  # 8a2c
+    status: todo_hard  # 8a2c
+    priority: 3  # 8a2c
+    parent:  # 8a2c
+    tags:  # 8a2c
+    - refactoring_leads  # 8a2c
+    - disclosure  # 8a2c
+    isbefore: []  # 8a2c
+    duplicate_of: []  # 8a2c
+    not_duplicate_of: []  # 8a2c
+    pr_ref:  # 8a2c
+    description: "PURPOSE\nThe \"Unresolved calls\" section of a split-suggest report lists calls that \"name a definition here\" and flags those whose candidate sits in another part. On the third trial's files about half of the listed calls are ones the survey has already tied to another module or another receiver type. Two of three independent readers took the arrows for resolutions and found them false in the source.\n\nREPRO (third trial, tree-sitter survey of viper at 528f741; dev f7a3b9f58)\n  hypergumbo split-suggest viper.go --input <survey of viper>\n  ...  - Viper.SafeWriteConfig (part-2) line 1704: New -> New (part-1)\nLine 1704 is errors.New(...). The survey's edge for it: dst go:errors:0-0:New:external_symbol, dst_ref.module_path \"errors\", meta.qualifier \"errors\".\njust src/parser.rs: \"test (facade) line 1562: expect -> Parser::expect (base)\"; the edge carries meta.receiver_type_hint \"Lexer\" (the call is Result::expect on Lexer::test_lex(...)).\n\nMECHANISM\nsplit_suggest/unseen.py unresolved_calls takes every calls/instantiates edge with is_resolved false whose callee's last name segment equals the last segment of a definition of the file. It reads neither dst_ref.module_path, meta.qualifier nor meta.receiver_type_hint, each of which says what the call is on.\n\nEXTENT (measured: ~/hg_wt_scratch/split_uat_1223c/bin/unres3.py and the note on WI-zufaj; 256 documents, 15 repositories)\n1,268 calls listed. On 651 the edge carries one of the three fields and its last segment is none of the candidates' own or owning names, nor the file's stem; 504 of the 857 may_cross flags are among them. 18 carry a field that fits a candidate. In 66 of the 105 files with a listed call at least one is such; in 12 every one is.\nListed calls whose edge carries any of the fields (or stdlib_member_name), by language: java 324 of 460, rust 286 of 429, go 53 of 94, javascript 43 of 122, typescript 14 of 55, cpp 7 of 9, csharp 4 of 6, python 6 of 93. PHP and C: none listed.\nThis repository's own 52 files, default backends (scip maps): 235 listed, 218 with dst_ref.module_path (taxonomy.py line 701: `.name` on pathlib.PurePath listed as naming a definition `name`), 189 of the 205 may_cross flags.\nNot checked: how often a receiver_type_hint is itself wrong (then dropping the row would hide a true candidate; marking the row instead would not); a type alias or re-export under another name; the default backends outside this repository.\n\nCLOSE WHEN: on viper.go the call at line 1704 is no longer listed as naming New (or is listed as bound elsewhere by the survey, and not flagged as possibly crossing), a test carries one edge per field, and the count above is measured again on the trial's files."  # 8a2c
+    fields: {}  # 8a2c
+- op: update  # dd7e
+  at: '2026-12-24T02:46:15Z'  # dd7e
+  by: agent  # dd7e
+  actor: jgstern_agent  # dd7e
+  clock: 2  # dd7e
+  nonce: dd7e  # dd7e
+  set:  # dd7e
+    status: done  # dd7e
+- op: discuss  # 0ceb
+  at: '2026-12-24T02:46:15Z'  # 0ceb
+  by: agent  # 0ceb
+  actor: jgstern_agent  # 0ceb
+  clock: 3  # 0ceb
+  nonce: 0ceb  # 0ceb
+  message: "Done in PR #2785 (commit \"fix(split-suggest): a call the survey ties to another module names no definition here\").\n\nMECHANISM FIXED. unseen.unresolved_calls reads what the edge says the call is on: dst_ref.module_path, then meta.receiver_type_hint, then meta.qualifier. A candidate stays only when that name is its own, its owning type's, or the file's stem (self, Self, this, cls, super and crate rule nothing out). A call left with no candidate is counted in unresolved_calls.tied_elsewhere_by_the_survey (summary.unresolved_tied_elsewhere) and is not listed.\n\nFILED REPRO RE-RUN (dev 4a54c49cf, after the merge; tree-sitter survey of viper at 528f741): `hypergumbo split-suggest viper.go --input <survey>`, rc 0. No row for line 1704. The section reads \"173 calls from this file not bound to a definition; 3 name a definition here, 2 of them in another part. 4 more share a name with a definition here, and the survey ties them to another module or receiver type.\" just src/parser.rs: rc 0, no row for line 1562 (\"1 names a definition here, 0 of them in another part. 3 more ...\").\n\nTESTS (test_split_suggest_third_trial.py): test_a_call_the_survey_ties_to_another_module_or_type_names_no_definition_here carries one edge per field (dst_ref.module_path, meta.qualifier, meta.receiver_type_hint) and two more; test_a_call_whose_hint_fits_a_candidate_or_says_nothing_is_still_listed; test_a_hint_keeps_the_candidates_it_fits_and_drops_the_others; test_a_method_inside_a_type_is_matched_by_its_own_owner. With the fit test made to answer yes to everything, all five cases of the first fail.\n\nTHE COUNT, MEASURED AGAIN on the same 256 documents of 15 repositories, through the command: listed 1,268 -> 615; flagged as possibly crossing 857 -> 335; 653 counted as tied elsewhere. Of the 615 still listed, 19 carry one of the three fields and it fits a candidate; 65 carry only stdlib_member_name (the name is also a standard-library member's, which ties nothing) and stay listed. Every file of the 15 surveys (7,288 documents): calls naming a definition of the file 3,335 -> 2,075, possibly crossing 1,457 -> 730. This repository's 3,038 files, default backends: 519 -> 159, possibly crossing 375 -> 120.\n\nNOT ASSERTED: that a receiver type hint or qualifier in the survey is right (a wrong one now hides a true candidate; how often was not measured); a type alias or re-export under another name; a receiver typed as a base declared elsewhere, which rules out an override in this file; the default backends outside this repository.\nRESIDUAL: none filed. No instance of the three cases above was seen."  # 0ceb

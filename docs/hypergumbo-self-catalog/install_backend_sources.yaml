@@ -4,7 +4,7 @@ taint_label: install_backend_entry
 
 sources:
   python:
-    - module: hypergumbo_core.cli
+    - module: hypergumbo_core.commands.backends
       start_at: callee
       functions:
         - cmd_install_backend

@@ -396,7 +396,7 @@ def test_both_sides_empty_is_still_a_success(tmp_path: Path) -> None:
 # own "# Selected tests:" count, which describes a body the union replaced;
 # left alone, a docs-only union would say 0 over a body of three.
 #
-# No consumer reads this count: ci.yml recomputes it from the SELECTED_TESTS
+# No consumer reads this count: the per-PR pipeline recomputes it from the SELECTED_TESTS
 # section it is about to run, and the pre-commit hook gates only on the
 # "# Mode:" line. So an uncorrected count is a manifest that LIES rather than
 # one that breaks, and the tests below pin it as a lie, not a failure. It is

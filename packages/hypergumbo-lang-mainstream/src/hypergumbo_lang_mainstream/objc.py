@@ -63,12 +63,12 @@ The other way, a C++ call in an ObjC method of an Objective-C++ file
 (``mGeckoChild->DispatchEvent(e)`` in ``[ChildView keyDown:]``) is bound here
 when the language gives its target in hand, among the C++ functions and
 methods of the run's Objective-C++ files (:func:`_objcxx_cpp_call`): a call on
-an instance variable, a ``self->`` one, a property's ``_name`` or a local whose
-declared class is ``C`` binds ``C::name``; a qualified call ``A::f(..)`` binds
-``A::f`` (the qualifier may be broken over lines); a bare call ``f(..)`` binds
-the free function ``f`` of the same file when it is global, in an anonymous
-namespace, or in a namespace a using-directive above the call opens
-(:func:`_objcxx_bare_visible`), never one of another named namespace.
+an instance variable, a ``self->`` one, a property's ``_name``, a parameter or
+a local whose declared class is ``C`` binds ``C::name``; a qualified call
+``A::f(..)`` binds ``A::f`` (the qualifier may be broken over lines); a bare
+call ``f(..)`` binds the free function ``f`` of the same file when it is
+global, in an anonymous namespace, or in a namespace a using-directive above
+the call opens (:func:`_objcxx_bare_visible`), never one of another named namespace.
 One definition (in a ``.mm`` or C++ source) of that name binds; else its one
 declaration; two (overloads) or none: no edge. Nothing else is emitted for a
 C++ call: an unresolved one is no edge, as before.
@@ -152,9 +152,11 @@ only, which sends the stub to ``inherited_calls`` Site 2 on THAT class.
 
 A non-class type KEYWORD (``__auto_type``, ``instancetype``; :data:`_OBJC_NON_CLASS_TYPE_SPELLINGS`)
 is not a declared class at all: the declaration is read the way ``id x = ...``
-is, so the initialiser's registered return class types it or nothing does. A
-nullability qualifier the grammar misreads as a type (``nonnull``;
-:data:`_OBJC_NULLABILITY_QUALIFIERS`) is skipped for the class after it.
+is, so the class its initialiser's send returns types it (the registered return
+class, else the receiver's class for a selector of the ``alloc`` / ``new`` /
+``init`` family) or nothing does. A nullability qualifier the grammar misreads
+as a type (``nonnull``; :data:`_OBJC_NULLABILITY_QUALIFIERS`) is skipped for
+the class after it.
 """
 
 from __future__ import annotations

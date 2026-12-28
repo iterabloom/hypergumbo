@@ -1,0 +1,50 @@
+- op: create  # e602
+  at: '2026-12-25T17:46:51Z'  # e602
+  by: agent  # e602
+  actor: jgstern_agent  # e602
+  clock: 1  # e602
+  nonce: e602  # e602
+  data:  # e602
+    kind: invariant  # e602
+    title: "A type-keyed completeness entry in the shipped Python catalogue is vouched for at the class scip-python labels its calls with"  # e602
+    status: violated  # e602
+    priority: 2  # e602
+    parent:  # e602
+    tags: []  # e602
+    isbefore: []  # e602
+    duplicate_of: []  # e602
+    not_duplicate_of: []  # e602
+    pr_ref:  # e602
+    description: "RESIDUAL of INV-juzut-zorik (same mechanism, the shipped catalogue as the population).\nMEASURED 2026-12-25 on the landing branch (ae5af6e34), with scripts/typeshed-declarers'\ncompleteness_lines over packages/hypergumbo-core/src/hypergumbo_core/io_primitives/python.yaml\nand the production lookup (load_catalog(\"python\", include_defaults=False)\n.module_io_is_enumerated(<declaring class>, type_owner=<its module>)):\n16 type-keyed module_completeness entries have a base class whose typeshed stub declares\npublic methods; for 4 of them that declaring class is not vouched for:\n  multiprocessing.Process   -> multiprocessing.process.BaseProcess\n  optparse.OptionParser     -> optparse.OptionContainer\n  random.Random             -> _random.Random\n  selectors.DefaultSelector -> selectors.BaseSelector\nEFFECT (by the mechanism; NOT observed on a user's repository): on a scip-python map a call\nsuch as Process.join() is labelled at the declaring class, lands on an unclassified slot, and\nwithholds the verdict of any completeness-gated claim (the loud, safe direction).\nNOT CHECKED: whether each base class's I/O methods are rowed at the declaring key\n(multiprocessing.process.BaseProcess.start is a process launch); other languages' catalogues\nand their typed producers; the community overlays.\nA fix changes the shipped catalogue: adjudicate each base class as its own entry and try\neach on a small program first (INV-fujid-butit: a grant can lift a withholding).\nCLOSE WHEN: the measurement above reports 0 for python.yaml, and a test holds it (the\nshipped twin of tests/test_self_overlay_typed_twins.py's completeness rule)."  # e602
+    fields:  # e602
+      statement: "For every type-keyed module_completeness entry of io_primitives/python.yaml, each base class whose typeshed stub declares public methods of that type is vouched for by module_io_is_enumerated."  # e602
+      root_cause: "test_typeshed_declaring_keys.py holds the declaring-key rule for I/O rows only; module_completeness is in its NOT_ROWS."  # e602
+- op: discuss  # 7da9
+  at: '2026-12-26T19:47:22Z'  # 7da9
+  by: agent  # 7da9
+  actor: jgstern_agent  # 7da9
+  clock: 2  # 7da9
+  nonce: 7da9  # 7da9
+  message: "QUEUED by the owner 2026-12-26 (asked which of eight filed items were splitting hairs; ruled that only INV-ritih is, and that this one goes in the queue)."  # 7da9
+- op: discuss  # 348c
+  at: '2026-12-26T22:29:13Z'  # 348c
+  by: agent  # 348c
+  actor: jgstern_agent  # 348c
+  clock: 3  # 348c
+  nonce: 348c  # 348c
+  message: "PROGRESS 2026-12-26 22:30Z (fix committed on the branch jgstern-agent/fix/backend-typed-ranges-and-failure-reports, commit \"fix(catalogue): four Python completeness entries are vouched at the class a type backend labels\"; not merged yet). Evidence so far: the item's measurement re-run with the production lookup: 30 declaring-class lines for 16 type-keyed completeness entries, NOT VOUCHED: none (interfaces exempt and listed: io.BufferedIOBase, io.IOBase, io.TextIOBase, typing.IO, typing.Mapping, typing.MutableMapping, typing.TextIO). A test holds it (test_typeshed_declaring_keys.py, class TestACompletenessEntryReachesTheDeclaringClass, with a control that can fail). Trial programs under ~/hg_wt_scratch/ratur_trials with scip-python on, verify-claims no-net-send, dev -> branch: optparse inconclusive (exit 4, \"calls into 1 module(s) that no catalogue row classifies (optparse.OptionContainer)\") -> confirmed (exit 0); random and selectors the same. The multiprocessing trial is UNCHANGED (inconclusive before and after, same sentence, module `multiprocessing`): on `p = multiprocessing.Process(target=work); p.start(); p.join(); p.is_alive()` the survey holds three python-origin edges to python:multiprocessing.Process:...:external_symbol and ONE scip edge (to work); scip-python makes no edge for the three method calls, so the syntax label stands and the BaseProcess entry is not reached by that program. That is another mechanism and gets its own item. To close after the merge: re-run the measurement on dev."  # 348c
+- op: update  # de61
+  at: '2026-12-27T05:41:36Z'  # de61
+  by: agent  # de61
+  actor: jgstern_agent  # de61
+  clock: 4  # de61
+  nonce: de61  # de61
+  set:  # de61
+    status: satisfied  # de61
+- op: discuss  # 4c91
+  at: '2026-12-27T05:41:36Z'  # 4c91
+  by: agent  # 4c91
+  actor: jgstern_agent  # 4c91
+  clock: 5  # 4c91
+  nonce: 4c91  # 4c91
+  message: "Merged in PR #2824. Closed on the CLOSE WHEN line.\n\nEVIDENCE, on dev b944e7f93: the measurement is held by packages/hypergumbo-core/tests/test_typeshed_declaring_keys.py, class TestACompletenessEntryReachesTheDeclaringClass, re-run after the merge (14 passed for the file): test_every_declaring_class_is_vouched_for runs the completeness lines of io_primitives/python.yaml against the production lookup (load_catalog(\"python\", include_defaults=False).module_io_is_enumerated) and reports none unvouched; test_the_table_reaches_the_cases_it_was_built_for holds the four pairs this item named; test_the_checker_reports_a_class_nothing_vouches_for is the control that can fail; the exempt interfaces are pinned by name.\nTrial programs before the merge (the progress note above): optparse, random and selectors went from inconclusive to confirmed under scip-python.\n\nNOT ASSERTED:\n- That a call on multiprocessing.Process reaches the new BaseProcess entry: scip-python makes no edge for those method calls, so that trial did not change. Filed as INV-zogar.\n- Whether each base class's I/O methods are rowed at the declaring key; other languages' catalogues and their typed producers; the community overlays (the item's own \"not checked\").\n- The trial programs were not re-run on dev after the merge.\nRESIDUAL: INV-zogar (filed, not queued)."  # 4c91

@@ -182,8 +182,8 @@ class SilenceReasonSpec:
     ``routine`` is declared, not computed from ``states``: an opt-in backend
     left off may be State C (it did not run, and the files may be there) yet
     asks nothing of anyone, because the user chose it (WI-vadom). The same
-    code, and the same quiet, covers a backend on by default (scip-typescript)
-    whose binary is not installed: the user asked for nothing, and the entry's
+    code, and the same quiet, covers a backend on by default (scip-python,
+    scip-typescript, scip-go) whose binary is not installed: the user asked for nothing, and the entry's
     prose reason says which of the two it was."""
 
     name: str

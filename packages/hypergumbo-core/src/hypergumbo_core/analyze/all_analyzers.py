@@ -26,11 +26,11 @@ to report with exit 2, and memory exhaustion (``MemoryError``, the guard's
 ``MemoryPressureError`` among them), which every later pass would meet too:
 no queued analyzer starts after it (``_run_unless_stopped``: the worker that
 meets it stops the queue itself, before the main thread knows) and it is
-re-raised for the CLI to stop the run with ``EXIT_OUT_OF_MEMORY``. It provides the stable import points used by cli.py and
+re-raised for the CLI to stop the run with ``EXIT_OUT_OF_MEMORY``. It provides the stable import points used by commands/survey.py and
 partial_install_warnings.py.
 
 Import points:
-    - cli.py: ``from .analyze.all_analyzers import run_all_analyzers``
+    - commands/survey.py: ``from ..analyze.all_analyzers import run_all_analyzers``
     - partial_install_warnings.py: ``from .analyze.all_analyzers import get_analyzers``
 """
 
@@ -663,7 +663,7 @@ def run_all_analyzers(
     # linker's span-based pass then roots top-level members at it). Runs
     # after the dangling pass so its anchors count as already-present, and
     # shares the one synthesis AnalysisRun. These paths already carry content
-    # nodes, so they are already in cli.py's content_source_paths and their
+    # nodes, so they are already in commands/survey.py's content_source_paths and their
     # anchors cannot empty the Additional-Files surface.
     _synth_node_anchors = synthesize_file_anchors_for_node_bearing_paths(
         all_symbols, repo_root=repo_root,
@@ -674,7 +674,7 @@ def run_all_analyzers(
     # Anchor every Additional-Files candidate (config/doc file) that still
     # lacks a node so the `additional_file_centrality_scores` keys are real
     # node paths (the WI-rajod subset invariant; file-anchor:F1). This
-    # depends on cli.py computing content_source_paths from CONTENT nodes
+    # depends on commands/survey.py computing content_source_paths from CONTENT nodes
     # only (file-anchor:F4): counting file anchors there would re-subtract
     # these bare leaf anchors from the Additional-Files surface. Selection
     # (candidate filter + language) lives here because base.py cannot import

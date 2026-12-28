@@ -1,0 +1,22 @@
+- op: create  # 424c
+  at: '2026-12-25T06:48:05Z'  # 424c
+  by: agent  # 424c
+  actor: jgstern_agent  # 424c
+  clock: 1  # 424c
+  nonce: 424c  # 424c
+  data:  # 424c
+    kind: work_item  # 424c
+    title: "hypergumbo-social: a person can withdraw a delegation before its expiry day, and a reader who has seen the withdrawal stops honouring it"  # 424c
+    status: todo_soft  # 424c
+    priority: 2  # 424c
+    parent:  # 424c
+    tags:  # 424c
+    - hypergumbo_social  # 424c
+    - identity  # 424c
+    - security  # 424c
+    isbefore: []  # 424c
+    duplicate_of: []  # 424c
+    not_duplicate_of: []  # 424c
+    pr_ref:  # 424c
+    description: "WHAT IS MISSING. A person who has delegated to an agent key cannot take that back before the expiry day. If the agent key is stolen or the agent misbehaves, every record it signs stays valid for the person's followers until the delegation expires (1 to 1,095 days; default 365).\n\nWHERE THE CODE SAYS SO. packages/hypergumbo-social/src/hypergumbo_social/roles.py, module docstring: \"Expiry is a limit on careless reuse; withdrawing a delegation early needs the retraction kind\". The social ADR (docs/adr/0069-social-assertions-and-evidence.md, answer 3) defines retraction for assertions and evidence records only, by the key that signed the target. Nothing withdraws a delegation. (A worker's unmerged, unreviewed branch jgstern-agent/feat/social-retractions builds retractions for records and, by its own report, changes both texts to say that delegations are not covered.)\n\nWHY EXPIRY IS NOT ENOUGH. The day on a record is written by its signer, so a thief holding the agent key can date records anywhere inside the delegation's days. A short delegation narrows the window; it does not close it.\n\nTHIS IS A DESIGN DECISION FIRST (architectural weight: an Opus review, then the owner rules, recorded in ADR-0069). Questions the ruling has to answer:\n1. What a withdrawal invalidates. The signer's day cannot be trusted, so \"records after day X\" is not checkable. Candidates: (a) every record whose chain includes the withdrawn delegation, including honest earlier ones; (b) only records the reader did not already hold when it first saw the withdrawal.\n2. Who may withdraw: only the key that signed the delegation (the rule retractions use), or also the person at the end of a longer chain.\n3. Chains: withdrawing one link invalidates everything signed below it (chains run to 4 links).\n4. Distribution: a reader honours a withdrawal only after a pull that sees it. What relays and Git sources store for it, whether it counts against a daily cap, and what a reader is told.\n5. Finality: a withdrawn delegation is replaced by issuing a new one to a NEW agent key; whether the same agent key can ever be delegated to again.\n6. What the README promises and does not: a reader who never sees the withdrawal keeps trusting the key.\n\nEXTENT. One mechanism (no withdrawal of a delegation). Members: person-to-agent and agent-to-agent delegations. NOT COVERED HERE: a lost or stolen PERSON key, which nothing can withdraw (key revocation is out of scope in the ADR).\n\nRELATED: the item for a list of delegations issued (a person has to be able to name what they withdraw).\n\nCLOSE WHEN: ADR-0069 states the rule; a person's key can publish a signed withdrawal naming a delegation it issued; a `social pull` that has seen it rejects, by that rule, records whose chain includes the withdrawn delegation and says so without printing any text from the record; a property test in packages/hypergumbo-social holds the rule; the README says what a withdrawal cannot do."  # 424c
+    fields: {}  # 424c

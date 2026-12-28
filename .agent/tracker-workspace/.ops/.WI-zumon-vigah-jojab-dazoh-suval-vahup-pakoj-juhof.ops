@@ -1,0 +1,47 @@
+- op: create  # 74e3
+  at: '2026-12-28T04:20:30Z'  # 74e3
+  by: agent  # 74e3
+  actor: jgstern_agent  # 74e3
+  clock: 1  # 74e3
+  nonce: '74e3'  # 74e3
+  data:  # 74e3
+    kind: work_item  # 74e3
+    title: "self-tree-validation stops waiting statically: it depends on build-grammars only and calls the wait script first"  # 74e3
+    status: todo_hard  # 74e3
+    priority: 2  # 74e3
+    parent:  # 74e3
+    tags:  # 74e3
+    - ci_infrastructure  # 74e3
+    - full_suite  # 74e3
+    isbefore:  # 74e3
+    - WI-logir-jasas-tabat-korup-susot-zojid-numoh-miril  # 74e3
+    duplicate_of: []  # 74e3
+    not_duplicate_of: []  # 74e3
+    pr_ref:  # 74e3
+    description: "SOURCE: the owner's brief /tmp/ci-brief.txt (2026-12-28; copied to ~/hypergumbo_lab_notebook/ci_brief_12282026.txt), queued by the owner (\"yes trackerize and queue please\"). GOAL OF THE WHOLE: .woodpecker/full-suite.yml adapts to the machine it lands on: about 17 minutes on a 56 GB, 16-thread agent, and exactly as today on ci-runner (16 GB, 8 cores). No agent labels: any agent may take it. BACKGROUND (the owner's measurement, 2026-12-27): on a mini the run took 29:50; the critical path is setup, then self-claims-gate (14:37), then self-tree-validation (14:06), both mostly single-core. self-tree-validation uses nothing the other two produce: it waits for test-all-packages and self-claims-gate only so its ~10 GB scip-python map does not run beside the pytest workers in 16 GB (the comment above the step says so).\n\nTHIS ITEM: in .woodpecker/full-suite.yml, remove test-all-packages and self-claims-gate from self-tree-validation's depends_on (keep build-grammars) and make the step's first command the wait script, given the two markers. Keep \"when: status: [success, failure]\" on the step, by name: it is what makes the step run when the test suite is red, and it is easy to lose while editing depends_on. publish-verdict's depends_on is unchanged. Rewrite the comment above the step: the wait is now decided at run time, with the threshold's derivation.\n\nNot a governance file (.woodpecker/ is not on the list): a normal pull request.\n\nCLOSE WHEN: the workflow is changed as above, the YAML parses, the repo tests of the workflow pass, and the pull request is merged. Whether it does what it says on the two machines is the verification item."  # 74e3
+    fields: {}  # 74e3
+- op: update  # e349
+  at: '2026-12-28T04:42:43Z'  # e349
+  by: agent  # e349
+  actor: jgstern_agent  # e349
+  clock: 2  # e349
+  nonce: e349  # e349
+  set:  # e349
+    title: "The full suite adapts to the machine it lands on: the typed map waits for the tests only where memory is short"  # e349
+    description: "SOURCE: the owner's brief /tmp/ci-brief.txt (2026-12-28; copy ~/hypergumbo_lab_notebook/ci_brief_12282026.txt), queued by the owner. ONE ITEM at the owner's word (\"one\"): the four other items first filed for it (WI-bomul, WI-tobop, WI-romob, WI-logir) are folded in here.\n\nGOAL: .woodpecker/full-suite.yml adapts to the machine it lands on: about 17 minutes on a 56 GB, 16-thread agent, and exactly as today on ci-runner (16 GB, 8 cores). No agent labels: any agent may take it.\n\nBACKGROUND (the owner's measurement, 2026-12-27): on a mini the run took 29:50; the critical path is setup, then self-claims-gate (14:37), then self-tree-validation (14:06), both mostly single-core. self-tree-validation uses nothing the other two produce: it waits for test-all-packages and self-claims-gate only so its ~10 GB scip-python map does not run beside the pytest workers in 16 GB (the comment above the step says so).\n\nTHE CHANGE (the brief's six points, one pull request; .woodpecker/ is not a governance file):\n1. Remove test-all-packages and self-claims-gate from self-tree-validation's depends_on. Keep build-grammars. Keep \"when: status: [success, failure]\" on the step, by name: it is what runs the step when the test suite is red.\n2. A wait decided at run time, at the start of self-tree-validation: read available memory (the cgroup limit if one is set, else MemAvailable). At 46 GB or more, start at once. Otherwise wait until both test-all-packages and self-claims-gate have finished, by polling for marker files they write in the shared workspace.\n3. test-all-packages and self-claims-gate write their marker on exit whether they pass or fail (a trap on EXIT, set as the step's first command), so the wait never lasts for ever. self-tree-validation still runs when those steps fail, and publish-verdict still sees every step's real result.\n4. A timeout on the wait (the brief: e.g. 60 minutes) that ends with a clear message.\n5. The log says which path was taken (\"enough memory: running in parallel\" or \"waiting for tests and claims check\") and the memory figure seen.\n6. The repo test that pins \"the map step has the VM to itself\" (tests/test_check_test_only_reachability_ci_wiring.py::test_the_map_step_has_the_vm_to_itself, and line 43 of that file's docstring) checks the new rule instead: on a small machine the step still waits, on a large one it may run in parallel.\n\nAMENDMENTS FROM THE AGENT'S REVIEW OF THE BRIEF (told to the owner before queueing; the owner may strike any):\n a. A timeout must not turn the scheduled run red by itself: a red scheduled run blocks every auto-pr merge, and an EXIT trap does not fire when a step is OOM-killed, cancelled or never starts (build-grammars failing skips both). On timeout, read memory again and proceed if there is room; fail only if there is not, naming the marker that is missing.\n b. Decide on the machine's TOTAL memory as well as what is free: at the start the test step is still installing, so \"available\" is optimistic, and nothing reserves it (two workflows on one agent would both read \"enough\"). Write the threshold's derivation in the file (map ~10 GB, one pytest worker per core, the plain claims map ~4 GB) and how many workflows an agent runs at once.\n c. The wait is a script with tests (fake memory files, fake markers, a fake clock; cgroup v2 \"max\" and v1's very large number both read as no limit), not shell inside the YAML. The repo test of point 6 then pins the wiring: the step's first command, the markers, the run-on-failure condition.\n d. Markers under .git/ (a file in the workspace root is seen by the tree analysis and by tests that read git status), with the pipeline number in the name.\n\nTHE CHECK (the brief's last paragraph): one full-suite run on a mini (expect roughly 16 to 18 minutes, the log saying parallel) and one on ci-runner (expect about 36 minutes, the log saying waiting). With no agent labels nothing chooses which agent takes a run: steering one run to each machine (a temporary label, or pausing agents) is the owner's to do. Record the mini's PEAK memory as well as the time: the map, 16 pytest workers and the claims check have not been measured together, and an exit 75 from hypergumbo in that run means the threshold is too low.\n\nCLOSE WHEN: the pull request with points 1 to 6 is merged, AND both runs are recorded here with their duration, the path the log says was taken, the memory figure the script printed, and for the mini the peak; or the owner rules a machine out."  # e349
+  remove:  # e349
+    isbefore: [WI-logir-jasas-tabat-korup-susot-zojid-numoh-miril]  # e349
+- op: discuss  # 46be
+  at: '2026-12-28T04:42:43Z'  # 46be
+  by: agent  # 46be
+  actor: jgstern_agent  # 46be
+  clock: 3  # 46be
+  nonce: 46be  # 46be
+  message: "2026-12-28: made the one item for the owner's CI brief at the owner's word (\"one\"); WI-bomul, WI-tobop, WI-romob and WI-logir are folded in here and closed."  # 46be
+- op: discuss  # 8725
+  at: '2026-12-28T13:34:53Z'  # 8725
+  by: agent  # 8725
+  actor: jgstern_agent  # 8725
+  clock: 4  # 8725
+  nonce: '8725'  # 8725
+  message: "2026-12-28: the pull request is merged (PR #2847, dev a011522d7). NOT CLOSED: the two verification runs are not done.\n\nWhat merged: scripts/ci-step-gate (`done <step>` writes a marker under .git/ci-step-done/<pipeline number>/; `wait --for .. --after build-grammars` starts at once with 46 GB or more in total AND free, else waits for the markers, and after 60 minutes re-reads memory: starts if 12 GB is free, fails naming the missing marker if not); .woodpecker/full-suite.yml (test-all-packages and self-claims-gate set the marker in an EXIT trap as their first command; self-tree-validation depends on build-grammars alone, keeps `when: status: [success, failure]`, and runs the wait as its first command); tests/test_ci_step_gate.py and the wiring test.\n\nOne addition to the brief: when build-grammars did not pass, the two steps never start, so the wait does not last its timeout out.\n\nSTILL OWED for the CLOSE WHEN, and why it is the owner's: one full-suite run on a large agent and one on ci-runner, each recorded here with its duration, the path the log says was taken (\"enough memory: running in parallel\" or \"waiting for\"), the memory figure printed, and on the large agent the run's peak memory. Nothing in the workflow chooses the agent, so steering a run to each machine is the owner's. The next scheduled runs (01:00, 09:00, 21:00 UTC) will show one of the two paths in the self-tree-validation step's log; `scripts/ci-debug` reads it.\n\nWatch for in the first run on a large agent: an exit 75 from hypergumbo, or a step killed for memory. Either means 46 GB is too low for the map, the claims check and sixteen pytest workers together, which have not been measured together."  # 8725

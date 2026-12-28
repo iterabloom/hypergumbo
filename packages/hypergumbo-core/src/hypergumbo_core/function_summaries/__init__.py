@@ -65,6 +65,7 @@ from ..yaml_catalogs import (
     declares_community,
     read_catalogue_yaml,
     reject_unknown_keys,
+    unquoted_if_community,
 )
 
 logger = logging.getLogger(__name__)
@@ -250,6 +251,9 @@ def _read_function_summaries(search: Path, search_dir: Optional[Path],
 
     ranked = sorted(((_rank(item), item) for item in loaded),
                     key=lambda pair: pair[0])
+    from ..library_signatures import hidden_type_tokens, user_community_languages
+    hidden = {name: token for language in user_community_languages()
+              for name, token in hidden_type_tokens(language).items()}
     if not include_community:
         ranked = [pair for pair in ranked if pair[0] != 1]
     for rank, (_path, _data, summaries) in ranked:
@@ -259,6 +263,14 @@ def _read_function_summaries(search: Path, search_dir: Optional[Path],
             if rank == 1:
                 summary = replace(summary, community=True)
                 result.setdefault(summary.function, summary)
+                # A summary of a member of a type the analyzers only see as a
+                # token is kept under the token too (``library_signatures``,
+                # "A TYPE NAME ONLY A PULLED FILE GIVES"): the call's node
+                # names the token, so the row as written would match nothing.
+                for name, token in hidden.items():
+                    if summary.function.startswith(name + "."):
+                        twin = token + summary.function[len(name):]
+                        result.setdefault(twin, replace(summary, function=twin))
             else:
                 result[summary.function] = summary
             # Also index by short name (last component)
@@ -294,50 +306,51 @@ def _read_summary_file(
     refusal a reader cannot reproduce.
     """
     data: dict[str, Any] = read_catalogue_yaml(path, what=_WHAT)
-    # WI-hapon: a key nothing reads is refused naming the file -- a
-    # ``summary:`` typo read as a file with no summaries.
-    reject_unknown_keys(
-        data, _FILE_KEYS, origin=f"{_WHAT} {path}", where="top-level",
-    )
-    entries = data.get("summaries")
-    if entries is None:
-        return data, []
-    if not isinstance(entries, list):
-        raise CatalogueError(
-            f"{_WHAT} {path}: 'summaries:' must be a list, got "
-            f"{type(entries).__name__}."
-        )
-    parsed: list[FunctionSummary] = []
-    for number, entry in enumerate(entries, start=1):
-        if not isinstance(entry, dict):
-            raise CatalogueError(
-                f"{_WHAT} {path}: summary {number} must be a mapping, got "
-                f"{type(entry).__name__}."
-            )
+    with unquoted_if_community(path, data, what=_WHAT):
+        # WI-hapon: a key nothing reads is refused naming the file -- a
+        # ``summary:`` typo read as a file with no summaries.
         reject_unknown_keys(
-            entry, _ENTRY_KEYS, origin=f"{_WHAT} {path}",
-            where=f"summary {number}",
+            data, _FILE_KEYS, origin=f"{_WHAT} {path}", where="top-level",
         )
-        if isinstance(entry.get("callback"), dict):
-            reject_unknown_keys(
-                entry["callback"], _CALLBACK_KEYS, origin=f"{_WHAT} {path}",
-                where=f"summary {number} callback",
-            )
-        if isinstance(entry.get("sanitizes"), dict):
-            for value in entry["sanitizes"].values():
-                if isinstance(value, dict):
-                    reject_unknown_keys(
-                        value, _SANITIZE_KEYS, origin=f"{_WHAT} {path}",
-                        where=f"summary {number} sanitizes",
-                    )
-        try:
-            parsed.append(_parse_summary(entry))
-        except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        entries = data.get("summaries")
+        if entries is None:
+            return data, []
+        if not isinstance(entries, list):
             raise CatalogueError(
-                f"{_WHAT} {path}: summary {number} could not be read "
-                f"({type(exc).__name__}: {exc})."
-            ) from exc
-    return data, parsed
+                f"{_WHAT} {path}: 'summaries:' must be a list, got "
+                f"{type(entries).__name__}."
+            )
+        parsed: list[FunctionSummary] = []
+        for number, entry in enumerate(entries, start=1):
+            if not isinstance(entry, dict):
+                raise CatalogueError(
+                    f"{_WHAT} {path}: summary {number} must be a mapping, got "
+                    f"{type(entry).__name__}."
+                )
+            reject_unknown_keys(
+                entry, _ENTRY_KEYS, origin=f"{_WHAT} {path}",
+                where=f"summary {number}",
+            )
+            if isinstance(entry.get("callback"), dict):
+                reject_unknown_keys(
+                    entry["callback"], _CALLBACK_KEYS, origin=f"{_WHAT} {path}",
+                    where=f"summary {number} callback",
+                )
+            if isinstance(entry.get("sanitizes"), dict):
+                for value in entry["sanitizes"].values():
+                    if isinstance(value, dict):
+                        reject_unknown_keys(
+                            value, _SANITIZE_KEYS, origin=f"{_WHAT} {path}",
+                            where=f"summary {number} sanitizes",
+                        )
+            try:
+                parsed.append(_parse_summary(entry))
+            except (KeyError, TypeError, ValueError, AttributeError) as exc:
+                raise CatalogueError(
+                    f"{_WHAT} {path}: summary {number} could not be read "
+                    f"({type(exc).__name__}: {exc})."
+                ) from exc
+        return data, parsed
 
 
 def split_community_summary_files(

@@ -29,8 +29,20 @@ project's index holds are indexed through a project of hypergumbo's own, a
 ``tsconfig.json`` in the scratch directory that names them by absolute path
 with ``allowJs`` on. Paths in the index are relative to ``--cwd`` either way.
 
-WHAT RUNS. The process runs in the scratch directory, never the repository,
-and the binary and the ``node`` its ``#!/usr/bin/env node`` line asks for are
+WHERE THE PROCESS RUNS. In the repository's root, and it writes nothing
+there: the index goes to the scratch directory by absolute path.
+scip-typescript 0.4.0 parses each ``tsconfig.json`` without telling the
+compiler which file it is (``loadConfigFile`` calls
+``ts.parseJsonConfigFileContent`` with no config file name), so the compiler
+looks for type packages, ``node_modules/@types``, under the PROCESS
+directory and not under the project. Started anywhere else, no ``@types``
+package loads: ``fs.readFileSync`` and ``process.exit`` then have no
+occurrence in the index at all, and a call of them is named by nobody. The
+compiler reads there and runs nothing. A project deeper in the repository
+with a ``node_modules/@types`` of its own, not hoisted to the root, still
+loads none of it.
+
+WHAT RUNS. The binary and the ``node`` its ``#!/usr/bin/env node`` line asks for are
 found over the ``PATH`` entries that are absolute and outside the repository
 (:mod:`hypergumbo_core.tool_path`); the child gets that ``PATH`` too. One
 that resolves inside the repository is refused (:class:`ScipTypescriptRefused`)
@@ -76,6 +88,7 @@ from hypergumbo_core.safety_zones import (
     tmp_artifact_write,
 )
 from hypergumbo_core.scip_typescript_install import SCIP_TYPESCRIPT_BINARY
+from hypergumbo_core.tool_output import with_output_tail
 from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
 #: V8's fatal-error text when the heap limit is reached. The limit is set from
@@ -189,7 +202,9 @@ def run_scip_typescript_index(
     """Run ``scip-typescript index`` over ``projects`` and return the SCIP bytes.
 
     ``cwd`` is a caller-owned scratch directory that receives the index;
-    the repository is never written to. The timeout defaults to 15 minutes.
+    the repository is never written to. The process itself is started in
+    the repository's root (module docstring, WHERE THE PROCESS RUNS). The
+    timeout defaults to 15 minutes.
     The binary and ``node`` are found outside the repository (module
     docstring, WHAT RUNS).
     """
@@ -215,7 +230,8 @@ def run_scip_typescript_index(
     run = runner if runner is not None else backend_index_scip_typescript
     try:
         completed = run(  # nosec B603 — argv is built here from a resolved binary
-            argv, cwd=str(cwd), capture_output=True, timeout=timeout_sec, check=False,
+            argv, cwd=str(repo_root.resolve()), capture_output=True,
+            timeout=timeout_sec, check=False,
             env=with_heap_limit(outside_environment(repo_root, env)),
         )
     except subprocess.TimeoutExpired as exc:
@@ -270,9 +286,10 @@ def index_projects(
         return b""
     except (ScipTypescriptInvocationFailed, ScipTypescriptNoOutput) as exc:
         if len(projects) == 1:
-            log(f"scip-typescript could not index {projects[0]}: {exc}")
+            log(f"scip-typescript could not index {projects[0]}: {with_output_tail(str(exc), exc.stderr)}")
             return b""
-        log(f"scip-typescript failed on the projects together ({exc}); indexing them one at a time")
+        log(f"scip-typescript failed on the projects together "
+            f"({with_output_tail(str(exc), exc.stderr)}); indexing them one at a time")
     parts: List[bytes] = []
     for number, project in enumerate(projects):
         try:
@@ -280,5 +297,5 @@ def index_projects(
         except ScipTypescriptNoFiles:
             continue
         except (ScipTypescriptInvocationFailed, ScipTypescriptNoOutput) as exc:
-            log(f"scip-typescript could not index {project}: {exc}")
+            log(f"scip-typescript could not index {project}: {with_output_tail(str(exc), exc.stderr)}")
     return b"".join(parts)

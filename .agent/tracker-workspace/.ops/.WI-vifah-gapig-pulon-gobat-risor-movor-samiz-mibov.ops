@@ -1,0 +1,22 @@
+- op: create  # 4a74
+  at: '2026-12-28T05:40:39Z'  # 4a74
+  by: agent  # 4a74
+  actor: jgstern_agent  # 4a74
+  clock: 1  # 4a74
+  nonce: 4a74  # 4a74
+  data:  # 4a74
+    kind: work_item  # 4a74
+    title: "JavaScript/TypeScript: a new expression's edge states no callee token, so no pass can answer it from a backend's index"  # 4a74
+    status: todo_hard  # 4a74
+    priority: 3  # 4a74
+    parent:  # 4a74
+    tags:  # 4a74
+    - typescript  # 4a74
+    - analysis_quality  # 4a74
+    - call_graph  # 4a74
+    isbefore: []  # 4a74
+    duplicate_of: []  # 4a74
+    not_duplicate_of: []  # 4a74
+    pr_ref:  # 4a74
+    description: "REPRO (2026-12-28): `new Map<string, number>()` in a TypeScript function. `analyze_javascript` emits `instantiates typescript:external:0-0:Map:unresolved` with `call_construct: constructor` and NO `callee_token`; a `calls` edge of the same analyzer carries one.\n\nCONSEQUENCE: two passes read the token and skip an edge without one. The site-resolution linker cannot bind `new Service()` to the class the index references at that token, and the merge pass cannot give `new Map()` the module the index names (ADR-0057 section 15.8; the recorded fixture `library_project` pins this as LIBRARY_PROJECT_NOT_COMPLETED). On zustand with its dependencies, 0 of the constructions left without a module are completed.\n\nMECHANISM: `js_ts.py` stamps `callee_token` where it builds a `calls` edge of a call expression; the `new` expression's branch does not. The key is declared for the whole call family (`axis_meta_keys`, `_CALL_FAMILY_EDGE_TYPES`).\n\nEXTENT: JavaScript and TypeScript `new` expressions. Not checked: whether the Go, Python, Java, Kotlin and Rust analyzers, which state the token on `calls` since INV-ruzon, state it on their `instantiates` edges (Java's `new Foo()` is `instantiates`; the workers' stamps read `calls` only in three of the four).\n\nCLOSE WHEN: a `new` expression's edge carries the token of the class name (test), the fixture's `new Map()` is completed to `Map`, and the other five analyzers are either covered or listed here with what they do."  # 4a74
+    fields: {}  # 4a74

@@ -18,8 +18,9 @@ accepts:
   ``test_security_help.py`` fails when a key has none.
 
 THIS MODULE MUST NOT LOAD THE TAINT CATALOGUE, and nothing in it may name a
-function that does. ``cli.build_parser`` reaches it for every command, and a
-catalogue load imports every analyzer plug-in module; the static I/O gate
+function that does. ``cli_parser.build_parser`` reaches it for every command, and a
+catalogue load can import every analyzer plug-in module (it does when an I/O
+overlay names a language with no shipped catalogue); the static I/O gate
 (``scripts/check-allowlist-commands``) counts a module-level table of
 functions as reached by each function beside it. So everything that needs the
 catalogue lives in :mod:`security_show` (``--show`` topics, the derived method
@@ -29,6 +30,13 @@ decides, :data:`HELP_TAINT_METHODS`, is typed and held equal by a test.
 The block is also not built when the parser is: importing ``taint`` costs
 every command about 60 ms, so the epilog carries a marker that
 :func:`install_lazy_epilog` fills in when help is printed.
+
+The explanation of exit 3 (:func:`exit3_help`) is a second block of the same
+help, typed here and built with the parser: :data:`EXIT3_CAVEATS` has one line
+per caveat kind, and ``test_help_exit3_caveats.py`` holds those kinds, together
+with :data:`VIOLATED_ONLY_CAVEATS`, equal to the ``CAVEAT_*`` constants of
+``verify_claims``. :func:`for_reader` strips the editor notes from a shipped
+document before a command prints it.
 """
 
 from __future__ import annotations
@@ -384,6 +392,12 @@ EXIT3_CAVEATS: Final[tuple[tuple[str, tuple[tuple[str, str], ...]], ...]] = (
         ("accessor_name_receiver",
          "a receiver's type was inferred from a declared accessor name "
          "rather than from a typed object, so those calls rest on the name"),
+        ("community_typed_receiver",
+         "some method calls are on receivers whose type a community "
+         "catalogue file gives (a library_signatures file nobody vouches "
+         "for), so those calls rest on that file; it gives the count, the "
+         "method names and the files. Delete a file's `provenance: "
+         "community` line to vouch for it"),
         ("opaque_boundary",
          "control leaves this process at named call sites (a launched "
          "program, `eval`, `document.write`), and hypergumbo cannot see what "

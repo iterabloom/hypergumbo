@@ -15,40 +15,88 @@ taint_label: runtime_cli_entry
 
 sources:
   python:
-    - module: hypergumbo_core.cli
+    - module: hypergumbo_core.commands.sketch
       start_at: callee
       functions:
         # Code-analysis subcommands (the user runs `hypergumbo <cmd> .`)
         - cmd_sketch
+    - module: hypergumbo_core.commands.survey
+      start_at: callee
+      functions:
         - cmd_run
+    - module: hypergumbo_core.commands.slice
+      start_at: callee
+      functions:
         - cmd_slice
+    - module: hypergumbo_core.commands.search
+      start_at: callee
+      functions:
         - cmd_search
+    - module: hypergumbo_core.commands.routes
+      start_at: callee
+      functions:
         - cmd_routes
+    - module: hypergumbo_core.commands.explain
+      start_at: callee
+      functions:
         - cmd_explain
+    - module: hypergumbo_core.commands.symbols
+      start_at: callee
+      functions:
         - cmd_symbols
+    - module: hypergumbo_core.commands.compact
+      start_at: callee
+      functions:
         - cmd_compact
+    - module: hypergumbo_core.commands.io_boundaries
+      start_at: callee
+      functions:
         - cmd_io_boundaries
+    - module: hypergumbo_core.commands.verify_claims
+      start_at: callee
+      functions:
         - cmd_verify_claims
+    - module: hypergumbo_core.commands.catalogs
+      start_at: callee
+      functions:
         - cmd_catalog
-        - cmd_test_coverage
-        - cmd_jank
-        - cmd_dead_code_maybe
         - cmd_config
+        - cmd_trust_catalogues
+        - cmd_init_catalogs
+        - cmd_catalog_inventory
+    - module: hypergumbo_core.commands.coverage
+      start_at: callee
+      functions:
+        - cmd_test_coverage
+    - module: hypergumbo_core.commands.jank
+      start_at: callee
+      functions:
+        - cmd_jank
+    - module: hypergumbo_core.commands.dead_code
+      start_at: callee
+      functions:
+        - cmd_dead_code_maybe
+    - module: hypergumbo_core.commands.cache
+      start_at: callee
+      functions:
         # Cache management — read-only / clear operations on hypergumbo's
         # own cache. Treated as runtime because they don't install
         # third-party software or hit the network on the user's behalf.
         - cmd_cache_status
         - cmd_cache_clear
+    - module: hypergumbo_core.commands.backends
+      start_at: callee
+      functions:
         # INV-kuroj: runtime subcommands no *_sources.yaml named, found by
         # diffing every `def cmd_*` against the catalogued sources (the gate
         # test_user_state_config_zones.py::test_every_cmd_handler_is_catalogued_somewhere
         # keeps it closed). Three of them write per-user state or config.
         - cmd_trust_backend
-        - cmd_trust_catalogues
-        - cmd_init_catalogs
         - cmd_backend_agreement
+    - module: hypergumbo_core.commands.repeat_finder
+      start_at: callee
+      functions:
         - cmd_repeat_finder
-        - cmd_catalog_inventory
     # The repo-tier offer runs from main() after EVERY subcommand, outside any
     # cmd_* handler, so no claim covered its two writes (INV-kuroj).
     - module: hypergumbo_core.repo_tier_offer
