@@ -20,3 +20,19 @@
     pr_ref:  # 9752
     description: "REPRO (2026-12-28, tree-sitter-swift 0.7.4 on dev 01ba564c0, and 0.7.6 on the branch that moves the pin): analyze_swift on\n\n    func go(a: Bool, b: [Int]) -> Bool {\n        let z = a && b.contains { $0 > 1 }\n        return z\n    }\n\ngives no `calls` edge for `contains`. Same for `a + b.map { $0 }`, `a ?? b.first { $0.ok }`, `a == b.first { .. }`, `cond ? a : b.map { .. }`, `return a + b.map { .. }`, `if a && b.contains { .. } { }`, `guard a && b.contains { .. } else { .. }`, `a + run { 1 }`. The control `x += b.map { $0 }` and the parenthesised `b.contains(where: { .. })` are read.\n\nMECHANISM: the grammar attaches a trailing closure to the whole binary expression: the tree is a call_expression whose first child is the binary node (additive_expression, conjunction_expression, ...) and whose call_suffix holds only the lambda_literal; the real callee (`b.contains`) is the binary node's right operand, a navigation_expression or simple_identifier with no call of its own. `_extract_call_target` finds no simple_identifier and no navigation_expression child of the call, so it names nothing. Swift has one reading of that text: the closure belongs to the right operand's call.\n\nEXTENT: every binary operator tried (+, *, &&, ||, ??, ==, ..., ternary). Under 0.7.6 a call that writes parentheses before the closure (`a * b.reduce(0) { .. }`) IS read (under 0.7.4 it was not), so what remains is the closure-only call. One real instance seen: vapor URLEncodedFormSerializer.swift:50, `try x.urlEncoded(..) + self[1...].map { .. }.joined()`: 0.7.4's tree happened to yield the `map` edge there, 0.7.6's does not. Not counted: how many such sites a Swift repository holds. Not checked: prefix operators, `as`/`is` casts, assignment right-hand sides other than `=` and `+=`, the same shape in Kotlin (trailing lambdas) under its grammar.\n\nCLOSE WHEN: each form of the repro yields the call edge it writes, on the right operand's receiver, with the closure counted as its argument, and the calls inside the left operand and inside the closure are still read once each; the count of such sites in vapor and Alamofire before and after is reported."  # 9752
     fields: {}  # 9752
+- op: update  # 218c
+  at: '2026-12-28T19:42:53Z'  # 218c
+  by: agent  # 218c
+  actor: jgstern_agent  # 218c
+  clock: 2  # 218c
+  nonce: 218c  # 218c
+  set: {}  # 218c
+  add:  # 218c
+    tags: [splitting_hairs]  # 218c
+- op: discuss  # 3b1e
+  at: '2026-12-28T19:42:53Z'  # 3b1e
+  by: agent  # 3b1e
+  actor: jgstern_agent  # 3b1e
+  clock: 3  # 3b1e
+  nonce: 3b1e  # 3b1e
+  message: "Tagged splitting_hairs on the owner's instruction, 2026-12-28 (\"please tag WI-ropaz and WI-pikah with splitting_hairs\"). Priority not changed: the owner asked for the tag only."  # 3b1e
