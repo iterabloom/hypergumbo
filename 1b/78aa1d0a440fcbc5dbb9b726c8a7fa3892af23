@@ -1,0 +1,41 @@
+Original commit body from ccf52619ac282148e0893c7deb636e9f5f79ee6f:
+
+Three pieces of preparation for 12.0.0, docs and docstrings only: the changelog audit, the notes for the 12.x line, and a docstring audit. No line of code changes.
+
+## Changelog audit
+
+The Unreleased section is laid out as the 11.0.0 section is: a summary, the breaking and contract changes first, then Added and Fixed under subheads. 267 commits since 11.5.2, 2,297 words: 8.6 words a commit.
+
+- Added from the commits since the last audit: the full suite's typed self-map step, scip-typescript finding type packages at the repository's root, the scip-java recording check, the trackerize playbook.
+- Moved to the breaking section: the schema bump (0.30.1), the `verify-claims` report key, the refused provenance value, the exit codes.
+- The tracker changelog gets one line for the one test and the docstring fixes since 0.13.0.
+
+## Notes for the 12.x line
+
+`docs/RELEASE-NOTES-12.X.md` is new: a TL;DR naming six things that change a working setup, then the notes under "Unreleased", which `prepare-release` promotes. The changelog's Version History table has its "Unreleased" row, and the changelog and both READMEs point at the 12.x file as the current line.
+
+Versions in the notes were checked against the code: `SCHEMA_VERSION` 0.29.2 → 0.30.1, `VERIFY_CLAIMS_SCHEMA_VERSION` 3.3 → 3.4, `DEAD_CODE_MAYBE_SCHEMA_VERSION` 0.7.0 → 0.8.0; the stable-id scheme and the confidence model are unchanged since v11.5.2.
+
+## Docstring audit
+
+Pool of 47 files: the 7 the co-change scan flagged, the 37 no audit had read, and the 3 reviewed longest ago. Nine Opus reviewers read each file in full; ten Opus verifiers, told to reject by default, read the code themselves.
+
+| group | files | with findings (first pass) |
+|---|---:|---:|
+| flagged by the scan | 7 | 1 |
+| never read | 37 | 22 |
+| reviewed longest ago | 3 | 2 |
+| all | 47 | 25 (53%) |
+
+- 45 findings with a blind re-read's two: 39 corrected in place (wrong claims and minor drift), 5 omissions filled, 1 rejected.
+- The blind re-read found a finding in 2 of 5 files the first pass had called "matches". The other 17 first-pass "matches" were not re-read.
+- Checks on the edits: each changed file is identical to its previous version outside the module docstring (27 files, compared by script); no verifier changed a first line; one split first line joined; no new non-ASCII character; ruff clean. I read three files' diffs myself, not all 27.
+- All 47 files are in the review ledger. One source file of 570 is still recorded as never read; `--rolling` does not list it and I did not find which.
+
+Found in code and filed, not fixed here: the `controller_routes` linker's marker is absent from the map (WI-hamas).
+
+Not committed: the calibration-table row for this run in the audit playbook, which is a file under `.agent/`; the row is in the lab-notebook entry.
+
+## Evidence
+
+Pre-PR gate on this branch over dev `cdeafa475`, verdict DONE: self-selected run 13229 passed, 4 skipped, 2 xfailed, 840 warnings in 723.58s (0:12:03); every changed source file at 100% coverage. The typed self-map and the per-package runs were not run: no line of code changes (checked by script, above).
