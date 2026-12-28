@@ -80,9 +80,10 @@ differ from 11.x.
 - **Vendored Go code is reached.** A call into a package committed under
   `vendor/` ends at the vendored source. On dnscrypt-proxy, `io-boundaries`
   names 20 untraced dependencies where it named 131.
-- **`hypergumbo-social`** (a new optional package, not released with
-  12.0.0) shares catalogue overlays signed by key. Core never imports it
-  and makes no network call.
+- **`hypergumbo-social` is in the repository, not in this release.** It
+  shares catalogue overlays signed by key. No package is published, and
+  installing it means installing from source. Core never imports it and
+  makes no network call.
 
 ### For `verify-claims` and `io-boundaries` users
 
@@ -130,8 +131,8 @@ differ from 11.x.
   (ODbL-1.0)**, its entries under the Database Contents License
   (DbCL-1.0). The code stays AGPL-3.0-or-later. LICENSING.md says which
   files are under which.
-- The security claims hypergumbo checks on itself cover the `social`
-  command: its three sends or launches are declared zones.
+- The security claims hypergumbo checks on itself cover the unreleased
+  `hypergumbo-social`: its three sends or launches are declared zones.
 
 ### Known limitations
 

@@ -20,7 +20,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The map keeps answered calls apart from open ones** (schema 0.30). No command counts an answered call twice or withholds a verdict over it.
 - **The survey says how many of each language's calls it could place** (`metrics.call_resolution`).
 - **A community catalogue file can do less harm**: none turns a violated claim into a confirmed one, prints text its author chose, or passes with a misspelled provenance line.
-- **`hypergumbo-social`**, a new optional package (not released yet), shares catalogue overlays signed by key, with no account.
+- **`hypergumbo-social` is in the repository, not in this release.** It shares catalogue overlays signed by key; no package is published yet.
 - **A full disk, a bad setting or a broken pattern is named as that**, with its own exit code.
 
 ### Breaking and contract changes
@@ -48,9 +48,9 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **A catalogue row can depend on how many arguments the call writes** (`requires_argument_count: 0`, or a list).
 - **The `frameworks.d`, `dataflow_patterns.d` and `library_signatures.d` channels read every file in the folder.** A file names its target by `id:` or `language:` as well as by file name. A file that declares `provenance: community` only adds: its rows never replace a shipped row or your own.
 - **`dead-code-maybe` names what each community framework file keeps alive** (`community_frameworks`, `community_frameworks_together`; one line per file in the text view), so a wrong row that hides real dead code is easy to find.
-- A type name that only a pulled catalogue file gives is an opaque token in every output and node id until you vouch for the file; a note gives the command that shows its rows. The row still types its receiver.
+- A type name that only a catalogue file pulled by the unreleased `hypergumbo-social` gives is an opaque token in every output and node id until you vouch for the file; a note gives the command that shows its rows. The row still types its receiver.
 - A shared frameworks file for an unshipped framework switches on by package use, labelling only that package's names.
-- After `social pull` installed shared catalogue files, the next analysis says how many, once.
+- After the unreleased `hypergumbo-social` installed shared catalogue files, the next analysis says how many, once.
 
 #### Output and extension
 
@@ -90,26 +90,11 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **The shipped catalogue data is under the Open Database License (ODbL-1.0), its entries under the Database Contents License (DbCL-1.0)**; the code stays AGPL-3.0-or-later. Each catalogue file's SPDX line says so, and LICENSING.md says which files are under which license.
 - **`cli.py` is split into a `commands` package**, one module per subcommand, with the parser in `cli_parser.py`. No command, flag or output changes. Every name is still importable from `hypergumbo_core.cli`. A new linker adds its import to `all_linkers.py`.
 - **`docs/GOVERNANCE.md` says a maintainer may be an agent, releases are the admin's, and merged into `dev` is not released.**
-- **The security claims cover `hypergumbo social`**: twelve claims of its own, and its three sends or launches are declared zones. Every file it writes goes through core's safety-zone wrappers.
+- **The security claims hypergumbo checks on itself cover the unreleased `hypergumbo-social`**: twelve claims of its own, and its three sends or launches are declared zones. Every file it writes goes through core's safety-zone wrappers.
 
-### hypergumbo-social (new optional package, not released yet)
+### hypergumbo-social (in the repository, not released)
 
-- **Share catalogue overlays without an account.** `social init` makes an ed25519 key, for a person or an agent. `publish` signs an overlay's data, never its comments, and sends it to relays over your own onion router (`--via-onion`) or writes it to a folder. `pull` installs overlays from keys you follow, read from relays' git mirrors, plain Git repositories (`social sources`) or a folder, at the `community` tier. The package ships the relay, `hypergumbo-social-relay`. Core never imports it, ships no relay address and makes no network call.
-- **Assertions and evidence (ADR-0069).** A published overlay states where it holds (`--applies-to`). An evidence record reports one experiment about one assertion, with counts rounded unless it names a repository, and names by hash the catalogue files its run read. `social evidence dead-code REPO --assertion HASH` makes one. Every record is scanned with gitleaks before it is signed (`--without-secret-scan` skips it).
-- **Choosing what installs.** An optional `policy.toml` admits assertions on evidence from keys you choose, `social suggest` lists stored assertions that apply to a repository, `social adopt` installs one, and `social refuse KEY` shuts a key out whatever else says to.
-- **`social vouch`** shows a pulled file's rows and, on a yes at a terminal, makes them count as your own. `--rows` picks rows, `--lock` keeps the file if its author withdraws it, `unvouch` and `vouched` undo and list.
-- **Retractions.** An author can withdraw a record. `pull` then removes it, from a reader who vouched for it too, unless the reader locked it, and says so at every pull. `pull` and `suggest` list a key's withdrawn or contradicted assertions beside its new work.
-- `social unfollow`, `refuse` and `unadopt` remove the files they stop admitting at once.
-- `social dead-code REPO` shows what your community files change: the candidates they hide and add.
-- `social pull --scheduled` for a timer: off until allowed, quiet unless a contradicted key brings new work. `social schedule` prints the timer lines, and a failed fetch is reported once, by the next command run at a terminal.
-- `pull` offers once, at a terminal, to follow the project's key, and can offer its records repository (off until records are published there). `follow --project` asks again and `unfollow --project` undoes a yes.
-- `pull` says in one line when a source's local copy passes 200 MB.
-- Shared files holding free text are refused: each family has a field allowlist.
-- The key file is `identity.private.key`, with `identity.public.key` beside it.
-- Envelopes sign the UTC day (`created_day`), not the second, and the relay commits whatever git shows uncommitted, so a failed commit or a restart loses nothing.
-- `pull` and the relay start `git` by its resolved path and read no Git attributes file of the home folder. The dead-code commands run no module of the directory they are typed in.
-- The README covers key files, retractions, the project-key offer, a key's record, and what goes over the network and when.
-- It needs hypergumbo-core 12.0.0 or later.
+In the repository only: no package is published, and installing it means installing from source. It shares catalogue overlays signed by key, with no account. Core never imports it, ships no relay address and makes no network call. What it does so far is listed in [its own changelog](packages/hypergumbo-social/CHANGELOG.md) until the package is released.
 
 ### Development tools and CI
 
