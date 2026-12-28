@@ -30,3 +30,10 @@
   set: {}  # 20ce
   add:  # 20ce
     isbefore: [WI-suzav-bimiv-dunij-makif-sukaz-pihit-bikoz-sajip]  # 20ce
+- op: discuss  # a077
+  at: '2026-12-28T08:34:20Z'  # a077
+  by: agent  # a077
+  actor: jgstern_agent  # a077
+  clock: 3  # a077
+  nonce: a077  # a077
+  message: "2026-12-28. The investigator's io-boundaries figure, re-run by me on the survey of merged dev (scip-go on, ~/hg_wt_scratch/go_feas/sv4/dnscrypt.base): \"I/O unknown: 7391 call(s) into 344 module(s) whose source was not analysed\" and \"untraced dependency:\" 5 named \"(+126 more)\" = 131. It reproduces.\n\nMECHANISM, now read in the source: `go.py::_GoTree.package_dir(import_path)` is the one place an import path becomes a directory of the tree, and it matched only under a go.mod's module path.\n\nBUILT (branch jgstern-agent/fix/go-vendored-packages-are-in-the-tree, not pushed): `package_dir` takes the importing file; a path under no module is asked of that file's module, at `<module root>/vendor/<import path>`, and is the package when that directory holds a Go file of the analysis. Another module's `vendor/` is not asked.\n\nMEASURED on dnscrypt-proxy, same base, before and after:\n- own-file calls that end at a symbol under vendor/: 0 -> 403\n- calls from one vendored package to a symbol of another: 38 -> 2,914\n- call_resolution.go: in_repository 11,162 -> 14,441; module_named 11,911 -> 8,573; unknown 4,038 -> 4,081\n- io-boundaries: I/O unknown 7,391 calls into 344 modules -> 5,862 into 233; untraced dependency names 131 -> 20\nSTILL STUBS that name a vendored package: 230 calls (95 from own files). Read so far: `unix.Dup2` (24 declarations, one per platform file), interface methods (`dns.RR.Header`), and the item's own example `dns.RRToType` at coldstart.go:54, which is declared once in vendor/.../zrr.go and is NOT bound yet: being read."  # a077

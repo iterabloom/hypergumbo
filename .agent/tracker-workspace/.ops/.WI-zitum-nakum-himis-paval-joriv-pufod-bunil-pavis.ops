@@ -40,3 +40,18 @@
   clock: 4  # f7bf
   nonce: f7bf  # f7bf
   message: "2026-12-28: the disclosure half is merged (PR #2837, dev 7051128bd): `metrics.call_resolution.<lang>` lists `in_dependency_files` and `unknown_in_dependency_files` for a language that makes any call from a tier-3 file. dnscrypt-proxy re-surveyed on the merged code (scip-go 0.2.10 on, schema 0.30.1): edges 27,111, in_dependency_files 24,784, unknown 4,038, unknown_in_dependency_files 4,024 (so 14 unknown of 2,327 own-file calls). Not closed yet: the close condition asks for a test on a module that has a vendor/ directory, and the merged test uses hand-built records; a production-path test (a Go module with a committed vendor/ tree through the whole pipeline, with the uncommitted tree as control) is on the INV-ruzon branch and closes this when that pull request merges. Indexing vendored packages is WI-suzav (P3, after INV-ruhis), at the owner's word."  # f7bf
+- op: update  # 5fee
+  at: '2026-12-28T08:34:20Z'  # 5fee
+  by: agent  # 5fee
+  actor: jgstern_agent  # 5fee
+  clock: 5  # 5fee
+  nonce: 5fee  # 5fee
+  set:  # 5fee
+    status: done  # 5fee
+- op: discuss  # c08d
+  at: '2026-12-28T08:34:20Z'  # c08d
+  by: agent  # c08d
+  actor: jgstern_agent  # c08d
+  clock: 6  # c08d
+  nonce: c08d  # c08d
+  message: "DONE 2026-12-28. The close condition's three parts:\n1. Split by path: recorded above in this thread (2026-12-28T00:54Z).\n2. `call_resolution` says in its own output how many calls are made in dependency files: `in_dependency_files` and `unknown_in_dependency_files`, per language that has any (PR #2837, schema 0.30.1).\n3. The test on a module with a `vendor/` directory: `test_go_vendored_calls_are_counted_apart.py` (PR #2842), through `run_behavior_map` on a Go module with a committed `vendor/` tree, with a control on the same tree uncommitted.\n\nBEHAVIOURAL EVIDENCE, live on merged dev: dnscrypt-proxy, scip-go on: `metrics.call_resolution.go` = edges 27,111, in_dependency_files 24,784, unknown 4,038, unknown_in_dependency_files 4,024 (survey kept in ~/hg_wt_scratch/go_feas/sv3/dnscrypt.dev). So 14 of the 4,038 unknown calls are the project's own.\n\nNOT ASSERTED: that vendored packages are indexed by the backend (they are not; WI-suzav, filed, not queued), or that a call INTO a vendored package ends at its source (INV-ruhis, queued, being built).\nRESIDUAL: WI-suzav, INV-ruhis."  # c08d
