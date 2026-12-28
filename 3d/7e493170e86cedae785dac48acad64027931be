@@ -1,0 +1,59 @@
+Original commit body from 14d7c8822eac0993db1384ba2df5d63f9949579a:
+
+A chained call written over several lines was counted as an unknown call beside its own answer. Addresses INV-ruzon. Addresses WI-zitum (the production-path test its close condition asks for: a Go module with a committed `vendor/` tree, through `run_behavior_map`).
+
+## The defect
+
+`Edge.line` is where a call expression starts. A type backend places its edge for a call at the callee's token. In a chain written over several lines those differ for every call below the first:
+
+    22:  t.Views().Commits().
+    23:      Press(keys.Commits.ViewBisectOptions)
+
+The Go analyzer's stub for `Press` says line 22, the backend's resolved edge says 23, and the rule that recognises two producers' edges as one call compared lines. The stub stayed in `edges` as an unknown call.
+
+## The change
+
+The project already declares what two producers agree on: the callee token (`meta["callee_token"]`, written until now only by the JavaScript/TypeScript analyzer). So:
+
+- **The Go, Python, Java, Kotlin and Rust analyzers state the token** on each `calls` edge of a call site: the line and byte column of the callee's name. `Edge.line` does not move.
+- **A stub that states a token is met on the token's line as well as its own**, in the three places two accounts of one call are paired: retiring an answered stub (`same_site`), folding two edges with one target, and folding a module-less stub with a backend's library edge. An edge that states no token is met on its own line, as before.
+
+An earlier attempt moved `Edge.line` to the name's line. It was discarded: the taint walk joins a call to the statement that starts on its line (a source on a continuation line went from `reached` to `not_attempted`), and `access_mode` is derived from it (174 edges of okhttp changed).
+
+## Measured
+
+lazygit, scip-go 0.2.10 on, calls made in the module's own files (not under `vendor/`):
+
+| | call edges | unknown |
+|---|---:|---:|
+| dev 4d0b8fe7d | 27,572 | 3,971 (14.4%) |
+| this branch | 23,765 | 164 (0.7%) |
+
+`metrics.call_resolution.go`: unknown 6,518 to 2,711, answered stubs 18,874 to 22,573. The 2,547 unknown calls made under `vendor/` are unchanged (another item).
+
+On real repositories the workers compared every edge before and after: okhttp (43,456 `calls` edges), detekt-rules-style (13,384), firecracker (35,311 edges), hypergumbo-core and the tracker (43,198). Every stamped position spells the callee's name, and no other field of any edge differs.
+
+## How it was built
+
+Go and the core rule by me; Python, Java, Kotlin and Rust by four Opus workers, each in its own worktree on one analyzer file, their commits cherry-picked here. I read each worker's source diff in full.
+
+## Limits
+
+- A collapsed stub holds its sites' lines and its tokens as two sets. A token is credited to the last call line at or above it. That is its own call except when a second call of the same name starts between a call's first line and its name; then the count of calls met is right and the line reported met is the other one (`ir.call_meeting_lines` says so).
+- Unstamped on purpose: a callee form that writes no name (`f()()`, `table[0]()`), an edge reached through another name than the token's text (an alias, a Kotlin property that calls a getter of another name), `instantiates` edges, Rust calls read from a macro body, Python property reads.
+- Python: an attribute written in a Unicode compatibility form gets a column off by the difference in bytes (the line is right).
+- Not re-measured: the other 20 Go repositories of the scip-go table, and any Python, Java, Kotlin or Rust repository with its backend on.
+
+## Evidence
+
+`scripts/prepr` with `PREPR_FINAL=1` on the branch tip, verdict DONE (2026-12-28 08:13Z):
+
+- self-selected run: 56,485 passed, 13 skipped, 31 xfailed
+- typed self-map: PASS (self-tree validation, test-only reachability, self-claims)
+- every package alone at 100% coverage (`check-package-coverage --serial`, 11 packages)
+- `tests/` and the meta package: 3,816 passed
+
+Two earlier gate runs stopped, and what each stopped on is in the branch:
+
+- Five tests whose expectations the fix changes. A Java test that assumed an edge standing for several sites states no per-site keys (it now states `callee_token_values`). Four on the recorded rust-analyzer fixture, where nine more stubs are recognised as answered (26 to 34): each is a call whose name is written one to three lines below where its expression starts (`.lookup` three lines below `backend`, six times; `.reverse_lookup`; `.wrap`, twice). The expectations and the regenerated agreement table (`docs/audits/0019`) are in the Rust commit.
+- Three guard lines of the Go stamp that no test reached. Run over lazygit, dnscrypt-proxy and caddy, none fires on any of 178,515 stamped call edges; they are marked defensive with that figure in the docstring.
