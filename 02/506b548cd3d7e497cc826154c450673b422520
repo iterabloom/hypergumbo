@@ -1,0 +1,24 @@
+Original commit body from 1fa4b602c963ffa6e31289e5677522aecbdf658e:
+
+`hypergumbo-social` is in no release list and nothing of it is published, but the 12.0.0 changelog gave it a full feature section and a summary bullet, which read as part of the release. The owner asked for this change on the open release PR (#2857).
+
+## What changes
+
+- **The section** `### hypergumbo-social` under 12.0.0 is one paragraph: in the repository only, no package is published, installing it means installing from source. It links to the package's own changelog.
+- **Its sixteen entries move, unchanged,** to a new `packages/hypergumbo-social/CHANGELOG.md`, under Unreleased. Checked by script: the sixteen lines there are identical to the sixteen in dev's section.
+- **Other passages that named the package or its commands** now say it is unreleased: the summary bullet and three more lines of the changelog, and two lines of `docs/RELEASE-NOTES-12.X.md` (At a glance, Security).
+
+Docs only: no code, no test, no version changes.
+
+## Checked and left as it is
+
+- The Version History row for 12.0.0 does not mention the package.
+- No README or doc tells a reader to `pip install hypergumbo-social`. The package's own README does not say it is unpublished; that is README prose and is not changed here.
+
+## Evidence
+
+Pre-PR gate, verdict DONE: 1,276 passed, 3 skipped in the self-selected run, which includes the changelog and release-notes tests of `prepare-release` and the sharing package's hygiene tests.
+
+## For the release
+
+This lands on dev while #2857 is open, so it becomes part of what that PR merges. The release check ran on the tree before it; this change touches three Markdown files and nothing the check builds or tests beyond the changelog-format tests above.
