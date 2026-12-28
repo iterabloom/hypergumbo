@@ -259,6 +259,15 @@ fi
 echo -e "${GREEN}✓${NC} Tag v$VERSION is available"
 
 # ─────────────────────────────────────────────────────────────
+# The tracker's version as it stands. The handoff at the end states it, on a
+# resume too, so it is read here and not in a step --resume skips: the script
+# runs under `set -u`, and a name set only in a skipped step ends the run.
+TRACKER_PYPROJECT="packages/hypergumbo-tracker/pyproject.toml"
+TRACKER_CURRENT=""
+if [[ -f "$TRACKER_PYPROJECT" ]]; then
+    TRACKER_CURRENT=$(grep -E '^version\s*=' "$TRACKER_PYPROJECT" | head -1 | sed 's/^[^"]*"\([^"]*\)".*/\1/')
+fi
+
 if $RESUME; then
     echo ""
     echo "━━━ Steps 2-4: done by the earlier run (--resume) ━━━"
@@ -272,9 +281,7 @@ CURRENT_VERSION=$(grep -E '^version\s*=' packages/hypergumbo-core/pyproject.toml
 echo "Current main version: $CURRENT_VERSION"
 echo "New main version: $VERSION"
 
-TRACKER_PYPROJECT="packages/hypergumbo-tracker/pyproject.toml"
 if [[ -f "$TRACKER_PYPROJECT" ]]; then
-    TRACKER_CURRENT=$(grep -E '^version\s*=' "$TRACKER_PYPROJECT" | head -1 | sed 's/^[^"]*"\([^"]*\)".*/\1/')
     if [[ -n "$TRACKER_VERSION" ]]; then
         echo "Current tracker version: $TRACKER_CURRENT"
         echo "New tracker version: $TRACKER_VERSION"
