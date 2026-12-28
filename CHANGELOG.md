@@ -122,7 +122,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - Tests hold that no marker placed in a shared file reaches 24 commands' output, that three social invariants hold as properties (community rows never clean a verdict, rounded counts, refused keys), and that hypergumbo's own I/O overlay names each library class as the typed map labels it.
 - CI's core-file report names the pipeline's module.
 - The trackerize playbook makes one tracker item per unit of work that is closed together.
-- Docstring and comment audits: 72 wrong claims corrected and 13 omissions filled in module docstrings, and history distilled into present-tense rules in 10 files.
+- Docstring and comment audits: 111 wrong claims corrected and 18 omissions filled in module docstrings, and history distilled into present-tense rules in 10 files. Every source file but one has now been read by an audit.
 
 ## [11.5.2] - 2026-12-22
 
