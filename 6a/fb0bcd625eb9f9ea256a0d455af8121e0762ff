@@ -1,0 +1,17 @@
+Original commit body from 10ad0e27d67aee749eff2da5006c8eb7edbd3815:
+
+Three playbook edits under `.agent/` (governance files). The owner approved them on 2026-12-28: "I approve without --gov".
+
+## What changes
+
+- **Release workflow:** what to do when a release check fails. The fix is amended into the release commit and `prepare-release VERSION --resume` continues. It also says which fixes go through dev first and which can only go in the release commit.
+- **Docstring-staleness audit:** the calibration row for the 2026-12-28 run (7 flagged, 1 with drift; 37 never read, 22 with drift; a blind re-read found drift in 2 of 5 first-pass "matches"; 1 of 45 findings rejected).
+- **Changelog audit:** there are three changelogs. The sharing package has its own, where its entries stay until the package is released. The hook's summary of this playbook (`.agent/hooks/_shared/on_transcript_change.py`) says the same.
+
+## Not changed
+
+`AGENTS.md`'s one-paragraph summary of the changelog audit still names two changelogs. It is not under `.agent/` and was not part of the approval.
+
+## Evidence
+
+Pre-PR gate, verdict DONE: 895 passed in the self-selected run, which includes `tests/test_on_transcript_change.py` (the hook whose summary changed) and `tests/test_prepare_release_resume.py`.
