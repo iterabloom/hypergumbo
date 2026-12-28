@@ -23,7 +23,10 @@ This analyzer uses tree-sitter to parse Rust files and extract:
   not emitted
 - Module-level ``type`` aliases (``type_alias`` symbols; an impl's associated
   ``type`` is not one)
-- Function call relationships
+- Function call relationships. Each ``calls`` edge of a call expression
+  carries ``callee_token``, the line and byte column of the callee's name
+  token, where that token names the callee (``_rust_stamp_callee_token``);
+  a call read from a macro body's flat tokens carries none
 - ``instantiates`` edges for a construction, onto the struct, or onto the
   enum for a variant: a struct expression (``Point { x, y }``, ``Self { ..
   }``, ``Shape::Circle { r }``; evidence ``ast_new``) and a bound call whose
@@ -268,7 +271,7 @@ from typing import TYPE_CHECKING, Any, Callable, ClassVar, Iterator, NamedTuple,
 
 from hypergumbo_core.analyzer_disclosure import SUPPRESSED_METHOD_NAMES
 from hypergumbo_core.ir import (
-    Edge, ExternalRef, Span, Symbol, UsageContext, make_pass_id,
+    Edge, ExternalRef, Span, Symbol, UsageContext, callee_name_of, make_pass_id,
 )
 from hypergumbo_core.qualified_name_axis import (
     QUALIFIED_NAME_SEPARATORS,
@@ -4676,6 +4679,55 @@ def _rust_unwrapped_value(
     return value
 
 
+def _rust_callee_name_token(callee: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """The token that NAMES the callee of a call expression.
+
+    ``callee`` is the call's function part with a turbofish taken off. The
+    identifier of a bare call (``f()``), the field of a method call (``b`` in
+    ``a.b()``), the last segment of a path (``b`` in ``a::b()``).
+    """
+    if callee.type == "field_expression":
+        return _find_child_by_field(callee, "field")
+    if callee.type == "scoped_identifier":
+        return _find_child_by_field(callee, "name")
+    return callee
+
+
+def _rust_stamp_callee_token(
+    edges: list[Edge], first_new: int, callee: "tree_sitter.Node", source: bytes,
+) -> None:
+    """Stamp ``callee_token``, ``[line, byte column]`` of the callee's name
+    token, on the ``calls`` edges one call expression produced.
+
+    ``Edge.line`` is where the call EXPRESSION starts: for a method of a
+    chain written over several lines, the line of the chain's first token.
+    The token is where a semantic backend's index records the same call.
+    Only an edge whose callee the token names gets it (its callee's last name
+    segment is the token's text): ``use other::fetch as g; g()`` reaches
+    ``fetch`` through the token ``g``. The meta dict is replaced, not
+    mutated: producers share dict literals across edges.
+    """
+    token = _rust_callee_name_token(callee)
+    if token is None:
+        return  # pragma: no cover - a field or path callee always has its name
+    text = node_text(token, source)
+    for edge in edges[first_new:]:
+        if edge.edge_type != "calls":
+            continue
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        # A minted id spells a path's ``::`` as ``..``; a path broken over two
+        # lines keeps its layout in the name.
+        if name.replace("::", ".").rsplit(".", 1)[-1].strip() != text:
+            continue
+        edge.meta = {
+            **(edge.meta or {}),
+            "callee_token": [token.start_point[0] + 1, token.start_point[1]],
+        }
+
+
 def _rust_path_call(
     inner: "tree_sitter.Node", call: "tree_sitter.Node", source: bytes,
 ) -> "tuple[str, str, str]":
@@ -5641,6 +5693,10 @@ def _extract_edges_from_file(
                             # Don't resolve spawn itself as a callee
                             resolved = True
 
+                        # The edges from here on are the call's own. A spawned task's, above,
+                        # is reached through an argument, which the callee's name does not name.
+                        _edges_before_call = len(edges)
+
                         # A PATH call, ``Type::f()`` / ``a::b::f()``. Bound here on two kinds of
                         # evidence only: this file declares the item the path spells (an ``impl``
                         # here of the type named here; ``Self::`` is the impl's own type), or the
@@ -5864,6 +5920,8 @@ def _extract_edges_from_file(
                                         else None
                                     ),
                                 ))
+
+                        _rust_stamp_callee_token(edges, _edges_before_call, inner, source)
 
         # Detect calls inside macro bodies (tokio::select!, assert!, etc.).
         # Tree-sitter parses macro bodies as flat token_tree, not structured
