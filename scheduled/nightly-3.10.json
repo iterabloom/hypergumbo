@@ -2,11 +2,11 @@
   "schema": 1,
   "workflow": "nightly",
   "leg": "3.10",
-  "commit": "b944e7f93bf9d1a6fae1e4b8fa039e64b3a4298b",
-  "pipeline": 8147,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/8147",
-  "finished_at": "2026-12-27T05:57:52Z",
-  "status": "passed",
+  "commit": "01ba564c0d91f0a52a5d8b2fc8ed686dfa3bc7d7",
+  "pipeline": 8198,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/8198",
+  "finished_at": "2026-12-28T05:41:21Z",
+  "status": "failed",
   "steps": [
     {
       "name": "build-grammars",
@@ -14,7 +14,7 @@
     },
     {
       "name": "test-matrix",
-      "result": "passed"
+      "result": "not_passed"
     },
     {
       "name": "integration",
@@ -22,10 +22,34 @@
     }
   ],
   "coverage": {
-    "percent": 100.0,
-    "statements": 139647,
-    "missing": 0,
-    "uncovered": {},
+    "percent": 99.98512178878607,
+    "statements": 141146,
+    "missing": 21,
+    "uncovered": {
+      "packages/hypergumbo-lang-mainstream/src/hypergumbo_lang_mainstream/swift.py": [
+        877,
+        1837,
+        1855,
+        1871,
+        1875,
+        1947,
+        1948,
+        1949,
+        1955,
+        1956,
+        3169,
+        3170,
+        3171,
+        3173,
+        3174,
+        3195,
+        3196,
+        3684,
+        3685,
+        3779,
+        3926
+      ]
+    },
     "uncovered_truncated": false
   }
 }
