@@ -2,7 +2,7 @@
 """SCIP → hypergumbo IR for scip-java output.
 
 The shared importer (``hypergumbo_core.scip``) does the translation. This
-module prepares the index for it, for five things scip-java 0.14.2 does that
+module prepares the index for it, for six things scip-java 0.14.2 does that
 the other SCIP producers do not.
 
 1. **Occurrences with no position** (:func:`drop_unplaced_occurrences`).
@@ -70,14 +70,31 @@ Field, Property, ...), so a reference to a method or constructor is a
 declared a Method, and is a function to the syntax arm and to the shared
 chain rule.
 
-Only edges between two in-repository records are kept: a reference to the
-JDK, the Kotlin standard library or a dependency names no node here.
+6. **A call into the JDK, the Kotlin standard library or a dependency is
+   named by the type that declares the member** (``java/io/PrintStream#println(+8).``
+   is ``java.io.PrintStream`` and ``println``; a top-level Kotlin function,
+   ``kotlin/collections/listOf().``, is ``kotlin.collections`` and
+   ``listOf``). The edge is written the way the syntax arm of the calling
+   file writes it, so the two meet: in the calling file's language (a JDK
+   method called from Kotlin is a ``kotlin:`` reference); a constructor
+   under the class's own name, as ``instantiates`` from Java and ``calls``
+   from Kotlin. For an inherited member the declaring type is not the
+   receiver's: ``fileWriter.write(s)`` names ``java.io.Writer``, where the
+   Java arm, reading the declaration ``FileWriter fileWriter``, names
+   ``java.io.FileWriter``. Both edges are then in the survey.
+
+   A reference the source does not write by the callee's name is left out
+   (:func:`drop_outside_calls_not_written_by_name`): ``a * b`` in Kotlin
+   refers to ``kotlin/Double#times().``, ``file.name`` to
+   ``java/io/File#getName().``, and neither is a call the syntax arms have.
+   Only calls leave the repository: a reference to an outside type, field or
+   annotation names no node and makes no edge.
 """
 from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from hypergumbo_core.ir import Edge, Symbol
+from hypergumbo_core.ir import Edge, ExternalRef, Symbol, format_legacy_dst
 from hypergumbo_core.scip.calls import scip_index_to_call_edges
 from hypergumbo_core.scip.descriptor import DescriptorKind, is_local_symbol, parse_scip_symbol
 from hypergumbo_core.scip.edges import scip_index_to_edges
@@ -215,6 +232,121 @@ def declare_top_level_functions(index: Any) -> int:
     return changed
 
 
+_CONSTRUCTOR_NAME = "<init>"
+
+#: Prefix of the placeholder destination an outside call carries between the
+#: shared builder and the rewrite that knows the calling file's language. No
+#: node id starts with it: an id starts with a language name.
+_OUTSIDE = "\x00outside:"
+
+
+def _outside_callable(symbol: str) -> Optional[Tuple[str, str, bool, Optional[str]]]:
+    """``(declaring module, name, is a constructor, package of the type)``
+    for a method under packages and types, else None.
+
+    ``java/io/PrintStream#println(+8).`` is ``("java.io.PrintStream",
+    "println", False, "java.io")``; ``java/util/ArrayList#`<init>`().`` is
+    ``("java.util.ArrayList", "ArrayList", True, "java.util")``;
+    ``kotlin/collections/listOf().`` is ``("kotlin.collections", "listOf",
+    False, None)``.
+    """
+    try:
+        descriptors = parse_scip_symbol(symbol).descriptors
+    except ValueError:
+        return None
+    if len(descriptors) < 2 or descriptors[-1].kind is not DescriptorKind.METHOD:
+        return None
+    slot = descriptors[:-1]
+    kinds = [d.kind for d in slot]
+    types = kinds.count(DescriptorKind.TYPE)
+    packages = len(kinds) - types
+    if (kinds[:packages] != [DescriptorKind.NAMESPACE] * packages
+            or kinds[packages:] != [DescriptorKind.TYPE] * types):
+        return None
+    module = ".".join(d.name for d in slot)
+    owner = ".".join(d.name for d in slot[:packages]) if types and packages else None
+    if descriptors[-1].name != _CONSTRUCTOR_NAME:
+        return module, descriptors[-1].name, False, owner
+    if not types:
+        return None
+    return module, slot[-1].name, True, owner
+
+
+def _width(occurrence: Any) -> Optional[int]:
+    """How many columns a one-line occurrence covers, else None."""
+    span = list(occurrence.range)
+    if len(span) == 3:
+        return int(span[2] - span[1])
+    if len(span) == 4 and span[0] == span[2]:
+        return int(span[3] - span[1])
+    return None
+
+
+def drop_outside_calls_not_written_by_name(index: Any) -> int:
+    """Remove each reference to an outside method that the source does not
+    write by the callee's name; return how many went.
+
+    The test is the width of the occurrence against the length of the name
+    (the class's name for a constructor), so nothing is read but the index.
+    An operator, a property read through its getter, ``super(...)`` and
+    ``this(...)`` fail it. So does a name whose width in the index's column
+    unit is not its length in characters (a non-ASCII identifier): that call
+    is left to the syntax arm.
+    """
+    defined = {info.symbol for doc in index.documents for info in doc.symbols}
+    dropped = 0
+    for doc in index.documents:
+        kept = []
+        for occ in doc.occurrences:
+            if (occ.symbol_roles & _ROLE_DEFINITION or is_local_symbol(occ.symbol)
+                    or occ.symbol in defined):
+                kept.append(occ)
+                continue
+            outside = _outside_callable(occ.symbol)
+            if outside is not None and _width(occ) != len(outside[1]):
+                dropped += 1
+                continue
+            kept.append(occ)
+        if len(kept) != len(doc.occurrences):
+            del doc.occurrences[:]
+            doc.occurrences.extend(kept)
+    return dropped
+
+
+#: The edge type each syntax arm gives a construction (docstring, 6).
+_HOW_AN_ARM_WRITES_A_CONSTRUCTION = {"java": "instantiates", "kotlin": "calls"}
+
+
+def _outside_edge(
+    edge: Edge, language: str, outside: Tuple[str, str, bool, Optional[str]],
+) -> Edge:
+    """``edge``, whose destination is the outside callable ``outside``, as
+    the syntax arm of ``language`` writes such a call."""
+    module, name, constructor, owner = outside
+    ref = ExternalRef(lang=language, module_path=module, name=name)
+    stamp: Dict[str, Any] = {}
+    if not constructor:
+        stamp["call_construct"] = "method" if owner is not None else "function"
+    if owner is not None:
+        stamp["slot_type_owner"] = owner
+    outside_edge = Edge.create(
+        src=edge.src,
+        dst=format_legacy_dst(ref),
+        edge_type=_HOW_AN_ARM_WRITES_A_CONSTRUCTION[language] if constructor else "calls",
+        line=edge.line,
+        origin=edge.origin,
+        origin_run_id=edge.origin_run_id,
+        evidence_type=edge.evidence_type,
+        confidence=edge.confidence,
+        is_resolved=False,
+        dst_ref=ref,
+    )
+    # Written after the construction: what the shared builder recorded for
+    # the occurrence, then what this arm says of the call.
+    outside_edge.meta = {**(outside_edge.meta or {}), **(edge.meta or {}), **stamp}
+    return outside_edge
+
+
 def translate_scip_java_to_hg(
     scip_bytes: bytes, *, run_id: str,
     log: Optional[Callable[[str], None]] = None,
@@ -236,14 +368,42 @@ def translate_scip_java_to_hg(
     drop_parameters_and_locals(index)
     collapse_generated_members(index)
     declare_top_level_functions(index)
+    drop_outside_calls_not_written_by_name(index)
     symbols = scip_index_to_symbols(index)
     for symbol in symbols:
         symbol.origin_run_id = run_id
     internal_of = MonikerResolver(symbols)
+    language_of = {symbol.id: symbol.language for symbol in symbols}
+    outside: Dict[str, Tuple[str, str, bool, Optional[str]]] = {}
+
+    def _outside_dst(scip_symbol: str) -> Optional[str]:
+        # An in-repository symbol resolves through ``internal_of`` or not at
+        # all (one refused as ambiguous never falls through to here). The
+        # string returned is a placeholder: the edge is rewritten below, once
+        # the language of the file that calls is known.
+        if internal_of.defines(scip_symbol):
+            return None
+        if scip_symbol not in outside:
+            found = _outside_callable(scip_symbol)
+            if found is None:
+                return None
+            outside[scip_symbol] = found
+        return _OUTSIDE + scip_symbol
+
     edges: List[Edge] = []
     edges.extend(scip_index_to_edges(index, run_id=run_id, resolve_symbol=internal_of))
-    edges.extend(scip_index_to_call_edges(index, run_id=run_id, resolve_symbol=internal_of))
+    edges.extend(scip_index_to_call_edges(
+        index, run_id=run_id, resolve_symbol=internal_of, resolve_external_dst=_outside_dst,
+    ))
     report = internal_of.ambiguity_report()
     if report is not None and log is not None:
         log(report)
-    return symbols, edges
+    kept: List[Edge] = []
+    for edge in edges:
+        if not edge.dst.startswith(_OUTSIDE):
+            kept.append(edge)
+            continue
+        language = language_of.get(edge.src)
+        if language in _HOW_AN_ARM_WRITES_A_CONSTRUCTION:
+            kept.append(_outside_edge(edge, language, outside[edge.dst[len(_OUTSIDE):]]))
+    return symbols, kept

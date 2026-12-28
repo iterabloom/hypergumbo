@@ -73,9 +73,18 @@ unclear (a method reference, `X::getMember`); okhttp 28 right, 2 unclear
   some modules compiled yields the index of those: scip-java itself writes
   none then, so the shards they left are joined with `scip-java aggregate`,
   and the failure is a warning on the run.
-- **Only edges between two declarations of the repository are kept.** A
-  call into the JDK, the Kotlin standard library or a dependency is not an
-  edge.
+- **A call into the JDK, the Kotlin standard library or a dependency names
+  the type that declares the member, not the receiver's type.**
+  `fileWriter.write(s)` is an edge to `java.io.Writer.write`. Where the
+  built-in analyzer read the declaration `FileWriter fileWriter` and named
+  `java.io.FileWriter`, both edges are in the survey. Not measured on a
+  repository: the two recorded samples hold six such calls, one of them
+  named differently by the two (`shapes.add(..)` on a `List` field
+  initialised with an `ArrayList`).
+- **A library call the source does not write by the callee's name is not
+  an edge**: a Kotlin operator (`a * b`), a property read through its
+  getter (`file.name`). A reference to a library type, field or annotation
+  is not an edge either.
 - **Scala is not claimed.** scip-java indexes Scala through sbt or a Scala
   compiler plugin; no Scala index has been recorded or measured here.
 - **A Kotlin data class's generated `copy`** stays a record of its own that
