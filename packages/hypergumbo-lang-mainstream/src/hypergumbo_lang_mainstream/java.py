@@ -227,7 +227,10 @@ How It Works
    ``Process.getInputStream()`` / ``getErrorStream()`` ``pipe`` (WI-kanor);
    ``net_stream`` is never stamped. ``System.out`` / ``System.err`` (unless
    shadowed) are typed ``java.io.PrintStream`` and their writes stamped
-   ``std_stream`` (WI-dorus)
+   ``std_stream`` (WI-dorus). Each ``calls`` edge of a method call carries
+   ``callee_token``, the line and byte column of the method's name
+   (``_stamp_callee_token``); ``Edge.line`` is where the call expression
+   starts
 6. Parse Gradle/Maven dependencies so boundary nodes can be tier-classified
 
 Why This Design
@@ -266,7 +269,7 @@ from hypergumbo_core.library_signatures import is_community_token, load_library_
 from hypergumbo_core.discovery import find_files
 from hypergumbo_core.ir import (
     AnalysisRun, Edge, ExternalRef, NodeId, PASS_VERSION, Span, StableId, Symbol,
-    make_pass_id,
+    callee_name_of, make_pass_id,
 )
 from hypergumbo_core.qualified_name_axis import separator_for_language
 from hypergumbo_core import resolved_by
@@ -3218,6 +3221,37 @@ def _java_call_construct(
     return "method"
 
 
+def _stamp_callee_token(
+    edges: list[Edge], first_new: int, call: "tree_sitter.Node", source: bytes,
+) -> None:
+    """Stamp ``callee_token`` on the ``calls`` edges the ``method_invocation``
+    ``call`` produced (``edges[first_new:]``): the line (1-indexed) and the
+    column (UTF-8 bytes) of the method's name.
+
+    ``Edge.line`` is where the call EXPRESSION starts, which for a call on a
+    receiver is where the receiver starts: every call of a chain written over
+    several lines has the chain's first line, and only the token tells where
+    ``toString`` of ``b.append("a")...toString()`` is written, which is what a
+    semantic backend's index records. Only an edge whose callee the token
+    names gets it (its callee's last name segment is the token's text). The
+    meta dict is replaced, not mutated: producers share dict literals.
+    """
+    token = call.child_by_field_name("name")
+    if token is None:  # pragma: no cover - the grammar always fields a name
+        return
+    text = _node_text(token, source)
+    for edge in edges[first_new:]:
+        name = callee_name_of(
+            edge.dst, meta=edge.meta,
+            dst_ref_name=edge.dst_ref.name if edge.dst_ref is not None else None,
+        )
+        if edge.edge_type == "calls" and name.rsplit(".", 1)[-1] == text:
+            edge.meta = {
+                **(edge.meta or {}),
+                "callee_token": [token.start_point[0] + 1, token.start_point[1]],
+            }
+
+
 def _twin_rank(edge: Edge) -> int:
     """How much an unresolved call stub states about its receiver, for
     :func:`_strongest_twin_first`: 0 for a receiver it names (a type, a
@@ -4804,6 +4838,7 @@ def _extract_edges(
                 or file_anchor
             )
             facts = _call_facts(node)
+            edges_before_call = len(edges)
             if facts is not None:
                 if facts.own_member is not None:
                     # The resolver's grade, not a fixed confidence: it
@@ -4977,6 +5012,7 @@ def _extract_edges(
                             "io_target_kind": STD_STREAM_TARGET_KIND,
                         }
                     edges.append(_unresolved_edge)
+            _stamp_callee_token(edges, edges_before_call, node, source)
 
         # Object creation: new ClassName()
         elif node.type == "object_creation_expression":
