@@ -136,6 +136,7 @@ from ..arbitration import (
     ArbitrationPolicy,
 )
 from ..arbitration import CORROBORATED_CONFIDENCE as CORROBORATED_CONFIDENCE  # re-export: the §13 level
+from ..axis_meta_keys import call_family_edge_types
 from ..pass_clock import PassClock
 from ..ir import (
     CONFIDENCE_SOURCE_CORROBORATED,
@@ -146,14 +147,18 @@ from ..ir import (
     Span,
     Symbol,
     UsageContext,
+    _EXTERNAL_MODULE_SENTINEL,
+    ExternalRef,
     _absorb_call_site,
     _absorb_same_site,
     _edge_call_lines,
     call_meeting_lines,
     callee_name_of,
+    callee_tokens,
     format_legacy_dst,
     mint_edge_id,
     stated_module_of,
+    symbol_path_slot,
 )
 from .base import make_symbol_id
 from .registry import (
@@ -226,6 +231,8 @@ class MergeReport:
     corroborated: int = 0
     #: partial external identity keys absorbed by a complete one (§15)
     external_folds: int = 0
+    #: partial external identity keys completed from a backend's site table (§15.8)
+    modules_filled: int = 0
     #: ids of unfolded records that took their producer's item extent (INV-lodum)
     respanned: List[str] = field(default_factory=list)
     run: Optional[AnalysisRun] = None
@@ -747,6 +754,102 @@ def _absorb_partial_external_keys(
         edges[:] = [edge for edge in edges if id(edge) not in dropped]
 
 
+def _named_at_every_site(
+    tokens: Sequence[Tuple[int, int]], sites: Mapping[Tuple[int, int], Sequence[Any]],
+) -> Optional[Any]:
+    """The one library member a backend's index names at EVERY token of
+    ``tokens``, or ``None``: a token with no occurrence, one whose
+    occurrences are not all that same library member (an in-repository
+    record, a local, a symbol the backend gave no name), or two tokens
+    that name different members."""
+    named: Optional[Any] = None
+    for token in tokens:
+        entries = sites.get(token)
+        if not entries:
+            return None
+        first = entries[0]
+        # A LibraryTarget, read by its fields: its module needs the protobuf
+        # runtime, which this pass must import without.
+        if getattr(first, "module", None) is None or any(entry != first for entry in entries):
+            return None
+        if named is not None and first != named:
+            return None
+        named = first
+    return named
+
+
+def _fill_modules_from_sites(
+    edges: List[Edge],
+    symbols: Sequence[Symbol],
+    site_references: Mapping[str, Mapping[Tuple[int, int], Sequence[Any]]],
+    pass_of_run: Mapping[str, str],
+    precedence: Sequence[str],
+    report: MergeReport,
+    name_key_by_language: Mapping[str, Any],
+) -> None:
+    """§15.8: a partial external key is completed by what a backend's index
+    names at the call's callee token.
+
+    §15.2 folds two EDGES at one ``src`` and line. A backend's index gives
+    no declaration to an anonymous callback, an object-literal method or
+    top-level code, so for a call written there it has no edge at that
+    ``src`` (or none at all) and the syntax arm's stub stays partial. Both
+    producers do state where the callee's name is written, and the
+    backend's site table says what its index references at that token. A
+    call-family edge of an anchored producer that abstains on its module
+    (``dst_ref is None`` and the ``external`` sentinel in its ``dst``; an
+    edge whose ``dst`` names a module is left as written), and that states
+    the token of every call site it stands for, takes the module the table
+    names when every occurrence at every one of those tokens is one and the
+    same library member, stated by ANOTHER anchored producer of the
+    language, whose name is the stub's under the incumbent's ``name_key``.
+    The edge stays its producer's (``origin``, ``origin_run_id``); ``dst``
+    is rebuilt from the completed key, the id is re-minted, and
+    ``attribution["dst_ref"]`` names the producer that stated the module
+    (§15.6). The completed key's name is the member's: a producer that
+    wrote the owner into the name for want of a module (Rust's
+    ``String::with_capacity``) has it in the module now, and its
+    ``callee_name`` follows, so the edge reads as that producer's own
+    module-named calls do (``std::fs::File`` and ``create``). Nothing is
+    chosen: where the table does not name one member, the edge is left
+    partial.
+    """
+    path_of = {symbol.id: symbol.path for symbol in symbols}
+    anchored = set(precedence)
+    family = call_family_edge_types()
+    for edge in edges:
+        if edge.is_resolved or edge.dst_ref is not None or edge.edge_type not in family:
+            continue
+        producer = pass_of_run.get(edge.origin_run_id)
+        language = _external_language(edge)
+        name_key = name_key_by_language.get(language) if language is not None else None
+        if producer not in anchored or name_key is None or language is None:
+            continue
+        if symbol_path_slot(edge.dst) != _EXTERNAL_MODULE_SENTINEL:
+            continue
+        sites = site_references.get(path_of.get(edge.src, ""))
+        tokens = callee_tokens(edge)
+        if sites is None or not tokens:
+            continue
+        library = _named_at_every_site(tokens, sites)
+        if library is None:
+            continue
+        stating = pass_of_run.get(library.run_id)
+        name = callee_name_of(edge.dst, meta=edge.meta, dst_ref_name=None)
+        if (stating not in anchored or stating == producer or not name
+                or name_key(library.name) != name_key(name)):
+            continue
+        stated = ExternalRef(lang=language, module_path=library.module, name=library.name)
+        if name != library.name and (edge.meta or {}).get("callee_name") == name:
+            edge.meta = {**(edge.meta or {}), "callee_name": library.name}
+        edge.dst_ref = stated
+        edge.dst = format_legacy_dst(stated)
+        edge.id = mint_edge_id(edge.src, edge.dst, edge.edge_type, edge.line)
+        edge.edge_key = None
+        edge.attribution = {**(edge.attribution or {}), "dst_ref": [stating]}
+        report.modules_filled += 1
+
+
 def merge_producer_records(
     symbols: List[Symbol],
     edges: List[Edge],
@@ -754,8 +857,14 @@ def merge_producer_records(
     *,
     usage_contexts: Optional[List[UsageContext]] = None,
     policy: ArbitrationPolicy = BUILTIN_POLICY,
+    site_references: Optional[Mapping[str, Mapping[Tuple[int, int], Sequence[Any]]]] = None,
 ) -> MergeReport:
     """Fold two anchored producers' records for one declaration into one.
+
+    ``site_references`` is the backends' site table
+    (:mod:`hypergumbo_core.scip.sites`): with it, a call a producer left
+    without a module takes the one the table names at its callee token
+    (:func:`_fill_modules_from_sites`).
 
     ``policy`` (WI-hukuf) decides precedence among a language's producers —
     the built-in is incumbent first — and the §13 corroboration level.
@@ -890,6 +999,9 @@ def merge_producer_records(
             edges, pass_of_run, precedence, run.execution_id, report, name_key_of,
             policy=policy, precedence_by_attribute=by_attribute,
         )
+        if site_references:
+            _fill_modules_from_sites(
+                edges, symbols, site_references, pass_of_run, precedence, report, name_key_of)
     if not report.merged and not report.edges_folded:
         return report
 
