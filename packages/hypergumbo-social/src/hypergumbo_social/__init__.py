@@ -14,6 +14,13 @@ files that can add detections but never vouch for anything. A reader can also
 list plain Git repositories that hold such envelopes (Git sources), which are
 read the same way and never published to.
 
+A user can also publish an evidence record, a signed report of what one overlay
+changed when ``dead-code-maybe`` ran on a repository
+(:mod:`hypergumbo_social.evidence`), and a reader's policy may admit overlays on
+such evidence (:mod:`hypergumbo_social.policy`). A reader's ``pull`` also honours
+retractions, which withdraw overlays and evidence records signed by the same key
+(:mod:`hypergumbo_social.envelope`).
+
 WHY IT IS SHAPED THIS WAY. The onion router carries only writes, so its load
 grows with the number of writers and not readers; readers fetch whole mirrors, so a fetch
 says nothing about whom they follow; there is no official server, so no one

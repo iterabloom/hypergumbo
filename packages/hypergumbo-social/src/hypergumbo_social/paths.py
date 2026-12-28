@@ -16,10 +16,14 @@ Layout::
     $XDG_CONFIG_HOME/hypergumbo/social/role           "person" (default) or "agent"
     $XDG_CONFIG_HOME/hypergumbo/social/delegation.json an agent key's delegations
     $XDG_CONFIG_HOME/hypergumbo/social/follows.toml   followed author keys
+    $XDG_CONFIG_HOME/hypergumbo/social/refused.toml   refused keys
     $XDG_CONFIG_HOME/hypergumbo/social/relays.toml    the user's relay list
     $XDG_CONFIG_HOME/hypergumbo/social/sources.toml   the user's Git sources
     $XDG_CONFIG_HOME/hypergumbo/social/policy.toml    the install policy (optional)
     $XDG_CONFIG_HOME/hypergumbo/social/adopted.toml   assertions adopted one by one
+    $XDG_CONFIG_HOME/hypergumbo/social/locked.toml    installed files the reader locked
+    $XDG_CONFIG_HOME/hypergumbo/social/offers.toml    answers to questions asked once
+    $XDG_CONFIG_HOME/hypergumbo/social/scheduled-pull.toml  the note a failed scheduled pull leaves
     $XDG_CACHE_HOME/hypergumbo/social/mirrors/        cloned relay mirrors and Git sources
     $XDG_CACHE_HOME/hypergumbo/social/store/          every valid record pulled
 """

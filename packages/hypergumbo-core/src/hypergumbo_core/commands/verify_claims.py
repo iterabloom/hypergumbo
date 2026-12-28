@@ -7,9 +7,9 @@ catalogues, propagates taint per language and reports the verdicts.
 I/O overlays are stacked by :mod:`.io_catalogs`.
 Taint claims run per language over the
 DDG-backed or structural propagator. A taint-blindness check (a language with
-no catalogue, or a catalogued language that emitted no call edges) supplies
-the reason the verdict layer uses to report a would-be ``confirmed`` as
-``inconclusive``. The exit code (``verify_claims.EXIT_*``) is 0 when every
+no catalogue, a catalogued language that emitted no call edges, or calls into
+modules the I/O catalogue cannot adjudicate) supplies the reason the verdict
+layer uses to report a would-be ``confirmed`` as ``inconclusive``. The exit code (``verify_claims.EXIT_*``) is 0 when every
 claim is confirmed, 1 when any is violated, 2 for bad input refused before
 any verdict (an empty claims file included), 3 when any is
 ``confirmed_with_caveats`` and none violated or inconclusive, and 4 when any
