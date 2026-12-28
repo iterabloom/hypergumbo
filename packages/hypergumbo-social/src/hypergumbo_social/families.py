@@ -10,11 +10,14 @@ validator below, so a newly extensible family fails loudly here instead of
 being published unchecked.
 
 HOW AN OVERLAY IS CHECKED. Through the family's OWN loader in core, the code
-that will read the file once it is installed (:func:`validate_overlay`). A
-second, hand-written schema here would drift from the loader and pass files the
-loader refuses; asking the loader means a malformed overlay is refused before it
-leaves the publisher's machine, and again before it reaches a reader's
-catalogue home. Several of these readers are module-private in core (taint's
+that will read the file once it is installed (:func:`validate_overlay`).
+``dataflow_patterns`` is the exception: its loader has no per-file entry point,
+so the file is read with core's ``read_catalogue_yaml`` and must name its
+``language:``, and ``fields.py`` holds its rows to the shape that loader
+requires. A second, hand-written schema here would drift from the loader and
+pass files the loader refuses; asking the loader means a malformed overlay is
+refused before it leaves the publisher's machine, and again before it reaches a
+reader's catalogue home. Several of these readers are module-private in core (taint's
 per-file loaders, function summaries' ``_read_summary_file``,
 library_signatures' ``_rows_from``): they are the only per-file entry points
 those families have, and the tests here call them for real, so a rename in core

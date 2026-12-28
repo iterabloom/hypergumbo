@@ -9,9 +9,9 @@ line, so a user can back it up or move it by copying one short file.
 
 TWO FILES, NAMED FOR WHAT MAY BE DONE WITH THEM. The seed and the public key
 are both 64 hex characters on one line, and nothing inside either file says
-which it is; the names do. ``identity.public.key`` holds the public key,
-readable by anyone on the machine, and exists so that a person asked for "their
-key" has a file to copy that is safe to give out. It is written once, by
+which it is; the names do. ``identity.public.key`` holds the public key, and
+exists so that a person asked for "their key" has a file to copy that is safe
+to give out. It is written once, by
 ``social init``, and NEVER READ: the public key is derived from the private
 seed every time, so a stale or edited copy changes nothing about who signs. A
 key made before that file existed has none, and ``social whoami`` prints the

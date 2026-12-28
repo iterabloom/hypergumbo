@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Where hypergumbo-social keeps its files: one function per location.
 
-Every location is derived from hypergumbo-core's own XDG resolution
-(:func:`hypergumbo_core.catalogue_home.user_catalogue_home`) rather than
-re-derived here, so the social files and the catalogue channels they install
-into cannot end up in two different homes. ``environ`` and ``home`` are
-injectable for the same reason core's are: tests never touch the real
+Every configuration location is derived from hypergumbo-core's own XDG
+resolution (:func:`hypergumbo_core.catalogue_home.user_catalogue_home`)
+rather than re-derived here, so the social files and the catalogue channels
+they install into cannot end up in two different homes. The cache locations are
+resolved here, from ``$XDG_CACHE_HOME`` (:func:`cache_dir`). ``environ`` and ``home``
+are injectable for the same reason core's are: tests never touch the real
 ``~/.config``.
 
 Layout::

@@ -65,11 +65,13 @@ carries a file's name or path. ``files: []`` says the run read no channel
 file, which ``null`` (not disclosed) does not. The subject's own file is
 not listed: the second run adds it to these.
 
-FREE TEXT. ``limitations`` (at most 500 characters) is the one place a signer
-writes prose, so :func:`privacy_warnings` names anything in it shaped like an
+FREE TEXT. A signer writes free text in ``limitations`` (at most 500
+characters), in the adjudication's ``detail`` and in ``reproduction``. For
+``limitations`` alone, :func:`privacy_warnings` names anything shaped like an
 email address, a URL, an absolute path or a home directory, for the command
 line to show before the user agrees. Nothing is removed silently: the text is
-theirs. The whole record also goes through the secret scan before signing
+theirs. What :func:`free_text` lists (those three, ``environment`` and
+``repository``) also goes through the secret scan before signing
 (``secret_scan.py``).
 """
 

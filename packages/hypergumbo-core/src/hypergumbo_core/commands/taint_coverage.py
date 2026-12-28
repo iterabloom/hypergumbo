@@ -4,8 +4,9 @@
 ``_build_ddg_for_verify_claims`` builds the data-dependence graph the taint walk
 runs on. The rest answers which languages the run covers: a language with no
 catalogue, one whose analyzer emitted no call edges, a sink zone with no sinks.
-``_taint_blind_reason`` turns those into the reason a would-be ``confirmed`` is
-reported as ``inconclusive``.
+``_taint_blind_reason`` turns the first two into the reason a would-be
+``confirmed`` is reported as ``inconclusive``; ``_sink_zone_gaps`` returns the
+third, per source label and zone, for the verdict layer to apply.
 """
 from collections.abc import Set as AbstractSet
 from pathlib import Path

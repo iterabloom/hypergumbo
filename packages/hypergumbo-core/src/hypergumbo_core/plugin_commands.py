@@ -5,19 +5,19 @@ HOW IT WORKS. An installed package declares a command in the entry-point group
 :data:`GROUP` (``[project.entry-points."hypergumbo.commands"]`` in its
 ``pyproject.toml``): the entry point's name is the command word and its value
 is a callable taking the remaining arguments and returning an exit code.
-``cli._main`` asks :func:`plugin_command` about ``argv[0]`` before it builds its
-own parser; when a package claims the word, the whole command line after it is
-that package's, and hypergumbo's own parser never sees it.
+``cli._main`` asks :func:`plugin_command` about ``argv[0]`` before its own parser
+reads the command line; when a package claims the word, the whole command line
+after it is that package's, and hypergumbo's own parser never sees it.
 
-WHY BY ENTRY POINT, AND WHY BEFORE THE PARSER. Some commands must stay out of
+WHY BY ENTRY POINT, AND WHY BEFORE PARSING. Some commands must stay out of
 core entirely. ``hypergumbo social`` talks to the onion router, and many of
 the Party's security policies ban software that touches it, so core may not
 import the package or depend on it. Discovery by entry point keeps that true:
 core reads one group and calls what it finds, and installing core alone
 installs none of it. Core may NAME such a command in a message, and does so
 only when it is installed (:func:`vouch_hint`), which it learns from the
-packages' metadata without loading anything. Dispatching before
-``build_parser`` keeps an optional command's flags from colliding with the
+packages' metadata without loading anything. Dispatching before the command
+line is parsed keeps an optional command's flags from colliding with the
 root parser's (``--debug``, ``--backend``) or with the did-you-mean refusal
 that treats an unknown first word as a typo.
 

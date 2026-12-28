@@ -20,11 +20,12 @@ Why it lives beside the bindings and not in a backend: the copy works only
 while the bindings do not name fields 8 to 11. Bindings regenerated from a
 newer ``scip.proto`` would parse them as known fields, the unknown-field
 set would be empty, and the copy would find nothing; the reader and the
-bindings have to change together. And every backend needs it: a user's own
-newer indexer is run in preference to the pinned one
-(:mod:`hypergumbo_core.backend_install`), so any of the four may one day
-hand over an index in the typed form. Read without the copy, such an index
-has no position: the first definition raises ``ValueError`` ("SCIP range
+bindings have to change together. And every backend needs it: the pinned
+scip-java and scip-go write the typed form only, and a user's own newer
+indexer is run in preference to the pinned one
+(:mod:`hypergumbo_core.backend_install`), so any of the other three may
+hand over an index in the typed form too. Read without the copy, such an
+index has no position: the first definition raises ``ValueError`` ("SCIP range
 must have 3 or 4 elements; got 0") and the whole pass is recorded as
 crashed. An index that keeps ``range`` and moves only the enclosing ranges
 raises nothing and is worse: a function's extent falls back to its name

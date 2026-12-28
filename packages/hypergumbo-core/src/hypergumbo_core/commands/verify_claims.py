@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """``hypergumbo verify-claims``: check a claims file against a survey.
 
-``cmd_verify_claims`` checks the shape of the map, loads the claims and the
+``cmd_verify_claims`` loads the claims, checks the shape of the map, loads the
 catalogues, propagates taint per language and reports the verdicts.
 
 I/O overlays are stacked by :mod:`.io_catalogs`.
@@ -13,7 +13,7 @@ the reason the verdict layer uses to report a would-be ``confirmed`` as
 claim is confirmed, 1 when any is violated, 2 for bad input refused before
 any verdict (an empty claims file included), 3 when any is
 ``confirmed_with_caveats`` and none violated or inconclusive, and 4 when any
-is inconclusive and none violated; 70, 75 and 141 come from ``main``.
+is inconclusive and none violated; 70, 74, 75, 130 and 141 come from ``main``.
 """
 import argparse
 import json

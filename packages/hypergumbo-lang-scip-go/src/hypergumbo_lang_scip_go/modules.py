@@ -11,9 +11,9 @@ repository.
 
 WHICH MODULES (:func:`repository_modules`). The ones the syntax arm found
 (:func:`hypergumbo_lang_mainstream.go.go_modules`): every ``go.mod`` that file
-discovery reaches, so a module under ``vendor`` or an ignored directory is
-not one. Shallowest first, then by path: the order of the runs and of the
-documents in the joined index.
+discovery reaches, so a module in an ignored directory is not one and a
+module under a committed ``vendor`` is. Shallowest first, then by path: the
+order of the runs and of the documents in the joined index.
 
 TWO EDITS PER INDEX (:func:`place_module`), on the parsed protobuf:
 

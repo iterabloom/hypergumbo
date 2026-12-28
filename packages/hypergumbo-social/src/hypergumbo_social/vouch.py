@@ -9,10 +9,10 @@ module that was done by opening the file and deleting a line. ``social
 vouch`` does it for them: it shows the rows, asks once, and rewrites the line
 to ``provenance: vouched``.
 
-A DELETED LINE COUNTS TOO. Core's loaders treat any file that does not say
-``community`` as the reader's own, so a pulled file whose line the reader
-deleted in an editor is trusted like one vouched for by command, and the
-commands here say so: ``social vouched`` lists it as vouched and ``social
+A DELETED LINE COUNTS TOO. Core's loaders treat a file with no provenance
+line as the reader's own, so a pulled file whose line the reader deleted in
+an editor is trusted like one vouched for by command, and the commands here
+say so: ``social vouched`` lists it as vouched and ``social
 unvouch`` writes the line back. What tells such a file from one the reader
 wrote is its name, which a pull gave it. The frameworks loader goes by the
 same two signs: the reader's own file for a framework hypergumbo ships

@@ -14,16 +14,18 @@ class body encloses the method's span in the same source file. Explicitly:
 
 - **Works**: NestJS (``@Controller`` + ``@Get``/``@Post``), Spring Boot
   (``@Controller``/``@RestController`` + ``@GetMapping``/``@PostMapping``),
-  ASP.NET (controller base class + ``[HttpGet]``/``[HttpPost]``), Laravel
-  (controller base + decorator), Symfony (``@Route`` / ``#[Route]``),
-  Phoenix (pipeline + action), Micronaut, Ktor, CakePHP.
-- **Does NOT work out of the box**: Rails (route calls live in
-  ``config/routes.rb``, handler method in ``app/controllers/*`` — different
-  files, handler method lacks ``concept: route``) and Django class-based
+  ASP.NET (``[ApiController]``/``[Controller]`` attribute on the class +
+  ``[HttpGet]``/``[HttpPost]``), Micronaut (``@Controller`` +
+  ``@Get``/``@Post``).
+- **Does NOT work out of the box**: Rails, Laravel, Phoenix and CakePHP
+  (route calls live in a routes or router file, e.g. ``config/routes.rb``,
+  the handler method in the controller's file, and the handler method lacks
+  ``concept: route``); Symfony (its YAML has no ``route`` pattern); Ktor
+  (its YAML has no ``controller`` pattern); and Django class-based
   views whose methods are not decorated with ``@api_view`` (the YAML tags
-  the class as controller but not the methods).  Cross-file controller↔
-  route association for those frameworks is a separate concern handled (or
-  not) by ``route_handler.py``'s Rails/Phoenix paths.
+  the class as controller but not the methods).  Cross-file
+  controller-to-route association is a separate concern handled (or not)
+  by ``route_handler.py``.
 
 How It Works
 ------------
@@ -41,20 +43,20 @@ How It Works
 
 Why This Design
 ---------------
-The existing ``containment`` linker already emits a generic ``contains``
-edge by naming convention (``UsersController.index`` → class
-``UsersController``). This linker is additive, not redundant:
+The ``containment`` linker, which runs before this one, emits a generic
+``contains`` edge by naming convention (``UsersController.index`` → class
+``UsersController``) or by the tightest enclosing span. This linker states
+the same relationship from the concept tags:
 
-- These edges carry ``meta.framework_dispatch="controller_routes"``,
-  marking *that* the method is a route under the group, so a
-  ``meta``-filtered query recovers "all URLs handled by UsersController".
-  (The bespoke ``contains_routes`` edge type was folded onto the shared
-  ``contains`` per the audit-findings 0016 relationship-axis
-  consolidation; the route-container distinction now lives in ``meta``.)
-- Span-nesting catches the case where naming-convention fails: e.g.,
-  ASP.NET ``UsersController.Get`` is named fine, but Django
-  ``UserViewSet.list`` has a single underscore instead of a dot in some
-  analyzer outputs, and span containment recovers the edge either way.
+- Its edges carry ``meta.framework_dispatch="controller_routes"``,
+  marking *that* the method is a route under the group. (The edge type is
+  the shared ``contains``, per audit-findings 0017; the route-container
+  distinction lives in ``meta``.)
+- ``ir.deduplicate_edges`` keeps the first edge per (src, dst, type). Where
+  ``containment`` already linked the pair, its edge survives without
+  ``framework_dispatch``, so filtering the final map on that key does not
+  list every route of a controller; the ``route`` concept on the ``dst``
+  symbols does.
 - The per-framework control dispatch semantics live in the YAML (which
   symbols are tagged as controller / route); the linker is framework-
   agnostic code that consumes those tags (see INV-nimuj).
@@ -79,9 +81,9 @@ Limitations
   ``_concept_utils.has_concept`` helper.
 
 Subcategory: Framework (framework-specific dispatch — route-group
-registration under per-framework controller conventions). Target concept
-``controller`` carries 34 producer frameworks per docs/CONCEPTS.md (Phase 2
-of WI-gudob / WI-gokop).
+registration under per-framework controller conventions). The frameworks
+that produce the target concept ``controller`` are listed in
+docs/CONCEPTS.md (Phase 2 of WI-gudob / WI-gokop).
 """
 
 from __future__ import annotations

@@ -32,7 +32,8 @@ normal.
 BATCHED COMMITS. Accepted records are written to their mirror path
 (``envelope.mirror_path``) at once but committed only by
 :meth:`RelayStore.flush`, which the server runs on a timer (hourly by default) and
-once at shutdown. One commit per batch, never one per upload, so the mirror's
+once when it is interrupted (Ctrl-C, SIGINT); SIGTERM ends it without that last
+flush. One commit per batch, never one per upload, so the mirror's
 commit times do not reveal when anyone uploaded.
 Commits use a fixed author ("hypergumbo-social-relay") so the repository holds
 nothing about the operator's machine either.
@@ -47,13 +48,18 @@ half-written envelope to commit. The rename is core's
 
 PUSHING. After a commit, and at every later flush until a push succeeds, the
 repository is pushed to the configured mirror remote; a failed push is logged
-and tried again at the next flush, whether or not new envelopes arrived.
+and tried again at the next flush, whether or not new envelopes arrived. That a
+push is owed is kept in memory, so after a restart the next push comes with the
+next commit.
 
-NO CLIENT ADDRESSES. Behind the onion router a relay sees only its own onion
-router daemon, but the code must not record what it is given: the request handler's ``log_message``
-and ``log_error`` write the request line and status only, and nothing else in
-this module touches the peer address. A test posts from 127.0.0.1 and checks
-that the address appears in neither the repository nor the log.
+NO CLIENT ADDRESSES IN THE REPOSITORY OR THE REQUEST LOG. Behind the onion
+router a relay sees only its own onion router daemon, but the code must not
+record what it is given: the request handler's ``log_message`` and
+``log_request`` leave the peer address out. A test posts from 127.0.0.1 and checks
+that the address appears in neither the repository nor the log. One gap: a
+request that ends in an uncaught exception, such as a connection reset while
+the body is read, is reported by the standard library's ``handle_error``, which
+prints the peer address to stderr.
 
 Bind to 127.0.0.1 (the default) and let the onion router's ``HiddenServicePort`` forward to
 it; binding a public interface would let clients bypass the onion router.
