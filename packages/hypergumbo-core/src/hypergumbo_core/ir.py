@@ -2385,6 +2385,23 @@ def stated_module_of(edge: "Edge") -> Optional["ExternalRef"]:
     return ref
 
 
+def callee_tokens(edge: "Edge") -> "Optional[list[tuple[int, int]]]":
+    """The callee token of every call site ``edge`` stands for
+    (``meta["callee_token"]``, or ``callee_token_values`` on a record that
+    stands for several), or ``None`` when one of them states none: a site
+    without a token cannot be asked about."""
+    meta = edge.meta or {}
+    values = meta.get("callee_token_values")
+    raw: Iterable[object] = values if isinstance(values, list) else [meta.get("callee_token")]
+    tokens: "list[tuple[int, int]]" = []
+    for value in raw:
+        if not (isinstance(value, list) and len(value) == 2
+                and all(isinstance(part, int) for part in value)):
+            return None
+        tokens.append((value[0], value[1]))
+    return tokens
+
+
 def target_module_slot(dst: str, dst_ref: Any = None) -> str:
     """THE read of the module an edge names for its target: ``dst_ref`` first.
 

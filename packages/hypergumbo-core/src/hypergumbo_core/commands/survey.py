@@ -721,7 +721,7 @@ def run_survey(
     from ..analyze.merge_producers import merge_producer_records
     _merge_report = merge_producer_records(
         all_symbols, all_edges, analysis_runs, usage_contexts=all_usage_contexts,
-        policy=_arbitration_policy,
+        policy=_arbitration_policy, site_references=site_references,
     )
     if _merge_report.merged:
         _log_memory(  # pragma: no cover - debug logging

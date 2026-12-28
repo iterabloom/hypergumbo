@@ -26,7 +26,9 @@ record is a callable node of the graph (a function, a method or a
 constructor). Every occurrence counts: a reference to the language's
 library, a local, a parameter, a second declaration (a method of a union
 type's two members) all count, so ``side.run()`` on a ``Left | Right``
-resolves nothing, and neither does a call of a library method. A position
+resolves nothing, and neither does a call of a library method (what the
+table says such a token names, a ``LibraryTarget``, is the merge pass's to
+read: it names a module, and no node). A position
 that holds no occurrence is not answered: there is no line-only or name
 match. A stub is resolved only when every one of its sites is answered;
 then each distinct target gets one edge, ``src`` the stub's (the syntax
@@ -79,7 +81,7 @@ import time
 from typing import TYPE_CHECKING, Iterable, Optional
 
 from .. import resolved_by
-from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, make_pass_id
+from ..ir import PASS_VERSION, AnalysisRun, Edge, Symbol, callee_tokens, make_pass_id
 from .registry import (
     LinkerActivation,
     LinkerContext,
@@ -89,7 +91,7 @@ from .registry import (
 )
 
 if TYPE_CHECKING:
-    from ..scip.sites import SiteTable, SiteTarget
+    from ..scip.sites import SiteEntry, SiteTable
 
 PASS_ID = make_pass_id("site-resolution-linker")
 
@@ -106,17 +108,8 @@ Token = tuple[int, int]
 
 def site_tokens(edge: Edge) -> Optional[list[Token]]:
     """The callee token of every call site ``edge`` stands for, or ``None``
-    when one of them states none (a site without a token cannot be asked)."""
-    meta = edge.meta or {}
-    values = meta.get("callee_token_values")
-    raw: Iterable[object] = values if isinstance(values, list) else [meta.get("callee_token")]
-    tokens: list[Token] = []
-    for value in raw:
-        if not (isinstance(value, list) and len(value) == 2
-                and all(isinstance(part, int) for part in value)):
-            return None
-        tokens.append((value[0], value[1]))
-    return tokens
+    when one of them states none (``ir.callee_tokens``, the one reader)."""
+    return callee_tokens(edge)
 
 
 def _node_index(symbols: Iterable[Symbol]) -> dict[tuple[str, str], list[Symbol]]:
@@ -130,13 +123,18 @@ def _node_index(symbols: Iterable[Symbol]) -> dict[tuple[str, str], list[Symbol]
 
 
 def _answer(
-    refs: Optional[tuple[Optional[SiteTarget], ...]],
+    refs: Optional[tuple[SiteEntry, ...]],
     nodes: dict[tuple[str, str], list[Symbol]],
 ) -> Optional[Symbol]:
     """The one callable node the occurrences at a token reference, or ``None``."""
-    if refs is None or len(refs) != 1 or refs[0] is None:
+    if refs is None or len(refs) != 1:
         return None
-    found = nodes.get((refs[0].path, refs[0].moniker), [])
+    # Read by its fields, not its class: the table's module needs the
+    # protobuf runtime, which this one must import without.
+    path, moniker = getattr(refs[0], "path", None), getattr(refs[0], "moniker", None)
+    if path is None or moniker is None:
+        return None
+    found = nodes.get((path, moniker), [])
     if len(found) != 1 or found[0].kind not in _CALLABLE_KINDS:
         return None
     return found[0]
