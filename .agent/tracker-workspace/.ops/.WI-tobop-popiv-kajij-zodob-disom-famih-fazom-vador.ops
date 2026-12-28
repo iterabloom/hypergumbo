@@ -28,3 +28,29 @@
   set: {}  # a54a
   add:  # a54a
     isbefore: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # a54a
+- op: update  # e226
+  at: '2026-12-28T04:42:43Z'  # e226
+  by: agent  # e226
+  actor: jgstern_agent  # e226
+  clock: 3  # e226
+  nonce: e226  # e226
+  set: {}  # e226
+  remove:  # e226
+    isbefore: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # e226
+- op: update  # 32b1
+  at: '2026-12-28T04:42:44Z'  # 32b1
+  by: agent  # 32b1
+  actor: jgstern_agent  # 32b1
+  clock: 4  # 32b1
+  nonce: 32b1  # 32b1
+  set:  # 32b1
+    status: wont_do  # 32b1
+  add:  # 32b1
+    duplicate_of: [WI-zumon-vigah-jojab-dazoh-suval-vahup-pakoj-juhof]  # 32b1
+- op: discuss  # 28db
+  at: '2026-12-28T04:42:44Z'  # 28db
+  by: agent  # 28db
+  actor: jgstern_agent  # 28db
+  clock: 5  # 28db
+  nonce: 28db  # 28db
+  message: "Folded into WI-zumon at the owner's word (2026-12-28, \"one\"): this item's text is in that item's description. Nothing here was built."  # 28db
