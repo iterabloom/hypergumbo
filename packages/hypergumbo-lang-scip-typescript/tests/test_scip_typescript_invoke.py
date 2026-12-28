@@ -121,7 +121,11 @@ class TestTheRun:
             "/fake/bin/scip-typescript", "index", "--cwd", str(repo.resolve()),
             "--output", str(scratch / "index.scip"), "--no-progress-bar",
             str(repo.resolve()), str(repo.resolve() / "web")]
-        assert seen["kwargs"]["cwd"] == str(scratch) and seen["kwargs"]["timeout"] == 900.0
+        # Started in the repository's root, where the compiler looks for
+        # ``node_modules/@types``; the index is written to the scratch
+        # directory by absolute path.
+        assert seen["kwargs"]["cwd"] == str(repo.resolve()) != str(scratch)
+        assert seen["kwargs"]["timeout"] == 900.0
 
     @pytest.mark.parametrize("flag", [
         "--yarn-workspaces", "--yarn-berry-workspaces", "--pnpm-workspaces", "--infer-tsconfig",

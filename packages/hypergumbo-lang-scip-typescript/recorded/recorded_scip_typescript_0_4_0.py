@@ -344,17 +344,16 @@ def corpus_project_index_bytes() -> bytes:
 # 19.3.4, ``@testing-library/react`` 16.3.3). ``metadata.project_root`` is
 # rewritten to ``file:///library_project``.
 #
-# NOT the analyzer's own launch, in one respect: the producer was started
-# with the PROJECT as its process directory. scip-typescript 0.4.0 parses a
+# The producer runs with the PROJECT as its process directory, as
+# ``run_scip_typescript_index`` starts it: scip-typescript 0.4.0 parses a
 # ``tsconfig.json`` without telling the compiler the file's name, so the
-# compiler looks for ``node_modules/@types`` under the process directory;
-# started from a scratch directory (as ``run_scip_typescript_index`` starts
-# it) it loads no ``@types`` package, and the index holds no reference into
-# ``fs``, ``net`` or ``process`` at all. To re-record: install the three
-# packages named above into ``library_project/node_modules`` (not
-# committed), call ``index_repository(root, <scratch>, log=print,
-# index=<index_projects with cwd=root>)``, delete the ``index*.scip`` the
-# producer leaves in the project, set the project root, write the bytes.
+# compiler looks for ``node_modules/@types`` under the process directory,
+# and started anywhere else it loads no ``@types`` package (the index then
+# holds no reference into ``fs``, ``net`` or ``process`` at all). To
+# re-record: install the three packages named above into
+# ``library_project/node_modules`` (not committed), call
+# ``index_repository(root, <scratch>, log=print)``, set the project root,
+# write the bytes.
 #
 # The index's two Documents are ``src/calls.ts`` (the project's) and
 # ``scripts/tool.js`` (no project includes it: hypergumbo's own).

@@ -56,11 +56,12 @@ longer binds, for example, `Object.assign(...)` to the repository's one
   module for, a construction (`new Map()`: the syntax analyzer states no
   token for it), and a call at a token where the index lists a record of
   the repository or a local beside the library member.
-- **Node's own modules are named only where a dependency pulls its types
-  in.** scip-typescript 0.4.0 looks for `node_modules/@types` under the
-  directory it is started in, and this package starts it in a scratch
-  directory: `types: ["node"]` in a `tsconfig.json` loads nothing, and
-  `fs.readFileSync` has no occurrence in the index.
+- **Type packages are found at the repository's root only.** scip-typescript
+  0.4.0 looks for `node_modules/@types` under the directory it is started
+  in, not under each project, and this package starts it in the repository's
+  root (it writes nothing there). A project deeper in the repository whose
+  own `node_modules/@types` is not hoisted to the root loads none of it, and
+  `fs.readFileSync` then has no occurrence in that project's index.
 - **No `node_modules` is installed for you.** Without it everything that
   flows from a dependency's types is `any` to the compiler.
 - **Vue and Svelte files are not read**, and neither is a file over one
