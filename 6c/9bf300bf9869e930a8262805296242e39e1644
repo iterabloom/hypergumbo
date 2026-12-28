@@ -1,0 +1,54 @@
+Original commit body from 99a71546c823e76a8c927946e857f1b011f12593:
+
+The Swift analyzer reads tree-sitter-swift 0.7.6, and the dependency is pinned to exactly that version. Addresses WI-tuvat.
+
+## What failed
+
+The nightly (pipeline 8198, all four Python legs) failed in `test-matrix`: two Swift tests, and 21 lines of `swift.py` no test reached. The nightly installs without `.ci/constraints.txt`, the dependency said `tree-sitter-swift~=0.7.4`, and upstream released 0.7.5 and 0.7.6, which give other trees than the ones `swift.py` reads. No commit of ours caused it. A fresh `pip install hypergumbo-lang-mainstream` resolves the way the nightly does, so users get the newer grammar too. Pull-request CI and the full suite install with the constraints file (0.7.4), so neither saw it.
+
+## The two differences
+
+Each read against the real grammar, 0.7.4 and 0.7.6 side by side:
+
+- **A type header swallowed by error recovery.** `struct A {` followed by a token the grammar cannot place is one ERROR node in both versions. 0.7.4 kept the name as a child of that node; 0.7.6 skips it, so it is only in the source text after the keyword. The recovery reads it there.
+- **A static call on a generic type with one type argument.** `Box<Int>.make(1)` was two nested comparisons under 0.7.4, and `swift.py` re-read that shape. 0.7.6 gives a call on a navigation whose head is a `user_type`, in every position tried (statement, argument, operand, `return`, under `try`/`await`, with a trailing closure). The readers already named that head. The workaround is removed: two functions and six call sites.
+
+One behaviour changes for the better: `p + Box<Int>.make(a: 1)`, which 0.7.4's tree left unread, is a call on `Box`.
+
+One behaviour is new and is pinned by a test: `p <` (newline) `q > .z(1)`, which is no valid Swift, is read by 0.7.6 as a call on a generic type `p`. A receiver the grammar reads as a type is no longer looked up as a variable, so that call states no owner instead of the type of the variable `p`.
+
+## The pin
+
+`tree-sitter-swift==0.7.6`, exact, with the reason beside it: the analyzer reads one version's trees, and a compatible-release pin let the trees change under it. `.ci/constraints.txt` is a generated file; I changed its one Swift line by hand, because regenerating it takes newer releases of unrelated packages.
+
+## Tests
+
+The three tests that built ERROR nodes from mocks are replaced by twelve on the grammar itself: each type keyword, inheritance, type parameters, a `where` clause, modifiers, a backquoted name, `_$Name`, a header that ends at its name, a keyword with no name, and an ERROR node with no type keyword. The generic-call controls are rewritten for the new trees, with one more control (a value chain on a generic type head).
+
+## Measured on real repositories
+
+dev with 0.7.4 against this branch with 0.7.6:
+
+| | files with an unparsed region | symbols | edges |
+|---|---|---|---|
+| vapor (294 Swift files) | 19 → 1 | 4,669 → 4,670 | 14,095 → 14,131 |
+| Alamofire (96) | 5 → 0 | not compared | 11,989 → 12,009 (none lost) |
+| VernissageServer (906) | 3 → 3 | not compared | not compared |
+
+On vapor 38 edges are only in the new map and 2 only in the old: one is the same call typed and placed better, the other is a call inside a trailing closure used as an operand, a gap both versions have (filed apart).
+
+## Not done
+
+- The grammar's own changelog between 0.7.4 and 0.7.6 was not read; the two differences above are the ones the test set and the nightly show.
+- Other grammars carry compatible-release pins of the same kind. Whether each should be exact is not decided here.
+
+## Evidence
+
+Pre-PR gate with the final checks (`PREPR_FINAL=1`), on this branch rebased onto dev `4818a65ac`, verdict DONE:
+
+- self-selected run: 24,810 passed, 4 skipped, 16 xfailed; every changed source file at 100% coverage
+- typed self-map: PASS (self-tree validation, test-only reachability, 37 claims unchanged)
+- each of the 11 packages alone: 100% coverage
+- `tests/` and `packages/hypergumbo/tests`: 3,816 passed, 3 skipped
+
+An earlier run of the same gate failed one test, `tests/test_prepr.py::test_the_record_line_holds_what_a_rerun_compares`. That was my setup, not the change: I had put a scratch copy of the 0.7.6 grammar on `PYTHONPATH`, which changes the environment id the test compares. I upgraded the shared virtual environment to 0.7.6 and re-ran without the extra path; this is that run.
