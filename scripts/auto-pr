@@ -2625,7 +2625,7 @@ do_pr() {
 					echo "   ⚠️  Force-push failed after rebase: the pull request's head is still the commit CI passed"
 				fi
 			else
-				echo "   ⚠️  Rebase failed (conflicts?) — do_merge will retry"
+				echo "   ⚠️  Rebase failed (conflicts, or uncommitted changes): the pull request's head is still the commit CI passed"
 				git rebase --abort 2>/dev/null || true
 			fi
 		fi
