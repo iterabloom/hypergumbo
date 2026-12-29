@@ -416,7 +416,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | Script | Description |
 |--------|-------------|
 | `auto-pr` | `-E` (errtrace) is load-bearing, not tidiness: without it an ERR trap set at |
-| `ci-debug` | CI Debug Helper - Fetch and analyze Forgejo/Gitea Actions run logs |
+| `ci-debug` | CI Debug Helper - read CI results and logs for a commit or a pull request |
 | `merge-pr` | Focused recovery script for merging (or closing) existing PRs |
 | `prepare-release` | Prepare a release for human approval. |
 | `release` | Release script - creates a new release. |
@@ -1175,8 +1175,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 01306b65cc35
-  commit_count: 12291
+  commit: 1f2f556bddfc
+  commit_count: 12344
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
