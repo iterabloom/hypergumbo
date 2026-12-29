@@ -26,9 +26,11 @@ import subprocess
 
 from _forge_github_harness import (
     REPO_ROOT,
+    SSH_ORIGIN,
     bindir_with_fakes,
     fake_repo,
     run_script,
+    ssh_stand_in,
 )
 
 AUTO_PR = REPO_ROOT / "scripts" / "auto-pr"
@@ -153,14 +155,22 @@ class TestPruneStaleness:
     def test_prune_drops_unresolvable_sha_with_warning(self, tmp_path):
         """The deleted-branch shape: the sha is gone; prune must drop the
         entry loudly instead of calling it live (and leaving flush to die
-        on 'Needed a single revision')."""
-        repo = fake_repo(tmp_path, "https://github.com/test/repo.git")
+        on 'Needed a single revision').
+
+        Only after a fetch of the base that worked: here the remote answers
+        (a stand-in ssh serving a bare repository). With no fetch the entry
+        is kept; ``tests/test_autopr_bounded_fetch.py`` covers that."""
+        repo = fake_repo(tmp_path, SSH_ORIGIN)
         (repo / "f").write_text("x")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "base")
         _git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
+        bare = tmp_path / "remote.git"
+        _git(repo, "init", "-q", "--bare", "-b", "dev", str(bare))
+        _git(repo, "push", "-q", str(bare), "dev:dev")
+        answers, _log = ssh_stand_in(tmp_path, bare)
         _queue_entry(repo, "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
-        r, _ = run_script(AUTO_PR, repo, ("prune",), env=dict(_BASE_ENV))
+        r, _ = run_script(AUTO_PR, repo, ("prune",), env=dict(_BASE_ENV, **answers))
         assert r.returncode == 0, r.stdout + r.stderr
         assert not (repo / ".git" / "PR_QUEUE").exists(), r.stdout
         assert "unresolvable" in (r.stdout + r.stderr).lower(), (
