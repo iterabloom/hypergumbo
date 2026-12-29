@@ -31,6 +31,27 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parent
 
 
+def _hg_tests_are_not_told_about_the_network() -> None:
+    """Whether the run was told it has no network is not the tests' to inherit.
+
+    ``HG_CI_NETWORK=none`` is how a pipeline step is told, and the scripts act on
+    it: ``git_net`` does not start git, ``scheduled-gate`` does not fetch. The step
+    that runs the tests is told too, so a test that runs such a script would run
+    it as "told no network" even against a remote on disk or a stand-in, and pass
+    or fail by where it was run. A test about the setting sets it for itself.
+
+    Removed here, when this file is imported: that is before anything is
+    collected, in the process that starts the run and in every xdist worker. A
+    fixture would be too late for a test module that reads the environment as it
+    is imported. ``tests/test_ambient_network_setting.py`` proves it is needed
+    and works.
+    """
+    os.environ.pop("HG_CI_NETWORK", None)
+
+
+_hg_tests_are_not_told_about_the_network()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _hg_discover_analyzers_before_any_test() -> None:
     """Populate the analyzer registry once per (xdist worker) session, before

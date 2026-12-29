@@ -381,6 +381,10 @@ def _base_env(bindir: Path | None, repo: Path, fixtures: list | None) -> tuple[d
         "GH_TOKEN",
         "GITHUB_TOKEN",
         "GH_ENTERPRISE_TOKEN",
+        # Whether the run was told it has no network. The scripts act on it
+        # (git_net does not start git), so a test that means it passes it in
+        # its own env; no script gets it from where the tests happen to run.
+        "HG_CI_NETWORK",
     ):
         env.pop(k, None)
     # The one credential the scripts read. A test of the missing-credential

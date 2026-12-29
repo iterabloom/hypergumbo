@@ -296,6 +296,11 @@ steps:
       - ci_pip_env_off
       # -o addopts="" drops the repo's --cov addopts (pytest-cov is not installed
       # here); the *github* glob also catches test_hg_github_token_documented.py.
+      # The tests are started as a run told it has no network, on the server too:
+      # one whose result depends on that setting then fails here, and not only in
+      # a run with no network (the root conftest.py removes the setting before
+      # collection; tests/test_ambient_network_setting.py).
+      - export HG_CI_NETWORK=none
       - >
         pytest -o addopts="" -p no:cacheprovider -q
         tests/test_*github*.py
@@ -775,6 +780,8 @@ steps:
         # ones are not, and pytest says so in its last lines. The gate is not
         # narrowed: a run this stops was already failing, and a green run is
         # untouched. See scripts/pytest_plugins/pytest_fail_grace.py.
+        # As a run told it has no network (tests/test_ambient_network_setting.py).
+        export HG_CI_NETWORK=none
         # A plain value, with no shell parameter expansion: Woodpecker
         # substitutes dollar-brace forms itself before the shell runs, and
         # turned the "append the old value if set" form into a bare colon
