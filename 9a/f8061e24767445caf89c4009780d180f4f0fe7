@@ -1,0 +1,25 @@
+Original commit body from 03c9b67748aa6da075b900d53b631cfcec7b6221:
+
+The forge library took every origin that did not contain "github.com" for a Forgejo remote. For one it did not recognise it addressed codeberg.org with a token and a repository name cut from the remote's URL. In a checkout whose origin is a private repository, that sends a credential, and for a one-piece path the remote's host name, to an outside service.
+
+What changes
+
+- One forge. `detect_forge_backend` accepts a remote whose host is github.com and refuses any other: a message naming the remote, exit 1, no address derived, no request, no push.
+- `api_call`, the one place the token is attached to a request, sends it to `https://api.github.com/` and to no other address.
+- `HG_GITHUB_TOKEN` is the only credential read. `FORGEJO_TOKEN`, `FORGEJO_USER` and `FORGEJO_API_BASE` are read nowhere.
+- `HYPERGUMBO_FORGE_BACKEND=github` stays as a test hook that lets a local path stand for the GitHub repository. It admits no remote on another host; any other value is refused.
+- `auto-pr` records the refusal as the terminal state `refused_remote_not_github` (direct run, flush, gov-cleanup) and queues nothing. `prepare-release` asks before step 2 changes a file. `contribute` checks both remotes.
+
+What is removed with the second forge
+
+The AGit (`refs/for`) pushes and the reading of their output; the Codeberg desync fallback and resync push; the Forgejo merge with its local rebase loop and tracker-data restore; the Forgejo log readers; the Codeberg branch-protection probe in `scripts/release` (it sent the Forgejo token to codeberg.org); the Codeberg links in `tag-release`. The terminal states `failed_repush` and `test_desync_fallback_ok` are no longer emitted.
+
+Tests
+
+`tests/test_forge_one_backend.py` runs each script in a repository whose origin is not GitHub's, behind a fake curl and a git stand-in that records every command and whether it carried the token. It asserts: non-zero exit, the message, no request, no push, the token given to no git command. `prepare-release` changes directory to its own checkout, so its forge check is run as a marked block, not as the whole script. The tests of the removed code are deleted. The auto-pr tests that used a codeberg.org remote use a github.com one and are given no network. The CI step that runs the script tests now also runs `tests/test_forge_*.py`.
+
+Not in this pull request
+
+The library keeps its file name. The tracker package's own Forgejo support is untouched. Prose that mentions Codeberg or Forgejo in docs and comments is left for a later sweep. `AGENTS.md` is not changed here.
+
+Breaking: a checkout whose origin is not a github.com repository can no longer run auto-pr, merge-pr, ci-debug, list-my-prs, contribute or prepare-release, and contribute no longer reads `FORGEJO_USER`.
