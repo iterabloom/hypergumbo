@@ -1,0 +1,18 @@
+Original commit body from df0ac98950184d1219c558a2e42edce17bbed565:
+
+A pipeline run with the internet cut failed 26 tests of the forge-arms set that pass on the server, with no network error.
+
+**Cause.** `HG_CI_NETWORK=none` is how a pipeline step is told it has no network, and the scripts act on it: `git_net` does not start git, `scheduled-gate` does not fetch. The step that runs the tests is told too, and the tests inherited it: they ran their scripts as "told no network" even against a remote on disk or a stand-in. With the variable set in the environment here, the same 26 fail, and 20 more in `tests/test_scheduled_gate.py`.
+
+**Change.**
+
+- The root `conftest.py` removes the variable when it is imported: before anything is collected, in the process that starts the run and in every xdist worker. The forge harness leaves it out of what it hands a script. A test about the setting sets it for itself (those tests already did).
+- Every workflow step that starts pytest sets `HG_CI_NETWORK=none` first, with the network up as well: `forge-arms` and `pytest` in the per-PR pipeline, `test-all-packages` and `test-agent-infra` in the full suite, `test-matrix` in the nightly. A test whose result depends on the setting then fails on the server, not only in a run with no network. The setting is on a line of its own before the pytest command, which other tests find by its first word.
+
+**Evidence.**
+
+- `tests/test_ambient_network_setting.py`: a pytest of its own, started with the variable set, in one process and with two workers, sees none of it at collection or at run time; each workflow step that starts pytest sets it before its first pytest (removing one makes the test fail).
+- With the variable set in the environment: the forge-arms set and the gate's tests, 587 passed (46 failed before); the whole suite, 57,745 passed and none failed.
+- `scripts/prepr` DONE.
+
+**Not shown:** the pipeline rerun with the internet cut. In the three scheduled steps the setting stays for the rest of the step; the only command after it there is `publish-scheduled-verdict mark`, which does not read it.
