@@ -1,0 +1,16 @@
+Original commit body from a5b814ffca3c649a5364ec83bce12f73447edc58:
+
+A pipeline run with the internet cut failed two tests of `auto-pr prune` ("timed out after 90 seconds") in both the forge-arms step and the pytest step, and the forge-arms step took 626 s against about 96 s.
+
+**Cause.** Many tests run a script in a throwaway repository whose `origin` is `https://github.com/test/repo.git`, because the script reads the URL. `git` is not faked there, so each `git fetch origin` a script made was a connection to the real host. With the network up it is refused in a fraction of a second; with the network cut it waits.
+
+**Change.** The root `conftest.py` sets `GIT_ALLOW_PROTOCOL=file` for the test session: git refuses every transport but a path on disk, at once, in every subprocess that inherits the environment. The forge harness sets it for the scripts it runs as well. A script sees the failure it saw before (the fetch did not work). Two tests of `publish-scheduled-verdict` mean git to start ssh, with a stand-in ssh on PATH; they allow ssh for themselves.
+
+**Evidence.** Measured with a local port standing in for a network that does not answer (git pointed at it as its proxy; nothing leaves the machine):
+
+- before: 9 connections to github.com from the whole suite, 8 of them from the forge-arms set (the two failing tests among them);
+- after: none from the whole suite.
+
+The new tests watch such a port: without the setting git connects, with it git makes no connection, fails at once, and still works on a path on disk. `scripts/prepr` DONE.
+
+**Not changed here:** the scripts themselves. `auto-pr prune` and `list` still make one unbounded `git fetch` per queue entry when run by hand with no network. Not shown: the pipeline rerun with the internet cut.
