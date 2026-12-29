@@ -16,6 +16,8 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - `prepare-release --resume` no longer ends with an error after its work is done: the closing summary read a name only a skipped step set.
 - **The merge and release scripts talk to GitHub alone.** `auto-pr`, `merge-pr`, `ci-debug`, `list-my-prs`, `contribute` and `prepare-release` refuse an `origin` that is not a github.com repository before any request or push; a remote they did not recognise used to be addressed as a Codeberg repository, with the token. `HG_GITHUB_TOKEN` is the only credential read (`FORGEJO_TOKEN` and `FORGEJO_USER` no longer are), and the Forgejo and AGit code paths are removed.
+- **The per-PR pipeline can run from a package cache, with no internet.** A CI machine may mount a cache at `/ci-cache`; a new first step, `cache-check`, uses it only when it was built for the checkout's pins and install lines and every file in it has the hash `.ci/wheel-hashes.txt` records. `scripts/build-ci-cache` builds one from PyPI's own files and swaps it into place when complete. Told there is no network (`HG_CI_NETWORK=none`), `audit` reports itself skipped and `verdict-transport-probe` blocked. Without a mounted cache the steps install from PyPI as before.
+- **Build backends are pinned.** `.ci/constraints.txt` now holds hatchling, and the steps set `PIP_CONSTRAINT`, so the isolated builds of the editable installs take pinned versions. `refresh-ci-constraints --keep` adds what a changed install line needs without taking newer releases.
 
 ## [12.0.0] - 2026-12-28
 

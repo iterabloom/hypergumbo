@@ -251,7 +251,15 @@ def test_a_change_to_the_publisher_probes_its_transport_on_the_runner() -> None:
     the connection from that runner (no key: the secret is not a pull
     request's), or a broken transport is found at the next scheduled run."""
     (step,) = [s for s in _steps("woodpecker.yml") if s["name"] == "verdict-transport-probe"]
-    assert step["commands"] == [f"{SCRIPT} probe"]
+    # The step is told when a run has no network (`woodpecker exec` with the
+    # internet down, never the server) and then reports itself blocked; with a
+    # network the probe is the one thing it runs.
+    assert step["commands"] == [
+        ". scripts/ci-step-env",
+        'ci_needs_network verdict-transport-probe blocked '
+        '"the probe connects to ssh.github.com" || exit 0',
+        f"{SCRIPT} probe",
+    ]
     assert step["when"] == [{"path": {"include": [SCRIPT]}}]
     assert step["depends_on"] == [], "it waits for nothing and nothing may skip it"
     assert "environment" not in step and "failure" not in step

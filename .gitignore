@@ -130,3 +130,6 @@ package-lock.json
 .agent/.deprecated-datasets/
 .agent/finetuned-model/
 .agent/transcript-model.gguf
+
+# What a CI run leaves in its workspace for its own steps (scripts/ci-step-env).
+.ci-run/

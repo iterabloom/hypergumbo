@@ -1,0 +1,70 @@
+# shellcheck shell=sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Sourced first by the steps of .woodpecker/woodpecker.yml:  . scripts/ci-step-env
+# POSIX sh (the steps' shell is dash), and no command that needs an install.
+#
+# WHAT IT SETS, the same on the server and under `woodpecker exec`:
+#
+# * PIP_CONSTRAINT, to the pins. A `-c` option reaches the packages a command
+#   installs; it does not reach the isolated environment pip builds a package
+#   in, and that is where the build backends (hatchling, setuptools) are
+#   installed. The variable does, because pip passes its environment on.
+#
+# * the package cache, when this run's cache-check step found one to use
+#   (.ci-run/cache-verdict says `use <dir>`): pip installs from <dir>/wheels
+#   and from nowhere else, and <dir>/bin (jq) goes on PATH. With no verdict,
+#   or `pypi`, pip installs from PyPI. The mount decides, never whether the
+#   network is up: scripts/lib/ci_cache.py says why.
+#
+# WHAT IT DEFINES:
+#
+#   ci_need_jq             jq from the cache when it is there, else from apt.
+#   ci_needs_network STEP WORD WHY
+#                          Returns 0 when the step may use the network. When
+#                          the run was started with HG_CI_NETWORK=none (the
+#                          one who runs `woodpecker exec` with the internet
+#                          known to be down says so; the server never does)
+#                          it writes "WORD: WHY" to .ci-run/outcomes/STEP,
+#                          prints it, and returns 1, so the step can end
+#                          there:   ci_needs_network audit skipped "..." || exit 0
+#                          The step is told; it never probes. A probe would
+#                          let a slow connection skip a check on the server.
+#   ci_pip_env_off         Unset the three pip variables, for a step that goes
+#                          on to run tests which run pip themselves.
+
+PIP_CONSTRAINT="$PWD/.ci/constraints.txt"
+export PIP_CONSTRAINT
+
+_ci_verdict=""
+_ci_dir=""
+if [ -r .ci-run/cache-verdict ]; then
+    read -r _ci_verdict _ci_dir < .ci-run/cache-verdict || true
+fi
+if [ "$_ci_verdict" = use ] && [ -d "$_ci_dir/wheels" ]; then
+    PIP_NO_INDEX=1
+    PIP_FIND_LINKS="$_ci_dir/wheels"
+    export PIP_NO_INDEX PIP_FIND_LINKS
+    PATH="$_ci_dir/bin:$PATH"
+    export PATH
+    echo "ci-step-env: installing from the package cache at $_ci_dir"
+else
+    echo "ci-step-env: no package cache for this run: installing from PyPI"
+fi
+
+ci_need_jq() {
+    command -v jq >/dev/null 2>&1 && return 0
+    apt-get update && apt-get install -y jq
+}
+
+ci_needs_network() {
+    [ "${HG_CI_NETWORK:-}" = none ] || return 0
+    mkdir -p .ci-run/outcomes
+    printf '%s: %s\n' "$2" "$3" > ".ci-run/outcomes/$1"
+    echo "$1: $2, no network ($3)"
+    return 1
+}
+
+ci_pip_env_off() {
+    unset PIP_CONSTRAINT PIP_NO_INDEX PIP_FIND_LINKS
+}
