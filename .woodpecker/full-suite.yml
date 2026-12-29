@@ -111,6 +111,10 @@ steps:
         else
           WORKERS=$(nproc)
         fi
+        # The tests are started as a run told it has no network, on the server
+        # too: one whose result depends on that setting then fails here, and not
+        # only in a run with no network (tests/test_ambient_network_setting.py).
+        export HG_CI_NETWORK=none
         pytest -n "$WORKERS" --dist=loadgroup --tb=short \
           --cov=packages/hypergumbo-core/src \
           --cov=packages/hypergumbo-lang-mainstream/src \
@@ -375,6 +379,8 @@ steps:
         #           versioning.py imports hypergumbo_lang_mainstream.go.
         #   test_measure_arms_survey — runs a real survey through
         #           scripts/measure-arms, which imports hypergumbo_core.
+        # As a run told it has no network (tests/test_ambient_network_setting.py).
+        export HG_CI_NETWORK=none
         pytest tests/ -o addopts="" -n "$WORKERS" --dist=loadgroup --tb=short \
           --ignore=tests/test_score_readability.py \
           --ignore=tests/test_smart_test_bed.py \

@@ -76,6 +76,8 @@ steps:
         else
           WORKERS=$(nproc)
         fi
+        # As a run told it has no network (tests/test_ambient_network_setting.py).
+        export HG_CI_NETWORK=none
         pytest -n "$WORKERS" --dist=loadgroup --tb=short \
           --cov=packages/hypergumbo-core/src \
           --cov=packages/hypergumbo-lang-mainstream/src \
