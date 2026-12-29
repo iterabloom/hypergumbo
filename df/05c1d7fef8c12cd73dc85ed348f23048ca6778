@@ -1,0 +1,8 @@
+Original commit body from f339a54f57262cf8305d897bdf391ce2270f9f52:
+
+The scratch directory the audit cites, ~/hg_wt_scratch/byaudit, was zipped
+into the lab notebook on 2026-12-29 with the other scratch directories that
+only closed items, notebook entries or repo docs cite. The citation names
+the zip, relative to the lab notebook like the path beside it.
+
+Signed-off-by: jgstern-agent <josh-agent@iterabloom.com>
