@@ -41,6 +41,13 @@ The network boundary is stubbed two ways, both placed on ``PATH``:
 * a fake ``gh`` (Python) for ``contribute`` — records argv to ``$GH_LOG`` and
   emits fixtured stdout/exit for ``pr create`` / ``pr list`` / ``pr view``.
 
+``git`` is not faked: the scripts' own git work on the throwaway repo is what many
+tests are about. It is kept off the network by ``GIT_ALLOW_PROTOCOL=file``, set for
+every harnessed subprocess: the repo's origin is a real URL (backend detection reads
+it), and without the setting each ``git fetch origin`` a script makes is a connection
+to the real host, refused quickly when the network is up and waited on for minutes
+when it is cut. A remote that is a path on disk works as before.
+
 ``run_script`` runs a real script as a subprocess in a throwaway git repo whose
 ``origin`` (and optional ``upstream``) drive backend detection; ``run_lib``
 sources the lib and runs a snippet (for lib-level functions like
@@ -54,8 +61,10 @@ import functools
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 
@@ -382,6 +391,10 @@ def _base_env(bindir: Path | None, repo: Path, fixtures: list | None) -> tuple[d
     # unresolvable instead of silently real. Applied even without a bindir:
     # no harnessed subprocess should ever reach the operator's gh.
     env["PATH"] = _gh_free_path()
+    # git is the real one, and a throwaway repo's origin is a real URL. Local paths
+    # only: a fetch or push a script makes fails at once, as it did when github.com
+    # refused it, and never waits on a network that does not answer.
+    env["GIT_ALLOW_PROTOCOL"] = "file"
     if bindir is not None:
         env["PATH"] = f"{bindir}{os.pathsep}{env['PATH']}"
         logs["curl"] = repo / "curl.log"
@@ -446,3 +459,43 @@ def calls(log: Path | None) -> list[dict]:
     if not log or not Path(log).exists():
         return []
     return [json.loads(ln) for ln in Path(log).read_text().splitlines() if ln.strip()]
+
+
+class Listener:
+    """A local port that notes every connection made to it and closes it at once."""
+
+    def __init__(self) -> None:
+        self.hits: list[bytes] = []
+        self._server = socket.socket()
+        self._server.bind(("127.0.0.1", 0))
+        self._server.listen(16)
+        self._server.settimeout(0.2)
+        self.port = self._server.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._server.accept()
+            except OSError:
+                continue
+            with conn:
+                conn.settimeout(1)
+                try:
+                    self.hits.append(conn.recv(200))
+                except OSError:
+                    self.hits.append(b"")
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+        self._server.close()
+
+    def as_gits_proxy(self) -> dict[str, str]:
+        """Settings that send every http(s) connection git makes to this port."""
+        proxy = f"http://127.0.0.1:{self.port}"
+        return {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.proxy",
+                "GIT_CONFIG_VALUE_0": proxy, "https_proxy": proxy, "HTTPS_PROXY": proxy,
+                "http_proxy": proxy, "HTTP_PROXY": proxy, "no_proxy": "", "NO_PROXY": ""}

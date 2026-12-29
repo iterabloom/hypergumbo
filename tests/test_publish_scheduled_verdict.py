@@ -509,6 +509,9 @@ def test_the_deploy_key_path(tmp_path: Path, ci_env, capsys, monkeypatch) -> Non
     bindir.mkdir()
     (bindir / "ssh").write_text(FAKE_SSH)
     (bindir / "ssh").chmod(0o755)
+    # The session lets git use local paths only (the root conftest). This test means
+    # git to start ssh, and the ssh on PATH is the stand-in above.
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file:ssh")
     log = tmp_path / "ssh"
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("FAKE_SSH_LOG", str(log))
@@ -554,6 +557,9 @@ def test_a_remote_that_never_answers_says_which_step_waited(
     bindir.mkdir()
     (bindir / "ssh").write_text(HANGING_SSH)
     (bindir / "ssh").chmod(0o755)
+    # The session lets git use local paths only (the root conftest). This test means
+    # git to start ssh, and the ssh on PATH is the stand-in above.
+    monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file:ssh")
     monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setenv("CI_REPO", "iterabloom/hypergumbo")
     monkeypatch.setenv("BADGES_DEPLOY_KEY", KEY)
