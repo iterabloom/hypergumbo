@@ -13,7 +13,8 @@ does not block; a merged fix lifts the block.
 WHAT IT READS. ``scheduled/full-suite.json`` on ``origin/badges``, which the
 full suite's last step pushes (``scripts/publish-scheduled-verdict`` holds the
 schema). The same file the session-start line reads. One bounded ``git fetch``
-first; when that fails the ref is read as it stands.
+first; when that fails, or the run was told it has no network
+(``HG_CI_NETWORK=none``) and so does not try, the ref is read as it stands.
 
 THREE STATES, and what each does (``check`` prints one line and exits 0, or
 prints why and exits 3):
@@ -68,6 +69,9 @@ VERDICT_PATH = f"scheduled/{WORKFLOW}.json"
 TRAILER = "Fixes-scheduled-run"
 #: Seconds the one fetch of the badges branch may take.
 FETCH_TIMEOUT = 20
+#: How a run is told it has no network (a pipeline step is, by this variable and
+#: value). The fetch is then not tried: it would wait its whole limit to learn it.
+NO_NETWORK = ("HG_CI_NETWORK", "none")
 GIT_TIMEOUT = 20
 #: A change confined to these directories changes nothing the suite runs.
 TRACKER_DIRS = (".agent/tracker/", ".agent/tracker-workspace/")
@@ -196,7 +200,7 @@ def main(argv: Sequence[str]) -> int:
             print("scheduled gate: NOT KNOWN (not inside a git repository); not blocking")
             return 0
         root = Path(root_text.strip())
-        if not args.no_fetch:
+        if not args.no_fetch and os.environ.get(NO_NETWORK[0]) != NO_NETWORK[1]:
             _git(root, "fetch", "-q", args.remote, args.branch, timeout=FETCH_TIMEOUT)
         allowed, said = decide(root, ref=f"{args.remote}/{args.branch}", base=args.base,
                                head=args.head, now=datetime.now(timezone.utc))

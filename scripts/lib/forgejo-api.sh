@@ -35,6 +35,8 @@ source "${BASH_SOURCE[0]%/*}/github-api.sh"
 # or not) and whether the branch being pushed holds a merge commit.
 # shellcheck source=scripts/lib/pr-target.sh
 source "${BASH_SOURCE[0]%/*}/pr-target.sh"
+# git_net: the bounded fetch every look at the remote goes through.
+source "${BASH_SOURCE[0]%/*}/git-net.sh"
 
 # WI-sidot: the vendor-attribution scrub. Every script that publishes text to
 # the forge sources THIS file, so wiring the scrub here is what makes one
@@ -1450,7 +1452,7 @@ _attach_git_note() {
 	fi
 
 	local base_branch="${BASE_BRANCH:-dev}"
-	git fetch origin "$base_branch" --quiet 2>/dev/null || return 0
+	git_net fetch origin "$base_branch" --quiet 2>/dev/null || return 0
 	local new_sha
 	new_sha=$(git rev-parse --verify "origin/$base_branch^{commit}" 2>/dev/null) || return 0
 

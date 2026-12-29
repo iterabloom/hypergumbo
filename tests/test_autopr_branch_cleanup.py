@@ -146,6 +146,8 @@ def _run_cleanup_local(repo: Path) -> subprocess.CompletedProcess[str]:
         f"cd '{repo}'\n"
         # cleanup_local asks whether the base is dev or main (pr-target.sh).
         f"source '{REPO_ROOT}/scripts/lib/pr-target.sh'\n"
+        # ... and prunes through the bounded fetch (git-net.sh).
+        f"source '{REPO_ROOT}/scripts/lib/git-net.sh'\n"
         f"{_extract_cleanup_local()}\n"
         f"cleanup_local 'feat/x' 'dev'\n"
     )

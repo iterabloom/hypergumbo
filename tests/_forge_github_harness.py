@@ -461,6 +461,54 @@ def calls(log: Path | None) -> list[dict]:
     return [json.loads(ln) for ln in Path(log).read_text().splitlines() if ln.strip()]
 
 
+#: A stand-in for ``ssh``, for a test that means git to use a remote. It notes each
+#: start (its own process id, then its arguments) in ``$SSH_LOG`` and then does what
+#: ``$SSH_STAND_IN`` says: ``hang`` never answers, ``refuse`` fails as ssh does for a
+#: host that refuses it, and anything else is a bare repository on disk to answer
+#: from. See :func:`ssh_stand_in`.
+STAND_IN_SSH = r"""#!/bin/sh
+echo "$$ $*" >> "$SSH_LOG"
+case "${SSH_STAND_IN:-refuse}" in
+hang)
+    exec sleep 120 ;;
+refuse)
+    echo "ssh: connect to host github.com port 22: Connection refused" >&2
+    exit 255 ;;
+*)
+    case "$*" in
+    *git-upload-pack*) exec git upload-pack "$SSH_STAND_IN" ;;
+    *git-receive-pack*) exec git receive-pack "$SSH_STAND_IN" ;;
+    esac
+    exit 255 ;;
+esac
+"""
+
+#: An origin git reaches through ssh, and so through the stand-in.
+SSH_ORIGIN = "git@github.com:test/repo.git"
+
+
+def ssh_stand_in(tmp_path: Path, does: str | Path) -> tuple[dict[str, str], Path]:
+    """Settings that send a harnessed script's git through :data:`STAND_IN_SSH`, and
+    the log of its starts (absent until the first).
+
+    ``does`` is ``"hang"``, ``"refuse"``, or a bare repository to answer from. The
+    repository under test needs an ssh origin (:data:`SSH_ORIGIN`). The settings allow
+    git the ssh transport, which the harness otherwise refuses: nothing leaves the
+    machine, because the only ssh git is given is the stand-in.
+    """
+    script = tmp_path / "stand-in-ssh"
+    script.write_text(STAND_IN_SSH)
+    script.chmod(0o755)
+    log = tmp_path / "ssh.log"
+    return {"GIT_ALLOW_PROTOCOL": "file:ssh", "GIT_SSH": str(script), "GIT_SSH_VARIANT": "ssh",
+            "SSH_LOG": str(log), "SSH_STAND_IN": str(does)}, log
+
+
+def ssh_starts(log: Path) -> list[str]:
+    """One line per start of the stand-in ssh: ``<pid> <arguments>``."""
+    return log.read_text().splitlines() if log.exists() else []
+
+
 class Listener:
     """A local port that notes every connection made to it and closes it at once."""
 

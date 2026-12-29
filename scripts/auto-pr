@@ -960,7 +960,7 @@ _autopr_finish_merged() {
 _autopr_sha_in_base() {
 	local sha="$1" base="$2"
 	# Best-effort fetch; failures fall through to the local check.
-	git fetch origin "$base" --quiet 2>/dev/null || true
+	git_net fetch origin "$base" --quiet 2>/dev/null || true
 	git merge-base --is-ancestor "$sha" "origin/$base" 2>/dev/null
 }
 
@@ -1212,13 +1212,16 @@ queue_vpr() {
 # ------------------------------------------------------------------
 
 # Return 0 (true) if vPR's commit is already in origin/$base.
-# Best-effort fetch; if origin/$base is missing entirely, treat the
-# entry as live (return 1) so the user is never warned about a vPR
-# that we genuinely can't classify.
+# Reads what this clone holds and nothing else: the one fetch of each base
+# is _autopr_reconcile_queue's, which also knows whether it worked. If
+# origin/$base is missing entirely, treat the entry as live (return 1) so
+# the user is never warned about a vPR that we genuinely can't classify.
 # Returns: 0 = stale (content contained in origin/<base>), 1 = live,
-#          2 = broken (sha unresolvable locally — e.g. its branch was
-#              deleted after a merge; flush would die on it with git's raw
-#              "Needed a single revision").
+#          2 = sha unresolvable locally — e.g. its branch was deleted after
+#              a merge; flush would die on it with git's raw "Needed a
+#              single revision". Whether that makes the entry BROKEN (to be
+#              dropped) or only NOT CHECKED (to be kept) depends on whether
+#              the base was fetched: the caller decides.
 #
 # WI-buniz: staleness is CONTENT identity, not sha identity. A flush
 # REBUILDS commits, so a merged vPR's recorded sha never appears in the
@@ -1238,8 +1241,6 @@ _autopr_vpr_is_stale() {
 	if ! git cat-file -e "$sha" 2>/dev/null; then
 		return 2
 	fi
-	# Best-effort: don't fail the whole list if fetch is offline.
-	git fetch origin "$base" --quiet 2>/dev/null || true
 	if ! git rev-parse --verify "origin/$base" >/dev/null 2>&1; then
 		return 1
 	fi
@@ -1288,13 +1289,38 @@ _autopr_reconcile_queue() {
 	_AUTOPR_RECON_STALE_LINES=()
 	_AUTOPR_RECON_LIVE_LINES=()
 	_AUTOPR_RECON_BROKEN_LINES=()
+	_AUTOPR_RECON_UNCHECKED_LINES=()
+	_AUTOPR_RECON_UNFETCHED=()
 	_AUTOPR_RECON_STALE_COUNT=0
 	_AUTOPR_RECON_LIVE_COUNT=0
 	_AUTOPR_RECON_BROKEN_COUNT=0
+	_AUTOPR_RECON_UNCHECKED_COUNT=0
 
 	if [[ ! -f "$QUEUE_FILE" ]] || [[ ! -s "$QUEUE_FILE" ]]; then
 		return 0
 	fi
+
+	# ONE fetch per base branch, however many entries name it: with a remote
+	# that does not answer, a fetch per entry is a wait per entry. What did
+	# not get fetched is kept by name and reason, for the two things that
+	# depend on it: prune keeps what it could not check, and list and status
+	# say their view may be out of date.
+	local -A _fetch_of=()
+	local line
+	while IFS= read -r line; do
+		[[ -z "$line" ]] && continue
+		local _base
+		_base=$(echo "$line" | json_field "base")
+		if [[ -z "$_base" || -n "${_fetch_of[$_base]:-}" ]]; then
+			continue
+		fi
+		if git_net fetch origin "$_base" --quiet 2>/dev/null; then
+			_fetch_of[$_base]="ok"
+		else
+			_fetch_of[$_base]="$GIT_NET_WHY"
+			_AUTOPR_RECON_UNFETCHED+=("origin/$_base was not fetched ($GIT_NET_WHY)")
+		fi
+	done <"$QUEUE_FILE"
 
 	while IFS= read -r line; do
 		[[ -z "$line" ]] && continue
@@ -1306,9 +1332,20 @@ _autopr_reconcile_queue() {
 		if [[ "$_st_rc" -eq 0 ]]; then
 			_AUTOPR_RECON_STALE_LINES+=("$line")
 			_AUTOPR_RECON_STALE_COUNT=$((_AUTOPR_RECON_STALE_COUNT + 1))
+		elif [[ "$_st_rc" -eq 2 && "${_fetch_of[$base]:-}" != "ok" ]]; then
+			# The commit is not in this clone, and the base was not fetched:
+			# it may be merged there by now, or the entry may hold the only
+			# name the work has. That cannot be told from here, so the entry
+			# is NOT CHECKED, and it is kept: counted with the live ones, in
+			# its place in the queue.
+			_AUTOPR_RECON_UNCHECKED_LINES+=("$line")
+			_AUTOPR_RECON_UNCHECKED_COUNT=$((_AUTOPR_RECON_UNCHECKED_COUNT + 1))
+			_AUTOPR_RECON_LIVE_LINES+=("$line")
+			_AUTOPR_RECON_LIVE_COUNT=$((_AUTOPR_RECON_LIVE_COUNT + 1))
 		elif [[ "$_st_rc" -eq 2 ]]; then
-			# WI-buniz: unresolvable sha (branch deleted). Unverifiable AND
-			# unflushable — a dead entry that must be prunable, loudly.
+			# WI-buniz: unresolvable sha (branch deleted), after a fetch of
+			# its base that worked. Unverifiable AND unflushable — a dead
+			# entry that must be prunable, loudly.
 			_AUTOPR_RECON_BROKEN_LINES+=("$line")
 			_AUTOPR_RECON_BROKEN_COUNT=$((_AUTOPR_RECON_BROKEN_COUNT + 1))
 		else
@@ -1316,6 +1353,28 @@ _autopr_reconcile_queue() {
 			_AUTOPR_RECON_LIVE_COUNT=$((_AUTOPR_RECON_LIVE_COUNT + 1))
 		fi
 	done <"$QUEUE_FILE"
+}
+
+# Say what the reconciliation could not look at: each base that was not
+# fetched and why, what that means for the view just printed, and how many
+# entries could not be checked at all. Prints nothing after fetches that
+# worked. Caller runs _autopr_reconcile_queue first.
+_autopr_print_unfetched_note() {
+	if [[ "${#_AUTOPR_RECON_UNFETCHED[@]}" -eq 0 ]]; then
+		return 0
+	fi
+	echo ""
+	local _note
+	for _note in "${_AUTOPR_RECON_UNFETCHED[@]}"; do
+		echo "⚠️  $_note"
+	done
+	echo "    What is shown as merged or not is judged against the base as this clone"
+	echo "    last fetched it, and may be out of date."
+	if [[ "$_AUTOPR_RECON_UNCHECKED_COUNT" -eq 1 ]]; then
+		echo "    1 entry could not be checked and is kept: its commit is not in this clone."
+	elif [[ "$_AUTOPR_RECON_UNCHECKED_COUNT" -gt 1 ]]; then
+		echo "    $_AUTOPR_RECON_UNCHECKED_COUNT entries could not be checked and are kept: their commits are not in this clone."
+	fi
 }
 
 # Print a one-line stale warning for each stale entry in the
@@ -1367,6 +1426,12 @@ list_queue() {
 		s=$(echo "$stale_line" | json_field "sha")
 		stale_shas["$s"]=1
 	done
+	declare -A unchecked_shas=()
+	for stale_line in "${_AUTOPR_RECON_UNCHECKED_LINES[@]}"; do
+		local s
+		s=$(echo "$stale_line" | json_field "sha")
+		unchecked_shas["$s"]=1
+	done
 
 	while IFS= read -r line; do
 		[[ -z "$line" ]] && continue
@@ -1379,6 +1444,8 @@ list_queue() {
 		marker=""
 		if [[ -n "${stale_shas[$sha]:-}" ]]; then
 			marker=" ⚠️  STALE (already merged)"
+		elif [[ -n "${unchecked_shas[$sha]:-}" ]]; then
+			marker=" ❔ NOT CHECKED (its commit is not in this clone)"
 		fi
 		echo "  vPR #$vpr: $title$marker"
 		echo "       Branch: $branch"
@@ -1392,6 +1459,7 @@ list_queue() {
 	echo "📍 Queue tip: $tip"
 
 	_autopr_print_stale_warnings
+	_autopr_print_unfetched_note
 
 	echo ""
 	echo "Next steps:"
@@ -1425,6 +1493,7 @@ show_status() {
 		# Whole queue is stale — degraded reporting.
 		echo "⚠️  Queue has $count vPR(s) but ALL appear stale (already merged)"
 		_autopr_print_stale_warnings
+		_autopr_print_unfetched_note
 		return 0
 	fi
 
@@ -1435,6 +1504,7 @@ show_status() {
 	echo ""
 	echo "Queue tip: $tip"
 	_autopr_print_stale_warnings
+	_autopr_print_unfetched_note
 	echo ""
 	echo "Options:"
 	echo "  • Add more changes: git checkout -b <new-branch> $tip"
@@ -1458,7 +1528,12 @@ prune_queue() {
 	_autopr_reconcile_queue
 
 	if [[ "$_AUTOPR_RECON_STALE_COUNT" -eq 0 && "$_AUTOPR_RECON_BROKEN_COUNT" -eq 0 ]]; then
-		echo "✅ Queue clean — no stale entries to prune ($count live vPR(s))"
+		if [[ "${#_AUTOPR_RECON_UNFETCHED[@]}" -eq 0 ]]; then
+			echo "✅ Queue clean — no stale entries to prune ($count live vPR(s))"
+		else
+			echo "ℹ️  Nothing pruned ($count vPR(s) kept)"
+			_autopr_print_unfetched_note
+		fi
 		return 0
 	fi
 
@@ -1494,6 +1569,7 @@ prune_queue() {
 		rm -f "$QUEUE_FILE"
 		echo ""
 		echo "✅ Pruned $((_AUTOPR_RECON_STALE_COUNT + _AUTOPR_RECON_BROKEN_COUNT)) entries — queue is now empty"
+		_autopr_print_unfetched_note
 		return 0
 	fi
 
@@ -1506,6 +1582,7 @@ prune_queue() {
 	mv "$tmp_queue" "$QUEUE_FILE"
 	echo ""
 	echo "✅ Pruned $((_AUTOPR_RECON_STALE_COUNT + _AUTOPR_RECON_BROKEN_COUNT)) entries — $_AUTOPR_RECON_LIVE_COUNT live vPR(s) remain"
+	_autopr_print_unfetched_note
 }
 
 # Flush all vPRs as a single atomic PR
@@ -1817,7 +1894,7 @@ Individual commits are preserved in the history."
 	# the merge: the merged tip is fetched for the sentinel and the discussion
 	# (as do_pr does).
 	local _merged_sha="$tip_sha"
-	git fetch origin "$base_branch" --quiet 2>/dev/null || true
+	git_net fetch origin "$base_branch" --quiet 2>/dev/null || true
 	_merged_sha="$(git rev-parse --verify "origin/$base_branch^{commit}" 2>/dev/null || echo "$tip_sha")"
 	_autopr_state_final="merged"
 	_autopr_state_merged_sha="$_merged_sha"
@@ -1974,8 +2051,8 @@ _autopr_exclude_tracker_ops() {
 # the remote target.
 _autopr_cleanup_outside_trunk() {
 	local branch="$1" base="$2" remote="$3" unmerged
-	if ! git fetch --prune "$remote" --quiet; then
-		echo "⚠️  Could not fetch $remote; nothing cleaned up."
+	if ! git_net fetch --prune "$remote" --quiet; then
+		echo "⚠️  Could not fetch $remote ($GIT_NET_WHY); nothing cleaned up."
 		return 0
 	fi
 	if [[ "$(git branch --show-current)" == "$branch" ]]; then
@@ -1986,7 +2063,7 @@ _autopr_cleanup_outside_trunk() {
 	fi
 	if git rev-parse --quiet --verify "refs/heads/$base" >/dev/null &&
 		[[ "$(git branch --show-current)" != "$base" ]]; then
-		git fetch "$remote" "$base:$base" --quiet 2>/dev/null ||
+		git_net fetch "$remote" "$base:$base" --quiet 2>/dev/null ||
 			echo "ℹ️  Local $base was not fast-forwarded to $remote/$base (it has diverged)."
 	fi
 	if git merge-base --is-ancestor "$branch" "$remote/$base" 2>/dev/null; then
@@ -2582,7 +2659,7 @@ do_pr() {
 	# Without this, do_merge discovers the divergence reactively and must
 	# rebase + force-push + re-poll CI, wasting time and risking failures.
 	if [[ -n "${BASE_SHA_BEFORE_PUSH:-}" ]]; then
-		git fetch origin "$BASE_BRANCH" --quiet 2>/dev/null || true
+		git_net fetch origin "$BASE_BRANCH" --quiet 2>/dev/null || true
 		local new_base_sha
 		new_base_sha=$(git rev-parse --verify "origin/$BASE_BRANCH^{commit}" 2>/dev/null || true)
 		if [[ -n "$new_base_sha" && "$BASE_SHA_BEFORE_PUSH" != "$new_base_sha" ]]; then
@@ -2664,7 +2741,7 @@ do_pr() {
 	# of origin/<base> after the merge: the merged tip is fetched for the
 	# sentinel and the discussion (best-effort; falls back to LOCAL_SHA).
 	local _merged_sha="$LOCAL_SHA"
-	git fetch origin "$BASE_BRANCH" --quiet 2>/dev/null || true
+	git_net fetch origin "$BASE_BRANCH" --quiet 2>/dev/null || true
 	_merged_sha="$(git rev-parse --verify "origin/$BASE_BRANCH^{commit}" 2>/dev/null || echo "$LOCAL_SHA")"
 	_autopr_state_final="merged"
 	_autopr_state_merged_sha="$_merged_sha"
@@ -2736,8 +2813,8 @@ cleanup_local() {
 			# does not exist". What actually accumulates is the stale
 			# remote-tracking ref: `git pull` does not prune and fetch.prune is
 			# unset, so one is left behind per merge, forever.
-			git fetch --prune "$remote" --quiet ||
-				echo "⚠️  Could not prune stale remote-tracking refs"
+			git_net fetch --prune "$remote" --quiet ||
+				echo "⚠️  Could not prune stale remote-tracking refs ($GIT_NET_WHY)"
 			return 0
 		fi
 
@@ -3022,6 +3099,11 @@ help | --help | -h)
 	echo "                          there, and exits 0 once the pull request is open"
 	echo "                          (non-zero only when that one CI poll did not pass)."
 	echo "  CI_TIMEOUT_SECONDS      CI polling timeout (default: 2400)"
+	echo "  HG_GIT_NET_TIMEOUT      Seconds one fetch made to look at the remote may take"
+	echo "                          (default: 30). A fetch that gets no answer ends there."
+	echo "  HG_CI_NETWORK           Set to none when the run has no network: those fetches"
+	echo "                          are then not tried. list and status say their view may"
+	echo "                          be out of date, and prune keeps what it could not check."
 	echo "  AUTO_PR_SIMULATE_OUTAGE Set to 1 to simulate remote outage (for testing)"
 	echo ""
 	echo "vPR (Virtual PR) Workflow:"

@@ -288,6 +288,32 @@ def test_the_ref_is_read_as_it_stands_when_the_fetch_fails_or_is_declined(
     assert forge.ask(capsys, monkeypatch)[0] == 3
 
 
+def test_a_run_told_it_has_no_network_reads_the_ref_as_it_stands(
+        forge: Forge, capsys, monkeypatch) -> None:
+    """``HG_CI_NETWORK=none`` is how a pipeline step is told. The fetch would wait its
+    whole limit on a remote that does not answer, twice for each ``auto-pr`` run."""
+    forge.verdict(forge.first, "test-all-packages")
+    forge.branch()
+    forge.commit("a change", {"src/a.py": "A = 2\n"})
+    fetches: list[tuple[str, ...]] = []
+    real = gate._git
+
+    def watched(root: Path, *args: str, **kwargs: object):
+        if args[:1] == ("fetch",):
+            fetches.append(args)
+        return real(root, *args, **kwargs)
+
+    monkeypatch.setattr(gate, "_git", watched)
+    monkeypatch.setenv("HG_CI_NETWORK", "none")
+    rc, said = forge.ask(capsys, monkeypatch)
+    assert (rc, said) == (0, "scheduled gate: NOT KNOWN (no origin/badges); not blocking")
+    assert fetches == []
+    monkeypatch.setenv("HG_CI_NETWORK", "outbound")
+    assert forge.ask(capsys, monkeypatch)[0] == 3 and len(fetches) == 1, "any other value fetches"
+    monkeypatch.delenv("HG_CI_NETWORK")
+    assert forge.ask(capsys, monkeypatch)[0] == 3 and len(fetches) == 2
+
+
 def test_outside_a_repository_and_on_a_surprise_it_is_not_known(
         forge: Forge, capsys, monkeypatch, tmp_path: Path) -> None:
     elsewhere = tmp_path / "elsewhere"

@@ -14,6 +14,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 ### Development tools and CI
 
+- **`auto-pr` no longer waits on a remote that does not answer.** Each fetch it makes to look at the remote ends after `HG_GIT_NET_TIMEOUT` seconds (30 unless set) and is not tried when `HG_CI_NETWORK=none`; the queue commands fetch each base branch once, not once per entry. When a base was not fetched, `prune` keeps every entry it could not check, and `list` and `status` say their view may be out of date. `scheduled-gate` skips its fetch on the same setting.
 - **No test's `git` reaches the network.** The test session allows git local paths only, so a script under test that fetches from a real-looking `origin` fails at once instead of connecting. With the internet cut, nine such tests waited on the connection and two ran past their time limit.
 - `prepare-release --resume` no longer ends with an error after its work is done: the closing summary read a name only a skipped step set.
 - **The merge and release scripts talk to GitHub alone.** `auto-pr`, `merge-pr`, `ci-debug`, `list-my-prs`, `contribute` and `prepare-release` refuse an `origin` that is not a github.com repository before any request or push; a remote they did not recognise used to be addressed as a Codeberg repository, with the token. `HG_GITHUB_TOKEN` is the only credential read (`FORGEJO_TOKEN` and `FORGEJO_USER` no longer are), and the Forgejo and AGit code paths are removed.

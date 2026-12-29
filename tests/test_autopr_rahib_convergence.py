@@ -871,6 +871,8 @@ def _run_post_merge_tail(repo: Path, *, wrapped: bool) -> tuple[int, str]:
         f"trap '_ec=$?; echo \"SENTINEL $_autopr_state_final $_ec\"' EXIT\n"
         # cleanup_local asks whether the base is dev or main (pr-target.sh).
         f"source {str(REPO_ROOT / 'scripts' / 'lib' / 'pr-target.sh')!r}\n"
+        # ... and prunes through the bounded fetch (git-net.sh).
+        f"source {str(REPO_ROOT / 'scripts' / 'lib' / 'git-net.sh')!r}\n"
         f"{body}\n"
         f'_autopr_state_final="merged"\n'
         f"{call}\n"
