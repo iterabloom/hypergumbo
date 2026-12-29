@@ -6,6 +6,7 @@
 # Sourced by scripts/auto-pr and scripts/merge-pr (through lib/forgejo-api.sh).
 # A file of its own so that a test which runs one function of those scripts in
 # isolation can load this and nothing else.
+# A governance file, like the scripts that depend on it (AGENTS.md, CODEOWNERS).
 #
 # WHY IT EXISTS. The pull-request scripts fetch from the remote to LOOK before
 # they act: is this queued change merged, has the base moved, what is the merged
