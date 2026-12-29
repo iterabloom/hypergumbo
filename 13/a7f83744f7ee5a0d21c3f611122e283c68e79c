@@ -1,0 +1,20 @@
+Original commit body from 014480c47dd6eb4aaeff3c8037e8c034ef6a129a:
+
+Two commits for the self-hosted merge scripts. Nothing is installed by this change.
+
+**`scripts/homelab/hg-approve <branch>`**, run in the owner's clone:
+
+- fetches the branch and `dev` as they are at that moment, into refs of its own that it removes again;
+- marks the files `dev`'s `CODEOWNERS` gives an owner (read with the worker's own reader) and shows their diff; `--all` shows the whole diff;
+- says what the worker last reported for the branch, and calls it out when that report lists other files than the ones shown;
+- asks at a terminal and takes only `y` or `yes`;
+- pushes nothing if `dev` or the branch moved while the diff was being read;
+- pushes `refs/approvals/<commit>` and fails when the remote did not record the approval.
+
+An approval is of the change as it stands when it is pushed. The command shows the diff and pushes the approval against the same two commits, or pushes nothing. The worker's held-for-approval result now names the command.
+
+**Shared state.** The hooks run as whichever account pushed; the worker and the cleanup as another. `post-receive`, the worker and the cleanup now make what they create usable by the group and by nobody else. Before, the first account to push made the queue a directory the next could not add to.
+
+Evidence: 443 tests in the four test files; each of 17 deliberate breaks of the new behaviour failed a test; `scripts/prepr` DONE.
+
+Not shown: two real accounts writing one state directory (the test runs as one account under a restrictive default and checks the permissions that result).
