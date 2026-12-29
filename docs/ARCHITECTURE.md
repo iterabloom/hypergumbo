@@ -483,6 +483,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `audit-stale-timestamps` | Audit embedded timestamps in agent state files vs filesystem mtimes. |
 | `backfill-training-data-cohort-tags.py` | Backfill cohort metadata for v0 training corpus entries. |
 | `bakeoff-map` | bakeoff-map - Chronicle and map hypergumbo bakeoff artifacts. |
+| `build-ci-cache` | Build the per-PR pipeline's package cache: scripts/build-ci-cache <dir> |
 | `build-reading-sheet` | Write the reading sheet for a review of hypergumbo's I/O allowlist: one table row per entry. |
 | `build-scip-proto` | Regenerate packages/hypergumbo-core/src/hypergumbo_core/scip/_generated/scip_pb2.py |
 | `build_combined_trend.py` | Build the cross-tranche combined trend report covering ALL completed dogfooding tranches. |
@@ -518,6 +519,8 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `check-self-tree-validation` | Full-suite self-tree validation ratchet gate (WI-jigup). |
 | `check-symbol-kind-drift` | Pre-commit lint: ``*KIND*`` sets in packages/ must be subsets of the |
 | `check-test-only-reachability` | WI-ratuv gate: a production function or method reachable only from test modules. |
+| `ci-cache-check` | The pipeline's cache-check step: is a package cache mounted, and may this run use it? |
+| `ci-step-env` | shellcheck shell=sh |
 | `ci-step-gate` | Let a memory-hungry CI step run beside the others where the machine has |
 | `citation_gate_tests.py` | Tests reachable from a changed file by a STRING literal, for smart-test. |
 | `compare-survey-fingerprints.py` | Diff ``Symbol.fingerprint`` across two surveys of the same tree. |
@@ -1175,8 +1178,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 1f2f556bddfc
-  commit_count: 12344
+  commit: a02f5c5458f5
+  commit_count: 12374
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
