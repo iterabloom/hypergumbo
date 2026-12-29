@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The homelab repository's hooks, worker and cleanup: the modules they share.
+
+The scripts beside this package (``pre-receive``, ``post-receive``, ``worker``,
+``cleanup``, ``run-exec``) are what a machine installs; each is a few lines that
+call into here. Standard library only: the machine that holds the repository
+installs nothing for them.
+
+Where each rule lives:
+
+* :mod:`hglab.policy`      who may push which ref (the ``pre-receive`` guard)
+* :mod:`hglab.hooks`       the two hooks: refuse, and enqueue
+* :mod:`hglab.jobqueue`    the queue between the hook and the worker
+* :mod:`hglab.codeowners`  which changed files need the owner's approval
+* :mod:`hglab.worker`      test a branch, then move the trunk or say why not
+* :mod:`hglab.execrun`     the one ``woodpecker exec`` invocation, and its result
+* :mod:`hglab.cleanup`     the daily removal of old refs
+* :mod:`hglab.config`      the machine's settings
+"""

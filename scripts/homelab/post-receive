@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Record what a push brought, for the worker, and return at once.
+
+Installed as the bare repository's hooks/post-receive. What it records: hglab/hooks.py."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent))
+
+from hglab import hooks
+from hglab.config import load
+
+if __name__ == "__main__":
+    sys.exit(hooks.post_receive(load(), sys.stdin.buffer, dict(os.environ)))
