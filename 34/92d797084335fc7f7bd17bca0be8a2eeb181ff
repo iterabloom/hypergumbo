@@ -1,0 +1,13 @@
+Original commit body from 16cbb434344056153af38631776e791af7b08f08:
+
+What a third pass of the independent review found in the fixes that followed its second, each fixed with a test. Still nothing is installed by this change.
+
+- **An approval is of the change the owner was shown.** The worker keeps what it reported for each commit it held for approval. An approval of a reported commit counts only if the change the commit makes when the approval is pushed is the change of every report of it. Before, a commit stacked on an unmerged fix and undoing it could be approved, after the fix had merged, from a report that listed one file, and the approval then covered the revert too. The push now tells the owner what was recorded and which files it covers, or why the approval does not count.
+- **Spending.** It keeps the record its approval was counted by (the ref may have gone since), and "before the spending" is the order of the records, never a comparison of clock times.
+- **Leftovers.** The removal no longer recurses in step with the depth (a tree 1,500 levels deep stopped it, and then every later cleanup); a clone root nobody may list is removed; nothing outside the work directory is ever removed.
+- **Cleanup** leaves an approval alone for an hour after it was pushed or first seen, so it cannot remove one whose record is a moment behind its ref.
+- A runner's result ref is resolved once, then sized and read. The worker refuses to serve a repository that does not check the objects it is pushed (`receive.fsckObjects`).
+
+Evidence: 412 tests in the three test files; each of 65 deliberate breaks of a guarded behaviour failed at least one test; `scripts/prepr` DONE.
+
+Not closed, by its nature: an approval of a commit the worker has not reported is of the change as it stands at the push (the push's own message lists it). These fixes were tested, not reviewed again.
