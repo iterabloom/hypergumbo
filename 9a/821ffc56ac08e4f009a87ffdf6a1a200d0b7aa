@@ -1,0 +1,12 @@
+Original commit body from 4ffaae7d3505c482da3a8592c190bd8ae96b9ad0:
+
+Follow-up to the package cache: a cache built as merged would have failed every editable install.
+
+hatchling asks for a package named `editables` when it builds an editable install (PEP 660's `get_requires_for_build_editable`). pip installs it into the isolated build environment and no resolution report names it, so nothing pinned it and no cache held it. Shown with pip 26.3.1 against a directory of downloaded files and no index: without `editables` the install stops at "No matching distribution found for editables~=0.3"; with it the install completes.
+
+- The constraints generator names what each build backend asks for in an editable build, and stops on a backend it does not know. `.ci/constraints.txt` gains `editables`; the hash list gains its two files.
+- `scripts/build-ci-cache` now proves a fresh cache is enough before putting it in place: each distinct install line of the pipeline is resolved with `pip install --dry-run --ignore-installed`, no index, the fresh cache the one place to look. A line that does not resolve stops the build and leaves the cache in place untouched. Tried with real pip: refused without the file, passed with it.
+
+Runs with no cache mounted are unchanged apart from the one added pin.
+
+Local evidence: `scripts/prepr` DONE; 140 tests in the two test files. Not run anywhere yet: `scripts/build-ci-cache` as a whole against PyPI (it needs Python 3.11 and Docker).
