@@ -1,0 +1,21 @@
+- op: create  # 3c63
+  at: '2026-12-29T00:31:24Z'  # 3c63
+  by: agent  # 3c63
+  actor: jgstern_agent  # 3c63
+  clock: 1  # 3c63
+  nonce: 3c63  # 3c63
+  data:  # 3c63
+    kind: work_item  # 3c63
+    title: "The homelab worker runs the scip-java and installed-backends workflows before a merge, offline too, from pinned and cached toolchains"  # 3c63
+    status: todo_hard  # 3c63
+    priority: 3  # 3c63
+    parent:  # 3c63
+    tags:  # 3c63
+    - ci_infrastructure  # 3c63
+    - homelab_ci  # 3c63
+    isbefore: []  # 3c63
+    duplicate_of: []  # 3c63
+    not_duplicate_of: []  # 3c63
+    pr_ref:  # 3c63
+    description: "The later step the owner kept open on 2026-12-28, when choosing how the homelab-CI plan handles the two workflows that run on pull requests by path (.woodpecker/scip-java.yml and .woodpecker/installed-backends.yml). Plan: ~/hypergumbo_lab_notebook/homelab_ci_offline_plan_12112026_1619.md, section 7. Filed, not queued. It follows the plan's steps 2 to 4.\n\nWHERE THINGS STAND WITHOUT THIS ITEM. The homelab worker merges on woodpecker.yml alone; the sync job (step 4, WI-tapus) runs those two workflows before it publishes, whenever their paths changed since the last sync. So a break in one of them is caught after the change is in the homelab dev, not before, and it holds publishing back until it is fixed, reverted or waived.\n\nWHAT. Give those two workflows the guarantee the main pipeline has: run by the worker, before the merge, offline too.\n1. Pin and cache what they download, as step 2 (WI-tomum) does for PyPI: Maven (they take it from apt today), the coursier launcher (pinned by checksum today, fetched from GitHub), scip-java at its pinned version with the Maven artifacts coursier resolves for it, whatever Maven fetches while the recording check builds its sample projects, the backends the installed-backends check installs, and their pip installs (which use no constraints file today: WI-taboz).\n2. The worker runs each of the two files with exec when a branch touches its paths (the path lists are read from the workflow files on dev), under the same rules as the main pipeline: pipeline file from dev, the changed-files list never empty, no green without the workflow's own check step.\n3. The sync job's run of them stays as the backstop, or is dropped once (2) is shown; the owner says which.\nNOT CHECKED: what the recording check and the installed-backends check download while they run (read from the two workflow files only: apt, pip, one curl, one coursier bootstrap); whether every backend the installed-backends check installs can be cached at a fixed version.\nRELATED: WI-taboz (the scip-java pipeline installs with no constraints file) is the pinning half for that one workflow and can be done inside this item or before it.\n\nCLOSE WHEN: with the machine's internet cut, the worker runs each of the two workflows on a branch that touches its paths and both pass; a branch that breaks the scip-java recording is refused BEFORE it reaches the homelab dev, online and offline (shown); and the plan and the sync job's item say what became of the sync-time run."  # 3c63
+    fields: {}  # 3c63
