@@ -617,8 +617,9 @@ def branch_ending(config: Config, entry: dict[str, Any]) -> Outcome:
         write_awaiting(config, waiting)
         return Outcome("awaiting-approval",
                        f"green, and it changes {len(needs)} file(s) the owner approves "
-                       f"({needs[0]}{', ...' if len(needs) > 1 else ''}): push "
-                       f"refs/approvals/{tip} with the owner's key",
+                       f"({needs[0]}{', ...' if len(needs) > 1 else ''}): the owner runs "
+                       f"scripts/homelab/hg-approve {branch} (it pushes "
+                       f"refs/approvals/{tip} with the owner's key)",
                        {**ran, "record": {**ran["record"], "needs": needs}, "needs": needs})
     outcome = move_trunk(config, branch, tip, trunk_at, run, approval)
     outcome.data.update(ran)

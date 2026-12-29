@@ -2,7 +2,8 @@
 """The homelab repository's hooks, worker and cleanup: the modules they share.
 
 The scripts beside this package (``pre-receive``, ``post-receive``, ``worker``,
-``cleanup``, ``run-exec``) are what a machine installs; each is a few lines that
+``cleanup``, ``run-exec``) are what a machine installs, and ``hg-approve`` is what the
+owner runs in a clone; each is a few lines that
 call into here. Standard library only: the machine that holds the repository
 installs nothing for them.
 
@@ -14,6 +15,8 @@ Where each rule lives:
 * :mod:`hglab.codeowners`  which changed files need the owner's approval
 * :mod:`hglab.worker`      test a branch, then move the trunk or say why not
 * :mod:`hglab.execrun`     the one ``woodpecker exec`` invocation, and its result
+* :mod:`hglab.approvals`   what an approval is of, when it counts, how it is spent
+* :mod:`hglab.approve`     ``hg-approve``: the owner sees the diff, answers, and pushes
 * :mod:`hglab.cleanup`     the daily removal of old refs
 * :mod:`hglab.config`      the machine's settings
 """
