@@ -1,0 +1,17 @@
+Original commit body from edfbbc9d05524762aaad2c073f2e5bd76e29a00e:
+
+The pull-request scripts fetch from the remote to look before they act: is this queued change merged, has the base moved, what is the merged tip. Made with plain `git fetch`, each such look waits as long as the network makes it wait. With the internet cut and packets dropped that is minutes, and `auto-pr prune`, `list` and `status` made one fetch per queue entry.
+
+**What changes**
+
+- **A fetch ends.** `git_net` (new, `scripts/lib/git-net.sh`) runs git under a bound: `HG_GIT_NET_TIMEOUT` seconds, 30 unless set. At the bound everything git started ends with it. Every `git fetch` in `auto-pr` and `scripts/lib/forgejo-api.sh` goes through it (nine sites), and a test fails on a plain one added later.
+- **A run told it has no network does not try.** With `HG_CI_NETWORK=none` git is not started. `scheduled-gate` skips its own (already bounded) fetch on the same setting and reads the verdict ref as it stands.
+- **One fetch per base branch** for the queue commands, however many entries name it.
+- **`prune` keeps what it could not check.** An entry whose commit is not in the clone is dropped only after a fetch of its base that worked still did not bring it. When the base was not fetched (not tried, no answer, refused), the entry is kept, in its place in the queue, and the output says how many. An entry whose content is in the base as last fetched is still dropped: that is shown, not assumed.
+- **`list` and `status` say when their view may be out of date:** which base was not fetched and why, and that merged-or-not is judged against the base as last fetched. `list` marks an unchecked entry.
+
+**Tests.** `tests/test_autopr_bounded_fetch.py` drives the real scripts against a stand-in `ssh`: one that never answers, one that refuses, one that answers from a bare repository on disk. Nothing leaves the machine. 35 new tests (34 in that file, one for the gate); each of 16 deliberate breaks of the new behaviour failed at least one. `scripts/prepr` DONE.
+
+**Not changed:** the pulls after a merge (`git pull` in `auto-pr` and `merge-pr`) and the push itself. A pull writes the work tree and the bound ends git where it stands, and a push is what the run exists to do.
+
+Governance files touched: `scripts/auto-pr`, `scripts/lib/forgejo-api.sh` (approved by the owner for this change).
