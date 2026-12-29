@@ -233,3 +233,10 @@
   clock: 29  # 541d
   nonce: 541d  # 541d
   message: "2026-12-28: wording made general where this description spoke of the branch's protection settings on GitHub. Those details are kept in the plan (a notebook), by the owner's word, not in the tracker. No change to what the step does."  # 541d
+- op: discuss  # 402e
+  at: '2026-12-29T01:52:27Z'  # 402e
+  by: agent  # 402e
+  actor: jgstern_agent  # 402e
+  clock: 30  # 402e
+  nonce: 402e  # 402e
+  message: "2026-12-29: WI-hajif is done (PR #2890). What it changes for this step: once origin is no longer a github.com repository, auto-pr, merge-pr, ci-debug, list-my-prs, contribute and prepare-release all stop at their first forge call with \"The remote '<url>' is not a github.com repository\" (auto-pr records the terminal state refused_remote_not_github), and nothing is pushed, asked or queued. That is the loud failure this step was promised; no script falls through to another forge any more, and no environment variable gets past it (the test hook admits a local path only).\n\nSo this step has to give the scripts the GitHub remote by name. The places that read origin today, all in or behind scripts/lib/forgejo-api.sh: detect_forge_backend (default remote origin), detect_api_base (reads origin's URL for the repository slug), auto-pr's push_remote=\"origin\" in do_pr and flush_queue and its --force-with-lease push after a rebase, contribute's ORIGIN_URL / UPSTREAM_URL pair, and prepare-release's forge-check block before step 2. api_call needs no change: it checks the address it is given, not the remote. The stop hook's detect_api_base call already degrades quietly on a refusal.\n\nAlso gone with WI-hajif, which this item's description may still count on: the forge library's own rebase with its tracker-data copy and restore (it lived in the Forgejo merge), and the terminal states failed_repush and test_desync_fallback_ok."  # 402e
