@@ -72,7 +72,7 @@ from pathlib import Path
 from typing import Any
 
 from . import approvals, codeowners, gitio, hooks, jobqueue, pathglob
-from .config import Config, load
+from .config import Config, load, share_state
 from .execrun import RunResult, exec_arguments
 
 PIPELINE = ".woodpecker/woodpecker.yml"
@@ -713,6 +713,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--interval", type=float, default=5.0,
                         help="seconds between looks at the queue (default: 5)")
     args = parser.parse_args(argv)
+    share_state()
     config = load()
     if gitio.run(config.repo, "config", "--bool", "receive.fsckObjects").stdout.strip() != "true":
         # Without it git takes a malformed commit, the worker can merge it, and a forge

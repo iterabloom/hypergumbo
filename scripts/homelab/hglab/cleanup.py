@@ -29,7 +29,7 @@ import sys
 import time
 
 from . import approvals, gitio, hooks, jobqueue, worker
-from .config import Config, load
+from .config import Config, load, share_state
 
 DAY = 86400.0
 #: How long an approval is left alone after it was pushed, or first seen with no record.
@@ -83,6 +83,7 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    share_state()
     removed = run(load())
     for ref in removed:
         print(f"removed {ref}")

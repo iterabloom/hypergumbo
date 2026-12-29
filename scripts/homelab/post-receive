@@ -10,7 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent))
 
 from hglab import hooks
-from hglab.config import load
+from hglab.config import load, share_state
 
 if __name__ == "__main__":
+    share_state()
     sys.exit(hooks.post_receive(load(), sys.stdin.buffer, dict(os.environ)))
