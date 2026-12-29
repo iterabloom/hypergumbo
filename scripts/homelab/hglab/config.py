@@ -20,7 +20,11 @@ default, listed on :class:`Config`)::
     }
 
 ``state_dir`` is written by the hooks, which run as whichever account pushed, and by
-the worker; ``work_dir`` by the worker alone.
+the worker and the cleanup; ``work_dir`` by the worker alone. Each of those scripts
+calls :func:`share_state` first, so what it creates there can be used by the others
+through the directory's group and by nobody else. The machine gives ``state_dir`` a
+group all those accounts are in, and the set-group-id bit, so that what is created in
+it belongs to that group.
 """
 
 from __future__ import annotations
@@ -65,7 +69,8 @@ class Config:
     #: The command that runs one pipeline and writes its result (``run-exec``).
     run_command: tuple[str, ...] = ()
     #: The scheduled-run gate, run in a clone. ``{tip}`` and ``{trunk}`` are filled in.
-    #: Empty means dev's own ``scripts/scheduled-gate``.
+    #: Empty means the ``scripts/scheduled-gate`` installed beside these scripts, never
+    #: the copy in the repository being served.
     gate_command: tuple[str, ...] = ()
     #: Tells whether the internet is up: exit 0 when it is. Empty means "not asked",
     #: and a run is then never told it has no network.
@@ -131,6 +136,22 @@ def from_dict(data: dict[str, Any]) -> Config:
         if not _PUSHER_ID.match(pusher) or pusher in RESERVED_IDS:
             raise ConfigError(f"pusher id {pusher!r} cannot name a ref namespace")
     return Config(**values)
+
+
+#: What a script that writes the state leaves off the permissions of what it creates:
+#: nothing for the owner and the group, everything for anyone else.
+SHARED_UMASK = 0o007
+
+
+def share_state() -> None:
+    """Make what this process creates usable by its group, and by nobody else.
+
+    The queue, the records and the lock are created by whichever of several accounts
+    gets there first and used by all of them. With an account's own default, the first
+    to push makes the queue a directory the next cannot add to, and its push then ends
+    in an error after git has taken it.
+    """
+    os.umask(SHARED_UMASK)
 
 
 def load(path: str | os.PathLike[str] | None = None) -> Config:

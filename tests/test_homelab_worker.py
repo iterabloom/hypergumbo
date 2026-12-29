@@ -1454,6 +1454,51 @@ def test_the_worker_will_not_serve_a_repository_that_takes_malformed_objects(
     assert lab.dev() == before and len(lab.queue()) == 1
 
 
+def _not_shared(state: Path) -> list[str]:
+    """Everything under the state directory that the accounts' group cannot use, or
+    that anyone else can."""
+    wrong = []
+    for path in sorted(state.rglob("*")):
+        mode = path.stat().st_mode & 0o777
+        need = 0o070 if path.is_dir() else 0o060
+        if mode & need != need or mode & 0o007:
+            wrong.append(f"{path.relative_to(state)} {mode:o}")
+    return wrong
+
+
+def test_what_the_scripts_write_is_shared_by_the_accounts_that_push(lab: Lab,
+                                                                  agent: Clone) -> None:
+    """The hooks run as whichever account pushed, the worker and the cleanup as another.
+    Each writes files the others must append to, replace or lock. Left to an account's
+    own default, the first account to push would make the queue a directory the second
+    cannot add to."""
+    owner = lab.clone("owner")
+    before = os.umask(0o077)       # the least any account's own default would share
+    try:
+        tip = agent.work("feat/gov", GOVERNED)
+        assert _script(lab, "worker", "--once").returncode == 0
+        assert owner.approve(tip).returncode == 0
+        assert _script(lab, "worker", "--once").returncode == 0
+        assert _script(lab, "cleanup").returncode == 0
+    finally:
+        os.umask(before)
+    assert lab.dev() == tip
+    written = {path.name for path in lab.state.rglob("*")}
+    assert {"approvals.jsonl", "approvals-used.jsonl", "approval-reports.jsonl",
+            "worker.lock"} <= written
+    assert _not_shared(lab.state) == []
+
+
+def test_the_scripts_share_what_they_write_and_nothing_more() -> None:
+    before = os.umask(0o022)
+    try:
+        lab_config.share_state()
+        now = os.umask(before)
+    finally:
+        os.umask(before)
+    assert now == 0o007
+
+
 def test_there_is_one_worker(lab: Lab, agent: Clone) -> None:
     before = lab.dev()
     agent.work("feat/x", CODE)
