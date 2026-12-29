@@ -61,6 +61,32 @@ def _hg_discover_analyzers_before_any_test() -> None:
     ensure_discovered()
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _hg_git_stays_off_the_network() -> Iterator[None]:
+    """No ``git`` a test starts reaches the network: local paths only.
+
+    Many tests run a script in a throwaway repository whose ``origin`` is a real
+    URL, because the script reads the URL. Each ``git fetch origin`` such a script
+    makes is then a connection to the real host. With the network up it is refused
+    in a fraction of a second and nothing shows; with the network cut and packets
+    dropped it waits for minutes, so a test with a time limit fails and one without
+    passes late. A pipeline run with no network showed both.
+
+    ``GIT_ALLOW_PROTOCOL=file`` makes git refuse every transport but a path on disk,
+    at once, in every subprocess that inherits this environment. A script sees the
+    failure it saw before: the fetch did not work. A test that means to use the
+    network through git sets the variable itself.
+    ``tests/test_git_stays_off_the_network.py`` proves it is needed and works.
+    """
+    before = os.environ.get("GIT_ALLOW_PROTOCOL")
+    os.environ["GIT_ALLOW_PROTOCOL"] = "file"
+    yield
+    if before is None:
+        os.environ.pop("GIT_ALLOW_PROTOCOL", None)
+    else:
+        os.environ["GIT_ALLOW_PROTOCOL"] = before
+
+
 @pytest.fixture(autouse=True)
 def _hg_environment_restored_after_test() -> Iterator[None]:
     """Hand the next test the environment this one was given (WI-holuj).

@@ -34,6 +34,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import _forge_github_harness as H
@@ -155,3 +156,78 @@ class TestShadowDirectoryIsRemoved:
             "; import os; assert os.path.islink(os.path.join(H._gh_free_path(), 'git'))",
         )
         assert not shadow.parent.exists()
+
+
+class TestGitCannotReachTheNetwork:
+    """A harnessed script's ``git`` is the real one, and the throwaway repo's origin is
+    a real URL (``https://github.com/test/repo.git``): backend detection reads it.
+
+    Left as it is, every ``git fetch origin`` a script makes is a connection to the
+    real github.com. With the internet up it is refused in a fraction of a second, so
+    nothing shows. With the internet cut and packets dropped, the connection waits
+    for minutes: a test with a 90 second limit fails, and one that stays under its
+    limit passes a minute late. Both were seen in a pipeline run with no network.
+
+    So the harness lets git use local paths and nothing else. The failure a script
+    sees is the one it saw before (the fetch did not work), at once and everywhere.
+    """
+
+    COMMANDS = (
+        "git fetch origin dev --quiet",
+        "git ls-remote origin",
+        "git push origin HEAD:refs/heads/x",
+        "git pull origin dev",
+    )
+
+    def test_no_git_command_of_a_harnessed_script_connects(self, tmp_path: Path) -> None:
+        repo = H.fake_repo(tmp_path, "https://github.com/test/repo.git")
+        listener = H.Listener()
+        try:
+            for command in self.COMMANDS:
+                started = time.monotonic()
+                done, _ = H.run_lib(repo, f'{command}; echo "rc=$?"',
+                                    env=listener.as_gits_proxy())
+                took = time.monotonic() - started
+                assert "rc=0" not in done.stdout, f"{command}: {done.stdout}{done.stderr}"
+                assert "rc=" in done.stdout
+                assert took < 20, f"{command} took {took:.0f}s"
+        finally:
+            listener.close()
+        assert listener.hits == [], (
+            f"a harnessed script's git made {len(listener.hits)} connection(s): "
+            f"{listener.hits[:3]}")
+
+    def test_the_listener_does_see_a_git_that_is_not_harnessed(self, tmp_path: Path) -> None:
+        """Without this the test above would pass with a listener nothing can reach."""
+        repo = H.fake_repo(tmp_path, "https://github.com/test/repo.git")
+        listener = H.Listener()
+        try:
+            env = {**os.environ, **listener.as_gits_proxy(), "GIT_TERMINAL_PROMPT": "0"}
+            env.pop("GIT_ALLOW_PROTOCOL", None)
+            done = subprocess.run(["git", "ls-remote", "origin"], cwd=repo, env=env,
+                                  capture_output=True, text=True, timeout=60)
+        finally:
+            listener.close()
+        assert done.returncode != 0
+        assert len(listener.hits) == 1 and b"github.com" in listener.hits[0]
+
+    def test_an_ssh_origin_is_refused_without_starting_ssh(self, tmp_path: Path) -> None:
+        repo = H.fake_repo(tmp_path, "git@github.com:test/repo.git")
+        bindir = H.bindir_with_fakes(tmp_path)
+        ran = tmp_path / "ssh-ran"
+        (bindir / "ssh").write_text(f"#!/bin/sh\necho ran > {ran}\nexit 255\n")
+        (bindir / "ssh").chmod(0o755)
+        done, _ = H.run_lib(repo, 'git fetch origin dev; echo "rc=$?"', bindir=bindir)
+        assert "rc=0" not in done.stdout and "rc=" in done.stdout
+        assert not ran.exists(), "git started ssh for a harnessed script"
+
+    def test_a_local_remote_still_works(self, tmp_path: Path) -> None:
+        """Tests that give the repo a bare repository on disk as its remote keep it."""
+        bare = tmp_path / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "dev", str(bare)], check=True)
+        repo = H.fake_repo(tmp_path, str(bare))
+        done, _ = H.run_lib(
+            repo, 'git push --quiet origin dev && git fetch --quiet origin dev; echo "rc=$?"')
+        assert "rc=0" in done.stdout, done.stdout + done.stderr
+        assert subprocess.run(["git", "rev-parse", "refs/remotes/origin/dev"], cwd=repo,
+                              capture_output=True, text=True).stdout.strip()
