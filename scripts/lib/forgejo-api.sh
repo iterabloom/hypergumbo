@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # ------------------------------------------------------------------
-# forgejo-api.sh: Shared library for Forgejo/Gitea API interactions
+# forgejo-api.sh: the forge library. It talks to GitHub's REST API and to
+# nothing else (detect_forge_backend refuses any other remote). The file's
+# name is older than that rule and is what every caller sources.
 #
 # Sourceable by auto-pr, ci-debug, contribute, list-my-prs, and merge-pr.
 # Provides: environment loading, API calls with JSON safety,
@@ -21,12 +23,10 @@
 [[ -n "${_FORGEJO_API_LOADED:-}" ]] && return 0
 _FORGEJO_API_LOADED=1
 
-# Load the GitHub-backend implementations.  DORMANT: nothing in github-api.sh
-# runs unless FORGE_BACKEND=github (origin is github.com, or the
-# HYPERGUMBO_FORGE_BACKEND override forces it).  Sourced here so the callers'
-# single ``source forgejo-api.sh`` line is unchanged (this file is the
-# dispatcher).  Bash resolves function names at call time, so the two files may
-# reference each other's functions regardless of source order.
+# The merge, the branch delete, the CI log and the Woodpecker step reads live
+# in github-api.sh. It is sourced here so a caller's one ``source
+# forgejo-api.sh`` line gets both. Bash resolves function names at call time,
+# so the two files may call each other whatever the source order.
 # shellcheck source=scripts/lib/secret-args.sh
 source "${BASH_SOURCE[0]%/*}/secret-args.sh"
 # shellcheck source=scripts/lib/github-api.sh
@@ -60,43 +60,74 @@ else
 fi
 
 # ------------------------------------------------------------------
+# _forge_url_for_display URL
+#   The URL with any ``user:password@`` removed. A remote's URL can hold a
+#   token, and this text goes to the terminal and into logs.
+# ------------------------------------------------------------------
+_forge_url_for_display() {
+	printf '%s\n' "$1" | sed -E 's#//[^/@]*@#//#'
+}
+
+# ------------------------------------------------------------------
+# _forge_url_is_github URL
+#   Whether the URL's HOST is github.com (or ssh.github.com, GitHub's SSH on
+#   port 443). The host is matched, not the string: a URL that merely
+#   contains "github.com" in a longer host name or in its path is not
+#   GitHub's.
+# ------------------------------------------------------------------
+_forge_url_is_github() {
+	[[ "$1" =~ ^(https?://([^/@]+@)?|ssh://([^/@]+@)?|[^/@:]+@)(ssh\.)?github\.com([:/]|$) ]]
+}
+
+# ------------------------------------------------------------------
 # detect_forge_backend [REMOTE_URL]
-#   Set FORGE_BACKEND ("github" or "forgejo").  The HYPERGUMBO_FORGE_BACKEND
-#   env var overrides (used by the forced-backend CI job + tests); otherwise a
-#   github.com origin → "github", anything else → "forgejo".  Since the
-#   GitHub migration, origin IS github.com, so "github" is the live backend
-#   and the forgejo arm is the dormant one (WI-hajif).
+#   These scripts talk to ONE forge, GitHub. Sets FORGE_BACKEND=github and
+#   returns 0 when the remote (default: origin) is a github.com repository.
+#   For any other remote it prints why, leaves FORGE_BACKEND empty and
+#   returns 1: no address is derived and no request is made to any host.
+#
+#   There is deliberately no second forge and no default address. A remote
+#   that is not GitHub's is somebody's private repository as far as these
+#   scripts can tell, and guessing a forge for it would send a credential,
+#   and a repository name cut from that remote's URL, to a third party.
+#
+#   HYPERGUMBO_FORGE_BACKEND=github is a TEST HOOK, and a narrow one: it
+#   lets a remote that is a LOCAL PATH (a bare repository in a temporary
+#   directory, behind a fake curl) count as GitHub. It does nothing for a
+#   remote on another host, which is refused with or without it: no variable
+#   can make these scripts address such a remote. Any other value is refused.
 # ------------------------------------------------------------------
 detect_forge_backend() {
 	local remote_url="${1:-$(git remote get-url origin 2>/dev/null)}"
-	if [[ -n "${HYPERGUMBO_FORGE_BACKEND:-}" ]]; then
-		FORGE_BACKEND="$HYPERGUMBO_FORGE_BACKEND"
-	elif [[ "$remote_url" == *"github.com"* ]]; then
-		FORGE_BACKEND="github"
-	else
-		FORGE_BACKEND="forgejo"
+	FORGE_BACKEND=""
+	if [[ -n "${HYPERGUMBO_FORGE_BACKEND:-}" && "$HYPERGUMBO_FORGE_BACKEND" != "github" ]]; then
+		echo "❌ HYPERGUMBO_FORGE_BACKEND='$HYPERGUMBO_FORGE_BACKEND': GitHub is the only forge these scripts talk to. Unset it." >&2
+		return 1
 	fi
+	if _forge_url_is_github "$remote_url"; then
+		FORGE_BACKEND="github"
+		return 0
+	fi
+	if [[ "${HYPERGUMBO_FORGE_BACKEND:-}" == "github" && ( "$remote_url" == /* || "$remote_url" == file:///* ) ]]; then
+		FORGE_BACKEND="github"
+		return 0
+	fi
+	echo "❌ The remote '$(_forge_url_for_display "${remote_url:-<none>}")' is not a github.com repository." >&2
+	echo "   These scripts talk to GitHub and to no other forge. Stopping here: no request was made to any host." >&2
+	return 1
 }
 
 # ------------------------------------------------------------------
 # resolve_forge_token
-#   Single source of truth for the API/push credential (C9): on the github
-#   backend HG_GITHUB_TOKEN wins, else FORGEJO_TOKEN.  Sets FORGE_TOKEN.
+#   The API and push credential: HG_GITHUB_TOKEN, and nothing else. Sets
+#   FORGE_TOKEN (empty when the variable is unset; the callers say so).
 # ------------------------------------------------------------------
 resolve_forge_token() {
-	if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-		# GitHub maintainer tooling uses a dedicated local PAT (HG_GITHUB_TOKEN,
-		# provisioned + documented in PR-D). Falls back to FORGEJO_TOKEN so an
-		# unset env stays dormant-safe rather than erroring while Codeberg is
-		# still origin.
-		FORGE_TOKEN="${HG_GITHUB_TOKEN:-${FORGEJO_TOKEN:-}}"
-	else
-		FORGE_TOKEN="${FORGEJO_TOKEN:-}"
-	fi
+	FORGE_TOKEN="${HG_GITHUB_TOKEN:-}"
 }
 
 # ------------------------------------------------------------------
-# load_env: Load .env, set REPO_ROOT / FORGEJO_USER / FORGEJO_TOKEN
+# load_env: Load .env (HG_GITHUB_TOKEN and the rest), set REPO_ROOT
 # ------------------------------------------------------------------
 load_env() {
 	REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || echo ".")"
@@ -109,72 +140,56 @@ load_env() {
 }
 
 # ------------------------------------------------------------------
-# detect_api_base: Set API_BASE and REPO_SLUG from git remote
+# detect_api_base: Set API_BASE and REPO_SLUG from origin's URL.
+#   Returns 1, with both left empty, when origin is not a github.com
+#   repository (detect_forge_backend says why). Under `set -e` a caller
+#   that calls it as a plain command stops there.
 # ------------------------------------------------------------------
 detect_api_base() {
 	local remote_url
-	remote_url="$(git remote get-url origin)"
+	remote_url="$(git remote get-url origin 2>/dev/null || true)"
+	API_BASE=""
+	REPO_SLUG=""
+	detect_forge_backend "$remote_url" || return 1
 	REPO_SLUG="$(echo "$remote_url" | sed 's/\.git$//' | awk -F'[:/]' '{print $(NF-1)"/"$NF}')"
-
-	detect_forge_backend "$remote_url"
-
-	if [[ "$FORGE_BACKEND" == "github" ]]; then
-		# GitHub uses a dedicated api.github.com host with no /api/v1 segment.
-		API_BASE="https://api.github.com/repos/$REPO_SLUG"
-	elif [[ -n "${FORGEJO_API_BASE:-}" ]]; then
-		API_BASE="$FORGEJO_API_BASE/repos/$REPO_SLUG"
-	elif [[ "$remote_url" == *"codeberg.org"* ]]; then
-		API_BASE="https://codeberg.org/api/v1/repos/$REPO_SLUG"
-	elif [[ "$remote_url" == *"gitea"* ]] || [[ "$remote_url" == *"forgejo"* ]]; then
-		local host
-		host=$(echo "$remote_url" | sed -E 's|.*[@/]([^:/]+)[:/].*|\1|')
-		API_BASE="https://$host/api/v1/repos/$REPO_SLUG"
-	else
-		API_BASE="https://codeberg.org/api/v1/repos/$REPO_SLUG"
-	fi
+	API_BASE="https://api.github.com/repos/$REPO_SLUG"
 }
 
 # ------------------------------------------------------------------
 # pr_web_url PR_NUM
-#   The PR's HUMAN-FACING web URL, derived from the DETECTED forge rather
-#   than hardcoded. GitHub's web path is /pull/N (singular); Forgejo/Gitea
-#   use /pulls/N.
-#
-#   ONE HOME, because it already had two and the wrong one won. auto-pr
-#   carried a correct private `_autopr_pr_web_url`, while merge-pr printed a
-#   literal `https://codeberg.org/$REPO_SLUG/pulls/$n` in two places — so
-#   `merge-pr close` on a GitHub remote emitted a codeberg.org link that is
-#   wrong in BOTH host and path segment, for a repo whose API calls were
-#   already routing correctly to api.github.com. detect_api_base() has known
-#   the answer the whole time; only the display strings had not been told.
-#
-#   The non-GitHub branch derives the host from API_BASE instead of naming
-#   codeberg.org, so a self-hosted Forgejo/Gitea gets its own URL rather than
-#   a link to someone else's server.
+#   The pull request's web address, for a person to open. One home for it:
+#   every script that prints a link calls this.
 # ------------------------------------------------------------------
 pr_web_url() {
-	local pr_num="$1"
-	if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-		echo "https://github.com/$REPO_SLUG/pull/$pr_num"
-	else
-		local host="${API_BASE%%/api/v1/*}"
-		[[ "$host" == "$API_BASE" || -z "$host" ]] && host="https://codeberg.org"
-		echo "$host/$REPO_SLUG/pulls/$pr_num"
-	fi
+	echo "https://github.com/$REPO_SLUG/pull/$1"
 }
 
 # ------------------------------------------------------------------
 # api_call METHOD URL [DATA]
 #   Safe HTTP wrapper. Sets $API_RESPONSE and $API_HTTP_CODE.
-#   Returns: 0 = 2xx, 1 = non-2xx, 2 = curl failure or non-JSON response
+#   Returns: 0 = 2xx, 1 = non-2xx, 2 = curl failure, non-JSON response, or
+#   a URL that is not GitHub's API (nothing is sent)
+#
+#   THE TOKEN GOES TO https://api.github.com/ AND TO NO OTHER ADDRESS. This
+#   is the one place the token is attached to a request, so the rule is
+#   checked here as well as in detect_api_base: a URL built any other way
+#   (from an API_BASE left empty by a refused remote, from a variable set by
+#   hand) is not requested at all.
 # ------------------------------------------------------------------
 api_call() {
 	local method="$1" url="$2" data="${3:-}"
 	local timeout="${API_TIMEOUT:-15}"
+
+	if [[ "$url" != https://api.github.com/* ]]; then
+		echo "❌ Not sent: '$(_forge_url_for_display "$url")' is not an address of GitHub's API, and the token goes nowhere else." >&2
+		API_RESPONSE=""
+		API_HTTP_CODE="000"
+		return 2
+	fi
+
 	local tmp_file
 	tmp_file="$(mktemp)"
 
-	# Backend-aware credential (C9).
 	resolve_forge_token
 
 	local curl_args=(
@@ -186,13 +201,9 @@ api_call() {
 		-H "Content-Type: application/json"
 	)
 
-	# GitHub's REST API wants an explicit Accept + pinned API version.  The
-	# ``token <PAT>`` auth scheme above works on both forges.  Forgejo is left
-	# byte-identical (no Accept header added — its default is JSON).
-	if [[ "$url" == *"api.github.com"* ]]; then
-		curl_args+=(-H "Accept: application/vnd.github+json")
-		curl_args+=(-H "X-GitHub-Api-Version: 2022-11-28")
-	fi
+	# GitHub's REST API wants an explicit Accept and a pinned API version.
+	curl_args+=(-H "Accept: application/vnd.github+json")
+	curl_args+=(-H "X-GitHub-Api-Version: 2022-11-28")
 
 	if [[ -n "$data" ]]; then
 		curl_args+=(-d "$data")
@@ -230,25 +241,6 @@ api_call() {
 api_get() { api_call GET "$@"; }
 api_post() { api_call POST "$@"; }
 api_patch() { api_call PATCH "$@"; }
-
-# ------------------------------------------------------------------
-# print_desync_recovery_hint
-#   Workaround hint for Codeberg's recurring "database representation out of
-#   synchronization" desync, printed at the failure points that hit it so the
-#   fix is self-documenting (and not bloating AGENTS.md). stderr, so it never
-#   pollutes parsed stdout.
-# ------------------------------------------------------------------
-print_desync_recovery_hint() {
-	cat >&2 <<'HINT'
-
-💡 504 / HTTP 000 / 405 / "remote rejected: same commit" / "fail to run
-   proc-receive hook" usually means a Codeberg DB desync. Workaround:
-   do ONE plain branch push, then retry:
-       git push origin "HEAD:refs/heads/<your-branch>"
-   If still broken after that: STOP and tell the human. Do NOT contact
-   Codeberg admins (no issue / email / chat) — that is a human-only action.
-HINT
-}
 
 # ------------------------------------------------------------------
 # json_field DOTPATH
@@ -389,12 +381,8 @@ find_open_pr() {
 	FOUND_PR_NUM=""
 	FOUND_PR_SHA=""
 
-	# GitHub's pulls-list sort enum is {created,updated,...} paged by per_page
-	# (max 100); Forgejo uses recentupdate.  Keep the Forgejo query byte-
-	# identical; use the GitHub-valid equivalent on the github backend.
-	local pulls_query="state=open&sort=recentupdate"
-	[[ "${FORGE_BACKEND:-forgejo}" == "github" ]] && \
-		pulls_query="state=open&sort=updated&direction=desc&per_page=100"
+	# GitHub's pulls list: newest update first, 100 a page (its maximum).
+	local pulls_query="state=open&sort=updated&direction=desc&per_page=100"
 	if ! api_get "$API_BASE/pulls?$pulls_query"; then
 		return 1
 	fi
@@ -424,11 +412,9 @@ find_open_pr() {
 
 # ------------------------------------------------------------------
 # create_pr HEAD BASE TITLE BODY
-#   Create a pull request via the Forgejo API (POST /pulls). Used by
-#   auto-pr's WI-hubod desync fallback: when the AGit (refs/for) proc-receive
-#   push fails under a Codeberg DB desync but a plain branch push succeeds,
-#   the PR can no longer be created by the push itself, so we create it from
-#   the freshly-pushed branch ref via the API instead.
+#   Create a pull request from a branch already pushed (POST /pulls). A
+#   push to GitHub does not open one, so this is how auto-pr opens every
+#   pull request.
 #   Sets CREATED_PR_NUM on success. Returns 1 on failure.
 #   Test seam: AUTOPR_TEST_CREATE_PR=<num> returns that number without an
 #   API call; AUTOPR_TEST_CREATE_PR=fail simulates an API failure.
@@ -471,77 +457,24 @@ create_pr() {
 }
 
 # ------------------------------------------------------------------
-# _merge_failure_is_desync HTTP_CODE RESPONSE
-#   True (returns 0) when a failed merge response matches the signature of
-#   Codeberg's recurring DB desync on the merge endpoint — HTTP 405 / 000 /
-#   504, a "Please try again later" body, or a proc-receive failure. Used by
-#   do_merge (WI-hubod) to decide whether a plain-branch-push DB resync +
-#   one merge retry is worth attempting before giving up.
-# ------------------------------------------------------------------
-_merge_failure_is_desync() {
-	local http_code="$1" response="$2"
-	case "$http_code" in
-	405 | 000 | 500 | 502 | 503 | 504) return 0 ;;
-	esac
-	echo "$response" | grep -qiE "please try again later|proc-receive|database representation out of sync|fail to run proc-receive"
-}
-
-# ------------------------------------------------------------------
-# _attempt_desync_resync_push
-#   One plain branch push (refs/heads/<current-branch>) whose post-receive
-#   hook recomputes Codeberg's DB representation, clearing the desync that
-#   405s the merge endpoint (WI-hubod). Returns 0 if a resync push was
-#   performed, 1 if it could not be (detached HEAD / protected branch /
-#   push rejected). Never pushes to a protected branch (dev/main).
-#   Test seam: AUTOPR_TEST_RESYNC_PUSH=ok|fail bypasses the real push.
-# ------------------------------------------------------------------
-_attempt_desync_resync_push() {
-	case "${AUTOPR_TEST_RESYNC_PUSH:-}" in
-	ok) return 0 ;;
-	fail) return 1 ;;
-	esac
-
-	local cur_branch
-	cur_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-	if [[ -z "$cur_branch" || "$cur_branch" == "HEAD" || "$cur_branch" == "dev" || "$cur_branch" == "main" ]]; then
-		return 1
-	fi
-
-	local push_remote="origin" push_user="${FORGEJO_USER:-}" push_token="${FORGEJO_TOKEN:-}"
-
-	echo "   🔁 WI-hubod: plain branch push to resync Codeberg DB, then retry merge..." >&2
-	if ! git_with_token "$push_user" "$push_token" \
-		push "$push_remote" "HEAD:refs/heads/$cur_branch" >&2; then
-		return 1
-	fi
-	return 0
-}
-
-# ------------------------------------------------------------------
 # find_merged_pr TYPE VALUE
 #   Find a merged (state=closed AND merged=true) PR by "sha" or "branch".
-#   Used by auto-pr's WI-bahuf already-merged detection: when a refs/for/
-#   push is rejected with "the new commit is the same as the old commit",
-#   the work is already in dev, so we look up the merge target by branch
-#   name (most reliable since the agent hasn't deleted the branch yet)
-#   or by HEAD SHA.
+#   Used by auto-pr to tell that a branch's work is already in the base:
+#   the lookup is by branch name (the most reliable, while the branch still
+#   exists) or by HEAD SHA.
 #
 #   Sets FOUND_MERGED_PR_NUM and FOUND_MERGED_PR_SHA on success. Returns 1
 #   if no merged PR matches (the rejection might have a different cause).
 #
-#   The Forgejo API does not have state=merged; we filter the closed list
-#   client-side by `merged: true` to skip rejected/closed-without-merge PRs.
+#   The API has no state=merged: the closed list is filtered here by
+#   `merged_at`, which is null for a pull request closed without merging.
 # ------------------------------------------------------------------
 find_merged_pr() {
 	local search_type="$1" search_value="$2"
 	FOUND_MERGED_PR_NUM=""
 	FOUND_MERGED_PR_SHA=""
 
-	# GitHub ignores Forgejo's sort=recentupdate / limit; use its valid
-	# equivalent (per_page max 100) on the github backend, else byte-identical.
-	local pulls_query="state=closed&sort=recentupdate&limit=50"
-	[[ "${FORGE_BACKEND:-forgejo}" == "github" ]] && \
-		pulls_query="state=closed&sort=updated&direction=desc&per_page=100"
+	local pulls_query="state=closed&sort=updated&direction=desc&per_page=100"
 	if ! api_get "$API_BASE/pulls?$pulls_query"; then
 		return 1
 	fi
@@ -558,9 +491,9 @@ except Exception:
     sys.exit(1)
 search_type = '$search_type'
 search_value = '$search_value'
-# GitHub PR list objects carry 'merged_at' (a timestamp, null if unmerged);
-# Forgejo/Gitea list objects carry a 'merged' bool.
-merged_key = 'merged_at' if '${FORGE_BACKEND:-forgejo}' == 'github' else 'merged'
+# A pull request in GitHub's list carries 'merged_at': a timestamp, or null
+# when it was closed without merging.
+merged_key = 'merged_at'
 if search_type == 'sha':
     field_path = ('head', 'sha')
 elif search_type == 'branch':
@@ -601,7 +534,7 @@ sys.exit(1)
 #   sync.py line 963; the helper identifies by ``head.ref`` because
 #   that's stable even if title formatting drifts).
 #
-#   Uses API_BASE and FORGEJO_TOKEN from environment.  Reuses the
+#   Uses API_BASE and HG_GITHUB_TOKEN from environment.  Reuses the
 #   existing ``api_get`` plumbing — no new auth path, no new vendor
 #   dependency.
 #
@@ -622,9 +555,7 @@ sys.exit(1)
 #   before the local view diverges further from origin.
 # ------------------------------------------------------------------
 find_open_tracker_sync_prs() {
-	local pulls_query="state=open&sort=recentupdate"
-	[[ "${FORGE_BACKEND:-forgejo}" == "github" ]] && \
-		pulls_query="state=open&sort=updated&direction=desc&per_page=100"
+	local pulls_query="state=open&sort=updated&direction=desc&per_page=100"
 	if ! api_get "$API_BASE/pulls?$pulls_query"; then
 		return 1
 	fi
@@ -653,7 +584,7 @@ for item in data:
     created_epoch = 0
     if created_at:
         try:
-            # Forgejo emits RFC 3339 with 'Z' suffix or '+00:00'.
+            # The API gives RFC 3339 with a 'Z' suffix or '+00:00'.
             iso = created_at.replace('Z', '+00:00')
             created_epoch = int(
                 datetime.fromisoformat(iso).astimezone(timezone.utc).timestamp()
@@ -668,7 +599,7 @@ for item in data:
 # ------------------------------------------------------------------
 # poll_ci HEAD_SHA
 #   CI polling with timeout and ci-complete bypass (Scenario A/B).
-#   Uses API_BASE and FORGEJO_TOKEN from environment.
+#   Uses API_BASE and HG_GITHUB_TOKEN from environment.
 #   Returns: 0 = success, 1 = failure, 2 = timeout, 3 = never dispatched
 #
 #   The "3" above was missing from this comment for as long as exit 3 existed,
@@ -707,7 +638,7 @@ _poll_ci_verdict() {
 	# first call and 0 on the second). The position is tracked in
 	# ${AUTOPR_TEST_POLL_EXITS}.pos. Mirrors AUTO_PR_SIMULATE_OUTAGE
 	# pattern — exists only to let the Exit 2 retry loop be tested
-	# without a live Forgejo instance.
+	# without a live forge.
 	if [[ -n "${AUTOPR_TEST_POLL_EXITS:-}" ]]; then
 		local _pos_file="${AUTOPR_TEST_POLL_EXITS_POS:-/tmp/autopr_test_poll_pos}"
 		local _pos
@@ -968,7 +899,7 @@ except Exception:
 		fi
 
 		# Telemetry: only print when job statuses change (reuses API_RESPONSE,
-		# no extra API call — be considerate of Codeberg as a community resource)
+		# no extra API call)
 		local cur_summary
 		cur_summary=$(ci_job_summary)
 		if [[ "$cur_summary" != "$prev_summary" ]]; then
@@ -1086,280 +1017,11 @@ except Exception:
 
 # ------------------------------------------------------------------
 # fetch_job_log HEAD_SHA [JOB_NAME]
-#   Fetch plain-text log for a CI job. Uses the web route; the REST API
-#   /actions/jobs endpoint returns 404 on Codeberg's Forgejo v14.
-#
-#   The log URL path is /attempt/1/logs (Forgejo v14+).  The older
-#   self-hosted /logs variant went away with the failover (WI-hajif).
-#
-#   Strategy (2 API calls + 1 web route):
-#     1. GET /actions/runs?head_sha=<full-sha> → index_in_repo (run number)
-#     2. GET /{owner}/{repo}/actions/runs/{run_number}/jobs/0 (HTML)
-#        → parse embedded JSON for job names/indices
-#     3. GET /{owner}/{repo}/actions/runs/{run_number}/jobs/{idx}/<path>
-#        where <path> is "attempt/1/logs" on Codeberg, "logs" on self-hosted
-#
-#   Checks HTTP status explicitly so a 404 body is not printed as if it
-#   were log content.
-#
-#   Prints log to stdout. Returns 1 if not found.
+#   The log of one CI job (default: the first failed one) for a commit, on
+#   stdout. The work is in github-api.sh.
 # ------------------------------------------------------------------
 fetch_job_log() {
-	if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-		_github_fetch_job_log "$@"
-		return $?
-	fi
-	local head_sha="$1"
-	local target_name="${2:-}"
-
-	# Resolve full SHA (the API requires it, not a prefix).
-	# NOTE on --verify: `git rev-parse <ref>` without --verify echoes the input
-	# ref to stdout on an unresolvable ref. See scripts/release-check:93-102
-	# for the long-form rationale. `--verify "<ref>^{commit}"` emits nothing
-	# on failure, so the failure branch is the only thing the capture sees.
-	if [[ ${#head_sha} -lt 40 ]]; then
-		head_sha=$(git rev-parse --verify "$head_sha^{commit}" 2>/dev/null) || {
-			echo "Could not resolve SHA: $1" >&2
-			return 1
-		}
-	fi
-
-	# Derive the base web URL from API_BASE
-	# API_BASE = https://codeberg.org/api/v1/repos/owner/repo
-	local web_base
-	web_base=$(echo "$API_BASE" | sed 's|/api/v1/repos/|/|')
-
-	# Step 1: Find run_number for this commit.
-	# Try /actions/runs first (Codeberg / Forgejo 12+), then fall back to
-	# /actions/tasks (Forgejo 11.x / gitea-1.22 which lacks the runs endpoint).
-	local run_number=""
-	run_number=$(_find_run_number_via_runs "$head_sha" 2>/dev/null) \
-		|| run_number=$(_find_run_number_via_tasks "$head_sha" 2>/dev/null) \
-		|| true
-
-	if [[ -z "$run_number" ]]; then
-		echo "Could not find CI run for commit ${head_sha:0:8}" >&2
-		return 1
-	fi
-
-	# Step 2: Find the job index within the run.
-	# Try parsing embedded JSON from the HTML page (Codeberg), then fall back
-	# to probing log first-lines (self-hosted Forgejo where the page is a SPA).
-	local job_index="" job_name=""
-	read -r job_index job_name < <(
-		_find_job_from_html "$web_base" "$run_number" "$target_name" 2>/dev/null \
-		|| _find_job_from_log_probe "$web_base" "$run_number" "$target_name" 2>/dev/null \
-		|| echo ""
-	)
-
-	if [[ -z "$job_index" ]]; then
-		echo "Could not find job${target_name:+ matching '$target_name'} in run $run_number" >&2
-		return 1
-	fi
-
-	echo "Fetching log for job '$job_name' (run #$run_number, index $job_index)..." >&2
-
-	# Step 3: Download log via web route.
-	# Forgejo v14+ requires /attempt/1/logs.
-	local log_path="attempt/1/logs"
-
-	# Use -w to capture HTTP status so a 404 body ("Not found.") is not
-	# silently printed as if it were log content.
-	local tmp_log http_code
-	tmp_log=$(mktemp)
-	http_code=$(curl_with_secret_headers "Authorization: token ${FORGEJO_TOKEN:-}" -- \
-		-sSL --http1.1 --max-time 60 \
-		-o "$tmp_log" \
-		-w "%{http_code}" \
-		"$web_base/actions/runs/$run_number/jobs/$job_index/$log_path" \
-		2>/dev/null) || http_code="000"
-
-	if [[ "$http_code" != "200" ]]; then
-		rm -f "$tmp_log"
-		echo "Log fetch failed: HTTP $http_code for /actions/runs/$run_number/jobs/$job_index/$log_path" >&2
-		return 1
-	fi
-
-	cat "$tmp_log"
-	rm -f "$tmp_log"
-}
-
-# ------------------------------------------------------------------
-# _find_run_number_via_runs HEAD_SHA
-#   Find run_number via /actions/runs (Codeberg / Forgejo 12+).
-#   Prints run_number on success, returns 1 on failure.
-# ------------------------------------------------------------------
-_find_run_number_via_runs() {
-	local head_sha="$1"
-	local runs_response
-	runs_response=$(curl_with_secret_headers "Authorization: token ${FORGEJO_TOKEN:-}" -- \
-		-sS --http1.1 --max-time 15 \
-		"$API_BASE/actions/runs?head_sha=$head_sha" 2>/dev/null) || return 1
-
-	echo "$runs_response" | python3 -c "
-import sys, json
-try:
-    data = json.load(sys.stdin)
-    runs = data.get('workflow_runs', data if isinstance(data, list) else [])
-    ci_runs = [r for r in runs if str(r.get('workflow_id', '')) == 'ci.yml']
-    pick = ci_runs[0] if ci_runs else (runs[0] if runs else None)
-    if pick and pick.get('index_in_repo'):
-        print(pick['index_in_repo'])
-    else:
-        sys.exit(1)
-except Exception:
-    sys.exit(1)
-" 2>/dev/null
-}
-
-# ------------------------------------------------------------------
-# _find_run_number_via_tasks HEAD_SHA
-#   Fallback: find run_number via /actions/tasks (Forgejo 11.x).
-#   This endpoint exists on older Forgejo where /actions/runs does not.
-#   Prints run_number on success, returns 1 on failure.
-# ------------------------------------------------------------------
-_find_run_number_via_tasks() {
-	local head_sha="$1"
-	local tasks_response
-	tasks_response=$(curl_with_secret_headers "Authorization: token ${FORGEJO_TOKEN:-}" -- \
-		-sS --http1.1 --max-time 15 \
-		"$API_BASE/actions/tasks?limit=100" 2>/dev/null) || return 1
-
-	echo "$tasks_response" | python3 -c "
-import sys, json
-try:
-    data = json.load(sys.stdin)
-    tasks = data.get('workflow_runs', data if isinstance(data, list) else [])
-    # Filter to matching SHA; prefer ci.yml
-    matching = [t for t in tasks if t.get('head_sha', '').startswith('$head_sha')]
-    ci_tasks = [t for t in matching if t.get('workflow_id') == 'ci.yml']
-    pick = ci_tasks[0] if ci_tasks else (matching[0] if matching else None)
-    if pick and pick.get('run_number'):
-        print(pick['run_number'])
-    else:
-        sys.exit(1)
-except Exception:
-    sys.exit(1)
-" 2>/dev/null
-}
-
-# ------------------------------------------------------------------
-# _find_job_from_html WEB_BASE RUN_NUMBER TARGET_NAME
-#   Parse job list from the run page's embedded JSON (Codeberg).
-#   Prints "INDEX NAME" on success, returns 1 on failure.
-# ------------------------------------------------------------------
-_find_job_from_html() {
-	local web_base="$1" run_number="$2" target_name="$3"
-	local page_html
-	page_html=$(curl_with_secret_headers "Authorization: token ${FORGEJO_TOKEN:-}" -- \
-		-sSL --http1.1 --max-time 15 \
-		"$web_base/actions/runs/$run_number/jobs/0" 2>/dev/null) || return 1
-
-	echo "$page_html" | python3 -c "
-import sys, json, html, re
-
-page = html.unescape(sys.stdin.read())
-target = '$target_name'.lower()
-
-match = re.search(r'\"jobs\":\s*\[(\{.*?\}(?:,\{.*?\})*)\]', page)
-if not match:
-    sys.exit(1)
-
-jobs = json.loads('[' + match.group(1) + ']')
-
-best = None
-first = None
-for i, j in enumerate(jobs):
-    name = j.get('name', '')
-    status = j.get('status', '')
-    if target and target in name.lower():
-        best = (i, name)
-        break
-    if first is None:
-        first = (i, name)
-    if not target and status in ('failure', 'error') and best is None:
-        best = (i, name)
-if best is None:
-    best = first
-
-if best:
-    print(f'{best[0]} {best[1]}')
-else:
-    sys.exit(1)
-" 2>/dev/null
-}
-
-# ------------------------------------------------------------------
-# _find_job_from_log_probe WEB_BASE RUN_NUMBER TARGET_NAME
-#   Fallback: probe log first-lines to find the job index.
-#   Each Forgejo job log starts with a line containing "of job <name>".
-#   Prints "INDEX NAME" on success, returns 1 on failure.
-# ------------------------------------------------------------------
-_find_job_from_log_probe() {
-	local web_base="$1" run_number="$2" target_name="$3"
-	local target_lower
-	target_lower=$(echo "$target_name" | tr '[:upper:]' '[:lower:]')
-
-	local best_index="" best_name=""
-	local first_failed_index="" first_failed_name=""
-	local first_index="" first_name=""
-	local empty_count=0 named_count=0
-
-	for idx in $(seq 0 20); do
-		# Fetch first line of log. Avoid pipe (curl | head) because
-		# set -o pipefail + SIGPIPE causes false failures.  Instead,
-		# capture a bounded chunk and extract the first line.
-		local raw_chunk="" first_line=""
-		raw_chunk=$(curl_with_secret_headers "Authorization: token ${FORGEJO_TOKEN:-}" -- \
-			-sS --http1.1 --max-time 5 -r 0-1023 \
-			"$web_base/actions/runs/$run_number/jobs/$idx/logs" 2>/dev/null) || true
-		first_line=$(echo "$raw_chunk" | head -1)
-
-		# Empty response: log not ready or job index gap — skip, don't
-		# stop.  Self-hosted Forgejo may return empty for valid indices
-		# whose logs haven't been flushed yet.
-		if [[ -z "$first_line" ]]; then
-			empty_count=$((empty_count + 1))
-			continue
-		fi
-
-		# Extract job name: "received task NNN of job <name>, be triggered by"
-		local name
-		name=$(echo "$first_line" | sed -n 's/.*of job \([^,]*\),.*/\1/p')
-		if [[ -z "$name" ]]; then
-			continue
-		fi
-		named_count=$((named_count + 1))
-
-		# Track first job seen
-		if [[ -z "$first_index" ]]; then
-			first_index="$idx"
-			first_name="$name"
-		fi
-
-		# Target match (case-insensitive substring)
-		local name_lower
-		name_lower=$(echo "$name" | tr '[:upper:]' '[:lower:]')
-		if [[ -n "$target_lower" && "$name_lower" == *"$target_lower"* ]]; then
-			echo "$idx $name"
-			return 0
-		fi
-	done
-
-	# No target match — return first job if no target was specified
-	if [[ -z "$target_lower" && -n "$first_index" ]]; then
-		echo "$first_index $first_name"
-		return 0
-	fi
-
-	# Diagnostic for debugging probe failures
-	if [[ $named_count -eq 0 && $empty_count -gt 0 ]]; then
-		echo "Log probe: all $empty_count responses empty (logs may not be ready yet)" >&2
-	elif [[ $named_count -gt 0 ]]; then
-		echo "Log probe: found $named_count jobs but none matching '$target_name'" >&2
-	fi
-
-	return 1
+	_github_fetch_job_log "$@"
 }
 
 # ------------------------------------------------------------------
@@ -1369,7 +1031,7 @@ _find_job_from_log_probe() {
 #   When merge fails with "head behind base branch" (e.g., tracker
 #   auto-sync advanced dev during CI), rebases locally + force-pushes
 #   + retries the merge automatically.
-#   Uses API_BASE and FORGEJO_TOKEN from environment.
+#   Uses API_BASE and HG_GITHUB_TOKEN from environment.
 #   Returns: 0 = success, 1 = failure
 # ------------------------------------------------------------------
 # ------------------------------------------------------------------
@@ -1425,7 +1087,7 @@ _manifest_test_count() {
 }
 
 # ------------------------------------------------------------------
-# _manifest_union — the test-selection twin of _ops_union_restore_file
+# _manifest_union — the union of two test manifests
 #
 # Arguments: committed_file regen_file out_file
 #
@@ -1523,430 +1185,13 @@ _manifest_union() {
 }
 
 # ------------------------------------------------------------------
-# _ops_union_restore_file — WI-buhov data-loss fix
-#
-# Arguments: backup_file target_file
-#
-# Semantics: tracker .ops files are append-only CRDT logs (see
-# .gitattributes: merge=union). When auto-pr rebases a feature branch
-# and must restore a pre-rebase backup, the target may have received
-# newer ops during the rebase (e.g. a tracker-sync commit pulled in
-# from dev, or a concurrent agent discuss call). Overwriting with the
-# backup loses those newer ops. Instead, this function appends every
-# line from the backup that isn't already present in the target — an
-# order-preserving line-level union. On fresh targets (non-existent),
-# it just copies. Exit 0 on success, non-zero on filesystem failure.
+# do_merge PR_NUM TITLE DESC ORIG_SHA [--squash]
+#   Merge a pull request whose CI has passed. The work is in github-api.sh
+#   (rebase merge first, a merge commit if GitHub refuses it). Callers use
+#   do_merge_guarded, which wraps this with the tracker-closure checks.
 # ------------------------------------------------------------------
-_ops_union_restore_file() {
-	local backup_file="$1"
-	local target_file="$2"
-	if [[ ! -f "$backup_file" ]]; then
-		return 0
-	fi
-	if [[ -f "$target_file" ]]; then
-		local tmp
-		tmp=$(mktemp) || return 1
-		if cat "$target_file" "$backup_file" | awk '!seen[$0]++' > "$tmp"; then
-			mv "$tmp" "$target_file"
-		else
-			rm -f "$tmp"
-			return 1
-		fi
-	else
-		cp "$backup_file" "$target_file"
-	fi
-}
-
-# ------------------------------------------------------------------
-# _ops_union_restore_dir — WI-tasuj dotfile-glob fix
-#
-# Arguments: backup_subdir ops_dir [strip_modified_suffix:true|false]
-#
-# Iterates every regular file in backup_subdir (INCLUDING dotfiles,
-# which bash's default `*` glob omits) and union-restores each into
-# ops_dir via _ops_union_restore_file. Tracker ops filenames begin
-# with `.` (.WI-…ops, .INV-…ops), so a single `*` glob silently
-# enumerates zero files — the root cause of WI-tasuj's 2026-04-19
-# loss of three tracker-reply ops. Mirroring the backup loop's two
-# patterns (.*  *) enumerates hidden and non-hidden files alike
-# without requiring `shopt -s dotglob`; the `[[ -f "$f" ]]` guard
-# filters out the `.` / `..` pseudo-entries that `.*` matches.
-#
-# When strip_modified_suffix is true, a ".modified" suffix on each
-# backup filename is dropped before composing the target path — the
-# caller's backup step uses this suffix to distinguish
-# tracked-but-locally-modified ops files from untracked ones.
-# ------------------------------------------------------------------
-_ops_union_restore_dir() {
-	local backup_subdir="$1"
-	local ops_dir="$2"
-	local strip_modified_suffix="${3:-false}"
-	[[ -d "$backup_subdir" ]] || return 0
-	mkdir -p "$ops_dir"
-	local f base target_name
-	for f in "$backup_subdir"/.* "$backup_subdir"/*; do
-		[[ -f "$f" ]] || continue
-		base=$(basename "$f")
-		if [[ "$strip_modified_suffix" == "true" ]]; then
-			target_name="${base%.modified}"
-		else
-			target_name="$base"
-		fi
-		_ops_union_restore_file "$f" "$ops_dir/$target_name"
-	done
-}
-
 do_merge() {
-	if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-		_github_do_merge "$@"
-		return $?
-	fi
-	local pr_num="$1" title="$2" desc="$3" orig_sha="$4"
-	local force_squash="${5:-false}"
-	local merge_response tmp_file
-	tmp_file="$(mktemp)"
-
-	if [[ "$force_squash" == "--squash" || "$force_squash" == "true" ]]; then
-		echo "⚠️  Squash merge requested (commit body will be preserved via git notes)"
-
-		local merge_payload
-		merge_payload='{"do": "squash", "delete_branch_after_merge": true}'
-
-		# forge-egress: no-agent-text -- literal merge directive; the payload has no prose field
-		if api_post "$API_BASE/pulls/$pr_num/merge" "$merge_payload"; then
-			echo "✅ Squash merged!"
-			_attach_git_note "$desc" "$orig_sha"
-			rm -f "$tmp_file"
-			return 0
-		fi
-
-		# Check if PR was merged despite error code
-		if _check_pr_merged "$pr_num"; then
-			echo "✅ Verified: PR was successfully squash merged!"
-			_attach_git_note "$desc" "$orig_sha"
-			rm -f "$tmp_file"
-			return 0
-		fi
-
-		echo "❌ Squash merge failed (HTTP $API_HTTP_CODE)"
-		rm -f "$tmp_file"
-		return 1
-	fi
-
-	# Default: try fast-forward merge with retry on transient failures
-	echo "🚀 Attempting fast-forward merge (preserves commit bodies)..."
-
-	local merge_payload='{"do": "fast-forward-only", "delete_branch_after_merge": true}'
-	local max_retries=3
-	local attempt
-
-	for attempt in $(seq 1 $max_retries); do
-		# forge-egress: no-agent-text -- literal merge directive; the payload has no prose field
-		if api_post "$API_BASE/pulls/$pr_num/merge" "$merge_payload"; then
-			# HTTP 2xx — verify the PR was actually merged (Forgejo sometimes
-			# returns 200 with merged:false when branch protection blocks it)
-			if _check_pr_merged "$pr_num"; then
-				echo "✅ Fast-forward merged! (commit bodies preserved)"
-				rm -f "$tmp_file"
-				return 0
-			fi
-			# HTTP 200 but not merged — likely branch protection race condition
-			if [[ $attempt -lt $max_retries ]]; then
-				echo "⚠️  Merge returned success but PR not yet merged (attempt $attempt/$max_retries)"
-				sleep $((attempt * 5))
-				continue
-			fi
-			echo "❌ Merge returned HTTP 200 but PR was not merged after $max_retries attempts"
-			echo "   This usually means branch protection is blocking (e.g., a failed status check)."
-			echo ""
-			echo "Recovery: ./scripts/merge-pr $pr_num"
-			rm -f "$tmp_file"
-			return 1
-		fi
-
-		# Save merge error before _check_pr_merged overwrites globals
-		local merge_http_code="$API_HTTP_CODE"
-		local merge_response="$API_RESPONSE"
-
-		# Check if it's a divergence error (not retryable with FF)
-		if echo "$merge_response" | grep -qi "not fast-forward\|cannot fast-forward\|branch has diverged"; then
-			echo ""
-			echo "⚠️  Fast-forward not possible: branch has diverged"
-			echo "   Trying rebase merge (preserves individual commits)..."
-
-			local rebase_payload='{"do": "rebase", "delete_branch_after_merge": true}'
-			# forge-egress: no-agent-text -- literal merge directive; the payload has no prose field
-			if api_post "$API_BASE/pulls/$pr_num/merge" "$rebase_payload"; then
-				if _check_pr_merged "$pr_num"; then
-					echo "✅ Rebase merged! (commits rebased onto $BASE_BRANCH)"
-					rm -f "$tmp_file"
-					return 0
-				fi
-			fi
-
-			# Rebase merge also failed — give up with recovery instructions
-			echo "❌ Rebase merge also failed"
-			echo ""
-			echo "Please rebase locally and retry:"
-			echo "  git fetch origin dev"
-			echo "  git rebase origin/dev"
-			echo "  ./scripts/auto-pr"
-			echo ""
-			echo "Or, if you must squash (loses commit body details):"
-			echo "  ./scripts/auto-pr --squash"
-			rm -f "$tmp_file"
-			return 1
-		fi
-
-		# Check if head is behind base (e.g., tracker auto-sync advanced
-		# dev while CI was running).  Rebase locally and force-push so the
-		# next retry attempt can fast-forward.
-		if echo "$merge_response" | grep -qi "head behind base branch\|is behind"; then
-			echo ""
-			echo "⚠️  Head branch is behind base — rebasing locally..."
-			local cur_branch
-			cur_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-			local base_branch="${BASE_BRANCH:-dev}"
-
-			if [[ -z "$cur_branch" || "$cur_branch" == "HEAD" ]]; then
-				echo "❌ Cannot determine current branch for local rebase"
-				rm -f "$tmp_file"
-				return 1
-			fi
-
-			# A branch that holds a merge commit is never rebased: the
-			# rebase replays both sides of the merge as single commits, and
-			# the force-push below would publish that in place of the merge.
-			git fetch origin "$base_branch" --quiet 2>/dev/null || true
-			if pr_branch_has_merges "origin/$base_branch"; then
-				echo "❌ Not rebasing: $cur_branch holds a merge commit, which a rebase would flatten."
-				echo "   Merge origin/$base_branch into it again, then re-run."
-				rm -f "$tmp_file"
-				return 1
-			fi
-
-			# Back up tracker .ops files that would block rebase, then
-			# restore them afterward so no pending operations are lost.
-			local ops_backup
-			ops_backup=$(mktemp -d /tmp/ops-backup-XXXXXX)
-			local had_ops_backup=false
-			local ops_dir
-			for ops_dir in .agent/tracker/.ops .agent/tracker-workspace/.ops; do
-				if [[ -d "$ops_dir" ]]; then
-					local backup_subdir="$ops_backup/$ops_dir"
-					mkdir -p "$backup_subdir"
-					# Back up untracked .ops files
-					for f in "$ops_dir"/.*ops "$ops_dir"/*.ops; do
-						[[ -f "$f" ]] || continue
-						if ! git ls-files --error-unmatch "$f" &>/dev/null; then
-							cp "$f" "$backup_subdir/"
-							rm -f "$f"
-							had_ops_backup=true
-						fi
-					done
-					# Back up modified tracked .ops files (diff from HEAD)
-					if git diff --quiet -- "$ops_dir" 2>/dev/null; then
-						:  # No modifications
-					else
-						for f in "$ops_dir"/.*ops "$ops_dir"/*.ops; do
-							[[ -f "$f" ]] || continue
-							if git diff --quiet -- "$f" 2>/dev/null; then
-								:  # This file is clean
-							else
-								cp "$f" "$backup_subdir/$(basename "$f").modified"
-								had_ops_backup=true
-							fi
-						done
-					fi
-				fi
-			done
-			# Revert tracked .ops files to HEAD so rebase can proceed cleanly
-			git checkout -- .agent/tracker-workspace/.ops/ 2>/dev/null || true
-			git checkout -- .agent/tracker/.ops/ 2>/dev/null || true
-
-			if git fetch origin "$base_branch" --quiet 2>/dev/null \
-			   && git rebase "origin/$base_branch" --quiet 2>/dev/null; then
-				# Restore backed-up .ops files so no pending operations are lost.
-				# WI-buhov: previously this step `cp`ed the backup over the
-				# working-tree file unconditionally, which overwrote any ops
-				# appended by concurrent tracker activity between the backup
-				# snapshot and the rebase (either agent-driven discuss/add/
-				# update calls mid-CI-poll or tracker-sync commits pulled in
-				# by the rebase itself). Ops files are line-level-append-only
-				# CRDT logs (merge=union in .gitattributes), so the correct
-				# restore is line-level union: keep the rebased working-tree
-				# content, then append any lines from the backup that aren't
-				# already present. `awk '!seen[$0]++'` is an order-preserving
-				# dedupe — rebased content keeps its ordering; backup-only
-				# lines tail after.
-				if [[ "$had_ops_backup" == true ]]; then
-					for ops_dir in .agent/tracker/.ops .agent/tracker-workspace/.ops; do
-						_ops_union_restore_dir "$ops_backup/$ops_dir" "$ops_dir" true
-					done
-					echo "   Restored backed-up .ops files from $ops_backup (union-merged)"
-				fi
-				rm -rf "$ops_backup" 2>/dev/null || true
-				echo "   Rebase succeeded — force-pushing..."
-				# Push via refs/for/ (Forgejo AGit) to update the PR head ref.
-				# Pushing to the named branch alone doesn't update PRs created
-				# via refs/for/dev/branch.
-				if git push origin "HEAD:refs/for/$base_branch/$cur_branch" -o force-push=true --quiet 2>/dev/null; then
-					echo "   Force-push succeeded — entering post-rebase poll-and-merge loop..."
-					# WI-rahib Surface 2 (post-rebase poll-and-merge loop):
-					# After force-push of the rebased SHA, do not attempt the
-					# merge once and exit. Re-enter poll_ci on the new SHA and
-					# retry the merge until convergence. Bounded at
-					# rebase_max iterations to prevent runaway in pathological
-					# states (e.g., dev advancing faster than we can rebase).
-					# Greppable shape: `while [ ... -lt $rebase_max ]; do ...
-					# continue; done` — explicit continue after re-rebase.
-					local rebase_attempts=0
-					local rebase_max=3
-					local rebase_merged=false
-					while [ "$rebase_attempts" -lt "$rebase_max" ]; do
-						rebase_attempts=$((rebase_attempts + 1))
-						local new_sha
-						new_sha=$(git rev-parse HEAD)
-						echo "   Post-rebase iteration $rebase_attempts/$rebase_max: polling CI on $new_sha..."
-						local rebase_poll_rc=0
-						poll_ci "$new_sha" || rebase_poll_rc=$?
-
-						local rebase_merge_response=""
-						if [ "$rebase_poll_rc" -eq 0 ]; then
-							# forge-egress: no-agent-text -- literal merge directive; the payload has no prose field
-							if api_post "$API_BASE/pulls/$pr_num/merge" "$merge_payload"; then
-								if _check_pr_merged "$pr_num"; then
-									echo "✅ Fast-forward merged after local rebase (iteration $rebase_attempts/$rebase_max)!"
-									rebase_merged=true
-									break
-								fi
-							fi
-							rebase_merge_response="$API_RESPONSE"
-						fi
-
-						# Did base advance again under us during the poll?
-						# If so, re-rebase + force-push and continue the loop.
-						if echo "$rebase_merge_response" | grep -qi "head behind base branch\|is behind"; then
-							echo "   ⚠️  Base advanced during post-rebase poll — re-rebasing..."
-							if git fetch origin "$base_branch" --quiet 2>/dev/null \
-							   && git rebase "origin/$base_branch" --quiet 2>/dev/null \
-							   && git push origin "HEAD:refs/for/$base_branch/$cur_branch" -o force-push=true --quiet 2>/dev/null; then
-								continue
-							fi
-							echo "❌ Re-rebase or force-push failed during post-rebase loop"
-							break
-						fi
-
-						# CI may not have caught up yet on the new SHA.
-						# Brief wait and re-enter the loop with the same SHA.
-						if [ "$rebase_attempts" -lt "$rebase_max" ]; then
-							echo "   Merge not yet accepted (iteration $rebase_attempts/$rebase_max) — waiting 10s and re-polling..."
-							sleep 10
-						fi
-					done
-
-					if [ "$rebase_merged" = "true" ]; then
-						rm -f "$tmp_file"
-						return 0
-					fi
-					# Transient-405 fallback (INV-lovih trigger): a merge can land
-					# server-side while the API never cleanly confirms it. Fall back
-					# to git ground truth so do_merge still returns success and the
-					# caller advances local dev via cleanup_local.
-					if _pr_landed_in_base "$(git rev-parse HEAD)" "$base_branch"; then
-						echo "✅ Verified via git: rebased tip is in origin/$base_branch — PR merged despite API non-accept."
-						rm -f "$tmp_file"
-						return 0
-					fi
-					echo "⚠️  Merge not accepted after $rebase_attempts post-rebase iterations"
-					echo ""
-					echo "Recovery: ./scripts/merge-pr $pr_num --wait-for-ci"
-				else
-					echo "❌ Force-push failed after rebase"
-				fi
-			else
-				# Restore backed-up .ops files even on rebase failure.
-				# WI-buhov: same union-merge semantics as the success path —
-				# even though rebase failed, the working tree may contain
-				# ops appended by concurrent tracker activity that we must
-				# not overwrite. Rebase-failure backups keep the original
-				# basename (no .modified suffix is applied on this path),
-				# so we don't need to strip it.
-				if [[ "$had_ops_backup" == true ]]; then
-					for ops_dir in .agent/tracker/.ops .agent/tracker-workspace/.ops; do
-						_ops_union_restore_dir "$ops_backup/$ops_dir" "$ops_dir" false
-					done
-					echo "   Restored backed-up .ops files from $ops_backup (union-merged)"
-				fi
-				rm -rf "$ops_backup" 2>/dev/null || true
-				echo "❌ Local rebase failed (conflicts?)"
-				echo "   Resolve manually:"
-				echo "     git fetch origin $base_branch"
-				echo "     git rebase origin/$base_branch"
-				echo "     git push origin HEAD:refs/for/$base_branch/$cur_branch -o force-push=true"
-				echo "     ./scripts/merge-pr $pr_num --wait-for-ci"
-			fi
-			rm -f "$tmp_file"
-			return 1
-		fi
-
-		# Check if PR was actually merged despite error code
-		if _check_pr_merged "$pr_num"; then
-			echo "✅ Verified: PR was successfully merged!"
-			rm -f "$tmp_file"
-			return 0
-		fi
-
-		# Transient failure — retry with backoff
-		if [[ $attempt -lt $max_retries ]]; then
-			echo "⚠️  Merge failed (HTTP $merge_http_code, attempt $attempt/$max_retries) — retrying in $((attempt * 5))s..."
-			sleep $((attempt * 5))
-		else
-			# Final attempt exhausted — one last merge-state check
-			# before giving up (Codeberg sometimes returns HTTP 405
-			# despite successfully processing the merge).
-			if _check_pr_merged "$pr_num"; then
-				echo "✅ Verified: PR was successfully merged! (despite HTTP $merge_http_code)"
-				rm -f "$tmp_file"
-				return 0
-			fi
-
-			# WI-hubod: a 405/000/5xx here is usually a Codeberg DB desync on
-			# the merge endpoint (the ref FF often lands server-side anyway —
-			# the "reports-failure-but-succeeds" pattern). One plain branch
-			# push recomputes the DB representation; retry the merge once.
-			if [[ "${_autopr_merge_resynced:-}" != "true" ]] \
-			   && _merge_failure_is_desync "$merge_http_code" "$merge_response"; then
-				_autopr_merge_resynced=true
-				if _attempt_desync_resync_push; then
-					# Retry the merge, then verify by EITHER the PR record OR git
-					# ground truth. Under an active desync the PR `merged` flag
-					# lags even when the ref FF-landed server-side (the
-					# "reports-failure-but-succeeds" pattern this block targets),
-					# so an API-only check (_check_pr_merged) can miss the
-					# success — mirror the INV-lovih _pr_landed_in_base
-					# git-ancestor fallback the post-rebase path already uses.
-					# forge-egress: no-agent-text -- literal merge directive; the payload has no prose field
-					api_post "$API_BASE/pulls/$pr_num/merge" "$merge_payload" || true
-					if _check_pr_merged "$pr_num" \
-					   || _pr_landed_in_base "$orig_sha" "${BASE_BRANCH:-dev}"; then
-						echo "✅ Merged after DB resync!"
-						rm -f "$tmp_file"
-						return 0
-					fi
-				fi
-			fi
-
-			echo "❌ Merge failed after $max_retries attempts (last HTTP $merge_http_code)"
-			echo "Response: $merge_response"
-			print_desync_recovery_hint
-			rm -f "$tmp_file"
-			return 1
-		fi
-	done
-
-	rm -f "$tmp_file"
-	return 1
+	_github_do_merge "$@"
 }
 
 # ------------------------------------------------------------------
@@ -2099,26 +1344,6 @@ _check_pr_merged() {
 	else
 		return 1
 	fi
-}
-
-# ------------------------------------------------------------------
-# _pr_landed_in_base SHA BASE_BRANCH  (INV-lovih transient-405 fallback)
-#
-#   Git ground-truth merge check: returns 0 iff SHA is an ancestor of
-#   origin/BASE_BRANCH -- i.e. the PR's commit is in the base branch,
-#   regardless of what the (sometimes-flaky) merge API reported. The
-#   merge API has been observed to return a transient failure (HTTP
-#   000->405) for a merge that actually landed server-side; the
-#   API-based _check_pr_merged can miss it too. Falling back to git here
-#   lets do_merge return success on a real merge, so auto-pr runs
-#   cleanup_local and advances local dev -- a stale local dev is what let
-#   a later `git checkout dev` drop op-logs that a sync then committed as
-#   a deletion (the WI-vojik/WI-durub loss).
-# ------------------------------------------------------------------
-_pr_landed_in_base() {
-	local sha="$1" base_branch="$2"
-	git fetch origin "$base_branch" --quiet 2>/dev/null || true
-	git merge-base --is-ancestor "$sha" "origin/$base_branch" 2>/dev/null
 }
 
 # ------------------------------------------------------------------

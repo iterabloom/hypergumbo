@@ -1,14 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tier-B behavioral tests for the GitHub arm of ``scripts/list-my-prs``.
+"""Behavioral tests for ``scripts/list-my-prs``.
 
-``list-my-prs`` has two backend-divergent sites: the pulls-list query string
-(Forgejo ``sort=recentupdate&limit=50`` vs GitHub
-``sort=updated&direction=desc&per_page=100``) and the merged marker (Forgejo's
-list objects carry a ``merged`` bool; GitHub's carry ``merged_at``). The
-backend is detected from the origin URL; the GitHub tests also force it via
-``HYPERGUMBO_FORGE_BACKEND=github``, and the Forgejo tests use a codeberg.org
-remote. The Forgejo query must keep exactly its own parameters. Bash
-contributes no Python coverage (Tier B).
+The script lists pull requests from GitHub's API: newest update first, 100 a
+page, and a pull request is shown as merged when its ``merged_at`` is set (a
+closed one without it was closed unmerged). The real script runs as a
+subprocess behind the harness's fake ``curl``. Bash contributes no Python
+coverage.
 """
 
 from __future__ import annotations
@@ -54,18 +51,6 @@ class TestQueryParams:
         url = _pulls_url(logs)
         assert "state=closed" in url
 
-    def test_forgejo_query_byte_identical(self, tmp_path):
-        repo = fake_repo(tmp_path, "https://codeberg.org/o/r.git")
-        bindir = bindir_with_fakes(tmp_path)
-        _, logs = run_script(
-            "list-my-prs", repo,
-            fixtures=[{"match": "/pulls", "code": 200, "body": "[]"}],
-            bindir=bindir,
-        )
-        url = _pulls_url(logs)
-        assert "sort=recentupdate&limit=50" in url
-        assert "per_page" not in url
-
 
 class TestMergedMarker:
     _PR = {
@@ -83,18 +68,6 @@ class TestMergedMarker:
             "list-my-prs", repo,
             fixtures=[{"match": "/pulls", "code": 200, "body": json.dumps([pr])}],
             env=_GH, bindir=bindir,
-        )
-        assert "🟣" in r.stdout
-        assert "merged" in r.stdout
-
-    def test_forgejo_merged_bool_renders_merged(self, tmp_path):
-        pr = dict(self._PR, merged=True)
-        repo = fake_repo(tmp_path, "https://codeberg.org/o/r.git")
-        bindir = bindir_with_fakes(tmp_path)
-        r, _ = run_script(
-            "list-my-prs", repo,
-            fixtures=[{"match": "/pulls", "code": 200, "body": json.dumps([pr])}],
-            bindir=bindir,
         )
         assert "🟣" in r.stdout
         assert "merged" in r.stdout

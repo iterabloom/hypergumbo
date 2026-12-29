@@ -1,19 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # ------------------------------------------------------------------
-# CI Debug Helper - Fetch and analyze Forgejo/Gitea Actions run logs
+# CI Debug Helper - read CI results and logs for a commit or a pull request
 #
-# Works with any Forgejo/Gitea/Codeberg instance. Detects the API
-# base URL from git remote origin automatically. With `--actions` it reads
+# The commit statuses come from GitHub's API (origin must be a github.com
+# repository: the forge library refuses any other remote before a request is
+# made), the step logs from the Woodpecker server. With `--actions` it reads
 # GitHub Actions instead (release.yml runs there; see the arm below).
 #
-# Required environment variable (whichever the backend needs — see C9 in
-# lib/forgejo-api.sh::resolve_forge_token):
-#   HG_GITHUB_TOKEN - API token on the github backend (origin is github.com)
-#   FORGEJO_TOKEN   - API token on the forgejo backend (dormant, WI-hajif)
-#
-# Configuration via .env file or environment:
-#   FORGEJO_API_BASE - Override auto-detected API URL (optional)
+# Required, from .env or the environment:
+#   HG_GITHUB_TOKEN - GitHub API token
 # ------------------------------------------------------------------
 set -euo pipefail
 
@@ -25,13 +21,12 @@ source "$SCRIPT_DIR/lib/forgejo-api.sh"
 load_env
 detect_api_base
 
-# Backend-aware credential guard (C9): the API layer resolves FORGE_TOKEN itself
-# per call, so this early check exists only to fail fast with a clear message.
-# detect_api_base (above) already ran detect_forge_backend, so FORGE_BACKEND is set.
+# The API layer resolves FORGE_TOKEN itself for each call; this early check
+# exists only to fail fast with a clear message.
 resolve_forge_token
 TOKEN="${FORGE_TOKEN:-}"
 if [[ -z "$TOKEN" ]]; then
-  echo "Error: no forge credential. Set HG_GITHUB_TOKEN (github backend) or FORGEJO_TOKEN in .env."
+  echo "Error: no forge credential. Set HG_GITHUB_TOKEN in .env."
   exit 1
 fi
 
@@ -142,50 +137,7 @@ cmd_runs() {
   echo "Recent CI runs for $REPO_SLUG:"
   echo "---"
 
-  if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-    _cmd_runs_github
-    return
-  fi
-
-  # Try /actions/runs (Codeberg / Forgejo 12+), fall back to /actions/tasks
-  # (Forgejo 11.x / gitea-1.22 which lacks the runs endpoint).
-  local got_runs=false
-  if api_get "$API_BASE/actions/runs?limit=300"; then
-    got_runs=true
-  elif api_get "$API_BASE/actions/tasks?limit=100"; then
-    got_runs=true
-  else
-    echo "❌ Failed to fetch runs (HTTP $API_HTTP_CODE)"
-    print_desync_recovery_hint
-    exit 1
-  fi
-
-  echo "$API_RESPONSE" | python3 -c "
-import sys, json
-try:
-    data = json.load(sys.stdin)
-    # Coerce explicit null to []. Forgejo's runs/tasks endpoints can return
-    # 'workflow_runs': null when no runs exist; dict.get's default only fires
-    # for missing keys, not for keys with a null value.
-    runs = data.get('workflow_runs') or []
-    # Deduplicate by run_number (tasks endpoint returns one entry per job)
-    seen = set()
-    unique = []
-    for r in runs:
-        key = r.get('run_number', r.get('id'))
-        if key not in seen:
-            seen.add(key)
-            unique.append(r)
-    for r in unique[-15:]:
-        sha = r.get('head_sha', r.get('commit_sha', ''))[:8]
-        status = r.get('status', '?')
-        name = r.get('display_title', r.get('name', 'N/A'))[:20]
-        run_num = r.get('run_number', r.get('id', '?'))
-        marker = '✅' if status == 'success' else '❌' if status == 'failure' else '⏳'
-        print(f'{marker} #{run_num}: {status:10} {name:20} @ {sha}')
-except (json.JSONDecodeError, KeyError, TypeError) as e:
-    print(f'Error parsing response: {e}')
-"
+  _cmd_runs_github
 }
 
 cmd_status() {
@@ -195,7 +147,6 @@ cmd_status() {
 
   if ! api_get "$API_BASE/commits/$sha/status"; then
     echo "❌ Failed to fetch status (HTTP $API_HTTP_CODE)"
-    print_desync_recovery_hint
     exit 1
   fi
 
@@ -204,10 +155,8 @@ import sys, json
 try:
     data = json.load(sys.stdin)
     state = data.get('state', 'unknown')
-    # Coerce explicit null to []. Forgejo returns 'statuses': null (with
-    # total_count: 0 and state: '') for SHAs that have no commit-status
-    # entries yet — e.g. a freshly pushed PR head where CI hasn't reported
-    # anything. dict.get's default only fires for missing keys.
+    # An explicit null is read as []: dict.get's default covers a missing
+    # key, not a key whose value is null.
     statuses = data.get('statuses') or []
 
     if not statuses:
@@ -627,8 +576,6 @@ cmd_pr_of() {
   root="$(dirname "$SCRIPT_DIR")"
   sha=$(git -C "$root" rev-parse --verify --quiet "${1:-}^{commit}") || {
     echo "not a commit: ${1:-<none>}" >&2; return 1; }
-  [[ "${FORGE_BACKEND:-forgejo}" == "github" ]] || {
-    echo "pr-of asks GitHub; the forge here is ${FORGE_BACKEND:-forgejo}" >&2; return 1; }
   api_get "$API_BASE/commits/$sha/pulls" || { echo "the forge did not answer" >&2; return 1; }
   printf '%s' "$API_RESPONSE" | python3 -c '
 import json, sys
@@ -740,13 +687,6 @@ cmd_analyze_deps() {
 # it is not listed, NAMES it and returns 3 instead of fetching. Adding the host
 # is an owner decision (the file says so), not something this script decides.
 # ------------------------------------------------------------------
-_actions_require_github() {
-  if [[ "${FORGE_BACKEND:-forgejo}" != "github" ]]; then
-    echo "❌ --actions reads GitHub Actions; the detected backend is '${FORGE_BACKEND:-forgejo}' ($REPO_SLUG)." >&2
-    exit 1
-  fi
-}
-
 # _actions_host_allowlisted HOST -> 0 when ALLOWED_WEBSITES.md lists HOST or a
 # parent domain of it (`foo.github.com` is covered by `github.com`). Entries are
 # the `- domain` bullets; the `$WOODPECKER_SERVER` placeholder is not a domain.
@@ -810,7 +750,6 @@ _actions_download() {
 }
 
 cmd_runs_actions() {
-  _actions_require_github
   local wf="${1:-}" limit="${2:-10}" url
   if [[ -n "$wf" ]]; then
     url="$API_BASE/actions/workflows/$wf/runs?per_page=$limit"
@@ -850,7 +789,6 @@ for r in runs:
 }
 
 cmd_status_actions() {
-  _actions_require_github
   local run_id="${1:-}"
   if [[ -z "$run_id" ]]; then
     echo "Usage: $0 status --actions <run-id>      (ids: $0 runs --actions)" >&2
@@ -939,7 +877,6 @@ print(str(pick.get("id")) + "\t" + str(pick.get("name")))
 }
 
 cmd_logs_actions() {
-  _actions_require_github
   local run_id="${1:-}" want="${2:-}" picked job_id job_name tmp rc
   if [[ -z "$run_id" ]]; then
     echo "Usage: $0 logs --actions <run-id> [job]      (ids: $0 runs --actions)" >&2
@@ -961,7 +898,6 @@ cmd_logs_actions() {
 }
 
 cmd_artifact_actions() {
-  _actions_require_github
   local run_id="${1:-}" name="${2:-}" dest="${3:-}" picked art_id tmp rc
   if [[ -z "$run_id" || -z "$name" || -z "$dest" ]]; then
     echo "Usage: $0 artifact --actions <run-id> <artifact-name> <new-empty-dir>" >&2

@@ -125,20 +125,14 @@ load_env() {{ :; }}
 detect_api_base() {{ :; }}
 apply_failover_overrides() {{ :; }}
 
-# C9 credential resolution. Mirrors lib/forgejo-api.sh because the stub
+# Credential resolution. Mirrors lib/forgejo-api.sh because the stub
 # replaces the whole library; `detect_api_base` is a no-op here, so
 # FORGE_BACKEND has to be set explicitly rather than as a side effect of it.
 # Kept honest by test_stub_defines_every_lib_function_merge_pr_calls below —
 # merge-pr calling a lib function this stub lacks is a bash 127, and before
 # that guard existed it surfaced as five unrelated-looking test failures.
-detect_forge_backend() {{ FORGE_BACKEND="${{HYPERGUMBO_FORGE_BACKEND:-forgejo}}"; }}
-resolve_forge_token() {{
-    if [[ "${{FORGE_BACKEND:-forgejo}}" == "github" ]]; then
-        FORGE_TOKEN="${{HG_GITHUB_TOKEN:-${{FORGEJO_TOKEN:-}}}}"
-    else
-        FORGE_TOKEN="${{FORGEJO_TOKEN:-}}"
-    fi
-}}
+detect_forge_backend() {{ FORGE_BACKEND="github"; }}
+resolve_forge_token() {{ FORGE_TOKEN="${{HG_GITHUB_TOKEN:-}}"; }}
 
 json_field() {{
     python3 -c "
@@ -235,7 +229,7 @@ ci_verdict_permits_merge() {{ return 0; }}
 
         def run(self, *args, env=None):
             cmd_env = dict(os.environ)
-            cmd_env["FORGEJO_TOKEN"] = "stub-token"
+            cmd_env["HG_GITHUB_TOKEN"] = "stub-token"
             if env:
                 cmd_env.update(env)
             return subprocess.run(

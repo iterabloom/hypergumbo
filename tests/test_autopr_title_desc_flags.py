@@ -34,6 +34,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from _forge_github_harness import without_network
 
 REPO_ROOT_REAL = Path(__file__).resolve().parent.parent
 AUTO_PR_PATH = REPO_ROOT_REAL / "scripts" / "auto-pr"
@@ -62,7 +63,7 @@ def _init_fake_repo(tmp_path: Path, branch: str = "feature") -> Path:
     # Make the commit subject distinctive so we can tell the difference
     # between flag-supplied title and commit-message default.
     run("commit", "--allow-empty", "-m", "commit-subject-fallback-marker")
-    run("remote", "add", "origin", "https://codeberg.org/test/repo.git")
+    run("remote", "add", "origin", "https://github.com/test/repo.git")
     if branch != "dev":
         run("checkout", "-q", "-b", branch)
     return fake_root
@@ -71,9 +72,9 @@ def _init_fake_repo(tmp_path: Path, branch: str = "feature") -> Path:
 def _run_autopr(
     fake_root: Path, *args: str, extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
+    env = without_network(dict(os.environ))
     for k in (
-        "FORGEJO_USER", "FORGEJO_TOKEN",
+        "HG_GITHUB_TOKEN", "HG_GITHUB_USER", "HYPERGUMBO_FORGE_BACKEND",
         "SELFHOSTED_FORGEJO_USER", "SELFHOSTED_FORGEJO_TOKEN",
         "AUTO_PR_SIMULATE_OUTAGE",
     ):
@@ -96,8 +97,7 @@ def _outage_env() -> dict[str, str]:
     which would otherwise try to install hypergumbo into the fake repo.
     """
     return {
-        "FORGEJO_USER": "u",
-        "FORGEJO_TOKEN": "t",
+        "HG_GITHUB_TOKEN": "t",
         "AUTO_PR_SIMULATE_OUTAGE": "1",
         "AUTO_PR_SKIP_MANIFEST": "1",
     }
@@ -234,7 +234,7 @@ class TestMissingValue:
         result = _run_autopr(
             fake,
             "--title",  # no value
-            extra_env={"FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"},
+            extra_env={"HG_GITHUB_TOKEN": "t"},
         )
         # Any non-zero exit is acceptable — the behaviour we're ruling
         # out is silently treating the next positional or another flag
@@ -247,7 +247,7 @@ class TestMissingValue:
         result = _run_autopr(
             fake,
             "--title", "--description", "y",
-            extra_env={"FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"},
+            extra_env={"HG_GITHUB_TOKEN": "t"},
         )
         assert result.returncode != 0, result.stdout + result.stderr
 
@@ -258,7 +258,7 @@ class TestMissingValue:
         result = _run_autopr(
             fake,
             "--description",  # no value
-            extra_env={"FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"},
+            extra_env={"HG_GITHUB_TOKEN": "t"},
         )
         assert result.returncode != 0, result.stdout + result.stderr
 
@@ -286,6 +286,6 @@ class TestCoexistsWithOtherFlags:
         result = _run_autopr(
             fake,
             "--title", "irrelevant", "list",
-            extra_env={"FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"},
+            extra_env={"HG_GITHUB_TOKEN": "t"},
         )
         assert result.returncode == 0, result.stdout + result.stderr

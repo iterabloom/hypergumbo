@@ -34,7 +34,9 @@ from _forge_github_harness import bindir_with_fakes, calls, fake_fork_repo, run_
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _WS = ".agent/tracker-workspace/.ops/.WI-a.ops"
 _WS_NEW = ".agent/tracker-workspace/.ops/.WI-new.ops"
-_ENV = {"FORGEJO_USER": "botuser"}
+# The fork (origin) is a local bare repository, so the test hook is set: it
+# lets a local path stand for the GitHub repository.
+_ENV = {"HG_GITHUB_USER": "botuser", "HYPERGUMBO_FORGE_BACKEND": "github"}
 _REST_FIXTURES = [
     {"match": "pulls?state=open", "code": 200, "body": "[]"},
     {"match": "POST", "code": 201, "body": json.dumps({"number": 5})},
@@ -227,7 +229,7 @@ def test_an_uncommitted_change_to_anything_else_still_stops_it(
 
 
 def test_an_existing_pull_request_is_found_past_the_first_page(tmp_path: Path) -> None:
-    repo = fake_fork_repo(tmp_path, upstream="https://codeberg.org/up/r.git")
+    repo = fake_fork_repo(tmp_path, upstream="https://github.com/up/r.git")
     others = [{"number": n, "head": {"ref": f"b{n}", "repo": {"full_name": "x/y"}}}
               for n in range(1, 4)]
     ours = [{"number": 77, "head": {"ref": "feature",
@@ -248,7 +250,7 @@ def test_an_existing_pull_request_is_found_past_the_first_page(tmp_path: Path) -
 
 
 def test_the_search_stops_at_an_empty_page(tmp_path: Path) -> None:
-    repo = fake_fork_repo(tmp_path, upstream="https://codeberg.org/up/r.git")
+    repo = fake_fork_repo(tmp_path, upstream="https://github.com/up/r.git")
     done, logs = run_script(
         "contribute", repo, fixtures=_REST_FIXTURES,
         env=dict(_ENV, CONTRIBUTE_NO_FETCH="1"), bindir=bindir_with_fakes(tmp_path),

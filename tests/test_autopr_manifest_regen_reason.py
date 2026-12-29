@@ -39,6 +39,7 @@ import subprocess
 from pathlib import Path
 
 from test_autopr_result_sentinel import _init_fake_repo
+from _forge_github_harness import without_network
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REAL_AUTO_PR = REPO_ROOT / "scripts" / "auto-pr"
@@ -81,12 +82,11 @@ def _tool_tree(tmp_path: Path, stub: str) -> Path:
 
 
 def _run(auto_pr: Path, fake: Path, **extra_env: str) -> subprocess.CompletedProcess:
-    env = dict(os.environ)
-    for k in ("FORGEJO_USER", "FORGEJO_TOKEN", "AUTO_PR_SKIP_MANIFEST"):
+    env = without_network(dict(os.environ))
+    for k in ("HG_GITHUB_TOKEN", "HG_GITHUB_USER", "HYPERGUMBO_FORGE_BACKEND", "AUTO_PR_SKIP_MANIFEST"):
         env.pop(k, None)
     env.update(
-        FORGEJO_USER="u",
-        FORGEJO_TOKEN="t",
+        HG_GITHUB_TOKEN="t",
         AUTO_PR_SIMULATE_OUTAGE="1",
         # Keep the real ledger out of it — these runs must not land rows in
         # .git/AUTOPR_HISTORY.jsonl, which the convergence audit reads.

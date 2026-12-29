@@ -15,6 +15,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 ### Development tools and CI
 
 - `prepare-release --resume` no longer ends with an error after its work is done: the closing summary read a name only a skipped step set.
+- **The merge and release scripts talk to GitHub alone.** `auto-pr`, `merge-pr`, `ci-debug`, `list-my-prs`, `contribute` and `prepare-release` refuse an `origin` that is not a github.com repository before any request or push; a remote they did not recognise used to be addressed as a Codeberg repository, with the token. `HG_GITHUB_TOKEN` is the only credential read (`FORGEJO_TOKEN` and `FORGEJO_USER` no longer are), and the Forgejo and AGit code paths are removed.
 
 ## [12.0.0] - 2026-12-28
 

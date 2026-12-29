@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tier-B behavioral tests for the GitHub backend of ``scripts/lib/forgejo-api.sh``.
+"""Behavioral tests for ``scripts/lib/forgejo-api.sh`` against GitHub's API.
 
-Part of the Codeberg/Forgejo → GitHub migration (PR-C). The forge lib is
-dual-mode: ``FORGE_BACKEND`` follows the origin host (github.com → github,
-else forgejo — the dormant default while Codeberg is origin), overridable via
-``HYPERGUMBO_FORGE_BACKEND``. These tests force the github backend and assert
-the divergent behavior; the Forgejo path is covered by the existing
-``test_autopr_*`` / ``test_ci_status_*`` suites and stays byte-identical.
+The forge library talks to GitHub and to nothing else: ``FORGE_BACKEND`` is
+``github`` for a github.com origin, and any other origin is refused (that side
+is in ``test_forge_one_backend.py``). These tests pin what the library sends
+to GitHub and how it reads the answers: the request headers, the merge
+request and its fallback, the merged-pull-request lookup, the CI poll and the
+Woodpecker log shapes.
 
 Bash contributes no Python coverage (Tier B), but TDD still requires behavioral
 subprocess tests. We stub the network boundary with a fake ``curl`` placed on
@@ -24,6 +24,8 @@ import json
 import os
 import subprocess
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LIB = REPO_ROOT / "scripts" / "lib" / "forgejo-api.sh"
@@ -129,9 +131,9 @@ def _run_lib(
 ) -> tuple[subprocess.CompletedProcess[str], Path | None]:
     """Source the lib in ``repo`` and run ``snippet``. Returns (result, curl_log)."""
     full_env = dict(os.environ)
-    for k in ("FORGEJO_TOKEN", "SELFHOSTED_FORGEJO_TOKEN", "HYPERGUMBO_FORGE_BACKEND"):
+    for k in ("FORGEJO_TOKEN", "SELFHOSTED_FORGEJO_TOKEN", "HYPERGUMBO_FORGE_BACKEND", "HG_GITHUB_TOKEN"):
         full_env.pop(k, None)
-    full_env["FORGEJO_TOKEN"] = "tok"
+    full_env["HG_GITHUB_TOKEN"] = "tok"
     curl_log = None
     if bindir is not None:
         full_env["PATH"] = f"{bindir}:{full_env['PATH']}"
@@ -163,23 +165,6 @@ class TestBackendDetection:
         assert "B=github" in r.stdout, r.stdout + r.stderr
         assert "A=https://api.github.com/repos/o/r" in r.stdout
 
-    def test_codeberg_origin_is_dormant_forgejo(self, tmp_path: Path) -> None:
-        repo = _fake_repo(tmp_path, "https://codeberg.org/o/r.git")
-        r, _ = _run_lib(
-            repo, 'detect_api_base; echo "B=$FORGE_BACKEND A=$API_BASE"',
-        )
-        assert "B=forgejo" in r.stdout, r.stdout + r.stderr
-        assert "A=https://codeberg.org/api/v1/repos/o/r" in r.stdout
-
-    def test_env_override_forces_github_on_codeberg_repo(self, tmp_path: Path) -> None:
-        repo = _fake_repo(tmp_path, "https://codeberg.org/o/r.git")
-        r, _ = _run_lib(
-            repo, 'detect_api_base; echo "B=$FORGE_BACKEND A=$API_BASE"',
-            env={"HYPERGUMBO_FORGE_BACKEND": "github"},
-        )
-        assert "B=github" in r.stdout, r.stdout + r.stderr
-        assert "A=https://api.github.com/repos/o/r" in r.stdout
-
     def test_ssh_github_origin(self, tmp_path: Path) -> None:
         repo = _fake_repo(tmp_path, "git@github.com:o/r.git")
         r, _ = _run_lib(
@@ -206,20 +191,29 @@ class TestApiCallHeaders:
         assert "X-GitHub-Api-Version: 2022-11-28" in hdrs
         assert "Authorization: token tok" in hdrs
 
-    def test_forgejo_url_omits_github_headers(self, tmp_path: Path) -> None:
-        repo = _fake_repo(tmp_path, "https://codeberg.org/o/r.git")
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "/pulls/1",
+            "https://codeberg.org/api/v1/repos/o/r/pulls/1",
+            "https://api.github.com.example.invalid/repos/o/r/pulls/1",
+            "http://api.github.com/repos/o/r/pulls/1",
+        ],
+    )
+    def test_a_url_that_is_not_githubs_api_is_never_requested(self, tmp_path: Path, url: str) -> None:
+        """The token is attached in one place, and that place sends it to
+        https://api.github.com/ only: any other URL makes no request."""
+        repo = _fake_repo(tmp_path, "https://github.com/o/r.git")
         bindir = _bindir_with_fake_curl(tmp_path)
         r, log = _run_lib(
             repo,
-            'detect_api_base; api_get "$API_BASE/pulls/1" || true',
-            fixtures=[{"match": "GET https://codeberg.org", "code": 200, "body": "{}"}],
+            f'detect_api_base; api_get "{url}"; echo "rc=$? code=$API_HTTP_CODE"',
+            fixtures=[{"match": "GET", "code": 200, "body": "{}"}],
             bindir=bindir,
         )
-        calls = _curl_calls(log)
-        assert calls, r.stdout + r.stderr
-        hdrs = " ".join(calls[-1]["headers"])
-        assert "vnd.github" not in hdrs
-        assert "X-GitHub-Api-Version" not in hdrs
+        assert "rc=2 code=000" in r.stdout, r.stdout + r.stderr
+        assert "token goes nowhere else" in r.stderr
+        assert _curl_calls(log) == []
 
 
 class TestDoMergeGitHub:

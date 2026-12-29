@@ -225,12 +225,10 @@ def test_auto_pr_rebases_no_branch_that_holds_a_merge_commit() -> None:
     block = body[body.index("proactive rebase if"):]
     block = block[:block.index("git rebase")]
     assert 'pr_branch_has_merges "origin/$BASE_BRANCH"' in block
-    lib = _body(FORGE_LIB)
-    local = lib[:lib.index('git rebase "origin/$base_branch" --quiet')]
-    # Before the tracker-data backup the rebase needs, so a refusal leaves
-    # nothing to restore.
-    backup = local.rindex("ops_backup=$(mktemp")
-    assert 'pr_branch_has_merges "origin/$base_branch"' in local[backup - 1200:backup]
+    # auto-pr's is the only rebase there is: the forge library and the merge
+    # in github-api.sh rebase nothing locally (GitHub does the rebase merge).
+    for lib in (FORGE_LIB, FORGE_LIB.parent / "github-api.sh"):
+        assert "git rebase" not in _body(lib), lib.name
 
 
 def test_auto_pr_stops_before_the_ci_poll_for_a_target_outside_the_trunk() -> None:
@@ -264,7 +262,6 @@ def test_no_message_calls_another_target_dev() -> None:
 # ── a run against a target outside the trunk says what it will do ──────────
 
 _BASE_ENV = {
-    "FORGEJO_USER": "u",
     "AUTO_PR_SKIP_MANIFEST": "1",
     "HYPERGUMBO_FORGE_BACKEND": "github",
     "AUTO_PR_SIMULATE_GH_PUSH": "ok",

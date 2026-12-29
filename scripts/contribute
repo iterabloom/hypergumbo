@@ -14,8 +14,7 @@
 #   2. Clone YOUR fork (not upstream)
 #   3. Add upstream remote: git remote add upstream <upstream-url>
 #   4. Set HG_GITHUB_USER (your GitHub username, the fork owner) and
-#      HG_GITHUB_TOKEN. FORGEJO_USER is still read when HG_GITHUB_USER is
-#      unset, and FORGEJO_TOKEN when HG_GITHUB_TOKEN is.
+#      HG_GITHUB_TOKEN.
 #
 # The script will:
 #   1. Push your branch to your fork (origin)
@@ -97,13 +96,11 @@ done
 # ------------------------------------------------------------------
 # Validate environment
 # ------------------------------------------------------------------
-# USER is the FORK owner and is needed by the fork-push credential helper on
-# either backend, so it is guarded here. HG_GITHUB_USER is the name the docs
-# give; FORGEJO_USER, its older name, is still honoured when it is unset.
-# The TOKEN guard is NOT: contribute's credential belongs to the UPSTREAM
-# forge, which is not known until detect_forge_backend "$UPSTREAM_URL" runs
-# further down — guarding here would resolve against the wrong backend (C9).
-USER="${HG_GITHUB_USER:-${FORGEJO_USER:-}}"
+# USER is the FORK owner, which the fork-push credential helper needs, so it
+# is checked here. The token is checked further down, after the remotes have
+# been checked: a remote that is not GitHub's is refused before a missing
+# token is worth reporting.
+USER="${HG_GITHUB_USER:-}"
 
 if [[ -z "$USER" ]]; then
     echo -e "${RED}Error: HG_GITHUB_USER not set${NC}"
@@ -147,40 +144,26 @@ FORK_SLUG=$(extract_slug "$ORIGIN_URL")
 UPSTREAM_SLUG=$(extract_slug "$UPSTREAM_URL")
 LOCAL_SHA="$(git rev-parse HEAD)"
 
-# Detect the upstream forge (keyed on the UPSTREAM remote — the lib's default
-# reads origin, which is the fork here). GitHub → gh pr create (auto-fork);
-# Forgejo → curl/api_post. Dormant while codeberg is upstream (byte-identical
-# api base + /pulls/ web path for a codeberg upstream).
+# Both remotes must be GitHub's: the pull request is opened on the UPSTREAM
+# remote, and the branch is pushed, with the token, to ORIGIN (the fork). A
+# remote on another host stops the run here, before a request or a push
+# (detect_forge_backend says why and returns 1). The library's default reads
+# origin, so each remote is named.
 detect_forge_backend "$UPSTREAM_URL"
+detect_forge_backend "$ORIGIN_URL"
 
-# Backend-aware credential (C9), resolved now that the upstream forge is known.
 resolve_forge_token
 TOKEN="${FORGE_TOKEN:-}"
 if [[ -z "$TOKEN" ]]; then
     echo -e "${RED}Error: no forge credential${NC}"
-    # Name the setting the detected upstream reads (resolve_forge_token): a
-    # Forgejo upstream never reads the GitHub one.
-    if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-        echo "Set HG_GITHUB_TOKEN in .env or export it"
-    else
-        echo "Set FORGEJO_TOKEN in .env or export it (the upstream is not on GitHub)"
-    fi
+    echo "Set HG_GITHUB_TOKEN in .env or export it"
     exit 1
 fi
 
 FORK_OWNER="${FORK_SLUG%%/*}"
-if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-    UPSTREAM_API_BASE="https://api.github.com/repos/$UPSTREAM_SLUG"
-    UPSTREAM_WEB="https://github.com/$UPSTREAM_SLUG"
-    PR_PATH="pull"
-else
-    # Robust host extraction (the lib's detect_api_base sed only handles SSH
-    # URLs): strip scheme, then userinfo, then the path/port tail.
-    UPSTREAM_HOST=$(echo "$UPSTREAM_URL" | sed -E -e 's|^[a-z]+://||' -e 's|^[^@]+@||' -e 's|[:/].*$||')
-    UPSTREAM_API_BASE="https://$UPSTREAM_HOST/api/v1/repos/$UPSTREAM_SLUG"
-    UPSTREAM_WEB="https://$UPSTREAM_HOST/$UPSTREAM_SLUG"
-    PR_PATH="pulls"
-fi
+UPSTREAM_API_BASE="https://api.github.com/repos/$UPSTREAM_SLUG"
+UPSTREAM_WEB="https://github.com/$UPSTREAM_SLUG"
+PR_PATH="pull"
 
 echo "╔════════════════════════════════════════╗"
 echo "║       Contributor PR Workflow          ║"
@@ -362,20 +345,18 @@ gh_is_usable() {
 # Probed ONCE and cached: gh_is_usable makes a network round trip, so calling
 # it again in the branch condition would double it.
 USE_GH=false
-if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-    if gh_is_usable; then
-        USE_GH=true
-    elif command -v gh >/dev/null 2>&1; then
-        # Say WHY we are not using the tool sitting right there, or the
-        # fallback reads as the script ignoring an installed gh.
-        echo -e "${YELLOW}!${NC} gh is installed but cannot complete an API request"
-        echo "    (diagnose with: gh auth status)"
-        echo "    Falling back to the REST API path — no action needed."
-        echo ""
-    fi
+if gh_is_usable; then
+    USE_GH=true
+elif command -v gh >/dev/null 2>&1; then
+    # Say WHY we are not using the tool sitting right there, or the
+    # fallback reads as the script ignoring an installed gh.
+    echo -e "${YELLOW}!${NC} gh is installed but cannot complete an API request"
+    echo "    (diagnose with: gh auth status)"
+    echo "    Falling back to the REST API path — no action needed."
+    echo ""
 fi
 
-# GitHub via gh: auto-forks + collapses the token/fork ceremony (the one place
+# With gh: auto-forks + collapses the token/fork ceremony (the one place
 # gh earns its keep — contributor-facing, human-run). Falls through to the
 # curl/api_post path below when gh is missing OR present-but-non-functional.
 if $USE_GH; then
@@ -421,7 +402,7 @@ if $USE_GH; then
     fi
 fi
 
-# Forgejo (or github with gh unavailable): curl/api_post against the REST API.
+# With gh missing or not working: curl/api_post against the REST API.
 # ${API_BASE:-} avoids a set -u crash — contribute never runs detect_api_base
 # (it targets upstream, not origin), so the origin-derived API_BASE is unset;
 # we point it at the upstream base for the probe, then restore.
@@ -431,12 +412,11 @@ API_BASE="$UPSTREAM_API_BASE"
 # Search for an existing PR from this fork/branch, page by page: a busy
 # upstream has more open pull requests than one page holds. Stops at the
 # pull request, at an empty page, at a page identical to the one before it
-# (a forge that ignores `page`), or after 20 pages. per_page is GitHub's
-# name for the page size and limit is Forgejo's; each ignores the other.
+# (an answer that ignores `page`), or after 20 pages.
 EXISTING_PR=""
 _prev_page=""
 for _page in $(seq 1 20); do
-    api_get "$API_BASE/pulls?state=open&page=$_page&per_page=100&limit=50" || break
+    api_get "$API_BASE/pulls?state=open&page=$_page&per_page=100" || break
     [[ "$API_RESPONSE" != "$_prev_page" ]] || break
     _prev_page="$API_RESPONSE"
     _found=$(echo "$API_RESPONSE" | python3 -c "

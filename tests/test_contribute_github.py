@@ -1,16 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tier-B behavioral tests for the GitHub arm of ``scripts/contribute`` (PR-C2).
+"""Behavioral tests for ``scripts/contribute``, the fork-to-pull-request path.
 
-``contribute`` is the external-contributor fork→PR path, keyed on the
-``upstream`` remote (not origin). Today its create block is *dead*: it never
-resolves a backend, hardcodes codeberg, and crashes at ``_saved_api_base="$API_BASE"``
-under ``set -u`` (API_BASE never set). PR-C2 makes it dual-mode: detect the
-backend from the upstream host, use ``gh pr create`` for github (auto-fork —
-the one place gh earns its keep), keep ``api_post`` for forgejo, fix the
-``set -u`` crash, and generalize the codeberg-hardcoded URLs.
+``contribute`` is what an outside contributor runs: it pushes the branch to
+their fork (``origin``) and opens the pull request on the ``upstream`` remote.
+Both are GitHub's. With a working ``gh`` it uses ``gh pr create``, which also
+makes the fork; with ``gh`` missing or unable to complete a request it falls
+back to the REST API through the forge library.
 
-``gh`` is absent in CI/sandbox, so the gh arm is exercised with a fake ``gh`` on
-PATH and the fallback with none. Bash contributes no Python coverage.
+How it is tested. The real script runs as a subprocess behind the harness's
+fake ``curl`` and, where a test asks for one, fake ``gh``. The fork here is a
+local bare repository, so the push is real and offline; a local path is not a
+github.com URL, so every run sets ``HYPERGUMBO_FORGE_BACKEND=github``, the
+test hook that lets a local path stand for the GitHub repository. What the
+script does with a remote on another host is in ``test_forge_one_backend.py``.
+Bash contributes no Python coverage.
 """
 
 from __future__ import annotations
@@ -26,18 +29,21 @@ from _forge_github_harness import (
 
 # HG_GITHUB_USER deliberately DIFFERS from the fork owner ("myuser", the
 # fake_fork_repo default) so the head-ref assertions prove the head derives from
-# FORK_SLUG (FORK_OWNER) and not from $USER/HG_GITHUB_USER. harness sets
-# FORGEJO_TOKEN=tok.
+# FORK_SLUG (FORK_OWNER) and not from $USER/HG_GITHUB_USER. The harness sets
+# HG_GITHUB_TOKEN=tok.
 # CONTRIBUTE_NO_FETCH: the upstream here is a URL nothing serves, and the run
 # would otherwise try to fetch its dev.
-_ENV = {"HG_GITHUB_USER": "botuser", "CONTRIBUTE_NO_FETCH": "1"}
+_ENV = {
+    "HG_GITHUB_USER": "botuser",
+    "CONTRIBUTE_NO_FETCH": "1",
+    "HYPERGUMBO_FORGE_BACKEND": "github",
+}
 
 
 def _val_after(argv, flag):
     return argv[argv.index(flag) + 1] if flag in argv else None
 
 _GH_UP = "https://github.com/up/r.git"
-_CB_UP = "https://codeberg.org/up/r.git"
 
 
 def _gh_calls(logs):
@@ -97,47 +103,6 @@ class TestGitHubGhArm:
         assert r.returncode == 1
         assert "Failed to create PR" in r.stdout
         assert "compare/dev...myuser:feature" in r.stdout
-
-
-class TestForgejoCurlArm:
-    def test_forgejo_create_uses_codeberg_host_and_pulls_path(self, tmp_path):
-        repo = fake_fork_repo(tmp_path, upstream=_CB_UP)
-        bindir = bindir_with_fakes(tmp_path)  # no gh
-        r, logs = run_script(
-            "contribute", repo,
-            fixtures=[
-                {"match": "pulls?state=open", "code": 200, "body": "[]"},
-                {"match": "POST", "code": 201, "body": json.dumps({"number": 5})},
-            ],
-            env=_ENV, bindir=bindir,
-        )
-        assert r.returncode == 0, r.stdout + r.stderr
-        # set -u crash fix: the create block runs to completion.
-        assert "unbound variable" not in r.stderr
-        assert "Created PR #5" in r.stdout
-        assert "https://codeberg.org/up/r/pulls/5" in r.stdout
-        posts = [c for c in calls(logs["curl"]) if c["method"] == "POST"]
-        assert posts and "codeberg.org/api/v1/repos/up/r/pulls" in posts[0]["url"]
-        # PR head uses FORK_OWNER (myuser), not HG_GITHUB_USER (botuser).
-        assert '"myuser:feature"' in (posts[0]["data"] or "")
-
-    def test_forgejo_existing_pr_short_circuits(self, tmp_path):
-        repo = fake_fork_repo(tmp_path, upstream=_CB_UP)
-        bindir = bindir_with_fakes(tmp_path)
-        existing = [{
-            "number": 9,
-            "head": {"repo": {"full_name": "myuser/hypergumbo"}, "ref": "feature"},
-        }]
-        r, logs = run_script(
-            "contribute", repo,
-            fixtures=[{"match": "pulls?state=open", "code": 200,
-                       "body": json.dumps(existing)}],
-            env=_ENV, bindir=bindir,
-        )
-        assert r.returncode == 0, r.stdout + r.stderr
-        assert "already exists" in r.stdout
-        assert "https://codeberg.org/up/r/pulls/9" in r.stdout
-        assert not [c for c in calls(logs["curl"]) if c["method"] == "POST"]
 
 
 class TestGitHubFallbackWhenGhAbsent:
@@ -239,14 +204,14 @@ class TestGitHubFallbackWhenGhIsBrokenNotAbsent:
 
 class TestForkOwnerSetting:
     """The fork owner is read from HG_GITHUB_USER, the name the contributor
-    docs give, and still from FORGEJO_USER, its older name, when that is the
-    only one set."""
+    docs give, and from nothing else."""
 
     def _run(self, tmp_path, env):
         repo = fake_fork_repo(tmp_path, upstream=_GH_UP)
         bindir = bindir_with_fakes(tmp_path, gh=True)
         r, _logs = run_script(
-            "contribute", repo, env={**env, "CONTRIBUTE_NO_FETCH": "1"}, bindir=bindir
+            "contribute", repo, bindir=bindir,
+            env={**env, "CONTRIBUTE_NO_FETCH": "1", "HYPERGUMBO_FORGE_BACKEND": "github"},
         )
         return r
 
@@ -254,14 +219,15 @@ class TestForkOwnerSetting:
         r = self._run(tmp_path, {"HG_GITHUB_USER": "botuser"})
         assert r.returncode == 0, r.stdout + r.stderr
 
-    def test_forgejo_user_alone_still_passes_the_guard(self, tmp_path):
+    def test_the_older_name_alone_does_not_pass_the_guard(self, tmp_path):
         r = self._run(tmp_path, {"FORGEJO_USER": "botuser"})
-        assert r.returncode == 0, r.stdout + r.stderr
+        assert r.returncode == 1
+        assert "HG_GITHUB_USER not set" in r.stdout
 
-    def test_empty_hg_github_user_falls_back_to_forgejo_user(self, tmp_path):
-        # An empty new name is "unset" to the script, so the old one is read.
+    def test_an_empty_hg_github_user_is_unset(self, tmp_path):
         r = self._run(tmp_path, {"HG_GITHUB_USER": "", "FORGEJO_USER": "botuser"})
-        assert r.returncode == 0, r.stdout + r.stderr
+        assert r.returncode == 1
+        assert "HG_GITHUB_USER not set" in r.stdout
 
     def test_neither_set_names_hg_github_user(self, tmp_path):
         r = self._run(tmp_path, {})
@@ -270,29 +236,27 @@ class TestForkOwnerSetting:
         assert "FORGEJO_USER" not in r.stdout
 
 
-class TestMissingCredentialNamesTheSettingTheUpstreamReads:
-    """With no token, the message names the setting the detected upstream
-    reads: HG_GITHUB_TOKEN for a GitHub upstream, FORGEJO_TOKEN for a Forgejo
-    one, which never reads the GitHub setting."""
+class TestMissingCredentialNamesTheSetting:
+    """With no token the run stops and names HG_GITHUB_TOKEN, the one setting
+    it reads."""
 
-    def _run(self, tmp_path, upstream, extra):
-        repo = fake_fork_repo(tmp_path, upstream=upstream)
+    def _run(self, tmp_path, extra):
+        repo = fake_fork_repo(tmp_path, upstream=_GH_UP)
         bindir = bindir_with_fakes(tmp_path)
-        env = {**_ENV, "FORGEJO_TOKEN": "", **extra}
-        r, _logs = run_script("contribute", repo, env=env, bindir=bindir)
-        return r
+        env = {**_ENV, "HG_GITHUB_TOKEN": "", **extra}
+        r, logs = run_script("contribute", repo, env=env, bindir=bindir)
+        return r, logs
 
-    def test_github_upstream_names_hg_github_token(self, tmp_path):
-        r = self._run(tmp_path, _GH_UP, {})
+    def test_no_token_names_hg_github_token(self, tmp_path):
+        r, logs = self._run(tmp_path, {})
         assert r.returncode == 1
         assert "no forge credential" in r.stdout
         assert "Set HG_GITHUB_TOKEN" in r.stdout
         assert "FORGEJO_TOKEN" not in r.stdout
+        assert calls(logs["curl"]) == []
 
-    def test_forgejo_upstream_names_forgejo_token(self, tmp_path):
-        # A GitHub token is set and is not read: the Forgejo arm has its own.
-        r = self._run(tmp_path, _CB_UP, {"HG_GITHUB_TOKEN": "ghtok"})
+    def test_a_forgejo_token_alone_is_no_credential(self, tmp_path):
+        r, logs = self._run(tmp_path, {"FORGEJO_TOKEN": "other"})
         assert r.returncode == 1
-        assert "no forge credential" in r.stdout
-        assert "Set FORGEJO_TOKEN" in r.stdout
-        assert "HG_GITHUB_TOKEN" not in r.stdout
+        assert "Set HG_GITHUB_TOKEN" in r.stdout
+        assert calls(logs["curl"]) == []

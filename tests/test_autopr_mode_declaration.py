@@ -41,17 +41,17 @@ import subprocess
 from pathlib import Path
 
 from test_autopr_result_sentinel import _init_fake_repo
+from _forge_github_harness import without_network
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 AUTO_PR = REPO_ROOT / "scripts" / "auto-pr"
 
 
 def _run(fake: Path, *args: str, tty: bool = False):
-    env = dict(os.environ)
-    for k in ("FORGEJO_USER", "FORGEJO_TOKEN", "AUTO_PR_SIMULATE_OUTAGE"):
+    env = without_network(dict(os.environ))
+    for k in ("HG_GITHUB_TOKEN", "HG_GITHUB_USER", "HYPERGUMBO_FORGE_BACKEND", "AUTO_PR_SIMULATE_OUTAGE"):
         env.pop(k, None)
-    env["FORGEJO_USER"] = "u"
-    env["FORGEJO_TOKEN"] = "t"
+    env["HG_GITHUB_TOKEN"] = "t"
     env["AUTOPR_RESULT_FILE"] = str(fake / ".git" / "AUTOPR_LAST_RESULT.json")
     env["AUTOPR_HISTORY_FILE"] = str(fake / ".git" / "AUTOPR_HISTORY.jsonl")
     if not tty:

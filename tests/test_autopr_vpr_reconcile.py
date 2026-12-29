@@ -34,7 +34,6 @@ from _forge_github_harness import (
 AUTO_PR = REPO_ROOT / "scripts" / "auto-pr"
 
 _BASE_ENV = {
-    "FORGEJO_USER": "u",
     "AUTO_PR_SKIP_MANIFEST": "1",
     "HYPERGUMBO_FORGE_BACKEND": "github",
 }

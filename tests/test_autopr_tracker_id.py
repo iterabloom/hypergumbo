@@ -52,6 +52,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _forge_github_harness import without_network
 
 
 REPO_ROOT_REAL = Path(__file__).resolve().parent.parent
@@ -80,7 +81,7 @@ def _init_fake_repo(tmp_path: Path, branch: str = "feature") -> Path:
     run("config", "user.email", "test@example.com")
     run("config", "user.name", "Test")
     run("commit", "--allow-empty", "-m", "init")
-    run("remote", "add", "origin", "https://codeberg.org/test/repo.git")
+    run("remote", "add", "origin", "https://github.com/test/repo.git")
     if branch != "dev":
         run("checkout", "-q", "-b", branch)
     return fake_root
@@ -92,9 +93,9 @@ def _run_autopr(
     sentinel: Path | None = None,
     extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
+    env = without_network(dict(os.environ))
     for k in (
-        "FORGEJO_USER", "FORGEJO_TOKEN",
+        "HG_GITHUB_TOKEN", "HG_GITHUB_USER", "HYPERGUMBO_FORGE_BACKEND",
         "SELFHOSTED_FORGEJO_USER", "SELFHOSTED_FORGEJO_TOKEN",
         "AUTO_PR_SIMULATE_OUTAGE",
     ):
@@ -147,7 +148,7 @@ class TestTrackerIdArgAccepted:
             "--tracker-id",
             "WI-foo-bar-baz-quux-fuzz-fizz-buzz-barn",
             sentinel=sentinel,
-            extra_env={"FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"},
+            extra_env={"HG_GITHUB_TOKEN": "t"},
         )
         assert result.returncode == 1, result.stdout + result.stderr
 
@@ -166,8 +167,7 @@ class TestTrackerIdArgAccepted:
             "WI-foo-bar-baz-quux-fuzz-fizz-buzz-barn",
             sentinel=sentinel,
             extra_env={
-                "FORGEJO_USER": "u",
-                "FORGEJO_TOKEN": "t",
+                "HG_GITHUB_TOKEN": "t",
                 "AUTO_PR_SIMULATE_OUTAGE": "1",
                 "AUTO_PR_SKIP_MANIFEST": "1",
                 "AUTOPR_TRACKER_CMD": str(stub),
@@ -186,7 +186,7 @@ class TestTrackerIdArgAccepted:
         result = _run_autopr(
             fake,
             "--tracker-id",  # no value
-            extra_env={"FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"},
+            extra_env={"HG_GITHUB_TOKEN": "t"},
         )
         # Any non-zero exit is acceptable — the behavior we're ruling out is
         # silently treating the next positional arg as a tracker ID.
@@ -215,9 +215,9 @@ def _invoke_helper(
     and refuses a linked worktree before the source-only return, so a helper
     run from the checkout would read its secrets file and fail whenever the
     suite runs in a worktree."""
-    env = dict(os.environ)
+    env = without_network(dict(os.environ))
     for k in (
-        "FORGEJO_USER", "FORGEJO_TOKEN",
+        "HG_GITHUB_TOKEN", "HG_GITHUB_USER", "HYPERGUMBO_FORGE_BACKEND",
         "SELFHOSTED_FORGEJO_USER", "SELFHOSTED_FORGEJO_TOKEN",
     ):
         env.pop(k, None)
@@ -444,7 +444,7 @@ def _run_sourced(repo: Path, stub: Path, body: str) -> subprocess.CompletedProce
     which would otherwise read the host repository's ``.env``.
     """
     env = {k: v for k, v in os.environ.items() if k not in (
-        "FORGEJO_USER", "FORGEJO_TOKEN", "SELFHOSTED_FORGEJO_USER",
+        "HG_GITHUB_TOKEN", "HG_GITHUB_USER", "HYPERGUMBO_FORGE_BACKEND", "SELFHOSTED_FORGEJO_USER",
         "SELFHOSTED_FORGEJO_TOKEN", "TRACKER_AUTO_SYNC_THRESHOLD",
         "HG_GITHUB_TOKEN", "GITHUB_TOKEN",
     )}

@@ -309,10 +309,10 @@ def test_artifact_without_the_flag_points_at_actions(tmp_path):
 # --- backend guard and the default arm ----------------------------------------
 
 
-def test_actions_requires_the_github_backend(tmp_path):
+def test_a_remote_that_is_not_githubs_is_refused_before_actions_is_read(tmp_path):
     r, urls = _run(tmp_path, ("runs", "--actions"), [], origin="https://codeberg.org/o/r.git", env={})
     assert r.returncode == 1
-    assert "--actions reads GitHub Actions" in r.stderr
+    assert "is not a github.com repository" in r.stderr
     assert urls == []
 
 
