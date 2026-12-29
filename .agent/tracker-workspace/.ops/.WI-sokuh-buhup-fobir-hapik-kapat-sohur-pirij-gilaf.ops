@@ -37,3 +37,10 @@
   clock: 3  # 55ce
   nonce: 55ce  # 55ce
   message: "Fixed for Java in PR #2518: Type::m / var::m bind only a method the one type visible through the file's imports (type_visibility.visible_declarations) declares; this::m only the class's own member; annotations by the same rule, else unresolved. BEHAVIORAL EVIDENCE: Re-run on merged dev 4f00dca1a (PR #2518), table: ~/hypergumbo_lab_notebook/demo_prep_12022026/CLOSURE_PR2.md. survey ~/hg_wt_scratch/java/sokuh -> 'Main2.run -> src/a/Foo.java:4-4:Foo.m' (imported package), 'Svc -> java:unresolved:0-0:Service', 'Svc2 -> src/p/Ann.java:3-3:Ann', no Main.self -> Util.helper. jedis: 0 lost, +30 var::m references (2 read, right). SAME MECHANISM, NOT FIXED: Kotlin callable references (kotlin.py ~3039-3140) and annotations (~3414 global_symbols.get), C# attributes (csharp.py ~3461-3463)."  # 55ce
+- op: discuss  # 33af
+  at: '2026-12-29T18:06:14Z'  # 33af
+  by: agent  # 33af
+  actor: jgstern_agent  # 33af
+  clock: 4  # 33af
+  nonce: 33af  # 33af
+  message: "Evidence moved 2026-12-29 on the owner's instruction (disk at 98%): ~/hg_wt_scratch/java is now ~/hypergumbo_lab_notebook/hg_wt_scratch_archive_12292026/java.zip (a path <name>.zip/sub/file is member <name>/sub/file of the zip; README.md in that folder). The discussion messages above keep the old paths: editing a message is reserved to a person."  # 33af
