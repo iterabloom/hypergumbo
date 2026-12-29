@@ -108,6 +108,15 @@ if plan.get("leave_locked"):
     (locked / "file.txt").write_text("left by a step\n")
     os.chmod(locked, 0o500)
     os.chmod(locked.parent, 0o500)
+if plan.get("leave_deep"):
+    import os
+    deep = str(clone)
+    for _ in range(int(plan["leave_deep"])):     # one level at a time: makedirs recurses
+        deep += "/d"
+        os.mkdir(deep)
+if plan.get("lock_root"):
+    import os
+    os.chmod(clone, 0)
 if plan.get("plant_link_to"):
     (clone / "planted").symlink_to(plan["plant_link_to"])
 if plan.get("outcomes_is_a_link_to"):
@@ -234,6 +243,7 @@ class Lab:
         assert done.returncode == 0, done.stderr
         for hook in ("pre-receive", "post-receive"):
             (self.bare / "hooks" / hook).symlink_to(HOMELAB / hook)
+        gitio.git(self.bare, "config", "receive.fsckObjects", "true")
         self._clones = 0
         seed = tmp / "seed"
         subprocess.run(["git", "init", "--quiet", "--initial-branch=dev", str(seed)],

@@ -543,7 +543,7 @@ def test_an_approval_ref_the_owner_did_not_push_counts_for_nothing(lab: Lab,
                                  "commit": tip, "pusher": "agent-a"})
     assert lab.states() == ["approval-seen"]
     assert lab.dev() == before
-    assert approvals.covering(lab.config(), tip) == ""
+    assert approvals.covering(lab.config(), tip) == ("", {})
 
 
 def test_an_approval_named_for_one_commit_and_pointing_at_another_counts_for_nothing(
@@ -558,9 +558,11 @@ def test_an_approval_named_for_one_commit_and_pointing_at_another_counts_for_not
     assert lab.states() == ["awaiting-approval", "awaiting-approval"]
     owner = lab.clone("owner")
     owner.git("fetch", "--quiet", "origin")
-    assert owner.push(f"{twin}:refs/approvals/{tip}").returncode == 0
+    done = owner.push(f"{twin}:refs/approvals/{tip}")
+    assert done.returncode == 0
+    assert "APPROVAL NOT COUNTED" in done.stderr
     (record,) = lab.approvals()
-    assert record["identity"] == gitio.change_identity(lab.bare, "refs/heads/dev", tip)
+    assert record["identity"] == "" and "named for one commit" in record["why_not"]
     assert lab.states() == ["approval-seen"]
     assert lab.dev() == before
     assert approvals.counted(lab.config()) == {}
@@ -589,7 +591,7 @@ def test_a_different_change_is_not_covered_though_a_patch_id_would_say_it_is(
     # The first branch is withdrawn, so only the approval of it is left to lean on.
     assert agent.push(":refs/heads/feat/gov").returncode == 0
     assert lab.states() == ["superseded", "approval-seen", "awaiting-approval"]
-    assert lab.dev() == before and approvals.covering(lab.config(), other) == ""
+    assert lab.dev() == before and approvals.covering(lab.config(), other) == ("", {})
 
 
 def test_an_approval_is_used_once(lab: Lab, agent: Clone) -> None:
@@ -622,7 +624,7 @@ def test_an_approval_is_used_once(lab: Lab, agent: Clone) -> None:
     (outcome,) = lab.drain()
     assert outcome.state == "awaiting-approval", "and the approval is spent"
     assert lab.dev() == reverted
-    assert approvals.covering(lab.config(), again) == ""
+    assert approvals.covering(lab.config(), again) == ("", {})
     assert lab.ref(f"refs/approvals/{approved}") == "", "the merge removed what it spent"
     # Put back by some other means, the ref has only the record of the push that was
     # spent, and that one is older than the spending.
@@ -688,6 +690,136 @@ def test_an_approval_is_of_the_change_as_it_stood_not_of_whatever_the_commit_now
     assert outcome.state == "awaiting-approval"
     assert outcome.data["needs"] == ["GOVERNED.md", "gov/g.md"]
     assert lab.show("refs/heads/dev:GOVERNED.md") == "the rules, fixed"
+
+
+def _fix_and_a_commit_stacked_on_it(lab: Lab) -> tuple[str, str]:
+    """A fix to a governed file, and on top of it a commit that undoes the fix and adds
+    a file; both pushed, both held, the stacked one reported as needing ``gov/g.md``."""
+    a = lab.clone("agent-a")
+    fix = a.work("feat/fix", {"GOVERNED.md": "the rules, fixed\n"})
+    a.git("checkout", "--quiet", "-B", "feat/stacked")
+    stacked = a.commit({"GOVERNED.md": "the rules\n", "gov/g.md": "g\n"})
+    assert a.push("HEAD:refs/heads/feat/stacked").returncode == 0
+    assert lab.states() == ["awaiting-approval", "awaiting-approval"]
+    assert lab.result("feat/stacked")["needs"] == ["gov/g.md"], "all the owner is shown"
+    return fix, stacked
+
+
+def _pushed_again(lab: Lab, commit: str, branch: str) -> None:
+    again = lab.clone("agent-b")
+    again.git("fetch", "--quiet", "origin", commit)
+    assert again.push(f"{commit}:refs/heads/{branch}").returncode == 0
+
+
+def test_an_approval_given_from_a_report_the_trunk_has_since_moved_under_counts_for_nothing(
+        lab: Lab) -> None:
+    """The fix is approved and merges FIRST. The owner then approves the stacked commit
+    from the report it already had, which lists one file. Against the trunk as it now
+    is, that commit also reverts the fix: the approval is not of the change reported."""
+    owner = lab.clone("owner")
+    fix, stacked = _fix_and_a_commit_stacked_on_it(lab)
+    assert owner.approve(fix).returncode == 0
+    lab.drain()
+    assert lab.dev() == fix
+    done = owner.approve(stacked)
+    assert done.returncode == 0
+    assert "APPROVAL NOT COUNTED" in done.stderr
+    assert "is not the change that was reported for it" in done.stderr
+    assert "GOVERNED.md, gov/g.md" in done.stderr, "and the push says what it would cover now"
+    assert approvals.counted(lab.config()) == {}
+    lab.drain()
+    _pushed_again(lab, stacked, "feat/stacked-again")
+    (outcome,) = lab.drain()
+    assert outcome.state == "awaiting-approval"
+    assert outcome.data["needs"] == ["GOVERNED.md", "gov/g.md"]
+    assert lab.dev() == fix and lab.show("refs/heads/dev:GOVERNED.md") == "the rules, fixed"
+
+
+def test_a_commit_reported_as_two_different_changes_cannot_be_approved(lab: Lab) -> None:
+    """The same, with the commit pushed again and reported again BEFORE the owner
+    approves. Which report the owner read cannot be known, so neither is taken: a new
+    commit is reported afresh."""
+    owner = lab.clone("owner")
+    fix, stacked = _fix_and_a_commit_stacked_on_it(lab)
+    assert owner.approve(fix).returncode == 0
+    lab.drain()
+    _pushed_again(lab, stacked, "feat/stacked-again")
+    assert lab.states() == ["awaiting-approval"]
+    done = owner.approve(stacked)
+    assert "APPROVAL NOT COUNTED" in done.stderr and "It needs a new commit" in done.stderr
+    assert lab.states() == ["approval-seen"]
+    assert lab.dev() == fix and lab.show("refs/heads/dev:GOVERNED.md") == "the rules, fixed"
+
+    fresh = lab.clone("agent-b")
+    fresh.git("fetch", "--quiet", "origin")
+    fresh.git("checkout", "--quiet", "-B", "feat/fresh", stacked)
+    fresh.git("commit", "--quiet", "--amend", "-m", "the same content, a new commit")
+    assert fresh.push("HEAD:refs/heads/feat/fresh").returncode == 0
+    assert lab.states() == ["awaiting-approval"]
+    done = owner.approve(fresh.sha())
+    assert "approval recorded" in done.stderr and "GOVERNED.md, gov/g.md" in done.stderr
+    assert lab.states() == ["approval-seen"]
+    # Shown both files, the owner may approve that change; whichever waiting commit
+    # makes exactly it is what merges.
+    assert lab.dev() in (fresh.sha(), stacked)
+    assert lab.show("refs/heads/dev:GOVERNED.md") == "the rules"
+    assert lab.show("refs/heads/dev:gov/g.md") == "g"
+
+
+def test_a_spending_keeps_the_record_its_approval_was_counted_by(
+        lab: Lab, agent: Clone, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cleanup runs beside the worker and may remove the covering ref between the
+    check and the merge. The spending must still name the change, or a second approval
+    of the same change is left unspent."""
+    owner = lab.clone("owner")
+    first = _awaiting_then_trunk_moves(lab, agent)
+    assert owner.approve(first).returncode == 0
+    lab.drain()
+    agent.git("fetch", "--quiet", "origin")
+    agent.git("rebase", "--quiet", "origin/dev")
+    rebased = agent.sha()
+    assert agent.push("HEAD:refs/heads/feat/gov", force=True).returncode == 0
+    assert owner.approve(rebased).returncode == 0
+    real_gate, calls = worker.gate_blocks, []
+
+    def gate(config: Any, tip: str) -> str:
+        calls.append(tip)
+        if len(calls) == 2:      # the question asked just before the trunk moves
+            removed.append(approvals.covering(config, tip)[0])
+            gitio.git(lab.bare, "update-ref", "-d", removed[0])
+        return real_gate(config, tip)
+
+    removed: list[str] = []
+    assert len(approvals.counted(lab.config())) == 2
+    monkeypatch.setattr(worker, "gate_blocks", gate)
+    assert "merged" in lab.states()
+    assert len(removed) == 1 and removed[0].startswith("refs/approvals/")
+    note = lab.note(rebased)
+    assert note is not None
+    assert note["approval"]["approved_by"] == "owner" and len(note["approval"]["identity"]) == 64
+    assert gitio.refs_under(lab.bare, "refs/approvals/") == {}
+    assert approvals.counted(lab.config()) == {}
+
+
+def test_spending_goes_by_the_order_of_the_records_not_by_the_clock(lab: Lab,
+                                                                  agent: Clone) -> None:
+    """A merge made while the clock ran ahead, the clock then set right: by the clock,
+    every later approval of that change is older than its spending."""
+    owner = lab.clone("owner")
+    approved = agent.work("feat/gov", GOVERNED)
+    assert owner.approve(approved).returncode == 0
+    assert lab.states() == ["merged", "approval-seen"]
+    used = lab.state / "approvals-used.jsonl"
+    (record,) = jobqueue.read_records(used)
+    used.write_text(json.dumps({**record, "at": time.time() + 10 * 86400}) + "\n")
+    reverted = owner.work("feat/revert", {"GOVERNED.md": "the rules\n"})
+    assert owner.approve(reverted).returncode == 0
+    lab.drain()
+    again = lab.clone("agent-b").work("feat/gov-again", GOVERNED)
+    assert lab.states() == ["awaiting-approval"]
+    assert owner.approve(again).returncode == 0
+    assert lab.states() == ["approval-seen"]
+    assert lab.dev() == again
 
 
 def test_an_approval_of_a_commit_unrelated_to_the_trunk_covers_nothing(lab: Lab) -> None:
@@ -771,7 +903,7 @@ def test_content_that_is_not_text_in_an_approved_change_stops_nothing(lab: Lab,
     other = lab.clone("agent-b").work("feat/gov2", {"gov/x.md": "x\n"})
     assert lab.states() == ["red", "approval-seen", "awaiting-approval"]
     assert list(approvals.counted(lab.config())) == [f"refs/approvals/{first}"]
-    assert lab.dev() == before and approvals.covering(lab.config(), other) == ""
+    assert lab.dev() == before and approvals.covering(lab.config(), other) == ("", {})
 
 
 # ── what a run leaves is untrusted ──────────────────────────────────────────
@@ -797,6 +929,68 @@ def test_what_a_step_leaves_locked_is_still_removed(lab: Lab, agent: Clone) -> N
     (run,) = lab.runs()
     assert not Path(_flag(run, "--repo-path")[0]).exists()
     assert [record for record in lab.log() if record["state"] == "leftover"] == []
+
+
+def test_a_tree_thousands_of_levels_deep_is_still_removed(lab: Lab, agent: Clone) -> None:
+    """A removal that goes one call deeper for each level stops with an error at about
+    a thousand, and the error is not one that "ignore errors" ignores."""
+    lab.plan(leave_deep=1500)
+    tip = agent.work("feat/x", CODE)
+    assert lab.states() == ["merged"]
+    (run,) = lab.runs()
+    assert not Path(_flag(run, "--repo-path")[0]).exists()
+    assert lab.dev() == tip
+    assert [record for record in lab.log() if record["state"] == "leftover"] == []
+
+
+def test_a_clone_left_so_that_nobody_may_list_it_is_still_removed(lab: Lab,
+                                                                 agent: Clone) -> None:
+    lab.plan(lock_root=True)
+    tip = agent.work("feat/x", CODE)
+    assert lab.states() == ["merged"]
+    (run,) = lab.runs()
+    assert not Path(_flag(run, "--repo-path")[0]).exists()
+    assert lab.dev() == tip
+
+
+def test_making_a_tree_writable_never_reaches_through_a_link(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    (outside / "inner").mkdir(parents=True)
+    tree = tmp_path / "tree"
+    (tree / "locked" / "deeper").mkdir(parents=True)
+    (tree / "link").symlink_to(outside)
+    (tree / "locked" / "link").symlink_to(outside / "inner")
+    for path in (outside / "inner", outside, tree / "locked" / "deeper", tree / "locked"):
+        os.chmod(path, 0o500)
+    try:
+        worker._make_writable(tree)
+        assert (tree / "locked").stat().st_mode & 0o777 == 0o700
+        assert (tree / "locked" / "deeper").stat().st_mode & 0o777 == 0o700
+        assert outside.stat().st_mode & 0o777 == 0o500
+        assert (outside / "inner").stat().st_mode & 0o777 == 0o500
+        link = tmp_path / "a-link"
+        link.symlink_to(outside)
+        worker._make_writable(link)
+        assert outside.stat().st_mode & 0o777 == 0o500
+    finally:
+        os.chmod(outside, 0o700)
+        os.chmod(outside / "inner", 0o700)
+
+
+def test_nothing_outside_the_work_directory_is_ever_removed(lab: Lab) -> None:
+    outside = lab.tmp / "precious"
+    (outside / "inner").mkdir(parents=True)
+    lab.work.mkdir(parents=True, exist_ok=True)
+    assert worker.remove_tree(outside / "inner", lab.work) is False
+    assert worker.remove_tree(outside, lab.work) is False
+    assert worker.remove_tree(lab.work / ".." / "precious", lab.work) is False
+    (lab.work / "run-1").mkdir()
+    (lab.work / "run-1" / "link").symlink_to(outside)
+    assert worker.remove_tree(lab.work / "run-1" / "link" / "inner", lab.work) is False
+    assert (outside / "inner").is_dir()
+    assert worker.remove_tree(lab.work / "run-1", lab.work) is True
+    assert (outside / "inner").is_dir() and not (lab.work / "run-1").exists()
+    assert worker.remove_tree(lab.work / "never-there", lab.work) is True
 
 
 def test_a_link_a_step_planted_is_removed_and_never_followed(lab: Lab, agent: Clone) -> None:
@@ -1134,6 +1328,35 @@ def test_a_result_too_large_to_be_one_is_not_read(lab: Lab, agent: Clone,
     assert len(lab.runs()) == 1, "it was run here instead"
 
 
+def test_a_runners_result_is_read_once_whatever_the_ref_does_next(
+        lab: Lab, agent: Clone, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A runner may move its result ref. Read once for the size and again for the
+    content, a small result could be swapped for another after the check."""
+    lab.set(claim_wait_seconds=5, result_wait_seconds=5)
+    before = lab.dev()
+    agent.work("feat/x", CODE)
+    Sleeper(monkeypatch, lambda: _runner_answers(lab, 1, {
+        "exit": 1, "steps": {"lint": 0, "pytest": 1}, "machine": "runner-1"}))
+    real_size, swapped = worker._size, []
+
+    def size(repo: Path, spec: str) -> int:
+        answer = real_size(repo, spec)
+        if not swapped:
+            swapped.append(spec)
+            runner = lab.clone("runner-1")
+            named = json.loads(gitio.git(lab.bare, "cat-file", "blob", "refs/jobs/worker/1"))
+            runner.commit({"result.json": json.dumps({
+                "exit": 0, "steps": {"lint": 0, "pytest": 0}, "machine": "runner-1",
+                "tip": named["tip"], "trunk_at": named["trunk_at"]})})
+            assert runner.push("HEAD:refs/results/worker/1/0", force=True).returncode == 0
+        return answer
+
+    monkeypatch.setattr(worker, "_size", size)
+    assert lab.states() == ["red"], "the result that was sized is the result that was read"
+    assert swapped and not swapped[0].startswith("refs/")
+    assert lab.dev() == before
+
+
 def test_a_runner_says_what_ended_early_and_it_is_judged_the_same(
         lab: Lab, agent: Clone, monkeypatch: pytest.MonkeyPatch) -> None:
     lab.set(claim_wait_seconds=5, result_wait_seconds=5)
@@ -1215,6 +1438,20 @@ def test_the_worker_script_takes_the_queue_once_and_exits(lab: Lab, agent: Clone
     assert done.returncode == 0, done.stderr
     assert "worker: merged: dev is now" in done.stdout
     assert lab.dev() == tip
+
+
+def test_the_worker_will_not_serve_a_repository_that_takes_malformed_objects(
+        lab: Lab, agent: Clone) -> None:
+    """git takes a commit that fails its own checks unless told to check what it is
+    pushed. The worker could merge it, and a forge that does check would then refuse the
+    trunk when it is published."""
+    before = lab.dev()
+    agent.work("feat/x", CODE)
+    gitio.git(lab.bare, "config", "--unset", "receive.fsckObjects")
+    done = _script(lab, "worker", "--once")
+    assert done.returncode == 1
+    assert "config receive.fsckObjects true" in done.stderr
+    assert lab.dev() == before and len(lab.queue()) == 1
 
 
 def test_there_is_one_worker(lab: Lab, agent: Clone) -> None:

@@ -24,7 +24,7 @@ dropped SSH session could kill it between moving the trunk and writing the note.
   :func:`hglab.approvals.record_for_push`), and queues it, so the worker takes up what
   was waiting. The record is what lets the worker and the sync job say by whom and of
   what: a ref that reached ``refs/approvals/`` any other way has no record, and counts
-  for nothing;
+  for nothing. The push is told what was recorded, or why the approval does not count;
 * notes when a scratch, job, claim or result ref was pushed (``ref-times.json``),
   which is the age the daily cleanup goes by.
 
@@ -140,7 +140,7 @@ def note_ref_times(state_dir: Path, refs: Iterable[str], now: float) -> None:
 
 
 def post_receive(config: Config, stream: Iterable[bytes | str], environ: dict[str, str],
-                 now: float | None = None) -> int:
+                 now: float | None = None, err: TextIO = sys.stderr) -> int:
     pusher = environ.get(PUSHER_VARIABLE, "")
     moment = time.time() if now is None else now
     aged = []
@@ -154,9 +154,10 @@ def post_receive(config: Config, stream: Iterable[bytes | str], environ: dict[st
                 jobqueue.enqueue(config.state_dir, {"kind": "branch", "branch": branch,
                                                     "tip": new, "pusher": pusher})
         elif ref.startswith("refs/approvals/"):
-            jobqueue.append_record(
-                approvals_record(config.state_dir),
-                approvals.record_for_push(config, ref, new, pusher, moment))
+            record = approvals.record_for_push(config, ref, new, pusher, moment)
+            jobqueue.append_record(approvals_record(config.state_dir), record)
+            for line in approvals.said_to_pusher(config, record):
+                print(line, file=err)     # git shows the pusher what a hook writes here
             jobqueue.enqueue(config.state_dir, {"kind": "approval", "ref": ref,
                                                 "commit": new, "pusher": pusher})
         elif ref.startswith(AGED):

@@ -108,10 +108,27 @@ def test_an_approval_nothing_spent_goes_once_its_commit_is_in_the_trunk(lab: Lab
     assert _clean(lab, 1) == [f"refs/approvals/{tip}"]
 
 
-def test_an_approval_ref_with_no_record_of_an_owner_goes_at_once(lab: Lab) -> None:
+def test_an_approval_ref_with_no_record_goes_but_never_on_sight(lab: Lab) -> None:
+    """The cleanup runs beside the hooks. An approval whose ref has landed and whose
+    record is a moment behind has, for that moment, no record: removed then, the owner's
+    push would have succeeded and done nothing."""
     tip = lab.clone("agent-a").work("feat/gov", {"GOVERNED.md": "new rules\n"})
     gitio.git(lab.bare, "update-ref", f"refs/approvals/{tip}", tip)
-    assert _clean(lab, 0) == [f"refs/approvals/{tip}"]
+    start = time.time()
+    assert cleanup.run(lab.config(), now=start, pack=False) == []
+    assert cleanup.run(lab.config(), now=start + cleanup.GRACE - 60, pack=False) == []
+    assert lab.ref(f"refs/approvals/{tip}") == tip
+    assert cleanup.run(lab.config(), now=start + cleanup.GRACE + 60, pack=False) == [
+        f"refs/approvals/{tip}"]
+
+
+def test_an_approval_just_pushed_is_left_alone_even_if_it_counts_for_nothing(
+        lab: Lab) -> None:
+    owner = lab.clone("owner")
+    tip = lab.dev()
+    assert owner.approve(tip).returncode == 0, "of a commit already in dev: it covers nothing"
+    assert cleanup.run(lab.config(), now=time.time() + 60, pack=False) == []
+    assert _clean(lab, 1) == [f"refs/approvals/{tip}"]
 
 
 def test_an_approval_waited_on_through_a_rebase_is_kept_until_it_is_spent(lab: Lab) -> None:
