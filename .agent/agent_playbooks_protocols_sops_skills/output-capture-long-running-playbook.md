@@ -56,34 +56,21 @@ Use the `Read` tool on the file, or `Grep` for the pattern you care about. The l
 
 ## Special Hazards
 
-### auto-pr backs up and restores tracker .ops edits during rebase
+### No tracker writes while auto-pr runs
 
-When `auto-pr` detects that the feature branch is behind base, it copies
-`.agent/tracker-workspace/.ops` and `.agent/tracker/.ops` to a temp directory,
-rebases, then restores the temp copy. This is a plain file copy — *not* a `git stash`.
-Any `tracker discuss` / `tracker add` / `tracker update` operations performed
-*during* the auto-pr run are at risk of being silently overwritten by the restore
-step. Symptom: a comment you just posted disappears from the TUI mid-session.
+**Rule:** do not run `tracker discuss` / `add` / `update` while an `auto-pr` run is in flight (`.git/PR_PENDING` exists). Wait for the run to end first.
 
-**Mitigation:** do not perform tracker `discuss` / `add` / `update` operations while an `auto-pr` run is in flight. Wait for the merge to complete first.
+A write during the run has two effects.
 
-**Recovery if it happens to you:**
+1. **The command blocks.** A mutating command that brings the pending ops to the sync threshold starts a sync inside itself, and the sync waits for `.git/PR_PENDING` to go: up to 15 minutes, with `auto-sync: a pull request is in flight: waiting for ... to be removed...` on stderr. If the file is still there at the end it prints `timed out waiting for .git/PR_PENDING to be removed, skipping sync` and returns; the write itself has succeeded, and the ops stay pending for the next mutating command to sync.
+2. **The post-merge pull can abort.** After the merge `auto-pr` checks out the base and pulls. An op file written during the run can be one the pull also brings, and git refuses to overwrite it. `auto-pr` then prints `Git pull failed` and `Skipping cleanup. Run manually later`, and leaves the checkout on the base branch, behind the remote, with the merged feature branch still present.
 
-A separate, unrelated mechanism — the post-merge `git checkout dev` step — may have *also* created a `git stash` entry containing your lost edits. This is independent of the temp-directory backup and is a possible second line of defense, but it is not guaranteed.
+**Recovery:**
 
-1. `git stash list` — look for a recent `WIP on dev:` or `WIP on <branch>:` entry.
-2. **Verify before popping.** `stash@{0}` is "most recent across all of git", which may include unrelated stashes from other work. Confirm the stash actually contains your lost tracker edits:
-   ```bash
-   git stash show stash@{0} --name-only
-   ```
-   The output should list files under `.agent/tracker-workspace/.ops/` or `.agent/tracker/.ops/`. If it lists something else, **do not pop it** — you would be unstashing somebody else's WIP. Skip to step 4.
-3. Reset `.ci/affected-tests.txt` first (smart-test regenerates it on every run, so the stash pop will conflict on it), then pop:
-   ```bash
-   git checkout -- "$(git rev-parse --show-toplevel)/.ci/affected-tests.txt"
-   git stash pop stash@{0}
-   ```
-   The next tracker mutation will trigger an auto-sync that pushes the restored ops.
-4. **If no usable stash exists:** re-issue the lost `tracker` operations by hand. State-changing flags (`--status`, `--add-tag`, `--remove-tag`) are idempotent — re-running them yields the same compiled state. Discussion entries are not idempotent: they need to be re-added with `tracker discuss` and will carry fresh timestamps.
+- For the first: let the command finish. Never remove `.git/PR_PENDING` by hand to hurry it.
+- For the second: `scripts/tracker reconcile`. It flushes the pending ops, fast-forwards, and restores from the journal, each step skipped when it is not needed. Then delete the merged local branch (`git cherry origin/dev <branch>` prints no `+` line for a branch that is merged).
+
+Nothing written is lost in either case: every pending op is mirrored to the out-of-repo journal as it is written. No script copies tracker data aside or makes a `git stash`, so an entry in `git stash list` is somebody's own work, not a backup of tracker edits: leave it alone.
 
 ## Quick self-check before running a long command
 
