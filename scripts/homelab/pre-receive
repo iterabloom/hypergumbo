@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The guard: refuse a push that would change a ref its pusher may not change.
+
+Installed as the bare repository's hooks/pre-receive. The rules: hglab/policy.py."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent))
+
+from hglab import hooks
+from hglab.config import ConfigError, load
+
+if __name__ == "__main__":
+    try:
+        config = load()
+    except ConfigError as error:
+        # No settings, no pushes: the guard never fails open.
+        print(f"refused: {error}", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(hooks.pre_receive(config, sys.stdin.buffer, dict(os.environ)))
