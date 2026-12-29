@@ -1,0 +1,13 @@
+Original commit body from 24214cbec9eeda5f24a617238fdcddeeb74683a8:
+
+The per-PR pipeline can now run with no internet, from a package cache a CI machine mounts into every step.
+
+- A new first step, `cache-check`, uses a mounted cache only when it was built for this checkout (the pins, the hash list, the pipeline's pip lines, each local package's declared dependencies, the tools) and every file in it has the hash `.ci/wheel-hashes.txt` records. A cache built for something else is not used, so a pull request that adds a dependency installs from PyPI. A file the list does not describe fails the run.
+- `scripts/ci-step-env`, sourced first by each installing step, sets `PIP_CONSTRAINT` (so the pins reach isolated builds) and, with a cache in use, `PIP_NO_INDEX` and `PIP_FIND_LINKS`. jq comes from the cache when present, else apt.
+- `scripts/build-ci-cache` downloads PyPI's own files for what the pipeline's install lines ask, checks each against the committed hash list, and swaps a complete cache into place; the one before is kept as `<dir>.previous`.
+- Told there is no network (`HG_CI_NETWORK=none`, never set by the server), `audit` reports itself skipped and `verdict-transport-probe` blocked.
+- `.ci/constraints.txt` gains hatchling and trove-classifiers (the build backend of the editable installs); `refresh-ci-constraints --keep` adds what changed install lines need without taking newer releases, and writes `.ci/wheel-hashes.txt` from PyPI's JSON API.
+
+With no cache mounted, which is every machine today, the steps install from PyPI as before; the difference there is `PIP_CONSTRAINT` and the extra first step.
+
+Local evidence: `scripts/prepr` DONE (7,197 passed, 3 skipped in the self-selected run; 62 tests in `tests/test_ci_cache.py`). Not run anywhere yet: a pipeline with a cache mounted, and `scripts/build-ci-cache` against PyPI. Both need Docker.
