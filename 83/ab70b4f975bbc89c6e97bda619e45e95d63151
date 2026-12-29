@@ -1,0 +1,15 @@
+Original commit body from 87b10ababa9d83d20e614111cee3f6b5d1fdd2ec:
+
+Scripts for a self-hosted git remote that tests a pushed branch and moves `dev` only on a green: `scripts/homelab/` (Python 3, standard library only). **Nothing is installed by this change**, and nothing in the repository calls these scripts yet.
+
+- `pre-receive`, the guard: who may push which ref, by the one variable the SSH server sets from the pusher's key. Nobody pushes `dev`, `main`, `badges`, a tag, a note, a worker job, the cache or a branch's result; only the owner approves; a claim is created once. A line it cannot read refuses the push; ref names are ASCII letters, digits and `. _ + @ = / -`; with no settings it refuses everything.
+- `post-receive` only records: it queues a pushed branch, records an approval with who pushed it, when and what change it is of, and times work-in-progress refs.
+- `worker`: one at a time. A stale tip is found before any run; a tip that changes no file is refused, never run; a branch that changes `.woodpecker/` is not run here, and the pipeline that is run is `dev`'s. The run is `woodpecker exec` through `run-exec`, in a clone that shares no object file with the repository. Red is a failed step, a step whose end was not seen, or code changed and pytest did not run. A change to a path `CODEOWNERS` gives an owner waits for the owner's approval ref. `dev` moves by compare-and-swap; a green leaves a note; every ending leaves a result the pusher reads with a fetch. A machine that cannot run or watch a pipeline is a machine failure, never a red.
+- approvals: one is of the change as it stood against `dev` when given (every changed path, from which content to which), so it follows the change through a rebase over commits to other files and through nothing else; the merge it allows spends it, with every other approval of the same change.
+- `cleanup`: old scratch, job, claim and result refs; approvals that no longer count.
+
+**How it is tested.** 399 tests, against throwaway bare repositories with the real hooks installed and real pushes for each kind of pusher. The pipeline run is a stand-in; `run-exec` is tested with stand-ins for docker and the pipeline tool. Each of 54 deliberate breaks of a guarded behaviour (a rule of the guard, a stale check, the empty changed-files list, pytest left out, approval matching and spending, the gate, links and pipes left by a run, and so on) failed at least one test.
+
+**Reviewed twice before this pull request** by an independent reader given the code and a threat model. Both passes found ways round earlier drafts; each is fixed here with a test (the commit message lists them). The fixes from the second pass were tested, not reviewed again.
+
+**Not covered by anything here:** real `woodpecker exec` under Docker (that a run's name reaches every step container, and that a container can be inspected when its start event arrives); the SSH accounts and their settings; a runner that reports a green it did not earn (runners are trusted to report).
