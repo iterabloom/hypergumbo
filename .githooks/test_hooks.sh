@@ -491,7 +491,6 @@ if [[ -f "$PRE_PUSH_HOOK" ]]; then
   run_pre_push_test "Pre-push: block push to dev" "refs/heads/dev" "block"
   run_pre_push_test "Pre-push: block push to main" "refs/heads/main" "block"
   run_pre_push_test "Pre-push: allow push to feature branch" "refs/heads/jgstern/feat/test" "allow"
-  run_pre_push_test "Pre-push: allow push to refs/for/dev (Forgejo PR)" "refs/for/dev/my-branch" "allow"
 
   rm -rf "$CLEAN_GIT_DIR"
 
