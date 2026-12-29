@@ -90,6 +90,7 @@ PYPI: dict[str, tuple[str, bytes]] = {
     "ruff": ("ruff-0.15.3-py3-none-manylinux_2_17_x86_64.whl", b"ruff wheel"),
     "idna": ("idna-3.11-py3-none-any.whl", b"idna wheel"),
     "hatchling": ("hatchling-1.33.0-py3-none-any.whl", b"hatchling wheel"),
+    "editables": ("editables-0.6-py3-none-any.whl", b"editables wheel"),
     "syrupy": ("syrupy-4.8.0-py3-none-any.whl", b"syrupy wheel"),
     "proquint": ("proquint-0.2.1.tar.gz", _sdist("proquint-0.2.1", '["flit_core>=3"]')),
     "flit-core": ("flit_core-3.12.0-py3-none-any.whl", b"flit wheel"),
@@ -113,11 +114,11 @@ def _tree(tmp_path: Path, *, hashes: dict[str, str] | None = None) -> Path:
     (root / "scripts" / "build-source-grammars").write_text(
         "#!/bin/sh\npython3 -m pip wheel \"$pkg_dir\"\n")
     (root / "packages" / "p" / "pyproject.toml").write_text(
-        '[build-system]\nrequires = ["hatchling>=1.24"]\n'
+        '[build-system]\nrequires = ["hatchling>=1.24"]\nbuild-backend = "hatchling.build"\n'
         '[project]\nname = "hypergumbo-p"\nversion = "1.0"\n'
         'dependencies = ["idna>=3", "hypergumbo-core>=1"]\n')
     (root / cache.CONSTRAINTS).write_text(
-        "hatchling==1.33.0\nidna==3.11\nruff==0.15.3\nsyrupy==4.8.0\n")
+        "editables==0.6\nhatchling==1.33.0\nidna==3.11\nruff==0.15.3\nsyrupy==4.8.0\n")
     listed = hashes if hashes is not None else {name: _sha(body) for name, body in PYPI.values()}
     (root / cache.HASHES).write_text(
         "# header\n" + "".join(f"{listed[name]}  {name}\n" for name in sorted(listed)))
@@ -125,21 +126,34 @@ def _tree(tmp_path: Path, *, hashes: dict[str, str] | None = None) -> Path:
 
 
 class FakePip:
-    """Stands in for ``pip download``: writes what was asked for into ``--dest``.
+    """Stands in for pip. ``pip download`` writes what was asked for into ``--dest``;
+    ``pip install --dry-run``, the builder's proof that the cache is enough, is recorded
+    with the settings it ran under.
 
     ``serve`` maps a requirement's name to the file PyPI would give. ``fail_on`` makes a
-    command naming that requirement fail. ``during`` is called before each download, so a
-    test can look at the destination while the build is under way.
+    download naming that requirement fail. ``during`` is called before each download, so a
+    test can look at the destination while the build is under way. ``unresolved`` makes
+    the proof of an install line holding that word fail, as pip does for a line the cache
+    cannot satisfy.
     """
 
     def __init__(self, serve: dict[str, tuple[str, bytes]] | None = None,
-                 fail_on: str | None = None, during: Any = None) -> None:
+                 fail_on: str | None = None, during: Any = None,
+                 unresolved: str | None = None) -> None:
         self.serve = PYPI if serve is None else serve
         self.fail_on = fail_on
         self.during = during
+        self.unresolved = unresolved
         self.calls: list[list[str]] = []
+        self.proofs: list[tuple[list[str], dict[str, str]]] = []
 
     def __call__(self, cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "install" in cmd:
+            self.proofs.append((cmd, dict(kwargs.get("env") or {})))
+            if self.unresolved is not None and self.unresolved in cmd:
+                return subprocess.CompletedProcess(
+                    cmd, 1, "", "ERROR: No matching distribution found for editables~=0.3\n")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
         self.calls.append(cmd)
         if self.during is not None:
             self.during()
@@ -234,23 +248,24 @@ def test_pip_lines_are_the_lines_that_run_pip() -> None:
 def test_wanted_reads_the_install_lines_and_what_the_local_packages_declare(
         tmp_path: Path) -> None:
     want = cache.wanted(_tree(tmp_path))
-    assert want.requirements == ["ruff~=0.15.0", "hatchling>=1.24", "idna>=3"]
+    assert want.requirements == ["ruff~=0.15.0", "hatchling>=1.24", "editables~=0.3",
+                                 "idna>=3"]
     assert want.exact == ["syrupy==4.8.0"]
 
 
 def test_a_build_fills_the_cache_and_the_check_accepts_it(tmp_path: Path) -> None:
     root, dest = _tree(tmp_path), tmp_path / "ci-cache"
     pip = FakePip()
-    assert _build(root, dest, run=pip) == 4
+    assert _build(root, dest, run=pip) == 5
     assert sorted(p.name for p in (dest / "wheels").iterdir()) == sorted(
-        PYPI[n][0] for n in ("ruff", "idna", "hatchling", "syrupy"))
+        PYPI[n][0] for n in ("ruff", "idna", "hatchling", "editables", "syrupy"))
     assert (dest / "bin" / "jq").read_bytes() == JQ
     assert os.access(dest / "bin" / "jq", os.X_OK)
     assert (dest / "KEY").read_text().strip() == cache.cache_key(root, TOOLS)
     assert cache.check(dest, root, TOOLS).verdict == "use"
     first, second = pip.calls
     assert first[first.index("-c") + 1] == str(root / cache.CONSTRAINTS)
-    assert first[-3:] == ["ruff~=0.15.0", "hatchling>=1.24", "idna>=3"]
+    assert first[-4:] == ["ruff~=0.15.0", "hatchling>=1.24", "editables~=0.3", "idna>=3"]
     assert second[-2:] == ["--no-deps", "syrupy==4.8.0"]
     assert [p.name for p in tmp_path.iterdir() if "new-" in p.name] == []
 
@@ -311,8 +326,31 @@ def test_the_replaced_cache_is_kept_until_the_next_build(tmp_path: Path) -> None
                                                           "ci-cache.previous"]
 
 
+def test_a_build_proves_each_install_line_resolves_from_the_fresh_cache_alone(
+        tmp_path: Path) -> None:
+    """The hash list cannot say a file is MISSING. hatchling asks for a package named
+    editables only when it builds an editable install, and no resolution names it; a
+    cache without it passed every hash check and failed every editable install."""
+    root, dest = _tree(tmp_path), tmp_path / "ci-cache"
+    _edit(root, cache.PIPELINE, "      - echo hello\n",
+          "      - echo hello\n      - pip install ruff~=0.15.0 -e packages/p "
+          "-c .ci/constraints.txt\n")
+    pip = FakePip()
+    _build(root, dest, run=pip)
+    lines = [cmd[cmd.index("--quiet") + 1:] for cmd, _env in pip.proofs]
+    assert lines == [["ruff~=0.15.0", "-e", "packages/p", "-c", ".ci/constraints.txt"],
+                     ["--no-deps", "syrupy==4.8.0", "-c", ".ci/constraints.txt"]]
+    for cmd, env in pip.proofs:
+        assert cmd[1:6] == ["-m", "pip", "install", "--dry-run", "--ignore-installed"]
+        assert env["PIP_NO_INDEX"] == "1"
+        assert env["PIP_CONSTRAINT"] == str(root / cache.CONSTRAINTS)
+        fresh = Path(env["PIP_FIND_LINKS"])
+        assert fresh.name == "wheels" and ".ci-cache.new-" in fresh.parent.name
+
+
 @pytest.mark.parametrize("case", ["pip fails", "a file not in the list", "a wrong hash",
-                                  "a tool with another hash", "the tool download fails"])
+                                  "a tool with another hash", "the tool download fails",
+                                  "the cache is not enough"])
 def test_a_failed_build_changes_nothing(tmp_path: Path, case: str) -> None:
     listed = {name: _sha(body) for name, body in PYPI.values()}
     kwargs: dict[str, Any] = {}
@@ -324,6 +362,8 @@ def test_a_failed_build_changes_nothing(tmp_path: Path, case: str) -> None:
         listed[PYPI["ruff"][0]] = "0" * 64
     elif case == "a tool with another hash":
         kwargs["fetch"] = lambda url: b"not jq"
+    elif case == "the cache is not enough":
+        kwargs["run"] = FakePip(unresolved="packages/p")
     else:
         def refuse(url: str) -> bytes:
             raise OSError("no route to host")
@@ -338,6 +378,7 @@ def test_a_failed_build_changes_nothing(tmp_path: Path, case: str) -> None:
                 "a file not in the list": f"wheels/{PYPI['idna'][0]}: not in the hash list",
                 "a wrong hash": f"wheels/{PYPI['ruff'][0]}: sha256 is",
                 "a tool with another hash": "bin/jq: sha256 of the download is",
+                "the cache is not enough": "No matching distribution found for editables~=0.3",
                 "the tool download fails": "no route to host"}[case]
     assert expected in str(caught.value)
 
@@ -361,7 +402,7 @@ def test_main_build_reports_a_failure_and_a_success(tmp_path: Path,
                             python=cache.CACHE_PYTHON) == 1
     assert "pip download failed" in capsys.readouterr().err
     assert cache.main_build(args, run=FakePip(), fetch=_fetch, python=cache.CACHE_PYTHON) == 0
-    assert "4 files, key " in capsys.readouterr().out
+    assert "5 files, key " in capsys.readouterr().out
 
 
 # ── the check ───────────────────────────────────────────────────────────────
@@ -439,7 +480,7 @@ def test_the_check_step_leaves_its_verdict_for_the_steps(tmp_path: Path,
     verdict = root / cache.VERDICT
     assert cache.main_check(["--root", str(root), "--cache", str(dest)]) == 0
     assert verdict.read_text() == f"use {dest}\n"
-    assert "4 files checked" in capsys.readouterr().out
+    assert "5 files checked" in capsys.readouterr().out
     assert cache.main_check(["--root", str(root), "--cache", str(tmp_path / "nothing")]) == 0
     assert verdict.read_text() == "pypi\n"
     _edit(root, cache.CONSTRAINTS, "ruff==0.15.3", "ruff==0.15.4")
@@ -668,7 +709,7 @@ def test_what_the_live_pipeline_wants_is_pinned() -> None:
     want = cache.wanted(REPO_ROOT)
     pins = cc.read_pins(REPO_ROOT / cache.CONSTRAINTS)
     names = {canonicalize_name(Requirement(text).name) for text in want.requirements}
-    assert "hatchling" in names
+    assert {"hatchling", "editables"} <= names
     assert not [n for n in names if n.startswith(cc.OWN_PREFIX)]
     assert sorted(names - set(pins)) == []
     assert want.exact == sorted(want.exact) and all("==" in text for text in want.exact)

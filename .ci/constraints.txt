@@ -26,6 +26,7 @@ cuda-pathfinder==1.9.1
 cuda-toolkit==13.2.2
 cyclonedx-python-lib==11.14.0
 defusedxml==0.7.1
+editables==0.6
 execnet==2.1.2
 filelock==4.5.1
 fsspec==2026.9.0

@@ -131,6 +131,15 @@ DEV_INSTALL = "scripts/dev-install"
 CHECKED_PYTHONS = ("3.11", "3.12")
 #: The repository's own packages, installed from their directories, never pinned.
 OWN_PREFIX = "hypergumbo"
+#: What a build backend asks for, beyond ``[build-system].requires``, when pip builds a
+#: package EDITABLE (PEP 660's ``get_requires_for_build_editable``), by the backend's
+#: top-level module. pip installs these into the isolated build environment, and no
+#: resolution report names them: left out, they are pinned by nothing, and an install
+#: with no index cannot find them. hatchling's is its ``EDITABLES_REQUIREMENT``.
+EDITABLE_BACKEND_REQUIRES: dict[str, tuple[str, ...]] = {
+    "hatchling": ("editables~=0.3",),
+    "setuptools": (),
+}
 #: Resolve-and-lower rounds before :func:`refresh` gives up (each round can only lower).
 MAX_ROUNDS = 6
 
@@ -245,14 +254,35 @@ def extra_requirements(root: Path, install: Install) -> list[str]:
             for r in extra_requirements_of(root / package_dir(e), extra)]
 
 
+def build_backend(build_system: dict[str, Any]) -> str:
+    """The top-level module of a ``[build-system]`` table's backend (PEP 517's default
+    when the table names none)."""
+    named = str(build_system.get("build-backend", "setuptools.build_meta"))
+    return named.split(":")[0].split(".")[0]
+
+
 def build_requirements(root: Path, installs: Iterable[Install]) -> list[str]:
-    """The ``[build-system].requires`` of every package the installs build editable."""
+    """What pip installs to BUILD every package the installs build editable.
+
+    Each package's ``[build-system].requires``, and what its backend then asks for
+    (:data:`EDITABLE_BACKEND_REQUIRES`). A backend that table does not name stops the
+    generator: its answer has to be looked up and written there, or an install with no
+    index fails on a package nothing pinned.
+    """
     found: list[str] = []
     for install in installs:
         for editable in install.editables:
             pyproject = root / package_dir(editable) / "pyproject.toml"
             data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-            found.extend(data.get("build-system", {}).get("requires", []))
+            build_system = data.get("build-system", {})
+            found.extend(build_system.get("requires", []))
+            backend = build_backend(build_system)
+            if backend not in EDITABLE_BACKEND_REQUIRES:
+                raise ResolveError(
+                    f"{pyproject}: the build backend {backend!r} is not in "
+                    f"EDITABLE_BACKEND_REQUIRES. Add it, with what its "
+                    f"get_requires_for_build_editable hook returns.")
+            found.extend(EDITABLE_BACKEND_REQUIRES[backend])
     return _unique(found)
 
 

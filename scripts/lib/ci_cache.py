@@ -45,9 +45,12 @@ on each run, as it is when installing from PyPI, so the builder also downloads w
 archive needs to build. Nothing is built into a wheel here: a wheel built on one machine
 has a hash no other record can confirm. Every downloaded file must then be in the hash
 list with the hash it has, which is what catches a bad download: the list was made on
-another machine and reviewed. The cache is filled in a fresh directory beside the
-destination and moved into place only when it is complete, and the one it replaces is kept
-as ``<dir>.previous`` until the next build, so a step that is running keeps the files it
+another machine and reviewed. The list cannot say a file is MISSING, so the builder then
+proves the cache is enough: every install line of the pipeline must resolve from it with
+no index (:func:`prove`). That is what finds a package only a build backend asks for.
+The cache is filled in a fresh directory beside the destination and moved into place
+only when it has passed both checks, and the one it replaces is kept as
+``<dir>.previous`` until the next build, so a step that is running keeps the files it
 started with and no run sees half a cache.
 """
 
@@ -380,12 +383,49 @@ def fill(new: Path, root: Path, *, run: Runner, fetch: Fetcher,
     return problems
 
 
+def prove(new: Path, root: Path, run: Runner) -> None:
+    """Show the fresh cache is ENOUGH: each install line of the pipeline resolves from it.
+
+    The hash list says every file in the cache is the right file. It cannot say a file is
+    missing. So each distinct install line is given to ``pip install --dry-run
+    --ignore-installed`` with no index and the fresh cache as the one place to look, under
+    the settings ``scripts/ci-step-env`` gives a step. A dry-run installs nothing, and
+    still prepares every package's metadata; for a package installed editable that means
+    installing its build backend, and whatever the backend then asks for, into an
+    isolated environment. Those are the files no resolution names. ``--ignore-installed``
+    keeps what the builder's own environment holds from standing in for a file the cache
+    lacks. A line that does not resolve stops the build, with pip's own words.
+
+    Not proven here: the ``pip wheel`` lines of ``scripts/build-source-grammars``, whose
+    package directories exist only while that script runs.
+    """
+    import ci_constraints as cc
+
+    env = {**os.environ, "PIP_NO_INDEX": "1", "PIP_FIND_LINKS": str(new / "wheels"),
+           "PIP_CONSTRAINT": str(root / CONSTRAINTS)}
+    seen: set[tuple[str, ...]] = set()
+    for install in cc.installs_in(root, PIPELINE):
+        if install.args in seen:
+            continue
+        seen.add(install.args)
+        cmd = [sys.executable, "-m", "pip", "install", "--dry-run", "--ignore-installed",
+               "--quiet", *install.args]
+        done = run(cmd, cwd=root, env=env, capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise CacheError(
+                f"the cache is not enough for {install.where}: with no index, "
+                f"pip install {' '.join(install.args)} does not resolve from it:\n"
+                + "\n".join(done.stderr.splitlines()[-40:]))
+
+
 def build(root: Path, dest: Path, *, run: Runner = subprocess.run,
           fetch: Fetcher | None = None, tools: dict[str, Tool] | None = None) -> int:
     """Build the cache for ``root`` and put it at ``dest``; the number of files it holds.
 
-    ``dest`` is replaced only by a complete cache. On any failure it is left exactly as
-    it was, and the fresh directory is removed.
+    ``dest`` is replaced only by a cache that is complete, whose every file the hash
+    list describes, and from which every install line of the pipeline resolves with no
+    index (:func:`prove`). On any failure it is left exactly as it was, and the fresh
+    directory is removed.
     """
     tools = TOOLS if tools is None else tools
     dest = dest.resolve()
@@ -400,6 +440,7 @@ def build(root: Path, dest: Path, *, run: Runner = subprocess.run,
                 + "\n".join(f"  {p}" for p in problems)
                 + f"\nA file that is not in the list belongs to no pin: pin it "
                 f"(scripts/refresh-ci-constraints writes {HASHES}).")
+        prove(new, root, run)
         (new / "KEY").write_text(cache_key(root, tools) + "\n", encoding="utf-8")
         count = sum(1 for _ in (new / "wheels").iterdir())
         if dest.exists():

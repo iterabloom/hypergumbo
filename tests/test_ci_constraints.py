@@ -140,7 +140,8 @@ def test_every_build_backend_is_pinned_and_satisfies_its_spec() -> None:
     through PIP_CONSTRAINT, so the backend has to be in the file."""
     pins = cc.read_pins(CONSTRAINTS)
     wanted = cc.build_requirements(REPO_ROOT, _pinned())
-    assert any(canonicalize_name(Requirement(t).name) == "hatchling" for t in wanted)
+    assert {"hatchling", "editables"} <= {canonicalize_name(Requirement(t).name)
+                                          for t in wanted}
     problems = []
     for text in wanted:
         req = Requirement(text)
@@ -343,18 +344,45 @@ def test_build_request_adds_the_build_requirements() -> None:
 
 
 def test_build_requirements_are_read_from_each_editable_package(tmp_path: Path) -> None:
-    for name, requires in (("a", '["hatchling>=1.24"]'), ("b", '["setuptools>=70", "wheel"]')):
+    for name, table in (
+            ("a", 'requires = ["hatchling>=1.24"]\nbuild-backend = "hatchling.build"'),
+            ("b", 'requires = ["setuptools>=70", "wheel"]')):
         (tmp_path / "packages" / name).mkdir(parents=True)
         (tmp_path / "packages" / name / "pyproject.toml").write_text(
-            f"[build-system]\nrequires = {requires}\n")
+            f"[build-system]\n{table}\n")
     (tmp_path / "packages" / "c").mkdir()
     (tmp_path / "packages" / "c" / "pyproject.toml").write_text("[project]\nname = 'c'\n")
     installs = [
         cc.Install("x", ("-e", "packages/a[dev]", "-e", "packages/b")),
         cc.Install("y", ("-e", "packages/a", "-e", "packages/c", "ruff")),
     ]
+    # hatchling asks for editables when it builds an editable install; a table that
+    # names no backend, and a package with no table, get PEP 517's default, setuptools,
+    # which asks for nothing more.
     assert cc.build_requirements(tmp_path, installs) == [
-        "hatchling>=1.24", "setuptools>=70", "wheel"]
+        "hatchling>=1.24", "editables~=0.3", "setuptools>=70", "wheel"]
+
+
+@pytest.mark.parametrize(("table", "backend"), [
+    ({"build-backend": "hatchling.build"}, "hatchling"),
+    ({"build-backend": "setuptools.build_meta:__legacy__"}, "setuptools"),
+    ({"build-backend": "flit_core.buildapi"}, "flit_core"),
+    ({"requires": ["setuptools"]}, "setuptools"),
+    ({}, "setuptools"),
+])
+def test_build_backend_is_the_backends_top_module(table: dict[str, object],
+                                                  backend: str) -> None:
+    assert cc.build_backend(table) == backend
+
+
+def test_an_unknown_build_backend_stops_the_generator(tmp_path: Path) -> None:
+    """What a backend asks for in an editable build is named by no resolution, so it is
+    written down for each backend; one nobody has looked up is not guessed at."""
+    (tmp_path / "packages" / "a").mkdir(parents=True)
+    (tmp_path / "packages" / "a" / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["flit_core>=3"]\nbuild-backend = "flit_core.buildapi"\n')
+    with pytest.raises(cc.ResolveError, match="'flit_core' is not in EDITABLE_BACKEND_REQUIRES"):
+        cc.build_requirements(tmp_path, [cc.Install("x", ("-e", "packages/a"))])
 
 
 def test_build_request_refuses_two_exact_pins_for_one_package() -> None:
