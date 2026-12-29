@@ -54,6 +54,41 @@ def _load_module() -> Any:
 
 cc = _load_module()
 CONSTRAINTS = REPO_ROOT / cc.CONSTRAINTS
+HASHES = REPO_ROOT / cc.HASHES
+
+
+def _release(name: str, version: str) -> dict[str, Any]:
+    """What PyPI's JSON API says of a release: one pure wheel and the source archive."""
+    stem = f"{name.replace('-', '_')}-{version}"
+    return {"urls": [
+        {"filename": f"{stem}-py3-none-any.whl", "packagetype": "bdist_wheel",
+         "digests": {"sha256": "a" * 64}},
+        {"filename": f"{stem}.tar.gz", "packagetype": "sdist",
+         "digests": {"sha256": "b" * 64}},
+    ]}
+
+
+class FakePyPI:
+    """Stands in for PyPI's JSON API: every release has a pure wheel and a source archive."""
+
+    def __init__(self, fail_on: str | None = None) -> None:
+        self.fail_on = fail_on
+        self.urls: list[str] = []
+
+    def __call__(self, url: str) -> bytes:
+        self.urls.append(url)
+        name, version = url.split("/")[-3:-1]
+        if name == self.fail_on:
+            raise OSError("no route to host")
+        return json.dumps(_release(name, version)).encode()
+
+
+@pytest.fixture(autouse=True)
+def _no_request_reaches_pypi(monkeypatch: pytest.MonkeyPatch) -> FakePyPI:
+    """``refresh`` reads PyPI unless it is given a fetcher; no test may."""
+    fake = FakePyPI()
+    monkeypatch.setattr(cc, "fetch_url", fake)
+    return fake
 
 
 # ── the live tree ────────────────────────────────────────────────────────────
@@ -99,6 +134,24 @@ def test_every_named_package_is_pinned_and_satisfies_its_spec() -> None:
                             + "\n".join(problems))
 
 
+def test_every_build_backend_is_pinned_and_satisfies_its_spec() -> None:
+    """An editable install builds the package in an isolated environment, and
+    pip fetches the build backend for it. The pin reaches that environment
+    through PIP_CONSTRAINT, so the backend has to be in the file."""
+    pins = cc.read_pins(CONSTRAINTS)
+    wanted = cc.build_requirements(REPO_ROOT, _pinned())
+    assert any(canonicalize_name(Requirement(t).name) == "hatchling" for t in wanted)
+    problems = []
+    for text in wanted:
+        req = Requirement(text)
+        name = canonicalize_name(req.name)
+        if name not in pins:
+            problems.append(f"{text} is not pinned")
+        elif not req.specifier.contains(pins[name], prereleases=True):
+            problems.append(f"{text} excludes the pin {pins[name]}")
+    assert problems == [], ("run scripts/refresh-ci-constraints:\n" + "\n".join(problems))
+
+
 def test_a_no_deps_install_names_the_files_exact_pins() -> None:
     pins = cc.read_pins(CONSTRAINTS)
     seen = 0
@@ -118,6 +171,33 @@ def test_the_constraints_file_is_canonical() -> None:
     pins = cc.read_pins(CONSTRAINTS)
     assert lines == [f"{name}=={pins[name]}" for name in sorted(pins)]
     assert not any(name.startswith(cc.OWN_PREFIX) for name in pins)
+
+
+def test_the_hash_list_names_a_file_for_every_pin_and_for_nothing_else() -> None:
+    """A pin with no hash could not be cached; a hash for no pin is a stale line."""
+    from packaging.utils import parse_sdist_filename, parse_wheel_filename
+
+    pins = cc.read_pins(CONSTRAINTS)
+    files = cc.read_hashes(HASHES)
+    named: dict[str, set[str]] = {}
+    for filename in files:
+        parse = parse_wheel_filename if filename.endswith(".whl") else parse_sdist_filename
+        parsed = parse(filename)
+        named.setdefault(canonicalize_name(parsed[0]), set()).add(str(parsed[1]))
+    problems = [f"{name}=={pins[name]}: no file" for name in pins if name not in named]
+    problems += [f"{name} {sorted(versions)}: not the pin"
+                 for name, versions in named.items() if versions != {pins.get(name)}]
+    assert problems == [], ("run scripts/refresh-ci-constraints --hashes-only:\n"
+                            + "\n".join(problems))
+
+
+def test_the_hash_list_is_canonical() -> None:
+    files = cc.read_hashes(HASHES)
+    assert HASHES.read_text(encoding="utf-8") == cc.render_hashes(files)
+    tags = cc.cache_tags()
+    from packaging.utils import parse_wheel_filename
+    wheels = [f for f in files if f.endswith(".whl")]
+    assert wheels and all(tags & parse_wheel_filename(f)[3] for f in wheels)
 
 
 @pytest.mark.parametrize("package", ["hypergumbo-core", "hypergumbo-tracker", "hypergumbo"])
@@ -254,6 +334,29 @@ def test_build_request() -> None:
     assert request.exact == {"syrupy": "4.8.0"}
 
 
+def test_build_request_adds_the_build_requirements() -> None:
+    request = cc.build_request(
+        [cc.Install("a", ("ruff~=0.15.0", "-e", "packages/c"))],
+        ["hatchling>=1.24", "ruff~=0.15.0"],
+    )
+    assert request.requirements == ["ruff~=0.15.0", "hatchling>=1.24"]
+
+
+def test_build_requirements_are_read_from_each_editable_package(tmp_path: Path) -> None:
+    for name, requires in (("a", '["hatchling>=1.24"]'), ("b", '["setuptools>=70", "wheel"]')):
+        (tmp_path / "packages" / name).mkdir(parents=True)
+        (tmp_path / "packages" / name / "pyproject.toml").write_text(
+            f"[build-system]\nrequires = {requires}\n")
+    (tmp_path / "packages" / "c").mkdir()
+    (tmp_path / "packages" / "c" / "pyproject.toml").write_text("[project]\nname = 'c'\n")
+    installs = [
+        cc.Install("x", ("-e", "packages/a[dev]", "-e", "packages/b")),
+        cc.Install("y", ("-e", "packages/a", "-e", "packages/c", "ruff")),
+    ]
+    assert cc.build_requirements(tmp_path, installs) == [
+        "hatchling>=1.24", "setuptools>=70", "wheel"]
+
+
 def test_build_request_refuses_two_exact_pins_for_one_package() -> None:
     with pytest.raises(ValueError, match="syrupy"):
         cc.build_request([cc.Install("a", ("--no-deps", "syrupy==4.8.0")),
@@ -388,6 +491,35 @@ def _networkx(ceilings: list[str]) -> list[dict[str, Any]]:
     return [_item("networkx", "3.6.1" if "networkx<=3.6.1" in ceilings else "3.7")]
 
 
+def test_refresh_resolves_the_build_backend_with_everything_else(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / "packages" / "p").mkdir(parents=True)
+    (root / "packages" / "p" / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["hatchling>=1.24"]\n')
+    (root / cc.DEV_INSTALL).write_text("pip install -e packages/p -c .ci/constraints.txt\n")
+    pip = FakePip([_item("ruff", "0.15.12"), _item("hatchling", "1.30.0")])
+    assert cc.refresh(root, run=pip) == {"ruff": "0.15.12", "hatchling": "1.30.0"}
+    assert "hatchling>=1.24" in pip.calls[0]
+
+
+def test_refresh_keep_holds_every_pin_the_file_has(tmp_path: Path) -> None:
+    """``--keep`` adds what a new install line needs and takes no newer release."""
+    root = _tree(tmp_path)
+    (root / cc.CONSTRAINTS).write_text("# header\nruff==0.15.3\nsyrupy==4.8.0\n")
+    pip = FakePip(lambda held: [_item("ruff", "0.15.3" if "ruff==0.15.3" in held else "0.15.12"),
+                                _item("hatchling", "1.33.0")])
+    assert cc.refresh(root, keep=True, run=pip) == {
+        "ruff": "0.15.3", "hatchling": "1.33.0", "syrupy": "4.8.0"}
+    assert pip.ceilings == ["ruff==0.15.3", "syrupy==4.8.0"]
+
+
+def test_refresh_keep_with_no_file_yet_is_a_plain_refresh(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    pip = FakePip([_item("ruff", "0.15.12")])
+    assert cc.refresh(root, keep=True, run=pip) == {"ruff": "0.15.12", "syrupy": "4.8.0"}
+    assert "-c" not in pip.calls[0]
+
+
 def test_refresh_lowers_a_pin_one_python_cannot_install(tmp_path: Path) -> None:
     root = _tree(tmp_path)
     pip = FakePip(_networkx, available={("3.11", "networkx"): "3.6.1"})
@@ -441,10 +573,102 @@ def test_refresh_keeps_the_old_file_when_a_check_fails(tmp_path: Path) -> None:
     assert [f.name for f in (root / ".ci").iterdir()] == ["constraints.txt"]
 
 
+# ── the hash list ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize(("filename", "kept"), [
+    ("idna-3.11-py3-none-any.whl", True),
+    ("numpy-2.4.6-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", True),
+    ("cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl", True),
+    ("x-1-cp38-abi3-manylinux2014_x86_64.whl", True),
+    ("numpy-2.4.6-cp312-cp312-manylinux_2_28_x86_64.whl", False),
+    ("x-1-cp311-cp311-musllinux_1_2_x86_64.whl", False),
+    ("x-1-cp311-cp311-manylinux_2_39_x86_64.whl", False),
+    ("x-1-cp311-cp311-manylinux_2_28_aarch64.whl", False),
+    ("x-1-cp311-cp311-win_amd64.whl", False),
+])
+def test_installable_files_keeps_what_the_steps_python_can_install(filename: str,
+                                                                 kept: bool) -> None:
+    release = {"urls": [
+        {"filename": filename, "packagetype": "bdist_wheel", "digests": {"sha256": "c" * 64}},
+        {"filename": "x-1.tar.gz", "packagetype": "sdist", "digests": {"sha256": "d" * 64}},
+    ]}
+    found = cc.installable_files(release, cc.cache_tags())
+    assert found["x-1.tar.gz"] == "d" * 64
+    assert (filename in found) is kept
+
+
+def test_hash_lines_asks_pypi_once_for_each_pin() -> None:
+    pypi = FakePyPI()
+    files = cc.hash_lines({"ruff": "0.15.12", "idna": "3.11"}, pypi)
+    assert pypi.urls == ["https://pypi.org/pypi/idna/3.11/json",
+                         "https://pypi.org/pypi/ruff/0.15.12/json"]
+    assert files == {"idna-3.11-py3-none-any.whl": "a" * 64, "idna-3.11.tar.gz": "b" * 64,
+                     "ruff-0.15.12-py3-none-any.whl": "a" * 64,
+                     "ruff-0.15.12.tar.gz": "b" * 64}
+
+
+def test_hash_lines_refuses_a_pin_with_nothing_to_install() -> None:
+    def only_windows(url: str) -> bytes:
+        return json.dumps({"urls": [{"filename": "x-1-cp311-cp311-win_amd64.whl",
+                                     "packagetype": "bdist_wheel",
+                                     "digests": {"sha256": "c" * 64}}]}).encode()
+    with pytest.raises(cc.ResolveError, match=r"x==1: PyPI lists no file"):
+        cc.hash_lines({"x": "1"}, only_windows)
+
+
+def test_hash_lines_reports_a_release_it_could_not_read() -> None:
+    with pytest.raises(cc.ResolveError, match=r"ruff==0\.15\.12: could not read"):
+        cc.hash_lines({"ruff": "0.15.12"}, FakePyPI(fail_on="ruff"))
+
+
+def test_read_hashes_round_trips_and_refuses_another_format(tmp_path: Path) -> None:
+    files = {"b-1.tar.gz": "b" * 64, "a-1-py3-none-any.whl": "a" * 64}
+    path = tmp_path / "hashes.txt"
+    path.write_text(cc.render_hashes(files))
+    assert cc.read_hashes(path) == files
+    assert path.read_text().splitlines()[-2:] == [f"{'a' * 64}  a-1-py3-none-any.whl",
+                                                  f"{'b' * 64}  b-1.tar.gz"]
+    path.write_text("a-1-py3-none-any.whl==abc\n")
+    with pytest.raises(ValueError, match="not a '<sha256>  <file>' line"):
+        cc.read_hashes(path)
+
+
+def test_refresh_writes_the_hash_list_with_the_pins(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    cc.refresh(root, run=FakePip([_item("ruff", "0.15.12")]))
+    assert cc.read_hashes(root / cc.HASHES) == {
+        "ruff-0.15.12-py3-none-any.whl": "a" * 64, "ruff-0.15.12.tar.gz": "b" * 64,
+        "syrupy-4.8.0-py3-none-any.whl": "a" * 64, "syrupy-4.8.0.tar.gz": "b" * 64}
+
+
+def test_refresh_writes_neither_file_when_a_hash_cannot_be_fetched(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / cc.CONSTRAINTS).write_text("old\n")
+    (root / cc.HASHES).write_text("old hashes\n")
+    with pytest.raises(cc.ResolveError, match="could not read"):
+        cc.refresh(root, run=FakePip([_item("ruff", "0.15.12")]), fetch=FakePyPI(fail_on="ruff"))
+    assert (root / cc.CONSTRAINTS).read_text() == "old\n"
+    assert (root / cc.HASHES).read_text() == "old hashes\n"
+    assert sorted(f.name for f in (root / ".ci").iterdir()) == ["constraints.txt",
+                                                                "wheel-hashes.txt"]
+
+
+def test_refresh_hashes_resolves_nothing(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / cc.CONSTRAINTS).write_text("idna==3.11\n")
+    assert sorted(cc.refresh_hashes(root)) == ["idna-3.11-py3-none-any.whl", "idna-3.11.tar.gz"]
+    assert (root / cc.CONSTRAINTS).read_text() == "idna==3.11\n"
+
+
 def test_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = _tree(tmp_path)
     assert cc.main(["--root", str(root)], run=FakePip([_item("ruff", "0.15.12")])) == 0
     assert "2 pins" in capsys.readouterr().out
+    assert cc.main(["--root", str(root), "--keep"],
+                   run=FakePip([_item("ruff", "0.15.12")])) == 0
+    assert "kept" in capsys.readouterr().out
+    assert cc.main(["--root", str(root), "--hashes-only"]) == 0
+    assert "wheel-hashes.txt: 4 files" in capsys.readouterr().out
     assert cc.main(["--root", str(root)],
                    run=FakePip([], fail_on="ruff~=0.15.0")) == 1
     assert "ResolutionImpossible" in capsys.readouterr().err
