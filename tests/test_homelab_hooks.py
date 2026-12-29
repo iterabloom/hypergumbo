@@ -384,6 +384,29 @@ def test_an_approval_is_recorded_with_the_change_it_is_of_at_that_moment(lab: La
     assert lab.approvals()[-1]["identity"] == "", "a waiver is not an approval of a change"
 
 
+def test_the_push_is_told_what_its_approval_is_of(lab: Lab) -> None:
+    """The owner may have read the change before the trunk moved. What the approval
+    records is the change as it stands at the push, and the push says which files."""
+    tip = lab.clone("agent-a").work("feat/gov", {"GOVERNED.md": "new rules\n", "a b.txt": "x\n"})
+    done = lab.clone("owner").approve(tip)
+    assert done.returncode == 0
+    assert f"approval recorded: {tip[:12]} as a change to 2 file(s) against dev at " in done.stderr
+    assert "GOVERNED.md, a b.txt" in done.stderr
+    (record,) = lab.approvals()
+    assert record["files"] == ["GOVERNED.md", "a b.txt"] and record["why_not"] == ""
+
+
+def test_the_push_is_told_when_its_approval_counts_for_nothing(lab: Lab) -> None:
+    owner = lab.clone("owner")
+    done = owner.approve(lab.dev())
+    assert done.returncode == 0
+    assert "APPROVAL NOT COUNTED" in done.stderr and "changes nothing against dev" in done.stderr
+    owner.git("checkout", "--quiet", "--orphan", "island")
+    island = owner.commit({"GOVERNED.md": "new rules\n"}, "no history in common")
+    done = owner.push(f"{island}:refs/approvals/{island}")
+    assert "APPROVAL NOT COUNTED" in done.stderr and "no history in common with dev" in done.stderr
+
+
 def test_a_refused_approval_leaves_no_record(lab: Lab) -> None:
     assert lab.clone("agent-a").approve(lab.dev()).returncode != 0
     assert lab.approvals() == [] and lab.queue() == []

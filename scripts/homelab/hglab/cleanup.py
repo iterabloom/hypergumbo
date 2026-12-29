@@ -14,7 +14,9 @@ An approval the worker has spent is removed by the worker, at the merge. What is
 for this script: one that no longer counts (:func:`hglab.approvals.counted`: a merge
 spent its change, or it has no record), one whose commit is in the trunk, and any
 approval after ``approval_days``. Until then an approval is kept, because a branch may
-be waiting on it. A waiver (``refs/approvals/sync-waive/...``) names a commit that is in
+be waiting on it. None is removed within :data:`GRACE` of being pushed or first seen:
+this runs beside the hooks, and an approval whose ref has landed and whose record is a
+moment behind looks, for that moment, like one with no record. A waiver (``refs/approvals/sync-waive/...``) names a commit that is in
 the trunk already, so it is kept its full ``approval_days``.
 
 Refs are removed with ``git update-ref -d``, which no hook sees: the guard refuses
@@ -30,6 +32,8 @@ from . import approvals, gitio, hooks, jobqueue, worker
 from .config import Config, load
 
 DAY = 86400.0
+#: How long an approval is left alone after it was pushed, or first seen with no record.
+GRACE = 3600.0
 
 
 def run(config: Config, now: float | None = None, *, pack: bool = True) -> list[str]:
@@ -47,17 +51,18 @@ def run(config: Config, now: float | None = None, *, pack: bool = True) -> list[
                     removed.append(ref)
                 else:
                     live[ref] = seen
-        pushed = {}
+        pushed: dict[str, float] = {}
         for record in jobqueue.read_records(hooks.approvals_record(config.state_dir)):
             pushed[str(record.get("ref"))] = float(record.get("at", moment))
-        counted = approvals.counted(config)
         trunk = f"refs/heads/{config.trunk}"
-        for ref, commit in gitio.refs_under(repo, "refs/approvals/").items():
+        listed = gitio.refs_under(repo, "refs/approvals/")
+        counted = approvals.counted(config)     # after the list: see GRACE
+        for ref, commit in listed.items():
             seen = pushed.get(ref, times.get(ref, moment))
             old = moment - seen > config.approval_days * DAY
             waiver = ref.startswith("refs/approvals/sync-waive/")
-            done = not waiver and (ref not in counted
-                                   or gitio.is_ancestor(repo, commit, trunk))
+            done = not waiver and moment - seen > GRACE and (
+                ref not in counted or gitio.is_ancestor(repo, commit, trunk))
             if old or done:
                 gitio.git(repo, "update-ref", "-d", ref)
                 removed.append(ref)
@@ -67,7 +72,7 @@ def run(config: Config, now: float | None = None, *, pack: bool = True) -> list[
     if config.work_dir.is_dir():
         for directory in sorted(config.work_dir.glob("run-*")):
             if moment - directory.stat().st_mtime > config.cleanup_days * DAY:
-                worker.remove_tree(directory)
+                worker.remove_tree(directory, config.work_dir)
     if pack:
         gitio.git(repo, "gc", "--quiet")
     return sorted(removed)

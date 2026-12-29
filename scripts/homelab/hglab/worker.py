@@ -241,26 +241,57 @@ def network_is_down(config: Config) -> bool:
     return done.returncode != 0
 
 
-def remove_tree(path: Path) -> bool:
-    """Remove a directory the steps wrote in; whether it is gone.
-
-    A step may leave a directory nobody can write in, and a plain removal then leaves it,
-    with a whole copy of the repository's objects under it, on every run. So each real
-    directory is made writable first. A link is never followed and never changed: one
-    planted by a step points wherever the step chose.
-    """
-    if not path.exists() and not path.is_symlink():
-        return True
-    if not path.is_symlink():
+def _make_writable(path: Path) -> None:
+    """Give every real directory under ``path`` its owner's permissions back. A link is
+    never followed and never changed: one planted by a step points wherever the step
+    chose."""
+    try:
+        if not path.is_symlink():
+            os.chmod(path, 0o700)       # first: a root nobody may list hides all the rest
         for root, dirs, _files in os.walk(path):
-            for directory in [root, *(os.path.join(root, name) for name in dirs)]:
+            for directory in (os.path.join(root, name) for name in dirs):
                 if not os.path.islink(directory):
                     try:
                         os.chmod(directory, 0o700)
                     except OSError:
                         pass
-    shutil.rmtree(path, ignore_errors=True)
-    return not path.exists() and not path.is_symlink()
+    except (OSError, RecursionError):
+        pass
+
+
+def remove_tree(path: Path, within: Path) -> bool:
+    """Remove a directory the steps wrote in; whether it is gone. It never raises.
+
+    The steps decide what is in it: a directory nobody can write in, a directory nobody
+    can even list, a tree thousands of levels deep. Each defeats a plain removal, and
+    what is left is a whole copy of the repository's objects, on every run. So the
+    removal is ``rm``'s, which does not recurse in step with the depth; where it is
+    refused, every real directory is made writable and it is asked again.
+
+    ``within`` is the directory ``path`` must be directly or indirectly under, by its
+    real location: nothing else is ever removed, whatever is passed.
+    """
+    try:
+        home = within.resolve()
+        if home not in path.parent.resolve().parents and path.parent.resolve() != home:
+            return False
+    except (OSError, RuntimeError):
+        return False
+
+    def gone() -> bool:
+        return not os.path.lexists(path)
+
+    for attempt in (1, 2):
+        if gone():
+            return True
+        try:
+            subprocess.run(  # noqa: S603 -- rm on PATH; the one path, checked above
+                ["rm", "-rf", "--", str(path)], capture_output=True, check=False)  # noqa: S607
+        except OSError:
+            pass
+        if attempt == 1 and not gone():
+            _make_writable(path)
+    return gone()
 
 
 def read_outcomes(clone: Path) -> dict[str, str]:
@@ -274,11 +305,15 @@ def read_outcomes(clone: Path) -> dict[str, str]:
     name is recorded as that, so the step is still seen to have left something.
     """
     directory = clone / ".ci-run" / "outcomes"
-    for part in (clone / ".ci-run", directory):
-        if part.is_symlink() or not part.is_dir():
-            return {}
+    try:
+        for part in (clone / ".ci-run", directory):
+            if part.is_symlink() or not part.is_dir():
+                return {}
+        names = sorted(os.listdir(directory))[:OUTCOME_FILES]
+    except OSError:
+        return {}       # a clone the steps left unreadable has told the worker nothing
     found: dict[str, str] = {}
-    for name in sorted(os.listdir(directory))[:OUTCOME_FILES]:
+    for name in names:
         try:
             handle = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError:
@@ -341,7 +376,7 @@ def run_here(config: Config, job: int, branch: str, tip: str, trunk_at: str,
         result.machine = result.machine or config.machine
         told = read_outcomes(clone)
     finally:
-        if not remove_tree(clone):
+        if not remove_tree(clone, config.work_dir):
             jobqueue.append_record(log_file(config), {
                 "state": "leftover", "at": time.time(), "branch": branch,
                 "detail": f"{clone} could not be removed: remove it by hand. The worker "
@@ -394,18 +429,21 @@ def offer_to_runners(config: Config, job: int, branch: str, tip: str,
             if time.monotonic() >= deadline:
                 return None
             time.sleep(min(1.0, config.result_wait_seconds / 10))
+        # The ref is read ONCE. A runner may move it, and one read for the size and
+        # another for the content would let a small object be swapped for a huge one.
+        answer = gitio.resolve(repo, result_ref)
         try:
-            if not 0 < _size(repo, f"{result_ref}:result.json") <= RESULT_BYTES:
+            if not 0 < _size(repo, f"{answer}:result.json") <= RESULT_BYTES:
                 return None
-            result = RunResult.from_json(gitio.git(repo, "show", f"{result_ref}:result.json"))
+            result = RunResult.from_json(gitio.git(repo, "show", f"{answer}:result.json"))
         except Exception:   # whatever a runner pushed that is not a result is not a run
             return None
         if result.machine_failure or result.tip != tip or result.trunk_at != trunk_at:
             return None
         log = ""
         shown = None
-        if 0 <= _size(repo, f"{result_ref}:log.txt") <= RUNNER_LOG_BYTES:
-            shown = gitio.run(repo, "show", f"{result_ref}:log.txt")
+        if 0 <= _size(repo, f"{answer}:log.txt") <= RUNNER_LOG_BYTES:
+            shown = gitio.run(repo, "show", f"{answer}:log.txt")
         if shown is not None and shown.returncode == 0:
             target = config.work_dir / f"run-{job}-{secrets.token_hex(4)}" / "log.txt"
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -460,12 +498,13 @@ def write_result(config: Config, branch: str, record: dict[str, Any], log: str) 
 
 # ── moving the trunk ────────────────────────────────────────────────────────
 
-def move_trunk(config: Config, branch: str, tip: str, trunk_at: str,
-               run: dict[str, Any], approval: str = "") -> Outcome:
+def move_trunk(config: Config, branch: str, tip: str, trunk_at: str, run: dict[str, Any],
+               approval: tuple[str, dict[str, Any]] = ("", {})) -> Outcome:
     """Fast-forward the trunk to ``tip`` if it is still at ``trunk_at``; write the note.
 
-    ``approval`` is the owner's approval ref this merge needed, if it needed one. It is
-    recorded as used the moment the trunk has moved, and the note says who gave it.
+    ``approval`` is the owner's approval this merge needed, if it needed one, as
+    :func:`hglab.approvals.covering` gave it. It is spent the moment the trunk has moved,
+    and the note says who gave it.
     """
     repo = config.repo
     blocked = gate_blocks(config, tip)
@@ -481,8 +520,8 @@ def move_trunk(config: Config, branch: str, tip: str, trunk_at: str,
         "previous": trunk_at, "previous_tree": gitio.git(repo, "rev-parse", f"{trunk_at}^{{tree}}"),
         "verdict": "passed", "branch": branch, "at": time.time(), **run,
     }
-    if approval:
-        note["approval"] = approvals.spend(config, approval, tip)
+    if approval[0]:
+        note["approval"] = approvals.spend(config, approval[0], approval[1], tip)
     noted = gitio.run(repo, "notes", "--ref", NOTES_REF, "add", "--force", "--file", "-", tip,
                       stdin=json.dumps(note, sort_keys=True, indent=1) + "\n",
                       env={**os.environ, **_IDENTITY})
@@ -569,8 +608,9 @@ def branch_ending(config: Config, entry: dict[str, Any]) -> Outcome:
         return Outcome("red", "; ".join(problems), {**ran, **run})
 
     needs = governed_paths(config, trunk_at, changed)
-    approval = approvals.covering(config, tip) if needs else ""
-    if needs and not approval:
+    approval = approvals.covering(config, tip) if needs else ("", {})
+    if needs and not approval[0]:
+        approvals.report(config, tip, trunk_at, needs)
         waiting = [w for w in read_awaiting(config) if w["branch"] != branch]
         waiting.append({"branch": branch, "tip": tip, "trunk_at": trunk_at, "run": run,
                         "needs": needs})
@@ -600,7 +640,7 @@ def process_approval(config: Config, entry: dict[str, Any]) -> Outcome:
         if gitio.resolve(repo, f"refs/heads/{branch}") != tip:
             continue                      # moved or gone: its own entry decides
         approval = approvals.covering(config, tip)
-        if not approval:
+        if not approval[0]:
             kept.append(waiting)
             continue
         ran = {"record": {"trunk_at": waiting["trunk_at"], **waiting["run"]}}
@@ -673,6 +713,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="seconds between looks at the queue (default: 5)")
     args = parser.parse_args(argv)
     config = load()
+    if gitio.run(config.repo, "config", "--bool", "receive.fsckObjects").stdout.strip() != "true":
+        # Without it git takes a malformed commit, the worker can merge it, and a forge
+        # that does check refuses the trunk when it is published.
+        print(f"worker: {config.repo} does not check the objects it is pushed. Run: "
+              f"git -C {config.repo} config receive.fsckObjects true", file=sys.stderr)
+        return 1
     # A file name is any bytes, and one that is not text reaches these lines: the
     # worker says it as an escape and goes on.
     for stream in (sys.stdout, sys.stderr):
