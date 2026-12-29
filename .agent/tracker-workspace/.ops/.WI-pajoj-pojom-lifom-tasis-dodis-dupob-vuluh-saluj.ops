@@ -77,3 +77,10 @@
   clock: 9  # 9628
   nonce: '9628'  # 9628
   message: "REGRESSION IN THIS ITEM'S TEST (found 12-16): packages/hypergumbo-core/tests/test_interface_declarers.py::test_every_public_class_of_collections_abc_is_abstract fails on Python 3.13 only and turned the nightly 3.13 leg red at 3670c8018 (pipeline 7790; legs 3.10-3.12 pass). It enumerates vars(collections.abc); on 3.13 that namespace also holds _collections_abc's module-level helpers (dict_keys, bytes_iterator, ABCMeta, FunctionType, GenericAlias, ...), which are not ABCs and not public API. The production rule (collections.abc is an interface module) is not in question; the test's enumeration is. Fix: enumerate collections.abc.__all__ (on 3.12 that gives the same verdict: only ByteString is not ABCMeta). No 3.13 interpreter locally: the next nightly is the check."  # 9628
+- op: discuss  # 921e
+  at: '2026-12-29T18:06:20Z'  # 921e
+  by: agent  # 921e
+  actor: jgstern_agent  # 921e
+  clock: 10  # 921e
+  nonce: 921e  # 921e
+  message: "Evidence moved 2026-12-29 on the owner's instruction (disk at 98%): ~/hg_wt_scratch/pajoj_probe is now ~/hypergumbo_lab_notebook/hg_wt_scratch_archive_12292026/pajoj_probe.zip (a path <name>.zip/sub/file is member <name>/sub/file of the zip; README.md in that folder). The discussion messages above keep the old paths: editing a message is reserved to a person."  # 921e

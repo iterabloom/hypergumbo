@@ -68,3 +68,10 @@
   clock: 7  # 5d94
   nonce: 5d94  # 5d94
   message: "Fixed in PR #2517 (merged to dev 39cc283d1). Ruby, Go, Kotlin and C# no longer drop a file whose pass 1 found no symbols: only an unreadable file is skipped; top-level calls and imports anchor on the file node; a read file with nothing to emit states no_candidate_construct. BEHAVIORAL EVIDENCE re-run on merged dev: closure fixture ~/hg_wt_scratch/zopiz/{rb,go,kt,cs} (RSpec spec, Go imports + var _ = register(), import-only .kt, C# top-level Program.cs) -> 'rb=11 go=4 kt=2 cs=9 skipped=0' (base 5ca22ed53: all 0, skipped=5). The filed repro shape (require json; puts(1); Foo.bar(2)) is in the Ruby fixture. Tests: test_symbolless_file_edges.py (edges equal with/without a declaration; silence stated), mutation-checked. postal (Rails): +5060 edges, 0 lost (mostly unresolved RSpec/Rails DSL calls). Sweep: only these four analyzers had the gate; meson.py:374 has a related gate (subdir() include only with a project() symbol), not fixed, not measured. .kts/Rakefile/bin discovery is WI-pogad, untouched."  # 5d94
+- op: discuss  # 0f69
+  at: '2026-12-29T18:06:12Z'  # 0f69
+  by: agent  # 0f69
+  actor: jgstern_agent  # 0f69
+  clock: 8  # 0f69
+  nonce: 0f69  # 0f69
+  message: "Evidence moved 2026-12-29 on the owner's instruction (disk at 98%): ~/hg_wt_scratch/zopiz is now ~/hypergumbo_lab_notebook/hg_wt_scratch_archive_12292026/zopiz.zip (a path <name>.zip/sub/file is member <name>/sub/file of the zip; README.md in that folder). The discussion messages above keep the old paths: editing a message is reserved to a person."  # 0f69

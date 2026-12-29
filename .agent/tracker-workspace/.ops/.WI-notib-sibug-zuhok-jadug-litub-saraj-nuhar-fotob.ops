@@ -73,3 +73,10 @@
   clock: 8  # dae1
   nonce: dae1  # dae1
   message: "CHECKED (2026-12-07 21:52Z): `scripts/scheduled-gate check` reads \"the full suite passed at 86b8385d (under an hour ago)\". 86b8385dc is dev with PR #2601 merged, so the scheduled suite, which runs the typed self-map gates, passed on the final content including the catalogue entry. The gap the correction above names is closed by that run."  # dae1
+- op: discuss  # 20f1
+  at: '2026-12-29T18:06:22Z'  # 20f1
+  by: agent  # 20f1
+  actor: jgstern_agent  # 20f1
+  clock: 9  # 20f1
+  nonce: 20f1  # 20f1
+  message: "Evidence moved 2026-12-29 on the owner's instruction (disk at 98%): ~/hg_wt_scratch/step13_14 is now ~/hypergumbo_lab_notebook/hg_wt_scratch_archive_12292026/step13_14.zip (a path <name>.zip/sub/file is member <name>/sub/file of the zip; README.md in that folder). The discussion messages above keep the old paths: editing a message is reserved to a person."  # 20f1
