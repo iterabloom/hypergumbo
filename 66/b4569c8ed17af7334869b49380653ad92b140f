@@ -1,0 +1,9 @@
+Original commit body from a706d21cf2f766e1cc32c1b7c12cdc34192a670a:
+
+Follow-ups to the change that made the scripts talk to GitHub alone. Four governance files; approved by the owner for merge without `--gov` (2026-12-29).
+
+1. `output-capture-long-running-playbook.md`, "Special Hazards": the section described a copy and restore of tracker data during an auto-pr rebase, and a recovery through `git stash`. No script does either. It now gives the rule (no tracker writes while auto-pr runs), the two effects a write has, and the recovery for each: let a blocked command finish; `scripts/tracker reconcile` when the post-merge pull aborted.
+2. The playbook's summary in `.agent/hooks/_shared/on_transcript_change.py` says the same, in two sentences.
+3. `AGENTS.md`: one sentence corrected. It said a tracker write blocked on `PR_PENDING` then opens a tracker pull request beside the run. It does not: after 15 minutes it skips its sync (`hypergumbo_tracker/cli.py`, `_SYNC_PR_WAIT_TIMEOUT`).
+4. `scripts/auto-pr`: when its rebase fails, the message no longer says the merge will retry it. Nothing rebases after that; the pull request's head is still the commit CI passed.
+5. `.githooks/test_hooks.sh`: the pre-push case for a push to `refs/for/dev` is removed. No script pushes there and the hook has no rule for it. The hook tests: 64 passed.
