@@ -91,12 +91,12 @@ cmd_close() {
 		return 1
 	fi
 
-	# Validate credentials — backend-aware (C9). detect_api_base at top level
-	# already ran detect_forge_backend, so FORGE_BACKEND is set here.
+	# Validate credentials. detect_api_base at top level has already refused
+	# a remote that is not GitHub's.
 	resolve_forge_token
 	local token="${FORGE_TOKEN:-}"
 	if [[ -z "$token" ]]; then
-		echo "Error: no forge credential. Set HG_GITHUB_TOKEN (github backend) or FORGEJO_TOKEN in .env."
+		echo "Error: no forge credential. Set HG_GITHUB_TOKEN in .env."
 		return 1
 	fi
 
@@ -244,11 +244,10 @@ fi
 # ------------------------------------------------------------------
 # Validate credentials
 # ------------------------------------------------------------------
-# Backend-aware (C9); detect_api_base above already set FORGE_BACKEND.
 resolve_forge_token
 TOKEN="${FORGE_TOKEN:-}"
 if [[ -z "$TOKEN" ]]; then
-	echo "Error: no forge credential. Set HG_GITHUB_TOKEN (github backend) or FORGEJO_TOKEN in .env."
+	echo "Error: no forge credential. Set HG_GITHUB_TOKEN in .env."
 	exit 1
 fi
 
@@ -359,7 +358,7 @@ try:
     data = json.load(sys.stdin)
     for s in data.get('statuses', []):
         if 'ci-complete' in s.get('context', ''):
-            # GitHub names the key `state`, Forgejo `status` (poll_ci reads both).
+            # GitHub names the key `state`; `status` is read too, as poll_ci does.
             print(s.get('state') or s.get('status') or 'error')
             break
     else:

@@ -90,17 +90,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_ROOT"
 
-# Backend-aware forge labels for the advisory URLs below. The tag push itself
-# always goes to `origin` (GitHub post-migration); only the human-facing links
-# differ between the GitHub and Codeberg backends.
-ORIGIN_URL=$(git remote get-url origin 2>/dev/null || echo "")
-if [[ "$ORIGIN_URL" == *"github.com"* ]]; then
-    FORGE_LABEL="GitHub"
-    FORGE_WEB="https://github.com/iterabloom/hypergumbo"
-else
-    FORGE_LABEL="Codeberg"
-    FORGE_WEB="https://codeberg.org/iterabloom/hypergumbo"
-fi
+# The links printed for the human at the end. The tag itself is pushed to
+# `origin`.
+FORGE_LABEL="GitHub"
+FORGE_WEB="https://github.com/iterabloom/hypergumbo"
 
 echo "╔════════════════════════════════════════╗"
 echo "║        Tag Release $TAG"

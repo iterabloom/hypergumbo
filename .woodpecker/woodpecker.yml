@@ -244,15 +244,15 @@ steps:
       - apt-get update && apt-get install -y jq   # stop.sh (exercised by test_hooks.sh) needs jq
       - bash .githooks/test_hooks.sh
 
-  # ── forge dual-mode arm rot-guard (C13) ────────────────────────────────────
-  # Runs the top-level bash-subprocess forge github-arm tests + the governance
-  # rot-guards. They FORCE HYPERGUMBO_FORGE_BACKEND=github internally (via
-  # tests/_forge_github_harness.py) and stub the curl/gh boundary, so they need
-  # NO hypergumbo package install — just pytest + bash/git/jq. smart-test's
-  # import-slice can't select bash tests (they contribute no Python coverage), so
-  # this dedicated job is how the DORMANT github write-arms (auto-pr/contribute/
-  # ci-debug/list-my-prs/forge lib) are guarded per-PR — the deferred C13 job.
-  # (full-suite's `pytest tests/` covers the same files post-merge once ported.)
+  # ── the forge scripts, run for real ────────────────────────────────────────
+  # Runs the top-level tests that drive auto-pr, merge-pr, contribute, ci-debug,
+  # list-my-prs and the forge library as bash subprocesses, plus the governance
+  # guards. They stub the curl/gh boundary (tests/_forge_github_harness.py), so
+  # they need NO hypergumbo package install: pytest and bash/git/jq. smart-test's
+  # import-slice cannot select a bash test (it contributes no Python coverage),
+  # so this step is what runs them on every pull request that touches scripts/
+  # or tests/. Among them is the refusal of any remote that is not GitHub's
+  # (tests/test_forge_one_backend.py).
   - name: forge-arms
     image: python:3.11-bookworm    # buildpack-deps base → bash + git baked in
     depends_on: []
@@ -273,6 +273,7 @@ steps:
       - >
         pytest -o addopts="" -p no:cacheprovider -q
         tests/test_*github*.py
+        tests/test_forge_*.py
         tests/test_autopr_*.py
         tests/test_merge_pr_close.py
         tests/test_ci_verdict_default_deny.py

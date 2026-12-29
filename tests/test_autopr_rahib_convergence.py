@@ -12,13 +12,6 @@ The surfaces covered:
   `_check_pr_merged` and then mergeability plus one short `poll_ci` retry;
   if either succeeds the close is skipped.
 
-  Surface 2 — Post-rebase merge in do_merge() (forgejo-api.sh). After
-  force-pushing a rebased SHA, the function re-enters the CI poll on the
-  new SHA inside a labeled while-loop (explicit `continue` after a
-  re-rebase, capped at 3 iterations) instead of punting to a human with
-  `Recovery: ./scripts/merge-pr ... --wait-for-ci`. A loop rather than
-  recursion keeps it greppable and avoids a guard-flag re-entry hazard.
-
   Surface 3 — poll_ci requires a failure-with-no-pending signal to be
   stable across consecutive polls before returning failure.
 
@@ -126,78 +119,6 @@ def test_autopr_gate_branches_handle_merged_and_about_to_merge() -> None:
         "when the gate confirms an already-merged PR."
     )
     assert 'AUTOPR_GATE_MERGED' in text
-
-
-# --------------------------------------------------------------------
-# Surface 2 — post-rebase poll-and-merge labeled loop
-# --------------------------------------------------------------------
-
-
-def test_post_rebase_loop_uses_labeled_while_with_max() -> None:
-    """The post-rebase block must be a labeled while-loop with a max-iter cap,
-    not recursion."""
-    text = FORGEJO_LIB.read_text()
-    assert "WI-rahib Surface 2" in text
-    assert 'while [ "$rebase_attempts" -lt "$rebase_max" ]; do' in text
-    assert "rebase_max=3" in text
-    assert "rebase_attempts=0" in text
-
-
-def test_post_rebase_loop_re_polls_ci_on_new_sha() -> None:
-    """The loop body must re-enter `poll_ci` on the rebased SHA before
-    attempting the merge — that is the convergence guarantee."""
-    text = FORGEJO_LIB.read_text()
-    loop_start = text.index('while [ "$rebase_attempts" -lt "$rebase_max" ]; do')
-    # Find loop end (matching `done`)
-    loop_end = text.index("\n\t\t\t\t\tdone", loop_start)
-    loop_body = text[loop_start:loop_end]
-    assert "new_sha=$(git rev-parse HEAD)" in loop_body
-    assert 'poll_ci "$new_sha"' in loop_body
-    assert "api_post" in loop_body, "Loop must attempt the merge after polling"
-
-
-def test_post_rebase_loop_has_continue_after_re_rebase() -> None:
-    """The 'base advanced again' branch must explicitly `continue` so the loop
-    re-polls on the post-re-rebase SHA."""
-    text = FORGEJO_LIB.read_text()
-    loop_start = text.index('while [ "$rebase_attempts" -lt "$rebase_max" ]; do')
-    loop_end = text.index("\n\t\t\t\t\tdone", loop_start)
-    loop_body = text[loop_start:loop_end]
-    # `continue` must appear inside the head-behind-base branch
-    assert "head behind base branch\\|is behind" in loop_body
-    assert "continue" in loop_body
-    # And the re-rebase must invoke a fresh fetch+rebase+force-push trio
-    assert 'git fetch origin "$base_branch"' in loop_body
-    assert 'git rebase "origin/$base_branch"' in loop_body
-    assert "force-push=true" in loop_body
-
-
-def test_post_rebase_loop_no_recursion() -> None:
-    """The post-rebase path must not use recursion with a guard-flag re-entry;
-    the labeled loop with `continue` is the required shape."""
-    text = FORGEJO_LIB.read_text()
-    assert "AUTOPR_FROM_REBASE" not in text, (
-        "Decision 2 explicitly rejected the recursion-with-guard-flag shape "
-        "in favor of a labeled loop with continue."
-    )
-
-
-def test_post_rebase_loop_recovery_hint_only_after_loop_exhausts() -> None:
-    """The Recovery: ... --wait-for-ci hint must come AFTER the labeled loop
-    (only on the unrecoverable/exhausted path), not as the default outcome
-    of a single merge attempt."""
-    text = FORGEJO_LIB.read_text()
-    loop_start_idx = text.index('while [ "$rebase_attempts" -lt "$rebase_max" ]; do')
-    rec_idx = text.index(
-        'Recovery: ./scripts/merge-pr $pr_num --wait-for-ci', loop_start_idx
-    )
-    # The Recovery must appear after the `done` of the loop, not inside it.
-    loop_end_idx = text.index("\n\t\t\t\t\tdone", loop_start_idx)
-    assert rec_idx > loop_end_idx, (
-        "Recovery hint must only fire if the labeled loop exhausted its "
-        "iterations without merging — it is the unrecoverable-failure "
-        "leg of the convergence contract, not the default outcome."
-    )
 
 
 # --------------------------------------------------------------------
@@ -667,6 +588,9 @@ CONVERGED_MERGED = frozenset({"merged", "already_merged"})
 CONVERGED_FAILURE = frozenset(
     {
         "auth_error",
+        # origin is not a github.com repository: the run stops before it
+        # pushes or asks anything, and names what it refused.
+        "refused_remote_not_github",
         "failed_already_merged_check",
         "failed_flush_remote_unavailable",
         "failed_merge",
@@ -679,7 +603,6 @@ CONVERGED_FAILURE = frozenset(
         "failed_branch_ownership",
         "failed_queue_not_linear",
         "failed_queue_unresolvable",
-        "failed_repush",
         "flush_push_rejected",
         "push_rejected_diverged",
         # Set by ci_verdict_permits_merge and propagated via CI_VERDICT_STATE.
@@ -746,7 +669,7 @@ EXTERNALLY_TERMINATED = frozenset(
 # silently tolerated, so that their number is visible and does not grow
 # unnoticed.
 TEST_SEAM_STATES = frozenset(
-    {"test_gh_flush_ok", "test_gh_push_ok", "test_desync_fallback_ok"}
+    {"test_gh_flush_ok", "test_gh_push_ok"}
 )
 
 NON_CONVERGENT = frozenset({"unknown"})

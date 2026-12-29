@@ -314,6 +314,47 @@ def bindir_with_fakes(tmp_path: Path, *, gh: bool = False) -> Path:
     return bindir
 
 
+#: A ``curl`` for the tests that run a script with the rest of ``PATH`` as it
+#: is: it never connects, and answers as curl does for a host it cannot reach
+#: (exit 7; ``000`` where ``-w %{http_code}`` was asked for).
+UNREACHABLE_CURL = """#!/usr/bin/env bash
+for a in "$@"; do
+  [[ "$a" == *"%{http_code}"* ]] && printf '000'
+done
+exit 7
+"""
+
+
+@functools.lru_cache(maxsize=1)
+def unreachable_curl_dir() -> str:
+    """A directory holding only :data:`UNREACHABLE_CURL`, to put first on ``PATH``.
+
+    For a test that drives a script to a simulated stop (an outage seam, a
+    refusal) and must not depend on the network on the way: any request the
+    script still makes fails at once, on every machine alike.
+    """
+    d = Path(tempfile.mkdtemp(prefix="hg-unreachable-curl-"))
+    atexit.register(shutil.rmtree, d, ignore_errors=True)
+    curl = d / "curl"
+    curl.write_text(UNREACHABLE_CURL)
+    curl.chmod(0o755)
+    return str(d)
+
+
+def without_network(env: dict[str, str]) -> dict[str, str]:
+    """``env`` changed so the script it is given to reaches no network.
+
+    ``curl`` is :data:`UNREACHABLE_CURL`, and git is allowed the ``file``
+    transport alone, so a fetch from or a push to an ``https`` or ``ssh``
+    remote is refused by git itself before it connects. For the tests that
+    keep the rest of ``PATH`` and give their repository a github.com remote
+    only so the scripts accept it.
+    """
+    env["PATH"] = unreachable_curl_dir() + os.pathsep + env.get("PATH", "")
+    env["GIT_ALLOW_PROTOCOL"] = "file"
+    return env
+
+
 def _base_env(bindir: Path | None, repo: Path, fixtures: list | None) -> tuple[dict, dict]:
     env = dict(os.environ)
     for k in (
@@ -333,7 +374,9 @@ def _base_env(bindir: Path | None, repo: Path, fixtures: list | None) -> tuple[d
         "GH_ENTERPRISE_TOKEN",
     ):
         env.pop(k, None)
-    env["FORGEJO_TOKEN"] = "tok"
+    # The one credential the scripts read. A test of the missing-credential
+    # path passes HG_GITHUB_TOKEN="" in its own env.
+    env["HG_GITHUB_TOKEN"] = "tok"
     logs: dict[str, Path] = {}
     # Replace PATH rather than prepend, so an un-faked tool is genuinely
     # unresolvable instead of silently real. Applied even without a bindir:

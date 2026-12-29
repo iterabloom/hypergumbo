@@ -27,7 +27,7 @@ AUTO_PR = REPO_ROOT / "scripts" / "auto-pr"
 
 
 def _run(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"}
+    env = {**os.environ, "HG_GITHUB_TOKEN": "t"}
     for key in ("AUTOPR_RESULT_FILE", "AUTOPR_HISTORY_FILE", "AUTO_PR_SIMULATE_OUTAGE"):
         env.pop(key, None)
     return subprocess.run(["bash", str(AUTO_PR), *args], cwd=str(cwd), env=env,

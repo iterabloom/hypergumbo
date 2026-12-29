@@ -68,24 +68,6 @@ class TestRunsGitHub:
         assert "No CI status reported" in r.stdout
 
 
-class TestRunsForgejoUnchanged:
-    def test_forgejo_runs_hits_actions_runs(self, tmp_path):
-        repo = fake_repo(tmp_path, "https://codeberg.org/o/r.git")
-        bindir = bindir_with_fakes(tmp_path)
-        body = json.dumps({"workflow_runs": [
-            {"run_number": 5, "status": "success",
-             "head_sha": "abcdef1234567890", "display_title": "CI"},
-        ]})
-        r, logs = run_script(
-            "ci-debug", repo, ("runs",),
-            fixtures=[{"match": "/actions/runs", "code": 200, "body": body}],
-            bindir=bindir,
-        )
-        assert r.returncode == 0
-        assert any("/actions/runs?limit=300" in u for u in _urls(logs))
-        assert "#5" in r.stdout
-
-
 class TestStatusShapeCompat:
     def test_status_github_renders_overall(self, tmp_path):
         repo = fake_repo(tmp_path, "https://github.com/o/r.git")

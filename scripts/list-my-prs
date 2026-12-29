@@ -68,24 +68,18 @@ done
 # ------------------------------------------------------------------
 # Validate credentials
 # ------------------------------------------------------------------
-# Backend-aware (C9); detect_api_base above already set FORGE_BACKEND.
 resolve_forge_token
 TOKEN="${FORGE_TOKEN:-}"
 if [[ -z "$TOKEN" ]]; then
-	echo "Error: no forge credential. Set HG_GITHUB_TOKEN (github backend) or FORGEJO_TOKEN in .env."
+	echo "Error: no forge credential. Set HG_GITHUB_TOKEN in .env."
 	exit 1
 fi
 
 # ------------------------------------------------------------------
 # Fetch PRs
 # ------------------------------------------------------------------
-# Pagination params diverge: Forgejo uses sort=recentupdate&limit; GitHub's
-# REST list uses sort=updated&direction=desc&per_page. Dormant github arm.
-if [[ "${FORGE_BACKEND:-forgejo}" == "github" ]]; then
-	QUERY="sort=updated&direction=desc&per_page=100"
-else
-	QUERY="sort=recentupdate&limit=50"
-fi
+# Newest update first, 100 a page (GitHub's maximum).
+QUERY="sort=updated&direction=desc&per_page=100"
 if [[ -n "$STATE" ]]; then
 	QUERY="state=$STATE&$QUERY"
 fi
@@ -98,10 +92,8 @@ fi
 # ------------------------------------------------------------------
 # Format output
 # ------------------------------------------------------------------
-FORGE_BACKEND="${FORGE_BACKEND:-forgejo}" python3 -c "
-import sys, json, os
-
-_backend = os.environ.get('FORGE_BACKEND', 'forgejo')
+python3 -c "
+import sys, json
 
 try:
     data = json.load(sys.stdin)
@@ -117,11 +109,8 @@ for pr in data:
     num = pr.get('number', '?')
     title = pr.get('title', '(no title)')
     state = pr.get('state', '?')
-    # GitHub PR-list objects carry merged_at (no 'merged' bool); Forgejo the reverse.
-    if _backend == 'github':
-        merged = bool(pr.get('merged_at'))
-    else:
-        merged = pr.get('merged', False)
+    # merged_at is a timestamp, or null for one closed without merging.
+    merged = bool(pr.get('merged_at'))
     branch = pr.get('head', {}).get('ref', '?')
     base = pr.get('base', {}).get('ref', '?')
     user = pr.get('user', {}).get('login', '?')

@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tier-B behavioral tests for the GitHub arm of ``scripts/auto-pr`` (PR-C2).
+"""Behavioral tests for how ``scripts/auto-pr`` pushes and opens a pull request.
 
-The dormant github backend replaces the AGit ``refs/for`` push with a plain
-branch push + ``create_pr`` (via ``_autopr_github_push_create``), branches the
-WI-miriz PR-URL sentinel to ``/pull/N`` (via ``_autopr_pr_web_url``), reopens
-(rather than AGit-re-pushes) on the timeout/hung recovery paths, plain
-force-pushes the rebased head, and re-captures the true merged SHA (github
-rebase-merge rewrites it). Merge itself dispatches to the lib's
-``_github_do_merge`` (landed in PR-C).
+A push to GitHub opens no pull request, so auto-pr does it in two steps
+(``_autopr_github_push_create``): a plain branch push, then ``create_pr``
+through the forge library, reusing an open pull request for the branch if
+there is one. The same helper serves a direct run and a flush of the offline
+queue. On a CI run that never starts, the pull request is closed and reopened
+to trigger a new one; after a rebase the head is pushed with
+``--force-with-lease``; and after the merge the merged tip is fetched, because
+a rebase merge gives the commits new ids.
 
-Forced via ``HYPERGUMBO_FORGE_BACKEND=github``; the AGit push is bypassed with
-the ``AUTO_PR_SIMULATE_GH_PUSH`` seam (parallel to the existing
-``AUTO_PR_SIMULATE_DESYNC`` seam). The forgejo path stays byte-identical and is
-covered by the existing ``test_autopr_*`` suites, which this PR must not
-regress. Bash contributes no Python coverage.
+The real script runs as a subprocess behind the harness's fake ``curl``. The
+push itself is replaced by the ``AUTO_PR_SIMULATE_GH_PUSH`` seam. The last
+class reads the script's text for the wiring no run here reaches. Bash
+contributes no Python coverage.
 """
 
 from __future__ import annotations
@@ -32,11 +32,7 @@ from _forge_github_harness import (
 
 AUTO_PR = REPO_ROOT / "scripts" / "auto-pr"
 
-_BASE_ENV = {
-    "FORGEJO_USER": "u",
-    "AUTO_PR_SKIP_MANIFEST": "1",
-    "HYPERGUMBO_FORGE_BACKEND": "github",
-}
+_BASE_ENV = {"AUTO_PR_SKIP_MANIFEST": "1"}
 
 
 class TestDoPrGitHubPush:
@@ -110,62 +106,44 @@ def _extract_func(name: str, path=None) -> str:
     return m.group(0)
 
 
-def _pr_web_url(*, backend="forgejo") -> str:
-    # Extracted from the LIB, not from auto-pr: the helper moved to
-    # scripts/lib/forgejo-api.sh so merge-pr stops printing a hardcoded
-    # codeberg.org link on a GitHub remote (one fact, two homes — the wrong
-    # home won). API_BASE is supplied because the non-GitHub branch now
-    # derives its host from it instead of naming codeberg.org.
+def _pr_web_url() -> str:
+    # Taken from the library, its one home: auto-pr and merge-pr both call it.
     fn = _extract_func("pr_web_url", path=REPO_ROOT / "scripts/lib/forgejo-api.sh")
-    pre = "REPO_SLUG=o/r\n"
-    pre += f"FORGE_BACKEND={backend}\n"
-    pre += "API_BASE=https://codeberg.org/api/v1/repos/o/r\n"
     r = subprocess.run(
-        ["bash", "-c", fn + "\n" + pre + 'pr_web_url 5\n'],
+        ["bash", "-c", fn + "\nREPO_SLUG=o/r\npr_web_url 5\n"],
         capture_output=True, text=True,
     )
     return r.stdout.strip()
 
 
 class TestPrWebUrl:
-    def test_github_uses_pull_singular(self):
-        assert _pr_web_url(backend="github") == "https://github.com/o/r/pull/5"
-
-    def test_forgejo_uses_pulls_plural(self):
-        assert _pr_web_url(backend="forgejo") == "https://codeberg.org/o/r/pulls/5"
+    def test_the_link_is_githubs_pull_singular(self):
+        assert _pr_web_url() == "https://github.com/o/r/pull/5"
 
 
 class TestStructuralGates:
-    """Guard the dormant github gates against accidental revert (bash has no
-    coverage gate; these lock the 5 push sites + sentinel/URL branches)."""
+    """The wiring no run in this file reaches, read from the script's text
+    (bash has no coverage gate): the push sites, the reopen on a stuck run,
+    the forced push after a rebase, and the merged tip in the sentinel."""
 
     def test_helpers_present(self):
         text = AUTO_PR.read_text()
         assert "_autopr_github_push_create() {" in text
-        # ``pr_web_url`` now lives in the SHARED lib, not here. It had two
-        # homes — a correct private copy in auto-pr and a hardcoded
-        # ``codeberg.org/.../pulls/N`` string in merge-pr — and the wrong one
-        # won for anyone running ``merge-pr`` against a GitHub remote.
+        # ``pr_web_url`` has one home, the shared library: a private copy in
+        # one script and a literal link in another can disagree.
         assert "_autopr_pr_web_url" not in text, (
             "the private copy is back; it belongs in scripts/lib/forgejo-api.sh"
         )
         lib = (REPO_ROOT / "scripts" / "lib" / "forgejo-api.sh").read_text()
         assert "pr_web_url() {" in lib
 
-    def test_no_script_hardcodes_a_forge_host_in_a_pr_link(self):
-        """The defect this move exists to prevent, pinned executably.
-
-        A display URL must be DERIVED from the detected backend. Hardcoding a
-        host produces a link that is wrong in both host and path segment
-        (GitHub is /pull/N, Forgejo /pulls/N) on a repo whose API calls were
-        already routing correctly — the failure is silent because nothing
-        checks a printed link.
-        """
+    def test_no_script_writes_a_pull_request_link_by_hand(self):
+        """A printed link is checked by nothing, so it is built in one place:
+        the scripts call ``pr_web_url`` and spell no ``/pull/`` link themselves."""
         for name in ("auto-pr", "merge-pr"):
             text = (REPO_ROOT / "scripts" / name).read_text()
-            assert "codeberg.org/$REPO_SLUG" not in text, (
-                f"scripts/{name} hardcodes a forge host in a PR link; "
-                f"call pr_web_url instead"
+            assert "$REPO_SLUG/pull" not in text, (
+                f"scripts/{name} spells a pull request link; call pr_web_url instead"
             )
 
     def test_do_pr_and_flush_gate_github_push(self):
@@ -175,13 +153,14 @@ class TestStructuralGates:
 
     def test_recovery_and_force_push_gated(self):
         text = AUTO_PR.read_text()
-        # Recovery paths reopen on github rather than AGit re-push.
-        assert text.count("reopen the just-closed PR") == 2
-        # Rebase force-push is backend-aware.
+        # A run that never started: the pull request is closed, then reopened.
+        assert text.count("""api_patch "$API_BASE/pulls/$PR_NUM" '{"state": "open"}'""") == 2
+        # After a rebase the head is pushed with a lease, never a bare force.
         assert "push origin \"HEAD:refs/heads/$BRANCH\" --force-with-lease" in text
 
     def test_merged_sha_recaptured_for_github(self):
         text = AUTO_PR.read_text()
-        assert 'GitHub rebase-merge rewrites the commit SHA' in text
+        assert text.count('rev-parse --verify "origin/$BASE_BRANCH^{commit}" 2>/dev/null || echo "$LOCAL_SHA"') == 1
+        assert text.count('rev-parse --verify "origin/$base_branch^{commit}" 2>/dev/null || echo "$tip_sha"') == 1
         # Both do_pr AND flush_queue recapture the merged SHA (not LOCAL_SHA/tip_sha).
         assert text.count('_autopr_state_merged_sha="$_merged_sha"') == 2

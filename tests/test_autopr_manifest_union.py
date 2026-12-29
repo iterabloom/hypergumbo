@@ -16,10 +16,8 @@ THE OVERWRITE WOULD BE INVISIBLE FROM THE AUTHOR'S SIDE: the manifest is
 extended and committed correctly, then replaced afterwards; only CI's
 ``N selected files`` log line shows the narrowing.
 
-``_ops_union_restore_file`` — the function directly below this one in the
-same library — protects tracker ``.ops`` restores from the same overwrite by
-making the restore a UNION, and ``_manifest_union`` applies that remedy to the
-manifest (history: WI-buhov).
+``_manifest_union`` makes the write a UNION of the committed list and the
+regenerated one, so neither side's entries are lost.
 
 Invariant under test
 --------------------

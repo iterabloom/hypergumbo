@@ -1,21 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # ------------------------------------------------------------------
-# github-api.sh: GitHub-backend implementations for the forge tooling.
+# github-api.sh: the merge, the branch delete, the CI log and the Woodpecker
+# step reads of the forge library.
 #
-# Sourced by forgejo-api.sh (the dispatcher).  Holds ONLY the functions
-# whose GitHub behavior genuinely diverges from Forgejo/Gitea — merge
-# (PUT {merge_method} vs POST {do}) and CI-log fetch (Woodpecker logs are
-# behind Cloudflare Access, unlike Forgejo's web log route).  Everything
-# else in forgejo-api.sh is already shape-compatible (Gitea copied GitHub's
-# REST API), so the dispatcher gates only these on ${FORGE_BACKEND:-forgejo}.
-#
-# DORMANT: nothing here runs unless FORGE_BACKEND=github (origin is
-# github.com, or HYPERGUMBO_FORGE_BACKEND=github forces it).  While Codeberg
-# is origin the whole file is inert.
-#
-# Retirement note (Phase 3b): when GitHub is declared permanent, the Forgejo
-# bodies in forgejo-api.sh are deleted and this file's contents fold back in.
+# Sourced by forgejo-api.sh, which holds the rest (the API calls, the pull
+# request lookups, the CI poll) and whose do_merge and fetch_job_log call the
+# functions here. Two files for one forge is how the code is laid out, not a
+# choice between forges: GitHub is the only one.
 # ------------------------------------------------------------------
 
 # Guard against double-sourcing.
@@ -24,8 +16,7 @@ _GITHUB_API_LOADED=1
 
 # ------------------------------------------------------------------
 # _github_delete_pr_head_branch PR_NUM
-#   Delete a merged PR's head branch (parity with Forgejo's
-#   delete_branch_after_merge, which GitHub's merge endpoint lacks).
+#   Delete a merged PR's head branch: GitHub's merge endpoint leaves it.
 #   Best-effort — never fatal.  Reads head.ref from the PR, then
 #   DELETE /git/refs/heads/{ref} (204 on success, 422 if already gone).
 # ------------------------------------------------------------------
@@ -45,10 +36,8 @@ _github_delete_pr_head_branch() {
 #   GitHub merge: PUT /pulls/{n}/merge with {"merge_method": ...},
 #   cascading rebase -> merge (or squash when forced).  Success is a
 #   200 carrying {"merged": true}; verified via _check_pr_merged (which
-#   also catches an already-merged idempotent retry).  GitHub has no AGit
-#   proc-receive / DB-desync failure mode, so none of the Forgejo
-#   desync-resync / local-rebase machinery in do_merge applies here.
-#   Drop-in for do_merge: same args, same 0/1 return, attaches the git
+#   also catches an already-merged idempotent retry).
+#   What do_merge runs: same args, same 0/1 return; attaches the git
 #   note on success and deletes the merged head branch.
 #
 #   THE COMMIT THAT WAS CHECKED IS THE COMMIT THAT IS MERGED. When a CI

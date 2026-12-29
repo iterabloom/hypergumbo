@@ -35,7 +35,7 @@
 #   7. Outputs handoff instructions for human
 #
 # What the human must do after:
-#   1. Review and merge the PR on Codeberg
+#   1. Review and merge the PR on GitHub
 #   2. Dispatch the Release workflow with dry_run=true on main, and wait for it
 #      to pass: its I/O manifest, audit and wheel jobs otherwise first run on
 #      the tag (WI-putib: v10.0.0's tag was recreated for that)
@@ -165,6 +165,19 @@ if [[ -n "$TRACKER_VERSION" ]]; then
 fi
 
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
+
+# >>> forge check
+# A release is pushed, merged and opened as a pull request on GitHub, by
+# auto-pr in step 6 and by the forge library in step 7. Both refuse a checkout
+# whose origin is not a github.com repository; asking here means the refusal
+# comes before step 2 has changed a file, not after the release commit exists.
+# shellcheck source=scripts/lib/forgejo-api.sh
+source "$SCRIPT_DIR/lib/forgejo-api.sh"
+if ! detect_forge_backend; then
+    echo -e "${RED}✗${NC} A release is prepared in a checkout whose origin is the GitHub repository."
+    exit 1
+fi
+# <<< forge check
 
 # --resume: the release checks (step 5) failed in an earlier run, which says
 # "fix, amend, resume". Steps 1-4 are done and are not repeated: the branch
@@ -481,7 +494,7 @@ if ! $DRY_RUN; then
         echo -e "${GREEN}✓${NC} Release commit merged to dev via auto-pr"
     else
         echo -e "${RED}✗${NC} Failed to push release commit to dev"
-        echo "Try manually: ./scripts/auto-pr or git push origin HEAD:refs/for/dev/$RELEASE_BRANCH"
+        echo "Fix what it reported, then: ./scripts/prepare-release $VERSION --resume"
         exit 1
     fi
 else
@@ -500,31 +513,19 @@ if [[ -n "$TRACKER_VERSION" ]]; then
     PR_DESCRIPTION="Merge dev into main for v$VERSION release. Includes hypergumbo-tracker $TRACKER_VERSION."
 fi
 
-# Determine the forge backend from the origin remote so the dev→main PR is
-# created the right way: GitHub has no AGit `refs/for/` syntax, so its PR is
-# created through the migrated forge library instead of a magic push refspec.
-ORIGIN_URL=$(git remote get-url origin 2>/dev/null || echo "")
-if [[ "$ORIGIN_URL" == *"github.com"* ]]; then
-    FORGE_LABEL="GitHub"
-else
-    FORGE_LABEL="Codeberg"
-fi
-
 if $NO_PR; then
     echo -e "${YELLOW}Skipping PR creation (--no-pr)${NC}"
     PR_URL="(not created)"
 elif $DRY_RUN; then
-    echo -e "${BLUE}[dry-run]${NC} Would create PR: dev → main (on $FORGE_LABEL)"
+    echo -e "${BLUE}[dry-run]${NC} Would create PR: dev → main (on GitHub)"
     PR_URL="(dry-run)"
-elif [[ "$FORGE_LABEL" == "GitHub" ]]; then
-    # GitHub backend: create the dev→main PR from the already-pushed `dev`
-    # branch (Step 6 merged the release commit there) via the SAME approved
-    # forge library auto-pr uses — never a raw API call. `refs/for/main` is a
-    # Codeberg/AGit-only refspec that GitHub rejects.
-    # shellcheck source=scripts/lib/forgejo-api.sh
-    source "$SCRIPT_DIR/lib/forgejo-api.sh"
+else
+    # The dev→main pull request is opened from the `dev` branch already pushed
+    # (step 6 merged the release commit there), through the same forge library
+    # auto-pr uses: never a raw API call. The title and the description are
+    # built from a version string and a fixed reviewer checklist.
     load_env          # sources .env → HG_GITHUB_TOKEN for the authenticated call
-    detect_api_base   # sets FORGE_BACKEND, API_BASE, REPO_SLUG
+    detect_api_base   # sets API_BASE and REPO_SLUG
     if create_pr "dev" "main" "$PR_TITLE" \
         "$PR_DESCRIPTION Reviewer checklist: version bumped correctly, CHANGELOG updated, CI passes."; then
         PR_URL="https://github.com/${REPO_SLUG}/pull/${CREATED_PR_NUM}"
@@ -537,43 +538,6 @@ elif [[ "$FORGE_LABEL" == "GitHub" ]]; then
         echo "      gh pr create --base main --head dev --title \"$PR_TITLE\""
         echo "    or via the web UI: https://github.com/${REPO_SLUG:-iterabloom/hypergumbo}/compare/main...dev"
         PR_URL="(create manually — see above)"
-    fi
-else
-    # Codeberg/Forgejo backend: the AGit `refs/for/` push creates the PR.
-    # NOTE: git rejects any push option containing a newline
-    # ("fatal: push options must not have new line characters"), so the
-    # title and description MUST be single-line strings. The
-    # tests/test_prepare_release_push_options.py regression test enforces
-    # this invariant statically.
-    #
-    # WI-vurus: the push must NOT be suffixed with `|| true`. Under
-    # `set -euo pipefail`, any push failure (newline-in-option, network,
-    # auth, refspec rejection) propagates as a non-zero exit so this
-    # script aborts loudly instead of falling through to a misleading
-    # "(check Codeberg for PR)" success message.
-    # forge-egress: no-agent-text -- title and description are built from a
-    # version string and a fixed reviewer checklist; no authored prose. The
-    # marker sits ABOVE the command on purpose: a comment between continuation
-    # lines TERMINATES the command, so placing it beside `-o title=` would have
-    # pushed with no title and no description at all.
-    if ! PR_OUTPUT=$(git push origin "dev:refs/for/main/release-$VERSION" \
-        -o title="$PR_TITLE" \
-        -o description="$PR_DESCRIPTION Reviewer checklist: version bumped correctly, CHANGELOG updated, CI passes." 2>&1); then
-        echo -e "${RED}✗${NC} Step 7 failed: git push to refs/for/main exited non-zero"
-        echo "$PR_OUTPUT"
-        exit 1
-    fi
-
-    # Extract PR URL from output (Codeberg outputs it). The `|| echo ""`
-    # here is a grep-no-match fallback (parsing), not an error swallower
-    # — the push itself has already succeeded by this point.
-    PR_URL=$(echo "$PR_OUTPUT" | grep -oE 'https://[^ ]+/pulls/[0-9]+' | head -1 || echo "")
-
-    if [[ -n "$PR_URL" ]]; then
-        echo -e "${GREEN}✓${NC} PR created: $PR_URL"
-    else
-        echo -e "${YELLOW}!${NC} Push succeeded but no PR URL in output (check Codeberg)"
-        PR_URL="(check Codeberg)"
     fi
 fi
 
@@ -588,7 +552,7 @@ echo ""
 echo "The agent has completed all automated preparation steps."
 echo "A human must now complete the release:"
 echo ""
-echo "  1. Review and merge the PR on $FORGE_LABEL"
+echo "  1. Review and merge the PR on GitHub"
 if [[ -n "$PR_URL" && "$PR_URL" != "(not created)" && "$PR_URL" != "(dry-run)" ]]; then
     echo "     $PR_URL"
 fi
@@ -602,7 +566,7 @@ echo "  3. Then run:"
 echo -e "     ${GREEN}./scripts/tag-release $VERSION${NC}"
 echo ""
 echo "  This will create a signed tag and push it, triggering the"
-echo "  release workflow that publishes to PyPI and creates a $FORGE_LABEL Release."
+echo "  release workflow that publishes to PyPI and creates a GitHub Release."
 echo ""
 echo "Packages in this release:"
 echo "  - hypergumbo-core $VERSION"

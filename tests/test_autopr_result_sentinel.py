@@ -25,7 +25,7 @@ Strategy
   - ``gov_cleanup`` is exercised indirectly via the auth-error path
 
 These paths require zero forge interaction, so we don't need a full
-forgejo-api stub.  We do need an isolated git repo (so ``REPO_ROOT``
+stub of the forge library.  We do need an isolated git repo (so ``REPO_ROOT``
 points somewhere disposable) and ``AUTOPR_RESULT_FILE`` pointed at a
 tmp file.
 
@@ -43,6 +43,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from _forge_github_harness import without_network
 
 
 REPO_ROOT_REAL = Path(__file__).resolve().parent.parent
@@ -71,11 +72,10 @@ def _init_fake_repo(tmp_path: Path, branch: str = "feature") -> Path:
     run("config", "user.email", "test@example.com")
     run("config", "user.name", "Test")
     run("commit", "--allow-empty", "-m", "init")
-    # auto-pr's detect_api_base calls `git remote get-url origin` and
-    # parses the URL into a slug.  Use a Codeberg-shaped URL so the
-    # parser is happy and the script gets through to the simulated-outage
-    # branch instead of crashing on a missing remote.
-    run("remote", "add", "origin", "https://codeberg.org/test/repo.git")
+    # auto-pr refuses a remote that is not a github.com repository, so the
+    # URL is GitHub's. Nothing is fetched from it or pushed to it: the runs
+    # below are given no network (``without_network``).
+    run("remote", "add", "origin", "https://github.com/test/repo.git")
     if branch != "dev":
         run("checkout", "-q", "-b", branch)
     return fake_root
@@ -93,9 +93,10 @@ def _run_autopr(
     (matching the production default), but tests can override via the
     ``sentinel`` parameter.
     """
-    env = dict(os.environ)
+    env = without_network(dict(os.environ))
     # Strip anything that might leak host state into the script.
     for k in (
+        "HG_GITHUB_TOKEN", "HG_GITHUB_USER", "HYPERGUMBO_FORGE_BACKEND",
         "FORGEJO_USER", "FORGEJO_TOKEN",
         "SELFHOSTED_FORGEJO_USER", "SELFHOSTED_FORGEJO_TOKEN",
         "AUTO_PR_SIMULATE_OUTAGE",
@@ -174,7 +175,7 @@ class TestDoPrSentinel:
         sentinel = tmp_path / "sentinel.json"
         result = _run_autopr(
             fake, sentinel=sentinel,
-            extra_env={"FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"},
+            extra_env={"HG_GITHUB_TOKEN": "t"},
         )
         assert result.returncode == 1, result.stdout + result.stderr
         payload = _read_sentinel(sentinel)
@@ -184,33 +185,26 @@ class TestDoPrSentinel:
         assert payload["pr_number"] is None
         assert payload["merged_sha"] is None
 
-    def test_auth_error_missing_user(self, tmp_path: Path) -> None:
-        """Missing FORGEJO_USER exits 1 with auth_error."""
+    def test_auth_error_missing_token(self, tmp_path: Path) -> None:
+        """Missing HG_GITHUB_TOKEN exits 1 with auth_error."""
         fake = _init_fake_repo(tmp_path, branch="feature")
         sentinel = tmp_path / "sentinel.json"
-        # FORGEJO_USER stripped by _run_autopr; FORGEJO_TOKEN provided
-        # to isolate the failure to the user check.
-        result = _run_autopr(
-            fake, sentinel=sentinel,
-            extra_env={"FORGEJO_TOKEN": "t"},
-        )
+        result = _run_autopr(fake, sentinel=sentinel)
         assert result.returncode == 1
         payload = _read_sentinel(sentinel)
         _assert_schema(payload)
         assert payload["final_state"] == "auth_error"
 
-    def test_auth_error_missing_token(self, tmp_path: Path) -> None:
-        """Missing FORGEJO_TOKEN exits 1 with auth_error."""
+    def test_a_forgejo_token_is_not_a_credential(self, tmp_path: Path) -> None:
+        """The older variable alone is the same as no credential."""
         fake = _init_fake_repo(tmp_path, branch="feature")
         sentinel = tmp_path / "sentinel.json"
         result = _run_autopr(
             fake, sentinel=sentinel,
-            extra_env={"FORGEJO_USER": "u"},
+            extra_env={"FORGEJO_TOKEN": "t", "FORGEJO_USER": "u"},
         )
         assert result.returncode == 1
-        payload = _read_sentinel(sentinel)
-        _assert_schema(payload)
-        assert payload["final_state"] == "auth_error"
+        assert _read_sentinel(sentinel)["final_state"] == "auth_error"
 
     def test_simulated_outage_queues_vpr(self, tmp_path: Path) -> None:
         """AUTO_PR_SIMULATE_OUTAGE=1 from a feature branch queues a vPR
@@ -220,8 +214,7 @@ class TestDoPrSentinel:
         result = _run_autopr(
             fake, sentinel=sentinel,
             extra_env={
-                "FORGEJO_USER": "u",
-                "FORGEJO_TOKEN": "t",
+                "HG_GITHUB_TOKEN": "t",
                 "AUTO_PR_SIMULATE_OUTAGE": "1",
                 # Skip the smart-test manifest regen — the fake repo
                 # has no hypergumbo install and we don't need a real
@@ -255,7 +248,7 @@ class TestFlushQueueSentinel:
         sentinel = tmp_path / "sentinel.json"
         result = _run_autopr(
             fake, "flush", sentinel=sentinel,
-            # No FORGEJO_* needed: empty-queue check happens before auth.
+            # No credential needed: the empty-queue check comes before auth.
         )
         assert result.returncode == 0, result.stdout + result.stderr
         payload = _read_sentinel(sentinel)
@@ -263,7 +256,7 @@ class TestFlushQueueSentinel:
         assert payload["final_state"] == "noop_empty_queue"
 
     def test_auth_error(self, tmp_path: Path) -> None:
-        """Flushing a non-empty queue without FORGEJO_USER exits 1 auth_error."""
+        """Flushing a non-empty queue without a token exits 1 auth_error."""
         fake = _init_fake_repo(tmp_path, branch="dev")
         # Seed a fake vPR so the auth check actually runs.
         (fake / ".git" / "PR_QUEUE").write_text(
@@ -271,10 +264,7 @@ class TestFlushQueueSentinel:
             '"title":"x","desc":"","sha":"abc","ts":"2026-01-01T00:00:00Z"}\n'
         )
         sentinel = tmp_path / "sentinel.json"
-        result = _run_autopr(
-            fake, "flush", sentinel=sentinel,
-            extra_env={"FORGEJO_TOKEN": "t"},  # USER stripped
-        )
+        result = _run_autopr(fake, "flush", sentinel=sentinel)
         assert result.returncode == 1
         payload = _read_sentinel(sentinel)
         _assert_schema(payload)
@@ -335,7 +325,7 @@ class TestSentinelOverwrite:
         # First run: protected branch failure
         _run_autopr(
             fake, sentinel=sentinel,
-            extra_env={"FORGEJO_USER": "u", "FORGEJO_TOKEN": "t"},
+            extra_env={"HG_GITHUB_TOKEN": "t"},
         )
         first = _read_sentinel(sentinel)
         assert first["final_state"] == "failed_protected_branch"
@@ -384,8 +374,10 @@ class TestAlreadyMergedDetection:
         result = _run_autopr(
             fake, sentinel=sentinel,
             extra_env={
-                "FORGEJO_USER": "u",
-                "FORGEJO_TOKEN": "t",
+                "HG_GITHUB_TOKEN": "t",
+                # origin is this repository's own path: the test hook is
+                # what lets a local path stand for the GitHub repository.
+                "HYPERGUMBO_FORGE_BACKEND": "github",
                 "AUTO_PR_SIMULATE_ALREADY_MERGED": "1",
                 "AUTO_PR_SKIP_MANIFEST": "1",
             },
@@ -431,8 +423,10 @@ class TestAlreadyMergedDetection:
         result = _run_autopr(
             fake, sentinel=sentinel,
             extra_env={
-                "FORGEJO_USER": "u",
-                "FORGEJO_TOKEN": "t",
+                "HG_GITHUB_TOKEN": "t",
+                # origin is this repository's own path: the test hook is
+                # what lets a local path stand for the GitHub repository.
+                "HYPERGUMBO_FORGE_BACKEND": "github",
                 "AUTO_PR_SIMULATE_ALREADY_MERGED": "1",
                 "AUTO_PR_SKIP_MANIFEST": "1",
             },
@@ -452,7 +446,6 @@ class TestAlreadyMergedDetection:
         result = _run_autopr(
             fake, sentinel=sentinel,
             extra_env={
-                "FORGEJO_TOKEN": "t",  # USER stripped
                 "AUTO_PR_SIMULATE_ALREADY_MERGED": "1",
                 "AUTO_PR_SKIP_MANIFEST": "1",
             },
@@ -461,64 +454,6 @@ class TestAlreadyMergedDetection:
         payload = _read_sentinel(sentinel)
         # Auth error fires first — already-merged path never runs.
         assert payload["final_state"] == "auth_error"
-
-
-class TestRejectionHelperFunctions:
-    """Direct tests for ``_autopr_is_already_merged_rejection`` —
-    sourced into a tiny harness so the matcher is exercised in
-    isolation from the do_pr / flush_queue control flow."""
-
-    def _run_helper(
-        self, tmp_path: Path, push_output: str,
-    ) -> int:
-        """Source the helper definition into a one-shot bash and
-        return the exit code of the rejection check on push_output."""
-        # Reproduce ONLY the helper here so the test doesn't depend
-        # on auto-pr's other top-level state.  This is the same body
-        # as scripts/auto-pr's _autopr_is_already_merged_rejection.
-        # If the production helper changes, this test must be updated
-        # to match — that is the intent (it locks the matcher in).
-        harness = tmp_path / "harness.sh"
-        harness.write_text(
-            '''#!/usr/bin/env bash
-set -euo pipefail
-_autopr_is_already_merged_rejection() {
-    local push_output="$1"
-    echo "$push_output" | grep -qiE "the new commit is the same as the old commit"
-}
-_autopr_is_already_merged_rejection "$1"
-'''
-        )
-        result = subprocess.run(
-            ["bash", str(harness), push_output],
-            capture_output=True, text=True,
-        )
-        return result.returncode
-
-    def test_matches_literal_message(self, tmp_path: Path) -> None:
-        rc = self._run_helper(
-            tmp_path,
-            "remote: error: The new commit is the same as the old commit",
-        )
-        assert rc == 0
-
-    def test_matches_case_insensitively(self, tmp_path: Path) -> None:
-        rc = self._run_helper(
-            tmp_path,
-            "REMOTE: ERROR: THE NEW COMMIT IS THE SAME AS THE OLD COMMIT",
-        )
-        assert rc == 0
-
-    def test_does_not_match_unrelated_error(self, tmp_path: Path) -> None:
-        rc = self._run_helper(
-            tmp_path,
-            "remote: error: failed to push some refs",
-        )
-        assert rc != 0
-
-    def test_does_not_match_empty_output(self, tmp_path: Path) -> None:
-        rc = self._run_helper(tmp_path, "")
-        assert rc != 0
 
 
 # ---------------------------------------------------------------------------
@@ -747,8 +682,7 @@ class TestConvergenceLedger:
         ledger = tmp_path / "history.jsonl"
         env = {
             "AUTOPR_HISTORY_FILE": str(ledger),
-            "FORGEJO_USER": "u",
-            "FORGEJO_TOKEN": "t",
+            "HG_GITHUB_TOKEN": "t",
         }
 
         first = _run_autopr(fake, sentinel=sentinel, extra_env=env)
@@ -784,8 +718,7 @@ class TestConvergenceLedger:
         ledger = tmp_path / "history.jsonl"
         env = {
             "AUTOPR_HISTORY_FILE": str(ledger),
-            "FORGEJO_USER": "u",
-            "FORGEJO_TOKEN": "t",
+            "HG_GITHUB_TOKEN": "t",
         }
         _run_autopr(fake, sentinel=sentinel, extra_env=env)
         _run_autopr(fake, sentinel=sentinel, extra_env=env)
@@ -807,8 +740,7 @@ class TestConvergenceLedger:
             fake, sentinel=sentinel,
             extra_env={
                 "AUTOPR_HISTORY_FILE": str(tmp_path / "no" / "such" / "dir.jsonl"),
-                "FORGEJO_USER": "u",
-                "FORGEJO_TOKEN": "t",
+                "HG_GITHUB_TOKEN": "t",
             },
         )
         assert result.returncode == 1, result.stdout + result.stderr
