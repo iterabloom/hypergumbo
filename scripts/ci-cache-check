@@ -1,0 +1,18 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The pipeline's cache-check step: is a package cache mounted, and may this run use it?
+
+Prints the verdict, leaves it in .ci-run/cache-verdict for the steps that install, and
+exits 1 only when a cache built for this checkout holds a file the hash list does not
+describe. `--key` prints this checkout's cache key. Standard library only: it runs before
+anything is installed. How and why: scripts/lib/ci_cache.py.
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+
+from ci_cache import main_check
+
+if __name__ == "__main__":
+    sys.exit(main_check())

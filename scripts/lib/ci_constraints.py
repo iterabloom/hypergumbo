@@ -430,9 +430,12 @@ def unpinned_marker_deps(items: Iterable[dict[str, Any]], pins: dict[str, str],
 
 
 def fetch_url(url: str) -> bytes:  # pragma: no cover - the one place that opens a socket
-    request = urllib.request.Request(url, headers={"Accept": "application/json",
-                                                   "User-Agent": "ci-constraints"})
-    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310 - https, fixed host
+    """GET ``url`` from PyPI. Any other address is refused, whatever built it."""
+    if not url.startswith("https://pypi.org/"):
+        raise ValueError(f"not a PyPI address: {url}")
+    request = urllib.request.Request(  # noqa: S310 - the prefix is checked above
+        url, headers={"Accept": "application/json", "User-Agent": "ci-constraints"})
+    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310  # nosec B310
         body: bytes = response.read()
     return body
 

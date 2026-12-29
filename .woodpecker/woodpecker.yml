@@ -96,10 +96,26 @@ clone:
       partial: false
 
 steps:
+  # ── the package cache, checked once for the run ────────────────────────────
+  # A CI machine may mount a package cache into every step at /ci-cache (the
+  # machine mounts it, never this file: scripts/lib/ci_cache.py says how and
+  # why). This step decides whether this run uses it, and leaves the answer in
+  # .ci-run/cache-verdict for the steps that install: `use` when the cache was
+  # built for this checkout's pins and install lines and every file in it has
+  # the hash .ci/wheel-hashes.txt records, `pypi` when no cache is mounted or it
+  # was built for something else. A cache whose files do not match the hash
+  # list fails the run here. Python's standard library only: nothing is
+  # installed yet.
+  - name: cache-check
+    image: python:3.11-bookworm
+    depends_on: []
+    commands:
+      - python3 scripts/ci-cache-check
+
   # ── ruff + bandit ─────────────────────────────────────────────────────────
   - name: lint
     image: python:3.11-bookworm
-    depends_on: []            # no deps → starts immediately, parallel with peers
+    depends_on: [cache-check]   # the cache check, then parallel with its peers
     when:
       - path: &code_paths
           include:
@@ -116,6 +132,7 @@ steps:
             - ".agent/tracker/**"
             - ".agent/tracker-workspace/**"
     commands:
+      - . scripts/ci-step-env
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install "ruff~=0.15.0" "bandit~=1.9.3" -c .ci/constraints.txt
       - ruff check packages/*/src/ packages/*/tests/ tests/
@@ -142,10 +159,11 @@ steps:
   #     — and under the old warning mode that refusal was silent too.
   - name: mypy
     image: python:3.11-bookworm
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path: *code_paths
     commands:
+      - . scripts/ci-step-env
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-go -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,serve]" -e packages/hypergumbo-social -c .ci/constraints.txt
       - pip install --no-deps pytest-textual-snapshot==1.1.0 syrupy==4.8.0 -c .ci/constraints.txt
@@ -197,10 +215,12 @@ steps:
   # ignore that matches nothing still hides the next advisory with its id.
   - name: audit
     image: python:3.11-bookworm
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path: *code_paths
     commands:
+      - . scripts/ci-step-env
+      - ci_needs_network audit skipped "pip-audit looks up advisories online" || exit 0
       - pip install --upgrade pip wheel setuptools -c .ci/constraints.txt
       - pip install pip-audit "requests~=2.33.0" "pygments~=2.20.0" "urllib3>=2.8.0" "idna>=3.15" "msgpack>=1.2.3" "click>=8.3.3" -c .ci/constraints.txt
       - >
@@ -210,10 +230,11 @@ steps:
   # ── generated-artifact drift gates ─────────────────────────────────────────
   - name: verify-generated
     image: python:3.11-bookworm
-    depends_on: [prepare-git]
+    depends_on: [cache-check, prepare-git]
     when:
       - path: *code_paths
     commands:
+      - . scripts/ci-step-env
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install pytest pytest-cov pytest-xdist ruff bandit pip-audit jsonschema yamllint -c .ci/constraints.txt
       - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-go -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,serve]" -e packages/hypergumbo-social -c .ci/constraints.txt
@@ -232,7 +253,7 @@ steps:
   # tracker PR, which blew past the poll timeout).
   - name: hook-tests
     image: python:3.11-bookworm    # needs bash+git; python image has both
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path: &non_tracker_paths
           include:
@@ -241,7 +262,8 @@ steps:
             - ".agent/tracker/**"
             - ".agent/tracker-workspace/**"
     commands:
-      - apt-get update && apt-get install -y jq   # stop.sh (exercised by test_hooks.sh) needs jq
+      - . scripts/ci-step-env
+      - ci_need_jq   # stop.sh (exercised by test_hooks.sh) needs jq
       - bash .githooks/test_hooks.sh
 
   # ── the forge scripts, run for real ────────────────────────────────────────
@@ -255,7 +277,7 @@ steps:
   # (tests/test_forge_one_backend.py).
   - name: forge-arms
     image: python:3.11-bookworm    # buildpack-deps base → bash + git baked in
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path:
           include:
@@ -265,9 +287,13 @@ steps:
     environment:
       SMART_TEST_ACTIVE: "1"       # suppress conftest.py's smart-test re-exec
     commands:
-      - apt-get update && apt-get install -y jq
+      - . scripts/ci-step-env
+      - ci_need_jq
       # pytest pinned to the dev extras' spec (tests/test_ci_pytest_pin.py).
       - pip install --upgrade pip -c .ci/constraints.txt && pip install "pytest~=9.0.2" -c .ci/constraints.txt
+      # The tests run scripts that run pip and git themselves: they get the
+      # environment they always had, not this step's install settings.
+      - ci_pip_env_off
       # -o addopts="" drops the repo's --cov addopts (pytest-cov is not installed
       # here); the *github* glob also catches test_hg_github_token_documented.py.
       - >
@@ -347,7 +373,7 @@ steps:
   # not share the self-proof's blind spots, so it must not share its install.
   - name: io-allowlist
     image: python:3.11-bookworm
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path:
           include:
@@ -355,6 +381,7 @@ steps:
             - "docs/hypergumbo.io-allowlist.yaml"
             - "scripts/check-io-allowlist"
     commands:
+      - . scripts/ci-step-env
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install "pyyaml>=6" -c .ci/constraints.txt
       - scripts/check-io-allowlist
@@ -368,7 +395,7 @@ steps:
   # `allowlist-commands-trace`.
   - name: allowlist-commands
     image: python:3.11-bookworm
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path:
           include:
@@ -376,6 +403,7 @@ steps:
             - "docs/hypergumbo.io-allowlist.yaml"
             - "scripts/check-allowlist-commands"
     commands:
+      - . scripts/ci-step-env
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install "pyyaml>=6" -c .ci/constraints.txt
       - scripts/check-allowlist-commands --static
@@ -394,7 +422,7 @@ steps:
   # tests/test_ci_claims_coverage_guard_wiring.py pins this step.
   - name: claims-coverage
     image: python:3.11-bookworm
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path:
           include:
@@ -403,6 +431,7 @@ steps:
             - "docs/hypergumbo.claims.yaml"
             - "scripts/check-claims-coverage"
     commands:
+      - . scripts/ci-step-env
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -c .ci/constraints.txt
       - scripts/check-claims-coverage
@@ -410,7 +439,7 @@ steps:
   # ── tracker data validation (only when tracker files changed) ──────────────
   - name: tracker-validate
     image: python:3.11-bookworm
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path:
           include:
@@ -418,6 +447,7 @@ steps:
             - ".agent/tracker-workspace/**"
             - "packages/hypergumbo-tracker/**"
     commands:
+      - . scripts/ci-step-env
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install -e packages/hypergumbo-tracker -c .ci/constraints.txt
       - scripts/tracker validate
@@ -439,6 +469,8 @@ steps:
           include:
             - "scripts/publish-scheduled-verdict"
     commands:
+      - . scripts/ci-step-env
+      - ci_needs_network verdict-transport-probe blocked "the probe connects to ssh.github.com" || exit 0
       - scripts/publish-scheduled-verdict probe
 
   # ── build the 3 vendored grammars ONCE into a workspace dir ────────────────
@@ -447,10 +479,11 @@ steps:
   # in-run equivalent of GHA's /tmp/grammar-wheels cache.
   - name: build-grammars
     image: python:3.11-bookworm
-    depends_on: []
+    depends_on: [cache-check]
     when:
       - path: *code_paths
     commands:
+      - . scripts/ci-step-env
       - python3 -m pip install --upgrade pip setuptools wheel -c .ci/constraints.txt
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
 
@@ -505,19 +538,20 @@ steps:
   # selection; the committed .ci/affected-tests.txt manifest drives it.
   - name: pytest
     image: python:3.11-bookworm
-    depends_on: [build-grammars, prepare-git]
+    depends_on: [cache-check, build-grammars, prepare-git]
     when:
       - path: *code_paths
     environment:
       SMART_TEST_ACTIVE: "1"
     commands:
+      - . scripts/ci-step-env
       # The smart-test manifest can select top-level agent-infra tests/ (e.g.
       # test_session_start_agent_notes.py) whose bash hooks shell out to jq;
       # install it here as the sibling hook-tests / forge-arms steps already do.
       # Without it those tests hit session_start_logic.sh's `command -v jq`
       # guard, the notes prompt never fires, and the 5 "prompt fires" asserts
       # fail (WI-bigab -- surfaced by pipeline 6's whole-suite run).
-      - apt-get update && apt-get install -y jq
+      - ci_need_jq
       - pip install --upgrade pip -c .ci/constraints.txt
       - pip install pytest pytest-cov pytest-xdist ruff bandit pip-audit jsonschema yamllint -c .ci/constraints.txt
       # `-e packages/hypergumbo` is the UMBRELLA package that provides the
@@ -529,6 +563,9 @@ steps:
       - pip install -e packages/hypergumbo-core -e packages/hypergumbo-lang-mainstream -e packages/hypergumbo-lang-common -e packages/hypergumbo-lang-extended1 -e packages/hypergumbo-lang-rust-analyzer -e packages/hypergumbo-lang-scip-python -e packages/hypergumbo-lang-scip-typescript -e packages/hypergumbo-lang-scip-go -e packages/hypergumbo-lang-scip-java -e "packages/hypergumbo-tracker[dev,serve]" -e packages/hypergumbo-social -e packages/hypergumbo -c .ci/constraints.txt
       - pip install --no-deps pytest-textual-snapshot==1.1.0 syrupy==4.8.0 -c .ci/constraints.txt
       - ./scripts/build-source-grammars --wheels-dir "$CI_WORKSPACE/.grammar-wheels"
+      # Every install is done. The tests get the environment they always had,
+      # not this step's install settings: some of them run pip themselves.
+      - ci_pip_env_off
       - |
         set -e
         MANIFEST=".ci/affected-tests.txt"
