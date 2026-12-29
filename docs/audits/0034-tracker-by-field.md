@@ -30,7 +30,7 @@ other packages, by literal values, field access (`.by`, `["by"]`, `get("by", …
 (`resolve_actor`, `HumanAuthorityError`, `has_unread_human_messages`, `_path_is_agent_owned`, `fnmatch` over
 `agent_usernames`), shell JSON consumers and readers by exclusion (`!= "human"`). Each hit was read in
 context; the per-site list and the grep outputs are in the lab notebook
-(`byfield_audit_12132026/inventory_summary.md`, `~/hg_wt_scratch/byaudit/`). Line numbers below are dev's.
+(`byfield_audit_12132026/inventory_summary.md`, `hg_wt_scratch_archive_12292026/byaudit.zip`). Line numbers below are dev's.
 
 | What the site decides | Sites | Examples |
 |---|---|---|
