@@ -1,0 +1,10 @@
+Original commit body from 411117b8983871a6286ac1f480fe69c8d73a8ed9:
+
+Two passages of AGENTS.md, after the scripts were made to talk to GitHub alone.
+
+- The secrets line names `HG_GITHUB_TOKEN` alone. The scripts read no other credential.
+- The auto-pr hazard keeps its rule: no tracker writes while a run is in flight. It now states the two effects such a write has today: a write that crosses the sync threshold waits on the run's `PR_PENDING` and then opens a tracker pull request beside it, and an op written during the run can collide with one the post-merge pull brings. The copy and restore of tracker data during a rebase, which the passage described, was part of the removed Forgejo merge.
+
+Governance file: approved by the owner for merge without `--gov` (2026-12-29).
+
+Not changed here: the Special Hazards section of `output-capture-long-running-playbook.md`, which still describes the removed copy and restore.
