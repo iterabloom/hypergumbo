@@ -169,6 +169,19 @@ def test_a_waiver_is_kept_its_thirty_days_though_its_commit_is_in_the_trunk(lab:
     assert _clean(lab, 31) == [waiver]
 
 
+def test_a_dismissal_is_kept_until_the_sync_job_has_had_time_to_read_it(lab: Lab) -> None:
+    """It approves no change, so by the approvals' rule it would go an hour after it
+    was pushed; a sync job that was not running then would never see it."""
+    owner = lab.clone("owner")
+    tip = lab.dev()
+    word = f"refs/approvals/sync-dismiss/{tip}"
+    owner.git("fetch", "--quiet", "origin")
+    assert owner.push(f"{tip}:{word}").returncode == 0
+    assert _clean(lab, 29) == []
+    assert lab.ref(word) == tip
+    assert _clean(lab, 31) == [word]
+
+
 def test_old_run_directories_go_and_recent_ones_stay(lab: Lab) -> None:
     lab.clone("agent-a").work("feat/x", {"x.py": "1\n"})
     assert lab.states() == ["merged"]

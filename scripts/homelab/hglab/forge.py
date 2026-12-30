@@ -92,13 +92,17 @@ class Forge:
 
     # ── statuses ────────────────────────────────────────────────────────────
 
-    def status_of(self, commit: str, context: str) -> tuple[str, str]:
+    def status_of(self, commit: str, context: str) -> tuple[str, str] | None:
         """The state of ``context`` on ``commit`` (``success``, ``failure``, ``pending``,
-        ``error``) and its description; ``("", "")`` when the commit carries none or
-        GitHub did not say. The description is how a reader tells who posted it."""
+        ``error``) and its description, by which a reader tells who posted it;
+        ``("", "")`` when GitHub says the commit carries none, or does not have the
+        commit. ``None`` WHEN GITHUB DID NOT SAY: that is not "none", and a caller that
+        took it for one would post over a status it could not see."""
         code, body = self.request("GET", f"commits/{commit}/status")
+        if code in (404, 422):
+            return "", ""           # GitHub does not have the commit
         if code != 200 or not isinstance(body, dict):
-            return "", ""
+            return None
         for status in body.get("statuses") or []:
             if isinstance(status, dict) and status.get("context") == context:
                 return str(status.get("state", "")), str(status.get("description") or "")
