@@ -1,0 +1,15 @@
+Original commit body from 37aa33c58f1c5700b9202fbdb3621ab4b8f452e0:
+
+Found by the first run split across four runners: 2,300 test files in four shards. Three shards ended in pytest's internal error after about 28,000 errors each (`sqlite3.OperationalError: no such table: context`); the fourth passed 14,876 tests and failed 6.
+
+1. **The cause of the three.** The shard's coverage data file was named in the environment (`COVERAGE_FILE`). Tests that run coverage of their own inherit the environment, and combined and deleted the files of the run they were part of. The data is now left where pytest leaves it and moved afterwards, both in the runner's container (`shard-run`) and for a shard run locally (`smart_test_remote.py`). Reproduced in a container with seven test files (exit 3, 151 errors); with the change the same seven end 194 passed.
+2. **Five of the six failures.** The tests look for `jq`, which the pipeline's pytest step has on PATH from the package cache. A test shard now runs the cache check and sources `scripts/ci-step-env`, as that step does. The sixth failure was the trial edit itself, which moved lines a registry cites.
+3. **Tests that start Python processes ran several times slower on a runner.** The runner told Python not to write compiled files, so every process a test starts compiled what it imports again. Measured in a container on one file of such tests: 108 test-seconds and 23 s with the setting, 48 test-seconds and 12 s without. No longer set.
+4. **A `workers` setting** for the runner (`auto`, or a number): a shard's pytest-xdist workers.
+5. **`smart-test-remote` told to stop** (SIGTERM) withdraws its job and removes the scratch commit first. And `smart-test` hands it the list of targets in a temporary file outside the checkout.
+
+The design held where this run tested it: each of the three broken shards was reported as a machine failure, not as a test result, and was taken up locally with its reason.
+
+**Tests.** 3 more and 4 changed; each of 8 more deliberate breaks failed one. `scripts/prepr` DONE.
+
+**Not shown yet:** a split run with these changes on the runners. Each runner uses its own installed copy of the scripts, which has to be updated first.
