@@ -24,6 +24,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **A Rust method call is no longer filed under a module.** `let s = fs::read_to_string(p)?; s.trim()` stated `std::fs` as the owner of `trim`, and `w.write(b)` beside `use std::fs::write` was reported as a file write. A local bound to a module's function now has no type and says which call it came from: the function's declared return type then types it, and a value a library's call returned is no longer bound to the repository's one method of that name. An import binds a bare call only. On ripgrep 20 method calls were filed under a module and none is; 5 calls gain their target and 9 wrong ones lose theirs.
 - **A Go method call on a type of a package the file does not import reaches the method.** `c := wrap.Make(); c.Do()`, where `Make` returns a type of a third package, was left unresolved though the type was known. On lazygit 167 such calls gain their target and none loses one.
+- **With rust-analyzer on, a generic method name on a value the syntax analyzer cannot type is named too.** `let mut out = io::stdout(); out.flush()` was no edge at all, with the backend on or off, so the one configuration that knows `out` is a `Stdout` could not say what `flush` runs. On ripgrep the backend names 2,902 Rust calls, up from 1,866, among them `Command::output`, `Command::spawn` and `Read::read`. With no backend nothing changes.
 
 ### Development tools and CI
 

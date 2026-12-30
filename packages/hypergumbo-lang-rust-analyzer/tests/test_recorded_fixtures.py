@@ -28,7 +28,10 @@ from hypergumbo_core.analyze.registry import (
     get_analyzer,
 )
 from hypergumbo_core.analyze.base import populate_kind_stable_ids
-from hypergumbo_core.analyze.merge_producers import merge_producer_records
+from hypergumbo_core.analyze.merge_producers import (
+    drop_stubs_no_backend_named,
+    merge_producer_records,
+)
 from hypergumbo_core.arbitration import ArbitrationPolicy
 from hypergumbo_core.finalize import (
     SUPERSEDED_STUB_RANK_FACTOR,
@@ -271,6 +274,16 @@ def _tree_sitter_arm() -> tuple[list[Symbol], list, dict[str, str]]:
     return tree_sitter, list(result.edges), {"execution_id": result.run.execution_id, "pass": "rust"}
 
 
+def _merge_as_the_pipeline_does(symbols: list, edges: list, runs: list, **more: Any) -> Any:
+    """The merge pass and, as the survey does right after it, the removal of
+    every stub that waited for a type backend and that none named
+    (``awaits_backend``). No site table is given in this file, so none is
+    named and the edge counts are those of the calls the syntax arm states."""
+    report = merge_producer_records(symbols, edges, runs, **more)
+    drop_stubs_no_backend_named(edges)
+    return report
+
+
 def _both_arms() -> tuple[list[Symbol], list, list[dict[str, str]]]:
     """The live tree-sitter arm plus the recorded SCIP arm, with the two
     AnalysisRun dicts the merge pass reads producers from."""
@@ -309,7 +322,7 @@ def _two_arm_artifact(policy: "ArbitrationPolicy | None" = None) -> dict:
 
     policy = policy or BUILTIN_POLICY
     symbols, edges, runs = _both_arms()
-    merge_producer_records(symbols, edges, runs, policy=policy)  # appends its own run to ``runs``
+    _merge_as_the_pipeline_does(symbols, edges, runs, policy=policy)  # appends its own run to ``runs``
     edges = deduplicate_edges(edges, remove_self_loops=True)
     ids = {s.id for s in symbols}
     for edge in edges:
@@ -362,7 +375,7 @@ class TestTheMergePassOnBothArms:
     def test_the_pass_folds_the_paired_declarations(self) -> None:
         symbols, edges, runs = _both_arms()
         before = len(symbols)
-        report = merge_producer_records(symbols, edges, runs)
+        report = _merge_as_the_pipeline_does(symbols, edges, runs)
         assert len(report.merged) == AARDVARK_DNS_PAIRING["paired"]
         assert report.ambiguous == []
         assert before - len(symbols) == AARDVARK_DNS_PAIRING["paired"]
@@ -381,7 +394,7 @@ class TestTheMergePassOnBothArms:
         150. Kind is contested on none: the 15 const items are ``const`` on
         both arms (stable-id v15)."""
         symbols, edges, runs = _both_arms()
-        merge_producer_records(symbols, edges, runs)
+        _merge_as_the_pipeline_does(symbols, edges, runs)
         merged = [s for s in symbols if s.origin == ["rust", "scip"]]
         assert len(merged) == AARDVARK_DNS_PAIRING["paired"]
         assert all(s.attribution is not None and s.alternatives is not None for s in merged)
@@ -404,7 +417,7 @@ class TestTheMergePassOnBothArms:
 
     def test_merged_records_carry_the_item_span_and_the_moniker(self) -> None:
         symbols, edges, runs = _both_arms()
-        merge_producer_records(symbols, edges, runs)
+        _merge_as_the_pipeline_does(symbols, edges, runs)
         merged = [s for s in symbols if s.origin == ["rust", "scip"]]
         callables = [s for s in merged if s.kind in ("function", "method")]
         assert callables and any(s.span.end_line > s.span.start_line for s in callables)
@@ -419,7 +432,7 @@ class TestTheMergePassOnBothArms:
         recorded ``enclosing_range``; the 16 file-level modules, whose name
         already spans the file, are unchanged."""
         symbols, edges, runs = _both_arms()
-        report = merge_producer_records(symbols, edges, runs)
+        report = _merge_as_the_pipeline_does(symbols, edges, runs)
         left = [s for s in symbols if s.origin == ["scip"]]
         assert len(left) == AARDVARK_DNS_PAIRING["scip_definitions"] - AARDVARK_DNS_PAIRING["paired"]
         assert sorted(
@@ -445,7 +458,7 @@ class TestTheMergePassOnBothArms:
         from hypergumbo_core.spec_validator import compute_stable_id_stats
 
         symbols, edges, runs = _both_arms()
-        merge_producer_records(symbols, edges, runs)
+        _merge_as_the_pipeline_does(symbols, edges, runs)
         roots = sorted(s.path for s in symbols if s.origin == ["scip"] and s.name == "crate")
         assert roots == ["build.rs", "src/lib.rs", "src/main.rs"]
         assert len({s.stable_id for s in symbols if s.origin == ["scip"] and s.name == "crate"}) == 3
@@ -458,10 +471,13 @@ class TestTheMergePassOnBothArms:
         the shared call and reference keys becomes ONE edge, corroborated at 0.95 because
         the two arms reached it by distinct pathways, both originals kept."""
         symbols, edges, runs = _both_arms()
-        tree_sitter_edges = [e for e in edges if e.origin == ["rust"]]
+        # The calls the syntax arm STATES: a stub that only waits for a
+        # backend is removed after the merge, named by no site table here.
+        tree_sitter_edges = [e for e in edges if e.origin == ["rust"]
+                             and not (e.meta or {}).get("awaits_backend")]
         scip_edges = [e for e in edges if e.origin == ["scip"]]
         separately = len(deduplicate_edges(tree_sitter_edges)) + len(deduplicate_edges(scip_edges))
-        report = merge_producer_records(symbols, edges, runs)
+        report = _merge_as_the_pipeline_does(symbols, edges, runs)
         # No edge still names a folded id (external targets are not symbols
         # yet — the orchestrator synthesises those stubs later — so the test
         # is "nothing dangles on a dropped id", not "every endpoint exists").
@@ -594,7 +610,7 @@ class TestSameSiteSupersessionOnBothArms:
         (`wrap` in `parse_resolv_conf` was, at one of two, while a call whose
         name is written below its first line was not met), so none is split."""
         symbols, edges, runs = _both_arms()
-        merge_producer_records(symbols, edges, runs)
+        _merge_as_the_pipeline_does(symbols, edges, runs)
         edges = deduplicate_edges(edges)
         ids = {s.id for s in symbols}
         for edge in edges:
@@ -657,7 +673,7 @@ def _call_stubs_after_the_linkers(*, second_backend: bool) -> tuple[dict[str, An
 
     if second_backend:
         symbols, edges, runs = _both_arms()
-        merge_producer_records(symbols, edges, runs)
+        _merge_as_the_pipeline_does(symbols, edges, runs)
     else:
         symbols, edges, _run = _tree_sitter_arm()
         populate_kind_stable_ids(symbols)

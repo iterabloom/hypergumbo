@@ -278,3 +278,67 @@ class TestTheTokensOfAnEdge:
         edge = _stub()
         edge.meta = {"callee_token": stated} if stated is not None else None
         assert callee_tokens(edge) is None
+
+
+class TestAStubThatWaitsForABackend:
+    """A syntax analyzer writes a call it can say nothing about as a stub
+    that carries ``awaits_backend``, so that the site table can name it. The
+    merge takes the fact off a stub it names; every stub that still carries
+    it afterwards is removed, so a map never holds the fact and a run with no
+    backend holds no such stub."""
+
+    @staticmethod
+    def _waiting(**more: Any) -> Edge:
+        stub = _stub(**more)
+        stub.meta = {**(stub.meta or {}), "awaits_backend": True}
+        return stub
+
+    def test_the_stub_builder_writes_the_fact_only_when_asked(self) -> None:
+        from hypergumbo_core.analyze.base import make_unresolved_edge
+        asked = make_unresolved_edge("rust", CALLER, "flush", 6, "rust", RUN_JS,
+                                     call_construct="method", awaits_backend=True)
+        plain = make_unresolved_edge("rust", CALLER, "flush", 6, "rust", RUN_JS,
+                                     call_construct="method")
+        assert asked.meta is not None and asked.meta["awaits_backend"] is True
+        assert plain.meta is not None and "awaits_backend" not in plain.meta
+
+    def test_a_named_stub_loses_the_fact_and_is_kept(self) -> None:
+        from hypergumbo_core.analyze.merge_producers import drop_stubs_no_backend_named
+        stub = self._waiting(token=[6, 11])
+        edges = [stub]
+        _merge(edges, _at((6, 11), PUSH))
+        assert stub.dst == "typescript:Array:0-0:push:unresolved"
+        assert stub.meta is not None and "awaits_backend" not in stub.meta
+        assert stub.meta["callee_name"] == "push", "its other facts are kept"
+        assert drop_stubs_no_backend_named(edges) == 0
+        assert edges == [stub]
+
+    def test_a_stub_nobody_named_is_removed(self) -> None:
+        """The table names nothing at its token, or two different members."""
+        from hypergumbo_core.analyze.merge_producers import drop_stubs_no_backend_named
+        unnamed = self._waiting(token=[6, 11])
+        other = LibraryTarget(module="Set", name="push", run_id=RUN_SCIP)
+        torn = self._waiting(token=[6, 30], src=CALLER)
+        plain = _stub(token=[6, 50], callee="frob", dst="typescript:external:0-0:frob:unresolved")
+        edges = [unnamed, torn, plain]
+        _merge(edges, {"src/app.ts": {(6, 30): (PUSH, other)}})
+        assert drop_stubs_no_backend_named(edges) == 2
+        assert edges == [plain], "a stub that does not wait is not this function's to remove"
+
+    def test_with_no_backend_every_such_stub_is_removed(self) -> None:
+        """One producer, no site table: the merge is a no-op and names none."""
+        from hypergumbo_core.analyze.merge_producers import drop_stubs_no_backend_named
+        waiting = [self._waiting(token=[6, 11]), self._waiting(token=[7, 2], src=CALLER)]
+        plain = _stub(token=[6, 50], callee="frob", dst="typescript:external:0-0:frob:unresolved")
+        edges = [*waiting, plain]
+        merge_producer_records(_symbols()[:1], edges, [dict(RUNS[0])])
+        assert drop_stubs_no_backend_named(edges) == 2
+        assert edges == [plain]
+
+    def test_the_removal_is_in_place_and_of_nothing_else(self) -> None:
+        from hypergumbo_core.analyze.merge_producers import drop_stubs_no_backend_named
+        resolved = _stub(dst=CALLBACK, src=CALLER, resolved=True, callee=None)
+        edges = [resolved]
+        held = edges
+        assert drop_stubs_no_backend_named(edges) == 0
+        assert edges is held and edges == [resolved]

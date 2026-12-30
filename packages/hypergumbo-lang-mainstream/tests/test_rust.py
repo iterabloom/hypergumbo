@@ -3935,7 +3935,12 @@ class TestRustGenericTraitMethodBlocklist:
             methods_by_short_name=method_resolver,
         )
 
-        call_edges = [e for e in edges if e.edge_type == "calls"]
+        # The one thing written is a stub that waits for a type backend
+        # (``awaits_backend``): it states nothing, binds nothing, and the
+        # pipeline removes it when no backend names it.
+        waiting = [e for e in edges if (e.meta or {}).get("awaits_backend")]
+        assert [(e.is_resolved, e.dst.split(":")[1]) for e in waiting] == [(False, "external")]
+        call_edges = [e for e in edges if e.edge_type == "calls" and e not in waiting]
         assert len(call_edges) == 0, (
             f"Expected 0 call edges for blocked .into() but got "
             f"{len(call_edges)}: {[e.dst for e in call_edges]}"
@@ -4003,7 +4008,12 @@ class TestRustGenericTraitMethodBlocklist:
             methods_by_short_name=method_resolver,
         )
 
-        call_edges = [e for e in edges if e.edge_type == "calls"]
+        # The one thing written is a stub that waits for a type backend
+        # (``awaits_backend``): it states nothing, binds nothing, and the
+        # pipeline removes it when no backend names it.
+        waiting = [e for e in edges if (e.meta or {}).get("awaits_backend")]
+        assert [(e.is_resolved, e.dst.split(":")[1]) for e in waiting] == [(False, "external")]
+        call_edges = [e for e in edges if e.edge_type == "calls" and e not in waiting]
         assert len(call_edges) == 0, (
             f"Expected 0 call edges for blocked .load() but got "
             f"{len(call_edges)}: {[e.dst for e in call_edges]}"
@@ -4425,7 +4435,12 @@ class TestRustTurbofishCalls:
             methods_by_short_name=method_resolver,
         )
 
-        call_edges = [e for e in edges if e.edge_type == "calls"]
+        # The one thing written is a stub that waits for a type backend
+        # (``awaits_backend``): it states nothing, binds nothing, and the
+        # pipeline removes it when no backend names it.
+        waiting = [e for e in edges if (e.meta or {}).get("awaits_backend")]
+        assert [(e.is_resolved, e.dst.split(":")[1]) for e in waiting] == [(False, "external")]
+        call_edges = [e for e in edges if e.edge_type == "calls" and e not in waiting]
         assert len(call_edges) == 0, (
             f"Expected 0 call edges for blocked .clone::<T>() but got "
             f"{len(call_edges)}: {[e.dst for e in call_edges]}"

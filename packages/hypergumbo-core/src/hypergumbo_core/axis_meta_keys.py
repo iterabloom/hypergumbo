@@ -1755,6 +1755,21 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                     "Sole writer: analyze.base.make_unresolved_edge, from its "
                     "stdlib_member_name= argument."
                 )),
+    MetaKeySpec("awaits_backend", AXIS_EDGE_META,
+                "On an unresolved call edge, between the analyzers and the "
+                "producer merge only: ``True`` when the syntax analyzer has "
+                "nothing to say about the call but where it is written (a "
+                "generic name on a receiver of no known type) and wrote the "
+                "stub so that a type backend's index can name the callee at "
+                "that token (ADR-0057 section 15.8). The merge removes the "
+                "fact from a stub it names; a stub still carrying it after "
+                "the merge is removed, so no emitted map holds the key.",
+                applicable_edge_types=_CALL_FAMILY_EDGE_TYPES,
+                write_discipline=DISCIPLINE_SINGLE_WRITER,
+                discipline_note=(
+                    "Sole writer: analyze.base.make_unresolved_edge, from its "
+                    "awaits_backend= argument."
+                )),
     MetaKeySpec("argument_count", AXIS_EDGE_META,
                 "On an unresolved call edge: the number of arguments the "
                 "call site writes (a trailing lambda is one). Absent when the "

@@ -847,7 +847,33 @@ def _fill_modules_from_sites(
         edge.id = mint_edge_id(edge.src, edge.dst, edge.edge_type, edge.line)
         edge.edge_key = None
         edge.attribution = {**(edge.attribution or {}), "dst_ref": [stating]}
+        if (edge.meta or {}).get(AWAITS_BACKEND):
+            edge.meta = {k: v for k, v in (edge.meta or {}).items() if k != AWAITS_BACKEND}
         report.modules_filled += 1
+
+
+#: The fact of a stub its producer wrote only for a backend to name
+#: (``make_unresolved_edge(awaits_backend=True)``).
+AWAITS_BACKEND = "awaits_backend"
+
+
+def drop_stubs_no_backend_named(edges: List[Edge]) -> int:
+    """Remove, in place, every stub still waiting for a backend; how many.
+
+    A syntax analyzer withholds a call it can say nothing about: a generic
+    name (Rust's ``flush``, ``map``, ``unwrap``) on a receiver of no known
+    type. A type backend knows the receiver, and its answer reaches the map
+    by completing a stub (:func:`_fill_modules_from_sites`), so the analyzer
+    writes such a call as a stub that carries ``awaits_backend``. The merge
+    takes the fact off each stub it names. What still carries it here was
+    named by nobody: with no backend that is all of them, and the map is
+    what it was before such stubs were written. Called once, right after
+    :func:`merge_producer_records`, before any linker or consumer reads an
+    edge.
+    """
+    before = len(edges)
+    edges[:] = [edge for edge in edges if not (edge.meta or {}).get(AWAITS_BACKEND)]
+    return before - len(edges)
 
 
 def merge_producer_records(
