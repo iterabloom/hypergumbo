@@ -1,0 +1,83 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# shard-run: what a runner runs INSIDE a test container.
+#
+#   shard-run prepare    make the environment the tests run in, under /env
+#   shard-run test       run the shard's test files, and leave the report under /out
+#
+# The runner (hglab/runner.py) starts the container: its own image, no network,
+# this file mounted read-only, and these directories:
+#
+#   /work/src   the commit under test (a clone; writable)
+#   /ci-cache   this machine's package cache (read-only)
+#   /env        the prepared environment (writable for prepare, read-only for test)
+#   /out        install.sh, files.txt and deselect.txt in; junit.xml, coverage.db
+#               and the log out
+#
+# prepare installs with the commit's own install lines (/out/install.sh: the pip
+# lines of its pipeline's pytest step, checked by the runner before they get here)
+# from the cache alone, after the commit's own check that the cache matches its
+# pins. It ends 98 when no cache is mounted and 97 when the cache does not match:
+# the runner reports each by name, as this machine's failure and not the tests'.
+#
+# test runs pytest as the pipeline's pytest step does, with per-test coverage
+# contexts, over every package's sources. Its exit status is pytest's.
+set -euo pipefail
+
+mode="${1:-}"
+cd /work/src
+# As a run told it has no network: it has none.
+export HG_CI_NETWORK=none
+
+case "$mode" in
+prepare)
+	if [ ! -d /ci-cache/wheels ]; then
+		echo "shard-run: no package cache is mounted at /ci-cache"
+		exit 98
+	fi
+	python3 -m venv /env/venv
+	# shellcheck disable=SC1091
+	. /env/venv/bin/activate
+	python3 scripts/ci-cache-check
+	case "$(cat .ci-run/cache-verdict 2>/dev/null || true)" in
+	"use "*) ;;
+	*)
+		echo "shard-run: the package cache does not match this commit's pins"
+		exit 97
+		;;
+	esac
+	# shellcheck disable=SC1091
+	. scripts/ci-step-env
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		echo "+ $line"
+		eval "$line"
+	done </out/install.sh
+	./scripts/build-source-grammars --wheels-dir /env/grammar-wheels
+	python3 --version >/env/python.txt 2>&1
+	;;
+test)
+	# shellcheck disable=SC1091
+	. /env/venv/bin/activate
+	cov=()
+	for src in packages/*/src; do
+		[ -d "$src" ] && cov+=("--cov=$src")
+	done
+	[ -f .coveragerc.no-embeddings ] && cov+=("--cov-config=.coveragerc.no-embeddings")
+	deselect=()
+	if [ -s /out/deselect.txt ] && [ -f scripts/pytest_plugins/pytest_statement_deselect.py ]; then
+		deselect=(-p pytest_statement_deselect "--statement-deselect=/out/deselect.txt")
+	fi
+	mapfile -t files </out/files.txt
+	export COVERAGE_FILE=/out/coverage.db
+	PYTHONPATH=scripts/pytest_plugins exec pytest --rootdir=. -p no:cacheprovider \
+		--cov-context=test -n auto --dist=loadgroup --tb=short \
+		--junit-xml=/out/junit.xml "${cov[@]}" --cov-report= \
+		"${deselect[@]}" "${files[@]}"
+	;;
+*)
+	echo "usage: shard-run prepare|test" >&2
+	exit 2
+	;;
+esac

@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The runner: takes shares of jobs from the repository and runs them. runner [--once]
+
+One per machine that runs for the worker and for smart-test. What it does, and what
+it will not: hglab/runner.py."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent))
+
+from hglab import runner
+
+if __name__ == "__main__":
+    sys.exit(runner.main())
