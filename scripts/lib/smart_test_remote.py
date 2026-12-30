@@ -439,6 +439,18 @@ class Run:
     def withdraw(self) -> None:
         self.push(f":refs/jobs/{self.space}")
 
+    def remove(self) -> None:
+        """Withdraw the job and remove the scratch commit, and look that both are gone:
+        a push stopped in flight can write its refs a moment after it was stopped."""
+        for _ in range(3):
+            self.withdraw()
+            self.push(f":refs/scratch/{self.space}")
+            left = _git(self.repo, "ls-remote", self.settings.remote,
+                        f"refs/jobs/{self.space}", f"refs/scratch/{self.space}", env=self.env)
+            if left.returncode != 0 or not left.stdout.strip():
+                return
+            time.sleep(0.5)
+
     def here(self, shard: Shard, why: str) -> None:
         """Run a shard on this machine, with the command smart-test would have run.
 
@@ -523,13 +535,14 @@ class Run:
         if job.returncode != 0:
             raise Unavailable("the job could not be written "
                               f"({job.stderr.strip()[:200]})")
-        pushed = self.push(f"{commit}:refs/scratch/{self.space}",
-                           f"{job.stdout.strip()}:refs/jobs/{self.space}")
-        if pushed.returncode != 0:
-            self.push(f":refs/scratch/{self.space}")
-            raise Unavailable("the job could not be pushed to the runners' repository "
-                              f"({refusal(pushed.stderr)})")
+        # From before the push: stopped while it is in flight, the refs may be there
+        # already, and they are removed like any others.
         try:
+            pushed = self.push(f"{commit}:refs/scratch/{self.space}",
+                               f"{job.stdout.strip()}:refs/jobs/{self.space}")
+            if pushed.returncode != 0:
+                raise Unavailable("the job could not be pushed to the runners' repository "
+                                  f"({refusal(pushed.stderr)})")
             claimed = self._wait_for_claims(shards)
             if not claimed:
                 raise Unavailable(f"no runner claimed a shard within "
@@ -540,8 +553,7 @@ class Run:
                                      f"{self.settings.claim_wait:.0f} s")
             self._wait_for_results([s for s in shards if s.index in claimed], commit, seconds)
         finally:
-            self.withdraw()
-            self.push(f":refs/scratch/{self.space}")
+            self.remove()
         return shards
 
     def _wait_for_claims(self, shards: list[Shard]) -> set[int]:

@@ -554,9 +554,11 @@ def test_told_to_stop_it_withdraws_the_job_first(client: Client, tmp_path: Path)
         env={**os.environ, "HG_PUSHER": "agent-a"}, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT, text=True)
     try:
+        # Stopped as soon as the refs are there, which can be while the push that made
+        # them is still in flight (its hooks run after the refs are written).
         deadline = time.monotonic() + 60
-        while not client.left_behind() and time.monotonic() < deadline:
-            time.sleep(0.1)
+        while len(client.left_behind()) < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
         assert len(client.left_behind()) == 2, "the job and the scratch commit are there"
         started.send_signal(signal.SIGTERM)
         assert started.wait(timeout=60) == 143
