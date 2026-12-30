@@ -600,6 +600,14 @@ def write_result(config: Config, branch: str, record: dict[str, Any], log: str) 
 
 # ── moving the trunk ────────────────────────────────────────────────────────
 
+def trunk_lock(config: Config) -> Path:
+    """The lock the trunk and its note are written under, and read under by the sync
+    job. Without it a reader between the two writes sees a position with no note; and
+    two writers of one notes ref (the worker here, the sync job recording a waiver)
+    lose one another's notes without an error."""
+    return config.state_dir / "trunk.lock"
+
+
 def move_trunk(config: Config, branch: str, tip: str, trunk_at: str, run: dict[str, Any],
                approval: tuple[str, dict[str, Any]] = ("", {})) -> Outcome:
     """Fast-forward the trunk to ``tip`` if it is still at ``trunk_at``; write the note.
@@ -612,21 +620,23 @@ def move_trunk(config: Config, branch: str, tip: str, trunk_at: str, run: dict[s
     blocked = gate_blocks(config, tip)
     if blocked:
         return Outcome("blocked-scheduled-red", f"{blocked}\n{AGAIN}")
-    done = gitio.run(repo, "update-ref", f"refs/heads/{config.trunk}", tip, trunk_at)
-    if done.returncode != 0:
-        return Outcome("stale-after-run",
-                       f"{config.trunk} moved during the run (it was at {trunk_at[:12]}): "
-                       "rebase and push again")
-    note = {
-        "tip": tip, "tree": gitio.git(repo, "rev-parse", f"{tip}^{{tree}}"),
-        "previous": trunk_at, "previous_tree": gitio.git(repo, "rev-parse", f"{trunk_at}^{{tree}}"),
-        "verdict": "passed", "branch": branch, "at": time.time(), **run,
-    }
-    if approval[0]:
-        note["approval"] = approvals.spend(config, approval[0], approval[1], tip)
-    noted = gitio.run(repo, "notes", "--ref", NOTES_REF, "add", "--force", "--file", "-", tip,
-                      stdin=json.dumps(note, sort_keys=True, indent=1) + "\n",
-                      env={**os.environ, **_IDENTITY})
+    with hooks.locked(trunk_lock(config)):
+        done = gitio.run(repo, "update-ref", f"refs/heads/{config.trunk}", tip, trunk_at)
+        if done.returncode != 0:
+            return Outcome("stale-after-run",
+                           f"{config.trunk} moved during the run (it was at {trunk_at[:12]}): "
+                           "rebase and push again")
+        note = {
+            "tip": tip, "tree": gitio.git(repo, "rev-parse", f"{tip}^{{tree}}"),
+            "previous": trunk_at,
+            "previous_tree": gitio.git(repo, "rev-parse", f"{trunk_at}^{{tree}}"),
+            "verdict": "passed", "branch": branch, "at": time.time(), **run,
+        }
+        if approval[0]:
+            note["approval"] = approvals.spend(config, approval[0], approval[1], tip)
+        noted = gitio.run(repo, "notes", "--ref", NOTES_REF, "add", "--force", "--file", "-",
+                          tip, stdin=json.dumps(note, sort_keys=True, indent=1) + "\n",
+                          env={**os.environ, **_IDENTITY})
     if noted.returncode != 0:
         # The trunk has moved and stays moved: the tested tree is merged. The note is
         # the record of it, so its absence is said, loudly, and not hidden.

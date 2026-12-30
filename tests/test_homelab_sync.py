@@ -87,7 +87,7 @@ for line in sys.stdin:
             sys.exit(1)
     if ref != "refs/heads/dev":
         continue
-    if closed or statuses.get(new, {{}}).get("{required}") != "success":
+    if closed or statuses.get(new, {{}}).get("{required}", {{}}).get("state") != "success":
         print("GH006: Protected branch update failed for refs/heads/dev.", file=sys.stderr)
         print('- Required status check "{required}" is expected.', file=sys.stderr)
         sys.exit(1)
@@ -138,6 +138,12 @@ class _Api(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"<html>a gateway's page</html>")
             return None
+        if parts[0] == "cut":
+            self.send_response(200)
+            self.send_header("Content-Length", "500")
+            self.end_headers()
+            self.wfile.write(b'{"statuses": [')
+            return None
         if method == "POST" and parts[0] == "statuses":
             if hub.refuse_statuses or (hub.refuse_context
                                        and body["context"].startswith(hub.refuse_context)):
@@ -150,19 +156,26 @@ class _Api(BaseHTTPRequestHandler):
         if method == "GET" and parts[0] == "commits" and parts[-1] == "status":
             if not hub.has(parts[1]):
                 return self._answer(422, {"message": "No commit found for SHA: " + parts[1]})
-            return self._answer(200, {"statuses": [
-                {"context": context, "state": state}
-                for context, state in sorted(hub.statuses().get(parts[1], {}).items())]})
+            return self._answer(500 if hub.fail_reads else 200, {"statuses": [
+                {"context": context, **status}
+                for context, status in sorted(hub.statuses().get(parts[1], {}).items())]})
         if method == "POST" and parts[0] == "pulls":
             if hub.refuse_pulls:
                 return self._answer(403, {"message": "pull requests are off"})
-            if any(pull["head"] == body["head"] for pull in hub.pulls):
+            if any(pull["head"] == body["head"] and pull["state"] == "open"
+                   for pull in hub.pulls):
                 return self._answer(422, {"message": "Validation Failed"})
-            hub.pulls.append({**body, "number": 40 + len(hub.pulls)})
+            hub.pulls.append({**body, "number": 40 + len(hub.pulls), "state": "open"})
             return self._answer(201, hub.pulls[-1])
+        if method == "GET" and parts[0] == "pulls" and len(parts) == 2:
+            found = [p for p in hub.pulls if str(p["number"]) == parts[1]]
+            return self._answer(200, found[0]) if found else self._answer(404, {})
         if method == "GET" and parts[0] == "pulls":
-            head = parse_qs(url.query)["head"][0].split(":", 1)[1]
-            return self._answer(200, [p for p in hub.pulls if p["head"] == head])
+            query = parse_qs(url.query)
+            head = query["head"][0].split(":", 1)[1]
+            return self._answer(200, [p for p in hub.pulls if p["head"] == head
+                                      and p["base"] == query["base"][0]
+                                      and p["state"] == query["state"][0]])
         return self._answer(404, {"message": "Not Found"})
 
     def do_GET(self) -> None:
@@ -192,6 +205,7 @@ class Hub:
         self.elsewhere: list[str] = []
         self.refuse_statuses = self.refuse_pulls = self.redirect = False
         self.refuse_context = ""
+        self.fail_reads = False
         self._clones = 0
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Api)
         self.server.hub = self  # type: ignore[attr-defined]
@@ -205,15 +219,16 @@ class Hub:
     def has(self, commit: str) -> bool:
         return _git(self.bare, "cat-file", "-e", f"{commit}^{{commit}}", check=False).returncode == 0
 
-    def statuses(self) -> dict[str, dict[str, str]]:
-        found: dict[str, dict[str, str]] = json.loads((self.dir / "statuses.json").read_text())
+    def statuses(self) -> dict[str, dict[str, dict[str, str]]]:
+        found: dict[str, dict[str, dict[str, str]]] = json.loads(
+            (self.dir / "statuses.json").read_text())
         return found
 
     def set_status(self, commit: str, context: str, state: str,
                    description: str = "posted by the server") -> None:
         """Post a status, as the job does through the API or the server does by itself."""
         statuses = self.statuses()
-        statuses.setdefault(commit, {})[context] = state
+        statuses.setdefault(commit, {})[context] = {"state": state, "description": description}
         (self.dir / "statuses.json").write_text(json.dumps(statuses))
         self.posted.append({"sha": commit, "context": context, "state": state,
                             "description": description})
@@ -222,6 +237,12 @@ class Hub:
         """Refuse every push to the trunk, whatever status the tip carries."""
         marker = self.dir / "TRUNK-CLOSED"
         marker.touch() if closed else marker.unlink()
+
+    def close_pull(self, number: int) -> None:
+        """A pull request ends, merged or closed by a person: GitHub calls both closed."""
+        for pull in self.pulls:
+            if pull["number"] == number:
+                pull["state"] = "closed"
 
     def close_the_rest(self, closed: bool = True) -> None:
         """Refuse every push to a side branch or to the notes."""
@@ -301,7 +322,7 @@ def record(lab: Lab) -> dict[str, Any]:
 
 
 def statuses_on(hub: Hub, commit: str) -> dict[str, str]:
-    return hub.statuses().get(commit, {})
+    return {context: status["state"] for context, status in hub.statuses().get(commit, {}).items()}
 
 
 def workflow_runs(lab: Lab, phrase: str = "the recording workflow") -> list[dict[str, Any]]:
@@ -413,7 +434,7 @@ def test_notes_github_does_not_take_are_said_and_the_publishing_stands(
         sync._push_side = real              # type: ignore[assignment]
     assert report.state == "published" and "THE NOTES WERE NOT PUSHED" in report.detail
     assert hub.dev() == later
-    assert record(lab)["side"] is not None, "the side branch is tried again later"
+    assert record(lab)["drop"] == ["homelab-sync/2"], "its removal is tried again later"
     hub.close_the_rest(False)
     assert run(lab).state == "in-sync"
     assert hub.heads() == {"refs/heads/dev": later}
@@ -511,19 +532,27 @@ def test_what_github_is_the_source_of_follows_it_and_is_never_pushed_back(
         "refs/heads/dev", "refs/heads/main", "refs/tags/v1.0"]
 
 
+def _then_the_worker_merges(lab: Lab, agent: Clone, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Have the worker merge a branch at the job's first comparison of the two trunks:
+    after it has read the trunk here, before it moves it."""
+    real, done = gitio.is_ancestor, []
+
+    def is_ancestor(*args: Any) -> bool:
+        if not done:
+            done.append(True)
+            merge(lab, agent, "feat/meanwhile", {"src/meanwhile.py": "m = 1\n"})
+        return real(*args)
+
+    monkeypatch.setattr(gitio, "is_ancestor", is_ancestor)
+
+
 def test_a_trunk_that_moved_while_github_s_was_fetched_is_left_for_the_next_run(
         lab: Lab, hub: Hub, agent: Clone, monkeypatch: pytest.MonkeyPatch) -> None:
     """The worker merges between the job's reading of the trunk and its moving it: the
     compare-and-swap refuses, and the worker's merge stands."""
     hub.gains(DOCS)
     stood = lab.dev()
-    real = sync._tidy
-
-    def and_the_worker_merges(*args: Any) -> None:
-        real(*args)
-        merge(lab, agent, "feat/a", CODE)
-
-    monkeypatch.setattr(sync, "_tidy", and_the_worker_merges)
+    _then_the_worker_merges(lab, agent, monkeypatch)
     report = run(lab)
     assert report.state == "retry", report.detail
     assert lab.dev() != stood and lab.dev() != hub.dev(), "the worker's merge stands"
@@ -619,6 +648,92 @@ def test_a_pull_request_that_cannot_be_opened_is_an_error(lab: Lab, hub: Hub,
     assert hub.dev() != tip
 
 
+def test_a_new_batch_does_not_ride_a_pull_request_that_is_already_merged(
+        lab: Lab, hub: Hub, agent: Clone) -> None:
+    """The first batch is published through its pull request, and a second unvouched
+    merge arrives before the next run. The server runs nothing more on a merged pull
+    request, so the second batch needs a branch and a pull request of its own."""
+    first = merge(lab, agent, "feat/a", CODE)
+    _drop_note(lab, first)
+    run(lab)
+    hub.set_status(first, REQUIRED, "success")
+    assert run(lab).state == "published"
+    hub.close_pull(40)                       # GitHub: merged, when it saw the push
+    second = merge(lab, agent, "feat/b", DOCS)
+    _drop_note(lab, second)
+    report = run(lab)
+    assert report.state == "fallback" and "#41" in report.detail
+    assert [(p["number"], p["head"], p["state"]) for p in hub.pulls] == [
+        (40, "homelab-sync/1", "closed"), (41, "homelab-sync/3", "open")]
+    assert hub.heads() == {"refs/heads/dev": first, "refs/heads/homelab-sync/3": second}
+
+
+def test_a_pull_request_a_person_closed_is_replaced(lab: Lab, hub: Hub,
+                                                    agent: Clone) -> None:
+    tip = merge(lab, agent, "feat/a", CODE)
+    _drop_note(lab, tip)
+    run(lab)
+    hub.close_pull(40)
+    report = run(lab)
+    assert report.state == "fallback" and "#41" in report.detail
+    assert [(p["number"], p["state"]) for p in hub.pulls] == [(40, "closed"), (41, "open")]
+    assert run(lab).state == "fallback" and len(hub.pulls) == 2
+
+
+def test_the_job_s_own_green_is_never_taken_for_the_server_s(lab: Lab, hub: Hub,
+                                                             agent: Clone) -> None:
+    """The job vouched and posted, GitHub refused the push, and the notes then stopped
+    vouching. The green on the commit is the job's own word, already withdrawn."""
+    there = hub.dev()
+    tip = merge(lab, agent, "feat/a", CODE)
+    hub.close_trunk()
+    assert run(lab).state == "push-refused"
+    assert statuses_on(hub, tip) == {REQUIRED: "success"}
+    hub.close_trunk(False)
+    _rewrite_note(lab, tip, verdict="failed")
+    report = run(lab)
+    assert report.state == "fallback", report.detail
+    assert "its status is" not in report.detail
+    assert hub.dev() == there and len(hub.pulls) == 1
+    hub.set_status(tip, REQUIRED, "success", "the server's own run")
+    report = run(lab)
+    assert report.state == "published" and "server's own run" in report.detail
+
+
+def test_the_job_does_not_post_a_green_over_the_server_s_red(lab: Lab, hub: Hub,
+                                                             agent: Clone) -> None:
+    there = hub.dev()
+    tip = merge(lab, agent, "feat/a", CODE)
+    _git(lab.bare, "push", "--quiet", str(hub.bare), f"{tip}:refs/heads/elsewhere")
+    hub.set_status(tip, REQUIRED, "failure", "the server's own run")
+    report = run(lab)
+    assert report.state == "disputed", report.detail
+    assert statuses_on(hub, tip) == {REQUIRED: "failure"} and hub.dev() == there
+    later = merge(lab, agent, "feat/b", DOCS)
+    assert run(lab).state == "published" and hub.dev() == later, "a new tip is judged afresh"
+
+
+def test_a_trunk_github_moved_since_the_fetch_is_never_overwritten(
+        lab: Lab, hub: Hub, agent: Clone, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A merge lands on GitHub between the job's fetch and its push. The push is a
+    plain one: GitHub refuses it, and the commit that landed there stands."""
+    merge(lab, agent, "feat/a", CODE)
+    real, landed = sync._push_side, []
+
+    def then_github_gains(*args: Any) -> str:
+        why = real(*args)
+        landed.append(hub.gains(DOCS))
+        hub.set_status(landed[0], REQUIRED, "success")
+        return why
+
+    monkeypatch.setattr(sync, "_push_side", then_github_gains)
+    report = run(lab)
+    assert report.state == "push-refused", report.detail
+    assert hub.dev() == landed[0]
+    monkeypatch.setattr(sync, "_push_side", real)
+    assert run(lab).state == "requeued"
+
+
 CHAIN_BREAKS: dict[str, Any] = {
     "does not say passed": lambda lab, a, b, root: _rewrite_note(lab, b, verdict="failed"),
     "is of another commit": lambda lab, a, b, root: _rewrite_note(lab, b, tip=a),
@@ -661,6 +776,46 @@ def test_a_chain_of_notes_that_does_not_hold_vouches_for_nothing(
     assert hub.posted == [] and hub.dev() == there
 
 
+# ── the worker and the job share the trunk ──────────────────────────────────
+
+def _while_the_trunk_is_locked(lab: Lab, act: Any) -> tuple[threading.Thread, Any]:
+    """Start ``act`` on a thread while another holder has the trunk's lock; the thread
+    and the function that lets go."""
+    lab.state.mkdir(exist_ok=True)
+    held = worker.trunk_lock(lab.config()).open("a")
+    fcntl.flock(held, fcntl.LOCK_EX)
+    thread = threading.Thread(target=act, daemon=True)
+    thread.start()
+    return thread, held.close
+
+
+def test_the_job_reads_the_trunk_under_the_lock_the_worker_writes_it_under(
+        lab: Lab, hub: Hub, agent: Clone) -> None:
+    """Between the worker's moving the trunk and its writing that position's note, a
+    reader would find a merge with no note, and send a tested change to a pull request."""
+    tip = merge(lab, agent, "feat/a", CODE)
+    reports: list[sync.Report] = []
+    thread, let_go = _while_the_trunk_is_locked(lab, lambda: reports.append(run(lab)))
+    thread.join(timeout=1.0)
+    assert thread.is_alive() and hub.dev() != tip, "it waits for the lock"
+    let_go()
+    thread.join(timeout=60)
+    assert [r.state for r in reports] == ["published"]
+
+
+def test_the_worker_moves_the_trunk_and_writes_its_note_under_that_lock(
+        lab: Lab, agent: Clone) -> None:
+    before = lab.dev()
+    tip = agent.work("feat/a", CODE)
+    states: list[str] = []
+    thread, let_go = _while_the_trunk_is_locked(lab, lambda: states.extend(lab.states()))
+    thread.join(timeout=1.0)
+    assert thread.is_alive() and lab.dev() == before, "it waits for the lock"
+    let_go()
+    thread.join(timeout=60)
+    assert states == ["merged"] and lab.dev() == tip and lab.note(tip) is not None
+
+
 # ── both moved ──────────────────────────────────────────────────────────────
 
 def test_when_both_moved_what_was_only_here_is_tested_again_on_github_s_trunk(
@@ -685,7 +840,8 @@ def test_when_both_moved_what_was_only_here_is_tested_again_on_github_s_trunk(
     assert hub.dev() == rebased
     assert run(lab).state == "in-sync"
     assert lab.ref(f"refs/heads/{branch}") == "", "the job removes its own branch"
-    assert record(lab)["stranded"] == [kept]
+    assert record(lab)["stranded"] == [{"ref": kept, "resolved": True}]
+    assert record(lab)["requeued"] == []
 
 
 def test_the_author_of_a_requeued_commit_is_kept(lab: Lab, hub: Hub, agent: Clone) -> None:
@@ -762,16 +918,32 @@ def test_a_trunk_the_worker_moved_meanwhile_is_not_reset(
     assert int(gitio.git(lab.bare, "rev-list", "--count", f"{hub.dev()}..{requeued}")) == 2
 
 
-def test_a_kept_tip_goes_at_the_cleanup_s_age(lab: Lab, hub: Hub, agent: Clone) -> None:
+def test_a_kept_tip_whose_changes_are_in_the_trunk_goes_at_the_cleanup_s_age(
+        lab: Lab, hub: Hub, agent: Clone) -> None:
     old = merge(lab, agent, "feat/a", CODE)
     kept = f"refs/sync/stranded/{old}"
-    hub.gains({"src/app.py": "print('changed on GitHub')\n"})
-    run(lab, NOW)
+    hub.gains(CODE, "the same change, merged there under another id")
+    assert run(lab, NOW).state == "reset"
+    assert record(lab)["stranded"] == [{"ref": kept, "resolved": True}]
     run(lab, NOW + 6 * sync.DAY)
-    assert lab.ref(kept) != ""
+    assert lab.ref(kept) == old
     run(lab, NOW + 8 * sync.DAY)
     assert lab.ref(kept) == ""
     assert record(lab)["stranded"] == []
+
+
+def test_a_kept_tip_nobody_has_dealt_with_is_never_removed_and_is_named_at_every_run(
+        lab: Lab, hub: Hub, agent: Clone) -> None:
+    """It is the only thing that holds commits somebody merged."""
+    old = merge(lab, agent, "feat/a", CODE)
+    kept = f"refs/sync/stranded/{old}"
+    hub.gains({"src/app.py": "print('changed on GitHub')\n"})
+    assert run(lab, NOW).state == "stranded"
+    later = run(lab, NOW + 400 * sync.DAY)
+    assert later.state == "in-sync"
+    assert f"MERGED HERE ONCE AND NOT IN dev NOW: {kept}" in later.detail
+    assert lab.ref(kept) == old
+    assert record(lab)["stranded"] == [{"ref": kept, "resolved": False}]
 
 
 def test_a_kept_tip_the_job_has_forgotten_is_not_removed_on_sight(
@@ -780,7 +952,7 @@ def test_a_kept_tip_the_job_has_forgotten_is_not_removed_on_sight(
     and a later reset can never take its name: the name is the old tip's own id."""
     old = merge(lab, agent, "feat/a", CODE)
     kept = f"refs/sync/stranded/{old}"
-    hub.gains({"src/app.py": "print('changed on GitHub')\n"})
+    hub.gains(CODE, "the same change, merged there under another id")
     run(lab, NOW)
     sync.memory_file(lab.config()).unlink()
     run(lab, NOW + 30 * sync.DAY)
@@ -789,6 +961,123 @@ def test_a_kept_tip_the_job_has_forgotten_is_not_removed_on_sight(
     assert lab.ref(kept) == old
     run(lab, NOW + 38 * sync.DAY)
     assert lab.ref(kept) == ""
+
+
+# ── a branch the job queued is seen through ─────────────────────────────────
+
+def _requeued(lab: Lab, hub: Hub, agent: Clone) -> tuple[str, str]:
+    """Both moved, and the home-only commit is queued again; the branch and its tip."""
+    old = merge(lab, agent, "feat/a", CODE)
+    hub.gains(DOCS)
+    assert run(lab, NOW).state == "requeued"
+    branch = f"sync-requeue/{old[:12]}"
+    return branch, lab.ref(f"refs/heads/{branch}")
+
+
+def test_a_requeued_branch_the_trunk_overtook_is_rebased_and_queued_again(
+        lab: Lab, hub: Hub, agent: Clone) -> None:
+    """GitHub gains another merge before the worker reaches the branch. The worker would
+    call it stale and tell its pusher to rebase; its pusher is this job."""
+    branch, first = _requeued(lab, hub, agent)
+    there = hub.gains({"docs/more.md": "more\n"})
+    report = run(lab, NOW + 300)
+    assert report.state == "brought-home"
+    again = lab.ref(f"refs/heads/{branch}")
+    assert again != first and gitio.git(lab.bare, "rev-parse", f"{again}^") == there
+    assert f"{branch} (queued)" in report.detail
+    assert record(lab)["requeued"] == [{"branch": branch, "tip": again, "state": "queued"}]
+    assert lab.states() == ["superseded", "merged"]
+    assert lab.dev() == again
+    assert run(lab, NOW + 600).state == "published" and hub.dev() == again
+    assert record(lab)["requeued"] == []
+
+
+def test_a_requeued_branch_that_goes_red_is_named_at_every_run(lab: Lab, hub: Hub,
+                                                               agent: Clone) -> None:
+    branch, tip = _requeued(lab, hub, agent)
+    lab.plan(steps={"lint": 0, "pytest": 1})
+    assert lab.states() == ["red"]
+    report = run(lab, NOW + 300)
+    assert report.state == "in-sync"
+    assert f"MERGED HERE ONCE AND NOT IN dev NOW: {branch} (red)" in report.detail
+    assert record(lab)["requeued"] == [{"branch": branch, "tip": tip, "state": "red"}]
+    assert lab.queue() == [], "a red is not queued again: a person mends it"
+    run(lab, NOW + 2 * sync.RECHECK_SECONDS)
+    assert lab.queue() == []
+
+
+def test_a_requeued_branch_the_worker_could_not_judge_is_queued_again_each_hour(
+        lab: Lab, hub: Hub, agent: Clone) -> None:
+    branch, tip = _requeued(lab, hub, agent)
+    lab.plan(machine_failure="docker would not start")
+    assert lab.states() == ["machine-failure"]
+    run(lab, NOW + 300)
+    assert lab.queue() == [], "not every few minutes"
+    assert record(lab)["requeued"][0]["state"] == "machine-failure"
+    run(lab, NOW + sync.RECHECK_SECONDS)
+    assert [(e["branch"], e["tip"]) for e in lab.queue()] == [(branch, tip)]
+    lab.plan()
+    assert lab.states() == ["merged"]
+
+
+def test_a_requeue_whose_entry_never_reached_the_queue_is_queued(lab: Lab, hub: Hub,
+                                                                 agent: Clone) -> None:
+    """A run cut off between resetting the trunk and queueing, or a queue that could
+    not be written: the branch is there, nothing is testing it."""
+    branch, tip = _requeued(lab, hub, agent)
+    for entry in (lab.state / "queue").iterdir():
+        entry.unlink()
+    run(lab, NOW + 300)
+    assert [(e["branch"], e["tip"], e["pusher"]) for e in lab.queue()] == [(branch, tip, "sync")]
+    run(lab, NOW + 600)
+    assert len(lab.queue()) == 1, "and once"
+
+
+def test_the_requeue_is_in_the_queue_before_anything_else_is_done_for_the_reset(
+        lab: Lab, hub: Hub, agent: Clone, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The trunk has been reset: from here every step can be cut off (the next ones
+    talk to GitHub), and the rebased commits must already be queued."""
+    old = merge(lab, agent, "feat/a", CODE)
+    there = hub.gains(DOCS)
+
+    def killed(*args: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(sync, "_retire_side", killed)
+    with pytest.raises(KeyboardInterrupt):
+        run(lab, NOW)
+    assert lab.dev() == there, "the trunk was reset"
+    branch = f"sync-requeue/{old[:12]}"
+    assert [(e["branch"], e["tip"]) for e in lab.queue()] == [
+        (branch, lab.ref(f"refs/heads/{branch}"))]
+
+
+def test_a_requeued_branch_that_no_longer_rebases_is_left_for_a_person(
+        lab: Lab, hub: Hub, agent: Clone, monkeypatch: pytest.MonkeyPatch) -> None:
+    branch, tip = _requeued(lab, hub, agent)
+    hub.gains({"src/app.py": "print('changed on GitHub')\n"})
+    report = run(lab, NOW + 300)
+    assert f"{branch} (needs-a-person)" in report.detail
+    assert lab.ref(f"refs/heads/{branch}") == tip
+    calls: list[Any] = []
+    monkeypatch.setattr(sync, "_rebased", lambda *args: calls.append(args) or ("x", ""))
+    run(lab, NOW + 600)
+    assert calls == [], "the same trunk is not tried twice"
+    assert record(lab)["requeued"] == [{"branch": branch, "tip": tip, "state": "needs-a-person"}]
+
+
+def test_a_requeued_branch_mended_under_another_name_goes(lab: Lab, hub: Hub,
+                                                          agent: Clone) -> None:
+    """Its changes reach the trunk by another branch: the job's own is then removed."""
+    branch, tip = _requeued(lab, hub, agent)
+    lab.plan(steps={"lint": 0, "pytest": 1})
+    assert lab.states() == ["red"]
+    lab.plan()
+    merge(lab, agent, "fix/again", CODE)
+    report = run(lab, NOW + 300)
+    assert report.state == "published"
+    assert lab.ref(f"refs/heads/{branch}") == "" and record(lab)["requeued"] == []
+    assert "MERGED HERE ONCE" not in report.detail
 
 
 # ── the path-triggered workflows ────────────────────────────────────────────
@@ -890,6 +1179,38 @@ def test_a_fix_merged_here_publishes_the_whole_batch(lab: Lab, hub: Hub,
     assert gitio.is_ancestor(hub.bare, broken, fixed)
     assert record(lab)["blocked"] is None
     assert statuses_on(hub, broken) == {}
+
+
+@pytest.mark.usefixtures("flow")
+def test_the_workflow_file_that_is_read_and_run_is_github_s_trunk_s(lab: Lab,
+                                                                    hub: Hub) -> None:
+    """Never the tip's: a pushed pipeline could ask for a privileged container, and a
+    pushed path list could say the workflow is not due. The worker sends a branch that
+    changes one to GitHub, so a tip holds another only if it reached the trunk here
+    some other way. Here the tip's copy names paths the change does not touch."""
+    source = lab.clone(None)
+    source.git("checkout", "--quiet", "-B", "dev", "origin/dev")
+    source.commit({FLOW_FILE: FLOW.replace("backend/**", "nothing/**").replace(
+        "echo the recording workflow", "echo the recording workflow, rewritten"),
+                   "backend/index.py": "x = 2\n"}, "a pipeline changed here")
+    lab.bring(source.path, "dev")
+    run(lab)
+    (ran,) = workflow_runs(lab)
+    assert ran["pipeline"].strip() == FLOW.strip()
+
+
+@pytest.mark.usefixtures("flow")
+def test_a_machine_failure_does_not_erase_a_red_that_stood(lab: Lab, hub: Hub,
+                                                           agent: Clone) -> None:
+    _plan(lab, recording={"steps": {"recording": 1}})
+    tip = merge(lab, agent, "feat/backend", BACKEND)
+    assert run(lab, NOW).state == "blocked"
+    _plan(lab, recording={"machine_failure": "docker would not start"})
+    assert run(lab, NOW + sync.RECHECK_SECONDS).state == "machine-failure"
+    assert record(lab)["blocked"]["since"] == NOW and record(lab)["blocked"]["tip"] == tip
+    _plan(lab, recording={"steps": {"recording": 1}})
+    assert run(lab, NOW + sync.RECHECK_SECONDS + 300).state == "blocked"
+    assert record(lab)["blocked"]["since"] == NOW
 
 
 @pytest.mark.usefixtures("flow")
@@ -1105,6 +1426,69 @@ def test_a_waived_check_is_owed_and_runs_on_a_tip_that_changed_nothing_under_its
     assert changed == "backend/index.py", "a list the workflow's own path filter matches"
 
 
+def test_a_check_stays_owed_when_the_push_landed_and_its_answer_was_lost(
+        lab: Lab, hub: Hub, agent: Clone, red_tip: str,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The next run finds the two trunks equal and has nothing else to tell it."""
+    owner = lab.clone("owner")
+    _waive(lab, owner, "recording", red_tip)
+    real = sync._remote
+
+    def answer_lost(config: Any, *args: str) -> tuple[bool, str, str]:
+        done = real(config, *args)
+        lost = args[0] == "push" and args[-1].endswith(":refs/heads/dev")
+        return (False, "", "no answer in 600 s") if lost else done
+
+    monkeypatch.setattr(sync, "_remote", answer_lost)
+    assert run(lab, NOW + 60).state == "push-refused"
+    assert hub.dev() == red_tip, "it landed"
+    monkeypatch.setattr(sync, "_remote", real)
+    assert run(lab, NOW + 120).state == "in-sync"
+    assert list(record(lab)["owed"]) == ["recording"]
+    before = len(workflow_runs(lab))
+    merge(lab, agent, "feat/docs", DOCS)
+    assert run(lab, NOW + 180).state == "blocked"
+    assert len(workflow_runs(lab)) == before + 1
+
+
+def test_a_check_stays_owed_when_the_job_is_killed_as_the_push_lands(
+        lab: Lab, hub: Hub, agent: Clone, red_tip: str,
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing after the push runs, the end-of-run saving included. What is owed was
+    saved before it."""
+    owner = lab.clone("owner")
+    _waive(lab, owner, "recording", red_tip)
+    real = sync._remote
+
+    def killed(config: Any, *args: str) -> tuple[bool, str, str]:
+        done = real(config, *args)
+        if args[0] == "push" and args[-1].endswith(":refs/heads/dev"):
+            raise KeyboardInterrupt
+        return done
+
+    monkeypatch.setattr(sync, "_remote", killed)
+    with pytest.raises(KeyboardInterrupt):
+        run(lab, NOW + 60)
+    assert hub.dev() == red_tip, "it landed"
+    monkeypatch.setattr(sync, "_remote", real)
+    assert run(lab, NOW + 120).state == "in-sync"
+    assert list(record(lab)["owed"]) == ["recording"]
+
+
+@pytest.mark.parametrize("lost", ['{"run": 9, "owed": ', None])
+def test_a_check_stays_owed_when_the_job_s_memory_is_lost(
+        lab: Lab, hub: Hub, agent: Clone, red_tip: str, lost: str | None) -> None:
+    owner = lab.clone("owner")
+    _waive(lab, owner, "recording", red_tip)
+    assert run(lab, NOW + 60).state == "published"
+    file = sync.memory_file(lab.config())
+    file.write_text(lost) if lost is not None else file.unlink()
+    before = len(workflow_runs(lab))
+    later = merge(lab, agent, "feat/docs", DOCS)
+    assert run(lab, NOW + 120).state == "blocked", "the waiver did not become permanent"
+    assert len(workflow_runs(lab)) == before + 1 and hub.dev() != later
+
+
 def test_an_owed_check_that_passes_once_is_owed_no_longer(lab: Lab, hub: Hub, agent: Clone,
                                                           red_tip: str) -> None:
     owner = lab.clone("owner")
@@ -1279,7 +1663,7 @@ def test_the_token_is_sent_to_the_api_and_follows_no_redirect(lab: Lab, hub: Hub
     _drop_note(lab, tip)
     hub.redirect = True
     client = lab_forge.Forge(hub.api, SLUG, lab.config().github_token_file)
-    assert client.status_of(tip, REQUIRED) == ""
+    assert client.status_of(tip, REQUIRED) == ("", "")
     assert client.request("GET", f"commits/{tip}/status")[0] == 302
     assert hub.elsewhere == []
     assert {r["authorization"] for r in hub.requests} == {f"token {TOKEN}"}
@@ -1300,7 +1684,8 @@ def test_an_api_that_does_not_answer_is_not_a_green(tmp_path: Path) -> None:
     token.write_text(TOKEN)
     client = lab_forge.Forge("http://127.0.0.1:9", SLUG, str(token), timeout=2)
     assert client.request("GET", "commits/abc/status") == (0, None)
-    assert client.status_of("abc", REQUIRED) == ""
+    assert client.status_of("abc", REQUIRED) == ("", "")
+    assert client.pull_is_open(40) is True, "not known is not closed"
     assert client.post_status("abc", REQUIRED, "success", "x") == "no answer from the API"
     assert client.open_pull("a", "dev", "t", "b") == (0, "no answer from the API")
 
@@ -1311,9 +1696,16 @@ def test_an_answer_that_is_not_json_is_read_as_its_code_alone(lab: Lab, hub: Hub
     assert client.request("GET", "plain") == (502, None)
     assert lab_forge._said(500, None) == "HTTP 500"
     assert client.post_status("0" * 40, REQUIRED, "success", "d" * 500).startswith("HTTP 422")
+    assert client.request("GET", "cut") == (0, None), "an answer cut short is no answer"
     hub.set_status(hub.dev(), "another/check", "success")
-    assert client.status_of(hub.dev(), REQUIRED) == ""
-    assert client.status_of("0" * 40, REQUIRED) == ""
+    assert client.status_of(hub.dev(), REQUIRED) == ("", "")
+    assert client.status_of("0" * 40, REQUIRED) == ("", "")
+    hub.set_status(hub.dev(), REQUIRED, "success", "by the server")
+    assert client.status_of(hub.dev(), REQUIRED) == ("success", "by the server")
+    hub.fail_reads = True
+    assert client.status_of(hub.dev(), REQUIRED) == ("", ""), (
+        "a body that says success under a code that says failure is not a success")
+    assert client.pull_is_open(99) is True and client.pull_is_open(40) is True
 
 
 def test_a_long_description_is_cut_to_what_github_takes(lab: Lab, hub: Hub) -> None:
@@ -1349,16 +1741,38 @@ def make_env(monkeypatch: pytest.MonkeyPatch, lab: Lab) -> None:
     monkeypatch.setenv("HG_HOMELAB_CONFIG", str(lab.config_file))
 
 
-def test_a_memory_file_cut_short_is_an_empty_memory(lab: Lab, hub: Hub) -> None:
+EMPTY = {"run": 0, "last_success_at": None, "checks": {}, "owed": {}, "side": {},
+         "blocked": {}, "stranded": {}, "requeues": {}, "drop": [], "requeued": [], "kept": []}
+
+
+def test_a_memory_file_that_cannot_be_read_is_rebuilt_from_the_record(lab: Lab,
+                                                                      hub: Hub) -> None:
     lab.state.mkdir(exist_ok=True)
-    sync.memory_file(lab.config()).write_text('{"run": 7, "checks": [')
-    assert sync.read_memory(lab.config())["run"] == 0
-    sync.memory_file(lab.config()).write_text('{"run": 7, "checks": 3}')
-    assert sync.read_memory(lab.config()) == {
-        "run": 7, "last_success_at": None, "checks": {}, "owed": {}, "side": {},
-        "blocked": {}, "stranded": {}}
-    sync.memory_file(lab.config()).write_text("[]")
-    assert sync.read_memory(lab.config())["run"] == 0
+    file = sync.memory_file(lab.config())
+    assert sync.read_memory(lab.config()) == EMPTY, "no file and no record: a first run"
+    file.write_text('{"run": 7, "checks": 3, "drop": {}}')
+    assert sync.read_memory(lab.config()) == {**EMPTY, "run": 7}
+    run(lab)
+    for lost in ('{"run": 7, "checks": [', "[]", None):
+        file.write_text(lost) if lost is not None else file.unlink()
+        assert sync.read_memory(lab.config()) == {**EMPTY, "run": 8, "last_success_at": NOW}
+    _git(lab.bare, "update-ref", sync.STATUS_REF,
+         gitio.store_blob(lab.bare, "not JSON"))
+    assert sync.read_memory(lab.config()) == EMPTY
+    _git(lab.bare, "update-ref", sync.STATUS_REF, gitio.store_blob(lab.bare, "[1]"))
+    assert sync.read_memory(lab.config()) == EMPTY
+
+
+def test_a_memory_that_cannot_be_saved_is_said_and_the_record_is_still_written(
+        lab: Lab, hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(*args: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sync, "write_memory", full)
+    report = run(lab)
+    assert report.state == "in-sync"
+    assert "what the job remembers could not be saved" in report.detail
+    assert record(lab)["run"] == 1
 
 
 def test_a_git_command_that_gets_no_answer_has_failed(lab: Lab, hub: Hub,
@@ -1381,7 +1795,18 @@ def test_a_fetch_that_fails_after_the_listing_is_unreachable(
 
     monkeypatch.setattr(sync, "_remote", fetch_fails)
     report = run(lab)
-    assert report.state == "unreachable" and "the connection dropped" in report.detail
+    assert report.state == "error" and "the connection dropped" in report.detail
+    assert record(lab)["github_reachable"] is True, "GitHub answered the listing"
+
+
+def test_credentials_github_will_not_have_are_not_called_unreachable(
+        lab: Lab, hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The warning that waits for GitHub to be reachable must not stay quiet for this."""
+    monkeypatch.setattr(sync, "_remote", lambda config, *args: (
+        False, "", "git@github.com: Permission denied (publickey).\nfatal: Could not read"))
+    report = run(lab)
+    assert report.state == "error" and "would not have this machine" in report.detail
+    assert record(lab)["github_reachable"] is True
 
 
 def test_the_script_runs_once_and_says_how_it_ended(lab: Lab, hub: Hub, agent: Clone,

@@ -26,7 +26,9 @@ ONE RUN (:func:`run_once`), and the state each ending records:
    cleanly or hold a merge commit they are kept at ``refs/sync/stranded/<old tip>`` for
    a person (``stranded``); when GitHub already holds their changes nothing is queued
    (``reset``). An approval such a commit was merged on was spent by that merge, so a
-   governed change among them waits for the owner again.
+   governed change among them waits for the owner again. Every later run sees such a
+   branch and such a kept tip through (:func:`follow_requeues`,
+   :func:`follow_stranded`) and names what is still in neither trunk.
    Otherwise this trunk is ahead, and the rest is about publishing its tip:
 3. THE NOTES (:func:`check_chain`). From the tip back to GitHub's trunk every position
    the worker moved the trunk to must carry a note that says passed, names that commit
@@ -50,7 +52,15 @@ ONE RUN (:func:`run_once`), and the state each ending records:
    ``fallback``: 3 or 4 does not hold, so the job does NOT post the status. It opens a
    pull request from the side branch for the server to test, as any change was tested
    before this job existed, and publishes that same tip, by the same push, once the
-   server has posted the status on it.
+   server has posted the status on it. A success the job itself posted on that commit
+   earlier is told from the server's by its description and counts for nothing here.
+   ``disputed``: the notes vouch and the server's own run of that commit is red. The
+   job does not post a green over the server's red.
+
+THE WORKER MOVES THE SAME TRUNK WHILE THIS RUNS. Each move of the trunk here is a
+compare-and-swap against what was read; the trunk is read, and a note is written, under
+the lock the worker holds while it moves the trunk and writes that position's note
+(:func:`hglab.worker.trunk_lock`).
 
 A WAIVER is a ref ``refs/approvals/sync-waive/<check>/<tip>`` at that tip, pushed with
 the owner's key (the guard takes ``refs/approvals/*`` from nobody else, and the hook
@@ -63,8 +73,10 @@ not be run again until a file under its paths changed, and the waiver would last
 
 THE RECORD (:func:`publish_status`) is the blob at ``refs/sync/status``, written at the
 end of every run: how the run ended, both trunks, how many commits this one is ahead,
-when the two were last the same, and what blocks publishing. A ``git fetch`` of that
-ref is how anyone learns that GitHub has fallen behind.
+when the two were last the same, what blocks publishing, what is owed, and what was
+merged here once and is in neither trunk now. A ``git fetch`` of that ref is how
+anyone learns that GitHub has fallen behind. It is also what a lost memory file is
+rebuilt from (:func:`read_memory`).
 
 WHAT IS TRUSTED: the settings, the state directory, the notes and the approval records
 (the guard refuses all of them to every pusher), and what GitHub's API answers. Nothing
@@ -91,7 +103,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import approvals, gitio, jobqueue, pathflow, pathglob, worker
+from . import approvals, gitio, hooks, jobqueue, pathflow, pathglob, worker
 from .config import Config, load, share_state
 from .forge import Forge, ForgeError
 
@@ -110,6 +122,15 @@ CHECK_STATUS = "homelab/sync/"
 RECHECK_SECONDS = 3600.0
 #: The audit's name as a check. No workflow file may have it as its own.
 AUDIT = "audit"
+#: How the description of a status the JOB posted begins. A status that begins so is
+#: never taken for the server's own verdict on a commit.
+VOUCHED = "Tested by the homelab worker"
+#: Endings of the worker that say nothing against a change, and that tell its pusher
+#: to push it again. For a branch this job queued, this job is that pusher.
+AGAIN = ("machine-failure", "blocked-scheduled-red", "error")
+#: What git says when GitHub answered and would not have this machine.
+_REFUSED = ("Permission denied", "Authentication failed", "could not read Username",
+            "could not read Password")
 DAY = 86400.0
 _CHECK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _COMMIT = re.compile(r"[0-9a-f]{40}\Z")
@@ -134,29 +155,58 @@ def memory_file(config: Config) -> Path:
     return config.state_dir / "sync.json"
 
 
+def _from_record(config: Config) -> dict[str, Any]:
+    """What the record at ``refs/sync/status`` still holds of a memory that was lost."""
+    shown = gitio.run(config.repo, "cat-file", "blob", STATUS_REF)
+    try:
+        record = json.loads(shown.stdout) if shown.returncode == 0 else {}
+    except ValueError:
+        record = {}
+    if not isinstance(record, dict):
+        return {}
+    return {key: record.get(key) for key in ("run", "last_success_at", "owed", "side", "drop")}
+
+
 def read_memory(config: Config) -> dict[str, Any]:
-    """What the last run left. A file that is missing or cut short is an empty memory:
-    every check is then run again, which costs time and permits nothing."""
-    memory: dict[str, Any] = {}
+    """What the last run left.
+
+    Most of it only saves work: with it gone every check is run again. ONE THING IN IT
+    PERMITS BY BEING ABSENT: what is owed since a waiver. A check that is owed and
+    forgotten is not run on a tip that changed nothing under its paths, and the waiver
+    has then become permanent. So a file that is missing or cut short is rebuilt from
+    the record at ``refs/sync/status``, which every run writes and which is in the
+    repository, not beside this file.
+    """
+    memory: dict[str, Any] | None = None
     try:
         loaded = json.loads(memory_file(config).read_text(encoding="utf-8"))
         if isinstance(loaded, dict):
             memory = loaded
     except (OSError, ValueError):
         pass
-    memory.setdefault("run", 0)
+    if memory is None:
+        memory = _from_record(config)
+    if not isinstance(memory.get("run"), int):
+        memory["run"] = 0
     memory.setdefault("last_success_at", None)
-    for key in ("checks", "owed", "side", "blocked", "stranded"):
+    for key in ("checks", "owed", "side", "blocked", "stranded", "requeues"):
         if not isinstance(memory.get(key), dict):
             memory[key] = {}
+    for key in ("drop", "requeued", "kept"):
+        if not isinstance(memory.get(key), list):
+            memory[key] = []
     return memory
 
 
 def write_memory(config: Config, memory: dict[str, Any]) -> None:
+    """Written whole and flushed to the disk before it takes the old file's place."""
     path = memory_file(config)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(memory, sort_keys=True) + "\n", encoding="utf-8")
+    with tmp.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(memory, sort_keys=True) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(tmp, path)
 
 
@@ -191,7 +241,10 @@ def bring_home(config: Config) -> tuple[str, str]:
     mirrored = [f"refs/heads/{name}" for name in config.protected if name != config.trunk]
     ok, out, err = _remote(config, "ls-remote", url, trunk, *mirrored, "refs/notes/commits")
     if not ok:
-        return "unreachable", _last_lines(err) or "git ls-remote failed"
+        said = _last_lines(err) or "git ls-remote failed"
+        if any(mark in err for mark in _REFUSED):
+            return "error", f"GitHub answered and would not have this machine: {said}"
+        return "unreachable", said
     there = {name for _sha, _, name in (line.partition("\t") for line in out.split("\n"))}
     if trunk not in there:
         return "error", f"GitHub has no {config.trunk}"
@@ -199,7 +252,9 @@ def bring_home(config: Config) -> tuple[str, str]:
     specs += [f"+{name}:{name}" for name in (*mirrored, "refs/notes/commits") if name in there]
     ok, _out, err = _remote(config, "fetch", "--quiet", "--no-tags", "--prune", url, *specs)
     if not ok:
-        return "unreachable", _last_lines(err) or "git fetch failed"
+        # GitHub answered the listing a moment ago: this is not "cannot be reached",
+        # and a record that said so would keep a warning that waits for GitHub quiet.
+        return "error", f"GitHub answered, and the fetch failed: {_last_lines(err)}"
     return "", ""
 
 
@@ -219,19 +274,27 @@ def _push_side(config: Config, memory: dict[str, Any], tip: str) -> str:
     return ""
 
 
-def _drop_side(config: Config, memory: dict[str, Any]) -> None:
-    """Remove the side branch from GitHub once nothing needs it. Kept in memory until
-    GitHub is seen not to have it, so a failed removal is tried again."""
+def _retire_side(config: Config, memory: dict[str, Any]) -> None:
+    """Stop using the side branch: the next tip that needs one gets a branch, and a pull
+    request, of its own. The old one goes on the list of branches to remove."""
     branch = memory["side"].get("branch")
-    if not branch:
-        return
-    ref = f"refs/heads/{branch}"
-    ok, out, _err = _remote(config, "ls-remote", config.github_url, ref)
-    if ok and out:
-        _remote(config, "push", "--quiet", config.github_url, f":{ref}")
+    if branch and branch not in memory["drop"]:
+        memory["drop"].append(branch)
+    memory["side"] = {}
+    _drop_old(config, memory)
+
+
+def _drop_old(config: Config, memory: dict[str, Any]) -> None:
+    """Remove retired side branches from GitHub. One stays on the list until GitHub is
+    seen not to have it, so a removal that failed is tried again at every run."""
+    for branch in list(memory["drop"]):
+        ref = f"refs/heads/{branch}"
         ok, out, _err = _remote(config, "ls-remote", config.github_url, ref)
-    if ok and not out:
-        memory["side"] = {}
+        if ok and out:
+            _remote(config, "push", "--quiet", config.github_url, f":{ref}")
+            ok, out, _err = _remote(config, "ls-remote", config.github_url, ref)
+        if ok and not out:
+            memory["drop"].remove(branch)
 
 
 # ── the notes ───────────────────────────────────────────────────────────────
@@ -329,7 +392,7 @@ def run_check(config: Config, memory: dict[str, Any], now: float, check: str, fi
     """The verdict of one workflow on ``tip``, run now or kept from an earlier run of
     the same tip; or, as a string, why this machine could not run it."""
     kept = memory["checks"].get(check)
-    if isinstance(kept, dict) and kept.get("tip") == tip and (
+    if isinstance(kept, dict) and (kept.get("tip"), kept.get("base")) == (tip, there) and (
             kept.get("verdict") == "green"
             or now - float(kept.get("at", 0.0)) < RECHECK_SECONDS):
         return kept
@@ -341,8 +404,8 @@ def run_check(config: Config, memory: dict[str, Any], now: float, check: str, fi
     if result.machine_failure:
         return f"{file}: {result.machine_failure}"
     problems = worker.judge_path_workflow(file, flow, result, told)
-    verdict = {"tip": tip, "verdict": "red" if problems else "green", "at": now,
-               "problems": problems, "steps": result.steps}
+    verdict = {"tip": tip, "base": there, "verdict": "red" if problems else "green",
+               "at": now, "problems": problems, "steps": result.steps}
     memory["checks"][check] = verdict
     return verdict
 
@@ -424,14 +487,17 @@ def _when(at: float) -> str:
 def note_waivers(config: Config, tip: str, waived: dict[str, dict[str, Any]],
                  found: dict[str, dict[str, Any]]) -> None:
     """Say in the tip's note which checks did not pass and were waived, by whom, when."""
-    note = read_note(config.repo, tip) or {}
-    note["sync_waived"] = {
-        check: {"problems": found[check]["problems"], "waived_by": str(record.get("pusher", "")),
-                "waived_at": float(record.get("at", 0.0))}
-        for check, record in sorted(waived.items())}
-    done = gitio.run(config.repo, "notes", "--ref", worker.NOTES_REF, "add", "--force",
-                     "--file", "-", tip, stdin=json.dumps(note, sort_keys=True, indent=1) + "\n",
-                     env={**os.environ, **_IDENTITY})
+    with hooks.locked(worker.trunk_lock(config)):      # the worker writes this ref too
+        note = read_note(config.repo, tip) or {}
+        note["sync_waived"] = {
+            check: {"problems": found[check]["problems"],
+                    "waived_by": str(record.get("pusher", "")),
+                    "waived_at": float(record.get("at", 0.0))}
+            for check, record in sorted(waived.items())}
+        done = gitio.run(config.repo, "notes", "--ref", worker.NOTES_REF, "add", "--force",
+                         "--file", "-", tip,
+                         stdin=json.dumps(note, sort_keys=True, indent=1) + "\n",
+                         env={**os.environ, **_IDENTITY})
     if done.returncode != 0:
         raise gitio.GitError(f"git notes add: {done.stderr.strip()}")
 
@@ -444,6 +510,8 @@ def fallback(config: Config, memory: dict[str, Any], forge: Forge, there: str, t
     if why:
         return Report("error", f"the side branch could not be pushed to GitHub: {why}")
     side = memory["side"]
+    if side.get("pull") and not forge.pull_is_open(int(side["pull"])):
+        side["pull"] = 0      # merged or closed since: the server runs nothing more on it
     if not side.get("pull"):
         count = gitio.git(config.repo, "rev-list", "--count", f"{there}..{tip}")
         pull, why = forge.open_pull(
@@ -487,7 +555,7 @@ def publish(config: Config, memory: dict[str, Any], now: float, forge: Forge, th
             return Report("error", f"the side branch could not be pushed to GitHub: {why}")
         tree = gitio.git(repo, "rev-parse", f"{tip}^{{tree}}")
         why = forge.post_status(tip, config.required_status, "success",
-                                f"Tested by the homelab worker; tree {tree[:12]}")
+                                f"{VOUCHED}; tree {tree[:12]}")
         if why:
             return Report("error", f"the status could not be posted on {tip[:12]} ({why}); "
                                    f"nothing was pushed to {trunk}")
@@ -501,6 +569,13 @@ def publish(config: Config, memory: dict[str, Any], now: float, forge: Forge, th
         if why:
             return Report("error", f"the status of {check} could not be posted on "
                                    f"{tip[:12]} ({why}); nothing was pushed to {trunk}")
+    for check in waived:
+        memory["owed"][check] = {"waived_at": tip, "by": waived[check].get("pusher", ""),
+                                 "at": waived[check].get("at", 0.0)}
+    if waived:
+        # Saved BEFORE the push. A push can land and its answer be lost; the next run
+        # then finds the two trunks equal and has nothing to tell it a check is owed.
+        write_memory(config, memory)
     ok, _out, err = _remote(config, "push", "--quiet", url, f"{tip}:refs/heads/{trunk}")
     if not ok:
         return Report("push-refused", f"GitHub did not take {tip[:12]} for {trunk}: "
@@ -514,10 +589,7 @@ def publish(config: Config, memory: dict[str, Any], now: float, forge: Forge, th
         if not ok:
             detail += f"; THE NOTES WERE NOT PUSHED: {_last_lines(err)}"
     for check, verdict in found.items():
-        if check in waived:
-            memory["owed"][check] = {"waived_at": tip, "by": waived[check].get("pusher", ""),
-                                     "at": waived[check].get("at", 0.0)}
-        elif verdict["verdict"] == "green":
+        if check not in waived and verdict["verdict"] == "green":
             memory["owed"].pop(check, None)
     if waived:
         detail += f"; waived: {', '.join(sorted(waived))} (owed until it has passed once)"
@@ -526,10 +598,10 @@ def publish(config: Config, memory: dict[str, Any], now: float, forge: Forge, th
     memory["last_success_at"] = now
     memory["checks"] = {}
     if not memory["side"].get("pull"):
-        # A pull request's branch is left for the next run to remove: GitHub marks
+        # A pull request's branch is left for the next run to retire: GitHub marks
         # the pull request merged when it has seen the push, and one whose branch
         # went first is shown as closed instead.
-        _drop_side(config, memory)
+        _retire_side(config, memory)
     return Report("published", detail, {"tip": tip, "waived": sorted(waived)})
 
 
@@ -539,6 +611,10 @@ def ahead(config: Config, memory: dict[str, Any], now: float, there: str,
     names, why = check_names(config)
     if why:
         return Report("error", why)
+    if memory["side"].get("tip") and gitio.is_ancestor(config.repo, memory["side"]["tip"], there):
+        # What the side branch carried is published; its pull request is merged, and
+        # the server runs nothing more for it. This tip is another batch.
+        _retire_side(config, memory)
     changed = gitio.changed_files(config.repo, there, tip)
     chain, notes = check_chain(config.repo, there, tip)
     found, broken = path_checks(config, memory, now, names, there, tip, changed)
@@ -559,10 +635,11 @@ def ahead(config: Config, memory: dict[str, Any], now: float, there: str,
             f"checked afresh and publishes the whole batch; for a failure the repository "
             f"cannot fix, the owner pushes {WAIVE}{first}/{tip}",
             {"check": first, "also": unwaived[1:]})
-    memory["blocked"] = {}
     if broken:
+        # No verdict: a red that stood before this run still stands, with its time.
         return Report("machine-failure", f"this machine could not run a check, which says "
                                          f"nothing about the change: {broken}")
+    memory["blocked"] = {}
 
     audit: list[str] = []
     if not chain:
@@ -575,10 +652,17 @@ def ahead(config: Config, memory: dict[str, Any], now: float, there: str,
     except ForgeError as error:
         return Report("error", f"{error}; nothing was pushed to {config.trunk}")
     vouched = not chain and not audit
-    if not vouched:
-        state = forge.status_of(tip, config.required_status)
-        if state != "success":
-            return fallback(config, memory, forge, there, tip, chain + audit, state)
+    state, said = forge.status_of(tip, config.required_status)
+    ours = said.startswith(VOUCHED)
+    if vouched and state in ("failure", "error") and not ours:
+        return Report("disputed", f"the worker's notes vouch for {tip[:12]} and the server's "
+                                  f"own run of that commit is {state}. The job does not post "
+                                  "a green over the server's red; a new tip is judged afresh")
+    if not vouched and (state != "success" or ours):
+        # A success the job posted itself (on an earlier run, when the notes vouched)
+        # is not the server's verdict, and is never taken for one.
+        return fallback(config, memory, forge, there, tip, chain + audit,
+                        "" if ours else state)
     return publish(config, memory, now, forge, there, tip, vouched=vouched, found=found,
                    waived=waived)
 
@@ -601,7 +685,7 @@ def _rebased(config: Config, base: str, there: str, home: str) -> tuple[str, str
         done = gitio.run(work, "rebase", "--quiet", "--onto", there, base,
                          env={**os.environ, **_COMMITTER})
         if done.returncode != 0:
-            return f"they do not rebase cleanly onto GitHub's {config.trunk}", ""
+            return f"they do not rebase cleanly onto {config.trunk} as it is now", ""
         tip = gitio.git(work, "rev-parse", "HEAD")
         if tip != there:
             gitio.git(repo, "fetch", "--quiet", str(work), "HEAD")
@@ -638,7 +722,13 @@ def diverged(config: Config, memory: dict[str, Any], now: float, there: str,
                                "next run starts over")
     memory["stranded"][kept] = now
     memory["checks"], memory["blocked"] = {}, {}
-    _drop_side(config, memory)
+    if queued:
+        # At once: every later step of this run can fail or be cut off, and a branch
+        # that is rebased and not queued is work nobody is testing.
+        jobqueue.enqueue(config.state_dir, {"kind": "branch", "branch": branch, "tip": tip,
+                                            "pusher": "sync"})
+        memory["requeues"][branch] = {"queued_at": now}
+    _retire_side(config, memory)
     said = (f"both moved: {trunk} here is now GitHub's {there[:12]}, and {count} commit(s) "
             f"merged here and not yet published are out of it (kept at {kept})")
     if why:
@@ -648,47 +738,148 @@ def diverged(config: Config, memory: dict[str, Any], now: float, there: str,
     if not queued:
         return Report("reset", f"{said}. GitHub's {trunk} already holds their changes, so "
                                "nothing is queued", {"kept": kept})
-    jobqueue.enqueue(config.state_dir, {"kind": "branch", "branch": branch, "tip": tip,
-                                        "pusher": "sync"})
     return Report("requeued", f"{said}. They are queued again, rebased, as {branch}, for "
                               "the worker to test; a change among them that the owner "
                               "approves needs the approval again",
                   {"kept": kept, "branch": branch, "tip": tip})
 
 
-def _tidy(config: Config, memory: dict[str, Any], now: float, home: str) -> None:
-    """Remove the job's own leftovers: a re-queued branch the trunk now contains, and a
-    kept tip older than the cleanup's age."""
+# ── what the job queued or kept, seen through ───────────────────────────────
+
+def _queue(config: Config, memory: dict[str, Any], branch: str, tip: str, now: float) -> None:
+    jobqueue.enqueue(config.state_dir, {"kind": "branch", "branch": branch, "tip": tip,
+                                        "pusher": "sync"})
+    memory["requeues"][branch] = {"queued_at": now}
+
+
+def _result(repo: Path, branch: str) -> dict[str, Any]:
+    """What the worker last left for ``branch``; ``{}`` when there is nothing to read."""
+    shown = gitio.run(repo, "show", f"refs/results/heads/{branch}:result.json")
+    try:
+        result = json.loads(shown.stdout) if shown.returncode == 0 else {}
+    except ValueError:
+        result = {}
+    return result if isinstance(result, dict) else {}
+
+
+def _waiting(config: Config) -> set[tuple[str, str]]:
+    """``(branch, tip)`` of every entry in the worker's queue now. The worker removes an
+    entry when it has finished with it, so one it is running is still here."""
+    found = set()
+    for path in jobqueue.pending(config.state_dir):
+        try:
+            entry = jobqueue.read(path)
+        except (OSError, ValueError):   # finished between the listing and the reading
+            continue
+        found.add((str(entry.get("branch")), str(entry.get("tip"))))
+    return found
+
+
+def _all_in(repo: Path, home: str, tip: str) -> bool:
+    """Whether the trunk holds, change for change, every commit ``tip`` has and the
+    trunk has not (``git cherry``: a commit whose patch the trunk has is not counted)."""
+    done = gitio.run(repo, "cherry", home, tip)
+    return done.returncode == 0 and not any(
+        line.startswith("+") for line in done.stdout.splitlines())
+
+
+def follow_requeues(config: Config, memory: dict[str, Any], now: float,
+                    home: str) -> list[dict[str, Any]]:
+    """See every branch this job queued through to the trunk; the ones not there yet,
+    each with how it stands.
+
+    The job is the pusher of such a branch, and nobody else answers the worker for it:
+
+    * the trunk moved on before the worker reached it (the worker calls that stale, and
+      tells the pusher to rebase): it is rebased onto the trunk as it is now and queued
+      again, under the same name;
+    * it is not in the queue and the worker has left no result for its tip (a run cut
+      off between resetting the trunk and queueing): it is queued;
+    * the worker could not judge it (:data:`AGAIN`): it is queued again, once an hour;
+    * it is red, or waits for the owner's approval, or no longer rebases
+      (``needs-a-person``): it stays, and the record names it at every run. A person
+      takes the branch, mends it and pushes it under a name of their own; this one goes
+      when the trunk holds its changes, or when it is deleted by a push.
+    """
     repo = config.repo
-    for ref, tip in gitio.refs_under(repo, f"refs/heads/{REQUEUE}").items():
-        if home and gitio.is_ancestor(repo, tip, home):
+    listed, waiting = [], _waiting(config)
+    for ref, tip in sorted(gitio.refs_under(repo, f"refs/heads/{REQUEUE}").items()):
+        branch = ref[len("refs/heads/"):]
+        asked = memory["requeues"].setdefault(branch, {"queued_at": 0.0})
+        if gitio.is_ancestor(repo, tip, home) or _all_in(repo, home, tip):
             gitio.git(repo, "update-ref", "-d", ref)
+            continue
+        state = "queued"
+        if not gitio.is_ancestor(repo, home, tip):
+            if asked.get("failed_on") == home:
+                state = "needs-a-person"       # tried on this trunk already
+            else:
+                why, new = _rebased(config, gitio.git(repo, "merge-base", home, tip), home, tip)
+                if why:
+                    asked["failed_on"], state = home, "needs-a-person"
+                else:
+                    gitio.git(repo, "update-ref", ref, new, tip)
+                    tip = new
+                    _queue(config, memory, branch, tip, now)
+        elif (branch, tip) not in waiting:
+            result = _result(repo, branch)
+            if result.get("tip") != tip:
+                _queue(config, memory, branch, tip, now)
+            else:
+                state = str(result.get("state", ""))
+                if state in AGAIN and now - float(asked.get("queued_at", 0.0)) >= RECHECK_SECONDS:
+                    _queue(config, memory, branch, tip, now)
+        listed.append({"branch": branch, "tip": tip, "state": state})
+    live = {entry["branch"] for entry in listed}
+    memory["requeues"] = {b: v for b, v in memory["requeues"].items() if b in live}
+    return listed
+
+
+def follow_stranded(config: Config, memory: dict[str, Any], now: float,
+                    home: str) -> list[dict[str, Any]]:
+    """The tips a reset took out of the trunk and kept, each with whether the trunk now
+    holds its changes.
+
+    A kept tip is removed when the trunk holds every one of its changes AND it has been
+    kept the cleanup's age. One whose changes are not in the trunk is never removed
+    here, however old: it is the only thing that holds commits somebody merged, and the
+    record names it at every run until a person has dealt with it. One the job has no
+    time for (its memory was lost) is given one now, never removed on sight.
+    """
+    repo, listed = config.repo, []
     kept = gitio.refs_under(repo, STRANDED)
-    for ref in kept:
-        # One the job has no time for (its memory was lost) is given one now, so it
-        # goes that many days after it was seen, never on sight.
-        if now - float(memory["stranded"].setdefault(ref, now)) > config.cleanup_days * DAY:
+    for ref, tip in sorted(kept.items()):
+        since = float(memory["stranded"].setdefault(ref, now))
+        resolved = _all_in(repo, home, tip)
+        if resolved and now - since > config.cleanup_days * DAY:
             gitio.git(repo, "update-ref", "-d", ref)
-            del memory["stranded"][ref]
-    memory["stranded"] = {ref: at for ref, at in memory["stranded"].items() if ref in kept}
+            continue
+        listed.append({"ref": ref, "resolved": resolved})
+    live = {entry["ref"] for entry in listed}
+    memory["stranded"] = {ref: at for ref, at in memory["stranded"].items() if ref in live}
+    return listed
+
+
+def follow(config: Config, memory: dict[str, Any], now: float) -> None:
+    home = gitio.resolve(config.repo, f"refs/heads/{config.trunk}")
+    if home:
+        memory["requeued"] = follow_requeues(config, memory, now, home)
+        memory["kept"] = follow_stranded(config, memory, now, home)
 
 
 # ── one run ─────────────────────────────────────────────────────────────────
 
-def _sync(config: Config, memory: dict[str, Any], now: float) -> Report:
+def reconcile(config: Config, memory: dict[str, Any], now: float) -> Report:
+    """Compare the two trunks and do what the comparison calls for."""
     repo, trunk = config.repo, f"refs/heads/{config.trunk}"
-    state, why = bring_home(config)
-    if state == "unreachable":
-        return Report(state, f"GitHub could not be reached ({why}); what was merged here "
-                             "waits")
-    if state:
-        return Report(state, why)
-    home, there = gitio.resolve(repo, trunk), gitio.resolve(repo, github_ref(config))
-    _tidy(config, memory, now, home)
+    with hooks.locked(worker.trunk_lock(config)):
+        # Under the worker's lock: a position read here has its note written.
+        home = gitio.resolve(repo, trunk)
+    there = gitio.resolve(repo, github_ref(config))
     if home == there:
         memory["last_success_at"] = now
         memory["checks"], memory["blocked"] = {}, {}
-        _drop_side(config, memory)
+        _retire_side(config, memory)
         return Report("in-sync", f"{config.trunk} is {there[:12]} here and on GitHub")
     if not home or gitio.is_ancestor(repo, home, there):
         moved = gitio.run(repo, "update-ref", trunk, there, home or gitio.ZERO)
@@ -697,11 +888,24 @@ def _sync(config: Config, memory: dict[str, Any], now: float) -> Report:
                                    "home; the next run starts over")
         memory["last_success_at"] = now
         memory["checks"], memory["blocked"] = {}, {}
-        _drop_side(config, memory)
+        _retire_side(config, memory)
         return Report("brought-home", f"{config.trunk} is now GitHub's {there[:12]}")
     if gitio.is_ancestor(repo, there, home):
         return ahead(config, memory, now, there, home)
     return diverged(config, memory, now, there, home)
+
+
+def _sync(config: Config, memory: dict[str, Any], now: float) -> Report:
+    state, why = bring_home(config)
+    if state == "unreachable":
+        return Report(state, f"GitHub could not be reached ({why}); what was merged here "
+                             "waits")
+    if state:
+        return Report(state, why)
+    _drop_old(config, memory)
+    report = reconcile(config, memory, now)
+    follow(config, memory, now)
+    return report
 
 
 def publish_status(config: Config, memory: dict[str, Any], report: Report,
@@ -718,7 +922,8 @@ def publish_status(config: Config, memory: dict[str, Any], report: Report,
         "github_reachable": report.state != "unreachable",
         "last_success_at": memory["last_success_at"],
         "blocked": memory["blocked"] or None, "owed": memory["owed"],
-        "side": memory["side"] or None, "stranded": sorted(memory["stranded"]),
+        "side": memory["side"] or None, "drop": memory["drop"],
+        "requeued": memory["requeued"], "stranded": memory["kept"],
     }
     blob = gitio.store_blob(repo, json.dumps(record, sort_keys=True, indent=1) + "\n")
     gitio.git(repo, "update-ref", STATUS_REF, blob)
@@ -726,8 +931,9 @@ def publish_status(config: Config, memory: dict[str, Any], report: Report,
 
 
 def run_once(config: Config, now: float | None = None) -> Report:
-    """One run. It never raises for what git or GitHub did: that is a run that ended in
-    ``error``, recorded like any other, and the next run starts from what is there."""
+    """One run. It never raises for what git, GitHub or the disk did: that is a run that
+    ended in ``error``, recorded like any other, and the next run starts from what is
+    there."""
     if not config.github_url:
         return Report("not-configured", "the settings name no repository on GitHub "
                                         "(github_url): nothing is synced")
@@ -738,7 +944,17 @@ def run_once(config: Config, now: float | None = None) -> Report:
         report = _sync(config, memory, moment)
     except Exception as error:  # one failed run must not stop the next
         report = Report("error", f"{type(error).__name__}: {error}")
-    write_memory(config, memory)
+    out = [f"{entry['branch']} ({entry['state']})" for entry in memory["requeued"]]
+    out += [entry["ref"] for entry in memory["kept"] if not entry["resolved"]]
+    if out:
+        # Said at every run, whatever its ending: "in sync" must never be all a reader
+        # sees while something that was merged here is in neither trunk.
+        report.detail += (f". MERGED HERE ONCE AND NOT IN {config.trunk} NOW: "
+                          f"{', '.join(out)}")
+    try:
+        write_memory(config, memory)
+    except OSError as error:
+        report.detail += f" (what the job remembers could not be saved: {error})"
     try:
         report.data["status"] = publish_status(config, memory, report, moment)
     except gitio.GitError as error:
