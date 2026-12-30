@@ -1,0 +1,19 @@
+Original commit body from d56dd901fa9948eaa7b4023a3d655e81b0ab772e:
+
+`c := wrap.Make(); c.Do()`: `Make` returns a `*dep.Client`, and the calling file imports `wrap` only. Go needs no import to call a method of a value, so the file has no name for `dep`. The analyzer knew the type exactly and spelled it by its import path (`example.com/app/dep.Client`), but no table of the file bound that path, so the call stayed unresolved.
+
+**The fix.** The Go analyzer records, per file, each package of the tree it named by its import path, and the file's import table binds that path to the package's directory, as it binds an import's name. An import path is no identifier, so no qualifier the source writes can meet the binding. A vendored type is spelled by the path code imports it by and is reached the same way. A library's type is spelled the same way and bound nowhere.
+
+**Measured on lazygit, dev against this branch, syntax analyzer alone**
+
+| | dev | branch |
+|---|---|---|
+| Go `calls` edges whose receiver type is spelled by an import path | 178 | 11 |
+| Go calls bound to a declaration of the tree | 25,988 | 26,155 |
+| calls that lost their target | | 0 |
+
+All 167 gained targets come through the inherited-calls linker; six were read against their source lines. Of the 11 left, 4 are on `os/exec.Cmd` (a library's) and 7 are `UserConfig()` on a struct that embeds `*common.Common`: a separate gap that a small tree of the same shape does not reproduce.
+
+**Not checked**: any tree but lazygit; the scip-go backend.
+
+Tests: a new whole-pipeline file (the filed case, the inline and field forms, a vendored type, a library control, a file that does import the package) with four direct tests of the table; the older vendor test now also asserts the bind. `scripts/prepr` with `PREPR_FINAL=1`: DONE.
