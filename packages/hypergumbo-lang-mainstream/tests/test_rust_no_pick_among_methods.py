@@ -173,6 +173,39 @@ def test_one_method_of_the_name_is_not_reached_by_an_untyped_receiver(tmp_path: 
     assert "Conn::execute" not in reached
 
 
+@pytest.mark.parametrize("made", [
+    "std::env::current_exe().unwrap()",
+    "extlib::make()?",
+    "extlib::sub::make().expect(\"x\")",
+])
+def test_nor_through_a_projection_of_a_library_s_call(tmp_path: Path, made: str) -> None:
+    """Measured on ripgrep: ``env::current_exe().unwrap().parent()`` was
+    bound to the tree's one ``parent``. The stub says which call the receiver
+    came from, and its owner is no binding of the file to the repository."""
+    data = _survey(tmp_path, {"src/lib.rs": _impl("Conn", "execute", 1) + (
+        f"pub fn via_ext() -> Option<()> {{\n    let x = {made};\n    x.execute();\n    None\n}}\n"
+        f"pub fn inline() -> Option<()> {{\n    {made}.execute();\n    None\n}}\n"
+    )})
+    nodes = {n["id"]: n for n in data["nodes"]}
+    assert "Conn::execute" in {n["name"] for n in data["nodes"]}, "reach"
+    for caller in ("via_ext", "inline"):
+        (src,) = [n["id"] for n in data["nodes"] if n["name"] == caller]
+        reached = [nodes[e["dst"]]["name"] for e in data["edges"]
+                   if e["type"] == "calls" and e["src"] == src and e["dst"] in nodes]
+        assert "Conn::execute" not in reached, caller
+
+
+def test_a_receiver_a_function_of_the_crate_made_is_typed_by_what_it_returns(tmp_path: Path) -> None:
+    """Control, and what the wrong type used to block: ``db::open()``
+    declares that it returns a ``Conn``, so ``c.execute()`` is ``Conn``'s."""
+    data = _survey(tmp_path, {
+        "src/lib.rs": "pub mod db;\n" + _impl("Other", "execute", 2) + (
+            "pub fn via_module() {\n    let c = db::open();\n    c.execute();\n}\n"),
+        "src/db.rs": _impl("Conn", "execute", 1) + "pub fn open() -> Conn { Conn }\n",
+    })
+    assert _reached(data, tmp_path, "via_module", "execute") == ["1"]
+
+
 def _dst_names(data: dict, caller: str) -> set[str]:
     nodes = {n["id"]: n for n in data["nodes"]}
     (src,) = [n["id"] for n in data["nodes"] if n["name"] == caller]

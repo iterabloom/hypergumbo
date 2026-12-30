@@ -263,16 +263,16 @@ class TestACallTakesItsModule:
 
     def test_how_many(self, merged: tuple[list[Edge], list[Edge], Any]) -> None:
         before, after, report = merged
-        assert self._without_a_module(before) == 277
-        assert report.modules_filled == 187
-        assert self._without_a_module(after) == 277 - 187
+        assert self._without_a_module(before) == 276
+        assert report.modules_filled == 186
+        assert self._without_a_module(after) == 276 - 186
 
     def test_a_completed_edge_stays_the_syntax_analyzer_s(
         self, merged: tuple[list[Edge], list[Edge], Any],
     ) -> None:
         _before, after, _report = merged
         completed = [e for e in after if (e.attribution or {}).get("dst_ref")]
-        assert len(completed) == 187
+        assert len(completed) == 186
         assert {tuple(e.attribution["dst_ref"]) for e in completed if e.attribution} == {
             ("rust_analyzer",)}
         assert all(e.origin_run_id != RUN and not e.is_resolved for e in completed)

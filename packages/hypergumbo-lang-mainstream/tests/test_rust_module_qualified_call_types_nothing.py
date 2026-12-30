@@ -185,3 +185,70 @@ class TestAnAssociatedFunctionOfATypeStillTypesItsResult:
             "    n.pow(2)\n"
             "}\n")), "pow")
         assert edge.dst == "rust:external:0-0:pow:unresolved", edge.dst
+
+
+class TestWhereSuchAReceiverCameFrom:
+    """A receiver with no type states where it came from (``receiver_origin``),
+    so the shared passes can type it from the producing function's declared
+    return, or see that a library made it. Through a projection the source
+    writes (``?``, ``.unwrap()``) no origin used to be stated: the (wrong)
+    type stood in for it."""
+
+    def test_through_an_unwrap_inline(self, tmp_path: Path) -> None:
+        """The chain measured on ripgrep (``tests/util.rs``)."""
+        edge = _call(_edges(tmp_path, (
+            "use std::env;\n"
+            "fn run() {\n"
+            "    let root = env::current_exe().unwrap().parent_dir();\n"
+            "}\n")), "parent_dir")
+        assert edge.meta["receiver_origin"] == {
+            "kind": "call", "callee": "current_exe", "qualifier": "env"}
+
+    @pytest.mark.parametrize("bound", [
+        "fs::read_to_string(\"x\")?",
+        "fs::read_to_string(\"x\").unwrap()",
+        "(fs::read_to_string(\"x\")?)",
+    ])
+    def test_through_a_local(self, tmp_path: Path, bound: str) -> None:
+        edge = _call(_edges(tmp_path, (
+            "use std::fs;\n"
+            "fn run() -> std::io::Result<()> {\n"
+            f"    let s = {bound};\n"
+            "    s.reflow();\n"
+            "    Ok(())\n"
+            "}\n")), "reflow")
+        assert edge.meta["receiver_origin"] == {
+            "kind": "call", "callee": "read_to_string", "qualifier": "fs"}
+
+    def test_with_no_projection_it_was_stated_already(self, tmp_path: Path) -> None:
+        """Control: the path the analyzer had."""
+        edge = _call(_edges(tmp_path, (
+            "fn run() {\n"
+            "    let x = extlib::make();\n"
+            "    x.reflow();\n"
+            "}\n")), "reflow")
+        assert edge.meta["receiver_origin"] == {
+            "kind": "call", "callee": "make", "qualifier": "extlib"}
+
+    def test_a_type_s_associated_function_states_the_type_and_no_origin(
+            self, tmp_path: Path) -> None:
+        """Control: a stub says what its receiver IS or where it came from,
+        never both."""
+        edge = _call(_edges(tmp_path, (
+            "use std::fs::File;\n"
+            "fn run() -> std::io::Result<()> {\n"
+            "    File::create(\"y\")?.sync_all()?;\n"
+            "    Ok(())\n"
+            "}\n")), "sync_all")
+        assert edge.dst == "rust:std::fs::File:0-0:sync_all:unresolved", edge.dst
+        assert "receiver_origin" not in edge.meta
+
+    def test_a_projection_of_any_other_call_states_none(self, tmp_path: Path) -> None:
+        """Control: a bare call or a method behind a projection is left as it
+        was; a wrapped value is not said to be what it wraps."""
+        edges = _edges(tmp_path, (
+            "fn run() {\n"
+            "    let a = make().unwrap();\n"
+            "    a.reflow();\n"
+            "}\n"))
+        assert "receiver_origin" not in _call(edges, "reflow").meta

@@ -5450,6 +5450,38 @@ def _extract_edges_from_file(
             value = bound if bound is not None else value
         return _origin_of_call(value, budget) if value.type == "call_expression" else None
 
+    def _origin_through_a_projection(
+        value: "tree_sitter.Node", budget: int,
+    ) -> dict[str, Any] | None:
+        """Where a receiver came from when it is a MODULE function's result
+        seen through a projection the source writes (``fs::read(p)?``,
+        ``env::current_exe().unwrap()``), inline or as the ``let`` in force.
+
+        ``_origin_of_value`` states no origin behind a projection, and for a
+        type's associated function none is needed: the receiver is typed as
+        that type (``File::create(p)?``). A module's function types nothing
+        (``_rust_path_names_a_type``), so without this the receiver would
+        state neither what it is nor where it came from, and the last
+        resort would bind it by its name alone, a library's value included.
+        Only that case: a bare call or a method call behind a projection is
+        left with no origin, as before."""
+        if value.type == "identifier":
+            kind, bound = _rust_binding_in_force(node_text(value, source), value, source)
+            if kind != _RUST_LET or bound is None:
+                return None
+            value = bound
+        inner = _rust_strip_projections(value, source)
+        if inner is value or inner.type != "call_expression":
+            return None
+        function = inner.child_by_field_name("function")
+        path = function.child_by_field_name("path") if function is not None else None
+        if (
+            function is None or function.type != "scoped_identifier" or path is None
+            or _rust_path_names_a_type(node_text(path, source))
+        ):
+            return None
+        return _origin_of_call(inner, budget)
+
     _modules_declared: list[frozenset[str]] = []
 
     def _own_modules() -> frozenset[str]:
@@ -5962,6 +5994,7 @@ def _extract_edges_from_file(
                                     # call's declared return type.
                                     receiver_origin=(
                                         _origin_of_value(receiver_node, DEPTH_CAP)
+                                        or _origin_through_a_projection(receiver_node, DEPTH_CAP)
                                         if receiver_hint is None and receiver_node is not None
                                         else None
                                     ),
