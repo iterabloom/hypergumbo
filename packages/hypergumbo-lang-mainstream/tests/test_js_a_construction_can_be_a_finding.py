@@ -261,7 +261,9 @@ class TestTheListsAgreeWithTheCatalogues:
         sinks = (Path(load_catalog.__code__.co_filename).parent
                  / "taint_sinks" / "code_execution.yaml").read_text()
         assert "- module: Function\n      functions: [Function]" in sinks
-        assert JS_KNOWN_GLOBAL_CONSTRUCTIONS == {"Date", "Function"}
+        assert {n for n in JS_KNOWN_GLOBAL_CONSTRUCTIONS if "." not in n} == {"Date", "Function"}, (
+            "the dotted names (Intl's types) are held to their rows by "
+            "test_js_construction_through_a_global.py")
 
     def test_each_construction_row_of_the_catalogue_is_in_the_set(self) -> None:
         """The other direction: a row keyed ``module: X, functions: [X]`` on

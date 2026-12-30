@@ -262,10 +262,10 @@ class TestTheOtherBuiltInTypesRead:
         assert found is not None and found.boundary == "host_info_read"
         assert catalog.lookup_with_module("slice", module, call_construct="method") is None
 
-    @pytest.mark.parametrize("module", ["Intl", "Intl.DateTimeFormat", "DisposableStack", "SuppressedError"])
+    @pytest.mark.parametrize("module", ["Element", "Node", "Body", "Worker", "self"])
     def test_what_was_not_read_is_not_granted(self, module: str) -> None:
-        """Control: a grant is per type read. ``Intl`` takes the host's
-        locale and time zone by default and stays withheld."""
+        """Control: a grant is per type read
+        (``test_js_intl_and_dom_type_verdicts.py`` holds the whole list)."""
         assert not load_catalog("javascript").module_io_is_enumerated(module)
 
 

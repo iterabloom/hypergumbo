@@ -38,6 +38,7 @@ Surveys are **not subject to the audit-findings property test** that enforces st
 | [Axiom falsifiability](axiom-falsifiability.md) | 2026-10-27 | Complete. 19 axioms classified; new output tests for 9. New falsifications: WI-sukug, WI-gisip. Rulings given 2026-10-27: WI-mupal, WI-kuzoh. Found in passing: WI-fanad. Recorded gaps closed: cross-catalogue medium check (WI-jofud filed), entrypoint kind (WI-dofiz filed), ADR-0061 ruling 7, WI-kufos fixtures | WI-ziruv (tests); strict xfails for WI-higik, INV-fuhin, WI-dagun, WI-savoh, WI-zakil, WI-kufos, WI-sofam, WI-vogos |
 | [`call_construct` value family](call-construct-value-family-audit.md) | 2026-09-10 | Complete — 10 CANONICAL, 2 DEPRECATE-NO-FOLD, 1 silent bug, 1 axiom amendment | WI-dapap (axiom + gate + allowlist + 2 drops), WI-mujug (sibling fold-residue keys) |
 | [Firefox commit memorization baseline](firefox-commit-memorization-baseline.md) | 2026-12-17 | Preliminary | The planned Firefox security-fix evaluation (freeze date and scoring window) |
+| [JavaScript built-in and DOM type I/O verdicts](javascript-builtin-and-dom-type-io-verdicts.md) | 2026-12-30 | Complete for the names listed — 51 granted, 32 withheld, of 83 | WI-natak (grants and withheld list), WI-mihor (method) |
 
 ## Related
 

@@ -245,8 +245,15 @@ it sits in, or by a file's table of short names: those are guesses.
   does: the constructed name's token (``_constructed_name_token``) and
   how many arguments it writes (``_construction_argument_count``, none for
   a spread). The construction of a global a catalogue row names
-  (``JS_KNOWN_GLOBAL_CONSTRUCTIONS``: ``Date``, ``Function``) carries that
-  global as its module, unless the file binds the name itself.
+  (``JS_KNOWN_GLOBAL_CONSTRUCTIONS``: ``Date``, ``Function``, the ``Intl``
+  services) carries that global as its module, unless the file binds the
+  name itself. A construction written THROUGH a name the file does not bind
+  (``new Intl.Collator()``, ``new window.WebSocket(u)``) is such an edge
+  too: a member of the global object (``JS_GLOBAL_OBJECTS``) is the global
+  of that name, and a member of any other global is that namespace's, named
+  ``Intl.Collator`` when a row names it and left to a type backend
+  otherwise. The constructed name is then looked up as nothing else (not a
+  class of the repository, not an import of that name).
 
 Rich Metadata (ADR-3aaa)
 ------------------------
@@ -1955,6 +1962,9 @@ JS_KNOWN_GLOBALS: frozenset[str] = frozenset({
     "Date",           # host_info_read (now, parse). Also constructed: see
                       # JS_KNOWN_GLOBAL_CONSTRUCTIONS and the exemption in
                       # ``_derive_js_constructor_types``.
+    "Intl",           # host_info_read (Collator, DateTimeFormat, NumberFormat
+                      # called without ``new``). Its types' constructions:
+                      # JS_KNOWN_GLOBAL_CONSTRUCTIONS.
 })
 
 # Globals a ``new`` expression constructs for which a catalogue row names the
@@ -1964,11 +1974,28 @@ JS_KNOWN_GLOBALS: frozenset[str] = frozenset({
 #             functions [Date]: ``new Date()`` samples the clock)
 #   Function  code_execution sink (taint_sinks/code_execution.yaml, module
 #             Function, functions [Function]: ``new Function(code)``)
+#   Intl.*    host_info_read (io_primitives/javascript.yaml, module
+#             Intl.DateTimeFormat, functions [DateTimeFormat], and so on):
+#             a construction written THROUGH the global ``Intl``, under the
+#             dotted name the catalogue keys it by. These take the host's
+#             locale, and ``DateTimeFormat`` its time zone.
 # A class of the repository or an import of that name takes precedence: only a
 # construction that resolves to neither reaches this set. Any other global's
-# construction keeps the ``external`` sentinel (``new Map()``), and is named by
-# a type backend's index when one is on.
-JS_KNOWN_GLOBAL_CONSTRUCTIONS: frozenset[str] = frozenset({"Date", "Function"})
+# construction keeps the ``external`` sentinel (``new Map()``,
+# ``new window.WebSocket()``, ``new Intl.Locale(tag)``), and is named by a
+# type backend's index when one is on.
+JS_KNOWN_GLOBAL_CONSTRUCTIONS: frozenset[str] = frozenset({
+    "Date", "Function",
+    "Intl.Collator", "Intl.DateTimeFormat", "Intl.DisplayNames", "Intl.DurationFormat",
+    "Intl.ListFormat", "Intl.NumberFormat", "Intl.PluralRules", "Intl.RelativeTimeFormat",
+    "Intl.Segmenter",
+})
+
+#: Names of the global object itself. A member written on one IS the global
+#: of that name (``window.Date`` is ``Date``), where a member of any other
+#: global (``Intl.Collator``) is that namespace's.
+JS_GLOBAL_OBJECTS: frozenset[str] = frozenset({"window", "globalThis", "self", "global"})
+
 
 def _derive_js_constructor_types() -> dict[str, str]:
     """``{constructor name: catalogue module}`` for every ``new``-able receiver type.
@@ -9530,6 +9557,12 @@ def _extract_edges(
             # Whether the constructed name is one this file binds (a class, a
             # variable, a parameter, an import): then it is not the global.
             _name_is_bound = False
+            # ``new Intl.Collator()``, ``new window.WebSocket()``: the name the
+            # construction is written THROUGH, when the file binds it to
+            # nothing (so it is a global, not a local, an import or a
+            # parameter). The constructed name is then that global's member
+            # and is looked up as nothing else.
+            _through_global: str | None = None
 
             for child in node.children:
                 if child.type == "identifier":
@@ -9558,6 +9591,13 @@ def _extract_edges(
                         # Track import path for disambiguation
                         ns_import_path = namespace_imports[ns_name]
                         ns_alias = ns_name
+                    elif ns_name and cls_name:
+                        _object = child.child_by_field_name("object")
+                        if (
+                            _object is not None and _object.type == "identifier"
+                            and binder.bind(_object, ns_name) is None
+                        ):
+                            class_name, _through_global = cls_name, ns_name
                     break
 
             # An import names a FILE (the table, ``_import_scopes``): of
@@ -9567,7 +9607,7 @@ def _extract_edges(
             # (``import { Client as C }`` looks up the original name) or a
             # default import. The shared pass reads no ``instantiates`` stub
             # (ADR-0064's known gap), so the analyzer follows the import here.
-            if class_name and target_sym is None:
+            if class_name and target_sym is None and _through_global is None:
                 if ns_alias is not None:
                     _module, _declared = scope.namespace(ns_alias), class_name
                 else:
@@ -9590,7 +9630,7 @@ def _extract_edges(
                     target_sym = _classes[0]
                     _by = resolved_by.IMPORT
             # Otherwise resolve via class_resolver, using the import path as a hint
-            if class_name and target_sym is None:
+            if class_name and target_sym is None and _through_global is None:
                 lookup_result = class_resolver.lookup(class_name, path_hint=ns_import_path)
                 if lookup_result.found and lookup_result.symbol is not None:
                     target_sym = lookup_result.symbol
@@ -9621,6 +9661,9 @@ def _extract_edges(
                 # (``import { Pool as P }``; ``new P()`` constructs ``Pool``).
                 _from = (
                     ns_import_path if ns_alias is not None
+                    # A member of a global is no import, whatever the file
+                    # imports under the member's name.
+                    else None if _through_global is not None
                     else (named_imports or {}).get(class_name)
                 )
                 _stub_name = (
@@ -9636,8 +9679,18 @@ def _extract_edges(
                         # A global whose construction a row names is its own
                         # module (``JS_KNOWN_GLOBAL_CONSTRUCTIONS``), unless
                         # the file binds the name to something of its own.
+                        # Through the global object the member is the global
+                        # itself (``new window.Date()``), whatever the file
+                        # binds under that name; through any other global it
+                        # is that namespace's (``Intl.Collator``).
+                        else f"{_through_global}.{class_name}"
+                        if _through_global is not None
+                        and _through_global not in JS_GLOBAL_OBJECTS
+                        and f"{_through_global}.{class_name}" in JS_KNOWN_GLOBAL_CONSTRUCTIONS
                         else class_name
-                        if ns_alias is None and not _name_is_bound
+                        if ns_alias is None
+                        and (_through_global in JS_GLOBAL_OBJECTS
+                             or (_through_global is None and not _name_is_bound))
                         and class_name in JS_KNOWN_GLOBAL_CONSTRUCTIONS
                         else "external"
                     ),
@@ -9668,8 +9721,12 @@ def _extract_edges(
             )
 
             # Track variable type for type inference
-            # Check if this new_expression is part of a variable assignment
-            if class_name and node.parent:
+            # Check if this new_expression is part of a variable assignment.
+            # A member of a namespace global (``new Intl.Collator()``) is not
+            # tracked: its bare name could be a class of the repository's.
+            if class_name and node.parent and (
+                _through_global is None or _through_global in JS_GLOBAL_OBJECTS
+            ):
                 parent = node.parent
                 if (
                     parent.type == "variable_declarator"
