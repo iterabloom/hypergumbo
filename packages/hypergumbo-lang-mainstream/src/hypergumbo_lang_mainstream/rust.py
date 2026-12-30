@@ -915,6 +915,39 @@ def _extract_var_types_rust(
     return var_types
 
 
+#: The primitive types, which are written lower-case and have associated
+#: functions of their own (``u32::from_str_radix``, ``str::from_utf8``).
+_RUST_PRIMITIVE_TYPES = frozenset({
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize",
+    "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64",
+})
+
+
+def _rust_path_names_a_type(path_text: str) -> bool:
+    """Whether the path of a call ``<path>::f()`` names a TYPE, so that
+    ``f`` is an associated function and may return that type.
+
+    ``File::create(p)`` and ``fs::read_to_string(p)`` are one syntax. The
+    first is a function of the type ``File``; the second a function of the
+    MODULE ``fs``, and what it returns the syntax does not say. The language
+    tells the two apart by naming rule alone: a type is ``UpperCamelCase``,
+    a module ``snake_case``. So the path names a type when its last segment
+    (generic arguments set aside) starts upper-case, is a primitive, or is
+    ``Self``; ``fs``, ``std::fs``, ``crate::flags::config``, ``self`` and
+    ``super::util`` do not.
+
+    A type named against the rule (``libc::c_int``) is read as a module and
+    its associated call types nothing: the safe direction, because a local
+    with no type states no module, where a local typed as a module states a
+    wrong one.
+    """
+    text = path_text.strip()
+    # ``Vec::<u8>`` and ``HashMap<String, u8>``: the arguments are no segment.
+    text = text.split("<", 1)[0].rstrip(":").strip()
+    last = text.rsplit("::", 1)[-1]
+    return bool(last) and (last[0].isupper() or last in _RUST_PRIMITIVE_TYPES)
+
+
 def _qualified_rust_type_path(type_text: str, bare: str) -> str | None:
     """Return the WRITTEN module path of a type expression, or None.
 
@@ -1043,7 +1076,11 @@ def _extract_qualified_var_type_paths(
                 path_node = _find_child_by_field(func_node, "path")
                 if path_node is None:  # pragma: no cover - grammar invariant
                     continue
-                _record(var_name, node_text(path_node, source))
+                # Only when the path names a type: ``std::fs::read_to_string(p)``
+                # is a function of the module ``std::fs`` and constructs no
+                # ``fs`` (``_rust_path_names_a_type``).
+                if _rust_path_names_a_type(node_text(path_node, source)):
+                    _record(var_name, node_text(path_node, source))
             # Shape 4: a library producer's result (WI-rupah). A CALL only:
             # ``let b = a;`` copies no type here, so a path shape 3 read off a
             # free function's module (``crate::flags::config::args()``) is not
@@ -1209,6 +1246,11 @@ def _infer_type_from_rust_rhs(
         if func_node.type == "scoped_identifier":
             path_node = _find_child_by_field(func_node, "path")
             if path_node is not None:
+                # ``Type::assoc()`` is taken to return ``Type``. A function
+                # of a MODULE (``fs::read_to_string``) returns what the
+                # syntax does not say (``_rust_path_names_a_type``).
+                if not _rust_path_names_a_type(node_text(path_node, source)):
+                    return None
                 return _normalize_rust_type_to_bare_name(
                     node_text(path_node, source)
                 )
