@@ -26,6 +26,8 @@ ref                         who
 ``refs/jobs/worker/*``      nobody: a runner trusts a job's kind from this name
 ``refs/cache/*``            nobody: the worker publishes the package cache
 ``refs/results/heads[/*]``  nobody: the worker's record of how a branch ended
+``refs/sync/*``             nobody: the sync job's record of where GitHub stands
+``refs/github/*``           nobody: GitHub's trunk as the sync job last fetched it
 ``refs/approvals/*``        the owner alone, to create or move; nobody deletes
 ``refs/heads/*``            the owner and an agent, to create, move or delete
 ``refs/scratch/<id>/*``     the pusher whose id it is (not a runner)
@@ -61,6 +63,8 @@ _NOBODY = (
     ("refs/jobs/worker", "the worker's own jobs are written by the worker"),
     ("refs/cache", "the package cache is published by the worker"),
     ("refs/results/heads", "a branch's result is written by the worker"),
+    ("refs/sync", "the sync job's record is written by the sync job"),
+    ("refs/github", "GitHub's refs are fetched by the sync job"),
 )
 
 

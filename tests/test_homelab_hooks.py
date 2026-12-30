@@ -82,6 +82,8 @@ CREATE = {
     "refs/claims/worker/7/0": {"runner"},
     "refs/results/worker/7/0": {"runner"},
     "refs/sync/status": set(),
+    "refs/sync/stranded/3": set(),
+    "refs/github/dev": set(),
     "refs/anything/else": set(),
     "HEAD": set(),
     # A name that would stand where the worker or the sync job needs a directory.

@@ -143,6 +143,14 @@ def _owner_records(config: Config) -> dict[tuple[str, str], tuple[int, dict[str,
     return latest
 
 
+def owner_push(config: Config, ref: str, commit: str) -> dict[str, Any]:
+    """The last record of an owner pushing ``ref`` at ``commit``; ``{}`` when no owner
+    is on record as having done so. A ref that got there any other way counts for
+    nothing, a waiver as much as an approval."""
+    found = _owner_records(config).get((ref, commit))
+    return found[1] if found else {}
+
+
 def _spent(config: Config) -> dict[str, int]:
     """``{identity: the number of approval records there were when it was last spent}``."""
     spent: dict[str, int] = {}

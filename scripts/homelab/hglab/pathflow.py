@@ -122,6 +122,12 @@ def _steps(steps: list[tuple[int, str]]) -> tuple[str, ...]:
     return tuple(names)
 
 
+def steps_of(text: str) -> tuple[str, ...]:
+    """The names of a workflow file's steps, for a file that does not run by path.
+    Raises :class:`Unreadable`."""
+    return _steps(_block(_lines(text), "steps"))
+
+
 def read(text: str) -> PathWorkflow:
     """What starts the workflow, and its steps. Raises :class:`Unreadable`."""
     lines = _lines(text)
