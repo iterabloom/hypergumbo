@@ -105,6 +105,7 @@ class Runners:
         self.lab, self.tmp, self.doing = lab, tmp, {int(k[1:]): v for k, v in doing.items()}
         self.jobs: list[dict[str, Any]] = []
         self.trees: list[list[str]] = []
+        self.commits: list[str] = []
         self.looks = 0
 
     def look(self, _seconds: float = 0.0) -> None:
@@ -120,6 +121,7 @@ class Runners:
                 if doing == "none" or self.lab.ref(claim):
                     continue
                 self.jobs.append(job)
+                self.commits.append(commit)
                 self.trees.append(gitio.git(bare, "ls-tree", "-r", "--name-only",
                                             commit).split("\n"))
                 gitio.git(bare, "update-ref", claim, gitio.store_blob(bare, "claimed\n"))
@@ -192,7 +194,8 @@ class Client:
             {f"{name}::test_it": {"runs": [{"seconds": value}]} for name, value in seconds.items()}))
 
     def run(self, *arguments: str, mode: str = "auto", runners: Runners | None = None,
-            files: list[str] | None = None, sleep: Any = None, pusher: str = "agent-a") -> int:
+            files: list[str] | None = None, sleep: Any = None, pusher: str = "agent-a",
+            without: tuple[str, ...] = ()) -> int:
         targets = self.tmp / "targets.txt"
         targets.write_text("\n".join(TESTS if files is None else files) + "\n")
         out = io.StringIO()
@@ -203,7 +206,8 @@ class Client:
                  "--targets-file", str(targets), "--", sys.executable, str(self.stub), "pytest",
                  remote.TARGETS, "--cov=packages/core/src", "--cov-report=",
                  f"--junit-xml={remote.JUNIT}", "--rootdir=.", "--cov-context=test", *arguments],
-                env={**os.environ, "HG_PUSHER": pusher}, out=out, timings=self.timings,
+                env={k: v for k, v in {**os.environ, "HG_PUSHER": pusher}.items()
+                     if k not in without}, out=out, timings=self.timings,
                 sleep=sleep or (runners.look if runners else (lambda _s: None)))
         finally:
             self.said = out.getvalue()
@@ -353,6 +357,64 @@ def test_the_work_in_progress_is_sent_and_the_checkout_is_not_touched(client: Cl
     assert not [p for p in client.repo.iterdir() if p.name.startswith("index")]
 
 
+def test_the_work_in_progress_commit_is_signed_off_and_passes_the_repositorys_own_push_hook(
+        client: Client) -> None:
+    """This repository's pre-push hook refuses any commit without a ``Signed-off-by``
+    line, on every ref. The commit is this clone's own work, committed as its own
+    commits are: by the configured identity, signed off."""
+    hook = client.repo / ".git" / "hooks" / "pre-push"
+    shutil.copy2(REPO_ROOT / ".githooks" / "pre-push", hook)
+    hook.chmod(0o755)
+    client.clone.git("commit", "--quiet", "--amend", "--signoff", "--no-edit")
+    (client.repo / SOURCE).write_text("A = 1\nB = 2\nC = 3\nD = 4\n")
+    runners = Runners(client.lab, client.tmp)
+    assert client.run(runners=runners) == 0, client.said
+    said = gitio.git(client.lab.bare, "cat-file", "commit", runners.commits[0])
+    assert "\nauthor A Tester <tester@example.invalid> " in said
+    assert said.rstrip().endswith("Signed-off-by: A Tester <tester@example.invalid>")
+
+
+def test_a_clone_with_no_identity_makes_no_commit_and_says_so(client: Client) -> None:
+    """No identity is made up for the commit: what git would guess from the machine's
+    account is nobody's sign-off."""
+    names = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
+    assert client.run(without=names, runners=Runners(client.lab, client.tmp)) == remote.DECLINED
+    assert "git user.name and user.email are not set" in client.said
+    assert client.left_behind() == []
+    client.clone.git("config", "--local", "user.name", "Set Here")
+    client.clone.git("config", "--local", "user.email", "set@example.invalid")
+    runners = Runners(client.lab, client.tmp)
+    assert client.run(without=names, runners=runners) == 0, client.said
+    assert "Signed-off-by: Set Here <set@example.invalid>" in gitio.git(
+        client.lab.bare, "cat-file", "commit", runners.commits[0])
+
+
+def test_a_refused_push_is_explained_by_whoever_refused_it() -> None:
+    guard = ("remote: \nremote: refused: refs/jobs/agent-b/x is agent-b's, and this is agent-a\n"
+             "To /srv/x.git\n ! [remote rejected] abc -> refs/jobs/agent-b/x (pre-receive hook declined)\n"
+             "error: failed to push some refs to '/srv/x.git'\n")
+    assert remote.refusal(guard) == "refused: refs/jobs/agent-b/x is agent-b's, and this is agent-a"
+    hook = ("\n\x1b[0;31m  BLOCKED: commit(s) missing a DCO Signed-off-by trailer\x1b[0m\n"
+            "    abc123  smart-test: work in progress\n"
+            "error: failed to push some refs to 'x'\n")
+    assert remote.refusal(hook) == "BLOCKED: commit(s) missing a DCO Signed-off-by trailer"
+    assert remote.refusal("ssh: connect to host x port 22: Connection timed out\n"
+                          "fatal: Could not read from remote repository.\n") == (
+        "ssh: connect to host x port 22: Connection timed out")
+    assert remote.refusal("") == "no answer"
+
+
+def test_a_run_makes_no_ref_in_the_clone(client: Client) -> None:
+    """Results are fetched as objects and read by name: this repository runs a hook on
+    every ref a clone writes."""
+    before = client.clone.git("for-each-ref").stdout
+    head = (client.repo / ".git" / "FETCH_HEAD")
+    was = head.read_text() if head.exists() else None
+    assert client.run(runners=Runners(client.lab, client.tmp)) == 0
+    assert client.clone.git("for-each-ref").stdout == before
+    assert (head.read_text() if head.exists() else None) == was
+
+
 def test_shards_are_whole_files_at_most_the_number_set_and_about_equal() -> None:
     seconds = {"a": 100.0, "b": 60.0, "c": 50.0, "d": 30.0, "e": 20.0, "f": 10.0}
     files = sorted(seconds)
@@ -413,11 +475,12 @@ def test_nobody_claims_so_everything_is_run_here(client: Client) -> None:
 def test_a_repository_that_does_not_take_the_job_means_a_run_here(client: Client,
                                                                  tmp_path: Path) -> None:
     assert client.run(pusher="agent-b", runners=Runners(client.lab, tmp_path)) == remote.DECLINED
-    assert "the runners' repository did not take the job (" in client.said
+    assert "the job could not be pushed to the runners' repository (" in client.said
+    assert "failed to push some refs" not in client.said, "the reason, not git's last line"
     assert client.left_behind() == []
     client.clone.git("config", "--local", "smart-test.remote", str(tmp_path / "no-such.git"))
     assert client.run() == remote.DECLINED
-    assert "the runners' repository did not take the job (" in client.said
+    assert "the job could not be pushed to the runners' repository (" in client.said
     assert client.run(mode="remote") == remote.REFUSED
 
 
