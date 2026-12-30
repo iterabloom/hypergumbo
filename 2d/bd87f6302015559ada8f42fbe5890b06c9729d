@@ -1,0 +1,47 @@
+Original commit body from bc49f44fd5e7a9e3fdbcd9328bcf320104edf922:
+
+Adds the sync job for the self-hosted git remote under `scripts/homelab/`: `scripts/homelab/sync`, with `hglab/sync.py` and `hglab/forge.py`. Installed nowhere by this change, and idle until its settings name a repository on GitHub. Addresses WI-tapus (the item stays open: its close condition is a list of demonstrations on real commits).
+
+## What it does
+
+One run, every five minutes:
+
+1. Fetches GitHub's `dev`, `main`, `badges`, tags and `refs/notes/commits`. `main`, `badges`, the tags and those notes are set to GitHub's, which is their one source; nothing of them is pushed back.
+2. Compares the two `dev`s.
+   - GitHub's is ahead: the remote's `dev` is fast-forwarded.
+   - The remote's is ahead: see "Publishing" below.
+   - Both moved: the remote's `dev` is set to GitHub's (by compare-and-swap, after the old tip has been kept at a ref), and the commits that were only there are rebased and queued as a branch for the worker to test again. Commits that conflict, or a batch that holds a merge commit, are kept for a person instead. Every later run sees such a branch through (rebased and queued again when `dev` overtook it, queued again hourly when the worker could not judge it) and names whatever was merged once and is in neither `dev`. A kept tip whose changes are not in `dev` is never removed.
+3. Writes a record at `refs/sync/status`: how the run ended, both tips, commits ahead, when the two were last the same, and what blocks publishing.
+
+## Publishing
+
+GitHub takes a push to a protected branch when the pushed tip already carries the required status as a success. Shown on 2026-12-30 on a throwaway branch protected as `dev` is: refused without the status, accepted with it, and for a batch the status of the tip alone decides.
+
+- The job checks the worker's notes from the tip back to GitHub's `dev`: each position must carry a note that says passed, is of that commit and tree, and names the position before it.
+- It runs the path-triggered workflows the settings name (by default the two the server runs on pull requests by path) when their paths changed. A red one stops publishing for everything merged since the last sync. A red verdict is run again when the tip changes and once an hour. The owner can waive one check for one tip with a ref only the owner's key may push; the waived check is recorded in the tip's note and as a failure status on GitHub, and is owed until it has passed once.
+- When the notes vouch, the job pushes the tip to a side branch (a status can only be posted on a commit GitHub has), posts the required status, and pushes the tip to `dev`. Commit ids are unchanged. The push starts the server's usual push run, as every merge does.
+- When they do not vouch, the job posts no status. It opens a pull request from the side branch for the server to test, and pushes that same commit to `dev` once the server's own status is on it. A green the job itself posted earlier is told from the server's by its description and never taken for it, and the job does not post a green over the server's red.
+
+## The token
+
+Read from a file the settings name, sent to the API address alone, over https; no redirect is followed; never on a command line.
+
+## Also changed
+
+- The worker moves `dev` and writes that position's note under one lock (`hglab/worker.py`), which the sync job takes to read `dev` and to add a waiver to a note. Without it a reader between the two writes saw a merge with no note, and two writers of the notes ref lost one another's notes.
+- The push guard names two more namespaces nobody may push: `refs/sync/*` and `refs/github/*`.
+- `hglab/approvals.py` gains `owner_push`, and `hglab/pathflow.py` gains `steps_of`.
+
+## Review
+
+One independent review pass of the first version found eleven defects (three of them ways for state the job keeps between runs to be lost: what is owed since a waiver, a re-queued branch, a pull request that had since closed). Each was reproduced against the stand-in and is fixed here with a test. The fixes have not been reviewed again.
+
+## Tests
+
+`tests/test_homelab_sync.py`, against a stand-in for GitHub (a bare repository whose `dev` refuses a tip without the status, and a loopback HTTP server for statuses and pull requests), with the real hooks and the real worker. The first test is the control: the stand-in refuses a tip with no status and takes it with one. 56 deliberate breaks of the guarded behaviours were each applied in turn; every one fails a test.
+
+## Not in this change
+
+- A workflow file that runs the dependency audit alone. Until one exists, a batch that holds a merge tested with no network goes to the pull-request path.
+- The worker's notes are not pushed to GitHub unless a setting says so: they name machines and paths.
+- Nothing here has run against GitHub itself.
