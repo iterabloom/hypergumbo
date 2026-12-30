@@ -23,6 +23,7 @@ answer means; a status that could not be read is "not known", never "green".
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -77,12 +78,13 @@ class Forge:
                 "Content-Type": "application/json",
                 "User-Agent": "hg-sync"})
         try:
-            with self._opener.open(asked, timeout=self._timeout) as answer:
-                code, raw = answer.status, answer.read()
-        except urllib.error.HTTPError as error:
-            code, raw = error.code, error.read()
-        except (OSError, ValueError):
-            return 0, None
+            try:
+                with self._opener.open(asked, timeout=self._timeout) as answer:
+                    code, raw = answer.status, answer.read()
+            except urllib.error.HTTPError as error:
+                code, raw = error.code, error.read()
+        except (OSError, ValueError, http.client.HTTPException):
+            return 0, None      # no answer, or one cut short: not an answer
         try:
             return code, json.loads(raw.decode("utf-8", "replace")) if raw else None
         except ValueError:
@@ -90,16 +92,17 @@ class Forge:
 
     # ── statuses ────────────────────────────────────────────────────────────
 
-    def status_of(self, commit: str, context: str) -> str:
+    def status_of(self, commit: str, context: str) -> tuple[str, str]:
         """The state of ``context`` on ``commit`` (``success``, ``failure``, ``pending``,
-        ``error``), or ``""`` when the commit carries none or GitHub did not say."""
+        ``error``) and its description; ``("", "")`` when the commit carries none or
+        GitHub did not say. The description is how a reader tells who posted it."""
         code, body = self.request("GET", f"commits/{commit}/status")
         if code != 200 or not isinstance(body, dict):
-            return ""
+            return "", ""
         for status in body.get("statuses") or []:
             if isinstance(status, dict) and status.get("context") == context:
-                return str(status.get("state", ""))
-        return ""
+                return str(status.get("state", "")), str(status.get("description") or "")
+        return "", ""
 
     def post_status(self, commit: str, context: str, state: str, description: str) -> str:
         """Post a status; ``""`` when GitHub took it, otherwise what it answered. The
@@ -125,6 +128,13 @@ class Forge:
         if code == 200 and isinstance(answer, list) and answer and isinstance(answer[0], dict):
             return int(answer[0].get("number", 0)), ""
         return 0, first
+
+
+    def pull_is_open(self, number: int) -> bool:
+        """Whether pull request ``number`` is open. One GitHub says nothing of is taken
+        for open: a second pull request is not opened on an answer that did not come."""
+        code, body = self.request("GET", f"pulls/{number}")
+        return not (code == 200 and isinstance(body, dict) and body.get("state") != "open")
 
 
 def _said(code: int, body: Any) -> str:
