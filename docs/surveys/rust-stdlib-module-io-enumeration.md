@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 # Survey: Rust stdlib module I/O enumeration
 
-**Date:** 2026-08-27 · **Status:** Complete — 20 granted, 13 refused, of 33 audited
+**Date:** 2026-08-27, extended 2026-12-30 · **Status:** Complete — 69 granted, 14 refused, of 83 audited
 · **Informed:** WI-lutuh (the grants), WI-bupor / WI-gihos / WI-dadog (the rows
 they rest on), WI-dukom (the probe fixes), WI-pavob (the two vocabulary rulings)
 
@@ -156,3 +156,137 @@ rather than leaving the spelling to be guessed at.
   `hash_map::Entry`) must be revisited — pinned by a test, not by this sentence.
 - It does not enumerate `std::time`'s rows. That is WI-tubij, and its window
   closes when baseline measurements start.
+
+## 2026-12-30: the prelude types, the primitives and the prelude traits
+
+**Status:** 49 granted, 1 refused, of 50 audited · **Informed:** WI-fabil
+
+### Why these, now
+
+With the rust-analyzer backend on, a call the syntax arm wrote with no module
+takes the module the index names at its callee token. On ripgrep 1,872 calls
+are completed so, and the most frequent names are the language's own:
+`std::result::Result` 545, `std::option::Option` 416, `str` 179, `slice` 90,
+`std::iter::Iterator` 70, `std::string::String` 46. None was among the 33
+modules above, so each such call withheld `verify-claims`' all-clear.
+
+### What a grant on one of these names covers
+
+**A method is named by what DECLARES it.** An inherent method is named by its
+type (`Option.map`, `str.trim`); a method of a trait impl by the TRAIT
+(`x.clone()` is `std::clone::Clone.clone`, `"h:80".to_socket_addrs()` is
+`std::net::ToSocketAddrs`, never `str`). Checked on the ripgrep index: under
+the type names above only inherent methods and variant constructors appear
+(`Result`: `Ok`, `unwrap`, `Err`, `map_err`, ...; `str`: `as_bytes`,
+`replace`, `chars`, `trim`, ...), and `clone`, `as_ref`, `from`, `default`,
+`to_string`, `into_iter`, `next_back` appear under their traits. So:
+
+- a grant on a **type** or a **primitive** is of its inherent impls alone, in
+  every crate that has one (`impl str` in core and in alloc; `impl f32` in
+  core and in std);
+- a grant on a **trait** is of the trait's own text: its provided methods
+  call the required ones, which run the implementor's code.
+
+**An implementor that reads is accounted for where it is made.** `next` on an
+`fs::ReadDir`, an `io::Lines` or a `net::Incoming` reads a directory, a file
+or a socket. The call that made the iterator is rowed (`fs::read_dir`,
+`Path::read_dir`, `Stdin::lines`, `TcpListener::incoming`, `env::args`,
+`env::vars`) or names a module with no grant (`std::io::BufRead`,
+`std::io::Read`, `std::backtrace`, any crate), so a program that reads this
+way is not given an all-clear by the trait's grant. This is the reasoning
+`std::iter` was granted on above ("lazy adapters over whatever they wrap").
+A trait impl of the repository itself is a declaration of the repository:
+the call is bound to it and its body is analysed.
+
+### The probe
+
+The module probe above was run on the five types and the 26 traits: 30
+CANDIDATE, `std::string::String` REFUSE. A second probe was written for
+inherent impls (`probe_inherent.py`, kept with the audit's material outside
+the repository): it finds every inherent impl block of a name in
+`library/{core,alloc,std}/src` of the installed toolchain (rustc 1.94.0),
+platform trees left out, and scans the blocks with the module probe's own
+three signals, loaded from it, not copied. Two gaps were found in its first
+run by disbelieving its output, both in the false-all-clear direction:
+
+| # | Gap | Caught by |
+|---|---|---|
+| 1 | An impl block that is one macro call (`impl u32 { uint_impl! { ... } }`) was scanned as its one line; the methods are in the macro's file | the integer types reported 0 `pub fn` |
+| 2 | A block's file imports were not read, so `cmath::tanf(self)` in `impl f32` showed no reach though the file has `use crate::sys::cmath` | the module probe's own rule for a type (its items plus its file's imports) |
+
+After both fixes: 22 of 24 CANDIDATE; `f32` and `f64` REFUSE.
+
+### Adjudication of the three refusals
+
+- `std::string::String` (module probe): the two signals are `impl fmt::Write
+  for String`, the in-memory formatter trait and no `io::Write`, and a `sys::`
+  in `std/src/ffi/os_str.rs`, another type's file. `String`'s inherent impl
+  is one block in `alloc/src/string.rs`; the inherent probe finds no signal
+  in it. GRANTED.
+- `f32`, `f64` (inherent probe): `use crate::sys::cmath` in
+  `std/src/num/f32.rs` and `f64.rs`. `cmath` is the C math library
+  (`tanf`, `expm1`, `lgamma`): a computation on the argument. GRANTED.
+
+### Verdict: GRANTED — 49 names
+
+| Name | Evidence |
+|---|---|
+| `std::option::Option` | 51 `pub fn` in `core/src/option.rs`; core has no OS access. `unwrap` and `expect` panic: the hook that prints is std's, and a panic is rowed in no language |
+| `std::result::Result` | 38 `pub fn` in `core/src/result.rs`. Its `Termination` impl prints, and is a trait's |
+| `std::vec::Vec` | 66 `pub fn` in `alloc/src/vec/mod.rs`; alloc reaches the allocator alone. Derefs to `slice`, granted below |
+| `std::string::String` | 48 `pub fn` in `alloc/src/string.rs`; see the adjudication. Derefs to `str` |
+| `str` | 88 `pub fn`, core and alloc. `parse` runs the target type's `FromStr`, an implementor's code |
+| `slice` | 155 `pub fn` in five files of core and alloc; a closure given to `sort_by` or `iter().map` is the caller's own |
+| `array` | 13 `pub fn`, core |
+| `bool` | 4 `pub fn`, core |
+| `char` | 46 `pub fn`, core |
+| `u8` `u16` `u32` `u64` `u128` `usize` | about 158 `pub fn` each, from `uint_impl!` and its sibling macros in core |
+| `i8` `i16` `i32` `i64` `i128` `isize` | about 160 `pub fn` each, from `int_impl!` in core |
+| `f32` `f64` | 79 and 81 `pub fn`, core and std; see the adjudication |
+| `std::iter::Iterator` `IntoIterator` `Extend` `FromIterator` `DoubleEndedIterator` `ExactSizeIterator` | the trait's text in core; an iterator that reads is accounted for where it is made |
+| `std::clone::Clone` | no std type that holds a descriptor is `Clone` (`File::try_clone` is inherent) |
+| `std::convert::From` `Into` `TryFrom` `TryInto` `AsRef` `AsMut` | conversions; `File::from(OwnedFd)`, `Stdio::from(File)` move a handle and no data |
+| `std::default::Default` | `RandomState::default` draws entropy: the python precedent above |
+| `std::cmp::PartialEq` `Eq` `PartialOrd` `Ord` | comparison; `std::cmp` is granted above |
+| `std::string::ToString` | runs the implementor's `Display`. `Backtrace`'s reads debug information when printed; a `Backtrace` is made by `std::backtrace`, which has no grant |
+| `std::borrow::ToOwned` | a clone |
+| `std::ops::Drop` `Fn` `FnMut` `FnOnce` | `drop` cannot be called by name; `call` runs a function the caller holds |
+| `std::future::Future` `IntoFuture` | `poll` drives the implementor; std has no future that performs I/O |
+
+### Verdict: REFUSED — 1 name
+
+| Name | Why |
+|---|---|
+| `std::boxed::Box` | **derefs to whatever it holds.** Its 50 inherent `pub fn` are clean, and with the backend on a method reached through the deref is named by the type that declares it. With no backend a call on a local the source types `std::boxed::Box` states that module whatever the method is, so a grant would make `b.set_len(0)` on a boxed `File` an examined negative: `PathBuf`'s reason above |
+
+### Measured on ripgrep
+
+On a survey of ripgrep with the rust-analyzer backend on (the 1,872 completed
+calls above), read with the catalogue before and after these grants:
+
+| | before | after |
+|---|---|---|
+| completed calls that name a granted module | 7 | 1,544 |
+| modules `verify-claims` lists as classified by no row | 128 | 104 |
+
+The 24 names that left the list: `std::option::Option`, `std::result::Result`,
+`std::vec::Vec`, `std::string::String`, `str`, `slice`, `bool`, `char`, `u8`,
+`u64`, `usize`, and the traits `Iterator`, `IntoIterator`, `FromIterator`,
+`DoubleEndedIterator`, `Clone`, `From`, `Into`, `TryFrom`, `AsRef`, `Default`,
+`Ord`, `ToString`, `ToOwned`. None joined it. Of the 104 left, 43 are
+the standard library's and were not taken up here (`std::path::Path` and
+`std::path::PathBuf`, refused above; `std::cell::RefCell`, `std::fs::Metadata`,
+`std::io::Read`, `std::ffi::OsStr`, `std::error::Error`, ...), and the rest
+are the dependencies' (`bstr`, `regex_automata`, `termcolor`, ...).
+
+### What this audit does NOT do
+
+- It does not read the implementors. A trait grant says the trait adds no
+  I/O of its own; it rests on the producer of every reading implementor being
+  rowed or ungranted, checked for the std iterators named above and for
+  nothing else.
+- It does not cover a call the syntax arm types by a written path when the
+  method is the element's (`v.extend(lines)` reads through `lines`, made
+  elsewhere).
+- It does not audit `std::rc::Rc`, `std::cell::RefCell`, `std::ffi::OsStr`,
+  `std::error::Error` or `std::borrow::Borrow`, which the same index names.

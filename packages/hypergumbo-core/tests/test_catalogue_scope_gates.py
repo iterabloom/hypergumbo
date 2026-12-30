@@ -519,7 +519,16 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
         # ADR-0061 / WI-nopam: `Vec` and `String` are std types the
         # PRELUDE brings into scope under their bare names, which is how the
         # function summaries spell them (`Vec::push`, `String::from`).
-        modules=frozenset({"Vec", "String"}),
+        # The PRIMITIVES have no module: a type backend names an inherent
+        # method of one by the primitive itself (`str.trim`, `slice.len`,
+        # `u8.is_ascii_digit`), and that name is what a grant is keyed by.
+        modules=frozenset({
+            "Vec", "String",
+            "str", "slice", "array", "bool", "char",
+            "u8", "u16", "u32", "u64", "u128", "usize",
+            "i8", "i16", "i32", "i64", "i128", "isize",
+            "f32", "f64",
+        }),
     ),
     "scala": Scope(
         why=(
