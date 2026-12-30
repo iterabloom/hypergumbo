@@ -741,6 +741,263 @@ module_completeness:
       std::time::SystemTime, which are deliberately NOT granted: WI-pavob ruled
       a clock read IS host_info_read, so those need rows (WI-tubij), not a
       no-I/O declaration.
+  # -------------------------------------------------------------------------
+  # 2026-12-30 audit: the prelude types, the primitives and the prelude traits.
+  # With the rust-analyzer backend on, a call the syntax arm wrote with no
+  # module takes the name the index gives it: an INHERENT method its type
+  # (`Option.map`, `str.trim`), a method of a trait impl the TRAIT
+  # (`x.clone()` is `std::clone::Clone.clone`). So a grant on a type or a
+  # primitive is of its inherent impls alone, in every crate that has one,
+  # and a grant on a trait is of the trait's own text. Method, the probe of
+  # inherent impls, the adjudications, and the one refusal
+  # (`std::boxed::Box`): docs/surveys/rust-stdlib-module-io-enumeration.md,
+  # section "2026-12-30".
+  # -------------------------------------------------------------------------
+  - module: std::option::Option
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      51 pub fn in core/src/option.rs; core has no OS access. unwrap and expect panic: the hook that prints is std's, and a panic is rowed in no language.
+  - module: std::result::Result
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      38 pub fn in core/src/result.rs. Its Termination impl prints, and is a trait's, so not named under Result.
+  - module: std::vec::Vec
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      66 pub fn in alloc/src/vec/mod.rs; alloc reaches the allocator alone. Derefs to slice, granted below.
+  - module: std::string::String
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      48 pub fn in alloc/src/string.rs. The module probe refused it on `impl fmt::Write for String` (the in-memory formatter, no io::Write) and on another type's file; the inherent probe finds nothing. Derefs to str.
+  - module: str
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      88 pub fn in core and alloc. parse runs the target type's FromStr, an implementor's code.
+  - module: slice
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      155 pub fn in five files of core and alloc; a closure given to sort_by is the caller's own.
+  - module: array
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      13 pub fn in core.
+  - module: bool
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      4 pub fn in core.
+  - module: char
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      46 pub fn in core.
+  - module: u8
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 158 pub fn from uint_impl! and its sibling macros in core.
+  - module: u16
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 158 pub fn from uint_impl! and its sibling macros in core.
+  - module: u32
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 158 pub fn from uint_impl! and its sibling macros in core.
+  - module: u64
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 158 pub fn from uint_impl! and its sibling macros in core.
+  - module: u128
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 158 pub fn from uint_impl! and its sibling macros in core.
+  - module: usize
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 158 pub fn from uint_impl! and its sibling macros in core.
+  - module: i8
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 160 pub fn from int_impl! in core.
+  - module: i16
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 160 pub fn from int_impl! in core.
+  - module: i32
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 160 pub fn from int_impl! in core.
+  - module: i64
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 160 pub fn from int_impl! in core.
+  - module: i128
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 160 pub fn from int_impl! in core.
+  - module: isize
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      About 160 pub fn from int_impl! in core.
+  - module: f32
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      79 pub fn in core and std. The probe refuses on `use crate::sys::cmath`: the C math library, a computation on the argument.
+  - module: f64
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      81 pub fn in core and std; see f32.
+  - module: std::iter::Iterator
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      The trait's text in core: its provided methods call next, the implementor's; an iterator that reads (fs::ReadDir, io::Lines, net::Incoming) is accounted for at the call that made it, which is rowed or names an ungranted module.
+  - module: std::iter::IntoIterator
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      into_iter makes the implementor's iterator; see std::iter::Iterator.
+  - module: std::iter::Extend
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      extend consumes an iterator; see std::iter::Iterator.
+  - module: std::iter::FromIterator
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      from_iter (collect) consumes an iterator; see std::iter::Iterator.
+  - module: std::iter::DoubleEndedIterator
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      next_back and the adapters over it; see std::iter::Iterator.
+  - module: std::iter::ExactSizeIterator
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      len, is_empty.
+  - module: std::clone::Clone
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      No std type that holds a descriptor is Clone (File::try_clone is inherent).
+  - module: std::convert::From
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      Conversions; File::from(OwnedFd) and Stdio::from(File) move a handle and no data.
+  - module: std::convert::Into
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      The reverse spelling of From.
+  - module: std::convert::TryFrom
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      Fallible conversions of values.
+  - module: std::convert::TryInto
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      The reverse spelling of TryFrom.
+  - module: std::convert::AsRef
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      A borrowed view.
+  - module: std::convert::AsMut
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      A mutable borrowed view.
+  - module: std::default::Default
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      RandomState::default draws entropy: the python precedent the hash collections were granted on.
+  - module: std::cmp::PartialEq
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      Comparison; std::cmp is granted above.
+  - module: std::cmp::Eq
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      Comparison.
+  - module: std::cmp::PartialOrd
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      Comparison.
+  - module: std::cmp::Ord
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      Comparison; max, min, clamp.
+  - module: std::string::ToString
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      Runs the implementor's Display. Backtrace's reads debug information when printed; a Backtrace is made by std::backtrace, which has no grant.
+  - module: std::borrow::ToOwned
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      A clone into the owned form.
+  - module: std::ops::Drop
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      drop cannot be called by name; a close on drop is the type's own.
+  - module: std::ops::Fn
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      call runs a function the caller holds.
+  - module: std::ops::FnMut
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      call_mut runs a function the caller holds.
+  - module: std::ops::FnOnce
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      call_once runs a function the caller holds.
+  - module: std::future::Future
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      poll drives the implementor; std has no future that performs I/O.
+  - module: std::future::IntoFuture
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: >-
+      into_future makes the implementor's future.
 
 # WI-zidam (owner rulings 2026-10-22 and 2026-10-28): the COMMAND LINE.
 # The launcher chose it, as it chose stdin, so it mints untrusted_input. An

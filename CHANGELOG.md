@@ -18,6 +18,7 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 
 - **`Intl` is read, and constructing one of its formatters is a finding.** `new Intl.DateTimeFormat()`, `new Intl.Collator()` and the other seven locale services take the host's locale (and `DateTimeFormat` its time zone): each construction is a `host_info_read`, as is `Intl.DateTimeFormat()` called without `new`. A construction written through a global (`new Intl.X()`, `new window.WebSocket(url)`) is now an edge at all; it used to be none.
 - **51 more JavaScript names are read in full**: `Intl`'s types, `DisposableStack` and the library's helper interfaces, and 19 DOM types (`URL`, `URLSearchParams`, `AbortController`, `Event`, `Storage`, `TextDecoder`, ...). A call on one no longer withholds `verify-claims`' all-clear, and a call on a value typed `Storage` is the storage read or write it is on `localStorage`. The DOM tree, `fetch`'s response types, workers, streams and `WebAssembly` stay withheld, each with its reason in `docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md`.
+- **Rust's own types are read in full**: `Option`, `Result`, `Vec`, `String`, the primitives (`str`, slices, integers, floats, ...) and 26 prelude traits (`Iterator`, `Clone`, `From`, `AsRef`, `Default`, ...). With rust-analyzer on, a call on one no longer withholds `verify-claims`' all-clear: on ripgrep 1,544 of 1,872 such calls name an examined module, up from 7. `Box` is withheld. Verdicts: `docs/surveys/rust-stdlib-module-io-enumeration.md`.
 
 ### Fixed
 
