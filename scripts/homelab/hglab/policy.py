@@ -18,6 +18,9 @@ ref                         who
                             and the sync job set them, with ``git update-ref``,
                             which runs no hook. Nor a branch UNDER such a name
                             (``main/x``): it would stand in the way of ``main``
+``refs/heads/sync-requeue[/*]``  nobody: the sync job's own branches, which it
+                            moves and removes; a pushed one would be taken
+                            for one of them
 ``refs/heads/HEAD[/*]``     nobody: beside a branch ``HEAD/x`` no clone of this
                             repository can be made (a clone keeps the remote's
                             ``HEAD`` under that name), and the worker clones
@@ -55,6 +58,8 @@ import re
 from .config import Config
 from .gitio import ZERO
 
+#: The branches the sync job queues for commits a reset took out of the trunk.
+SYNC_BRANCHES = "sync-requeue"
 REF_NAME = re.compile(r"refs/[A-Za-z0-9][A-Za-z0-9._+@=/-]*\Z")
 _SHARD = re.compile(r"refs/(?:claims|results)/[^/]+/[^/]+/[0-9]+\Z")
 _NOBODY = (
@@ -90,6 +95,9 @@ def decide(config: Config, pusher: str, ref: str, old: str, new: str) -> str:
             if _under(branch, protected):
                 return (f"{protected} is moved by the worker and the sync job, never by a "
                         "push, and no branch may stand under its name")
+        if _under(branch, SYNC_BRANCHES):
+            return ("the sync job queues, moves and removes these itself; fetch one and "
+                    "push it under a name of your own")
         if _under(branch, "HEAD"):
             return "a branch named HEAD, or under that name, stops this repository being cloned"
         if role == "runner":

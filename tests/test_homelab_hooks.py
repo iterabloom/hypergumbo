@@ -79,6 +79,7 @@ CREATE = {
     "refs/results/heads/feat/x": set(),
     f"refs/approvals/{A}": {"owner"},
     f"refs/approvals/sync-waive/audit/{A}": {"owner"},
+    f"refs/approvals/sync-dismiss/{A}": {"owner"},
     "refs/claims/worker/7/0": {"runner"},
     "refs/results/worker/7/0": {"runner"},
     "refs/sync/status": set(),
@@ -89,6 +90,9 @@ CREATE = {
     # A name that would stand where the worker or the sync job needs a directory.
     "refs/heads/main/x": set(),
     "refs/heads/HEAD": set(),
+    "refs/heads/sync-requeue": set(),
+    "refs/heads/sync-requeue/0123456789ab": set(),
+    "refs/heads/sync-requeue-mine": {"owner", "agent"},
     "refs/heads/HEAD/x": set(),
     "refs/heads/feat/HEAD": {"owner", "agent"},
     "refs/results/heads": set(),
