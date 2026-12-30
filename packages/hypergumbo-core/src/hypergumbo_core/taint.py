@@ -4432,10 +4432,12 @@ def subsume_slot_family_parents(
     slot-family PARENT when its qualified name is the MODULE SLOT of another
     entry matched AT THE SAME CALLER. That is the catalogue's own structure, so
     a user-supplied catalogue with the shape is covered without a table anyone
-    has to remember to extend. Four shipped rows have it today, all Python:
+    has to remember to extend. Shipped rows with the shape (the full lists
+    are pinned in ``test_slot_family_subsumption.py``): Python's
     ``os.environ`` (env_read), ``sys.stdin`` (ipc_recv), ``sys.stdout`` and
-    ``sys.stderr`` (logging) — so it is SYMMETRIC, and this runs on the sink
-    side as well as the source side.
+    ``sys.stderr`` (logging) among others, and JavaScript's ``Intl``
+    services (host_info_read) — so it is SYMMETRIC, and this runs on the
+    sink side as well as the source side.
 
     CONDITIONAL ON THE CHILD, which is what makes it safe. A bare
     ``os.environ["X"]`` emits only the attribute edge; nothing subsumes it and

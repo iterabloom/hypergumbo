@@ -21,13 +21,15 @@ a ``module_attribute_reference`` to ``os.environ`` and an ``ast_call_direct`` to
 THE RELATION IS COMPUTED, NOT LISTED. A row is a slot-family PARENT when its
 qualified name is the MODULE SLOT of another row: ``os.environ`` is the module
 of ``get``. That is the catalogue's own structure, so subsumption needs no per-language
-table and picks up a user-supplied catalogue for free. SEVEN rows in the
-shipped catalogues have the shape, all Python: ``os.environ`` (env_read),
+table and picks up a user-supplied catalogue for free. Rows of the
+shipped catalogues with the shape, in Python: ``os.environ`` (env_read),
 ``sys.stdin`` (ipc_recv), ``sys.stdout`` and ``sys.stderr`` (logging),
 ``subprocess.Popen`` (subprocess), and ``zipfile.ZipFile`` and
-``tarfile.TarFile`` (both dual fs_read/fs_write). The last three each name a
+``tarfile.TarFile`` (both dual fs_read/fs_write), among those pinned below.
+The last three each name a
 CONSTRUCTOR the module row carries that is also a module slot carrying the
-methods called on what it returns (WI-jabus). A row can acquire the shape
+methods called on what it returns (WI-jabus). JavaScript's are the nine
+``Intl`` services (host_info_read). A row can acquire the shape
 with no code change, which is the point of computing the relation rather than
 listing it.
 
@@ -311,7 +313,24 @@ class TestShippedCatalogueHasTheShape:
             "io.FileIO",
         }
 
-    @pytest.mark.parametrize("language", ["bash", "go", "javascript", "rust"])
+    def test_javascript_declares_exactly_the_known_parents(self) -> None:
+        """The nine ``Intl`` services: each is a function of the namespace
+        (``Intl.DateTimeFormat()`` called without ``new``, and the name a
+        type backend gives a construction) and also a module slot, because
+        its own construction and ``DateTimeFormat``'s ``format`` are rowed
+        under ``Intl.<Type>``. Pinned for the reason Python's are."""
+        from hypergumbo_core.io_boundary import load_catalog
+        prims = list(load_catalog("javascript").primitives)
+        modules = {p.module for p in prims}
+        parents = {
+            p.qualified_name for p in prims
+            if p.qualified_name in modules and p.qualified_name != p.module
+        }
+        assert parents == {f"Intl.{name}" for name in (
+            "Collator", "DateTimeFormat", "DisplayNames", "DurationFormat", "ListFormat",
+            "NumberFormat", "PluralRules", "RelativeTimeFormat", "Segmenter")}
+
+    @pytest.mark.parametrize("language", ["bash", "go", "rust"])
     def test_other_catalogues_have_no_parent_rows_today(
         self, language: str,
     ) -> None:
