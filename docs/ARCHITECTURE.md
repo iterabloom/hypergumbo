@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **519** Python modules: 167 in the language packages, of which 125 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **86182** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21688, of which 12282 are functions, methods or classes
-- **354001** edges, test code included, by type:
-  - calls: 195513
-  - contains: 80131
-  - imports: 34103
-  - references: 21637
-  - instantiates: 16401
-  - module_attr_ref: 3525
-  - other: 2691
+- **86304** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21697, of which 12285 are functions, methods or classes
+- **354428** edges, test code included, by type:
+  - calls: 195746
+  - contains: 80248
+  - imports: 34142
+  - references: 21665
+  - instantiates: 16409
+  - module_attr_ref: 3526
+  - other: 2692
 
 ## Package Architecture
 
@@ -285,7 +285,7 @@ The project's own symbols with the highest `score = in_degree * (1 + ln(1 + out_
 | Symbol | Kind | Score | Location |
 |--------|------|-------|----------|
 | `Symbol` | class | 2459.1 | hypergumbo_core/ir.py |
-| `node_text` | function | 1874.3 | hypergumbo_core/analyze/base.py |
+| `node_text` | function | 1876.0 | hypergumbo_core/analyze/base.py |
 | `Span` | class | 1355.0 | hypergumbo_core/ir.py |
 | `Edge.create` | method | 1210.9 | hypergumbo_core/ir.py |
 | `TreeSitterAnalyzer` | class | 1113.8 | hypergumbo_core/analyze/base.py |
@@ -586,6 +586,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `show-site-reach` | Print the code an I/O allowlist site's function REACHES, for a human reviewing the sheet. |
 | `site-slices` | Write one forward slice per function that holds an I/O allowlist site. |
 | `smart-test-bed` | Score smart-test's selectors on a small repo, in seconds (WI-damom). |
+| `smart-test-remote` | smart-test's remote runs: smart-test-remote run ... | compare A.xml B.xml |
 | `tracker-path-linter` | Scan tracker items for stale file-path references. |
 | `typed-self-map` | the scheduled suite's self-map gates, run locally before a pull request. |
 | `typeshed-declarers` | Write the table of the class each python.yaml type row's method is declared on. |
@@ -1178,8 +1179,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: a02f5c5458f5
-  commit_count: 12374
+  commit: 8906471e9890
+  commit_count: 12414
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
