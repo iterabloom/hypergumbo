@@ -1,0 +1,22 @@
+- op: create  # ea2d
+  at: '2026-12-30T13:57:46Z'  # ea2d
+  by: agent  # ea2d
+  actor: jgstern_agent  # ea2d
+  clock: 1  # ea2d
+  nonce: ea2d  # ea2d
+  data:  # ea2d
+    kind: work_item  # ea2d
+    title: "Rust catalogue: 43 standard-library names on ripgrep's unexamined-module list have no verdict (RefCell, OsStr, Metadata, io::Read, the atomics, ...)"  # ea2d
+    status: todo_hard  # ea2d
+    priority: 3  # ea2d
+    parent:  # ea2d
+    tags:  # ea2d
+    - rust  # ea2d
+    - catalogue  # ea2d
+    - verify_claims  # ea2d
+    isbefore: []  # ea2d
+    duplicate_of: []  # ea2d
+    not_duplicate_of: []  # ea2d
+    pr_ref:  # ea2d
+    description: "WHAT: after the 2026-12-30 audit (docs/surveys/rust-stdlib-module-io-enumeration.md, the section of that date), a survey of ripgrep with the rust-analyzer backend on still lists 104 modules that no catalogue row classifies. 43 of them are the standard library's and have neither been granted nor refused in that survey, apart from `std::path::Path` and `std::path::PathBuf` (refused there).\n\nTHE 43, as `compute_boundary_coverage` lists them on the Rust edges of that survey: `std`, `std::cell::Cell`, `std::cell::OnceCell`, `std::cell::RefCell`, `std::cmp::Ordering`, `std::collections::BTreeMap`, `std::env`, `std::error::Error`, `std::ffi::OsStr`, `std::ffi::OsString`, `std::fmt::Formatter`, `std::fs`, `std::fs::File`, `std::fs::FileType`, `std::fs::Metadata`, `std::io`, `std::io::BufRead`, `std::io::BufReader`, `std::io::BufWriter`, `std::io::Error`, `std::io::IsTerminal`, `std::io::Read`, `std::iter::Peekable`, `std::ops::Range`, `std::path`, `std::path::Path`, `std::path::PathBuf`, `std::process`, `std::process::Command`, `std::process::ExitCode`, `std::process::Stdio`, `std::str`, `std::sync::LazyLock`, `std::sync::OnceLock`, `std::sync::RwLock`, `std::sync::Weak`, `std::sync::atomic::AtomicBool`, `std::sync::atomic::AtomicUsize`, `std::sync::atomic::Ordering`, `std::thread`, `std::time`, `std::time::Instant`, `std::vec::IntoIter`.\n\nTWO KINDS, not yet told apart name by name:\n- types with no I/O that a grant would settle by the survey's method (`Cell`, `RefCell`, `OnceCell`, `Ordering`, `BTreeMap`, `Peekable`, `Range`, the atomics, `Weak`, `vec::IntoIter`, likely `OsStr` / `OsString` and `fmt::Formatter`);\n- modules that DO perform I/O and have rows (`std::fs`, `std::fs::File`, `std::io`, `std::process::Command`, `std::env`): there the list means a particular call matched no row, so each needs its unmatched calls read and either rowed or the module enumerated in full, as `std::fs` and `std::process` were.\nA bare `std` is on the list: which calls state it was not looked at.\n\nNOT CHECKED: any tree but ripgrep; which calls put each rowed module on the list.\n\nCLOSE WHEN: each of the 43 has a verdict in the survey (granted, refused, or \"rowed in full\" with the calls that were unmatched named), the grants are in rust.yaml with their date, and ripgrep's list is reported before and after."  # ea2d
+    fields: {}  # ea2d
