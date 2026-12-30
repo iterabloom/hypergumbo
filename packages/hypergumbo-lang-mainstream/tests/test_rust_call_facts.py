@@ -63,9 +63,11 @@ def _bound(edges: list[Edge]) -> list[tuple[str, str]]:
 
 
 def _stub(edges: list[Edge]) -> dict[str, Any]:
-    """The facts of the one unresolved edge (there must be exactly one, and no resolved one)."""
+    """The facts of the one unresolved edge (there must be exactly one, and no resolved one).
+    A stub that only waits for a type backend (``awaits_backend``) states
+    nothing and is not counted."""
     assert not _bound(edges), _bound(edges)
-    (stub,) = [e for e in edges if not e.is_resolved]
+    (stub,) = [e for e in edges if not e.is_resolved and not (e.meta or {}).get("awaits_backend")]
     meta = stub.meta or {}
     return {k: meta[k] for k in ("callee_name", "qualifier", "receiver_type_hint", "call_construct")
             if k in meta}

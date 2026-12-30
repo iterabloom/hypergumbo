@@ -184,7 +184,11 @@ Uses TreeSitterAnalyzer base class for two-pass orchestration:
      gives the linker nothing to bind on: an untyped receiver, a library's
      receiver type or owner (``s.to_string()`` on a ``&str``,
      ``Vec::new()``, ``String::from(s)``), or a bare name no ``use`` binds
-     (``parse()``). A ``use`` binding or a path written from a crate root, a
+     (``parse()``). A METHOD call withheld so is written as a stub that
+     carries ``awaits_backend``: a type backend's index can name its callee
+     at that token, and the pipeline removes every such stub none named
+     (``merge_producers.drop_stubs_no_backend_named``), so a caller of
+     ``analyze_rust`` alone sees these stubs and a map never does. A ``use`` binding or a path written from a crate root, a
      library module the call is attributed to, or an owner or receiver type
      not provably a library's keeps the stub.
    - An unresolved external call still records its owning module on the
@@ -5960,7 +5964,7 @@ def _extract_edges_from_file(
                             # can bind on, so the stub is emitted too. An owner that IS the
                             # library's (``Vec::new()``, ``Box::new(x)``: the prelude) gives
                             # the linker nothing, and the name stays withheld as before.
-                            if (
+                            _stated = (
                                 has_explicit_binding
                                 or ext_ref is not None
                                 or callee_name not in _RUST_GENERIC_TRAIT_METHODS
@@ -5977,7 +5981,14 @@ def _extract_edges_from_file(
                                     receiver_hint is not None
                                     and not _rust_type_is_external(receiver_hint, _use_aliases, crates)
                                 )
-                            ):
+                            )
+                            # A METHOD call that is withheld is still written, as a stub
+                            # that waits for a type backend (``awaits_backend``): the
+                            # backend knows the receiver, and its answer reaches the map
+                            # only by completing a stub written at the callee's token.
+                            # The pipeline removes every such stub no backend named, so
+                            # with none the withheld name is withheld as before.
+                            if _stated or is_method_call:
                                 edges.append(make_unresolved_edge(
                                     "rust", current_function.id, unresolved_name,
                                     _line, PASS_ID, run_id,
@@ -5989,6 +6000,7 @@ def _extract_edges_from_file(
                                     call_construct=("method" if is_method_call else None),
                                     qualifier=qualifier,
                                     receiver_type_hint=receiver_hint,
+                                    awaits_backend=not _stated,
                                     # Where a receiver nothing above types came from:
                                     # the shared pass types it from the producing
                                     # call's declared return type.
@@ -6218,6 +6230,16 @@ def _extract_edges_from_file(
     for owner, reached in _owner_paths.items():
         if len(reached) == 1 and import_scope.namespace(owner) is None:
             import_scope.add_namespace(next(iter(reached)), owner)
+    # A stub that only waits for a backend never stands where a statement
+    # does. Two calls of one name on one line (``bytes.len() + term.len()``)
+    # have one edge id, and of two edges with one id the pipeline keeps the
+    # first: a waiting stub written first would replace the stated one, and
+    # then be removed for want of a backend.
+    stated = {edge.id for edge in edges if not (edge.meta or {}).get("awaits_backend")}
+    edges[:] = [
+        edge for edge in edges
+        if edge.id not in stated or not (edge.meta or {}).get("awaits_backend")
+    ]
     return edges
 
 

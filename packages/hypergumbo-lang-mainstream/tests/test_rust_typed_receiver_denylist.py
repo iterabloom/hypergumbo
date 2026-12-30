@@ -68,6 +68,9 @@ def test_generic_parameter_receiver_still_emits_untyped(tmp_path: Path) -> None:
 
 
 def test_untypable_receiver_keeps_the_denylist(tmp_path: Path) -> None:
-    """``.clone()`` on a receiver nobody typed stays suppressed (the bloat guard)."""
+    """``.clone()`` on a receiver nobody typed stays suppressed (the bloat
+    guard): the one edge written for it only waits for a type backend, and
+    the pipeline removes it when none names it."""
     edges = _edges(tmp_path, FIXTURE)
-    assert not [e for e in _calls(edges, "blind") if e.dst.endswith(":clone:unresolved")]
+    clones = [e for e in _calls(edges, "blind") if e.dst.endswith(":clone:unresolved")]
+    assert [(e.meta or {}).get("awaits_backend") for e in clones] == [True]

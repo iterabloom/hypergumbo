@@ -1834,6 +1834,9 @@
             "attributes": {
               "description": "Astro component edge: the attribute names on the component tag."
             },
+            "awaits_backend": {
+              "description": "On an unresolved call edge, between the analyzers and the producer merge only: ``True`` when the syntax analyzer has nothing to say about the call but where it is written (a generic name on a receiver of no known type) and wrote the stub so that a type backend's index can name the callee at that token (ADR-0057 section 15.8). The merge removes the fact from a stub it names; a stub still carrying it after the merge is removed, so no emitted map holds the key."
+            },
             "binding": {
               "description": "How a bare-name call's target module was bound, on an unresolved call edge: 'explicit_import' (elixir, an ``import`` directive) or 'dot_import' (go, ``import . \"pkg\"``)."
             },

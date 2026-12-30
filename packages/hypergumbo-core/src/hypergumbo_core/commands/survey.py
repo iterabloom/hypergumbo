@@ -718,11 +718,17 @@ def run_survey(
     # with a new id; every edge from both is rewired; the pass is a no-op when
     # one producer emitted. It refuses, naming the analyzer, a producer with no
     # merge declaration — that exception is the refusal, not a fallthrough.
-    from ..analyze.merge_producers import merge_producer_records
+    from ..analyze.merge_producers import (
+        drop_stubs_no_backend_named,
+        merge_producer_records,
+    )
     _merge_report = merge_producer_records(
         all_symbols, all_edges, analysis_runs, usage_contexts=all_usage_contexts,
         policy=_arbitration_policy, site_references=site_references,
     )
+    # A stub an analyzer wrote only for a backend to name, and that none
+    # named, is no statement of anyone's: it goes before a linker reads it.
+    drop_stubs_no_backend_named(all_edges)
     if _merge_report.merged:
         _log_memory(  # pragma: no cover - debug logging
             f"producer merge: {len(_merge_report.merged)} declarations folded "

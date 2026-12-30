@@ -1552,6 +1552,7 @@ def make_unresolved_edge(
     qualifier: Optional[str] = None,
     super_receiver: bool = False,
     stdlib_member_name: bool = False,
+    awaits_backend: bool = False,
     instantiates: bool = False,
     argument_count: Optional[int] = None,
     candidates: Optional[Iterable[str]] = None,
@@ -1626,6 +1627,15 @@ def make_unresolved_edge(
             ``"stdlib_member_name"`` (only when true). The single-holder
             name linker then does not bind the call to the repository's one
             declaration of that name: the library is a second holder.
+        awaits_backend: The producer has nothing to say about this call but
+            where it is written (a generic name on a receiver of no known
+            type), and wrote the stub ONLY so that a type backend's index
+            can name the callee at that token (ADR-0057 section 15.8).
+            Lands on ``Edge.meta`` under ``"awaits_backend"`` (only when
+            true). The merge pass removes the fact from a stub it names,
+            and :func:`hypergumbo_core.analyze.merge_producers
+            .drop_stubs_no_backend_named` removes every stub that still
+            carries it, so a run with no backend holds none.
         argument_count: How many arguments the call site writes (a trailing
             lambda is one), or ``None`` when the site does not say (a spread,
             an analyzer that does not count). Lands on ``Edge.meta`` under
@@ -1712,6 +1722,8 @@ def make_unresolved_edge(
         hint_meta["super_receiver"] = True
     if stdlib_member_name:
         hint_meta["stdlib_member_name"] = True
+    if awaits_backend:
+        hint_meta["awaits_backend"] = True
     if argument_count is not None:
         hint_meta["argument_count"] = argument_count
     tied, cut = _listed_candidates(candidates)

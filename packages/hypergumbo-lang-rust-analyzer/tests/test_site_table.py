@@ -21,7 +21,10 @@ from typing import Any, Optional
 import pytest
 
 from hypergumbo_core.analyze.base import populate_kind_stable_ids
-from hypergumbo_core.analyze.merge_producers import merge_producer_records
+from hypergumbo_core.analyze.merge_producers import (
+    drop_stubs_no_backend_named,
+    merge_producer_records,
+)
 from hypergumbo_core.ir import Edge
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_core.scip.sites import LibraryTarget, SiteTable, SiteTarget
@@ -252,6 +255,9 @@ class TestACallTakesItsModule:
             [{"execution_id": syntax.run.execution_id, "pass": "rust"},
              {"execution_id": RUN, "pass": "rust_analyzer"}],
             site_references=sites)
+        # As the survey does right after the merge: a stub that waited for the
+        # backend and that the table did not name is no statement of anyone's.
+        drop_stubs_no_backend_named(edges)
         return before, edges, report
 
     @staticmethod
@@ -263,16 +269,41 @@ class TestACallTakesItsModule:
 
     def test_how_many(self, merged: tuple[list[Edge], list[Edge], Any]) -> None:
         before, after, report = merged
-        assert self._without_a_module(before) == 276
-        assert report.modules_filled == 186
+        # 276 stubs the syntax arm states with no module, and 151 calls it can
+        # say nothing about (a generic name on a receiver it cannot type),
+        # written only for the backend to name (``awaits_backend``).
+        waiting = sum(1 for e in before if (e.meta or {}).get("awaits_backend"))
+        assert waiting == 151
+        assert self._without_a_module(before) == 276 + waiting
+        # The table names 186 of the first and 149 of the second; the two it
+        # does not name are removed, so what stays partial is what was.
+        assert report.modules_filled == 186 + 149
         assert self._without_a_module(after) == 276 - 186
+        assert not [e for e in after if (e.meta or {}).get("awaits_backend")]
+
+    def test_a_generic_name_on_an_untyped_receiver_is_named_by_the_backend(
+        self, merged: tuple[list[Edge], list[Edge], Any],
+    ) -> None:
+        """``.map(..)`` at src/main.rs:58, on a receiver the syntax arm cannot
+        type: withheld with no backend, named with one."""
+        before, after, _report = merged
+        def at_58(edges: list[Edge]) -> list[Edge]:
+            return [e for e in edges if e.edge_type == "calls" and e.line == 58
+                    and "main.rs" in e.src and e.dst.endswith(":map:unresolved")]
+        (stub,) = at_58(before)
+        assert stub.meta is not None and stub.meta["awaits_backend"] is True
+        assert stub.dst == "rust:external:0-0:map:unresolved"
+        (named,) = at_58(after)
+        assert named.dst_ref is not None and named.dst_ref.module_path.startswith("std::")
+        assert named.attribution == {"dst_ref": ["rust_analyzer"]}
+        assert "awaits_backend" not in (named.meta or {})
 
     def test_a_completed_edge_stays_the_syntax_analyzer_s(
         self, merged: tuple[list[Edge], list[Edge], Any],
     ) -> None:
         _before, after, _report = merged
         completed = [e for e in after if (e.attribution or {}).get("dst_ref")]
-        assert len(completed) == 186
+        assert len(completed) == 186 + 149
         assert {tuple(e.attribution["dst_ref"]) for e in completed if e.attribution} == {
             ("rust_analyzer",)}
         assert all(e.origin_run_id != RUN and not e.is_resolved for e in completed)
