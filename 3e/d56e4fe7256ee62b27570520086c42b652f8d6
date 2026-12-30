@@ -1,0 +1,20 @@
+Original commit body from 18b6fbf8b22f985685b9ea132f05c27ec5b24126:
+
+Found by the first run of #2914 against a real runner.
+
+**The defect.** This repository's pre-push hook refuses any commit without a `Signed-off-by` line, on every ref, and the work-in-progress commit of a remote run had none. No remote run could have been pushed from a clone with the hooks installed. The tests' clones have none, so nothing caught it.
+
+**The fix.** The work-in-progress commit is made as any commit of the clone is: by its configured identity, with its `Signed-off-by` line. A clone with no identity configured makes no commit and says so; none is made up.
+
+**Two more from the same run.**
+- A refused push is explained by the first line the other side or a hook wrote, not by git's closing "failed to push some refs".
+- A shard's result is fetched as objects and read by the commit the listing named, so a run makes no ref in the clone.
+
+**Shown on real runs.** The runner was started by hand on the machine the code was written on, with a Docker daemon running without root and a package cache built in the steps' image and published as the ref:
+- one test file with `--remote`: 66 passed in a container with no network under Python 3.11; the first run prepared its environment (84 s in all), the next reused it (33 s);
+- four files as four shards on the one runner, one after another: 238 passed. The same run locally under Python 3.12: no test differs, and the missing statements are the same in 322 of 327 measured source files. The 5 that differ depend on what is installed: tools that are probed for, the optional embedding packages, and a hook only smart-test's local recording plugin sets;
+- the same four with a 25 s claim wait: one shard on the runner, three run locally, each with its reason; 238 passed, and nothing was left in the repository.
+
+**Tests.** 4 more, one against a copy of the repository's own push hook; each of 4 more deliberate breaks failed one. `scripts/prepr` DONE.
+
+**Still not shown:** Docker as root (what a container writes then belongs to root), more than one runner at once, a runner stopping mid-shard on a real run, and local against remote wall time on runners with more cores than the machine that asks.
