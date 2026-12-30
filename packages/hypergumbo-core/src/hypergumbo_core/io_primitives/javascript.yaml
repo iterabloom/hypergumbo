@@ -143,6 +143,12 @@ browser_storage_write:
   - module: sessionStorage
     functions: [setItem, removeItem, clear]
     notes: "Browser sessionStorage write (named global; see localStorage)"
+  - module: Storage
+    methods: [setItem, removeItem, clear]
+    notes: >-
+      The type of localStorage and sessionStorage: a call on a value a type
+      backend names as a Storage (a parameter, a field) is the same write as
+      one written on the global.
 
 browser_storage_read:
   - module: document
@@ -155,6 +161,12 @@ browser_storage_read:
   - module: sessionStorage
     functions: [getItem, key, length]
     notes: "Browser sessionStorage read (named global; see localStorage)"
+  - module: Storage
+    methods: [getItem, key]
+    notes: "The type of localStorage and sessionStorage; see its write row."
+  - module: Storage
+    attributes: [length]
+    notes: "How many keys the store holds; see its write row."
   - module: indexedDB
     functions: [open, databases]
     notes: "Browser IndexedDB read"
@@ -408,6 +420,69 @@ host_info_read:
     functions: [now]
   - module: performance
     attributes: [timeOrigin]
+  - module: Intl.Collator
+    functions: [Collator]
+    notes: >-
+      The construction, `new Intl.Collator(locales, options)`. ECMA-402
+      resolves the locale against the HOST's default: with no `locales`
+      argument it is the default itself, and with one the default is the
+      fallback when the implementation supports none of those asked for.
+      Which case a construction is, the syntax does not say, so every
+      construction is a read, whatever it writes. Host information by the
+      argument that rows navigator.language and String.localeCompare here.
+      The same holds for each Intl service constructor rowed below. The
+      object's own methods (compare, resolvedOptions) compute on what the
+      construction captured and are not rowed.
+  - module: Intl.DateTimeFormat
+    functions: [DateTimeFormat]
+    notes: "The construction takes the host's default locale; see Intl.Collator. It takes the host's time zone too, unless its options name one."
+  - module: Intl.DisplayNames
+    functions: [DisplayNames]
+    notes: "The construction takes the host's default locale; see Intl.Collator."
+  - module: Intl.DurationFormat
+    functions: [DurationFormat]
+    notes: "The construction takes the host's default locale; see Intl.Collator. Not in the TypeScript library the grants below were read from, so the type has no grant."
+  - module: Intl.ListFormat
+    functions: [ListFormat]
+    notes: "The construction takes the host's default locale; see Intl.Collator."
+  - module: Intl.NumberFormat
+    functions: [NumberFormat]
+    notes: "The construction takes the host's default locale; see Intl.Collator."
+  - module: Intl.PluralRules
+    functions: [PluralRules]
+    notes: "The construction takes the host's default locale; see Intl.Collator."
+  - module: Intl.RelativeTimeFormat
+    functions: [RelativeTimeFormat]
+    notes: "The construction takes the host's default locale; see Intl.Collator."
+  - module: Intl.Segmenter
+    functions: [Segmenter]
+    notes: "The construction takes the host's default locale; see Intl.Collator."
+  - module: Intl
+    functions: [Collator, DateTimeFormat, DisplayNames, DurationFormat,
+                ListFormat, NumberFormat, PluralRules, RelativeTimeFormat,
+                Segmenter]
+    notes: >-
+      The same constructions under the namespace's name. Collator,
+      DateTimeFormat and NumberFormat may be called WITHOUT `new`
+      (`Intl.DateTimeFormat().resolvedOptions().timeZone`, the usual way to
+      ask for the host's time zone), and a call written on the global names
+      the global; the others throw when called so, and are listed because a
+      type backend names a construction the syntax left unnamed this way.
+  - module: Intl.DateTimeFormat
+    methods: [format, formatToParts]
+    notes: >-
+      With NO argument each formats the current time (ECMA-402: the value
+      of Date.now()), a clock read. A call edge states no argument count, so
+      every call is reported, a call that formats a date it is given among
+      them. formatRange and formatRangeToParts take both dates and are not
+      rowed.
+  - module: Event
+    attributes: [timeStamp]
+    notes: >-
+      When the event was created, on the clock performance.now() reads
+      (a clock read is host_info_read in every catalogued language). A
+      property read on a typed receiver: reached only where an edge names
+      the type.
   - module: String
     methods: [localeCompare, toLocaleLowerCase, toLocaleUpperCase]
     notes: >-
@@ -645,6 +720,16 @@ module_completeness:
   # Atomics, the iterator interfaces, Proxy, Reflect, WeakRef and
   # FinalizationRegistry.
   #
+  # A third listing (2026-12-30, lib_members.py and its outputs in
+  # ~/hypergumbo_lab_notebook/natak_12302026/, the same TypeScript 5.9.3
+  # library) is the basis of Intl, the disposal types, the library's helper
+  # interfaces and the DOM types granted at the end of this list. It prints
+  # every member of every declaration of a name in full, the static side
+  # included; a member a type inherits is named by the type that declares
+  # it, so each grant is of the members its own declarations list. The
+  # verdict on each name, granted or not, with its reason:
+  # docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md.
+  #
   # DELIBERATELY WITHHELD, and why:
   #   Function: `new Function(code)` evaluates source (owner ruling
   #     2026-12-28). It is a code_execution sink
@@ -654,17 +739,49 @@ module_completeness:
   #     construction into an examined negative. Its two typings below
   #     (CallableFunction, NewableFunction) declare apply, call and bind
   #     only, and are granted.
-  #   Intl (Collator, DateTimeFormat, NumberFormat, PluralRules, ListFormat,
-  #     DisplayNames, Locale, ...): a constructor given no locale takes the
-  #     host's default, DateTimeFormat given no time zone takes the host's,
-  #     and `new Intl.X()` (a construction through a namespace that is no
-  #     import) is no edge the syntax writes. Granting it needs those rows
-  #     and that edge first.
-  #   DisposableStack, AsyncDisposableStack, SuppressedError, and the
-  #     library's helper interfaces (ArrayLike, Iterable, PropertyDescriptor,
-  #     TemplateStringsArray, ...): not read.
-  #   Every DOM and Node type the backend can name (Element, Storage,
-  #     NodeJS.Process, ...): not read.
+  #   GeneratorFunction, AsyncGeneratorFunction: each one's constructor
+  #     builds a function from source text, as Function's does; withheld by
+  #     that ruling's reason.
+  #   ImportMeta: the language declares it empty. Its members are the
+  #     host's or the bundler's (url, resolve, env, hot, glob), and
+  #     `import.meta.resolve` under Node walks the package files.
+  #   The DOM tree (Node, ParentNode, ChildNode, Element, HTMLElement and
+  #     every element type such as HTMLTextAreaElement, Document,
+  #     DOMTokenList): inserting an element or setting an attribute can
+  #     start a fetch, a navigation or a script, depending on which element
+  #     it is (appendChild of a script, setAttribute("src", ...), a link's
+  #     relList, an anchor's click), which no row keyed on the method can
+  #     say; and insertAdjacentHTML writes markup, a dom_injection sink that
+  #     is not rowed on Element.
+  #   EventTarget: the base of every event source. addEventListener on a
+  #     value typed EventTarget may be a WebSocket's or a Worker's receive.
+  #   XMLHttpRequest, XMLHttpRequestUpload: the send side is rowed; the
+  #     receive side (getResponseHeader, getAllResponseHeaders, the response
+  #     properties, the load and readystatechange handlers) is not.
+  #   WebSocket: send and the message handlers are rowed; the construction,
+  #     which opens the connection, and close(code, reason), which sends a
+  #     reason, are not.
+  #   Body, Response, Request, Headers, Blob: text(), json(), arrayBuffer(),
+  #     blob(), bytes() and formData() of a response, and get() on its
+  #     headers, read what the far side sent, and on a File a Blob's
+  #     readers read a file the user picked. Not rowed: whether each is
+  #     net_recv is not ruled for JavaScript.
+  #   ReadableStream, ReadableStreamDefaultReader,
+  #     ReadableStreamDefaultController: a read is whatever the stream's
+  #     source is (a response body, a file, the program's own queue).
+  #   Worker, SharedWorker, MessagePort: postMessage and the message
+  #     handlers pass data between execution contexts, and the construction
+  #     of a worker fetches a script and runs it. Whether those are ipc_send,
+  #     ipc_recv and net_send (BroadcastChannel's rows are the nearest
+  #     ruling) is not ruled.
+  #   self, window, globalThis: the global object. Its members are the whole
+  #     platform (fetch, open, postMessage, the storage objects, location);
+  #     the rows above name them under their own globals.
+  #   WebAssembly: compile and instantiate run code they are given, and the
+  #     streaming forms take a response. Whether that is a code_execution
+  #     sink is not ruled.
+  #   Every other DOM type, every Node type (NodeJS.Process, ...), and the
+  #     decorator context types (lib.decorators.d.ts): not read.
   - module: Array
     completeness: complete
     retrieved: "2026-12-28"
@@ -926,6 +1043,217 @@ module_completeness:
     completeness: complete
     retrieved: "2026-12-28"
     notes: "The TypeScript library's typing of apply, call and bind on a constructor: each runs a function the caller already holds."
+  # Intl (ECMA-402). The namespace's members are named under `Intl`, each
+  # type's under `Intl.<Type>`; a grant matches exactly, so each is its own.
+  - module: Intl
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "getCanonicalLocales and supportedValuesOf, which answer from the implementation's own tables, as String.normalize does. The three service constructors a program may call without new are rowed host_info_read."
+  - module: Intl.Collator
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "compare and resolvedOptions, on what the construction captured; supportedLocalesOf answers from the implementation's tables. The construction is rowed host_info_read."
+  - module: Intl.DateTimeFormat
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "format and formatToParts rowed host_info_read (with no argument each reads the clock); formatRange, formatRangeToParts and resolvedOptions compute on what the construction captured; supportedLocalesOf as Collator's. The construction is rowed host_info_read."
+  - module: Intl.DisplayNames
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "of and resolvedOptions; supportedLocalesOf as Collator's. The construction is rowed host_info_read."
+  - module: Intl.ListFormat
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "format, formatToParts and resolvedOptions; supportedLocalesOf as Collator's. The construction is rowed host_info_read."
+  - module: Intl.Locale
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "The construction parses the tag it is given and reads no default. maximize and minimize answer from the implementation's likely-subtags table; the rest are the tag's own fields."
+  - module: Intl.NumberFormat
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "format, formatToParts, formatRange, formatRangeToParts and resolvedOptions; supportedLocalesOf as Collator's. The construction is rowed host_info_read."
+  - module: Intl.PluralRules
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "select and resolvedOptions; supportedLocalesOf as Collator's. The construction is rowed host_info_read."
+  - module: Intl.RelativeTimeFormat
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "format and formatToParts take the value and the unit and read no clock; resolvedOptions; supportedLocalesOf as Collator's. The construction is rowed host_info_read."
+  - module: Intl.Segmenter
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "segment and resolvedOptions; supportedLocalesOf as Collator's. The construction is rowed host_info_read."
+  - module: Intl.Segments
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "containing and [Symbol.iterator], over the string the segmenter was given."
+  - module: Intl.SegmentIterator
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "[Symbol.iterator] alone; next is Iterator's."
+  # Explicit resource management, and the library's helper interfaces: the
+  # shapes the language's own operations take and return.
+  - module: DisposableStack
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "use, adopt, defer, move, dispose and [Symbol.dispose]: each holds or runs a callback or a disposer the caller gave it."
+  - module: AsyncDisposableStack
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "use, adopt, defer, move, disposeAsync and [Symbol.asyncDispose]: as DisposableStack."
+  - module: SuppressedError
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "error and suppressed, beside Error's fields."
+  - module: Disposable
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "[Symbol.dispose]: runs the object's own code."
+  - module: AsyncDisposable
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "[Symbol.asyncDispose]: runs the object's own code."
+  - module: Iterable
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "[Symbol.iterator]: returns the object's own iterator."
+  - module: AsyncIterable
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "[Symbol.asyncIterator]: returns the object's own iterator."
+  - module: ArrayLike
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "length and the indexed elements."
+  - module: ArrayBufferView
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "buffer, byteLength, byteOffset."
+  - module: ConcatArray
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "length, join, slice, over its own elements."
+  - module: IArguments
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "length, callee, the indexed arguments and [Symbol.iterator]."
+  - module: TemplateStringsArray
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "raw, beside ReadonlyArray's members."
+  - module: RegExpMatchArray
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "index, input, groups, indices, beside Array's members."
+  - module: RegExpExecArray
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "index, input, groups, indices, beside Array's members."
+  - module: RegExpIndicesArray
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "groups, beside Array's members."
+  - module: PropertyDescriptor
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "The descriptor's fields; get and set are functions the program holds."
+  - module: TypedPropertyDescriptor
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "As PropertyDescriptor."
+  - module: ProxyHandler
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "The 13 traps: each is the caller's own function."
+  - module: PromiseWithResolvers
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "promise, resolve, reject: settle a promise the program holds."
+  - module: ReadonlySetLike
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "keys, has, size, over the collection's own elements."
+  # DOM types, the first read (2026-12-30): the ones whose members compute
+  # on what the program holds, or whose every member that crosses a boundary
+  # is rowed. What is withheld, and why, is in the comment above.
+  - module: URL
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "13 instance members and the constructor's canParse, parse, createObjectURL and revokeObjectURL: parsing and the page's own table of object URLs. Reading the address the page was opened at is window.location's row, not this type's."
+  - module: URLSearchParams
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "14 members over the query string the program gave it."
+  - module: TextDecoder
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "decode, on the bytes it is given."
+  - module: TextDecoderCommon
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "encoding, fatal, ignoreBOM."
+  - module: TextEncoder
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "encode, encodeInto, on the string it is given."
+  - module: TextEncoderCommon
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "encoding."
+  - module: AbortController
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "signal, abort."
+  - module: AbortSignal
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "aborted, reason, throwIfAborted, onabort, its own addEventListener and removeEventListener (the abort event carries nothing from outside), and the constructor's abort, any and timeout, which starts a timer."
+  - module: Event
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "18 members and the constructor: the event's own fields and its propagation switches. timeStamp rowed host_info_read."
+  - module: UIEvent
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "detail, view, which, initUIEvent."
+  - module: KeyboardEvent
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "The key's fields, getModifierState, initKeyboardEvent."
+  - module: NodeList
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "length, item, forEach and the iterators, over nodes the program already holds."
+  - module: NodeListOf
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "item, forEach and the iterators; see NodeList."
+  - module: MutationObserver
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "observe, disconnect, takeRecords: reports changes to the page's own tree to the caller's callback."
+  - module: Storage
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "Every member rowed: setItem, removeItem, clear (browser_storage_write), getItem, key, length (browser_storage_read). A key read or written as a property (`store.token`) is the same read or write and is no call an edge carries."
+  - module: localStorage
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "A Storage; every member rowed under this global."
+  - module: sessionStorage
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "A Storage; every member rowed under this global."
+  - module: CustomElementRegistry
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "define, get, getName, upgrade, whenDefined: the page's registry of the program's own element classes."
+  - module: customElements
+    completeness: complete
+    retrieved: "2026-12-30"
+    notes: "The page's CustomElementRegistry, named by its global."
 
 # WI-zidam (owner rulings 2026-10-22 and 2026-10-28): the COMMAND LINE.
 # The launcher chose it, as it chose stdin, so it mints untrusted_input. An
