@@ -1,0 +1,679 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""smart-test's remote runs: a large selection split across the machines that run for
+the repository, with this machine as the fallback for any part of it.
+
+``scripts/smart-test`` selects the test files and judges the result, as ever. At the
+one place where it starts pytest it first offers the run to this module
+(``scripts/smart-test-remote run``), which answers in one of three ways:
+
+* **90, "run it yourself"**: nothing was done and nothing is left behind. No remote is
+  configured, the selection is small, or the run is of a kind runners are not sent.
+  Said in one line only when the run WOULD have gone to runners but could not.
+* **91, "it could not be done remotely"**: only under ``--remote``, which asks for a
+  remote run or a failure, never a fallback.
+* anything else is the run's own verdict, as pytest would give it (0 passed, 1
+  failed, 5 nothing ran), with the merged junit report, the merged coverage data and
+  a log where smart-test looks for them.
+
+HOW A RUN GOES. The work in progress is committed (a commit object only: the index
+and the working tree are not touched) and pushed to ``refs/scratch/<id>/<run>``, with
+a job at ``refs/jobs/<id>/<run>`` that names the selected test files in shards, split
+by stored durations so the shards are about as long as each other. Shards are WHOLE
+FILES: a module's build-once fixture stays on one machine. Runners claim shards
+(``scripts/homelab/hglab/runner.py``) and push results.
+
+WHAT IS RUN HERE INSTEAD, each said in one line with its reason:
+
+* everything, when the repository does not take the push, or no shard is claimed
+  within the wait;
+* ONE SHARD, when it is still unclaimed after the wait while others were claimed.
+  The job is withdrawn first, so no runner claims it a moment later, and the claims
+  are read again after that: a claim that landed in between is honoured;
+* ONE SHARD, when its runner reports a machine failure, answers for another commit,
+  or stops answering.
+
+A test FAILURE on a runner is a failure. It is reported and never rerun.
+
+WHAT IS SENT. The work in progress as git would add it (every change, and every new
+file ``.gitignore`` does not name), the selected test files, and the tests of them the
+by-statement selector left out. Nothing else: a run with pytest arguments of the
+caller's own (``-k``, ``-x``, a marker, a node id) is run here, because a runner runs
+one fixed command. smart-test's own arguments (workers, coverage scope, its plugins)
+are recognised and dropped: the runner has its equivalents. The whole suite
+(``--full``) is run here: it is given as directories, and which files pytest collects
+from a directory is pytest's to say.
+
+WHAT A REMOTE RUN DOES NOT LEAVE: a run record. Whether every test of a file ran is
+what the record vouches for, and that is known per pytest process here, not across
+machines. The junit report, the coverage data (with its per-test contexts) and the
+stored durations are left as after any run.
+
+THE RUNNERS' PYTHON IS NOT THIS ONE'S. A test that passes on one and fails on the
+other is a real difference, reported as whatever the machine that ran it found.
+``smart-test-remote compare A.xml B.xml`` lists the tests whose outcome differs between
+two junit reports (one run with ``--remote``, one with ``--local``). Coverage is
+measured where a test ran and judged here.
+
+SETTINGS, in THIS CLONE's git configuration and nowhere else (``git config --local
+smart-test.<name> <value>``; worktrees of the clone share it). Not the environment and
+not the user's global configuration: a test's throwaway repository must never find
+them.
+
+=================  ======================================================================
+``remote``         the runners' repository, a remote's name or a URL; unset means no
+                   remote runs at all
+``remoteId``       this machine's pusher id there
+``shards``         shards at most (default 4)
+``remoteSeconds``  go remote at this many estimated local seconds or more (default 180)
+``claimWait``      seconds to wait for claims (default 60)
+``resultWait``     seconds to wait for a claimed shard's result (default: 900, and four
+                   times what the shard is estimated to take here)
+=================  ======================================================================
+
+``--local`` and ``--remote`` on smart-test's command line override the threshold; the
+second fails where it would have run anything here.
+
+The estimate is the stored duration of every test of the selected files
+(``scripts/test-leaderboard``'s store), divided by this machine's processors: what the
+run would take here. A file with no stored duration counts for nothing, so a selection
+nothing is known about is run here.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+DECLINED, REFUSED = 90, 91
+TARGETS, JUNIT = "@TARGETS@", "@JUNIT@"
+#: Where a runner's container has the checkout: the prefix of the paths in its
+#: coverage data.
+RUNNER_SRC = "/work/src"
+_NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+#: What a runner accepts as a test file (``hglab.runner.TEST_FILE``; a test holds the
+#: two together).
+TEST_FILE = re.compile(rf"(?:tests|packages/{_NAME}/tests)(?:/{_NAME})*/{_NAME}\.py\Z")
+TIMINGS = Path.home() / "hypergumbo_lab_notebook" / "test_timings.json"
+#: smart-test's own pytest arguments, of which a runner has its equivalent: options
+#: that take their value as the next argument, plugins it loads, ``--name=value`` forms.
+OWN_WITH_VALUE = ("-n",)
+OWN_PLUGINS = ("pytest_fail_grace", "pytest_statement_deselect", "pytest_source_reads",
+               "pytest_run_outcome")
+OWN_PREFIXES = ("--dist=", "--fail-grace=", "--statement-deselect=", "--source-reads-dir=",
+                "--source-reads-hash-only=", "--source-reads-flush=", "--run-outcome=",
+                "--rootdir=", "--cov-context=", "--cov=", "--cov-report=", "--cov-config=",
+                "--junit-xml=", "--tb=")
+#: Of those, what a shard run here is NOT given: it would write one run's outcome file
+#: per shard, and report coverage per shard. The merged run reports once.
+NOT_PER_SHARD = ("--run-outcome=", "--cov-report=")
+GIT_SECONDS = 120.0
+
+
+class Unavailable(Exception):
+    """The run cannot be had remotely; the message says why, in one line."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    remote: str
+    pusher: str
+    shards: int = 4
+    threshold: float = 180.0
+    claim_wait: float = 60.0
+    #: ``0``: from the estimate (see :meth:`Run.result_wait`).
+    result_wait: float = 0.0
+    poll: float = 2.0
+
+
+@dataclass
+class Shard:
+    index: int
+    files: list[str]
+    #: Where it ran: a runner's name, or ``"here"``.
+    where: str = ""
+    why_here: str = ""
+    exit: int | None = None
+    python: str = ""
+    junit: Path | None = None
+    coverage: Path | None = None
+    log: Path | None = None
+
+
+def _git(repo: Path, *args: str, env: dict[str, str], stdin: str | None = None,
+         limit: float = GIT_SECONDS) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(  # noqa: S603 -- git on PATH; the arguments are ours
+            ["git", "-C", str(repo), *args], input=stdin, capture_output=True,  # noqa: S607
+            text=True, check=False, timeout=limit, env={**env, "GIT_TERMINAL_PROMPT": "0"})
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", "no answer in time")
+
+
+def read_settings(repo: Path, env: dict[str, str]) -> Settings | None:
+    """This clone's settings, or ``None`` when it names no remote."""
+    def value(name: str) -> str:
+        return _git(repo, "config", "--local", "--get", f"smart-test.{name}",
+                    env=env).stdout.strip()
+
+    def number(name: str, default: float) -> float:
+        try:
+            got = float(value(name) or default)
+        except ValueError:
+            return default
+        return got if got > 0 else default
+
+    remote, pusher = value("remote"), value("remoteId")
+    if not remote:
+        return None
+    if not re.fullmatch(_NAME, pusher):
+        raise Unavailable("git config smart-test.remoteId (this machine's pusher id on "
+                          "the runners' repository) is not set")
+    return Settings(remote=remote, pusher=pusher, shards=max(1, int(number("shards", 4))),
+                    threshold=number("remoteSeconds", 180.0),
+                    claim_wait=number("claimWait", 60.0),
+                    result_wait=number("resultWait", 0.0), poll=number("poll", 2.0))
+
+
+# ── what may be sent, and how it is split ───────────────────────────────────
+
+@dataclass
+class Command:
+    """smart-test's pytest command, read for what a runner can stand in for."""
+    #: Up to and including ``pytest``.
+    prefix: list[str]
+    #: What a shard run here is given, with :data:`TARGETS` and :data:`JUNIT` in place.
+    kept: list[str]
+    #: Test files named as arguments (an explicit run), in order.
+    files: list[str]
+    #: Arguments a runner has no equivalent of.
+    foreign: list[str]
+    #: The file of tests the by-statement selector left out, or ``""``.
+    deselect: str = ""
+    #: The run would have printed a coverage table.
+    report: bool = True
+    cov_config: str = ""
+
+
+def read_command(local: list[str], repo: Path) -> Command | None:
+    """``local`` sorted into what is smart-test's own, what is a test file and what is
+    neither; ``None`` when it is not a pytest command."""
+    if "pytest" not in local:
+        return None
+    at = local.index("pytest")
+    command = Command(prefix=local[:at + 1], kept=[], files=[], foreign=[])
+    arguments = local[at + 1:]
+    index = 0
+    while index < len(arguments):
+        arg = arguments[index]
+        pair = arguments[index:index + 2]
+        index += 1
+        if arg in OWN_WITH_VALUE and len(pair) == 2:
+            command.kept += pair
+            index += 1
+        elif arg == "-p" and len(pair) == 2 and pair[1] in OWN_PLUGINS:
+            if pair[1] != "pytest_run_outcome":
+                command.kept += pair
+            index += 1
+        elif arg == TARGETS or arg.startswith(OWN_PREFIXES):
+            if arg == "--cov-report=":
+                command.report = False
+            if arg.startswith("--statement-deselect="):
+                command.deselect = arg.split("=", 1)[1]
+            if arg.startswith("--cov-config="):
+                command.cov_config = arg.split("=", 1)[1]
+            if not arg.startswith(NOT_PER_SHARD):
+                command.kept.append(arg)
+        elif TEST_FILE.match(arg) and (repo / arg).is_file():
+            command.files.append(arg)
+        else:
+            command.foreign.append(arg)
+            command.kept.append(arg)
+    if TARGETS not in command.kept:
+        command.kept.insert(0, TARGETS)
+    command.kept.append("--cov-report=")
+    return command
+
+
+def durations(files: list[str], timings: Path) -> dict[str, float]:
+    """``{file: seconds}``: the last stored duration of every test of each file."""
+    try:
+        stored = json.loads(timings.read_text())
+    except (OSError, ValueError):
+        return {}
+    wanted = set(files)
+    found: dict[str, float] = {}
+    for test, record in stored.items():
+        path = test.split("::", 1)[0]
+        if path in wanted:
+            try:
+                found[path] = found.get(path, 0.0) + float(record["runs"][-1]["seconds"])
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+    return found
+
+
+def split(files: list[str], seconds: dict[str, float], shards: int) -> list[list[str]]:
+    """``files`` in at most ``shards`` groups of about equal stored duration: longest
+    first, each to the group that is lightest so far. A file with no stored duration
+    counts as the mean of those that have one, so unknown files spread out."""
+    known = [seconds[f] for f in files if seconds.get(f)]
+    mean = sum(known) / len(known) if known else 1.0
+    groups: list[tuple[float, list[str]]] = [(0.0, []) for _ in range(max(1, min(shards, len(files))))]
+    for name in sorted(files, key=lambda f: (-(seconds.get(f) or mean), f)):
+        lightest = min(range(len(groups)), key=lambda i: (groups[i][0], i))
+        weight, members = groups[lightest]
+        groups[lightest] = (weight + (seconds.get(name) or mean), [*members, name])
+    return [members for _weight, members in groups if members]
+
+
+def scratch_commit(repo: Path, env: dict[str, str]) -> str:
+    """The work in progress as a commit: HEAD's tree with every change and every new
+    file that is not ignored. The index and the working tree are not touched."""
+    with tempfile.TemporaryDirectory() as scratch:
+        own = {**env, "GIT_INDEX_FILE": str(Path(scratch) / "index"),
+               "GIT_AUTHOR_NAME": "smart-test", "GIT_AUTHOR_EMAIL": "smart-test@localhost.invalid",
+               "GIT_COMMITTER_NAME": "smart-test",
+               "GIT_COMMITTER_EMAIL": "smart-test@localhost.invalid"}
+        for command in (["read-tree", "HEAD"], ["add", "--all"], ["write-tree"]):
+            done = _git(repo, *command, env=own)
+            if done.returncode != 0:
+                raise Unavailable(f"the work in progress could not be committed "
+                                  f"(git {command[0]}: {done.stderr.strip()[:200]})")
+        made = _git(repo, "commit-tree", done.stdout.strip(), "-p", "HEAD", "-m",
+                    "smart-test: work in progress", env=own)
+        if made.returncode != 0:
+            raise Unavailable(f"the work in progress could not be committed "
+                              f"({made.stderr.strip()[:200]})")
+        return made.stdout.strip()
+
+
+# ── merging what the shards left ────────────────────────────────────────────
+
+def coverage_command(env: dict[str, str]) -> list[str]:
+    """``coverage`` as smart-test runs it (the one on PATH), or this interpreter's."""
+    found = shutil.which("coverage", path=env.get("PATH"))
+    return [found] if found else [sys.executable, "-m", "coverage"]
+
+
+def is_coverage_data(path: Path) -> bool:
+    try:
+        with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as data:
+            data.execute("select version from coverage_schema").fetchone()
+        return True
+    except sqlite3.Error:
+        return False
+
+
+def merge_junit(reports: list[Path], target: Path) -> dict[str, int]:
+    """One report holding every suite of ``reports``; the totals."""
+    root = ET.Element("testsuites")
+    totals = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+    for report in reports:
+        top = ET.parse(report).getroot()  # noqa: S314 -- our runners' reports, and ours
+        for suite in ([top] if top.tag == "testsuite" else top.iter("testsuite")):
+            root.append(suite)
+            for key in totals:
+                totals[key] += int(suite.get(key, 0) or 0)
+    ET.ElementTree(root).write(target, encoding="utf-8", xml_declaration=True)
+    return totals
+
+
+def merge_coverage(files: list[Path], target: Path, repo: Path, env: dict[str, str]) -> str:
+    """Combine the shards' coverage data into ``target``, with a runner's paths read as
+    this checkout's; ``""``, or why it could not be done."""
+    if not files:
+        return ""
+    with tempfile.TemporaryDirectory() as scratch:
+        rc = Path(scratch) / "combine.rc"
+        rc.write_text(f"[paths]\nsource =\n    {repo}\n    {RUNNER_SRC}\n")
+        copies = []
+        for number, data in enumerate(files):
+            copy = Path(scratch) / f".coverage.shard{number}"
+            shutil.copyfile(data, copy)
+            copies.append(str(copy))
+        target.unlink(missing_ok=True)
+        done = subprocess.run(  # noqa: S603 -- coverage, on files this run made or checked
+            [*coverage_command(env), "combine", f"--rcfile={rc}", f"--data-file={target}",
+             *copies], cwd=repo, env=env, capture_output=True, text=True, check=False)
+        return "" if done.returncode == 0 else (
+            (done.stderr or done.stdout).strip()[-300:] or f"coverage combine ended {done.returncode}")
+
+
+def result_line(totals: dict[str, int], seconds: float) -> str:
+    """The last line of the merged log, in pytest's own form: smart-test reads it."""
+    passed = totals["tests"] - totals["failures"] - totals["errors"] - totals["skipped"]
+    parts = [f"{count} {word}" for count, word in (
+        (totals["failures"], "failed"), (passed, "passed"), (totals["skipped"], "skipped"),
+        (totals["errors"], "errors")) if count]
+    return f"===== {', '.join(parts) or 'no tests ran'} in {seconds:.2f}s ====="
+
+
+def compare(first: Path, second: Path) -> list[str]:
+    """The tests whose outcome differs between two reports, one line each."""
+    def outcomes(report: Path) -> dict[str, str]:
+        found = {}
+        for case in ET.parse(report).getroot().iter("testcase"):  # noqa: S314 -- ours
+            name = f"{case.get('classname', '')}::{case.get('name', '')}"
+            found[name] = next((child.tag for child in case
+                                if child.tag in ("failure", "error", "skipped")), "passed")
+        return found
+
+    one, two = outcomes(first), outcomes(second)
+    return [f"{name}: {one.get(name, 'not run')} / {two.get(name, 'not run')}"
+            for name in sorted(set(one) | set(two)) if one.get(name) != two.get(name)]
+
+
+# ── the run ─────────────────────────────────────────────────────────────────
+
+class Run:
+    def __init__(self, repo: Path, settings: Settings, command: Command, env: dict[str, str],
+                 forced: bool, sleep: Callable[[float], None], out: Any) -> None:
+        self.repo, self.settings, self.command, self.env = repo, settings, command, env
+        self.forced, self.sleep, self.out = forced, sleep, out
+        self.name = f"{int(time.time())}-{secrets.token_hex(4)}"
+        self.space = f"{settings.pusher}/{self.name}"
+        self.work = Path(tempfile.mkdtemp(prefix="smart-test-remote-"))
+
+    def say(self, text: str) -> None:
+        print(f"smart-test: {text}", file=self.out, flush=True)
+
+    def refs(self) -> dict[str, str] | None:
+        done = _git(self.repo, "ls-remote", self.settings.remote,
+                    f"refs/claims/{self.space}/*", f"refs/results/{self.space}/*", env=self.env)
+        if done.returncode != 0:
+            return None
+        return {name: sha for sha, _, name in
+                (line.partition("\t") for line in done.stdout.split("\n")) if name}
+
+    def push(self, *refspecs: str) -> subprocess.CompletedProcess[str]:
+        return _git(self.repo, "push", "--quiet", self.settings.remote, *refspecs, env=self.env)
+
+    def withdraw(self) -> None:
+        self.push(f":refs/jobs/{self.space}")
+
+    def here(self, shard: Shard, why: str) -> None:
+        """Run a shard on this machine, with the command smart-test would have run."""
+        if self.forced:
+            raise Unavailable(f"shard {shard.index + 1}: {why}")
+        self.say(f"shard {shard.index + 1} of the remote run is run here: {why}")
+        shard.where, shard.why_here = "here", why
+        shard.junit = self.work / f"junit-{shard.index}.xml"
+        shard.coverage = self.work / f"coverage-{shard.index}.db"
+        shard.log = self.work / f"log-{shard.index}.txt"
+        command = list(self.command.prefix)
+        for arg in self.command.kept:
+            if arg == TARGETS:
+                command += shard.files
+            else:
+                command.append(arg.replace(JUNIT, str(shard.junit)))
+        with shard.log.open("wb") as handle:
+            shard.exit = subprocess.run(  # noqa: S603 -- smart-test's own pytest command
+                command, cwd=self.repo, stdout=handle, stderr=subprocess.STDOUT, check=False,
+                env={**self.env, "COVERAGE_FILE": str(shard.coverage)}).returncode
+
+    def take(self, shard: Shard, commit: str) -> str:
+        """Fetch a shard's result and keep its files; ``""``, or why it is no result."""
+        ref = f"refs/results/{self.space}/{shard.index}"
+        local = f"refs/smart-test-remote/{self.name}/{shard.index}"
+        if _git(self.repo, "fetch", "--quiet", "--no-tags", self.settings.remote,
+                f"+{ref}:{local}", env=self.env).returncode != 0:
+            return "its result could not be fetched"
+        try:
+            def blob(name: str, to: Path | None = None) -> bytes:
+                done = subprocess.run(  # noqa: S603 -- git on PATH; the arguments are ours
+                    ["git", "-C", str(self.repo), "cat-file", "blob", f"{local}:{name}"],  # noqa: S607
+                    capture_output=True, check=True, env=self.env)
+                if to is not None:
+                    to.write_bytes(done.stdout)
+                return done.stdout
+
+            result = json.loads(blob("result.json"))
+            shard.log = self.work / f"log-{shard.index}.txt"
+            try:
+                blob("log.txt", shard.log)
+            except subprocess.CalledProcessError:
+                shard.log.write_text("")
+            if result.get("machine_failure"):
+                return f"its runner ({result.get('machine', '?')}) could not run it: " \
+                       f"{str(result['machine_failure'])[:300]}"
+            if result.get("commit") != commit:
+                return "its runner answered for another commit"
+            if result.get("exit") not in (0, 1):
+                return f"its runner reported an ending that is no verdict ({result.get('exit')})"
+            shard.junit = self.work / f"junit-{shard.index}.xml"
+            shard.coverage = self.work / f"coverage-{shard.index}.db"
+            blob("junit.xml", shard.junit)
+            blob("coverage.db", shard.coverage)
+            ET.parse(shard.junit)  # noqa: S314 -- our runners' report: read, or not a result
+            if not is_coverage_data(shard.coverage):
+                return "its result is not one this version reads"
+            shard.exit, shard.where = int(result["exit"]), str(result.get("machine") or "a runner")
+            shard.python = str(result.get("python", ""))
+            return ""
+        except (subprocess.CalledProcessError, ValueError, KeyError, TypeError, ET.ParseError):
+            return "its result is not one this version reads"
+        finally:
+            _git(self.repo, "update-ref", "-d", local, env=self.env)
+
+    def go(self, files: list[str], deselect: list[str], seconds: dict[str, float]) -> list[Shard]:
+        """Send the run, wait, and run here whatever no runner ran; the shards, each
+        with what it left. :class:`Unavailable` when nothing can be sent at all (or,
+        forced, when any part of it would have to be run here)."""
+        shards = [Shard(i, group) for i, group in
+                  enumerate(split(files, seconds, self.settings.shards))]
+        commit = scratch_commit(self.repo, self.env)
+        job = _git(self.repo, "hash-object", "-w", "--stdin", env=self.env, stdin=json.dumps(
+            {"shards": [s.files for s in shards], "deselect": deselect}, sort_keys=True) + "\n")
+        if job.returncode != 0:
+            raise Unavailable("the job could not be written "
+                              f"({job.stderr.strip()[:200]})")
+        pushed = self.push(f"{commit}:refs/scratch/{self.space}",
+                           f"{job.stdout.strip()}:refs/jobs/{self.space}")
+        if pushed.returncode != 0:
+            self.push(f":refs/scratch/{self.space}")
+            said = (pushed.stderr.strip().splitlines() or ["no answer"])[-1][:200]
+            raise Unavailable(f"the runners' repository did not take the job ({said})")
+        try:
+            claimed = self._wait_for_claims(shards)
+            if not claimed:
+                raise Unavailable(f"no runner claimed a shard within "
+                                  f"{self.settings.claim_wait:.0f} s")
+            for shard in shards:
+                if shard.index not in claimed:
+                    self.here(shard, f"no runner claimed it within "
+                                     f"{self.settings.claim_wait:.0f} s")
+            self._wait_for_results([s for s in shards if s.index in claimed], commit, seconds)
+        finally:
+            self.withdraw()
+            self.push(f":refs/scratch/{self.space}")
+        return shards
+
+    def _wait_for_claims(self, shards: list[Shard]) -> set[int]:
+        def claimed_now() -> set[int] | None:
+            refs = self.refs()
+            if refs is None:
+                return None
+            return {s.index for s in shards if f"refs/claims/{self.space}/{s.index}" in refs}
+
+        deadline = time.monotonic() + self.settings.claim_wait
+        while True:
+            claimed = claimed_now()
+            if claimed is not None and len(claimed) == len(shards):
+                return claimed
+            if time.monotonic() >= deadline:
+                break
+            self.sleep(self.settings.poll)
+        # The job is withdrawn BEFORE the claims are read for the last time: a runner
+        # that claims after this does not run (it checks the job is still there), and
+        # one whose claim landed just before is seen.
+        self.withdraw()
+        return claimed_now() or set()
+
+    def result_wait(self, shards: list[Shard], seconds: dict[str, float]) -> float:
+        """How long a claimed shard is waited for: the setting, or 900 s (an environment
+        may have to be prepared first) and four times what the longest of them is
+        estimated to take here."""
+        if self.settings.result_wait > 0:
+            return self.settings.result_wait
+        longest = max((sum(seconds.get(f, 0.0) for f in s.files) for s in shards), default=0.0)
+        return 900.0 + 4.0 * longest / max(1, os.cpu_count() or 1)
+
+    def _wait_for_results(self, waiting: list[Shard], commit: str,
+                          seconds: dict[str, float]) -> None:
+        wait = self.result_wait(waiting, seconds)
+        deadline = time.monotonic() + wait
+        while waiting:
+            refs = self.refs() or {}
+            for shard in list(waiting):
+                if f"refs/results/{self.space}/{shard.index}" in refs:
+                    waiting.remove(shard)
+                    why = self.take(shard, commit)
+                    if why:
+                        self.here(shard, why)
+            if waiting and time.monotonic() >= deadline:
+                for shard in waiting:
+                    self.here(shard, f"its runner did not answer within {wait:.0f} s")
+                return
+            if waiting:
+                self.sleep(self.settings.poll)
+
+    def table(self, coverage: Path) -> str:
+        """The coverage table pytest would have printed, of the merged data."""
+        rc = [f"--rcfile={self.command.cov_config}"] if self.command.cov_config else []
+        done = subprocess.run(  # noqa: S603 -- coverage, on the file this run made
+            [*coverage_command(self.env), "report", f"--data-file={coverage}", *rc,
+             "--show-missing"], cwd=self.repo, env=self.env, capture_output=True, text=True,
+            check=False)
+        return done.stdout
+
+    def finish(self, shards: list[Shard], junit: Path, log: Path, coverage: Path,
+               started: float) -> int:
+        """Merge what the shards left into smart-test's files; the run's verdict."""
+        totals = merge_junit([s.junit for s in shards if s.junit and s.junit.is_file()], junit)
+        problem = merge_coverage([s.coverage for s in shards
+                                  if s.coverage and s.coverage.is_file()], coverage, self.repo,
+                                 self.env)
+        with log.open("w", encoding="utf-8", errors="replace") as handle:
+            for shard in shards:
+                handle.write(f"\n##### shard {shard.index + 1} of {len(shards)} "
+                             f"({len(shard.files)} files) on {shard.where}"
+                             f"{' ' + shard.python if shard.python else ''} #####\n")
+                if shard.log and shard.log.is_file():
+                    handle.write(shard.log.read_text(encoding="utf-8", errors="replace"))
+            if problem:
+                handle.write(f"\nERROR: the shards' coverage data could not be combined: "
+                             f"{problem}\n")
+            elif self.command.report and coverage.is_file():
+                handle.write("\n" + self.table(coverage))
+            handle.write("\n" + result_line(totals, time.time() - started) + "\n")
+        runners = sorted({s.where for s in shards if s.where != "here"})
+        pythons = sorted({s.python for s in shards if s.python})
+        self.say(f"{len(shards)} shard(s): {len(shards) - sum(s.where == 'here' for s in shards)} "
+                 f"on runners ({', '.join(runners) or 'none'}"
+                 f"{'; ' + ', '.join(pythons) if pythons else ''}), "
+                 f"{sum(s.where == 'here' for s in shards)} here")
+        codes = [s.exit for s in shards]
+        if problem:
+            return 3
+        for code in codes:
+            if code not in (0, 1, 5):
+                return int(code or 3)
+        if 1 in codes or totals["failures"] or totals["errors"]:
+            return 1
+        return 5 if totals["tests"] == 0 else 0
+
+
+def run(argv: list[str], *, env: dict[str, str] | None = None,
+        sleep: Callable[[float], None] = time.sleep, out: Any = None,
+        timings: Path | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="smart-test-remote run")
+    parser.add_argument("--repo-root", type=Path, required=True)
+    parser.add_argument("--mode", choices=("auto", "remote"), default="auto")
+    parser.add_argument("--junit", type=Path, required=True)
+    parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--coverage", type=Path, required=True)
+    parser.add_argument("--targets-file", type=Path)
+    parser.add_argument("local", nargs=argparse.REMAINDER)
+    args = parser.parse_args(argv)
+    env = dict(os.environ if env is None else env)
+    out = sys.stdout if out is None else out
+    forced = args.mode == "remote"
+    started = time.time()
+
+    def decline(why: str, *, said: bool = True) -> int:
+        if forced:
+            print(f"smart-test: --remote: {why}", file=out, flush=True)
+            return REFUSED
+        if said:
+            print(f"smart-test: run here, not on runners: {why}", file=out, flush=True)
+        return DECLINED
+
+    try:
+        settings = read_settings(args.repo_root, env)
+    except Unavailable as problem:
+        return decline(str(problem))
+    if settings is None:
+        return decline("no remote is configured (git config --local smart-test.remote)",
+                       said=False)
+    command = read_command(args.local[1:] if args.local[:1] == ["--"] else args.local,
+                           args.repo_root)
+    if command is None:
+        return decline("the local command was not given")
+    selected = args.targets_file.read_text().split() if args.targets_file else []
+    files = list(dict.fromkeys(selected + command.files))
+    seconds = durations(files, TIMINGS if timings is None else timings)
+    estimate = sum(seconds.values()) / max(1, os.cpu_count() or 1)
+    if not forced and estimate < settings.threshold:
+        return DECLINED
+    not_files = [f for f in files
+                 if not TEST_FILE.match(f) or not (args.repo_root / f).is_file()]
+    if not files or not_files:
+        return decline("the selection is not a list of test files"
+                       + (f" ({not_files[0]})" if not_files else ""))
+    if command.foreign:
+        return decline("runners are not sent pytest arguments "
+                       f"({' '.join(command.foreign[:4])})")
+    deselect: list[str] = []
+    if command.deselect:
+        try:
+            deselect = [line for line in Path(command.deselect).read_text().splitlines() if line]
+        except OSError:
+            return decline("the list of tests left out could not be read")
+    attempt = Run(args.repo_root, settings, command, env, forced, sleep, out)
+    try:
+        attempt.say(f"{len(files)} test files, about {estimate:.0f} s here: asking the runners")
+        shards = attempt.go(files, deselect, seconds)
+        return attempt.finish(shards, args.junit, args.log, args.coverage, started)
+    except Unavailable as problem:
+        return decline(str(problem))
+    finally:
+        shutil.rmtree(attempt.work, ignore_errors=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["run"]:
+        return run(argv[1:])
+    if argv[:1] == ["compare"] and len(argv) == 3:
+        differing = compare(Path(argv[1]), Path(argv[2]))
+        for line in differing:
+            print(line)
+        print(f"{len(differing)} test(s) differ")
+        return 1 if differing else 0
+    print("usage: smart-test-remote run ... | smart-test-remote compare A.xml B.xml",
+          file=sys.stderr)
+    return 2

@@ -6,7 +6,7 @@
 ``tests/_homelab_harness.py``, with its real hooks: the runner fetches and pushes with
 real git, as the pusher ``runner-1``, so every claim and result goes through the guard.
 
-Docker is a stand-in (:data:`FAKE_DOCKER`): it records how it was called and leaves
+Docker is a stand-in (the harness's ``FAKE_DOCKER``): it records how it was called and leaves
 what a test container would leave. What a real container does with ``shard-run`` is
 not shown here; what the RUNNER hands it, and what the runner makes of its ending, is.
 For a worker's job the pipeline run is the harness's stand-in, and the worker is the
@@ -49,7 +49,7 @@ from typing import Any
 
 import pytest
 import yaml
-from _homelab_harness import HOMELAB, REPO_ROOT, Clone, Lab, make_lab
+from _homelab_harness import HOMELAB, REPO_ROOT, Clone, Lab, Rig, make_lab
 from hglab import cachepub, gitio, runner, worker
 from hglab.config import ConfigError
 
@@ -69,90 +69,6 @@ TREE = {".woodpecker/woodpecker.yml": PIPELINE, "pyproject.toml": "[project]\nna
         "packages/core/pyproject.toml": "[project]\nname='core'\n",
         "tests/test_a.py": "def test_a(): pass\n", "tests/test_b.py": "def test_b(): pass\n",
         "packages/core/tests/test_c.py": "def test_c(): pass\n"}
-
-FAKE_DOCKER = r'''#!/usr/bin/env python3
-import json, subprocess, sys
-from pathlib import Path
-
-here = Path(__file__).resolve().parent
-plan_file = here / "docker-plan.json"
-plan = json.loads(plan_file.read_text()) if plan_file.exists() else {}
-argv = sys.argv[1:]
-with (here / "docker.jsonl").open("a") as handle:
-    handle.write(json.dumps(argv) + "\n")
-if argv[:2] == ["image", "inspect"]:
-    name = argv[-1]
-    if "RepoDigests" in argv[argv.index("--format") + 1]:
-        print(json.dumps(plan.get("digests", {}).get(name, [])))
-    else:
-        print(plan.get("image_id", "sha256:image-one"))
-    sys.exit(0)
-if argv[0] == "pull":
-    sys.exit(plan.get("pull_exit", 0))
-if argv[0] in ("tag", "rm"):
-    sys.exit(0)
-assert argv[0] == "run", argv
-mounts = {}
-for index, arg in enumerate(argv):
-    if arg == "-v":
-        host, inside, *mode = argv[index + 1].split(":")
-        mounts[inside] = (Path(host), mode)
-mode, out, env = argv[-1], mounts["/out"][0], mounts["/env"][0]
-print(f"stand-in docker: {mode}")
-if mode == "prepare":
-    code = plan.get("prepare_exit", 0)
-    if code == 0:
-        (env / "python.txt").write_text("Python 3.11.9\n")
-    sys.exit(code)
-files = (out / "files.txt").read_text().split()
-head = subprocess.run(["git", "-C", str(mounts["/work/src"][0]), "rev-parse", "HEAD"],
-                      capture_output=True, text=True).stdout.strip()
-with (here / "seen.jsonl").open("a") as handle:
-    handle.write(json.dumps({"head": head, "files": files,
-                             "deselect": (out / "deselect.txt").read_text(),
-                             "install": (out / "install.sh").read_text()}) + "\n")
-if plan.get("junit", True):
-    (out / "junit.xml").write_text("<testsuites>" + " ".join(files) + "</testsuites>\n")
-(out / "coverage.db").write_bytes(b"coverage of " + " ".join(files).encode())
-print("x" * plan.get("chatter", 0))
-sys.exit(plan.get("test_exit", 0))
-'''
-
-
-class Rig:
-    """One runner: its settings, its stand-in Docker, and what that Docker saw."""
-
-    def __init__(self, lab: Lab, tmp: Path, name: str = "runner-1", **settings: Any) -> None:
-        self.lab, self.dir = lab, tmp / name
-        self.dir.mkdir()
-        self.docker = self.dir / "docker"
-        self.docker.write_text(FAKE_DOCKER)
-        self.docker.chmod(0o755)
-        self.values: dict[str, Any] = {
-            "remote": str(lab.bare), "work_dir": str(self.dir / "work"),
-            "cache_dir": str(self.dir / "cache"), "machine": name,
-            "docker": str(self.docker), "git_seconds": 60,
-            "run_command": [sys.executable, str(lab.stubs / "run.py")], **settings}
-
-    def settings(self, **more: Any) -> runner.Settings:
-        return runner.settings_from({**self.values, **more})
-
-    def plan(self, **plan: Any) -> None:
-        (self.dir / "docker-plan.json").write_text(json.dumps(plan))
-
-    def _lines(self, name: str) -> list[Any]:
-        path = self.dir / name
-        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-
-    def calls(self, verb: str = "run") -> list[list[str]]:
-        return [argv for argv in self._lines("docker.jsonl") if argv[0] == verb]
-
-    def seen(self) -> list[dict[str, Any]]:
-        return self._lines("seen.jsonl")
-
-    def once(self, **more: Any) -> str:
-        return runner.once(self.settings(**more))
-
 
 @pytest.fixture
 def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Lab:
@@ -326,7 +242,7 @@ def test_a_job_withdrawn_as_it_was_claimed_is_not_run(lab: Lab, agent: Clone, ri
                                                       monkeypatch: pytest.MonkeyPatch) -> None:
     """Whoever pushed a job deletes it when it stops waiting for claims, and runs the
     unclaimed shards itself. A runner whose claim landed a moment later must not run
-    the shard a second time."""
+    the shard a second time, and says so."""
     _job(agent, "agent-a", "j1", {"shards": [["tests/test_a.py"]]})
     real = runner.claim
 
@@ -337,8 +253,10 @@ def test_a_job_withdrawn_as_it_was_claimed_is_not_run(lab: Lab, agent: Clone, ri
 
     monkeypatch.setattr(runner, "claim", claim_then_withdrawn)
     assert rig.once() == "agent-a/j1 shard 0 was withdrawn: not run"
-    assert rig.calls() == [] and "refs/results/agent-a/j1/0" not in lab.refs()
+    assert rig.calls() == [], "nothing was started"
     assert "refs/claims/agent-a/j1/0" in lab.refs()
+    assert _result(lab, "agent-a/j1")["machine_failure"] == runner.WITHDRAWN, (
+        "whoever saw the claim is told at once, and does not wait on it")
 
 
 def test_a_container_is_named_and_removed_whatever_became_of_it(lab: Lab, agent: Clone,

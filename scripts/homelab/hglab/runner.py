@@ -97,6 +97,10 @@ INSTALL_LINE = re.compile(r"pip install [A-Za-z0-9 _.,=~\[\]\"/-]{1,2000}\Z")
 _STEP = re.compile(r"^  - name: (\S+)\s*$")
 
 
+#: What a runner answers when the job was gone by the time its claim had landed.
+WITHDRAWN = "the job was withdrawn before this shard was started"
+
+
 class Refused(Exception):
     """The job asks for something a runner does not do."""
 
@@ -607,8 +611,12 @@ def once(settings: Settings) -> str:
                 continue        # another runner got it, or the job is gone
             still = _git(settings, "ls-remote", settings.remote, job_ref)
             if still.returncode == 0 and not still.stdout.strip():
-                # Whoever pushed it stopped waiting between the look and the claim,
-                # and is running this shard itself.
+                # Whoever pushed it stopped waiting between the look and the claim.
+                # It may have seen this claim all the same, and be waiting on it: it
+                # is told, so it runs the shard itself now and not when its wait ends.
+                push_result(settings, space, name, shard, {"result.json": json.dumps({
+                    "exit": 1, "machine": settings.machine, "shard": shard,
+                    "machine_failure": WITHDRAWN}, sort_keys=True) + "\n"})
                 log(settings, state="withdrawn", job=f"{space}/{name}", shard=shard)
                 return f"{space}/{name} shard {shard} was withdrawn: not run"
             work: Path | None = None
