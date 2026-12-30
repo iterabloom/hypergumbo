@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The homelab repository's hooks, worker and cleanup: the modules they share.
 
-The scripts beside this package (``pre-receive``, ``post-receive``, ``worker``,
+The scripts beside this package (``pre-receive``, ``post-receive``, ``worker``, ``sync``,
 ``cleanup``, ``run-exec``, ``publish-cache``) are what the repository's machine
 installs, ``runner`` (with ``shard-run``, which it runs inside a test container) is
 what each machine that runs for it installs, and ``hg-approve`` is what the owner
@@ -19,6 +19,8 @@ Where each rule lives:
 * :mod:`hglab.execrun`     the one ``woodpecker exec`` invocation, and its result
 * :mod:`hglab.approvals`   what an approval is of, when it counts, how it is spent
 * :mod:`hglab.approve`     ``hg-approve``: the owner sees the diff, answers, and pushes
+* :mod:`hglab.sync`        GitHub's trunk catches up with this one, by the same commits
+* :mod:`hglab.forge`       what the sync job asks of GitHub's API, and the token
 * :mod:`hglab.cleanup`     the daily removal of old refs
 * :mod:`hglab.cachepub`    the package cache as a ref: published here, taken by a runner
 * :mod:`hglab.runner`      a machine that claims shares of jobs, runs them, and answers
