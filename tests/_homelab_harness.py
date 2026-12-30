@@ -71,6 +71,10 @@ opt = {own[i]: own[i + 1] for i in range(0, len(own), 2)}
 plan = json.loads((here / "plan.json").read_text())
 branch = rest[rest.index("--commit-refspec") + 1].rsplit(":", 1)[0]
 plan = {**plan, **plan.get("by_branch", {}).get(branch, {})}
+# A plan for one workflow file, chosen by a phrase that file holds.
+for phrase, its_plan in (plan.get("by_pipeline") or {}).items():
+    if phrase in Path(rest[-1]).read_text():
+        plan = {**plan, **its_plan}
 clone = Path(rest[rest.index("--repo-path") + 1])
 
 def git(*args):
@@ -126,6 +130,7 @@ Path(opt["--log"]).write_text(plan.get("log", "the run's log\n"))
 if not plan.get("no_result"):
     Path(opt["--result"]).write_text(json.dumps({
         "exit": plan.get("exit", 0), "steps": plan.get("steps", {}),
+        "machine_failure": plan.get("machine_failure", ""),
         "cli_version": "stub-cli 1", "image_digest": "sha256:stub"}))
 '''
 

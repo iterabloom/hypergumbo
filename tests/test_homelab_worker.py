@@ -27,12 +27,17 @@ What is pinned, by the ending each case must reach:
 * **a branch that changes the pipeline** is not run here, and the pipeline that IS run is
   the trunk's;
 * **a job no runner claims**, or whose runner is lost or reports its machine broken, is
-  run on this machine, and none of those is a red.
+  run on this machine, and none of those is a red;
+* **a path-triggered workflow** the settings name is run after a green main run when the
+  change touches the paths the workflow's own file names on the trunk, and the merge
+  then needs every step that file names to have run and passed. With none named,
+  nothing more is run.
 """
 # covers: scripts/homelab/worker
 # covers: scripts/homelab/run-exec
 # covers: scripts/homelab/hglab/worker.py
 # covers: scripts/homelab/hglab/execrun.py
+# covers: scripts/homelab/hglab/pathflow.py
 
 from __future__ import annotations
 
@@ -1753,3 +1758,213 @@ def test_the_invocation_is_the_one_the_survey_found_necessary(lab: Lab) -> None:
         "--repo-clone-ssh-url", "git@github.com:iterabloom/hypergumbo.git",
         "--env", "CI_REPO=iterabloom/hypergumbo", "--timeout", "2h",
         "--pipeline-changed-files", "a.py,b.py", "/p.yml"]
+
+
+# ── path-triggered workflows ───────────────────────────────────────
+
+FLOW_FILE = ".woodpecker/recording.yml"
+FLOW = ("when:\n  - event: cron\n    cron: weekly\n  - event: pull_request\n    path:\n"
+        "      - backend/**\n      - scripts/check-backend\n"
+        "steps:\n  - name: recording\n    commands:\n      - echo the recording workflow\n")
+BACKEND = {"backend/index.py": "print('changed')\n"}
+
+
+def _trunk_gets(lab: Lab, files: dict[str, str | None]) -> None:
+    """Put files on the trunk as the sync job does: a fetch into the bare repository."""
+    source = lab.clone(None)
+    source.git("checkout", "--quiet", "-B", "dev", "origin/dev")
+    source.commit(files, "the trunk gains a file")
+    lab.bring(source.path, "dev")
+
+
+def _with_the_workflow(lab: Lab, text: str = FLOW, **its_plan: Any) -> None:
+    """The trunk holds a path-triggered workflow, the settings name it, and its runs
+    find what ``its_plan`` says (with nothing said: its one step ran and passed)."""
+    _trunk_gets(lab, {FLOW_FILE: text})
+    lab.set(path_workflows=[FLOW_FILE])
+    lab.plan(by_pipeline={"the recording workflow": {"steps": {"recording": 0}, **its_plan}})
+
+
+def test_a_change_to_a_workflow_s_paths_runs_it_after_the_main_run(lab: Lab,
+                                                                  agent: Clone) -> None:
+    _with_the_workflow(lab)
+    tip = agent.work("feat/backend", BACKEND)
+    (outcome,) = lab.drain()
+    assert outcome.state == "merged", outcome.detail
+    assert lab.dev() == tip
+    main, by_path = lab.runs()
+    assert "the trunk's pipeline" in main["pipeline"]
+    # The file that is run is the trunk's, on the same tip and with the same list.
+    assert by_path["pipeline"].strip() == lab.show(f"refs/heads/dev~1:{FLOW_FILE}")
+    assert by_path["head"] == main["head"] == tip
+    assert _flag(by_path, "--pipeline-changed-files") == ["backend/index.py"]
+    assert by_path["run_id"] != main["run_id"]
+    note = lab.note(tip)
+    assert note is not None and note["steps"] == {"lint": 0, "pytest": 0}
+    assert note["path_workflows"][FLOW_FILE]["steps"] == {"recording": 0}
+    assert lab.result("feat/backend")["path_workflows"][FLOW_FILE]["steps"] == {"recording": 0}
+
+
+def test_a_change_to_none_of_its_paths_does_not_run_it(lab: Lab, agent: Clone) -> None:
+    _with_the_workflow(lab)
+    tip = agent.work("feat/x", CODE)
+    assert lab.states() == ["merged"]
+    (run,) = lab.runs()
+    assert "the trunk's pipeline" in run["pipeline"]
+    note = lab.note(tip)
+    assert note is not None and "path_workflows" not in note
+
+
+def test_with_no_workflow_named_in_the_settings_nothing_more_is_run(lab: Lab,
+                                                                   agent: Clone) -> None:
+    """The default. The trunk holds the file; nobody asked this machine to run it."""
+    _trunk_gets(lab, {FLOW_FILE: FLOW})
+    agent.work("feat/backend", BACKEND)
+    assert lab.states() == ["merged"]
+    assert len(lab.runs()) == 1
+
+
+def test_a_red_workflow_leaves_the_trunk_where_it_was(lab: Lab, agent: Clone) -> None:
+    _with_the_workflow(lab, steps={"recording": 1})
+    before = lab.dev()
+    agent.work("feat/backend", BACKEND)
+    (outcome,) = lab.drain()
+    assert outcome.state == "red"
+    assert outcome.detail == f"{FLOW_FILE}: recording: exit 1"
+    assert lab.dev() == before
+    result = lab.result("feat/backend")
+    assert result["state"] == "red" and result["steps"] == {"lint": 0, "pytest": 0}
+    assert result["path_workflows"][FLOW_FILE]["steps"] == {"recording": 1}
+
+
+@pytest.mark.parametrize(("its_plan", "said"), [
+    ({"steps": {}}, "its step recording did not run: a run that left it out is not a green"),
+    ({"steps": {"other": 0}}, "its step recording did not run"),
+    ({"exit": 3}, "the pipeline tool exited 3"),
+    ({"steps": {"recording": None}}, "recording: started, and its end was not seen"),
+    ({"outcomes": {"recording": "skipped: no network"}},
+     "recording: ended early for want of a network, which no step of this workflow may do"),
+])
+def test_what_makes_a_workflow_s_run_red(lab: Lab, agent: Clone, its_plan: dict[str, Any],
+                                         said: str) -> None:
+    _with_the_workflow(lab, **its_plan)
+    before = lab.dev()
+    agent.work("feat/backend", BACKEND)
+    (outcome,) = lab.drain()
+    assert outcome.state == "red"
+    assert f"{FLOW_FILE}: {said}" in outcome.detail
+    assert lab.dev() == before
+
+
+def test_a_red_main_run_starts_no_workflow(lab: Lab, agent: Clone) -> None:
+    _with_the_workflow(lab)
+    lab.plan(steps={"lint": 0, "pytest": 1},
+             by_pipeline={"the recording workflow": {"steps": {"recording": 0}}})
+    agent.work("feat/backend", BACKEND)
+    (outcome,) = lab.drain()
+    assert outcome.state == "red" and outcome.detail == "pytest: exit 1"
+    assert len(lab.runs()) == 1
+
+
+def test_a_workflow_the_settings_name_and_the_trunk_does_not_hold_is_a_red(
+        lab: Lab, agent: Clone) -> None:
+    """Nobody can say it was satisfied, so nothing is merged past it."""
+    lab.set(path_workflows=[FLOW_FILE])
+    before = lab.dev()
+    agent.work("feat/x", CODE)
+    (outcome,) = lab.drain()
+    assert outcome.state == "red"
+    assert outcome.detail == f"{FLOW_FILE}: the settings name it and dev does not hold it"
+    assert lab.dev() == before and len(lab.runs()) == 1
+
+
+def test_a_workflow_file_the_reader_cannot_follow_is_a_red(lab: Lab, agent: Clone) -> None:
+    _with_the_workflow(lab, FLOW.replace("    path:\n      - backend/**\n      - scripts/check-backend\n",
+                                         "    path: [backend/**]\n"))
+    before = lab.dev()
+    agent.work("feat/x", CODE)
+    (outcome,) = lab.drain()
+    assert outcome.state == "red"
+    assert "its paths or its steps cannot be read (when: " in outcome.detail
+    assert "whether this change starts it is not known" in outcome.detail
+    assert lab.dev() == before and len(lab.runs()) == 1
+
+
+def test_with_no_network_a_due_workflow_is_the_machine_s_failure(lab: Lab,
+                                                               agent: Clone) -> None:
+    """It downloads what it runs. The change was not judged, and no red is recorded."""
+    _with_the_workflow(lab)
+    lab.set(network_check=DOWN)
+    before = lab.dev()
+    agent.work("feat/backend", BACKEND)
+    (outcome,) = lab.drain()
+    assert outcome.state == "machine-failure"
+    assert f"{FLOW_FILE} downloads what it runs and this machine has no network now" in outcome.detail
+    assert "says nothing about the change" in outcome.detail
+    assert lab.dev() == before and len(lab.runs()) == 1
+    assert lab.result("feat/backend")["state"] == "machine-failure"
+    # A change that starts no workflow is merged with no network, as before.
+    lab.clone("agent-b").work("feat/x", CODE)
+    assert lab.states() == ["merged"]
+
+
+def test_once_its_toolchains_are_cached_a_workflow_runs_with_no_network(lab: Lab,
+                                                                        agent: Clone) -> None:
+    _with_the_workflow(lab)
+    lab.set(network_check=DOWN, path_workflows_need_network=False)
+    tip = agent.work("feat/backend", BACKEND)
+    assert lab.states() == ["merged"]
+    main, by_path = lab.runs()
+    assert "HG_CI_NETWORK=none" in _envs(by_path)
+    assert lab.dev() == tip
+
+
+def test_a_machine_that_cannot_run_a_workflow_does_not_judge_the_change(lab: Lab,
+                                                                        agent: Clone) -> None:
+    _with_the_workflow(lab, exit=1, steps={}, machine_failure="docker is not running")
+    before = lab.dev()
+    agent.work("feat/backend", BACKEND)
+    (outcome,) = lab.drain()
+    assert outcome.state == "machine-failure"
+    assert f"{FLOW_FILE}: docker is not running" in outcome.detail
+    assert lab.dev() == before
+    assert lab.result("feat/backend")["state"] == "machine-failure"
+
+
+def test_the_first_workflow_that_is_not_green_stops_the_next(lab: Lab, agent: Clone) -> None:
+    second = ".woodpecker/second.yml"
+    _trunk_gets(lab, {
+        FLOW_FILE: FLOW,
+        second: FLOW.replace("recording", "second-check"),
+    })
+    lab.set(path_workflows=[FLOW_FILE, second])
+    lab.plan(by_pipeline={"the recording workflow": {"steps": {"recording": 0}},
+                          "the second-check workflow": {"steps": {"second-check": 0}}})
+    tip = agent.work("feat/both", BACKEND)
+    assert lab.states() == ["merged"]
+    assert len(lab.runs()) == 3
+    note = lab.note(tip)
+    assert note is not None and sorted(note["path_workflows"]) == [FLOW_FILE, second]
+
+    lab.plan(by_pipeline={"the recording workflow": {"steps": {"recording": 2}},
+                          "the second-check workflow": {"steps": {"second-check": 0}}})
+    lab.clone("agent-b").work("feat/again", {"backend/more.py": "1\n"})
+    (outcome,) = lab.drain()
+    assert outcome.state == "red" and outcome.detail == f"{FLOW_FILE}: recording: exit 2"
+    assert len(lab.runs()) == 5, "the main run and the first workflow, and no third run"
+
+
+def test_a_governed_change_that_starts_a_workflow_waits_with_both_runs_behind_it(
+        lab: Lab, agent: Clone) -> None:
+    _with_the_workflow(lab)
+    tip = agent.work("feat/gov", {**GOVERNED, **BACKEND})
+    (outcome,) = lab.drain()
+    assert outcome.state == "awaiting-approval"
+    assert len(lab.runs()) == 2
+    assert lab.clone("owner").approve(tip).returncode == 0
+    (seen,) = lab.drain()
+    assert seen.state == "approval-seen" and seen.data["merged"] == ["feat/gov"]
+    assert lab.dev() == tip
+    assert len(lab.runs()) == 2, "merged on the runs it had"
+    note = lab.note(tip)
+    assert note is not None and note["path_workflows"][FLOW_FILE]["steps"] == {"recording": 0}
