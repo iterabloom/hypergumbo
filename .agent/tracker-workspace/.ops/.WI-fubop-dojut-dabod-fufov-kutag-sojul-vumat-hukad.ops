@@ -1,0 +1,22 @@
+- op: create  # 78b3
+  at: '2026-12-30T13:38:29Z'  # 78b3
+  by: agent  # 78b3
+  actor: jgstern_agent  # 78b3
+  clock: 1  # 78b3
+  nonce: 78b3  # 78b3
+  data:  # 78b3
+    kind: work_item  # 78b3
+    title: "Rust: a method call with a generic name (flush, write, read, map) on a receiver the syntax analyzer cannot type is no stub, so the rust-analyzer backend's answer for it is lost"  # 78b3
+    status: todo_hard  # 78b3
+    priority: 2  # 78b3
+    parent:  # 78b3
+    tags:  # 78b3
+    - rust  # 78b3
+    - call_graph  # 78b3
+    - analysis_quality  # 78b3
+    isbefore: []  # 78b3
+    duplicate_of: []  # 78b3
+    not_duplicate_of: []  # 78b3
+    pr_ref:  # 78b3
+    description: "REPRO (2026-12-30, dev f6a5466e1; `hypergumbo survey <crate> --backend rust-analyzer` on a committed crate whose src/main.rs is\n\n    use std::io::{self, Write};\n    fn run() {\n        let mut out = io::stdout();\n        out.write_all(b\"x\").unwrap();\n        out.flush().unwrap();\n    }\n    fn main() { run(); }\n\n`out.write_all(..)` at line 5 is the edge `rust:std::io::Write:0-0:write_all` with `attribution.dst_ref: [\"rust_analyzer\"]`: the syntax analyzer wrote a stub with no module and the backend named the owner. `out.flush()` at line 6 is NO edge, with the backend on or off. The same with `out.write(b\"x\")`.\n\nMECHANISM (read in `rust.py`, the branch that writes a method-call stub, and in ADR-0057 section 15.8). The Rust analyzer writes no stub for a method call whose name is one of the language's generic names (`analyzer_disclosure.SUPPRESSED_METHOD_NAMES[\"rust\"]`: `unwrap`, `map`, `iter`, `len`, ... and the eight the coverage result lists as `suppressed_sink_methods`: `flush`, `output`, `read`, `recv`, `send`, `spawn`, `status`, `write`) when the receiver has no type it knows. The backend's answer reaches the map by completing a stub the syntax arm wrote; a call with no stub has nothing to complete. So the one configuration that knows `out` is a `Stdout` cannot say what `out.flush()` or `out.write(..)` runs.\n\nEXTENT: every such name on a receiver the syntax analyzer cannot type: a local bound to a module's function (`io::stdout()`, `io::stdin()`, `env::args()`), to a library's call, to a closure's result. Counted on two trees, syntax arm alone: 22 such calls on ripgrep and 1 on the recorded aardvark-dns crate became no edge when their receiver stopped being mis-typed as a module (2026-12-30). Not counted: how many there are in all on any tree (they were never edges). Not checked: the JavaScript analyzer, which marks such a stub (`stdlib_member_name`) instead of withholding it and is likely unaffected; Go, Java, C#; whether writing the stub only when a backend is on changes the syntax arm's own output.\n\nWITHOUT A BACKEND the suppression's reason stands: the name alone says nothing, and the coverage result discloses the eight sink names per language.\n\nCLOSE WHEN: on the repro with the rust-analyzer backend on, `out.flush()` is an edge that names its owner (`std::io::Write` or `std::io::Stdout`); with no backend the repro's output is what it is today; and the number of Rust calls the backend names on ripgrep is reported before and after."  # 78b3
+    fields: {}  # 78b3
