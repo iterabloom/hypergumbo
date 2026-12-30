@@ -96,6 +96,16 @@ class Config:
         "**/*.py", "**/*.json", "**/*.toml", "scripts/**", ".github/workflows/**",
         ".woodpecker.yml", ".woodpecker/**", "**/*.yml", "**/*.yaml")
     code_exclude: tuple[str, ...] = (".agent/tracker/**", ".agent/tracker-workspace/**")
+    #: Workflow files the worker ALSO runs, each only when a branch changes one of the
+    #: paths the file itself names under ``when:`` (``.woodpecker/scip-java.yml``). Empty,
+    #: the default, means none: the merge is decided by the main pipeline alone. Each
+    #: needs its images on this machine, and whatever its steps download.
+    path_workflows: tuple[str, ...] = ()
+    #: Whether those workflows download as they run. While they do, a branch that
+    #: starts one is not run when the machine has no network (``network_check``), and
+    #: that is the machine's failure, not a red. Set to false once their toolchains are
+    #: pinned and cached on this machine.
+    path_workflows_need_network: bool = True
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -109,7 +119,7 @@ class Config:
 
 _PUSHER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _TUPLES = ("protected", "run_command", "gate_command", "network_check", "code_patterns",
-           "code_exclude")
+           "code_exclude", "path_workflows")
 _PATHS = ("repo", "state_dir", "work_dir")
 
 

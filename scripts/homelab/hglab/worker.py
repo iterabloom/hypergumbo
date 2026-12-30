@@ -31,6 +31,17 @@ WHAT HAPPENS TO A BRANCH (:func:`process_branch`), and the state each ending rec
 8. ``red``: a step failed; or a step started and its end was not seen; or the run was a
    change to code and the pytest step did not run (:func:`judge`). The trunk does not
    move.
+
+   A PATH-TRIGGERED WORKFLOW (``path_workflows`` in the settings; none by default) is
+   run after a green main run, on this machine, when the change touches one of the
+   paths the workflow file names (:func:`run_path_workflows`). The file is the
+   trunk's, as the main pipeline is, and its path list and step names are read from
+   it (:mod:`hglab.pathflow`). The run is green only when every step the file names
+   ran and passed; a file the settings name that the trunk does not hold, or whose
+   shape the reader does not know, is a red, since nobody can then say the workflow
+   was satisfied. While such a workflow downloads as it runs
+   (``path_workflows_need_network``), a machine with no network does not run it, and
+   that is ending 7, not a red.
 9. ``awaiting-approval``: the run was green and the change touches a path ``CODEOWNERS``
    gives an owner. The trunk does not move until the owner has approved this change
    (:mod:`hglab.approvals`). The branch waits; an approval pushed later takes it up again.
@@ -71,7 +82,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import approvals, codeowners, gitio, hooks, jobqueue, pathglob
+from . import approvals, codeowners, gitio, hooks, jobqueue, pathflow, pathglob
 from .config import Config, load, share_state
 from .execrun import RunResult, exec_arguments
 
@@ -224,6 +235,31 @@ def judge(config: Config, result: RunResult, changed: list[str], *, offline: boo
     return problems
 
 
+def judge_path_workflow(name: str, flow: pathflow.PathWorkflow, result: RunResult,
+                        told: dict[str, str]) -> list[str]:
+    """Why this run of a path-triggered workflow is not green; empty when it is.
+
+    Every step the file names must have run and passed: the pipeline tool leaves a
+    step out without a word when a filter of the step does not match, and exits 0.
+    """
+    problems = []
+    if result.exit != 0:
+        problems.append(f"{name}: the pipeline tool exited {result.exit}")
+    for step in flow.steps:
+        if step not in result.steps:
+            problems.append(f"{name}: its step {step} did not run: a run that left it "
+                            "out is not a green")
+    for step, code in sorted(result.steps.items()):
+        if code is None:
+            problems.append(f"{name}: {step}: started, and its end was not seen")
+        elif code != 0:
+            problems.append(f"{name}: {step}: exit {code}")
+    if told:
+        problems.append(f"{name}: {', '.join(sorted(told))}: ended early for want of a "
+                        "network, which no step of this workflow may do")
+    return problems
+
+
 def code_changed(config: Config, changed: list[str]) -> bool:
     """Whether any changed file is one the pytest step is there to test."""
     return any(pathglob.any_match(config.code_patterns, name)
@@ -231,6 +267,70 @@ def code_changed(config: Config, changed: list[str]) -> bool:
 
 
 # ── the run ─────────────────────────────────────────────────────────────────
+
+@dataclass
+class PathRuns:
+    """What the path-triggered workflows a change started came to."""
+
+    #: Why the change is not green by them; empty when it is, or when none was due.
+    problems: list[str] = field(default_factory=list)
+    #: ``{workflow file: {"steps": ..., "log": ...}}`` for each one that ran.
+    ran: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Set when this machine could not run one: the change was not judged.
+    machine_failure: str = ""
+
+
+def due_path_workflows(config: Config, trunk_at: str, changed: list[str],
+                       ) -> tuple[list[tuple[str, pathflow.PathWorkflow]], list[str]]:
+    """The settings' workflow files this change starts, each as the TRUNK holds it, and
+    why any of them could not be asked."""
+    due: list[tuple[str, pathflow.PathWorkflow]] = []
+    problems: list[str] = []
+    for name in config.path_workflows:
+        shown = gitio.run(config.repo, "show", f"{trunk_at}:{name}")
+        if shown.returncode != 0:
+            problems.append(f"{name}: the settings name it and {config.trunk} does not "
+                            "hold it")
+            continue
+        try:
+            flow = pathflow.read(shown.stdout)
+        except pathflow.Unreadable as error:
+            problems.append(f"{name}: its paths or its steps cannot be read ({error}), so "
+                            "whether this change starts it is not known")
+            continue
+        if any(pathglob.any_match(flow.paths, path) for path in changed):
+            due.append((name, flow))
+    return due, problems
+
+
+def run_path_workflows(config: Config, job: int, branch: str, tip: str, trunk_at: str,
+                       changed: list[str]) -> PathRuns:
+    """Run each path-triggered workflow this change starts, on this machine, and judge it.
+
+    Not offered to the runners: they hold the main pipeline's image and cache alone.
+    Stops at the first workflow that is not green, as the main run's own red stops
+    these from starting.
+    """
+    due, problems = due_path_workflows(config, trunk_at, changed)
+    runs = PathRuns(problems=problems)
+    if problems or not due:
+        return runs
+    if config.path_workflows_need_network and network_is_down(config):
+        runs.machine_failure = (f"{due[0][0]} downloads what it runs and this machine has "
+                                "no network now")
+        return runs
+    for name, flow in due:
+        result, told, _offline, log = run_here(config, job, branch, tip, trunk_at, changed,
+                                               pipeline_file=name)
+        if result.machine_failure:
+            runs.machine_failure = f"{name}: {result.machine_failure}"
+            return runs
+        runs.ran[name] = {"steps": result.steps, "log": log}
+        runs.problems = judge_path_workflow(name, flow, result, told)
+        if runs.problems:
+            return runs
+    return runs
+
 
 def network_is_down(config: Config) -> bool:
     """Whether to tell a run it has no network. Not asked means it is not told."""
@@ -331,9 +431,11 @@ def read_outcomes(clone: Path) -> dict[str, str]:
 
 
 def run_here(config: Config, job: int, branch: str, tip: str, trunk_at: str,
-             changed: list[str]) -> tuple[RunResult, dict[str, str], bool, str]:
+             changed: list[str], pipeline_file: str = PIPELINE,
+             ) -> tuple[RunResult, dict[str, str], bool, str]:
     """Run the trunk's pipeline on ``tip`` on this machine; the result, what the steps
     left, whether the run was told it had no network, and where its log is.
+    ``pipeline_file`` names another workflow file of the trunk to run instead.
 
     A plain clone, not a worktree: a worktree's ``.git`` is a file naming a path the
     step containers cannot see. In it ``origin`` is the clone itself, with a local trunk
@@ -357,7 +459,7 @@ def run_here(config: Config, job: int, branch: str, tip: str, trunk_at: str,
     gitio.git(clone, "remote", "set-url", "origin", ".")
     pipeline = work / "pipeline.yml"
     pipeline.write_text(
-        gitio.git(config.repo, "show", f"{trunk_at}:{PIPELINE}") + "\n", encoding="utf-8")
+        gitio.git(config.repo, "show", f"{trunk_at}:{pipeline_file}") + "\n", encoding="utf-8")
     offline = network_is_down(config)
     run_id = secrets.token_hex(8)
     arguments = exec_arguments(config, clone=clone, pipeline=pipeline, tip=tip, branch=branch,
@@ -603,6 +705,16 @@ def branch_ending(config: Config, entry: dict[str, Any]) -> Outcome:
     run = {"steps": result.steps, "skipped": told, "machine": result.machine,
            "cli_version": result.cli_version, "image_digest": result.image_digest,
            "offline": offline, "job": job}
+    if not problems and config.path_workflows:
+        by_path = run_path_workflows(config, job, branch, tip, trunk_at, changed)
+        if by_path.machine_failure:
+            return Outcome("machine-failure",
+                           f"this machine could not run it, which says nothing about the "
+                           f"change: {by_path.machine_failure}. {AGAIN}",
+                           {"log": log})
+        problems = by_path.problems
+        if by_path.ran:
+            run["path_workflows"] = by_path.ran
     ran = {"record": {"trunk_at": trunk_at, "problems": problems, **run}, "log": log}
     if problems:
         return Outcome("red", "; ".join(problems), {**ran, **run})
