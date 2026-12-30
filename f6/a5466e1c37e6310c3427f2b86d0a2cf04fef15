@@ -1,0 +1,34 @@
+Original commit body from f02a2b9b8de5a96b60718e2d8ac5994521c3fb4c:
+
+A Rust method call was filed under a module, and what removing that exposed.
+
+**1. A local bound to a module's function is not typed as the module.**
+`let x = fs::read_to_string(p)?; x.trim()` typed `x` as `fs`, so `trim` went out as a call into `std::fs`. A path names a type only when its last segment does (upper-case first letter, or a primitive); `fs::f()`, `std::env::var()`, `crate::flags::parse()` type nothing.
+
+**2. A method call is not the import that shares its name.**
+`use std::env::args; x.args()` filed the method under `std::env`. An import binds a bare call only.
+
+**3. A receiver a library's call made says so, and is not bound by its name alone.**
+The wrong type had one use: the last-resort linker, which binds a call to the tree's one method of its name, refuses a stub that states a receiver type. With the type gone, `env::current_exe().unwrap().parent()` was bound to the tree's only `parent`.
+- The Rust analyzer states where such a receiver came from (the producing call and the owner it names), through `?` and `.unwrap()` too.
+- The linker refuses the name when that owner is outside the repository: not bound by the file's imports, no declared type, module or value of that name, not `crate` / `self` / `super` / `Self` / `this`. Only where a file's modules are files (Rust, JavaScript, Python, Go), as its rule for a stub's own qualifier.
+- For a function of the crate, the shared pass types the receiver from the declared return.
+
+**Measured, dev against this branch, syntax analyzer alone**
+
+| | dev | branch |
+|---|---|---|
+| ripgrep: method calls filed under a module | 20 | 0 |
+| ripgrep: stubs stating a module as receiver type | 59 | 0 |
+| ripgrep: calls newly bound (`Match::start` / `Match::end`, via the declared return of `lines::locate`) | | 5 |
+| ripgrep: name binds refused (each read in the source: a library builder's method bound to the repository's builder of that name) | | 9 |
+| ripgrep: binds added by name | | 0 |
+| rxjs: bound calls that differ | | 0 |
+
+22 of the 59 are no edge now: `unwrap`, `map`, `iter`, `len` and the like on a receiver of no known type are names the analyzer writes no stub for.
+
+**Fixtures that relied on the wrong type**: the "starved call" fixture gives its local a written type; the recorded aardvark-dns counts lose one stub (a `.map()` on a receiver typed `log`), in the tests and in the committed agreement table (`docs/audits/0019`).
+
+**Not checked**: Go, Python or Java trees under the linker rule; a survey with rust-analyzer on.
+
+Tests: 39 in two new Rust files, 7 in the linker's file, 5 in the no-pick file. `scripts/prepr` with `PREPR_FINAL=1`: DONE.
