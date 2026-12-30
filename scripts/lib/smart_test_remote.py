@@ -280,25 +280,56 @@ def split(files: list[str], seconds: dict[str, float], shards: int) -> list[list
     return [members for _weight, members in groups if members]
 
 
+def identity(repo: Path, env: dict[str, str]) -> str:
+    """``Name <email>`` as this clone commits, or :class:`Unavailable` when no identity
+    is configured. Never a guessed one: what git would make up from the machine's
+    account and host name is nobody's sign-off."""
+    def given(key: str, variable: str) -> bool:
+        return bool(env.get(variable)
+                    or _git(repo, "config", "--get", key, env=env).stdout.strip())
+
+    if not (given("user.name", "GIT_COMMITTER_NAME")
+            and given("user.email", "GIT_COMMITTER_EMAIL")):
+        raise Unavailable("git user.name and user.email are not set, so the work in "
+                          "progress cannot be committed")
+    ident = _git(repo, "var", "GIT_COMMITTER_IDENT", env=env).stdout.strip()
+    found = re.match(r"(.+ <[^<>]*>) \d+ [-+]\d{4}\Z", ident)
+    if not found:
+        raise Unavailable("git gives no committer identity for the work in progress")
+    return found.group(1)
+
+
 def scratch_commit(repo: Path, env: dict[str, str]) -> str:
     """The work in progress as a commit: HEAD's tree with every change and every new
-    file that is not ignored. The index and the working tree are not touched."""
+    file that is not ignored. The index and the working tree are not touched.
+
+    It is committed as any commit of this clone is: by the configured identity, with
+    its ``Signed-off-by`` line (``git commit -s``). The repository's own pre-push hook
+    refuses a commit without one, on every ref."""
+    signed = identity(repo, env)
     with tempfile.TemporaryDirectory() as scratch:
-        own = {**env, "GIT_INDEX_FILE": str(Path(scratch) / "index"),
-               "GIT_AUTHOR_NAME": "smart-test", "GIT_AUTHOR_EMAIL": "smart-test@localhost.invalid",
-               "GIT_COMMITTER_NAME": "smart-test",
-               "GIT_COMMITTER_EMAIL": "smart-test@localhost.invalid"}
+        own = {**env, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
         for command in (["read-tree", "HEAD"], ["add", "--all"], ["write-tree"]):
             done = _git(repo, *command, env=own)
             if done.returncode != 0:
                 raise Unavailable(f"the work in progress could not be committed "
                                   f"(git {command[0]}: {done.stderr.strip()[:200]})")
         made = _git(repo, "commit-tree", done.stdout.strip(), "-p", "HEAD", "-m",
-                    "smart-test: work in progress", env=own)
+                    f"smart-test: work in progress\n\nSigned-off-by: {signed}", env=own)
         if made.returncode != 0:
             raise Unavailable(f"the work in progress could not be committed "
                               f"({made.stderr.strip()[:200]})")
         return made.stdout.strip()
+
+
+def refusal(stderr: str) -> str:
+    """The line of a refused push that says why: the first the other side or a hook
+    wrote, not git's closing "failed to push some refs"."""
+    lines = [re.sub(r"\x1b\[[0-9;]*m", "", line).strip() for line in stderr.splitlines()]
+    lines = [line for line in lines if line and not line.startswith(
+        ("To ", "error: failed to push some refs", "hint:", "!", "="))]
+    told = [line[len("remote:"):].strip() for line in lines if line.startswith("remote:")]
+    return ([line for line in told if line] or lines or ["no answer"])[0][:200]
 
 
 # ── merging what the shards left ────────────────────────────────────────────
@@ -425,17 +456,19 @@ class Run:
                 command, cwd=self.repo, stdout=handle, stderr=subprocess.STDOUT, check=False,
                 env={**self.env, "COVERAGE_FILE": str(shard.coverage)}).returncode
 
-    def take(self, shard: Shard, commit: str) -> str:
-        """Fetch a shard's result and keep its files; ``""``, or why it is no result."""
+    def take(self, shard: Shard, commit: str, answer: str) -> str:
+        """Fetch a shard's result (the commit ``answer``, as the listing named it) and
+        keep its files; ``""``, or why it is no result. No ref is made in this clone:
+        the objects are fetched and read by name."""
         ref = f"refs/results/{self.space}/{shard.index}"
-        local = f"refs/smart-test-remote/{self.name}/{shard.index}"
-        if _git(self.repo, "fetch", "--quiet", "--no-tags", self.settings.remote,
-                f"+{ref}:{local}", env=self.env).returncode != 0:
+        if not re.fullmatch(r"[0-9a-f]{40,64}", answer) or _git(
+                self.repo, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+                self.settings.remote, ref, env=self.env).returncode != 0:
             return "its result could not be fetched"
         try:
             def blob(name: str, to: Path | None = None) -> bytes:
                 done = subprocess.run(  # noqa: S603 -- git on PATH; the arguments are ours
-                    ["git", "-C", str(self.repo), "cat-file", "blob", f"{local}:{name}"],  # noqa: S607
+                    ["git", "-C", str(self.repo), "cat-file", "blob", f"{answer}:{name}"],  # noqa: S607
                     capture_output=True, check=True, env=self.env)
                 if to is not None:
                     to.write_bytes(done.stdout)
@@ -466,8 +499,6 @@ class Run:
             return ""
         except (subprocess.CalledProcessError, ValueError, KeyError, TypeError, ET.ParseError):
             return "its result is not one this version reads"
-        finally:
-            _git(self.repo, "update-ref", "-d", local, env=self.env)
 
     def go(self, files: list[str], deselect: list[str], seconds: dict[str, float]) -> list[Shard]:
         """Send the run, wait, and run here whatever no runner ran; the shards, each
@@ -485,8 +516,8 @@ class Run:
                            f"{job.stdout.strip()}:refs/jobs/{self.space}")
         if pushed.returncode != 0:
             self.push(f":refs/scratch/{self.space}")
-            said = (pushed.stderr.strip().splitlines() or ["no answer"])[-1][:200]
-            raise Unavailable(f"the runners' repository did not take the job ({said})")
+            raise Unavailable("the job could not be pushed to the runners' repository "
+                              f"({refusal(pushed.stderr)})")
         try:
             claimed = self._wait_for_claims(shards)
             if not claimed:
@@ -541,7 +572,8 @@ class Run:
             for shard in list(waiting):
                 if f"refs/results/{self.space}/{shard.index}" in refs:
                     waiting.remove(shard)
-                    why = self.take(shard, commit)
+                    why = self.take(shard, commit,
+                                    refs[f"refs/results/{self.space}/{shard.index}"])
                     if why:
                         self.here(shard, why)
             if waiting and time.monotonic() >= deadline:
