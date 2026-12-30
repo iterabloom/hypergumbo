@@ -1,0 +1,16 @@
+Original commit body from 0dc101c4b7b52277af7aed920d2319127b3fbc9b:
+
+The first half of the runner step for the self-hosted remote: the runner itself and the package cache as a ref. Nothing is installed by this change. The second half (smart-test splitting a selection across runners) follows in its own pull request.
+
+**`scripts/homelab/runner`** (`hglab/runner.py`) is what a machine installs to run for the repository. It pulls; nothing connects in to it.
+
+- It lists the job refs, claims one shard by creating `refs/claims/<a>/<b>/<n>` (the guard lets a claim be created once, so one runner gets each shard), runs it, and pushes the result as a commit at `refs/results/<a>/<b>/<n>`. One shard at a time; when done it looks again, so a shard a missing runner would have taken goes to the first to finish.
+- **The kind of a job is its ref's name, never what it says.** `refs/jobs/worker/<n>` is the merge worker's (no client can push there): the trunk's pipeline, run as the worker runs it, after checking that the trunk commit the job names is in the trunk's history. Off unless the runner's settings say `worker_jobs`. Any other `refs/jobs/<a>/<b>` is a test job and is never given the pipeline run.
+- **A test job may name test files and tests of them to leave out, and nothing else**; each name is checked against a pattern before anything runs. It runs in a container with no network, started with the runner's own image and script (`scripts/homelab/shard-run`), the cache and a prepared environment read-only. An environment is prepared once per key; the key covers what decides its content and the pusher's namespace. The `pip install` lines are the commit's own, from the pytest step of its pipeline file, checked character by character.
+- **A machine failure is never a test result.** A broken fetch, clone, cache or preparation, or pytest ending any way but passed or failed, is reported as such, so whoever pushed the job runs that shard elsewhere. A job withdrawn as it was claimed is not run. A container is removed whatever became of it.
+
+**`scripts/homelab/publish-cache`** (`hglab/cachepub.py`) stores the package cache as a commit at `refs/cache/wheels`, written on the repository's machine (no client may push there). A runner takes it into place whole when the ref moves and keeps the one before. Links are refused both ways.
+
+**Evidence.** 66 tests against a throwaway repository with the real hooks, the real worker and a stand-in `docker`; each of 26 deliberate breaks of a guarded behaviour failed one. `scripts/prepr` DONE.
+
+**Not shown:** `shard-run` inside a real container, and the pipeline run through a real `docker` on a runner. The machine this was written on has no Docker; the first run on a runner machine is the first real one.
