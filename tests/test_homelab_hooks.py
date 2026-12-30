@@ -308,7 +308,8 @@ def test_the_scripts_are_executable_and_need_nothing_installed() -> None:
     import ast
     import sys
 
-    for name in ("pre-receive", "post-receive", "worker", "cleanup", "run-exec", "hg-approve"):
+    for name in ("pre-receive", "post-receive", "worker", "cleanup", "run-exec", "hg-approve",
+                 "runner", "publish-cache"):
         script = HOMELAB / name
         assert script.stat().st_mode & stat.S_IXUSR, name
         assert script.read_text().startswith("#!/usr/bin/env python3\n"), name

@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Publish the package cache as refs/cache/wheels: publish-cache [--dir DIR]
+
+Run on the machine that holds the repository, after scripts/build-ci-cache. What it
+does, and what a runner does with the ref: hglab/cachepub.py."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(os.path.realpath(__file__)).parent))
+
+from hglab import cachepub
+
+if __name__ == "__main__":
+    sys.exit(cachepub.main())
