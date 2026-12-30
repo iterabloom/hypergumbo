@@ -110,6 +110,9 @@ def test_a_clone_that_names_a_remote_asks_and_runs_here_when_told_to(wired: Any)
     assert local.startswith("env -u FORCE_COLOR -u COLORTERM PYTHONPATH=")
     assert " pytest @TARGETS@ --cov=" in local and " --junit-xml=@JUNIT@ " in local
     assert local.endswith(" tests/test_one.py -n0"), "the caller's own arguments, last"
+    handed = Path(call.split(" --targets-file ", 1)[1].split(" ", 1)[0])
+    assert handed.is_absolute() and not handed.exists() and wired.repo not in handed.parents, (
+        "the list of targets is a temporary file outside the checkout, and is removed")
     assert [c for c in wired.calls("select-calls.log") if " run-record " in f" {c} "], (
         "a run here leaves its record as ever")
 

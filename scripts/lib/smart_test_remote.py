@@ -88,6 +88,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -415,6 +416,8 @@ class Run:
                  forced: bool, sleep: Callable[[float], None], out: Any) -> None:
         self.repo, self.settings, self.command, self.env = repo, settings, command, env
         self.forced, self.sleep, self.out = forced, sleep, out
+        #: Where a pytest run in this checkout leaves its coverage data.
+        self.local_coverage = repo / ".coverage"
         self.name = f"{int(time.time())}-{secrets.token_hex(4)}"
         self.space = f"{settings.pusher}/{self.name}"
         self.work = Path(tempfile.mkdtemp(prefix="smart-test-remote-"))
@@ -437,7 +440,12 @@ class Run:
         self.push(f":refs/jobs/{self.space}")
 
     def here(self, shard: Shard, why: str) -> None:
-        """Run a shard on this machine, with the command smart-test would have run."""
+        """Run a shard on this machine, with the command smart-test would have run.
+
+        Its coverage data is left where pytest leaves it and moved afterwards. Its
+        place is NOT put in the environment (``COVERAGE_FILE``): tests that run
+        coverage of their own inherit the environment, and would combine and delete
+        this run's files."""
         if self.forced:
             raise Unavailable(f"shard {shard.index + 1}: {why}")
         self.say(f"shard {shard.index + 1} of the remote run is run here: {why}")
@@ -451,10 +459,13 @@ class Run:
                 command += shard.files
             else:
                 command.append(arg.replace(JUNIT, str(shard.junit)))
+        self.local_coverage.unlink(missing_ok=True)
         with shard.log.open("wb") as handle:
             shard.exit = subprocess.run(  # noqa: S603 -- smart-test's own pytest command
                 command, cwd=self.repo, stdout=handle, stderr=subprocess.STDOUT, check=False,
-                env={**self.env, "COVERAGE_FILE": str(shard.coverage)}).returncode
+                env=self.env).returncode
+        if self.local_coverage.is_file():
+            shutil.move(str(self.local_coverage), shard.coverage)
 
     def take(self, shard: Shard, commit: str, answer: str) -> str:
         """Fetch a shard's result (the commit ``answer``, as the listing named it) and
@@ -686,6 +697,7 @@ def run(argv: list[str], *, env: dict[str, str] | None = None,
         except OSError:
             return decline("the list of tests left out could not be read")
     attempt = Run(args.repo_root, settings, command, env, forced, sleep, out)
+    attempt.local_coverage = args.coverage
     try:
         attempt.say(f"{len(files)} test files, about {estimate:.0f} s here: asking the runners")
         shards = attempt.go(files, deselect, seconds)
@@ -696,9 +708,16 @@ def run(argv: list[str], *, env: dict[str, str] | None = None,
         shutil.rmtree(attempt.work, ignore_errors=True)
 
 
+def _stopped(_number: int, _frame: Any) -> None:
+    raise SystemExit(143)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["run"]:
+        # Told to stop (smart-test was, or its terminal went): leave as on any other
+        # way out, with the job withdrawn and the scratch commit removed.
+        signal.signal(signal.SIGTERM, _stopped)
         return run(argv[1:])
     if argv[:1] == ["compare"] and len(argv) == 3:
         differing = compare(Path(argv[1]), Path(argv[2]))

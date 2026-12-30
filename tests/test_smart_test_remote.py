@@ -60,7 +60,7 @@ SOURCE = "packages/core/src/core/mod.py"
 TESTS = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py", "packages/core/tests/test_d.py"]
 PIPELINE = ("steps:\n  - name: pytest\n    commands:\n"
             "      - pip install pytest -c .ci/constraints.txt\n")
-TREE = {SOURCE: "A = 1\nB = 2\nC = 3\n", ".gitignore": "ignored.txt\n.ci/\n",
+TREE = {SOURCE: "A = 1\nB = 2\nC = 3\n", ".gitignore": "ignored.txt\n.ci/\n.coverage\n",
         ".woodpecker/woodpecker.yml": PIPELINE, "pyproject.toml": "[project]\nname='x'\n",
         "packages/core/pyproject.toml": "[project]\nname='core'\n",
         **dict.fromkeys(TESTS, "def test_it(): pass\n")}
@@ -77,7 +77,8 @@ argv = sys.argv[2:]
 files = [a for a in argv if a.endswith(".py") and not a.startswith("-")]
 junit = next(a.split("=", 1)[1] for a in argv if a.startswith("--junit-xml="))
 with (here / "stub.jsonl").open("a") as handle:
-    handle.write(json.dumps({"argv": argv, "files": files}) + "\n")
+    handle.write(json.dumps({"argv": argv, "files": files,
+                             "told_where_coverage_goes": "COVERAGE_FILE" in os.environ}) + "\n")
 failing = set(plan.get("failing", []))
 cases = "".join(
     f'<testcase classname="{f[:-3].replace("/", ".")}" name="test_it" time="0.25">'
@@ -86,7 +87,7 @@ cases = "".join(
 Path(junit).write_text(
     f'<testsuite name="pytest" tests="{len(files)}" errors="0" skipped="0" '
     f'failures="{len(failing & set(files))}">{cases}</testsuite>\n')
-data = coverage.CoverageData(basename=os.environ["COVERAGE_FILE"])
+data = coverage.CoverageData(basename=str(Path.cwd() / ".coverage"))     # as pytest does
 data.add_lines({str(Path.cwd() / "packages/core/src/core/mod.py"): plan.get("lines", [3])})
 data.write()
 print("local stand-in ran " + " ".join(files))
@@ -186,7 +187,8 @@ class Client:
                            "poll": 0.02, "remoteSeconds": 180, **config}.items():
             if value is not None:
                 self.clone.git("config", "--local", f"smart-test.{key}", str(value))
-        self.junit, self.log, self.coverage = tmp / "junit.xml", tmp / "log.txt", tmp / ".coverage"
+        self.junit, self.log = tmp / "junit.xml", tmp / "log.txt"
+        self.coverage = self.repo / ".coverage"       # where a pytest run here leaves it
         self.said = ""
 
     def durations(self, seconds: dict[str, float]) -> None:
@@ -521,6 +523,47 @@ def test_a_shard_run_here_gets_smart_tests_command_less_what_is_once_per_run(
     assert "pytest_run_outcome" not in argv and not [a for a in argv if "run-outcome" in a]
     assert [a for a in argv if a.startswith("--cov-report")] == ["--cov-report="]
     assert remote.TARGETS not in argv and not [a for a in argv if remote.JUNIT in a]
+
+
+def test_a_shard_run_here_is_not_told_where_its_coverage_goes(client: Client) -> None:
+    """Tests that run coverage of their own inherit the environment. With the data
+    file's place in it they combine, and delete, the files of the run they are part
+    of: on real runs that ended three shards of four in pytest's internal error."""
+    runners = Runners(client.lab, client.tmp, s0="none", s3="none")
+    assert client.run(runners=runners) == 0
+    here = client.local_runs()
+    assert len(here) == 2 and not any(run["told_where_coverage_goes"] for run in here)
+    assert client.covered() == [2, 3], "the runners' lines and both local shards' lines"
+    assert client.passed() == ALL
+
+
+def test_told_to_stop_it_withdraws_the_job_first(client: Client, tmp_path: Path) -> None:
+    """smart-test stopped mid-wait must not leave a job the runners go on to run."""
+    import signal
+    import time
+
+    client.clone.git("config", "--local", "smart-test.claimWait", "60")
+    targets = tmp_path / "targets.txt"
+    targets.write_text("\n".join(TESTS) + "\n")
+    started = subprocess.Popen(
+        [sys.executable, str(REPO_ROOT / "scripts" / "smart-test-remote"), "run",
+         "--repo-root", str(client.repo), "--mode", "remote", "--junit", str(client.junit),
+         "--log", str(client.log), "--coverage", str(client.coverage),
+         "--targets-file", str(targets), "--", sys.executable, str(client.stub), "pytest",
+         remote.TARGETS, f"--junit-xml={remote.JUNIT}"],
+        env={**os.environ, "HG_PUSHER": "agent-a"}, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not client.left_behind() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert len(client.left_behind()) == 2, "the job and the scratch commit are there"
+        started.send_signal(signal.SIGTERM)
+        assert started.wait(timeout=60) == 143
+    finally:
+        started.kill()
+        started.communicate()
+    assert client.left_behind() == []
 
 
 def test_a_failure_in_a_shard_run_here_is_a_failure(client: Client) -> None:
