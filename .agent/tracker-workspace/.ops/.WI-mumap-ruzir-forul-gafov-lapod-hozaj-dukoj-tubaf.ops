@@ -1,0 +1,22 @@
+- op: create  # 3e45
+  at: '2026-12-30T14:10:18Z'  # 3e45
+  by: agent  # 3e45
+  actor: jgstern_agent  # 3e45
+  clock: 1  # 3e45
+  nonce: '3e45'  # 3e45
+  data:  # 3e45
+    kind: work_item  # 3e45
+    title: "Go: on lazygit, UserConfig() promoted from an embedded *common.Common is not bound (8 calls), and a small tree of the same shape binds it"  # 3e45
+    status: todo_hard  # 3e45
+    priority: 3  # 3e45
+    parent:  # 3e45
+    tags:  # 3e45
+    - go  # 3e45
+    - call_graph  # 3e45
+    - analysis_quality  # 3e45
+    isbefore: []  # 3e45
+    duplicate_of: []  # 3e45
+    not_duplicate_of: []  # 3e45
+    pr_ref:  # 3e45
+    description: "SEEN (2026-12-30, on a survey of lazygit, syntax analyzer alone): `app.UserConfig()` at pkg/app/app.go:203 is the edge `go:external:0-0:UserConfig` with `receiver_type_hint: \"App\"`. `App` is declared in that file as `type App struct { *common.Common; ... }`, and `func (c *Common) UserConfig() *config.UserConfig` is a node of the map (pkg/common/common.go:24). Seven more are `gui.c.UserConfig()` in pkg/gui (command_log_panel.go:58 and :73, global_handlers.go:16 and :20, layout.go:251, menu_panel.go:27, views.go:160), where `gui.c` is a `*helpers.HelperCommon`, which embeds `*common.Common` too. In global_handlers.go the call `gui.c.Context()` on the same receiver, promoted from the embedded interface `types.IGuiCommon`, IS bound (line 30).\n\nNOT REPRODUCED in a small tree: a 5-file module with the same shape (a struct that embeds `*common.Common` and an interface of a third package; the method called in the struct's package and from a file that imports neither) binds `Common.UserConfig` through the inherited-calls linker. Ruled out there, one at a time: embedding by pointer from another package; a struct named `UserConfig` elsewhere in the tree; a field `userConfig atomic.Pointer[config.UserConfig]` on `Common`. So the cause is something lazygit has and those probes do not. Not looked at: the field `WindowArrangementArgs.UserConfig` (a FIELD of the method's name on another struct of the tree); `Common`'s other fields (`*logrus.Entry`, `afero.Fs`: types of libraries); `SetUserConfig` beside it; whether `Common`'s other methods are bound when promoted.\n\nEXTENT: 8 calls found, by reading the 11 stubs a survey of lazygit still types by an import path and one stub typed `App`. Not counted: how many Go method stubs of lazygit name a type of the tree as their receiver and stay unbound.\n\nCLOSE WHEN: the cause is named with a small tree that reproduces it, the 8 calls end at `Common.UserConfig`, and the number of Go method stubs on lazygit whose receiver type is a type of the tree is reported before and after."  # 3e45
+    fields: {}  # 3e45
