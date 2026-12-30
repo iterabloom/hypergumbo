@@ -1,0 +1,17 @@
+Original commit body from 4f21fecc72383156c4aa8eac37ddb6dde6a5875d:
+
+With a type backend on, a call on a value of a built-in type names the type as its module, and a module nobody read withholds `verify-claims`' all-clear. This gives 83 more JavaScript names a verdict: 51 granted, each with a row for every member that crosses a boundary, and 32 withheld, each with its reason in the catalogue's own comment. The table is `docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md`.
+
+**Analyzer.** `new G.X()` was an edge only when `G` was a namespace import. Through a name the file does not bind it is now a construction stub that states its argument count and the constructed name's token. A member of the global object (`window`, `globalThis`, `self`, `global`) is the global of that name; a member of any other global is named `G.X` when a row names it (the nine `Intl` services) and left to a type backend otherwise.
+
+**Catalogue.** The nine `Intl` service constructions are `host_info_read` under both names a call can carry. `Intl.DateTimeFormat.format` and `formatToParts` are too (the no-argument form reads the clock, and a call states no argument count). `Storage` has the rows its two globals have. `Event.timeStamp` is a clock value.
+
+**Granted:** `Intl` and 11 of its types; `DisposableStack`, `AsyncDisposableStack`, `SuppressedError` and 17 helper interfaces; 19 DOM types (`URL`, `URLSearchParams`, `TextDecoder`, `TextEncoder`, `AbortController`, `AbortSignal`, `Event`, `UIEvent`, `KeyboardEvent`, `NodeList`, `NodeListOf`, `MutationObserver`, `Storage`, `localStorage`, `sessionStorage`, `CustomElementRegistry`, `customElements` and two base interfaces).
+
+**Withheld, with reasons:** the DOM tree, `EventTarget`, `XMLHttpRequest`, `WebSocket`, `fetch`'s response types, streams, workers, the global object, `WebAssembly`, `GeneratorFunction`, `ImportMeta`.
+
+**Measured** on the surveys of 2026-12-28, completed calls naming an ungranted DOM type: zustand 6 to 5 of 683, rxjs 147 to 115 of 2,186, vite 291 to 180 of 3,445. What remains is the withheld list.
+
+**Method and its limit.** Every member of every declaration of each name in the TypeScript 5.9.3 library, listed in full and read against the standards. No probe was run.
+
+**Checks.** `prepr` with the final checks: DONE (self-selected run 35,763 passed; every package alone; typed self-map; tests no package owns 4,715 passed).
