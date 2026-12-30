@@ -1,0 +1,23 @@
+Original commit body from 4655675c3b4088b37c785b9133988cb030674262:
+
+The second half of the runner step for the self-hosted remote: `smart-test` can split a large selection across the runners of #2913, with this machine as the fallback for any part of it. Nothing changes for a clone that names no remote.
+
+**When it goes remote.** `scripts/smart-test` asks `scripts/smart-test-remote` at the one place where it starts pytest. Only a clone whose own git configuration names a remote asks (`git config --local smart-test.remote`, `smart-test.remoteId`), never in CI and not with `--local`. A selection estimated at `smart-test.remoteSeconds` (default 180) or more local seconds, from the stored durations, is sent.
+
+**What is sent.** The work in progress as a commit object at `refs/scratch/<id>/<run>` (the index and the working tree are not touched; what git ignores stays here), and a job at `refs/jobs/<id>/<run>` naming the selected test files in at most `smart-test.shards` (default 4) shards of whole files, about equal by stored duration. Both refs are deleted when the run ends.
+
+**What comes back.** The shards' junit reports and coverage data, merged into the files a local run leaves (a runner's paths read as this checkout's), and a log ending in a result line. The coverage gate and the summary after it are unchanged.
+
+**What is run here in a runner's place**, each with one line saying why:
+- everything, when the repository does not take the job or no shard is claimed within the wait;
+- one shard, when it is still unclaimed after the wait, when its runner reports a machine failure, answers for another commit or with reports that cannot be read, or stops answering. The others' results are kept.
+
+A test failure on a runner is a failure and is never rerun. `--remote` means the runners or a failure: nothing is run here in their place.
+
+**Not sent:** a run with pytest arguments of the caller's own (`-k`, `-x`, a node id: a runner runs one fixed command), and the whole suite (`--full` is given as directories). A remote run leaves no run record.
+
+**Also here:** the runner now answers a shard whose job was withdrawn as it claimed it, so whoever saw the claim does not wait on it. `scripts/smart-test-remote compare A.xml B.xml` lists the tests whose outcome differs between two junit reports (the runners' Python is not this machine's).
+
+**Evidence.** 49 tests: the helper in-process against a throwaway repository with the real hooks and stand-in runners, once with the real runner on the other side; `smart-test` as a copy in a repository of its own with a stand-in helper, once with the real one. Each of 40 deliberate breaks of a guarded behaviour failed one. `scripts/prepr` DONE.
+
+**Not shown:** a run against a real runner; that coverage measured under the runners' Python agrees with a local run on a real change; how long a four-shard run takes against the same run locally (the 180 s default is a first guess).
