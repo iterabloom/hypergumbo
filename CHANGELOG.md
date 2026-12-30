@@ -26,6 +26,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 ### Fixed
 
 - **`pip install hypergumbo` needs no C compiler, and works on Linux ARM, Alpine and Intel Macs.** Three grammar packages had no wheel there.
+- **A JavaScript `fetch` is linked by the method its options state.** ``fetch(`/items/${id}`, {method: 'POST'})`` was linked to the GET handler. A method held in a variable is no longer assumed to be GET.
 - **A Rust method call is no longer mistaken for a module's function.** `w.write(b)` beside `use std::fs::write` was reported as a file write, and `trim` on a string from `fs::read_to_string` was filed under `std::fs`.
 - **A Rust value that a library returned is no longer matched to your only method of that name.** On ripgrep, 9 wrong targets are gone; 5 calls gain the right one.
 - **With rust-analyzer on, common method names are no longer dropped.** `out.flush()`, where `out` is `io::stdout()`, was missing from the map. On ripgrep the backend names 2,902 calls, up from 1,866, `Command::spawn` among them.

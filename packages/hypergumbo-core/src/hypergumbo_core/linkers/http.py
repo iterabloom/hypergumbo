@@ -23,7 +23,11 @@ Detected Client Patterns
 JavaScript/TypeScript:
 - fetch("/api/users") - Fetch API with literal URL
 - fetch(API_URL) - Fetch API with variable URL
-- fetch("/api/users", { method: "POST" }) - with options
+- fetch("/api/users", { method: "POST" }) - with options: the method is read
+  from the options object whatever the URL's form (quoted, a variable, a
+  template literal). A method the options do not state as a string literal
+  is NOT READ: the call is marked ``ANY`` and linked only when one route
+  has its path (``_fetch_method``)
 - axios.get("/api/users") - Axios library with literal URL
 - axios.get(config.apiUrl) - Axios with variable URL
 - __request(OpenAPI, { method: 'GET', url: '/api/users' }) - OpenAPI generated clients
@@ -191,16 +195,11 @@ PYTHON_REQUESTS_PATTERN = re.compile(
     re.VERBOSE | re.IGNORECASE,
 )
 
-# JavaScript fetch pattern - supports both literal URLs and variables
+# JavaScript fetch pattern - supports both literal URLs and variables. Its
+# method is read from what follows the URL (``_fetch_method``).
 JS_FETCH_PATTERN = re.compile(
     rf"""fetch\s*\(\s*{_URL_ARG}""",
     re.VERBOSE,
-)
-
-# JavaScript fetch with method option - literal URL only (complex pattern)
-JS_FETCH_METHOD_PATTERN = re.compile(
-    r"""fetch\s*\(\s*["']([^"']+)["']\s*,\s*\{[^}]*method\s*:\s*["'](\w+)["']""",
-    re.VERBOSE | re.IGNORECASE,
 )
 
 # JavaScript axios pattern - supports both literal URLs and variables
@@ -293,7 +292,7 @@ JS_JQUERY_SHORTHAND_PATTERN = re.compile(
 # The captured template is folded by _fold_template_literal() against
 # module-scope const assignments extracted by _extract_module_constants().
 
-# fetch(`TEMPLATE`) with default GET method.
+# fetch(`TEMPLATE`, ...). Its method is read from what follows (``_fetch_method``).
 JS_FETCH_TEMPLATE_PATTERN = re.compile(
     r"""fetch\s*\(\s*`([^`]*)`""",
     re.VERBOSE,
@@ -305,6 +304,114 @@ JS_AXIOS_TEMPLATE_PATTERN = re.compile(
         \s*\(\s*`([^`]*)`""",
     re.VERBOSE | re.IGNORECASE,
 )
+
+#: The method of a client call whose verb the scan could not read. ``ANY`` is
+#: what a route that answers every verb is called; a call marked so is linked
+#: only when one route has its path.
+METHOD_NOT_READ = "ANY"
+
+#: How far past a fetch call's URL its options object is looked for.
+_FETCH_OPTIONS_SPAN = 4000
+
+_METHOD_LITERAL = re.compile(r"""(?:method|'method'|"method")\s*:\s*(['"`])([A-Za-z]+)\1\s*\Z""")
+_METHOD_KEY = re.compile(r"""(?:method|'method'|"method")\s*(?::|\Z)""")
+
+
+def _top_level_properties(text: str, start: int) -> "list[str] | None":
+    """The properties of the object literal whose ``{`` is at ``start``, each
+    as written, split at the commas of its own level; ``None`` when its
+    closing brace is not found within the span read. Strings and nested
+    brackets are stepped over, so a comma or a brace inside one splits
+    nothing (``headers: {a: 1, b: 2}``, ``body: "{,}"``)."""
+    depth, quote, begin, found = 0, "", start + 1, []
+    end = min(len(text), start + _FETCH_OPTIONS_SPAN)
+    index = start
+    while index < end:
+        char = text[index]
+        if quote:
+            if char == "\\":
+                index += 1
+            elif char == quote:
+                quote = ""
+        elif char in "'\"`":
+            quote = char
+        elif char in "{[(":
+            depth += 1
+        elif char in "}])":
+            depth -= 1
+            if depth == 0:
+                found.append(text[begin:index])
+                return [part.strip() for part in found if part.strip()]
+        elif char == "," and depth == 1:
+            found.append(text[begin:index])
+            begin = index + 1
+        index += 1
+    return None
+
+
+def _end_of_first_argument(text: str, start: int) -> "tuple[int, str]":
+    """Where the call's first argument ends, reading on from ``start`` (a
+    point inside it): the index of the ``,`` or ``)`` that closes it at the
+    call's own level, and that character; ``(-1, "")`` when none is found
+    within the span read. ``base + '/x'``, ``new URL('/x', base)`` and a
+    string holding a comma are stepped over."""
+    depth, quote = 0, ""
+    for index in range(start, min(len(text), start + _FETCH_OPTIONS_SPAN)):
+        char = text[index]
+        if quote:
+            if char == quote and text[index - 1] != "\\":
+                quote = ""
+        elif char in "'\"`":
+            quote = char
+        elif char in "{[(":
+            depth += 1
+        elif char in "}])":
+            if depth == 0:
+                return (index, char) if char == ")" else (-1, "")
+            depth -= 1
+        elif char == "," and depth == 0:
+            return index, char
+    return -1, ""
+
+
+def _fetch_method(text: str, after_url: int) -> str:
+    """The HTTP method of a ``fetch`` call, read from what follows its URL
+    argument, which ends at ``after_url``.
+
+    The URL argument may go on past ``after_url`` (``base + '/x'``): its
+    end is found first (``_end_of_first_argument``).
+
+    ``GET``, fetch's default, when the call gives nothing more or an options
+    object that names no method and spreads nothing in. The method an
+    options object states as a string literal. ``METHOD_NOT_READ`` for
+    everything else: options passed as a variable or a call, a ``method``
+    that is no literal, a spread (``...opts``) that may carry one, a first
+    argument or an object whose end is not found. Within one object the last writer wins, as in
+    JavaScript: ``{method: 'POST', ...opts}`` is not read, ``{...opts,
+    method: 'POST'}`` is ``POST``."""
+    closed_at, closer = _end_of_first_argument(text, after_url)
+    if closer == ")":
+        return "GET"
+    if closer != ",":
+        return METHOD_NOT_READ
+    rest = text[closed_at + 1:closed_at + 1 + _FETCH_OPTIONS_SPAN]
+    shown = rest.lstrip()
+    if shown.startswith(")"):
+        return "GET"
+    if not shown.startswith("{"):
+        return METHOD_NOT_READ
+    properties = _top_level_properties(text, closed_at + 1 + (len(rest) - len(shown)))
+    if properties is None:
+        return METHOD_NOT_READ
+    method = "GET"
+    for written in properties:
+        literal = _METHOD_LITERAL.match(written)
+        if literal is not None:
+            method = literal.group(2).upper()
+        elif written.startswith("...") or _METHOD_KEY.match(written):
+            method = METHOD_NOT_READ
+    return method
+
 
 # Module-scope const/let/var assigned to a plain string literal.
 # Anchored at line start (MULTILINE) with no leading indentation, so
@@ -744,7 +851,7 @@ def _scan_javascript_file(file_path: Path, content: str) -> list[HttpClientCall]
         line_num = content[: match.start()].count("\n") + 1
         calls.append(
             HttpClientCall(
-                method="GET",
+                method=_fetch_method(content, match.end()),
                 url=url,
                 line=line_num,
                 file_path=str(file_path),
@@ -769,38 +876,16 @@ def _scan_javascript_file(file_path: Path, content: str) -> list[HttpClientCall]
             )
         )
 
-    # Check for fetch with method option first (more specific, literal URLs only)
-    fetch_method_matches = set()
-    for match in JS_FETCH_METHOD_PATTERN.finditer(content):
-        url = match.group(1)
-        method = match.group(2).upper()
-        line_num = content[: match.start()].count("\n") + 1
-
-        calls.append(
-            HttpClientCall(
-                method=method,
-                url=url,
-                line=line_num,
-                file_path=str(file_path),
-                language=js_ts_language_from_path(file_path),
-                url_type="literal",
-            )
-        )
-        fetch_method_matches.add(match.start())
-
-    # Check for simple fetch calls (default to GET) - supports variables
+    # fetch with a quoted URL or a variable. The method is read from what
+    # follows the URL argument, whatever the URL's form.
     for match in JS_FETCH_PATTERN.finditer(content):
-        # Skip if we already captured this with method option
-        if match.start() in fetch_method_matches:
-            continue
-
         # Groups: 1=literal URL, 2=variable URL
         url, url_type = _extract_url_from_match(match, literal_group=1, var_group=2, resolver=resolver)
         line_num = content[: match.start()].count("\n") + 1
 
         calls.append(
             HttpClientCall(
-                method="GET",
+                method=_fetch_method(content, match.end()),
                 url=url,
                 line=line_num,
                 file_path=str(file_path),
@@ -1501,10 +1586,22 @@ def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
 
         # Check method-specific routes first, then wildcard routes
         call_method_upper = call.method.upper()
+        verb_not_read = call_method_upper == METHOD_NOT_READ
         candidates = routes_by_method.get(call_method_upper, [])
         wildcard_candidates = routes_by_method.get("", [])
 
         matched_route: Symbol | None = None
+        if verb_not_read:
+            # No verb to choose by: the call is linked only when ONE route of
+            # the tree has its path, whatever that route's method. With two,
+            # nothing says which, and none is picked.
+            of_this_path = [
+                route for route_path, _method, route in route_info
+                if _match_route_pattern(call_path, route_path)
+            ]
+            if len(of_this_path) == 1:
+                matched_route = of_this_path[0]
+            candidates = wildcard_candidates = []
         for route_path, route in candidates:
             if _match_route_pattern(call_path, route_path):
                 matched_route = route
@@ -1553,7 +1650,8 @@ def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
             is_variable_url = call.url_type == "variable"
 
             # Lower confidence for variable URLs (can't verify at static analysis)
-            if is_variable_url:
+            # and for a call whose verb was not read.
+            if is_variable_url or verb_not_read:
                 base_confidence = 0.65
             elif is_cross_language:
                 base_confidence = 0.8
