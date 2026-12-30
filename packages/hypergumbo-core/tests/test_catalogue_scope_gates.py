@@ -331,6 +331,33 @@ CATALOGUE_SCOPE: dict[str, Scope] = {
             "RegExpStringIterator", "Generator", "AsyncGenerator",
             "AsyncIterator", "AsyncIterableIterator", "AsyncIteratorObject",
             "Proxy", "Reflect", "WeakRef", "FinalizationRegistry",
+            # `Intl` (ECMA-402, part of every runtime) and its types, each
+            # named `Intl.<Type>` as code writes it. `DurationFormat` has a
+            # construction row and no grant.
+            "Intl", "Intl.Collator", "Intl.DateTimeFormat", "Intl.DisplayNames",
+            "Intl.DurationFormat", "Intl.ListFormat", "Intl.Locale",
+            "Intl.NumberFormat", "Intl.PluralRules", "Intl.RelativeTimeFormat",
+            "Intl.Segmenter", "Intl.Segments", "Intl.SegmentIterator",
+            # Explicit resource management and the helper interfaces of the
+            # TypeScript library's `lib.es*.d.ts`: the shapes the language's
+            # own operations take and return.
+            "DisposableStack", "AsyncDisposableStack", "SuppressedError",
+            "Disposable", "AsyncDisposable", "Iterable", "AsyncIterable",
+            "ArrayLike", "ArrayBufferView", "ConcatArray", "IArguments",
+            "TemplateStringsArray", "RegExpMatchArray", "RegExpExecArray",
+            "RegExpIndicesArray", "PropertyDescriptor",
+            "TypedPropertyDescriptor", "ProxyHandler", "PromiseWithResolvers",
+            "ReadonlySetLike",
+            # Browser built-ins a call on a value names when a type backend
+            # is on, as `WebSocket` and `localStorage` above are: interfaces
+            # of the platform (`lib.dom*.d.ts`), none through npm. `Storage`
+            # is the type of the two storage globals, `customElements` the
+            # global of `CustomElementRegistry`.
+            "URL", "URLSearchParams", "TextDecoder", "TextDecoderCommon",
+            "TextEncoder", "TextEncoderCommon", "AbortController",
+            "AbortSignal", "Event", "UIEvent", "KeyboardEvent", "NodeList",
+            "NodeListOf", "MutationObserver", "Storage",
+            "CustomElementRegistry", "customElements",
         }),
     ),
     "kotlin": Scope(
