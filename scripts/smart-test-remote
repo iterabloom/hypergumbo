@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""smart-test's remote runs: smart-test-remote run ... | compare A.xml B.xml
+
+Called by scripts/smart-test at the place where it starts pytest. What it does, its
+settings and its three answers: scripts/lib/smart_test_remote.py."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+
+from smart_test_remote import main
+
+if __name__ == "__main__":
+    sys.exit(main())

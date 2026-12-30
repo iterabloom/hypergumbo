@@ -39,7 +39,7 @@ if str(HOMELAB) not in sys.path:
     sys.path.insert(0, str(HOMELAB))
 
 from hglab import config as lab_config  # noqa: E402
-from hglab import gitio, hooks, jobqueue, worker  # noqa: E402
+from hglab import gitio, hooks, jobqueue, runner, worker  # noqa: E402
 
 #: git, cut off from the machine's own settings and given an identity.
 GIT_ENV = {
@@ -372,3 +372,108 @@ def make_lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **settings: Any) -
     lab = Lab(tmp_path, **settings)
     monkeypatch.setenv("HG_HOMELAB_CONFIG", str(lab.config_file))
     return lab
+
+
+# ── a runner, with a stand-in Docker ────────────────────────────────────────
+#: Stands in for ``docker`` on a runner: records how it was called, and leaves what a
+#: test container would leave (``docker-plan.json`` beside it says what). Run by the
+#: interpreter the tests run under, which has ``coverage``.
+FAKE_DOCKER = r'''#!@PYTHON@
+import json, subprocess, sys
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+plan_file = here / "docker-plan.json"
+plan = json.loads(plan_file.read_text()) if plan_file.exists() else {}
+argv = sys.argv[1:]
+with (here / "docker.jsonl").open("a") as handle:
+    handle.write(json.dumps(argv) + "\n")
+if argv[:2] == ["image", "inspect"]:
+    name = argv[-1]
+    if "RepoDigests" in argv[argv.index("--format") + 1]:
+        print(json.dumps(plan.get("digests", {}).get(name, [])))
+    else:
+        print(plan.get("image_id", "sha256:image-one"))
+    sys.exit(0)
+if argv[0] == "pull":
+    sys.exit(plan.get("pull_exit", 0))
+if argv[0] in ("tag", "rm"):
+    sys.exit(0)
+assert argv[0] == "run", argv
+mounts = {}
+for index, arg in enumerate(argv):
+    if arg == "-v":
+        host, inside, *mode = argv[index + 1].split(":")
+        mounts[inside] = (Path(host), mode)
+mode, out, env = argv[-1], mounts["/out"][0], mounts["/env"][0]
+print(f"stand-in docker: {mode}")
+if mode == "prepare":
+    code = plan.get("prepare_exit", 0)
+    if code == 0:
+        (env / "python.txt").write_text("Python 3.11.9\n")
+    sys.exit(code)
+files = (out / "files.txt").read_text().split()
+head = subprocess.run(["git", "-C", str(mounts["/work/src"][0]), "rev-parse", "HEAD"],
+                      capture_output=True, text=True).stdout.strip()
+with (here / "seen.jsonl").open("a") as handle:
+    handle.write(json.dumps({"head": head, "files": files,
+                             "deselect": (out / "deselect.txt").read_text(),
+                             "install": (out / "install.sh").read_text()}) + "\n")
+if plan.get("real"):
+    # What a real test container leaves: a junit report with one test per file, and
+    # coverage data naming files under the container's checkout.
+    import coverage
+    failing = set(plan.get("failing", []))
+    cases = "".join(
+        f'<testcase classname="{f[:-3].replace("/", ".")}" name="test_it" time="0.5">'
+        + ('<failure message="boom">boom</failure>' if f in failing else "") + "</testcase>"
+        for f in files)
+    (out / "junit.xml").write_text(
+        f'<testsuites><testsuite name="pytest" tests="{len(files)}" errors="0" skipped="0" '
+        f'failures="{len(failing & set(files))}">{cases}</testsuite></testsuites>\n')
+    data = coverage.CoverageData(basename=str(out / "coverage.db"))
+    data.add_lines({"/work/src/" + name: lines for name, lines in plan["covered"].items()})
+    data.write()
+    print("stand-in docker: ran " + " ".join(files))
+    sys.exit(1 if failing & set(files) else 0)
+if plan.get("junit", True):
+    (out / "junit.xml").write_text("<testsuites>" + " ".join(files) + "</testsuites>\n")
+(out / "coverage.db").write_bytes(b"coverage of " + " ".join(files).encode())
+print("x" * plan.get("chatter", 0))
+sys.exit(plan.get("test_exit", 0))
+'''
+
+
+class Rig:
+    """One runner: its settings, its stand-in Docker, and what that Docker saw."""
+
+    def __init__(self, lab: Lab, tmp: Path, name: str = "runner-1", **settings: Any) -> None:
+        self.lab, self.dir = lab, tmp / name
+        self.dir.mkdir()
+        self.docker = self.dir / "docker"
+        self.docker.write_text(FAKE_DOCKER.replace("@PYTHON@", sys.executable))
+        self.docker.chmod(0o755)
+        self.values: dict[str, Any] = {
+            "remote": str(lab.bare), "work_dir": str(self.dir / "work"),
+            "cache_dir": str(self.dir / "cache"), "machine": name,
+            "docker": str(self.docker), "git_seconds": 60,
+            "run_command": [sys.executable, str(lab.stubs / "run.py")], **settings}
+
+    def settings(self, **more: Any) -> runner.Settings:
+        return runner.settings_from({**self.values, **more})
+
+    def plan(self, **plan: Any) -> None:
+        (self.dir / "docker-plan.json").write_text(json.dumps(plan))
+
+    def _lines(self, name: str) -> list[Any]:
+        path = self.dir / name
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def calls(self, verb: str = "run") -> list[list[str]]:
+        return [argv for argv in self._lines("docker.jsonl") if argv[0] == verb]
+
+    def seen(self) -> list[dict[str, Any]]:
+        return self._lines("seen.jsonl")
+
+    def once(self, **more: Any) -> str:
+        return runner.once(self.settings(**more))

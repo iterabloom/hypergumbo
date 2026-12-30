@@ -55,6 +55,8 @@
 #   ./scripts/smart-test --no-run-record    # Do not append this run to the run records
 #   ./scripts/smart-test --no-pass-cache    # Run every selected test file, also one a recorded run vouches for
 #   ./scripts/smart-test --background # Kick off full suite in background
+#   ./scripts/smart-test --local      # Run every test on this machine, whatever the size of the selection
+#   ./scripts/smart-test --remote     # Run on the runners or fail: nothing is run here in their place
 #   ./scripts/smart-test <test paths> # Explicit run: just these tests, no selection
 #   ./scripts/smart-test <test paths> --gate-changed  # ...and 100% on the changed source files
 #   Any other -option goes to pytest. After `--`, every argument is a test target.
@@ -337,6 +339,12 @@ VERBOSE=false
 MANIFEST_ONLY=false
 BACKGROUND=false
 RAW_OUTPUT=false
+# REMOTE RUNS (scripts/lib/smart_test_remote.py, which says what is sent and
+# what is run here in its place). auto: a selection estimated at or above the
+# clone's threshold goes to the runners its git configuration names
+# (smart-test.remote), each shard falling back to this machine with one line
+# saying why. --local: never. --remote: the runners or a failure.
+REMOTE_MODE=auto
 # --gate-changed (WI-birog): an explicit run enforces 100% on the source files
 # changed since the merge base, as the self-selected run and PR CI do. Off, an
 # explicit run prints what it did not gate (explicit_changed_coverage).
@@ -603,6 +611,8 @@ for arg in "$@"; do
         --manifest) MANIFEST_ONLY=true ;;
         --background) BACKGROUND=true ;;
         --raw) RAW_OUTPUT=true ;;
+        --local) REMOTE_MODE=local ;;
+        --remote) REMOTE_MODE=remote ;;
         --gate-changed) GATE_CHANGED=true ;;
 
         --)
@@ -1762,8 +1772,49 @@ run_pytest() {
         # so the previous run's report must not survive to answer for this one.
         rm -f "$JUNIT_XML"
         # WITH_PARENT (below): pytest is sent SIGTERM when this shell dies.
-        local pytest_start_s=$SECONDS
-        ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
+        local remote_start_s=$SECONDS
+        # THE RUNNERS ARE ASKED FIRST (see REMOTE_MODE). The helper answers 90
+        # ("run it yourself": nothing was done), 91 (--remote, and it could
+        # not be done remotely), or the run's own verdict with the junit
+        # report, the coverage data and the log where a local run leaves
+        # them. Never in CI, in target mode, or when this function is driven
+        # alone (REMOTE_MODE unset): only a clone whose own git configuration
+        # names a remote is asked, so a test's throwaway repository is not.
+        local remote_rc=90 ran_remote=false
+        local remote_tool="${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/smart-test-remote"
+        if [[ "${REMOTE_MODE:-local}" != "local" ]] && [[ -z "${CI:-}" ]] \
+                && [[ "${TARGET_MODE:-false}" != "true" ]] && [[ -x "$remote_tool" ]] \
+                && { [[ "$REMOTE_MODE" == "remote" ]] || [[ -n "$(git -C "${REPO_ROOT:-$PWD}" \
+                        config --local --get smart-test.remote 2>/dev/null || true)" ]]; }; then
+            local remote_targets="$MANIFEST_DIR/remote-targets.txt"
+            echo "$test_targets" | tr ' ' '\n' > "$remote_targets"
+            remote_rc=0
+            # shellcheck disable=SC2086
+            "$remote_tool" run --repo-root "${REPO_ROOT:-$PWD}" --mode "$REMOTE_MODE" \
+                --junit "$JUNIT_XML" --log "$PYTEST_LOG" \
+                --coverage "${REPO_ROOT:-$PWD}/.coverage" --targets-file "$remote_targets" -- \
+                env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} \
+                pytest @TARGETS@ "${COV_PATHS[@]}" --junit-xml=@JUNIT@ "${extra_args[@]}" \
+                || remote_rc=$?
+            rm -f "$remote_targets"
+        elif [[ "${REMOTE_MODE:-local}" == "remote" ]]; then
+            remote_rc=91
+            echo "smart-test: --remote: remote runs are not available here (CI, target mode, or no scripts/smart-test-remote)"
+        fi
+        if [[ $remote_rc -eq 91 ]]; then
+            local no_remote="❌ No test ran: --remote was given, and the run could not be done on the runners"
+            echo "$no_remote"; echo "$no_remote" > "$PYTEST_LOG"
+            exit 1
+        fi
+        if [[ $remote_rc -ne 90 ]]; then
+            ran_remote=true
+            exit_code=$remote_rc
+            # The tests' part of a remote run's time: from when the runners were asked.
+            local pytest_start_s=$remote_start_s
+        else
+            local pytest_start_s=$SECONDS
+            ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} env -u FORCE_COLOR -u COLORTERM PYTHONPATH="$plugin_path" ${omp_cap:+OMP_NUM_THREADS=$omp_cap} pytest $test_targets "${COV_PATHS[@]}" --junit-xml="$JUNIT_XML" "${extra_args[@]}" > "$PYTEST_LOG" 2>&1 || exit_code=$?
+        fi
         # Corrective re-derivation: these may only ESCALATE to failure, never
         # de-escalate to success. An affirmative-green clause (`N passed` && !
         # `N failed` -> 0) used to live here; it was a no-op while exit_code
@@ -1806,6 +1857,10 @@ run_pytest() {
         # reaches pytest passes through this function, red or green. A --raw
         # run replaces this shell with pytest and leaves none. ${…:-} because
         # tests drive this function alone, and then nothing is recorded.
+        # A remote run leaves no record (smart_test_remote.py says why).
+        if [[ "$ran_remote" == "true" ]]; then
+            local RUN_RECORDS=false
+        fi
         if [[ "${RUN_RECORDS:-false}" == "true" ]]; then
             local run_kind="selected"
             if [[ "${HAS_EXPLICIT_TESTS:-false}" == "true" ]]; then
