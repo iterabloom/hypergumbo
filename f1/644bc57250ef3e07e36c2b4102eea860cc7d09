@@ -1,0 +1,29 @@
+Original commit body from 09b31eee88b10c416114064c2c601f8078f046b8:
+
+`let mut out = io::stdout(); out.flush()` was no edge at all, with the rust-analyzer backend on or off. The Rust analyzer writes no stub for a generic name (`flush`, `write`, `map`, `unwrap`) on a receiver it cannot type, and a backend's answer reaches the map only by completing a stub written at the callee's token. So the one configuration that knows `out` is a `Stdout` could not say what `out.flush()` runs.
+
+**The change**
+
+- The analyzer writes each method call it withholds as a stub that carries a new fact, `awaits_backend`.
+- The merge's completion step removes the fact from a stub it names.
+- Right after the merge pass, the survey removes every stub that still carries it, before a linker or a consumer reads an edge. With no backend that is all of them, so the map is what it was. No emitted map holds the key.
+- A waiting stub never stands where a stated one does (two calls of one name on one line have one edge id).
+
+**Measured on ripgrep, dev against this branch**
+
+| | dev | branch |
+|---|---|---|
+| backend on: Rust calls the backend names | 1,866 | 2,902 |
+| backend on: edges lost | | 0 |
+| backend on: calls of unknown target | 550 | 550 |
+| no backend: edges | 14,953 | 14,953, the same edges at the same lines |
+
+Among the 1,036 newly named: `Command::output` (2), `Command::spawn` (1), `Read::read` (2), which the catalogue has rows for; the rest are `Result`, `Option`, `Vec`, slices and the prelude traits.
+
+The first form of this change lost one stated edge from the no-backend map of ripgrep (the same-line case above); that comparison found it, and a test now holds it.
+
+**On the recorded aardvark-dns crate** the syntax arm writes 151 such stubs and the recorded index names 149. The backend's tests pin both, and their harnesses run the removal step where the survey does.
+
+**Not done**: a withheld path call (`Vec::new()`) or bare name is still not written. Two calls of one name on one line, both on untyped receivers, are one stub named at the first. No tree but ripgrep and the recorded crate was measured. The new tests were written after the code; the filed case was seen failing before it.
+
+`scripts/prepr` with `PREPR_FINAL=1`: DONE.
