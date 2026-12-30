@@ -19,6 +19,10 @@ This changelog tracks the **tool version** (package releases). The **schema vers
 - **`Intl` is read, and constructing one of its formatters is a finding.** `new Intl.DateTimeFormat()`, `new Intl.Collator()` and the other seven locale services take the host's locale (and `DateTimeFormat` its time zone): each construction is a `host_info_read`, as is `Intl.DateTimeFormat()` called without `new`. A construction written through a global (`new Intl.X()`, `new window.WebSocket(url)`) is now an edge at all; it used to be none.
 - **51 more JavaScript names are read in full**: `Intl`'s types, `DisposableStack` and the library's helper interfaces, and 19 DOM types (`URL`, `URLSearchParams`, `AbortController`, `Event`, `Storage`, `TextDecoder`, ...). A call on one no longer withholds `verify-claims`' all-clear, and a call on a value typed `Storage` is the storage read or write it is on `localStorage`. The DOM tree, `fetch`'s response types, workers, streams and `WebAssembly` stay withheld, each with its reason in `docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md`.
 
+### Fixed
+
+- **A Rust method call is no longer filed under a module.** `let s = fs::read_to_string(p)?; s.trim()` stated `std::fs` as the owner of `trim`, and `w.write(b)` beside `use std::fs::write` was reported as a file write. A local bound to a module's function now has no type (a type backend names the real owner), and an import binds a bare call only. On ripgrep 20 method calls were filed under a module; none is.
+
 ### Development tools and CI
 
 - **A test's result no longer depends on whether its run was told it has no network.** The test session removes `HG_CI_NETWORK` before anything is collected, and a test about the setting sets it for itself; 46 tests failed in a run with the setting and passed without it. Every workflow step that starts pytest now sets it first, so the server's runs check this too.
