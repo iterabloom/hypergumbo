@@ -355,3 +355,96 @@ def test_a_function_declared_on_a_receiver_holds_its_name_for_a_receiver_call() 
     method = _sym("method", "Pool.closeQuietly", "src/Pool.kt", language="kotlin")
     assert _link([extension, method, caller], [_member_call(caller, "closeQuietly")],
                  _namespaces(), caller.path) == []
+
+
+def _made_by(callee: str, **facts: object) -> dict[str, object]:
+    from hypergumbo_core.receiver_origin import call_origin
+    origin = call_origin(callee, **facts)
+    assert origin is not None
+    return origin
+
+
+def test_a_receiver_a_library_s_call_made_is_not_bound_by_name() -> None:
+    """``let x = extlib::make(); x.drain()``: the stub says where ``x`` came
+    from, a call whose owner nothing in the file binds to the repository. A
+    library's value is not an instance of the repository's one ``drain``
+    holder (measured on ripgrep: ``env::current_exe().unwrap().parent()``
+    was bound to the tree's only ``parent``)."""
+    holder = _sym("method", "Queue.drain", "src/queue.ts")
+    caller = _caller()
+    stub = _member_call(caller, "drain", receiver_origin=_made_by("make", qualifier="extlib"))
+    assert _link([holder, caller], [stub], _files()) == []
+
+
+def test_nor_is_a_value_reached_through_a_chain_that_starts_at_one() -> None:
+    """``extlib::make().unwrap().drain()``: the chain's first call is the
+    library's, and every later link is a call on what it returned."""
+    holder = _sym("method", "Queue.drain", "src/queue.ts")
+    caller = _caller()
+    first = _made_by("make", qualifier="extlib::sub")
+    stub = _member_call(caller, "drain", receiver_origin=_made_by(
+        "unwrap", call_construct="method", receiver=first))
+    assert _link([holder, caller], [stub], _files()) == []
+
+
+def test_a_receiver_made_by_a_call_the_files_imports_bind_is_still_tried() -> None:
+    """Control: ``store.open().drain()`` with ``import {store} from
+    './store'``, or through a module binding (``use crate::db;
+    db::open().drain()``): the owner is the repository's, and a call the
+    inherited-calls linker could not type is the population this pass is for."""
+    holder = _sym("method", "Queue.drain", "src/queue.ts")
+    caller = _caller()
+    named = _files()
+    named.add_named("src/store.ts", "store")
+    stub = _member_call(caller, "drain", receiver_origin=_made_by("open", qualifier="store"))
+    (edge,) = _link([holder, caller], [stub], named)
+    assert edge.dst == holder.id
+    namespace = _files()
+    namespace.add_namespace("src/db.ts", "crate.db")
+    stub = _member_call(caller, "drain", receiver_origin=_made_by("open", qualifier="crate::db"))
+    (edge,) = _link([holder, caller], [stub], namespace)
+    assert edge.dst == holder.id
+
+
+def test_an_owner_the_repository_declares_or_a_path_root_is_the_repository_s() -> None:
+    """Control: a class of the caller's own file is no import (``const x =
+    Factory.create(); x.drain()``), and ``crate::make()`` / ``self.make()``
+    begin at the caller's own crate or object."""
+    holder = _sym("method", "Queue.drain", "src/queue.ts")
+    factory = _sym("class", "Factory", CALLER_FILE, (1, 8))
+    caller = _caller()
+    stub = _member_call(caller, "drain", receiver_origin=_made_by("create", qualifier="Factory"))
+    (edge,) = _link([holder, factory, caller], [stub], _files())
+    assert edge.dst == holder.id
+    assert _link([holder, caller], [stub], _files()) == [], "with no such class it is a library's"
+    # A callable, a field or a library's placeholder of that name owns nothing.
+    for kind, name in (("method", "Other.Factory"), ("function", "Factory"), ("field", "Cfg.Factory"),
+                       ("external_symbol", "Factory")):
+        namesake = _sym(kind, name, "src/other.ts", (30, 31))
+        assert _link([holder, namesake, caller], [stub], _files()) == [], kind
+    for root in ("crate", "self", "super", "Self", "this", "crate::deep::er"):
+        stub = _member_call(caller, "drain", receiver_origin=_made_by("make", qualifier=root))
+        (edge,) = _link([holder, caller], [stub], _files())
+        assert edge.dst == holder.id, root
+
+
+def test_a_receiver_made_by_a_call_that_names_no_owner_is_still_tried() -> None:
+    """Control: ``let x = make(); x.drain()`` and ``a.b().drain()`` state no
+    owner for the producing call; nothing says it leaves the repository."""
+    holder = _sym("method", "Queue.drain", "src/queue.ts")
+    caller = _caller()
+    for origin in (_made_by("make"), _made_by("b", call_construct="method")):
+        (edge,) = _link([holder, caller], [_member_call(caller, "drain", receiver_origin=origin)],
+                        _files())
+        assert edge.dst == holder.id
+
+
+def test_in_a_language_of_declared_names_the_origin_s_owner_refuses_nothing() -> None:
+    """Control: there an owner is a type or a namespace the type lookup
+    answers; this rule reads a table whose modules are files."""
+    holder = _sym("method", "Queue.Drain", "src/Queue.cs", language="csharp")
+    caller = _caller("csharp", "src/Main.cs")
+    stub = _member_call(caller, "Drain", receiver_origin=_made_by("Make", qualifier="Factory"))
+    (edge,) = _link([holder, caller], [stub],
+                    ImportScope(library_names_screened=True), "src/Main.cs")
+    assert edge.dst == holder.id

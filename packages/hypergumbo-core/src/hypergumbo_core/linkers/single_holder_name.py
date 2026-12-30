@@ -59,9 +59,22 @@ repository. The stub's facts say so, and each refuses:
   a repository type is not called on one (``"x".drain()`` is not
   ``Pipe.drain``), so such a method is no holder for this call; a callable
   that DECLARES its receiver's type (an extension function,
-  ``fun String.toHttpUrl()``) still is. An origin of kind ``call`` refuses
-  nothing: the inherited-calls linker has tried to type it, and a call it
-  could not type is the population this linker exists for.
+  ``fun String.toHttpUrl()``) still is.
+* ``receiver_origin`` of kind ``call`` whose producing call names an owner
+  that is not the repository's (``let x = extlib::make(); x.drain()``;
+  ``env::current_exe().unwrap().parent()``, where the chain's FIRST call
+  does): the receiver is what a library returned, or what was reached from
+  it, and no instance of the repository's one holder. The owner is the
+  repository's when the file's table binds its first segment or the whole
+  of it, when a type, a module or a value of the caller's language is
+  declared under that name (a class of the caller's own file is no import;
+  a method or a field of that name is no owner), or when it is a path root
+  (``crate``, ``self``, ``super``, ``Self``, ``this``). Read only where the
+  table's modules are files, as the rule for the stub's own ``qualifier``
+  is. Any other origin of kind ``call`` (a bare producing call, a call on a
+  receiver) refuses nothing: the inherited-calls linker has tried to type
+  it, and a call it could not type is the population this linker exists
+  for.
 * A call written on a value (``call_construct == "method"``) is not bound to
   a member no call on a value can run (``symbol_kinds.runs_on_a_value``: a
   Rust associated function, ``fn open(p: &str) -> Db``), the rule the
@@ -141,8 +154,8 @@ from ..ir import (
 from ..import_scope import MODULES_ARE_FILES, ImportScope
 from ..type_visibility import call_language, declaring_files, dotted, module_keys
 from .method_call_recovery import parse_unresolved_name, short_name
-from ..receiver_origin import BUILTIN_VALUE, stated as stated_origin
-from ..symbol_kinds import runs_on_a_value
+from ..receiver_origin import BUILTIN_VALUE, CALL, stated as stated_origin
+from ..symbol_kinds import container_kind_names, runs_on_a_value, type_like_kind_names
 from .receiver_type_dispatch import RECEIVER_META_KEYS
 from .registry import (
     LinkerActivation,
@@ -166,11 +179,47 @@ _REFUSING_FACTS = (
 
 _NAME_CONFIDENCE = 0.7
 
+#: The kinds of declaration a call's owner can name: a type, a container
+#: (module, namespace), or a value that holds an object.
+_OWNER_KINDS = (
+    type_like_kind_names() | container_kind_names() | {"namespace", "variable", "const"}
+)
+
+#: Words that begin a path into the caller's own crate, type or object.
+_PATH_ROOTS = frozenset({"crate", "self", "super", "Self", "this"})
+
+
+def _made_by_a_library_s_call(
+    meta: dict[str, object], scope: ImportScope, declared: Callable[[str], bool],
+) -> bool:
+    """Whether the stub's receiver is the result of a call that names an
+    owner outside the repository, or was reached from one through calls on
+    its result (module docstring). ``declared(name)``: a declaration of the
+    caller's language has that name."""
+    if scope.module_kind != MODULES_ARE_FILES:
+        return False
+    origin = stated_origin(meta)
+    while origin is not None and origin["kind"] == CALL:
+        qualifier = origin.get("qualifier")
+        if qualifier:
+            owner = dotted(str(qualifier))
+            head = owner.partition(".")[0]
+            return not (
+                head in _PATH_ROOTS
+                or scope.namespace(owner) is not None
+                or scope.named(head) is not None
+                or scope.namespace(head) is not None
+                or declared(head)
+            )
+        origin = origin.get("receiver")
+    return False
+
 
 def _holder_to_look_up(
     edge: Edge,
     scope: ImportScope,
     leads_to_a_function: Callable[[str, str], bool],
+    declared: Callable[[str], bool],
 ) -> tuple[str, str] | None:
     """The (kind, name) whose one holder this stub may be bound to, or
     ``None`` when the stub's own text refuses the name (module docstring) or
@@ -199,7 +248,9 @@ def _holder_to_look_up(
             return _ON_A_RECEIVER, callee
         return None
     if meta.get("call_construct") == "method":
-        return None if stated_module_of(edge) is not None else (_ON_A_RECEIVER, callee)
+        if stated_module_of(edge) is not None or _made_by_a_library_s_call(meta, scope, declared):
+            return None
+        return _ON_A_RECEIVER, callee
     bound = scope.named(callee)
     if (
         bound is None or scope.module_kind != MODULES_ARE_FILES
@@ -244,6 +295,15 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
         if symbol.kind == _BARE and _declares_its_receiver(symbol):
             holders.setdefault((language, _ON_A_RECEIVER, name), []).append(symbol)
 
+    # What may OWN a call in the repository (``Factory.create()``,
+    # ``store.open()``): a type, a module or namespace, a value. Not a
+    # callable or a field, and not the placeholder of a library's name.
+    declared_names: dict[str, set[str]] = {}
+    for symbol in ctx.symbols:
+        if symbol.kind in _OWNER_KINDS:
+            declared_names.setdefault(call_language(symbol.language or ""), set()).add(
+                short_name(symbol.name))
+
     functions_at = {
         (module, short_name(symbol.name))
         for symbol in ctx.symbols if symbol.kind == _BARE
@@ -280,7 +340,8 @@ def link_single_holder_name(ctx: LinkerContext) -> LinkerResult:
         scope = ctx.import_scopes.get(caller.path) if caller is not None else None
         if caller is None or scope is None or not scope.library_names_screened:
             continue
-        wanted = _holder_to_look_up(edge, scope, leads_to_a_function)
+        names = declared_names.get(call_language(caller.language or ""), set())
+        wanted = _holder_to_look_up(edge, scope, leads_to_a_function, names.__contains__)
         found = holders.get((call_language(caller.language or ""), *wanted), ()) if wanted else ()
         if (edge.meta or {}).get("call_construct") == "method":
             # A call on a value runs only what takes its receiver

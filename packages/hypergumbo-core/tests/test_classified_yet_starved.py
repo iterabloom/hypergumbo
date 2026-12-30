@@ -51,8 +51,11 @@ _INSTANCES: dict[str, dict[str, str]] = {
 _UFCS: dict[str, dict[str, str]] = {
     "rust_ufcs": {
         "Cargo.toml": '[package]\nname = "a"\nversion = "0.1.0"\n',
-        # ``out.flush()`` is a construct-stamped edge, so rust is not abstained on.
-        "src/main.rs": 'use std::io::Write;\n\nfn main() {\n    let mut out = std::io::stdout();\n'
+        # ``out.flush()`` is a construct-stamped edge, so rust is not abstained
+        # on. ``out`` has a written type: a local bound to a module's function
+        # (``std::io::stdout()``) has none, and ``flush`` on an untyped
+        # receiver is a name the analyzer writes no stub for.
+        "src/main.rs": 'use std::io::Write;\n\nfn main() {\n    let mut out: std::io::Stdout = std::io::stdout();\n'
                        '    std::io::Write::write_all(&mut out, b"hello\\n").unwrap();\n'
                        '    out.flush().unwrap();\n}\n',
     },

@@ -322,15 +322,19 @@ AARDVARK_DNS_CALL_SITE_TALLY: Final[dict[str, int]] = {
     # `SocketAddr` / `Ipv4Addr` / `Ipv6Addr` constants in src/server/serve.rs
     # and src/test/test.rs), anchored on the file rather than dropped
     # (INV-bamij). Those are file-sourced, so AARDVARK_DNS_EDGE_OVERLAP, which
-    # pairs records by symbol, does not see them: 310 of the 321 are
+    # pairs records by symbol, does not see them: 309 of the 320 are
     # symbol-sourced.
+    # One fewer since a local bound to a module's function has no type:
+    # `log::...map(..)` at src/main.rs:58 was a stub only because its
+    # receiver was typed `log`, and `map` on a receiver of no known type is
+    # a name the analyzer writes no stub for.
     # A stub's module slot comes from its own function's binding, never from
     # a same-named variable of ANOTHER function (which would give `err.into()`
     # in `impl From<nix::Error>` the slot `std::io::Error`, and `ctrs.push(..)`
     # on a Vec `std::collections::HashMap`); a call with no binding of its own
     # keeps the `external` placeholder or folds into a stub of the same name
     # the caller already has (INV-zabud).
-    "stub_calls": 321,
+    "stub_calls": 320,
     "superseded_stubs": 34,
     # Six fewer than before the two arms met at the callee's token: six of
     # the nine chained calls above start on a line that also holds a resolved
@@ -390,7 +394,7 @@ AARDVARK_DNS_EDGE_OVERLAP = {
     # in the edge list (ADR-0057 §14.2). 310 symbol-sourced stubs (see
     # stub_calls), each answered at every one of its call lines or at none;
     # 310 - 34.
-    ("calls", False): (0, 276, 0),
+    ("calls", False): (0, 275, 0),
     ("decorated_by", False): (0, 1, 0),
     ("implements", False): (0, 2, 0),
     ("module_attr_ref", False): (0, 26, 0),
