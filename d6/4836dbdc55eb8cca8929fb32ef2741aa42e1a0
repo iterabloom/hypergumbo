@@ -1,0 +1,26 @@
+Original commit body from 774b4b4ac5205407dc61da306c7ea2fbf5bd2f72:
+
+With the rust-analyzer backend on, a Rust call on a value takes the name of what declares the method (`Option`, `str`, `std::iter::Iterator`). None of those names had a completeness verdict, so each such call withheld `verify-claims`' all-clear.
+
+**50 names audited by the Rust survey's method: 49 granted, 1 refused.**
+
+- Granted: `std::option::Option`, `std::result::Result`, `std::vec::Vec`, `std::string::String`, the primitives (`str`, `slice`, `array`, `bool`, `char`, the 12 integer types, `f32`, `f64`) and 26 prelude traits.
+- Refused: `std::boxed::Box`. It derefs to whatever it holds, the reason `PathBuf` was refused.
+
+**What a grant covers**
+
+- On a type or a primitive: its inherent impls alone, in every crate that has one. The index names a trait impl's method by the trait, never by the type (checked on ripgrep's index).
+- On a trait: the trait's own text. An implementor that reads (`fs::ReadDir`, `io::Lines`, `net::Incoming`) is accounted for at the call that made it, which is rowed or names a module with no grant.
+
+**Measured on a stored survey of ripgrep, backend on**
+
+| | before | after |
+|---|---|---|
+| completed calls that name a granted module (of 1,872) | 7 | 1,544 |
+| modules `verify-claims` lists as classified by no row | 128 | 104 |
+
+24 names left the list, none joined it.
+
+**Not done**: the implementors are not read; `Rc`, `RefCell`, `OsStr`, `Error` and `Borrow`, which the same index names, are not audited; no survey was re-run (the figures read one stored survey with the catalogue before and after).
+
+Verdict table, probe and adjudications: `docs/surveys/rust-stdlib-module-io-enumeration.md`, section "2026-12-30". Tests: 50 new verdict cases (red before the grants), and the scope gate admits the primitives' bare names.
