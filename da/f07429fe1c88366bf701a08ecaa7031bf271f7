@@ -1,0 +1,38 @@
+Original commit body from 7f39a9a729c79b7bf9e456bada59339f65d26536:
+
+A second independent review of the sync job for the self-hosted git remote (`scripts/homelab/sync`), this time of the fixes the first review led to. Of that review's eleven defects it found four fully gone and seven partly fixed, and fourteen further points, each reproduced against the tests' stand-in for GitHub. All are fixed here, each with a test. Addresses WI-tapus (the item stays open on its close condition). The job is still installed nowhere.
+
+## The serious one
+
+Whether "the trunk holds this kept tip's changes" was judged with `git cherry`, which compares patches ignoring white space and skips merge commits. A tip a reset had taken out of the trunk could be called dealt with, never named, and deleted after a week, while its content was in neither trunk (the same lines at another indentation; a merge commit's own change). The same test removed a red re-queued branch when a white-space variant of it landed.
+
+That comparison is gone. A kept tip is accounted for in three ways only, each exact:
+- the branch the job queued for it merged;
+- applying its commits to the trunk changes nothing (the rebase applies every commit and leaves one out only when it changes nothing at all);
+- the owner dismisses it with a ref only the owner's key may push (`refs/approvals/sync-dismiss/<tip>`).
+
+Until then it is named at every run, and it is never removed for its age. Its state is where its ref is (`refs/sync/stranded/` or `refs/sync/resolved/`), so it survives whatever the job forgets.
+
+## The rest
+
+- The follow-up of re-queued branches and kept tips runs at every run, also when GitHub cannot be reached or the fetch fails. It needs nothing of GitHub.
+- A re-queued branch the worker judged red (or holds for approval) stays as it is. It was rebased and run again at every move of the trunk.
+- A branch nothing is testing, or that the worker could not judge, is queued again at most once an hour, also when the worker left no result.
+- Two resets in a row no longer queue the same commits under two names; a change and its revert leave nothing to queue.
+- Nobody may push a branch under the job's own name (`sync-requeue/`), and the job moves and removes its branches by compare-and-swap.
+- A fallback pull request that was closed with its branch deleted is replaced: the branch is pushed again first.
+- A status that could not be read is an error, never "no status": the job could post a green over a red it could not see. It also no longer posts over a run of the server's that is still going.
+- A push that reports failure is checked against GitHub: if it landed, it is published; if it did not, nothing is recorded as owed for a waiver that published nothing.
+- What the job remembers is saved before every push to the trunk, and the record restores the side branch and what blocks, not only what is owed. The daily cleanup keeps a dismissal as long as a waiver.
+- "Blocked since" no longer restarts when another check turns red or the memory is lost.
+- More of git's refusals (repository not found, host key, 401, 403) are an error and not "unreachable".
+- A failed follow-up no longer replaces the run's own ending.
+- A check the settings no longer name is owed no longer, and the run says so.
+
+## Tests
+
+`tests/test_homelab_sync.py` grows from 118 to 159 cases; the stand-in's pull requests now need their head branch. 84 deliberate breaks of the guarded behaviours were applied one at a time; each fails a test. Two more changed nothing that can be observed, and each showed something said of the code that was not so: the rebase already applies every commit when called with `--onto` (the comment is corrected), and an extra saving of the job's memory added nothing (removed).
+
+## Not reviewed again
+
+These fixes.
