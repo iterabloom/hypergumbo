@@ -1,0 +1,22 @@
+- op: create  # 87f1
+  at: '2026-12-30T11:23:44Z'  # 87f1
+  by: agent  # 87f1
+  actor: jgstern_agent  # 87f1
+  clock: 1  # 87f1
+  nonce: 87f1  # 87f1
+  data:  # 87f1
+    kind: work_item  # 87f1
+    title: "With a type backend on, el.insertAdjacentHTML and write on a typed Document name their type, and no dom_injection sink row names them"  # 87f1
+    status: todo_hard  # 87f1
+    priority: 3  # 87f1
+    parent:  # 87f1
+    tags:  # 87f1
+    - typescript  # 87f1
+    - taint  # 87f1
+    - catalogue  # 87f1
+    isbefore: []  # 87f1
+    duplicate_of: []  # 87f1
+    not_duplicate_of: []  # 87f1
+    pr_ref:  # 87f1
+    description: "WHAT: taint_sinks/dom_injection.yaml lists `el.insertAdjacentHTML(position, s)` under `unreached:` because the receiver was untyped (\"a row would match any project method of that name by its short name alone\"). With the scip-typescript backend on, the call names its type: `typescript:Element:0-0:insertAdjacentHTML`. Seen 2026-12-30 on the surveys of rxjs (1 call) and vite (1 call). A sink row `module: Element, methods: [insertAdjacentHTML]` would match exactly those, and the same holds for `write` / `writeln` on a value typed `Document` (the rows today are on the global `document` only).\n\nREPRO: a TypeScript file with `export function f(el: Element, s: string) { el.insertAdjacentHTML(\"beforeend\", s); }`, surveyed with the backend on: the edge is `typescript:Element:0-0:insertAdjacentHTML:external_symbol`, and verify-claims with a claim over `prohibited_sink_zone: dom_injection` reports no flow into it and names the shape as unreached.\n\nNOT CHECKED: whether the sink matcher reads a method-kind row on a module a backend stated; the `innerHTML` / `outerHTML` assignments (no edge for a property write, a different mechanism); the JavaScript side without a backend (the receiver stays untyped).\n\nCLOSE WHEN: the repro's call is reported as a dom_injection sink with the backend on, `Document.write` on a typed receiver likewise, a control (`el.insertAdjacentHTML` with no backend, receiver untyped) is still listed as unreached and matches no project method of that name, and `unreached:` says which shapes remain."  # 87f1
+    fields: {}  # 87f1

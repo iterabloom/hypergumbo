@@ -1,0 +1,22 @@
+- op: create  # a813
+  at: '2026-12-30T11:23:52Z'  # a813
+  by: agent  # a813
+  actor: jgstern_agent  # a813
+  clock: 1  # a813
+  nonce: a813  # a813
+  data:  # a813
+    kind: work_item  # a813
+    title: "A JavaScript call edge states no argument count, so Intl.DateTimeFormat.format is reported as a clock read whatever it is given"  # a813
+    status: todo_hard  # a813
+    priority: 3  # a813
+    parent:  # a813
+    tags:  # a813
+    - javascript  # a813
+    - io_boundary  # a813
+    - analysis_quality  # a813
+    isbefore: []  # a813
+    duplicate_of: []  # a813
+    not_duplicate_of: []  # a813
+    pr_ref:  # a813
+    description: "WHAT: a catalogue row can depend on how many arguments a call writes (`requires_argument_count`; `new Date()` reads the clock, `new Date(ms)` does not). Only a CONSTRUCTION states its count: the JavaScript analyzer writes `argument_count` on an `instantiates` stub and on no `calls` edge. So a row on a method cannot use the condition, and `Intl.DateTimeFormat.format` / `formatToParts` are rowed host_info_read unconditionally: `fmt.format()` formats the current time (a clock read), `fmt.format(date)` reads nothing, and both are reported.\n\nREPRO: `export function f(d: Date) { const fmt = new Intl.DateTimeFormat(\"en\"); return fmt.format(d); }` surveyed with the scip-typescript backend on: the `format` edge is classified host_info_read; its meta has no `argument_count`.\n\nEXTENT: every JavaScript / TypeScript `calls` edge. Not checked: which other rows would want the condition (`Intl.NumberFormat.formatToParts()` has none; `Date` statics have none), and whether the other analyzers state a count on a call.\n\nCLOSE WHEN: a JavaScript `calls` edge states its argument count as a construction does (none for a spread), the two rows require `[0]`, the repro's `fmt.format(d)` is no read and a control `fmt.format()` is one, and collapsed call sites that disagree keep every count (`argument_count_values`)."  # a813
+    fields: {}  # a813

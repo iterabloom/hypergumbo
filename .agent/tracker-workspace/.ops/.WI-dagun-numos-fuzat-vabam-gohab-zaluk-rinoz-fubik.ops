@@ -1,0 +1,22 @@
+- op: create  # 244d
+  at: '2026-12-30T11:23:26Z'  # 244d
+  by: agent  # 244d
+  actor: jgstern_agent  # 244d
+  clock: 1  # 244d
+  nonce: 244d  # 244d
+  data:  # 244d
+    kind: work_item  # 244d
+    title: "JavaScript: 28 DOM names are withheld from the all-clear for want of nine rulings (the tree, workers, response bodies, XHR receive, WebSocket open, streams, WebAssembly)"  # 244d
+    status: needs_human_review  # 244d
+    priority: 3  # 244d
+    parent:  # 244d
+    tags:  # 244d
+    - typescript  # 244d
+    - io_boundary  # 244d
+    - catalogue  # 244d
+    isbefore: []  # 244d
+    duplicate_of: []  # 244d
+    not_duplicate_of: []  # 244d
+    pr_ref:  # 244d
+    description: "WHAT: with a type backend on, a call on a DOM value names the DOM type as its module. 28 DOM names are in the \"deliberately withheld\" comment of io_primitives/javascript.yaml (table: docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md), so a call on one withholds verify-claims' all-clear. Most are withheld not because reading failed but because granting needs a row whose boundary nobody has ruled for JavaScript. Measured on the surveys of 2026-12-28 after the first grants: such calls are 115 of 2,186 completed calls on rxjs and 180 of 3,445 on vite.\n\nTHE QUESTIONS, each a ruling of the owner's, most calls first (vite + rxjs counts):\n1. The DOM tree (Node 39, Element 29, ParentNode 25, DOMTokenList 17, HTMLElement 6, ChildNode 5, Document 2, the element types): inserting an element or setting an attribute can start a fetch, a navigation or a script, depending on the element. Is the tree withheld for good, or granted with a stated blind spot (a script, link, image or frame inserted or given a URL)?\n2. Worker 29, MessagePort 15, SharedWorker 3: are postMessage and the message handlers ipc_send / ipc_recv (BroadcastChannel's rows are the nearest ruling; child_process.fork's process.send is ipc_send), and is `new Worker(url)` a net_send (it fetches a script and runs it)?\n3. self / window / globalThis 43: the global object. Read the Window and worker-scope surface in full, or keep it withheld and row its members under their own globals as now?\n4. Body 11, Headers 8, Response 1, Blob 2: is reading a response body (text, json, arrayBuffer, blob, bytes, formData) and its headers net_recv, by ADR-0049's \"content the far side chose\" and the HTTP-response rows of python.yaml? `fetch` itself is net_send only today, so a program that reads a response has no receive.\n5. XMLHttpRequest 12: its receive side (getResponseHeader, getAllResponseHeaders, the response properties, the load / readystatechange handlers) has no row.\n6. WebSocket 9: is the construction (it opens the connection) a net_send, and is close(code, reason)?\n7. ReadableStream family 18: a read is whatever the stream's source is. Withheld for good?\n8. WebAssembly 4: are compile / instantiate a code_execution sink?\n9. EventTarget 2: the base of every event source; withheld so that addEventListener on a value typed so is not called examined.\n\nALSO NOT READ, and not measured (the measurement counts backend-completed calls only): the named globals that have rows and no grant (console, fetch, document, navigator, window, performance). A call on one that matches no row (console.assert) withholds the all-clear.\n\nCLOSE WHEN: each of questions 1 to 9 has the owner's ruling recorded here; for each \"grant\" ruling the rows and the grant are in javascript.yaml and the survey's table says so; for each \"withhold\" ruling the catalogue's comment says it is by ruling; and the two shares above are reported again."  # 244d
+    fields: {}  # 244d
