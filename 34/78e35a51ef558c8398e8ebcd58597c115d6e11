@@ -1,0 +1,17 @@
+Original commit body from 52e49736fb4719ff0f934c6f798230d1372bbc01:
+
+Two workflow files run on a pull request only when certain paths change: the real scip-java indexer, and the five installed type backends. The self-hosted remote's worker merged on the main pipeline alone, so a break in one of them would be found only after the change was in that remote's trunk.
+
+**What this adds** (off unless the worker's settings name a workflow file)
+
+- After a green main run, the worker runs each named workflow file whose own `when: path:` list the change touches, with the same tip and the same changed-files list. The file is the trunk's, as the main pipeline is.
+- `hglab/pathflow.py` reads the two facts needed, with the standard library alone: the paths that start the file and its step names. Any shape it does not know is refused. A test holds it to the repository's two path-triggered files.
+- Green means every step the file names ran and passed.
+- A named file the trunk does not hold, or one the reader cannot follow, is a red.
+- These workflows download as they run. While they do, a machine with no network does not run a due workflow, and records a machine failure, never a red. A change that starts none merges offline as before.
+
+**Not built**: pinning and caching what the two workflows download, so that they run with no network. **Not tried**: the pipeline tool on either real workflow file (no image or JDK on the machine this was written on); the tests use the worker tests' stand-in for the run.
+
+Nothing is installed by this change.
+
+Tests: 16 new worker cases and a reader test file (26 cases), all failing before the code; the six homelab test files pass together (553).
