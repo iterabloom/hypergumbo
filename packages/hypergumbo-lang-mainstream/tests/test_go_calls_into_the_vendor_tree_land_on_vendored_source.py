@@ -175,9 +175,12 @@ def test_a_tree_with_no_go_mod_reads_no_vendor_directory(tmp_path: Path) -> None
 
 
 def _hint(data: dict[str, Any], src_file: str, line: int) -> Any:
-    (edge,) = [e for e in data["edges"] if e["type"] == "calls"
+    """The receiver type the analyzer's stub at that line stated. The stub is
+    answered (the type is bound to its declaration), so it is read where an
+    answered stub is kept."""
+    (stub,) = [e for e in data["superseded_stubs"]["edges"] if e["type"] == "calls"
                and e["src"].split(":")[1] == src_file and e["line"] == line]
-    return (edge.get("meta") or {}).get("receiver_type_hint")
+    return (stub.get("meta") or {}).get("receiver_type_hint")
 
 
 def test_a_vendored_type_is_spelled_by_its_import_path_in_a_file_that_does_not_import_it(
@@ -206,6 +209,9 @@ def test_a_vendored_type_is_spelled_by_its_import_path_in_a_file_that_does_not_i
     own = _survey(tmp_path / "o", files("example.com/app/dep", "dep/dep.go"))
     assert _hint(vendored, "main.go", 7) == "example.com/dep.Client"
     assert _hint(own, "main.go", 7) == "example.com/app/dep.Client"
+    # And the file's table binds that path, so the method is reached.
+    assert _calls(vendored, "main.go")[7] == "go:vendor/example.com/dep/dep.go:7-7:Client.Do:method"
+    assert _calls(own, "main.go")[7] == "go:dep/dep.go:7-7:Client.Do:method"
     # In both, the function that returns it is bound to its source.
     assert _calls(vendored, "wrap/wrap.go")[5] == "go:vendor/example.com/dep/dep.go:5-5:New:function"
     assert _calls(own, "wrap/wrap.go")[5] == "go:dep/dep.go:5-5:New:function"

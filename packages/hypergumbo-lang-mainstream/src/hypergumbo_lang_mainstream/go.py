@@ -1160,6 +1160,11 @@ class _GoTree:
     returns: dict[str, str] = dataclass_field(default_factory=dict)
     #: directory -> the ``package`` clauses of its non-test files.
     clauses: dict[str, set[str]] = dataclass_field(default_factory=dict)
+    #: file -> import path -> directory, for each package of the tree that
+    #: ``spell`` named by its import path in that file (the file imports no
+    #: such package). Filled as the file's calls are read; the file's table
+    #: binds each (``_go_import_scope``).
+    spelled_by_path: dict[str, dict[str, str]] = dataclass_field(default_factory=dict)
 
     @classmethod
     def build(
@@ -1268,9 +1273,14 @@ class _GoTree:
     def spell(self, ref: _GoTypeRef, file: str) -> str:
         """``ref`` as ``file`` writes it: bare for a type of its own package,
         ``a.T`` through its import ``a`` of the type's package. A package the
-        file does not import has no name there: the type is spelled by its
-        import path (``example.com/m/pkg/db.Store``), which names it exactly
-        and which no table of the file binds."""
+        file does not import has no name there (Go needs no import to call a
+        method of a value): the type is spelled by its import path
+        (``example.com/m/pkg/db.Store``), which names it exactly. For a
+        package of the tree the path is recorded (``spelled_by_path``), and
+        the file's table binds it to the package's directory as it binds an
+        import's name, so the shared resolution finds the type there. A
+        library's type is spelled the same way and recorded nowhere: no
+        table binds it."""
         if ref.in_tree and ref.package == os.path.dirname(file):
             return ref.name
         if ref.in_tree and ref.package in self.dot_dirs(file) and self.ref(ref.name, file) == ref:
@@ -1284,8 +1294,10 @@ class _GoTree:
             rel = normalize_path(os.path.relpath(ref.package, module.directory))
             if rel.startswith(_GO_VENDOR_DIR + "/"):
                 # A vendored package is imported by its own path.
-                return f"{rel[len(_GO_VENDOR_DIR) + 1:]}.{ref.name}"
-            path = module.path if rel == "." else f"{module.path}/{rel}"
+                path = rel[len(_GO_VENDOR_DIR) + 1:]
+            else:
+                path = module.path if rel == "." else f"{module.path}/{rel}"
+            self.spelled_by_path.setdefault(file, {})[path] = ref.package
             return f"{path}.{ref.name}"
         return ref.library_slot
 
@@ -1396,6 +1408,15 @@ def _go_import_scope(
     the analysis. The caller's
     own package is its directory (``own_namespace``).
 
+    A package the file does NOT import but whose type one of its calls has
+    for a receiver (``c := wrap.Make(); c.Do()``, where ``Make`` returns a
+    type of a third package) is bound under its import path, the name
+    ``_GoTree.spell`` gave the type in this file (``spelled_by_path``). An
+    import path is no identifier, so no qualifier the source writes can
+    meet such a binding; a path with no slash and no dot could, and one
+    that an import's name already holds is left to that import. Call this
+    AFTER the file's calls are read.
+
     ``import_specs``: (import path, alias as written or ``None``) per import.
     ``counts``, when given, receives what was left out, by reason (ADR-0064
     asks each adapter to count it; the analysis itself keeps no count).
@@ -1431,6 +1452,9 @@ def _go_import_scope(
             scope.add_namespace(module, next(iter(clauses)))
         else:
             left_out("several package clauses")
+    for import_path, directory in tree.spelled_by_path.get(file, {}).items():
+        if scope.namespace(import_path) is None and tree.clauses.get(directory):
+            scope.add_namespace(tree.module(directory), import_path)
     return scope
 
 
