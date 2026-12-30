@@ -106,6 +106,31 @@ class Config:
     #: that is the machine's failure, not a red. Set to false once their toolchains are
     #: pinned and cached on this machine.
     path_workflows_need_network: bool = True
+    #: THE SYNC JOB (:mod:`hglab.sync`). The repository on GitHub, as git reaches it
+    #: from this machine. Empty, the default, means there is none: the job does nothing.
+    github_url: str = ""
+    #: GitHub's API, and the file that holds the token the job posts statuses and opens
+    #: pull requests with. The token is read from the file at each use, sent to this
+    #: address alone, and never put on a command line.
+    github_api: str = "https://api.github.com"
+    github_token_file: str = ""
+    #: The status GitHub requires on a commit before it takes a push to the trunk.
+    required_status: str = "ci/woodpecker/pr/woodpecker"
+    #: Workflow files the sync job runs on the tip before it publishes, each when a
+    #: file under the paths it names changed since the last sync. A red one stops
+    #: publishing. The default is the two the server runs on pull requests by path;
+    #: an empty list means the job checks none.
+    sync_workflows: tuple[str, ...] = (".woodpecker/scip-java.yml",
+                                       ".woodpecker/installed-backends.yml")
+    #: A workflow file that runs the dependency audit alone. The sync job runs it when
+    #: a merge it is about to publish was tested with no network. Empty means there is
+    #: none, and such a batch is then sent to a pull request for the server to test.
+    sync_audit_workflow: str = ""
+    #: Whether the worker's notes (``refs/notes/ci``) are pushed to GitHub with the
+    #: trunk. They name this machine, the runners and paths here.
+    publish_notes: bool = False
+    #: How long one git command of the sync job may talk to GitHub.
+    sync_git_seconds: float = 600.0
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -119,7 +144,7 @@ class Config:
 
 _PUSHER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _TUPLES = ("protected", "run_command", "gate_command", "network_check", "code_patterns",
-           "code_exclude", "path_workflows")
+           "code_exclude", "path_workflows", "sync_workflows")
 _PATHS = ("repo", "state_dir", "work_dir")
 
 
