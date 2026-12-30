@@ -1786,7 +1786,8 @@ run_pytest() {
                 && [[ "${TARGET_MODE:-false}" != "true" ]] && [[ -x "$remote_tool" ]] \
                 && { [[ "$REMOTE_MODE" == "remote" ]] || [[ -n "$(git -C "${REPO_ROOT:-$PWD}" \
                         config --local --get smart-test.remote 2>/dev/null || true)" ]]; }; then
-            local remote_targets="$MANIFEST_DIR/remote-targets.txt"
+            local remote_targets
+            remote_targets=$(mktemp)
             echo "$test_targets" | tr ' ' '\n' > "$remote_targets"
             remote_rc=0
             # shellcheck disable=SC2086

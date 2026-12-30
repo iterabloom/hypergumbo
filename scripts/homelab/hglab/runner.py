@@ -139,6 +139,8 @@ class Settings:
     git_seconds: float = 600.0
     #: Prepared environments kept, most recently used first.
     environments: int = 6
+    #: pytest-xdist workers for a test shard: ``auto`` (one per processor) or a number.
+    workers: str = "auto"
 
     @property
     def mirror(self) -> Path:
@@ -163,6 +165,9 @@ def settings_from(data: dict[str, Any]) -> Settings:
         if not data.get(key):
             raise ConfigError(f"missing setting: {key}")
     values = dict(data)
+    values["workers"] = str(values.get("workers", "auto"))
+    if not re.fullmatch(r"auto|[1-9][0-9]{0,2}", values["workers"]):
+        raise ConfigError(f"workers is 'auto' or a number, not {values['workers']!r}")
     values["work_dir"] = Path(values["work_dir"])
     for key in ("run_command", "network_check"):
         if key in values:
@@ -490,11 +495,15 @@ def environment_key(settings: Settings, space: str, commit: str, lines: list[str
 def _container(settings: Settings, mode: str, *, clone: Path, env_dir: Path, out: Path,
                env_writable: bool) -> list[str]:
     """The ``docker run`` arguments for one use of ``shard-run``. Everything here is
-    this runner's: the image, the command, the mounts, and no network."""
+    this runner's: the image, the command, the mounts, and no network.
+
+    Python is left to keep its compiled files in the clone, which is deleted with it.
+    Told not to, every Python process a test starts compiles what it imports again:
+    measured on one file of tests that start many, twice the time."""
     args = ["run", "--rm", "--name", f"hg-shard-{secrets.token_hex(6)}", "--network", "none",
             "-v", f"{clone}:{SRC}", "-v", f"{SHARD_RUN}:{SCRIPT}:ro", "-v", f"{out}:{OUT}",
             "-v", f"{env_dir}:{ENV}" + ("" if env_writable else ":ro"),
-            "-w", SRC, "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "SMART_TEST_ACTIVE=1"]
+            "-w", SRC, "-e", "SMART_TEST_ACTIVE=1", "-e", f"HG_SHARD_WORKERS={settings.workers}"]
     if settings.cache_dir:
         args += ["-v", f"{settings.cache_dir}:{CACHE}:ro"]
     return [*args, settings.image, "/bin/bash", SCRIPT, mode]

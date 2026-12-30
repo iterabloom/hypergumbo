@@ -300,6 +300,9 @@ def test_what_a_test_container_is_given(lab: Lab, agent: Clone, rig: Rig,
         assert inside["/ci-cache"] == f"{rig.dir / 'cache'}:/ci-cache:ro"
         assert not any("docker.sock" in m or ".ssh" in m for m in mounts)
         assert "--privileged" not in argv
+        assert not [a for a in argv if "DONTWRITEBYTECODE" in a], (
+            "compiled files are kept: without them every process a test starts compiles again")
+        assert argv[argv.index("HG_SHARD_WORKERS=auto") - 1] == "-e"
     assert prepare[-1] == "prepare" and test[-1] == "test"
     env_of = {argv[-1]: next(m for m in (argv[i + 1] for i, a in enumerate(argv) if a == "-v")
                              if ":/env" in m) for argv in (prepare, test)}
@@ -573,6 +576,17 @@ def test_the_settings_are_checked() -> None:
         runner.settings_from({"work_dir": "/w"})
     settings = runner.settings_from({"remote": "r", "work_dir": "/w"})
     assert settings.worker_jobs is False and settings.image == "python:3.11-bookworm"
+    assert settings.workers == "auto"
+    assert runner.settings_from({"remote": "r", "work_dir": "/w", "workers": 8}).workers == "8"
+    for bad in ("many", "0", "-n 4", "4 --collect-only", ""):
+        with pytest.raises(ConfigError, match="workers is 'auto' or a number"):
+            runner.settings_from({"remote": "r", "work_dir": "/w", "workers": bad})
+
+
+def test_the_number_of_workers_is_the_runners_to_set(lab: Lab, agent: Clone, rig: Rig) -> None:
+    _job(agent, "agent-a", "j1", {"shards": [["tests/test_a.py"]]})
+    rig.once(workers="4")
+    assert all("HG_SHARD_WORKERS=4" in argv for argv in rig.calls())
 
 
 def test_the_runner_script_looks_once_and_there_is_one_per_machine(
@@ -602,6 +616,11 @@ def test_the_shard_script_is_a_script_that_names_its_two_uses() -> None:
     text = script.read_text()
     assert "--network" not in text, "the network is the runner's to give, and it gives none"
     for needed in ("prepare)", "test)", "exit 97", "exit 98", "/out/install.sh",
-                   "--junit-xml=/out/junit.xml", "COVERAGE_FILE=/out/coverage.db",
-                   "--cov-context=test", "--dist=loadgroup"):
+                   "--junit-xml=/out/junit.xml", "mv .coverage /out/coverage.db",
+                   "--cov-context=test", "--dist=loadgroup", '-n "${HG_SHARD_WORKERS:-auto}"'):
         assert needed in text, needed
+    assert "COVERAGE_FILE" not in text, (
+        "the data file's place is never put in the environment: tests that run coverage "
+        "of their own would combine and delete this run's files")
+    assert text.count(". scripts/ci-step-env") == 2, (
+        "the tests get the cache's tools on PATH, as the pipeline's pytest step does")

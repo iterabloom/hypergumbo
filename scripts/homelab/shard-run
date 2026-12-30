@@ -70,11 +70,21 @@ test)
 		deselect=(-p pytest_statement_deselect "--statement-deselect=/out/deselect.txt")
 	fi
 	mapfile -t files </out/files.txt
-	export COVERAGE_FILE=/out/coverage.db
-	PYTHONPATH=scripts/pytest_plugins exec pytest --rootdir=. -p no:cacheprovider \
-		--cov-context=test -n auto --dist=loadgroup --tb=short \
+	# As the pipeline's pytest step: the cache's tools (jq) on PATH. Tests look for them.
+	python3 scripts/ci-cache-check
+	# shellcheck disable=SC1091
+	. scripts/ci-step-env
+	# The coverage data is left where pytest leaves it (.coverage, here) and moved
+	# afterwards. Its place is NOT put in the environment: tests that run coverage of
+	# their own inherit the environment, and would combine and delete this run's files.
+	rm -f .coverage
+	ended=0
+	PYTHONPATH=scripts/pytest_plugins pytest --rootdir=. -p no:cacheprovider \
+		--cov-context=test -n "${HG_SHARD_WORKERS:-auto}" --dist=loadgroup --tb=short \
 		--junit-xml=/out/junit.xml "${cov[@]}" --cov-report= \
-		"${deselect[@]}" "${files[@]}"
+		"${deselect[@]}" "${files[@]}" || ended=$?
+	[ -f .coverage ] && mv .coverage /out/coverage.db
+	exit "$ended"
 	;;
 *)
 	echo "usage: shard-run prepare|test" >&2
