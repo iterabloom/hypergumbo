@@ -1,0 +1,22 @@
+- op: create  # 66e8
+  at: '2026-12-30T17:22:24Z'  # 66e8
+  by: agent  # 66e8
+  actor: jgstern_agent  # 66e8
+  clock: 1  # 66e8
+  nonce: '66e8'  # 66e8
+  data:  # 66e8
+    kind: work_item  # 66e8
+    title: "HTTP linker: a fetch whose URL is a template literal or a variable is linked as a GET whatever method its options state"  # 66e8
+    status: todo_hard  # 66e8
+    priority: 2  # 66e8
+    parent:  # 66e8
+    tags:  # 66e8
+    - javascript  # 66e8
+    - protocol_linker  # 66e8
+    - analysis_quality  # 66e8
+    isbefore: []  # 66e8
+    duplicate_of: []  # 66e8
+    not_duplicate_of: []  # 66e8
+    pr_ref:  # 66e8
+    description: "REPRO (2026-12-30, dev f1644bc57): `link_http` on a tree whose client file holds\n\n    fetch(`/api/plumbuses/${id}/schleem`, {\n        method: 'POST'\n    })\n\nwith a GET route and a POST route on `/api/plumbuses/{id}/schleem`: the one edge goes to the GET handler, `http_method: \"GET\"`, confidence 0.8. No edge reaches the POST handler.\n\nMECHANISM (read in `linkers/http.py`, `_scan_javascript_file`): three branches scan `fetch`.\n1. A template-literal URL (`JS_FETCH_TEMPLATE_PATTERN`): the call is given `GET`, and what follows the URL is not read.\n2. A quoted URL with options (`JS_FETCH_METHOD_PATTERN`): the method is read by a pattern whose options part is `\\{[^}]*method`, so it stops at the first `}`. `{body: JSON.stringify({a: 1}), method: 'POST'}` does not match it and falls to branch 3.\n3. A quoted or variable URL (`JS_FETCH_PATTERN`): `GET`, options not read. So `fetch(url, {method: 'POST'})` with the URL in a variable is a `GET` too.\nIn every one of these the call is ASSERTED to be a GET: a verb is stated that the source does not state.\n\nEXTENT: every `fetch` whose URL is a template literal or a variable and whose options name a method; every quoted-URL `fetch` with a nested object before `method:`; and every `fetch` whose options are a variable, a spread or a non-literal method, which is a GET by assertion today. Not counted on any repository. Not checked: axios (the method is in the call's name), `new Request(..)`, the Python, Go, Ruby and Java scanners.\n\nSOURCE: the review of 2026-12-30 kept in the owner's notebook, whose acceptance is that the regression test asserts both that POST is linked and that GET is not.\n\nCLOSE WHEN: the repro's edge goes to the POST handler and none to the GET handler; the templated GET with no options still goes to the GET handler; a `fetch` whose options do not state the method as a literal asserts no verb (it is linked only when one route has its path, or not at all)."  # 66e8
+    fields: {}  # 66e8
