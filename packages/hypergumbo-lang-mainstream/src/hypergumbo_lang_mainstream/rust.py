@@ -4924,7 +4924,8 @@ def _rust_unresolved_slots(
     to its source module via the structured ExternalRef. Three cases:
     (1) qualified ``fs::read_to_string``: ``fs`` is in use_aliases, resolved
     to ``std::fs`` for the module slot. (2) bare ``write`` after ``use
-    std::fs::write``: ``std::fs::write`` is split into module + name; an
+    std::fs::write`` (a bare CALL: a method call ``w.write(b)`` is never the
+    import of its name): ``std::fs::write`` is split into module + name; an
     explicit use binding takes precedence over the generic-trait-method
     guard, because the binding tells exactly which module owns the callable.
     (3) aliased terminal ``mkdir`` after ``use ... as mkdir``: same as (2),
@@ -4970,7 +4971,10 @@ def _rust_unresolved_slots(
                 name=name,
             )
             has_explicit_binding = True
-    elif callee_name in use_aliases:
+    elif callee_name in use_aliases and not is_method_call:
+        # A BARE call only. ``use std::fs::write;`` binds the function
+        # ``write``; ``w.write(b)`` is a method of ``w``'s type, and a
+        # ``use`` never binds the name written after a ``.``.
         full_path = use_aliases[callee_name]
         if "::" in full_path:
             mod, _, name = full_path.rpartition("::")
