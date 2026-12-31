@@ -331,9 +331,11 @@ class TestEveryAnalyzerInputCounts:
     def test_a_file_discovery_does_not_walk_does_not_count(
         self, git_repo: Path, name: str,
     ) -> None:
-        """A type checker's or a test run's own files, and what the VCS
-        ignores, change without any analysed file changing."""
+        """A type checker's or a test run's own files, what the VCS ignores,
+        and what a package manager installed beside its manifest change
+        without any analysed file changing."""
         (git_repo / ".gitignore").write_text("ignored/\n")
+        (git_repo / "package.json").write_text('{"name": "a"}')
         before = compute_repo_fingerprint(git_repo)
         target = git_repo / name
         target.parent.mkdir(parents=True)
@@ -379,10 +381,11 @@ class TestEveryAnalyzerInputCounts:
         from hypergumbo_core.identity_schemes import (
             REPO_FINGERPRINT_PREFIX,
             REPO_FINGERPRINT_SCHEME,
+            value_label,
         )
 
         assert REPO_FINGERPRINT_SCHEME == "hypergumbo-repofp-v4"
-        assert REPO_FINGERPRINT_PREFIX == "hgrepofp4:"
+        assert REPO_FINGERPRINT_PREFIX == value_label("repofp", REPO_FINGERPRINT_SCHEME)
 
     def test_excluded_directories_skipped(self, tmp_path: Path) -> None:
         """Files inside excluded directories (.git, __pycache__,

@@ -183,7 +183,7 @@ All hash-input changes in this ADR — scope-chain folding (§1), `make_typed_st
 | `Symbol.stable_id` (tree-sitter and Python `ast` factories) | `hgstableid21:<16hex>` | `stable_id_scheme` | `hypergumbo-stableid-v21` |
 | `Symbol.stable_id` minted by the rust-analyzer (SCIP) arm | `hgscipid1:<16hex>` | `scip_stable_id_scheme` | `hypergumbo-scip-stableid-v1` |
 | `Symbol.shape_id` | `hgshapeid4:<16hex>` | `shape_id_scheme` | `hypergumbo-shapeid-v4` |
-| `AnalysisRun.repo_fingerprint` | `hgrepofp3:<64hex>` | `repo_fingerprint_scheme` | `hypergumbo-repofp-v3` |
+| `AnalysisRun.repo_fingerprint` | `hgrepofp4:<64hex>` | `repo_fingerprint_scheme` | `hypergumbo-repofp-v4` |
 | `Symbol.fingerprint` (unchanged) | `hgfp2:<16hex>` | `symbol_fingerprint_scheme` | `hypergumbo-symbol-fp-v2` |
 | `Symbol.fingerprint` of a `language=None` stand-in (added 2026-11-19) | `hgstandinfp1:<16hex>` | `stand_in_fingerprint_scheme` | `hypergumbo-standinfp-v1` |
 

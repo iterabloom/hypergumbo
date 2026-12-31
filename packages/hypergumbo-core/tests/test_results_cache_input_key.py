@@ -153,10 +153,14 @@ class TestConfigTiersAreInTheKey:
         assert _state_segment(env["repo"]) not in (plain, first)
 
     def test_project_config_moves_the_key(self, env) -> None:
-        """``.hypergumbo.toml`` is not a source file the state hash reads."""
+        """By its own token, whatever the state hash makes of the file."""
+        assert config_cache_token(env["repo"]) == ""
         plain = _state_segment(env["repo"])
         _write(env["repo"] / ".hypergumbo.toml", "merge.corroborated_confidence = 0.9\n")
-        assert _state_segment(env["repo"]).startswith(f"{plain}-cfg-")
+        token = config_cache_token(env["repo"])
+        assert token
+        assert "-cfg-" not in plain
+        assert token in _state_segment(env["repo"])
 
     def test_a_broken_config_moves_the_key(self, env) -> None:
         """So the run that reports it is not skipped by a cache hit."""

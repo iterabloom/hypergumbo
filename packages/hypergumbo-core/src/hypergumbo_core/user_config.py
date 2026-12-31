@@ -374,9 +374,10 @@ def config_cache_token(
     """Results-cache key component for both config tiers' bytes, or ``""``.
 
     The analysis reads these files (``trace_deps``, the ``[merge]`` arbitration
-    policy, the ``[backends]`` opt-ins), and neither is a source file the repo
-    state hash covers: ``config.toml`` lives outside the repository and
-    ``.hypergumbo.toml`` has no source extension. The WHOLE file is digested
+    policy, the ``[backends]`` opt-ins), and the repo state hash is no
+    substitute for this component: ``config.toml`` lives outside the
+    repository, and ``.hypergumbo.toml`` is hashed there only where discovery
+    walks it (the VCS may ignore it). The WHOLE file is digested
     rather than the keys known to shape analysis today, so a key added later
     cannot be forgotten here, and a file the loader refuses moves the key too:
     the run that reports it at exit 2 is not skipped by a cache hit. The cost
