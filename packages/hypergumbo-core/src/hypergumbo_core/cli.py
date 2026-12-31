@@ -121,6 +121,7 @@ from . import cli_arguments, cli_help, cli_parser, commands, run_status
 from .backend_selection import RUST_ANALYZER_ENV_VAR, resolve_rust_analyzer_optin
 from .cli_help import print_all_help
 from .cli_parser import _registered_subcommands, build_parser
+from .change_reach import REACHABILITY_EDGE_TYPES as _REACHABILITY_EDGE_TYPES
 from .commands.backends import BACKEND_CHOICES, _BACKEND_LANGUAGES
 from .commands.coverage import cmd_test_coverage
 from .commands.dead_code import cmd_dead_code_maybe
@@ -263,7 +264,6 @@ from .commands.coverage import (
     _TEST_COVERAGE_RECALL_DISCLAIMER,
     _test_coverage_caveats,
 )
-from .commands.dead_code import _REACHABILITY_EDGE_TYPES
 from .commands.dead_code_evidence import (
     CrossLanguageHits,
     _CONFIG_PSEUDO_LANG,
