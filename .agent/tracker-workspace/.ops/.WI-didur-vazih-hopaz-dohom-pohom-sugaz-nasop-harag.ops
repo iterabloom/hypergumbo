@@ -1,0 +1,21 @@
+- op: create  # 700d
+  at: '2026-12-31T16:57:26Z'  # 700d
+  by: agent  # 700d
+  actor: jgstern_agent  # 700d
+  clock: 1  # 700d
+  nonce: 700d  # 700d
+  data:  # 700d
+    kind: work_item  # 700d
+    title: "HTTP linker: a call on this repository's own class named like a client is linked to a route (a fix is parked: it drops true edges)"  # 700d
+    status: todo_soft  # 700d
+    priority: 4  # 700d
+    parent:  # 700d
+    tags:  # 700d
+    - linker  # 700d
+    - protocol_linker  # 700d
+    isbefore: []  # 700d
+    duplicate_of: []  # 700d
+    not_duplicate_of: []  # 700d
+    pr_ref:  # 700d
+    description: "CONDITION. The HTTP linker takes `x.post('/api/orders')` as an HTTP request by the receiver's NAME (`axios`, `requests`, `httpx`), also where the receiver is a class or module of this repository that sends nothing (a fake, an outbox), and links it to a route by path.\n\nSTATE. A branch exists (jgstern-agent/fix/http-in-repo-receiver, f0b770c30) and is PARKED, not to be merged: it drops the edge where the call graph names an in-repository target that reaches no client, and its reviewer found it drops TRUE edges. No real repository was found where it removes a false one. Its first commit, 1eb8a3dcd (one builder of the call record, 217 lines fewer, the same output on 1,762 scans) stands alone.\n\nTHE TRUE EDGES ANY RULE MUST KEEP (fixtures: ~/hypergumbo_lab_notebook/filing_12312026/http_in_repo_receiver/f1..f4):\n1. the graph holds a second edge for the same call that names the real library (`if prod: requests = Session() else: requests = Outbox()`; `try: import httpx except ImportError: from compat import fake_httpx as httpx`);\n2. the same with the type backends off, where only the analyzer's edge to the fake exists;\n3. a fake in spec/ or test support that reopens a library module (Ruby `module Faraday`) and so binds the production code's calls;\n4. a base whose method is `raise NotImplementedError(\"...\")` and whose subclass or mixin sends; also an override that is not a plain named method (a class field, a class expression).\n\nWHAT WOULD REOPEN IT: one real repository where the false edge is seen.\n\nCLOSE WHEN: a rule removes a false edge seen on a real repository and keeps the four, or the owner rules that the case is not worth one."  # 700d
+    fields: {}  # 700d

@@ -1,0 +1,20 @@
+- op: create  # 7674
+  at: '2026-12-31T16:56:40Z'  # 7674
+  by: agent  # 7674
+  actor: jgstern_agent  # 7674
+  clock: 1  # 7674
+  nonce: '7674'  # 7674
+  data:  # 7674
+    kind: work_item  # 7674
+    title: "Test functions marked @RepeatedTest, @TestFactory, #[rstest], #[test_case], [DataTestMethod] or [TestCase] carry no test_function concept"  # 7674
+    status: todo_hard  # 7674
+    priority: 3  # 7674
+    parent:  # 7674
+    tags:  # 7674
+    - framework_patterns  # 7674
+    isbefore: []  # 7674
+    duplicate_of: []  # 7674
+    not_duplicate_of: []  # 7674
+    pr_ref:  # 7674
+    description: "CONDITION. Test functions marked in these ways carry no `test_function` concept: Java @RepeatedTest and @TestFactory (JUnit 5), Rust #[rstest] and #[test_case], C# [DataTestMethod] (MSTest) and [TestCase] (NUnit).\n\nREPRO (~/hypergumbo_lab_notebook/filing_12312026/marks, dev fce7fc9b5): `hypergumbo survey marks --backend tree-sitter`, then list the concepts of the function nodes.\nSeen: none on the six above; `test_function` on @Test, @ParameterizedTest, #[test], [TestMethod] beside them. The analyzers do record the annotation on all of them, so only the framework patterns lack rows.\nEffect: what reads the concept (entry points, the coming \"which tests reach this\") misses them where the file path does not say test.\n\nNOT CHECKED: xUnit [Theory], [TestCaseSource], TestNG, Kotlin and Scala runners, `#[tokio::test]`, `#[wasm_bindgen_test]`, proptest!. Nearby, not the same: WI-somog (rows the matcher key cannot express), WI-tavum (tests written as calls).\n\nCLOSE WHEN: each of the six carries the concept in the repro, and each unchecked marker has been run and either has a row or is named here as left out."  # 7674
+    fields: {}  # 7674

@@ -1,0 +1,21 @@
+- op: create  # 8233
+  at: '2026-12-31T16:57:11Z'  # 8233
+  by: agent  # 8233
+  actor: jgstern_agent  # 8233
+  clock: 1  # 8233
+  nonce: '8233'  # 8233
+  data:  # 8233
+    kind: work_item  # 8233
+    title: "Test-client linker: two applications with one recognised, self.client, plugin fixtures and mounted prefixes"  # 8233
+    status: todo_soft  # 8233
+    priority: 3  # 8233
+    parent:  # 8233
+    tags:  # 8233
+    - linker  # 8233
+    - framework_linker  # 8233
+    isbefore: []  # 8233
+    duplicate_of: []  # 8233
+    not_duplicate_of: []  # 8233
+    pr_ref:  # 8233
+    description: "CONDITION. Forms of an in-process test client that the test-client linker (branch feat/in-process-test-client) does not link, each stated in its docstring; form 1 was also run (reviewer fixture brk/m, 2026-12-31):\n1. a repository with two apps, where the routes of only one are recognised: a client of the other app links by path to the first app's route (a FALSE edge, not a missing one);\n2. a client held on the test class (`self.client`, Django's TestCase client);\n3. a client fixture that comes from an installed plugin (pytest-django's `client`, pytest-flask);\n4. a route whose prefix is given at `include_router(prefix=...)` or `register_blueprint(url_prefix=...)` (Flask's half is WI-rasaf).\n\nCLOSE WHEN: each of the four has a fixture that links it or is recorded in the linker's docstring as refused, and form 1 gives no false edge."  # 8233
+    fields: {}  # 8233

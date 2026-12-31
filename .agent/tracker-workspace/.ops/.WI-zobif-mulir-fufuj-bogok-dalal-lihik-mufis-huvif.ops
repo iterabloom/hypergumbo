@@ -1,0 +1,20 @@
+- op: create  # 23ff
+  at: '2026-12-31T16:56:32Z'  # 23ff
+  by: agent  # 23ff
+  actor: jgstern_agent  # 23ff
+  clock: 1  # 23ff
+  nonce: 23ff  # 23ff
+  data:  # 23ff
+    kind: work_item  # 23ff
+    title: "python: a call in a property setter gets a second calls edge from the class (type backend)"  # 23ff
+    status: todo_hard  # 23ff
+    priority: 3  # 23ff
+    parent:  # 23ff
+    tags:  # 23ff
+    - type_backend  # 23ff
+    isbefore: []  # 23ff
+    duplicate_of: []  # 23ff
+    not_duplicate_of: []  # 23ff
+    pr_ref:  # 23ff
+    description: "CONDITION. A call in the body of a python property SETTER gets a second `calls` edge whose source is the CLASS, from the type backend.\n\nREPRO (~/hypergumbo_lab_notebook/filing_12312026/prop, scip-python installed, dev fce7fc9b5): survey, then read the `calls` edges.\nSeen: `Box.size -> check` line 11 [python] and `Box -> check` line 11 [scip]; also `Box -> Box.size` line 9 [scip], the `@size.setter` decorator read as a call. The getter's call has one edge, from `Box.size`, with both origins.\nEffect: a reverse slice or `explain` from `check` lists the class as a caller.\n\nMECHANISM (read from the output, not from the code): the setter's occurrence is not matched to the second `Box.size` node and falls back to the enclosing class. Swept: property getter and setter. NOT CHECKED: deleters, `functools.singledispatch` registrations, overloads, other decorators that define a second function of one name. Kotlin's form of the same is WI-rokir, C#'s WI-binap.\n\nCLOSE WHEN: in the repro the only `calls` edge into `check` comes from `Box.size`, no `calls` edge comes from the decorator line, and the unchecked forms have been run."  # 23ff
+    fields: {}  # 23ff

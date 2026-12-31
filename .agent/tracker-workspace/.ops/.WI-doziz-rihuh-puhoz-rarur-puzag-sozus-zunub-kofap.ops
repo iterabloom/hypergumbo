@@ -1,0 +1,21 @@
+- op: create  # 8225
+  at: '2026-12-31T16:56:24Z'  # 8225
+  by: agent  # 8225
+  actor: jgstern_agent  # 8225
+  clock: 1  # 8225
+  nonce: '8225'  # 8225
+  data:  # 8225
+    kind: work_item  # 8225
+    title: "One call to a re-exported python library function is two edges and counted twice (warnings.warn and _warnings.warn; requests.get and an \"untraced\" requests.api.get)"  # 8225
+    status: todo_hard  # 8225
+    priority: 2  # 8225
+    parent:  # 8225
+    tags:  # 8225
+    - io_boundaries  # 8225
+    - type_backend  # 8225
+    isbefore: []  # 8225
+    duplicate_of: []  # 8225
+    not_duplicate_of: []  # 8225
+    pr_ref:  # 8225
+    description: "CONDITION. One call to a library function gives two `calls` edges, to two external nodes, when the type backend names the module that DEFINES the function and the parser names the module the code IMPORTS. io-boundaries then counts the call twice, or lists the second spelling as an untraced dependency.\n\nREPRO (~/hypergumbo_lab_notebook/filing_12312026/ext, scip-python installed, code of dev fce7fc9b5):\n  hypergumbo survey ext --out ext.json; hypergumbo io-boundaries ext --input ext.json\nSeen: warnings.warn -> `warnings.warn` [python] and `_warnings.warn` [scip]; os.path.exists -> `os.path.exists` and `genericpath.exists`; requests.get -> `requests.get` and `requests.api.get`. The headline says 6 boundary calls; the file makes 4 (the json.dumps is none). \"untraced dependency: requests.api\" is printed for a call already classified as net_send.\nNot affected in the same file: subprocess.run and json.dumps, where both name one module and the edges merge.\n\nMECHANISM. The external id is built from the module each producer names, and nothing maps a defining module to the public one that re-exports it. Swept: python only. NOT CHECKED: other type backends (scip-go, rust-analyzer, scip-java), and whether verify-claims reaches a different verdict on the second spelling.\n\nCLOSE WHEN: the repro gives one edge per call site, io-boundaries on it says 4 boundary calls and names no untraced requests.api, and the other type backends have been checked for the same double."  # 8225
+    fields: {}  # 8225

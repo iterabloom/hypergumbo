@@ -1,0 +1,21 @@
+- op: create  # 5b08
+  at: '2026-12-31T16:57:18Z'  # 5b08
+  by: agent  # 5b08
+  actor: jgstern_agent  # 5b08
+  clock: 1  # 5b08
+  nonce: 5b08  # 5b08
+  data:  # 5b08
+    kind: work_item  # 5b08
+    title: "Event and queue slices: a relay joins two emitters of one name, a completion callback is taken for a handler, four handler forms are not read"  # 5b08
+    status: todo_soft  # 5b08
+    priority: 3  # 5b08
+    parent:  # 5b08
+    tags:  # 5b08
+    - linker  # 5b08
+    - protocol_linker  # 5b08
+    isbefore: []  # 5b08
+    duplicate_of: []  # 5b08
+    not_duplicate_of: []  # 5b08
+    pr_ref:  # 5b08
+    description: "CONDITION. A slice across an event or a queue is too wide or stops early in these forms (branch fix/queue-receive-to-consumer; reviewed 2026-12-31 on 8 real trees, 92 new reaches read, at least 8 wrong):\n1. RELAY. `inner.on('peer:left', p => outer.emit('peer:left', p))`: two emitters share an event name, and one node holds every site of the name, so whoever sends on the inner one is shown to reach the listeners of both. Fixture: ~/hypergumbo_lab_notebook/filing_12312026/relay.\n2. ioredis' completion callback where the client is made in another file: `redis.subscribe('q', onReady)` is taken for a message handler (seen in the reviewer's fixture n2: `acks` -> `onReady`).\n3. Handler forms not read, so the slice stops: a factory call (`make_handler(h)`), a method of another object (`svc.handle`), `.bind(...)` on anything but `this.method`, a python or Java or Go function written in the call.\n\nMECHANISM of 1: `dedup_logical_synthetic_identities` gives all sites of one topic one node. Two receivers of one name would need the receiver's identity in the node.\n\nCLOSE WHEN: 1 and 2 no longer reach a wrong function in their fixtures, and each form of 3 either resolves or is refused in the spec's list of forms."  # 5b08
+    fields: {}  # 5b08

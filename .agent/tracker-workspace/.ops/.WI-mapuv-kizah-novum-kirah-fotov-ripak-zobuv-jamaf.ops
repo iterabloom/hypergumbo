@@ -1,0 +1,20 @@
+- op: create  # 6202
+  at: '2026-12-31T16:56:47Z'  # 6202
+  by: agent  # 6202
+  actor: jgstern_agent  # 6202
+  clock: 1  # 6202
+  nonce: '6202'  # 6202
+  data:  # 6202
+    kind: work_item  # 6202
+    title: "slice reports hop_limit as hit when nothing was cut"  # 6202
+    status: todo_hard  # 6202
+    priority: 3  # 6202
+    parent:  # 6202
+    tags:  # 6202
+    - slice  # 6202
+    isbefore: []  # 6202
+    duplicate_of: []  # 6202
+    not_duplicate_of: []  # 6202
+    pr_ref:  # 6202
+    description: "CONDITION. `slice --max-hops N` reports `limits_hit: [\"hop_limit\"]` when the walk ended at N but nothing was cut.\n\nREPRO (~/hypergumbo_lab_notebook/filing_12312026/slice, dev fce7fc9b5): `load_user` calls `leaf`, which calls nothing.\n  hypergumbo slice slice --input slice.json --entry load_user --max-hops 1 --out h1.json   -> both nodes, limits_hit [\"hop_limit\"]\n  the same with --max-hops 2                                                             -> the same nodes, limits_hit []\nEffect: a reader (often an agent) is told the answer is incomplete when it is complete, and asks again.\n\nNOT CHECKED: file_limit and the other limits; the reverse direction.\n\nCLOSE WHEN: the first command prints an empty limits_hit, a chain of three nodes at --max-hops 1 still prints hop_limit, and the other limits have been checked for the same."  # 6202
+    fields: {}  # 6202

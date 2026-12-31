@@ -1,0 +1,20 @@
+- op: create  # 717f
+  at: '2026-12-31T16:56:55Z'  # 717f
+  by: agent  # 717f
+  actor: jgstern_agent  # 717f
+  clock: 1  # 717f
+  nonce: 717f  # 717f
+  data:  # 717f
+    kind: work_item  # 717f
+    title: "slice and explain refuse the qualified name of an external function (requests.get) that io-boundaries prints"  # 717f
+    status: todo_soft  # 717f
+    priority: 3  # 717f
+    parent:  # 717f
+    tags:  # 717f
+    - slice  # 717f
+    isbefore: []  # 717f
+    duplicate_of: []  # 717f
+    not_duplicate_of: []  # 717f
+    pr_ref:  # 717f
+    description: "CONDITION. `slice --entry requests.get` and `explain requests.get` answer \"No symbol found\" when the map holds the node and calls to it: the node's name is `get`, so only `--entry get` (or the full id) finds it.\n\nREPRO (~/hypergumbo_lab_notebook/filing_12312026/slice, dev fce7fc9b5):\n  hypergumbo slice slice --input slice.json --entry requests.get --reverse   -> Error: No symbol found matching 'requests.get'\n  hypergumbo slice slice --input slice.json --entry get --reverse            -> 5 nodes, the caller among them\n\"Who calls requests.get?\" is a natural question before a library upgrade, and `io-boundaries` prints the name in the form that is refused.\n\nNOT CHECKED: other languages' spellings (`fs.readFile`, `std::fs::read`), `symbols` and `search`.\n\nCLOSE WHEN: the form io-boundaries prints for an external function is accepted by slice and explain in the repro, and an ambiguous one lists its candidates."  # 717f
+    fields: {}  # 717f

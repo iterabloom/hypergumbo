@@ -20,3 +20,18 @@
     pr_ref:  # 2f5a
     description: "STATEMENT\nWhat a linker sees of the graph does not depend on thread timing: every linker of one priority group reads the same symbols and edges, the ones accumulated before the group started.\n\nOBSERVED (read in the code 2026-11-25, dev 0d3c12ff4; NOT reproduced as a differing output)\nlinkers/registry.py, run_all_linkers: for a priority group of more than one linker, each linker's LinkerContext is built with `symbols=accum_symbols, edges=accum_edges`, the SAME list objects (lines ~1099-1113), and the results are collected inside the `with ThreadPoolExecutor` block: `accum_edges.extend(result.edges)` / `accum_symbols.extend(result.symbols)` run as soon as the first-submitted future returns, while later-submitted siblings may still be running (lines ~1118-1135). The comment above the group says \"Snapshot accumulated state for this priority group\"; no copy is made.\nA sibling that is still iterating `ctx.edges` or building an index when the extend happens sees the earlier sibling's edges; one that finished its read sooner does not. Which happens is decided by scheduling. The collection ORDER is fixed (submission order, WI-sadod), so the accumulated lists end up the same; what can differ is what a slower sibling computed from a list that grew under it.\n\nWHY IT MAY MATTER\nA linker that counts, deduplicates against existing edges (the resolved-calls (src, dst) sets of inherited_calls and receiver_type_dispatch are examples of the pattern, though those two are alone in their groups today) or matches unresolved stubs could emit a different set from run to run. The registry's rule that `depends_on` must name a lower priority group says siblings are meant to be independent; this makes them independent in what they are GIVEN too.\n\nFIX SHAPE: give every linker of a group the same snapshot (a copy, or the lists as they were with the extends deferred until the pool has drained).\n\nNOT CHECKED: which groups have more than one linker on a real run and whether any of them reads edges a sibling emits; no run-to-run difference was looked for.\nSource: ~/hypergumbo_lab_notebook/pilot_11252026/shared.md section 7; the code as cited."  # 2f5a
     fields: {}  # 2f5a
+- op: update  # 5f38
+  at: '2026-12-31T15:12:52Z'  # 5f38
+  by: agent  # 5f38
+  actor: jgstern_agent  # 5f38
+  clock: 2  # 5f38
+  nonce: 5f38  # 5f38
+  set:  # 5f38
+    status: done  # 5f38
+- op: discuss  # 7b48
+  at: '2026-12-31T15:12:53Z'  # 7b48
+  by: agent  # 7b48
+  actor: jgstern_agent  # 7b48
+  clock: 3  # 7b48
+  nonce: 7b48  # 7b48
+  message: "Fixed by 537b8ae67 (on dev): run_all_linkers collects a parallel group's results in submission order and merges them into the shared symbol and edge lists only once every linker of the group has finished, the second fix shape this item names.\nEVIDENCE: test_linker_registry.py::test_a_parallel_linker_sees_its_group_start_not_a_sibling_s_output runs run_all_linkers with two linkers of one priority, the second waiting up to 0.5 s for the first one's symbol to appear in its context; it sees none. The commit records that it saw one before the fix. The file was re-run today on dev plus an unrelated HTTP change: 80 tests, all passed.\nNOT ASSERTED: that any real survey ever differed from run to run because of this; the item never observed one and none was looked for here. The earlier code was not re-run today.\nRESIDUAL: none."  # 7b48
