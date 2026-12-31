@@ -1,0 +1,29 @@
+Original commit body from cc2056161205a0ca7a85c8c37e283872d7294f70:
+
+Takes one test file out of `tests/` to turn the scheduled full suite green again. No source changes.
+
+## What is red
+
+The scheduled full suite at `88c41dc4` fails in `test-agent-infra`: 5114 passed, 1 error. The error is a collection failure:
+
+```
+ERROR tests/test_tracker_sync_through_gate.py
+ModuleNotFoundError: No module named 'hypergumbo_tracker'
+```
+
+That step runs the top-level `tests/` with no hypergumbo package installed, on purpose. The test file, added with the tracker's sync through a remote that merges what is pushed to it, imports `hypergumbo_tracker`. Pull-request and push runs install the packages, so they were green and the gap showed only in the scheduled run.
+
+## What this does
+
+Removes `tests/test_tracker_sync_through_gate.py` (4 cases). Revert first, then fix.
+
+## What is lost meanwhile, and the fix that follows
+
+- The same four cases still run in the tracker package against a stand-in for the remote (`packages/hypergumbo-tracker/tests/test_sync_push_backend.py`, 44 cases).
+- What is lost is the run of the tracker's sync against the real push guard and worker.
+- The file goes back with the pairing the workflow already uses for such tests: `--ignore` in `test-agent-infra`, and a run in `test-all-packages`, pinned by `tests/test_full_suite_agent_infra_ignores.py`. That changes `.woodpecker/full-suite.yml`, which is the owner's file, so it is a separate pull request for the owner.
+
+## Checks
+
+- The pre-PR checks ran to DONE.
+- Not verified: the scheduled run itself. It turns green at its next slot, not in this pull request's CI.
