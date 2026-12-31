@@ -342,6 +342,38 @@ class TestEveryAnalyzerInputCounts:
         target.write_text("{}")
         assert compute_repo_fingerprint(git_repo) == before
 
+    def test_our_own_cache_inside_the_tree_does_not_count(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A build machine may keep its cache in the checkout: a kept sketch
+        must not move the key it was kept under. Another tool's folder beside
+        it is a folder of the tree."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "a.py").write_text("x = 1\n")
+        monkeypatch.setenv("XDG_CACHE_HOME", str(repo / "ci-cache"))
+        before = compute_repo_fingerprint(repo)
+        kept = repo / "ci-cache" / "hypergumbo" / "ab" / "results"
+        kept.mkdir(parents=True)
+        (kept / "sketch.4000.md").write_text("# repo\n")
+        assert compute_repo_fingerprint(repo) == before
+        (repo / "ci-cache" / "notes.md").write_text("# notes\n")
+        assert compute_repo_fingerprint(repo) != before
+
+    def test_our_own_cache_is_known_through_a_link(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The variable may spell the checkout through a symbolic link."""
+        repo = tmp_path / "repo"
+        kept = repo / "ci-cache" / "hypergumbo"
+        kept.mkdir(parents=True)
+        (repo / "a.py").write_text("x = 1\n")
+        (tmp_path / "link").symlink_to(repo)
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "link" / "ci-cache"))
+        before = compute_repo_fingerprint(repo)
+        (kept / "sketch.md").write_text("# repo\n")
+        assert compute_repo_fingerprint(repo) == before
+
     def test_the_digest_does_not_depend_on_what_the_run_installed(self, tmp_path: Path) -> None:
         """A command computes it before its run sets a locale filter and
         after, and must look in one place both times."""

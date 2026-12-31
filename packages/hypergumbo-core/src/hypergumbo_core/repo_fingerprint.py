@@ -65,7 +65,9 @@ its own part of the cache path.
 hypergumbo's own output written into the tree by ``--out`` is recognised by
 how it opens (``_OWN_OUTPUT``), or by its ``<stem>.slices/`` directory, and
 does not count: otherwise writing a slice into the repository would discard
-the analysis it was cut from. A sketch written as ``.md`` does count, because
+the analysis it was cut from. Its cache (``safety_zones.user_cache_root``) does
+not count either where ``XDG_CACHE_HOME`` puts it inside the tree: each kept
+result would move the key it was kept under. A sketch written as ``.md`` does count, because
 nothing in it says what it is.
 
 In both branches the input list is sorted to make order irrelevant; the
@@ -104,7 +106,7 @@ import re
 from .discovery import FileIndex
 from .ir import RepoFingerprint
 from .identity_schemes import REPO_FINGERPRINT_PREFIX
-from .safety_zones import repo_inspect_git
+from .safety_zones import repo_inspect_git, user_cache_root
 from .taxonomy import get_language
 from pathlib import Path
 
@@ -208,11 +210,14 @@ def _input_files(repo_root: Path) -> list[Path]:
     installs its index and after."""
     index = FileIndex.build(repo_root, locale_excludes=[])
     installed = {root for root, _rule in index.installed_dep_roots}
+    own_cache = user_cache_root().resolve()
     by_dir: dict[Path, list[Path]] = {repo_root: []}
     for path in index.all_files():
         by_dir.setdefault(path.parent, []).append(path)
     found: list[Path] = []
     for directory, files in by_dir.items():
+        if directory.resolve().is_relative_to(own_cache):
+            continue
         inside = [directory, *directory.parents]
         if any(d in installed or d.name.endswith(_SLICE_DIR_SUFFIX)
                for d in inside[:inside.index(repo_root)]):
