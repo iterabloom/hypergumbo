@@ -12,8 +12,10 @@ The method is ``GET`` when the call gives no options, or options that name
 no method and spread nothing in; the method the options state as a string
 literal; and NOT READ for everything else (options passed as a variable, a
 ``method`` that is no literal, a spread that may carry one). A call whose
-method was not read is marked ``ANY`` and linked only when one route has its
-path: no verb is asserted for it.
+method was not read is marked ``ANY`` and linked only when one ENDPOINT has its
+path: no verb is asserted for it. A survey gives the linker two symbols for
+most routes, the handler and the marker that names it, so endpoints are
+counted and not symbols.
 
 Each reading test has a control beside it.
 """
@@ -126,6 +128,13 @@ NOT_READ = [
     "fetch(`/api/items`, {method: write ? 'POST' : 'PUT'})",
     "fetch(`/api/items`, {...defaults})",
     "fetch(`/api/items`, {method: 'POST', ...overrides})",
+    # A computed key may be ``method``.
+    "fetch(`/api/items`, {[key]: 'POST'})",
+    "fetch(`/api/items`, {'method': verb})",
+    "fetch(`/api/items`, {\"method\": verb})",
+    # A literal that is only the start of an expression.
+    "fetch(`/api/items`, {method: 'PO' + rest})",
+    "fetch(`/api/items`, {method: 'POST' || verb})",
 ]
 
 
@@ -142,8 +151,12 @@ def test_the_last_writer_of_the_options_object_wins() -> None:
 
 def test_an_options_object_whose_end_is_not_found_is_not_read() -> None:
     assert _fetch_method("fetch(`/a`, {method: 'POST'", len("fetch(`/a`")) == METHOD_NOT_READ
-    long = "fetch(`/a`, {body: '" + "x" * 5000 + "', method: 'POST'})"
+    long = "fetch(`/a`, {body: '" + "x" * 50_000 + "', method: 'POST'})"
     assert _fetch_method(long, len("fetch(`/a`")) == METHOD_NOT_READ
+    # A closer that is not the object's own: something was misread, so
+    # nothing is said about the method.
+    assert _fetch_method("fetch(`/a`, {a: 1), method: 'POST'})", len("fetch(`/a`")) == METHOD_NOT_READ
+    assert _fetch_method("fetch(`/a`, {a: [1}, method: 'POST'})", len("fetch(`/a`")) == METHOD_NOT_READ
 
 
 def test_a_url_that_is_an_expression_is_read_to_its_end() -> None:
@@ -161,7 +174,7 @@ def test_a_url_that_is_an_expression_is_read_to_its_end() -> None:
 def test_a_first_argument_whose_end_is_not_found_is_not_read() -> None:
     assert _fetch_method("fetch(base + '/x'", len("fetch(base")) == METHOD_NOT_READ
     assert _fetch_method("fetch(base]", len("fetch(base")) == METHOD_NOT_READ
-    long = "fetch(base + '" + "x" * 5000 + "')"
+    long = "fetch(base + '" + "x" * 50_000 + "')"
     assert _fetch_method(long, len("fetch(base")) == METHOD_NOT_READ
 
 
@@ -181,3 +194,163 @@ def test_a_call_whose_method_was_not_read_is_linked_only_when_one_route_has_its_
     assert _linked(tmp_path, code, [_route("GET"), _route("POST")]) == []
     # None of that path.
     assert _linked(tmp_path, code, [_route("POST", "/api/other")]) == []
+
+
+# ── what a stated method is read through ─────────────────────────────
+
+@pytest.mark.parametrize("options", [
+    "{'method': 'POST'}",
+    '{"method": "POST"}',
+    "{method: `POST`}",
+    # A TypeScript cast changes nothing at run time.
+    "{method: 'POST' as const}",
+    "{method: 'POST' as HttpMethod, body}",
+    "{method: 'POST' satisfies Verb}",
+    # A regex literal holding a quote or a bracket opens and closes nothing.
+    "{body: s.replace(/'/g, ''), method: 'POST'}",
+    "{method: 'POST', body: s.replace(/\"/g, '')}",
+    "{body: s.replace(/\\)/g, ''), method: 'POST'}",
+    "{body: s.replace(/}/g, ''), method: 'POST'}",
+    "{body: s.replace(/[/)]/g, ''), method: 'POST'}",
+    # A division is not a regex.
+    "{body: total / count, x: (a) / 2, method: 'POST'}",
+    "{body: half /\n2, method: 'POST'}",
+    # A template literal's substitution is code, with its own strings.
+    "{body: `a ${f(`}`, '`')} b`, method: 'POST'}",
+    "{body: `\\`, method: 'PUT'`, method: 'POST'}",
+    "{body: '" + "x" * 9000 + "', method: 'POST'}",
+])
+def test_a_stated_method_is_read_past_what_stands_beside_it(options: str) -> None:
+    assert _scan(f"fetch('/api/items', {options})") == [("POST", "/api/items", "literal")]
+
+
+@pytest.mark.parametrize("unended", [
+    "{body: 'x, method: 'POST'})", "{body: `x ${ y, method: 'POST'})", "{body: `x, method: 'POST'})",
+    "{body: `x ${ y) }`, method: 'POST'})",
+])
+def test_a_literal_that_never_ends_leaves_the_method_unread(unended: str) -> None:
+    assert _fetch_method("fetch(`/a`, " + unended, len("fetch(`/a`")) == METHOD_NOT_READ
+
+
+# ── a wrapper named xFetch ─────────────────────────────────────────
+
+def test_a_wrapper_named_fetch_is_a_call_when_its_options_state_a_method() -> None:
+    """``affineFetch('/api/auth/sign-in', {method: 'POST'})``: the name and
+    the options together say what it is."""
+    assert _scan("authFetch('/api/items', {method: 'POST'})") == [
+        ("POST", "/api/items", "literal")]
+
+
+@pytest.mark.parametrize("code", [
+    "onFetch('/api/items')",                      # no method stated
+    "onFetch('/api/items', {cache: 'no-store'})",
+    "onFetch('/api/items', options)",
+    "async function authFetch(url, options) {}",
+])
+def test_a_wrapper_whose_options_state_no_method_is_not_scanned(code: str) -> None:
+    assert _scan(code) == []
+
+
+# ── one endpoint is a handler and its marker ───────────────────────────
+#
+# The symbols below have the shapes surveys gave for FastAPI, Express, Go,
+# Django and Starlette: what a marker says about its handler differs.
+
+def _handler(name: str, path: str, *methods: "str | None", file: str = "app.py") -> Symbol:
+    return Symbol(
+        id=f"python:{file}:1-2:{name}:function", name=name, kind="function", path=file,
+        span=Span(start_line=1, start_col=0, end_line=2, end_col=0), language="python",
+        stable_id=f"{STABLE_ID_PREFIX}{file}{name}",
+        meta={"concepts": [{"concept": "route", "path": path, "method": m} for m in methods]},
+    )
+
+
+def _marker(method: str, path: str, *, file: str = "app.py", line: int = 9, **meta: str) -> Symbol:
+    return Symbol(
+        id=f"python:{file}:{line}-{line}:{method} {path}:function", name=f"{method} {path}",
+        kind="function", path=file, language=None, discovery_language="python",
+        span=Span(start_line=line, start_col=0, end_line=line, end_col=0),
+        stable_id=f"{STABLE_ID_PREFIX}{file}{line}{method}{path}",
+        meta={"framework_role": "route", "route_path": path, "http_method": method, **meta},
+    )
+
+
+UNREAD = "fetch('/api/items', options)\n"
+ITEMS = "/api/items"
+LINKED_TO_ITEMS = [("items", METHOD_NOT_READ, 0.65)]
+
+
+@pytest.mark.parametrize("routes", [
+    pytest.param([_handler("items", ITEMS, "POST"),
+                  _marker("POST", ITEMS, handler_ref="items",
+                          materialized_from="python:app.py:1-2:items:function")],
+                 id="fastapi-materialized-marker"),
+    pytest.param([_handler("items", ITEMS, "GET"),
+                  _marker("GET", ITEMS, handler_ref="items", file="server.js")],
+                 id="express-marker-names-its-handler"),
+    pytest.param([_handler("items", ITEMS, "GET", file="ctl.js"),
+                  _marker("GET", ITEMS, handler_ref="ctl.items", file="server.js")],
+                 id="dotted-name"),
+    pytest.param([_handler("items", ITEMS, None),
+                  _marker("GET", ITEMS, handler_ref="python:app.py:1-2:items:function"),
+                  _marker("POST", ITEMS, handler_ref="python:app.py:1-2:items:function")],
+                 id="starlette-id-and-two-verbs"),
+    pytest.param([_marker("GET", ITEMS, file="urls.py"), _handler("items", ITEMS, None)],
+                 id="django-marker-names-nothing"),
+    pytest.param([_handler("items", ITEMS, "GET", "POST"),
+                  _marker("GET", ITEMS), _marker("POST", ITEMS, line=10)],
+                 id="one-handler-two-verbs"),
+])
+def test_a_handler_and_its_markers_are_one_endpoint(tmp_path: Path, routes: list[Symbol]) -> None:
+    assert _linked(tmp_path, UNREAD, routes) == LINKED_TO_ITEMS
+
+
+def test_a_marker_with_no_handler_in_the_tree_is_the_endpoint(tmp_path: Path) -> None:
+    both_verbs = [_marker("GET", ITEMS, handler_ref="c.rw"),
+                  _marker("POST", ITEMS, handler_ref="c.rw", line=10)]
+    assert _linked(tmp_path, UNREAD, both_verbs) == [("GET /api/items", METHOD_NOT_READ, 0.65)]
+
+
+@pytest.mark.parametrize("routes", [
+    pytest.param([_handler("a", ITEMS, "GET"), _handler("b", ITEMS, "POST")], id="two-handlers"),
+    pytest.param([_marker("GET", ITEMS, handler_ref="c.list"),
+                  _marker("POST", ITEMS, handler_ref="c.make", line=10)], id="two-named-markers"),
+    pytest.param([_marker("GET", ITEMS), _marker("POST", ITEMS, line=10)], id="two-nameless-markers"),
+    # The marker names a handler that is not the one in the tree.
+    pytest.param([_handler("items", ITEMS, "GET"),
+                  _marker("GET", ITEMS, handler_ref="other.list", file="b.js")], id="another-s-marker"),
+    # A nameless marker of a verb the handler does not serve.
+    pytest.param([_handler("items", ITEMS, "GET"), _marker("POST", ITEMS)], id="another-verb"),
+])
+def test_two_endpoints_of_one_path_are_not_chosen_between(
+        tmp_path: Path, routes: list[Symbol]) -> None:
+    assert _linked(tmp_path, UNREAD, routes) == []
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_a_route_written_as_the_path_itself_wins_over_a_parametrised_one(
+        tmp_path: Path, reverse: bool) -> None:
+    routes = [_handler("one", "/api/{kind}", "GET"), _handler("items", ITEMS + "/", "POST")]
+    if reverse:
+        routes.reverse()
+    assert _linked(tmp_path, UNREAD, routes) == LINKED_TO_ITEMS
+
+
+def test_a_websocket_on_the_path_is_no_target_of_a_fetch(tmp_path: Path) -> None:
+    feed = _marker("GET", ITEMS, route_protocol="websocket", line=20)
+    assert _linked(tmp_path, UNREAD, [feed]) == []
+    assert _linked(tmp_path, UNREAD, [feed, _handler("items", ITEMS, "POST")]) == LINKED_TO_ITEMS
+
+
+def test_a_call_with_no_url_match_or_a_truncated_url_is_not_guessed(tmp_path: Path) -> None:
+    """An unread method and an unfinished URL together say too little: the
+    prefix fallback is for a call whose verb is known."""
+    routes = [_handler("items", "/api/v1/items/{id}/parts", "GET")]
+    truncated = "fetch(`/api/v1/items/${a.b(c)}/parts/${d}`, options)\n"
+    assert _linked(tmp_path, truncated, routes) == []
+
+
+def test_an_unread_call_in_the_handler_s_own_language_is_no_surer(tmp_path: Path) -> None:
+    handler = _handler("items", ITEMS, "GET")
+    handler.language = "typescript"
+    assert _linked(tmp_path, UNREAD, [handler]) == LINKED_TO_ITEMS

@@ -26,8 +26,9 @@ JavaScript/TypeScript:
 - fetch("/api/users", { method: "POST" }) - with options: the method is read
   from the options object whatever the URL's form (quoted, a variable, a
   template literal). A method the options do not state as a string literal
-  is NOT READ: the call is marked ``ANY`` and linked only when one route
-  has its path (``_fetch_method``)
+  is NOT READ, and the call is marked ``ANY`` (``_fetch_method``)
+- authFetch("/api/users", { method: "POST" }) - a wrapper named xFetch, only
+  with a quoted URL and options that state a method
 - axios.get("/api/users") - Axios library with literal URL
 - axios.get(config.apiUrl) - Axios with variable URL
 - __request(OpenAPI, { method: 'GET', url: '/api/users' }) - OpenAPI generated clients
@@ -95,6 +96,10 @@ Routes are matched by:
 1. HTTP method (GET, POST, PUT, DELETE, etc.)
 2. URL path pattern (exact match or parameterized)
 
+A call whose method was not read is matched by its path alone, at 0.65, and
+only when one endpoint has that path (``_only_endpoint_of``); the prefix
+fallback for a truncated URL is not tried for it.
+
 Parameterized routes are supported:
 - /users/:id (Express/Rails style)
 - /users/{id} (FastAPI/Retrofit style)
@@ -140,7 +145,7 @@ from ..analyze.base import (
 from ..discovery import find_non_test_files
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
-from ..routes import is_route, method_token, route_of
+from ..routes import is_route, method_matches, method_token, route_of
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs
 from ..url_folding import (
     fold_array_join,
@@ -201,6 +206,11 @@ JS_FETCH_PATTERN = re.compile(
     rf"""fetch\s*\(\s*{_URL_ARG}""",
     re.VERBOSE,
 )
+
+# A wrapper named for what it wraps: authFetch("/api/x", {method: "POST"}). The
+# name alone says little (``onFetch(x)``), so it is a call only with a quoted
+# URL and options that state a method.
+JS_FETCH_WRAPPER_PATTERN = re.compile(r"""\w+Fetch\s*\(\s*(["'])((?:(?!\1)[^\\\n])+)\1""")
 
 # JavaScript axios pattern - supports both literal URLs and variables
 JS_AXIOS_PATTERN = re.compile(
@@ -310,105 +320,133 @@ JS_AXIOS_TEMPLATE_PATTERN = re.compile(
 #: only when one route has its path.
 METHOD_NOT_READ = "ANY"
 
-#: How far past a fetch call's URL its options object is looked for.
-_FETCH_OPTIONS_SPAN = 4000
+#: How far past a fetch call's URL its options object is looked for. A request
+#: body written in the call (a GraphQL query) is part of that object.
+_FETCH_OPTIONS_SPAN = 40_000
 
-_METHOD_LITERAL = re.compile(r"""(?:method|'method'|"method")\s*:\s*(['"`])([A-Za-z]+)\1\s*\Z""")
+_METHOD_LITERAL = re.compile(
+    r"""(?:method|'method'|"method")\s*:\s*(['"`])([A-Za-z]+)\1
+        \s*(?:(?:as|satisfies)\s+[\w.$]+\s*)?\Z""",
+    re.VERBOSE,
+)
 _METHOD_KEY = re.compile(r"""(?:method|'method'|"method")\s*(?::|\Z)""")
 
+#: What the reading of a call stops at: a quote, a slash, a bracket, a comma.
+_JS_LANDMARK = re.compile(r"""['"`/(){}\[\],]""")
+_JS_CLOSER = {"(": ")", "[": "]", "{": "}"}
+#: A slash after one of these begins a regex literal; after a name, a number
+#: or a closing bracket it divides.
+_BEFORE_A_REGEX = frozenset("(,=:[!&|?{};+")
+#: A regex literal, from its first slash. A slash inside ``[...]`` ends nothing.
+_JS_REGEX_LITERAL = re.compile(r"/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\[\n])+/")
 
-def _top_level_properties(text: str, start: int) -> "list[str] | None":
-    """The properties of the object literal whose ``{`` is at ``start``, each
-    as written, split at the commas of its own level; ``None`` when its
-    closing brace is not found within the span read. Strings and nested
-    brackets are stepped over, so a comma or a brace inside one splits
-    nothing (``headers: {a: 1, b: 2}``, ``body: "{,}"``)."""
-    depth, quote, begin, found = 0, "", start + 1, []
-    end = min(len(text), start + _FETCH_OPTIONS_SPAN)
-    index = start
+
+def _after_js_literal(text: str, at: int, end: int) -> int:
+    """The index just past the string, template or regex literal that begins
+    at ``at``; ``at + 1`` when the character there begins none (a slash that
+    divides); ``-1`` when the literal does not end before ``end``. A
+    template's ``${...}`` is code, stepped over as code is."""
+    opener = text[at]
+    if opener == "/":
+        regex = None
+        if text[max(0, at - 200):at].rstrip()[-1:] in _BEFORE_A_REGEX:
+            regex = _JS_REGEX_LITERAL.match(text, at, end)
+        return regex.end() if regex else at + 1
+    index = at + 1
     while index < end:
-        char = text[index]
-        if quote:
-            if char == "\\":
-                index += 1
-            elif char == quote:
-                quote = ""
-        elif char in "'\"`":
-            quote = char
-        elif char in "{[(":
-            depth += 1
-        elif char in "}])":
-            depth -= 1
-            if depth == 0:
-                found.append(text[begin:index])
-                return [part.strip() for part in found if part.strip()]
-        elif char == "," and depth == 1:
-            found.append(text[begin:index])
-            begin = index + 1
+        if text[index] == "\\":
+            index += 2
+        elif text[index] == opener:
+            return index + 1
+        elif opener == "`" and text.startswith("${", index):
+            closed_at = _next_at_level(text, index + 2, end, commas=False)
+            if closed_at < 0 or text[closed_at] != "}":
+                return -1
+            index = closed_at + 1
+        else:
+            index += 1
+    return -1
+
+
+def _next_at_level(text: str, start: int, end: int, *, commas: bool = True) -> int:
+    """The index of the first comma, or of the first bracket closing what
+    ``start`` stands inside, at ``start``'s own level; ``-1`` when neither is
+    found before ``end`` or the brackets between do not pair. Literals and
+    nested brackets are stepped over, so nothing inside one counts."""
+    awaited: list[str] = []
+    index = start
+    while (landmark := _JS_LANDMARK.search(text, index, end)) is not None:
+        index, char = landmark.start(), landmark.group()
+        if char in _JS_CLOSER:
+            awaited.append(_JS_CLOSER[char])
+        elif char in ")]}":
+            if not awaited:
+                return index
+            if awaited.pop() != char:
+                return -1
+        elif char == ",":
+            if commas and not awaited:
+                return index
+        else:
+            index = _after_js_literal(text, index, end)
+            if index < 0:
+                return -1
+            continue
         index += 1
-    return None
+    return -1
 
 
-def _end_of_first_argument(text: str, start: int) -> "tuple[int, str]":
-    """Where the call's first argument ends, reading on from ``start`` (a
-    point inside it): the index of the ``,`` or ``)`` that closes it at the
-    call's own level, and that character; ``(-1, "")`` when none is found
-    within the span read. ``base + '/x'``, ``new URL('/x', base)`` and a
-    string holding a comma are stepped over."""
-    depth, quote = 0, ""
-    for index in range(start, min(len(text), start + _FETCH_OPTIONS_SPAN)):
-        char = text[index]
-        if quote:
-            if char == quote and text[index - 1] != "\\":
-                quote = ""
-        elif char in "'\"`":
-            quote = char
-        elif char in "{[(":
-            depth += 1
-        elif char in "}])":
-            if depth == 0:
-                return (index, char) if char == ")" else (-1, "")
-            depth -= 1
-        elif char == "," and depth == 0:
-            return index, char
-    return -1, ""
+def _top_level_properties(text: str, start: int, end: int) -> "list[str] | None":
+    """The properties of the object literal whose ``{`` is at ``start``, each
+    as written; ``None`` when its closing brace is not found."""
+    found: list[str] = []
+    begin = start + 1
+    while True:
+        stop = _next_at_level(text, begin, end)
+        if stop < 0 or text[stop] not in ",}":
+            return None
+        found.append(text[begin:stop].strip())
+        if text[stop] == "}":
+            return [written for written in found if written]
+        begin = stop + 1
 
 
-def _fetch_method(text: str, after_url: int) -> str:
-    """The HTTP method of a ``fetch`` call, read from what follows its URL
-    argument, which ends at ``after_url``.
+def _fetch_method(text: str, after_url: int, *, unstated: str = "GET") -> str:
+    """The HTTP method of a ``fetch`` call, read from what follows its URL.
 
-    The URL argument may go on past ``after_url`` (``base + '/x'``): its
-    end is found first (``_end_of_first_argument``).
+    ``after_url`` is a point inside the first argument, past the URL the scan
+    read; the argument may go on (``base + '/x'``) and its end is found first.
 
-    ``GET``, fetch's default, when the call gives nothing more or an options
-    object that names no method and spreads nothing in. The method an
-    options object states as a string literal. ``METHOD_NOT_READ`` for
-    everything else: options passed as a variable or a call, a ``method``
-    that is no literal, a spread (``...opts``) that may carry one, a first
-    argument or an object whose end is not found. Within one object the last writer wins, as in
-    JavaScript: ``{method: 'POST', ...opts}`` is not read, ``{...opts,
-    method: 'POST'}`` is ``POST``."""
-    closed_at, closer = _end_of_first_argument(text, after_url)
-    if closer == ")":
-        return "GET"
-    if closer != ",":
+    ``unstated`` (``GET``, fetch's default) when the call gives nothing more,
+    or an options object that names no method and spreads nothing in. The
+    method an options object states as a string literal. ``METHOD_NOT_READ``
+    for everything else: options passed as a variable or a call, a ``method``
+    that is no literal, a spread (``...opts``) or a computed key that may be
+    one, an argument or an object whose end is not found. Within one object
+    the last writer wins, as in JavaScript: ``{method: 'POST', ...opts}`` is
+    not read, ``{...opts, method: 'POST'}`` is ``POST``."""
+    end = min(len(text), after_url + _FETCH_OPTIONS_SPAN)
+    closed_at = _next_at_level(text, after_url, end)
+    if closed_at < 0 or text[closed_at] not in ",)":
         return METHOD_NOT_READ
-    rest = text[closed_at + 1:closed_at + 1 + _FETCH_OPTIONS_SPAN]
-    shown = rest.lstrip()
-    if shown.startswith(")"):
-        return "GET"
-    if not shown.startswith("{"):
+    if text[closed_at] == ")":
+        return unstated
+    options_at = closed_at + 1
+    while options_at < end and text[options_at].isspace():
+        options_at += 1
+    if text.startswith(")", options_at):
+        return unstated
+    if not text.startswith("{", options_at):
         return METHOD_NOT_READ
-    properties = _top_level_properties(text, closed_at + 1 + (len(rest) - len(shown)))
+    properties = _top_level_properties(text, options_at, end)
     if properties is None:
         return METHOD_NOT_READ
-    method = "GET"
+    method = unstated
     for written in properties:
         literal = _METHOD_LITERAL.match(written)
         if literal is not None:
             method = literal.group(2).upper()
-        elif written.startswith("...") or _METHOD_KEY.match(written):
+        elif written.startswith(("...", "[")) or _METHOD_KEY.match(written):
             method = METHOD_NOT_READ
     return method
 
@@ -873,6 +911,21 @@ def _scan_javascript_file(file_path: Path, content: str) -> list[HttpClientCall]
                 file_path=str(file_path),
                 language=js_ts_language_from_path(file_path),
                 url_type=url_type,
+            )
+        )
+
+    for match in JS_FETCH_WRAPPER_PATTERN.finditer(content):
+        method = _fetch_method(content, match.end(), unstated="")
+        if method in ("", METHOD_NOT_READ):
+            continue
+        calls.append(
+            HttpClientCall(
+                method=method,
+                url=match.group(2),
+                line=content[: match.start()].count("\n") + 1,
+                file_path=str(file_path),
+                language=js_ts_language_from_path(file_path),
+                url_type="literal",
             )
         )
 
@@ -1503,6 +1556,55 @@ def _create_client_symbol(call: HttpClientCall, root: Path) -> Symbol:
     )
 
 
+def _names_the_handler(marker: Symbol, handler: Symbol) -> bool:
+    """Whether a route marker is the registration of ``handler``: it was
+    materialized from it, or its ``handler_ref`` is the handler's id or its
+    name (``ctl.items`` names ``items``). A marker that records no handler
+    (Go's, Django's) is the handler's when the handler serves its verb."""
+    meta = marker.meta or {}
+    if meta.get("materialized_from") == handler.id:
+        return True
+    ref = str(meta.get("handler_ref") or "")
+    if ref:
+        return ref == handler.id or ref.rsplit(".", 1)[-1] == handler.name.rsplit(".", 1)[-1]
+    verb = str(meta.get("http_method") or "")
+    return any(
+        method_matches(concept.get("method"), verb)
+        for concept in (handler.meta or {}).get("concepts", [])
+        if isinstance(concept, dict) and concept.get("concept") == "route"
+    )
+
+
+def _only_endpoint_of(call_path: str, route_info: list[tuple[str, str, Symbol]]) -> Symbol | None:
+    """The one endpoint that answers ``call_path`` over HTTP, whatever its
+    verb; ``None`` when there is none, or more than one.
+
+    An endpoint is a handler together with the markers that name it: a survey
+    gives both symbols for most routes, and one handler may serve several
+    verbs. A marker whose handler is not in the tree stands for it. A route
+    written as the path itself is preferred to one whose parameter happens to
+    match (``/users/me`` beside ``/users/{id}``), as the frameworks prefer it."""
+    wanted = call_path.rstrip("/") or "/"
+    answering = [
+        (route_path.rstrip("/") or "/", route)
+        for route_path, _method, route in route_info
+        if (route_of(route) or {}).get("protocol") == "http"
+        and _match_route_pattern(call_path, route_path)
+    ]
+    exact = [route for route_path, route in answering if route_path == wanted]
+    routes = exact or [route for _path, route in answering]
+    markers = [r for r in routes if (r.meta or {}).get("framework_role") == "route"]
+    handlers = {r.id: r for r in routes if (r.meta or {}).get("framework_role") != "route"}
+    unclaimed: dict[tuple[str, str], Symbol] = {}
+    for marker in markers:
+        if any(_names_the_handler(marker, handler) for handler in handlers.values()):
+            continue
+        ref = (marker.meta or {}).get("handler_ref")
+        unclaimed.setdefault((marker.path, str(ref or marker.id)), marker)
+    endpoints = [*handlers.values(), *unclaimed.values()]
+    return endpoints[0] if len(endpoints) == 1 else None
+
+
 def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
     """Link HTTP client calls to server route handlers.
 
@@ -1592,15 +1694,9 @@ def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
 
         matched_route: Symbol | None = None
         if verb_not_read:
-            # No verb to choose by: the call is linked only when ONE route of
-            # the tree has its path, whatever that route's method. With two,
-            # nothing says which, and none is picked.
-            of_this_path = [
-                route for route_path, _method, route in route_info
-                if _match_route_pattern(call_path, route_path)
-            ]
-            if len(of_this_path) == 1:
-                matched_route = of_this_path[0]
+            # No verb to choose by: the call is linked only when one endpoint
+            # of the tree has its path. With two, nothing says which.
+            matched_route = _only_endpoint_of(call_path, route_info)
             candidates = wildcard_candidates = []
         for route_path, route in candidates:
             if _match_route_pattern(call_path, route_path):

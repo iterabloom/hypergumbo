@@ -927,12 +927,12 @@ Per ADR-0023 / audit-findings 0002, all five patterns emit the same canonical ed
 **Matching algorithm:**
 1. Collect server route symbols detected by the pattern system (see [§8](#8-entrypoint-detection))
 2. Scan client code for HTTP call patterns with URL arguments
-3. Match by HTTP method and URL path, with support for parameterized paths (`:id`, `{id}`, `<id>`)
+3. Match by HTTP method and URL path, with support for parameterized paths (`:id`, `{id}`, `<id>`). A `fetch` whose options do not state the method as a literal is marked `ANY` and matched by path alone, only when one endpoint has that path
 4. Emit canonical `calls` edge with `meta["protocol"] = "http"` from client call site to matching route handler (post WI-vumum-juvil; pre-fold edge_type was `http_calls`)
 
 **Confidence scoring** (see [§12](#12-confidence-scoring) for the full confidence model):
 * Literal URL match: 0.90
-* Variable/computed URL: 0.65
+* Variable/computed URL, or a method that was not read: 0.65
 
 ### DI resolution linking
 

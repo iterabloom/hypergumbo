@@ -1107,7 +1107,8 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``routes.route_of``."),
     MetaKeySpec("http_method", AXIS_SYMBOL_META,
                 "HTTP method a route marker handles (e.g. 'GET', 'POST', "
-                "'ANY'). Older producers also smuggle transport sentinels "
+                "'ANY'), or an HTTP client call site sends ('ANY' there: the "
+                "method was not read). Older producers also smuggle transport sentinels "
                 "('WS', 'LIVE', 'RPC') into this key — a mechanism-vs-category "
                 "leak ``routes.route_of`` lifts 'WS' out into ``route_protocol`` "
                 "and INV-tibap folds LIVE/RPC out of."),
