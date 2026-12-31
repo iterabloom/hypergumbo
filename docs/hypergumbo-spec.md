@@ -918,7 +918,7 @@ Per ADR-0023 / audit-findings 0002, all five patterns emit the same canonical ed
 
 | Language | Libraries | Example |
 |----------|-----------|---------|
-| JS/TS | `fetch`, `axios`, AngularJS `$http`, jQuery `$.ajax`/`$.get`/`$.post`, OpenAPI-generated clients | `fetch("/api/users")` |
+| JS/TS | `fetch`, `axios` and its instances, Angular `HttpClient`, AngularJS `$http`, jQuery `$.ajax`/`$.get`/`$.post`, OpenAPI-generated clients | `fetch("/api/users")` |
 | Python | `requests`, `httpx` | `requests.get("/api/users")` |
 | Ruby | `RestClient`, `HTTParty`, `Faraday`, `Net::HTTP` | `RestClient.get("/api/users")` |
 | Java | Spring `RestTemplate`, Retrofit annotations | `restTemplate.getForObject("/api/users", ...)` |
@@ -933,6 +933,8 @@ Per ADR-0023 / audit-findings 0002, all five patterns emit the same canonical ed
 **Confidence scoring** (see [§12](#12-confidence-scoring) for the full confidence model):
 * Literal URL match: 0.90
 * Variable/computed URL, or a method that was not read: 0.65
+
+**Client objects** (`linkers/_http_client_instances.py`): 🟩 a call on an object the library made is read as one on the library is, with the same call-site node, edge and confidence. The object is known by where it comes from, never by its name: an `axios.create()` instance (held in a constant or a field, or imported, through a barrel file or a default export too), `axios({method, url})` and `axios.request(..)`, a parameter declared `AxiosInstance`, Angular's `HttpClient` (injected in the constructor or by `inject(HttpClient)`), `requests.Session`, `httpx.Client` / `AsyncClient`, `aiohttp.ClientSession`. The base URL is joined to the call's as the library joins them; a base that is not a literal, or that is assigned later, counts as a host, as `${API}` in ``fetch(`${API}/orders`)`` does. Not read: a name also bound to something else, an untyped parameter, an instance a condition chooses or a factory function returns, wrappers (`apiFetch(..)`), interceptors, a URL held in a local variable, an `aiohttp` base with a path. ky, got and ofetch are not covered.
 
 ### In-process test clients
 
