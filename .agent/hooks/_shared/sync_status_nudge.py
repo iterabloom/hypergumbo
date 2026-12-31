@@ -39,8 +39,19 @@ Said past a threshold:
   ending when that was not a success;
 * GitHub not reachable: one plain line with the lag, and a warning once the
   trunks have not been level for ``UNREACHABLE_HOURS``;
-* the record itself is older than ``STALE_MINUTES``: the job is not running.
-  Not said when the fetch failed, since an old copy is then all there is.
+* the job has never once brought the two level: a warning, whatever the
+  lag, since there is then nothing to measure a lag from;
+* the record itself is older than ``STALE_MINUTES``, counted from when the
+  run that wrote it ENDED (``ended_at``; a record without it, from when the
+  run began): the job is not running, or one run is taking that long. Not
+  said when the fetch failed, since an old copy is then all there is.
+
+"Level" is read from the two commits the record names when they are the same,
+whatever the ending was called: after both trunks moved, the job sets origin's
+trunk to GitHub's and its ending is not one of the level ones.
+
+A copy that could not be refreshed is marked as such, and its lengths of time
+are measured to the moment it was written, not to now.
 
 When the state cannot be read: "Sync status not checked: <reason>." It never
 raises and always exits 0: a session must start. ``CI`` or
@@ -102,7 +113,7 @@ def _git(root: Path, *args: str, timeout: float = GIT_TIMEOUT) -> Optional[str]:
     try:
         proc = subprocess.Popen(  # noqa: S603 -- git, with arguments this module wrote
             command, cwd=root, env=_env(), stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+            stderr=subprocess.DEVNULL, text=True, errors="replace", start_new_session=True)
     except OSError:
         return None
     try:
@@ -162,33 +173,54 @@ def _short(text: Any, limit: int = 200) -> str:
     return line if len(line) <= limit else line[:limit - 1] + "…"
 
 
+def _said(text: str) -> str:
+    """The text as this module prints it: what the standard output cannot encode is
+    replaced, so a record that holds stray bytes still gives a line."""
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    return text.encode(encoding, "replace").decode(encoding, "replace")
+
+
 def compute_line(record: Optional[dict[str, Any]], *, now: float, refreshed: bool) -> str:
     """The session-start line for this record, or '' when there is nothing to say."""
     if record is None:
-        how = "no record of it here" if refreshed else "origin did not answer and no record is here"
+        how = ("the record at origin is not one this script can read" if refreshed
+               else "the record could not be fetched (origin did not answer, or has none) and no copy is here")
         return not_checked(f"{how} (git fetch origin {REMOTE_REF})")
     state = str(record.get("state") or "")
-    detail = _short(record.get("detail"))
     trunk = str(record.get("trunk") or "dev")
-    at = _number(record.get("at"))
+    started = _number(record.get("at"))
+    written = _number(record.get("ended_at"))
+    if written is None:
+        written = started
+    # A copy that could not be refreshed says how things stood when it was written,
+    # so its lengths of time are measured to that moment and not to now.
+    asof = now if refreshed or written is None else written
     level_at = _number(record.get("last_success_at"))
     ahead = record.get("ahead") if isinstance(record.get("ahead"), int) else None
     reachable = record.get("github_reachable") is not False
+    here, there = record.get("here"), record.get("github")
+    # Level by the two commits themselves, whatever the ending was called: after both
+    # trunks moved the job SETS origin's to GitHub's, and those endings are not in LEVEL.
+    level_now = state in LEVEL or (isinstance(here, str) and bool(here) and here == there)
+    waits = state in WAITS_FOR_SOMEBODY
+    detail = _short(record.get("detail"), 600 if waits else 200)
     parts: list[str] = []
 
-    if refreshed and at is not None and now - at > STALE_MINUTES * 60:
-        parts.append(f"WARNING: the sync job is not running: its last record is {_span(now - at)} "
-                     f"old (it ended {state or 'with no state'})")
+    if refreshed and written is not None and now - written > STALE_MINUTES * 60:
+        parts.append(f"WARNING: the sync job's last record is {_span(now - written)} old "
+                     f"(it ended {state or 'with no state'}): the job is not running, or one "
+                     "run of it is taking that long")
 
     blocked = record.get("blocked")
-    if isinstance(blocked, dict) and blocked:
+    is_blocked = isinstance(blocked, dict) and bool(blocked)
+    if is_blocked:
         since = _number(blocked.get("since"))
         parts.append(
             f"sync BLOCKED: {blocked.get('check', 'a check')} red at "
             f"{str(blocked.get('tip') or '')[:8] or 'a commit not named'}"
-            + (f" for {_span(now - since)}" if since is not None else "")
+            + (f" for {_span(asof - since)}" if since is not None else "")
             + ": nothing merged at origin since is on GitHub")
-    elif state in WAITS_FOR_SOMEBODY:
+    elif waits:
         parts.append(f"sync {state}: {detail or 'no reason recorded'}")
 
     waiting = [f"{entry.get('branch')} ({entry.get('state')})"
@@ -197,8 +229,8 @@ def compute_line(record: Optional[dict[str, Any]], *, now: float, refreshed: boo
     if waiting:
         parts.append("re-queued and not merged: " + ", ".join(waiting))
     if kept:
-        parts.append(f"{len(kept)} commit(s) merged at origin once and not in {trunk} now: "
-                     + ", ".join(kept))
+        parts.append(f"{len(kept)} kept tip(s), of commits merged at origin once and not in "
+                     f"{trunk} now: " + ", ".join(kept))
     parts.extend(f"the sync job says: {_short(said)}" for said in record.get("told") or [])
 
     if ahead:
@@ -207,27 +239,34 @@ def compute_line(record: Optional[dict[str, Any]], *, now: float, refreshed: boo
         behind = f"origin's {trunk} holds nothing GitHub's lacks, as far as origin knows"
     else:
         behind = "how far apart the two are is not recorded"
-    apart = now - level_at if level_at is not None else None
-    level = f"the two were last level {_span(apart)} ago" if apart is not None else (
-        "when the two were last level is not recorded")
-    if not reachable:
-        if apart is not None and apart >= UNREACHABLE_HOURS * 3600:
+    apart = asof - level_at if level_at is not None else None
+    when = "ago" if asof == now else "before that copy was written"
+    level = f"the two were last level {_span(apart)} {when}" if apart is not None else (
+        "the job has never brought the two level")
+    ending = f" (the job's last ending: {state}: {detail})" if state and not waits else ""
+    if level_now:
+        pass
+    elif not reachable and apart is not None:
+        # Said beside a block too: with GitHub out of reach nothing it merged comes
+        # home either, and no scheduled verdict, which the block does not say.
+        if apart >= UNREACHABLE_HOURS * 3600:
             parts.append(f"WARNING: GitHub is not reachable from origin, and {level}; {behind}")
         elif ahead:
             parts.append(f"GitHub is not reachable from origin; {behind}; {level}")
-    elif state not in LEVEL and not (isinstance(blocked, dict) and blocked):
-        late = apart is not None and apart >= LAG_MINUTES * 60
-        if late or (ahead is not None and ahead >= LAG_COMMITS):
-            parts.append(
-                f"WARNING: {behind}; {level}"
-                + (f" (the job's last ending: {state}: {detail})"
-                   if state and state not in WAITS_FOR_SOMEBODY else ""))
+    elif is_blocked:
+        pass                    # the BLOCKED part says it, with since when
+    elif apart is None:
+        # Never level: a job that has not once succeeded has no lag to measure, and
+        # that is not the same as having nothing to say.
+        parts.append(f"WARNING: {level}; {behind}{ending}")
+    elif apart >= LAG_MINUTES * 60 or (ahead is not None and ahead >= LAG_COMMITS):
+        parts.append(f"WARNING: {behind}; {level}{ending}")
 
     if not parts:
         return ""
     if not refreshed:
-        parts.append("as of the record already here: origin did not answer"
-                     + (f" ({_span(now - at)} old)" if at is not None else ""))
+        parts.append("as of the copy already here, which could not be refreshed"
+                     + (f" ({_span(now - written)} old)" if written is not None else ""))
     return "Sync with GitHub: " + "; ".join(parts)
 
 
@@ -244,7 +283,7 @@ def main(argv: list[str]) -> int:
         line = not_checked(f"unexpected {type(exc).__name__}")
     if line:
         try:
-            print(line)
+            print(_said(line))
         except OSError:  # pragma: no cover -- stdout closed by the caller
             pass
     return 0

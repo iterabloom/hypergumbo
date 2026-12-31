@@ -3,7 +3,8 @@
 # autopr-gate.sh: auto-pr's way of merging when `origin` tests before it merges.
 #
 # Sourced by scripts/auto-pr, after lib/forgejo-api.sh. It defines functions
-# and does nothing else.
+# and does nothing else. A governance file, like the script that sources it
+# (AGENTS.md, CODEOWNERS).
 #
 # WHEN THIS IS THE WAY (_autopr_gate_mode). origin is a repository that is not
 # GitHub's, and GitHub is a second remote named `github` (lib/forge-remote.sh).
@@ -16,13 +17,14 @@
 # run's log. A checkout whose origin is GitHub's never comes here.
 #
 # WHAT EACH RESULT MEANS FOR THE RUN (_autopr_gate_run):
-#   merged, already-merged    the trunk holds the tip. The run ends `merged`
+#   merged                    the trunk holds the tip. The run ends `merged`
 #                             (exit 0) after the local cleanup. The commit ids
 #                             are the ones pushed: nothing is rewritten.
 #   stale, stale-after-run    the trunk moved. The branch is rebased onto it,
 #                             pushed again and waited for again, a bounded
-#                             number of times. A branch that holds a merge
-#                             commit is never rebased.
+#                             number of times and within the run's one
+#                             deadline. A branch that holds a merge commit is
+#                             never rebased.
 #   red                       a step failed: `ci_failed`, exit 1.
 #   awaiting-approval         green, and the change touches a path CODEOWNERS
 #                             gives an owner. The owner is given the change to
@@ -43,21 +45,55 @@
 #   no-changes, refused       exit 1, with the worker's reason.
 #   none in time              `gate_timeout`, exit 2. The branch is still
 #                             queued; running auto-pr again goes on waiting.
+#   none, and origin's branch is no longer the commit pushed
+#                             somebody else moved it: `gate_superseded`, exit 1.
 #
-# A RESULT IS READ ONLY WHEN IT IS ABOUT THE TIP PUSHED. The result ref keeps
-# the last word on a branch name, which can be about an older tip, or about
-# this tip from before it was asked again. So the run notes the result ref's
-# id before it pushes and waits for a different one, and then compares the tip
-# the result names with the tip it pushed.
+# FOUR RULES THE REST FOLLOWS FROM.
+#
+# 1. THE RUN IS ABOUT ONE BRANCH BY NAME, NOT ABOUT WHAT IS CHECKED OUT. It
+#    reads and moves refs/heads/<branch>, pushes that commit by id, and
+#    rebases in a work tree of its own (_autopr_gate_rebase). Somebody may
+#    check another branch out while the run waits; a commit added to the
+#    branch meanwhile ends the run (it was asked to merge the branch as it
+#    stood) and is never pushed, rebased or deleted by it.
+#
+# 2. A RESULT IS READ ONLY WHEN IT IS ABOUT THE TIP PUSHED. The result ref
+#    keeps the last word on a branch name, which can be about an older tip,
+#    or about this tip from before it was asked again. The run notes the
+#    result ref's id before it pushes, waits for a different one, and then
+#    compares the tip the result names with the tip it pushed.
+#
+# 3. NOTHING THIS CHECKOUT DID NOT PUT THERE IS REPLACED OR REMOVED. A branch
+#    at origin or on GitHub is overwritten only when it is still at the tip
+#    this checkout recorded pushing (.git/AUTOPR_GATE_PUSHED,
+#    .git/AUTOPR_GATE_ON_GITHUB), and removed only while it is still at the
+#    tip that merged. A local branch is deleted only when the commit it is at
+#    NOW is in origin's trunk.
+#
+# 4. A RUN MADE AGAIN ON AN UNCHANGED BRANCH KEEPS ITS COMMIT. The owner
+#    approved that commit, and the worker's word is about it. So when origin
+#    already has the tip, or its trunk already holds it, the caller skips the
+#    step that rewrites the test manifest (_autopr_gate_preflight says so),
+#    and a tip the worker merged is finished with that id and no push.
 #
 # NOTHING IS QUEUED LOCALLY. When origin cannot be reached the run fails and
 # says so; the commits are on the local branch, and the run is made again.
+#
+# THE GATE FILE. .git/PR_PENDING holds `gate:<branch>` while a run is under
+# way and `gate-held:<branch>` from the moment the worker holds the change
+# for the owner (or it waits on GitHub for the server). A held file outlives
+# every exit, a signal included, until the change is seen merged or is seen
+# to be given up (_autopr_gate_gov_cleanup); a run for another branch is
+# refused while it is there.
 #
 # The exit codes keep the meanings auto-pr's callers know: 0 merged or left
 # for the owner, 1 refused or red, 2 no verdict in time, 3 not judged.
 
 # Where the fetched result is kept in this checkout.
 AUTOPR_GATE_RESULT_REF="refs/autopr/gate-result"
+# The file every change carries a version of. Two changes that are otherwise
+# unrelated conflict in it whenever one is rebased over the other.
+AUTOPR_GATE_MANIFEST=".ci/affected-tests.txt"
 
 # ------------------------------------------------------------------
 # _autopr_gate_mode
@@ -73,16 +109,22 @@ _autopr_gate_mode() {
 # ------------------------------------------------------------------
 # _autopr_gate_ls REF...
 #   What origin has at the refs named. Sets GATE_LS to ls-remote's lines.
-#   Returns 1, with GATE_LS empty, when origin did not answer.
+#   Returns git_net's status, with GATE_LS empty and GIT_NET_WHY set, when
+#   origin did not answer. (No command substitution around git_net: its
+#   reason would be set in a subshell and lost.)
 # _autopr_gate_ls_id REF
 #   The id GATE_LS holds for REF, or nothing.
 # ------------------------------------------------------------------
 _autopr_gate_ls() {
 	GATE_LS=""
-	local out=""
-	out=$(git_net ls-remote origin "$@" 2>/dev/null) || return 1
-	GATE_LS="$out"
-	return 0
+	local out rc=0
+	out=$(mktemp)
+	git_net ls-remote origin "$@" >"$out" 2>/dev/null || rc=$?
+	if [[ $rc -eq 0 ]]; then
+		GATE_LS=$(cat "$out")
+	fi
+	rm -f "$out"
+	return "$rc"
 }
 
 _autopr_gate_ls_id() {
@@ -92,57 +134,172 @@ _autopr_gate_ls_id() {
 # ------------------------------------------------------------------
 # _autopr_gate_read_result BRANCH
 #   Fetch the worker's result for the branch and read it. Sets GATE_STATE,
-#   GATE_TIP and GATE_DETAIL; all three empty when there is no result or it
-#   cannot be read. Always returns 0.
+#   GATE_TIP and GATE_DETAIL. Returns 1, with all three empty, when there is
+#   no result or it could not be fetched or read: the caller must not take
+#   that for a result about some other commit.
 # ------------------------------------------------------------------
 _autopr_gate_read_result() {
 	local branch="$1" json=""
 	GATE_STATE=""
 	GATE_TIP=""
 	GATE_DETAIL=""
-	git_net fetch --quiet origin "+refs/results/heads/$branch:$AUTOPR_GATE_RESULT_REF" 2>/dev/null || return 0
-	json=$(git show "$AUTOPR_GATE_RESULT_REF:result.json" 2>/dev/null) || return 0
+	git_net fetch --quiet origin "+refs/results/heads/$branch:$AUTOPR_GATE_RESULT_REF" 2>/dev/null || return 1
+	json=$(git show "$AUTOPR_GATE_RESULT_REF:result.json" 2>/dev/null) || return 1
 	GATE_STATE=$(echo "$json" | json_field "state") || true
 	GATE_TIP=$(echo "$json" | json_field "tip") || true
 	GATE_DETAIL=$(echo "$json" | json_field "detail") || true
-	return 0
+	[[ -n "$GATE_STATE" ]]
 }
 
 # ------------------------------------------------------------------
-# _autopr_gate_governed BASE_REF
-#   Prints, one per line, the paths this branch changes that the trunk's
+# _autopr_gate_went_through BRANCH TIP
+#   Whether a commit that origin's trunk holds got there as this branch.
+#   Ancestry alone does not say so: a branch with no commit of its own is in
+#   the trunk too, and so is any branch somebody names (dev itself, main).
+#   Either of two things says so:
+#     - this checkout recorded pushing this very commit to origin under this
+#       name (.git/AUTOPR_GATE_PUSHED), and the trunk takes commits from
+#       nowhere but its worker and what is brought home from GitHub;
+#     - the worker's last word on the branch is that it merged this commit.
+#   The first holds when the second is gone: the result ref keeps only the
+#   last word on a name, and a later push under it replaces that word.
+# ------------------------------------------------------------------
+_autopr_gate_went_through() {
+	local file="$REPO_ROOT/.git/AUTOPR_GATE_PUSHED"
+	if [[ -s "$file" ]] && grep -qxF "$1 $2" "$file"; then
+		return 0
+	fi
+	_autopr_gate_read_result "$1" || return 1
+	[[ "$GATE_TIP" == "$2" && ("$GATE_STATE" == "merged" || "$GATE_STATE" == "already-merged") ]]
+}
+
+# ------------------------------------------------------------------
+# What this checkout pushed, branch by branch: one "<branch> <tip>" line for
+# each push, the last line for a branch being where this checkout left it.
+#   _autopr_gate_note FILE BRANCH TIP    add a line
+#   _autopr_gate_noted FILE BRANCH       the last tip noted for the branch
+#   _autopr_gate_forget FILE BRANCH      drop the branch's lines
+# FILE is AUTOPR_GATE_PUSHED (origin) or AUTOPR_GATE_ON_GITHUB, under .git.
+# ------------------------------------------------------------------
+_autopr_gate_note() {
+	echo "$2 $3" >>"$REPO_ROOT/.git/$1"
+}
+
+_autopr_gate_forget() {
+	local file="$REPO_ROOT/.git/$1" rest
+	[[ -s "$file" ]] || return 0
+	rest=$(mktemp)
+	awk -v b="$2" '$1 != b' "$file" >"$rest" || true
+	mv "$rest" "$file"
+}
+
+_autopr_gate_noted() {
+	local file="$REPO_ROOT/.git/$1"
+	[[ -s "$file" ]] || return 0
+	awk -v b="$2" '$1 == b { tip = $2 } END { print tip }' "$file"
+}
+
+# ------------------------------------------------------------------
+# The gate file (.git/PR_PENDING), as the top of this file describes it.
+#   _autopr_gate_pending              its content, or nothing
+#   _autopr_gate_hold BRANCH          the change now waits for somebody: the
+#                                     file says so and outlives this run
+#   _autopr_gate_release BRANCH [N]   remove it, if it is about this branch
+#                                     (or pull request N) and about no other
+# ------------------------------------------------------------------
+_autopr_gate_pending() {
+	cat "$REPO_ROOT/.git/PR_PENDING" 2>/dev/null || true
+}
+
+_autopr_gate_hold() {
+	echo "gate-held:$1" >"$REPO_ROOT/.git/PR_PENDING"
+	_autopr_state_keep_pending=true
+}
+
+_autopr_gate_release() {
+	local now
+	now=$(_autopr_gate_pending)
+	case "$now" in
+	"" | "gate:$1" | "gate-held:$1" | "${2:-gate:$1}" | preparing | detached)
+		rm -f "$REPO_ROOT/.git/PR_PENDING"
+		;;
+	*)
+		echo "ℹ️  .git/PR_PENDING is about something else ($now): left as it is."
+		;;
+	esac
+}
+
+# ------------------------------------------------------------------
+# _autopr_gate_governed BASE_REF BRANCH
+#   Prints, one per line, the paths the branch changes that the trunk's
 #   CODEOWNERS gives an owner, by the same reading the worker uses
 #   (scripts/homelab/hglab/codeowners.py), and the pipeline's own files.
 #   Returns 1 when that cannot be worked out here (the caller then does not
 #   know, and says so). Advisory: the worker decides, on its own copy.
 # ------------------------------------------------------------------
 _autopr_gate_governed() {
-	local base_ref="$1"
+	local base_ref="$1" branch="$2"
 	[[ -f "$SCRIPT_DIR/homelab/hglab/codeowners.py" ]] || return 1
-	git diff --name-only --no-renames "$base_ref...HEAD" 2>/dev/null |
+	# -z: a path with a character outside ASCII is otherwise printed quoted,
+	# and a quoted path matches no CODEOWNERS line.
+	git diff -z --name-only --no-renames "$base_ref...refs/heads/$branch" 2>/dev/null |
 		python3 -c '
 import subprocess, sys
 sys.path.insert(0, sys.argv[1])
 from hglab import codeowners
-changed = [line for line in sys.stdin.read().splitlines() if line]
+changed = [p for p in sys.stdin.buffer.read().decode("utf-8", "surrogateescape").split("\0") if p]
 owners = subprocess.run(["git", "show", sys.argv[2] + ":CODEOWNERS"], capture_output=True, text=True)
 held = set(codeowners.governed(changed, owners.stdout if owners.returncode == 0 else None))
 held.update(path for path in changed if path.startswith(".woodpecker/"))
-print("\n".join(sorted(held)))
+sys.stdout.buffer.write("\n".join(sorted(held)).encode("utf-8", "surrogateescape"))
 ' "$SCRIPT_DIR/homelab" "$base_ref" 2>/dev/null
 }
 
 # ------------------------------------------------------------------
 # _autopr_gate_preflight BRANCH BASE
-#   What is refused before anything is changed or pushed. Exits on a refusal.
+#   What is refused before anything is changed or pushed, and what the
+#   caller is told about a branch origin knows already. Exits on a refusal.
+#   Sets:
+#     GATE_FINISH=true         origin's trunk holds this very commit, merged
+#                              as this branch: the caller goes straight to
+#                              _autopr_gate_finish
+#     GATE_KEEP_COMMIT=true    origin has this commit as the branch's tip:
+#                              the caller must not rewrite it (rule 4)
 # ------------------------------------------------------------------
 _autopr_gate_preflight() {
-	local branch="$1" base="$2"
+	local branch="$1" base="$2" tip held="" known=true pending
+	GATE_FINISH=false
+	GATE_KEEP_COMMIT=false
+
+	if [[ -z "$branch" ]]; then
+		echo "❌ No branch is checked out (HEAD is detached): there is no branch to push."
+		_autopr_state_final="failed_gate_no_branch"
+		exit 1
+	fi
+
+	# A change that waits for somebody keeps its gate file whatever this run
+	# comes to, and a run for another branch does not start over it.
+	pending=$(_autopr_gate_pending)
+	if [[ "$pending" == "gate-held:$branch" ]]; then
+		_autopr_state_keep_pending=true
+	elif [[ "$pending" == gate-held:* ]]; then
+		echo "❌ A change on ${pending#gate-held:} waits for the owner (.git/PR_PENDING). Finish that one first:"
+		echo "   ./scripts/auto-pr --gov   (on that branch), or ./scripts/auto-pr gov-cleanup ${pending#gate-held:}"
+		_autopr_state_keep_pending=true
+		_autopr_state_final="failed_gate_held_elsewhere"
+		exit 1
+	fi
 
 	if [[ "$base" != "dev" ]]; then
 		echo "❌ origin's worker merges into dev and into no other branch: '$base' is not a target here."
 		echo "   A pull request into main is opened on GitHub (prepare-release does that)."
 		_autopr_state_final="failed_gate_target"
+		exit 1
+	fi
+
+	if [[ -n "${CI_POLL_TIMEOUT:-}" && ! "$CI_POLL_TIMEOUT" =~ ^[0-9]+$ ]]; then
+		echo "❌ --timeout takes a whole number of seconds, not '$CI_POLL_TIMEOUT'."
+		_autopr_state_final="failed_gate_usage"
 		exit 1
 	fi
 
@@ -157,11 +314,35 @@ _autopr_gate_preflight() {
 		exit 1
 	fi
 
+	if ! git_net fetch --quiet origin "$base"; then
+		echo "❌ origin could not be reached ($GIT_NET_WHY). Nothing was pushed and nothing is queued:"
+		echo "   the commits are on the local branch $branch. Run auto-pr again when origin answers."
+		_autopr_state_final="failed_gate_unreachable"
+		exit 1
+	fi
+	tip=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}")
+
+	# What origin's trunk holds already is not merged a second time.
+	if git merge-base --is-ancestor "$tip" "origin/$base"; then
+		if _autopr_gate_went_through "$branch" "$tip"; then
+			GATE_FINISH=true
+			return 0
+		fi
+		echo "❌ $branch holds no commit that origin's $base lacks: there is nothing to merge."
+		echo "   (Uncommitted work is not on the branch. A branch merged some time ago is removed"
+		echo "    with: git branch -d $branch)"
+		_autopr_state_final="failed_gate_no_changes"
+		exit 1
+	fi
+
+	if _autopr_gate_ls "refs/heads/$branch" && [[ "$(_autopr_gate_ls_id "refs/heads/$branch")" == "$tip" ]]; then
+		GATE_KEEP_COMMIT=true
+	fi
+
 	# --gov asks for the owner's approval. Here the worker holds a change for
 	# the owner exactly when it touches a governed path; one that touches none
 	# would be merged on green, which is the opposite of what --gov asked for.
-	local held="" known=true
-	held=$(_autopr_gate_governed "origin/$base") || known=false
+	held=$(_autopr_gate_governed "origin/$base" "$branch") || known=false
 	if [[ "$known" == "true" && -n "$held" ]]; then
 		echo "🏛️  This change touches $(echo "$held" | grep -c .) path(s) that need the owner's approval:"
 		echo "$held" | sed 's/^/      /'
@@ -179,22 +360,27 @@ _autopr_gate_preflight() {
 # ------------------------------------------------------------------
 # _autopr_gate_push BRANCH TIP REMOTE_TIP
 #   Put TIP at origin's branch, whose present tip is REMOTE_TIP ("" when
-#   origin has no such branch). A branch already there at another tip is this
-#   checkout's own earlier push, and is replaced only if it is still at the
-#   id just read. Returns 0 when pushed; 1 when origin refused it (its words
-#   are printed); 2 when origin could not be reached.
+#   origin has no such branch). Rule 3: a branch that is there already is
+#   moved forward by a plain push when TIP contains it, and replaced only
+#   when it is still at the tip this checkout last pushed there. Returns 0
+#   when pushed; 1 when origin refused it (its words are printed); 2 when
+#   origin could not be reached; 3 when origin's branch is somebody else's.
 # ------------------------------------------------------------------
 _autopr_gate_push() {
 	local branch="$1" tip="$2" remote_tip="$3" err rc=0
 	local -a how=()
-	if [[ -n "$remote_tip" ]]; then
+	if [[ -n "$remote_tip" ]] && ! git merge-base --is-ancestor "$remote_tip" "$tip" 2>/dev/null; then
+		if [[ "$remote_tip" != "$(_autopr_gate_noted AUTOPR_GATE_PUSHED "$branch")" ]]; then
+			return 3
+		fi
 		how=("--force-with-lease=refs/heads/$branch:$remote_tip")
-		echo "   origin has $branch at ${remote_tip:0:8}, an earlier push: it is replaced"
+		echo "   origin has $branch at ${remote_tip:0:8}, this checkout's earlier push: it is replaced"
 	fi
 	err=$(mktemp)
 	GIT_TERMINAL_PROMPT=0 git push --quiet "${how[@]}" origin "$tip:refs/heads/$branch" 2>"$err" || rc=$?
 	if [[ $rc -eq 0 ]]; then
 		rm -f "$err"
+		_autopr_gate_note AUTOPR_GATE_PUSHED "$branch" "$tip"
 		return 0
 	fi
 	sed 's/^/      /' "$err"
@@ -207,28 +393,117 @@ _autopr_gate_push() {
 }
 
 # ------------------------------------------------------------------
+# _autopr_gate_rebase BRANCH BASE
+#   Rebase the branch onto origin's base, in a work tree of the run's own:
+#   the checkout's files are not what is rebased, so a file changed and not
+#   committed there (pending tracker data is the ordinary case) does not
+#   stop it, and a rebase somebody has in progress is not touched. Sets
+#   GATE_REBASED to the new tip. Returns 1, with GATE_REBASE_WHY, when the
+#   branch could not be rebased or the checkout could not follow it.
+#
+#   One conflict is resolved here: the test manifest. Every change carries
+#   its own version of that file, so two unrelated changes always conflict
+#   in it. The branch's version is taken: it lists the tests of the
+#   branch's own change, which a rebase does not alter.
+# ------------------------------------------------------------------
+_autopr_gate_rebase() {
+	local branch="$1" base="$2" old wt rc=0 unmerged
+	GATE_REBASED=""
+	GATE_REBASE_WHY=""
+	if [[ -d "$(git rev-parse --git-path rebase-merge)" || -d "$(git rev-parse --git-path rebase-apply)" ||
+		-f "$(git rev-parse --git-path MERGE_HEAD)" ]]; then
+		GATE_REBASE_WHY="a rebase or a merge is in progress in this checkout: finish it or abort it, then run auto-pr again"
+		return 1
+	fi
+	old=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}") || return 1
+	wt=$(mktemp -d "${TMPDIR:-/tmp}/autopr-gate-rebase.XXXXXX")
+	if ! git worktree add --quiet --detach "$wt" "$old" 2>/dev/null; then
+		rm -rf "$wt"
+		GATE_REBASE_WHY="a work tree for the rebase could not be made"
+		return 1
+	fi
+	git -C "$wt" rebase --quiet "origin/$base" >/dev/null 2>&1 || rc=$?
+	while [[ $rc -ne 0 ]]; do
+		unmerged=$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | tr '\n' ' ')
+		if [[ "$unmerged" != "$AUTOPR_GATE_MANIFEST " ]] ||
+			! git -C "$wt" checkout --theirs -- "$AUTOPR_GATE_MANIFEST" 2>/dev/null ||
+			! git -C "$wt" add -- "$AUTOPR_GATE_MANIFEST" 2>/dev/null; then
+			GATE_REBASE_WHY="it conflicts with origin's $base in: ${unmerged:-(not known)}"
+			break
+		fi
+		rc=0
+		if git -C "$wt" diff --cached --quiet; then
+			git -C "$wt" rebase --skip >/dev/null 2>&1 || rc=$?
+		else
+			GIT_EDITOR=true git -C "$wt" rebase --continue >/dev/null 2>&1 || rc=$?
+		fi
+		if [[ $rc -ne 0 && ! -d "$(git -C "$wt" rev-parse --git-path rebase-merge)" ]]; then
+			GATE_REBASE_WHY="git could not finish the rebase"
+			break
+		fi
+	done
+	if [[ -z "$GATE_REBASE_WHY" ]]; then
+		GATE_REBASED=$(git -C "$wt" rev-parse HEAD)
+	fi
+	git worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+	git worktree prune >/dev/null 2>&1 || true
+	[[ -n "$GATE_REBASED" ]] || return 1
+
+	# The branch follows. Checked out here, the files follow with it, and a
+	# file changed and not committed stays as it is; that is refused only when
+	# origin's base changed the same file. Not checked out, the ref alone
+	# moves, and only if the branch is still where the rebase started.
+	if [[ "$(git branch --show-current)" == "$branch" ]]; then
+		if ! git reset --quiet --keep "$GATE_REBASED" 2>/dev/null; then
+			GATE_REBASE_WHY="files changed here and not committed were changed in origin's $base too: commit them or put them aside (for tracker data: scripts/tracker reconcile), then run auto-pr again"
+			GATE_REBASED=""
+			return 1
+		fi
+	elif ! git update-ref "refs/heads/$branch" "$GATE_REBASED" "$old" 2>/dev/null; then
+		GATE_REBASE_WHY="the branch moved while it was being rebased"
+		GATE_REBASED=""
+		return 1
+	fi
+	return 0
+}
+
+# ------------------------------------------------------------------
 # _autopr_gate_wait BRANCH TIP IGNORE_ID DEADLINE POLL
 #   Wait for the worker's result about TIP. IGNORE_ID is the result ref's id
 #   that was there before this tip was asked about ("" for none): that one is
 #   old news. Returns 0 with GATE_STATE, GATE_TIP, GATE_DETAIL and
-#   GATE_RESULT_ID set; 2 when the deadline (an epoch second) passes first.
+#   GATE_RESULT_ID set; 2 when the deadline (an epoch second) passes first;
+#   3 when there is no new word and origin's branch is no longer at TIP, so
+#   the worker will never give one (GATE_DETAIL says where the branch is).
+#   A result that could not be fetched is looked for again: it is never
+#   passed over, and never taken for a branch somebody moved.
 # ------------------------------------------------------------------
 _autopr_gate_wait() {
 	local branch="$1" tip="$2" ignore_id="$3" deadline="$4" poll="$5"
-	local id="" now silent=0
+	local id="" at="" now silent=0
 	GATE_RESULT_ID=""
 	while true; do
-		if _autopr_gate_ls "refs/results/heads/$branch"; then
+		if _autopr_gate_ls "refs/results/heads/$branch" "refs/heads/$branch"; then
 			silent=0
 			id=$(_autopr_gate_ls_id "refs/results/heads/$branch")
+			at=$(_autopr_gate_ls_id "refs/heads/$branch")
 			if [[ -n "$id" && "$id" != "$ignore_id" ]]; then
-				_autopr_gate_read_result "$branch"
-				if [[ "$GATE_TIP" == "$tip" && -n "$GATE_STATE" ]]; then
-					GATE_RESULT_ID="$id"
-					echo ""
-					return 0
+				# A word not seen before. One that cannot be read just now is
+				# looked for again, whatever the branch has become meanwhile:
+				# it may be the word about this very commit.
+				if _autopr_gate_read_result "$branch"; then
+					if [[ "$GATE_TIP" == "$tip" ]]; then
+						GATE_RESULT_ID="$id"
+						echo ""
+						return 0
+					fi
+					ignore_id="$id"
 				fi
-				ignore_id="$id"
+			elif [[ "$at" != "$tip" ]]; then
+				GATE_STATE=""
+				GATE_DETAIL="origin's $branch is ${at:+now at ${at:0:8}}${at:-gone}"
+				echo ""
+				return 3
 			fi
 		else
 			silent=$((silent + 1))
@@ -262,12 +537,69 @@ _autopr_gate_show_log() {
 }
 
 # ------------------------------------------------------------------
+# _autopr_gate_pushes_to_github
+#   Whether the remote `github` PUSHES to GitHub. A remote can name one
+#   address to fetch from and another to push to, and the token goes where
+#   the push goes: the one-forge rule is asked of that address too.
+# ------------------------------------------------------------------
+_autopr_gate_pushes_to_github() {
+	local push_url
+	push_url=$(git remote get-url --push github 2>/dev/null || true)
+	detect_forge_backend "${push_url:-<none>}" >/dev/null 2>&1
+}
+
+# ------------------------------------------------------------------
+# _autopr_gate_github_git GIT-ARGS...
+#   A git command that pushes to GitHub with the token; refused (status 1,
+#   nothing run) when the remote does not push to GitHub. Bounded like every
+#   look at a remote (git_net): a GitHub that does not answer must not hold
+#   the run past its deadline. The credential helper is the one
+#   lib/secret-args.sh documents (git_with_token): it names the two
+#   variables and holds neither value.
+# ------------------------------------------------------------------
+_autopr_gate_github_git() {
+	_autopr_gate_pushes_to_github || return 1
+	resolve_forge_token
+	# shellcheck disable=SC2016
+	HG_GIT_CRED_USER="${HG_GITHUB_USER:-x-access-token}" HG_GIT_CRED_TOKEN="${FORGE_TOKEN:-}" \
+		git_net -c credential.helper='!f() { echo "username=$HG_GIT_CRED_USER"; echo "password=$HG_GIT_CRED_TOKEN"; }; f' "$@"
+}
+
+# ------------------------------------------------------------------
+# _autopr_gate_github_push BRANCH TIP
+#   Put TIP on GitHub under the branch's name. Rule 3: a branch that is
+#   there already is replaced only when it is still at the tip this checkout
+#   last put there; one this checkout never put there must not exist.
+#   Returns 1 when nothing was pushed.
+# ------------------------------------------------------------------
+_autopr_gate_github_push() {
+	local branch="$1" tip="$2" last
+	if ! _autopr_gate_pushes_to_github; then
+		echo "   (the remote 'github' pushes to an address that is not GitHub's: nothing is sent there)"
+		return 1
+	fi
+	last=$(_autopr_gate_noted AUTOPR_GATE_ON_GITHUB "$branch")
+	if [[ "$last" == "$tip" ]]; then
+		return 0
+	fi
+	if ! _autopr_gate_github_git push --quiet "--force-with-lease=refs/heads/$branch:$last" \
+		github "$tip:refs/heads/$branch" 2>/dev/null; then
+		echo "   (GitHub could not be reached, or has a branch $branch this checkout did not put there)"
+		return 1
+	fi
+	_autopr_gate_note AUTOPR_GATE_ON_GITHUB "$branch" "$tip"
+	return 0
+}
+
+# ------------------------------------------------------------------
 # _autopr_gate_open_on_github BRANCH TIP BASE TITLE BODY DRAFT
 #   Push the tip to GitHub under the branch's name and have a pull request
-#   open for it there (an open one for the branch is reused: the push moved
-#   its head). DRAFT is "true" for a pull request that is only to be read.
-#   Sets GATE_PR_NUM. Returns 1 when GitHub could not be reached or has no
-#   credential here; the caller says what to do then.
+#   open for it there. An open one is reused only when its head is this very
+#   commit: the lookup matches a branch name by its beginning, and another
+#   branch's pull request is not this change. DRAFT is "true" for a pull
+#   request that is only to be read. Sets GATE_PR_NUM. Returns 1 when GitHub
+#   could not be reached or has no credential here; the caller says what to
+#   do then.
 # ------------------------------------------------------------------
 _autopr_gate_open_on_github() {
 	local branch="$1" tip="$2" base="$3" title="$4" body="$5" draft="$6"
@@ -277,12 +609,8 @@ _autopr_gate_open_on_github() {
 		echo "   (no GitHub credential here: HG_GITHUB_TOKEN is not set)"
 		return 1
 	fi
-	if ! git_with_token "${HG_GITHUB_USER:-x-access-token}" "$FORGE_TOKEN" \
-		push --quiet --force-with-lease github "$tip:refs/heads/$branch" 2>/dev/null; then
-		echo "   (GitHub could not be reached, or would not take the branch)"
-		return 1
-	fi
-	if find_open_pr "branch" "$branch"; then
+	_autopr_gate_github_push "$branch" "$tip" || return 1
+	if find_open_pr "branch" "$branch" && [[ "$FOUND_PR_SHA" == "$tip" ]]; then
 		GATE_PR_NUM="$FOUND_PR_NUM"
 	elif create_pr "$branch" "$base" "$title" "$body" "$draft"; then
 		GATE_PR_NUM="$CREATED_PR_NUM"
@@ -293,33 +621,32 @@ _autopr_gate_open_on_github() {
 		echo "   (the branch is on GitHub; the pull request could not be opened: HTTP ${API_HTTP_CODE:-none})"
 		return 1
 	fi
-	# Remembered, so that a later run can remove the branch from GitHub once
-	# GitHub's dev holds the commit (_autopr_gate_sweep).
-	echo "$branch $tip" >>"$REPO_ROOT/.git/AUTOPR_GATE_ON_GITHUB"
 	return 0
 }
 
 # ------------------------------------------------------------------
 # _autopr_gate_sweep
-#   Remove from GitHub the branches earlier runs pushed there for reading,
-#   each once GitHub's dev holds its commit: the pull request shows as merged
-#   by then, and a branch removed sooner would close it unmerged. Best-effort
-#   and bounded; whatever cannot be decided now stays on the list.
+#   Remove from GitHub the branches earlier runs put there, each once
+#   GitHub's dev holds its commit: the pull request shows as merged by then,
+#   and a branch removed sooner would close it unmerged. Rule 3: the removal
+#   holds only while the branch is still at the tip noted. Best-effort and
+#   bounded. A branch stays on the list until it is removed, or is seen to
+#   be gone or at another commit (then it is no longer this checkout's).
 # ------------------------------------------------------------------
 _autopr_gate_sweep() {
-	local list="$REPO_ROOT/.git/AUTOPR_GATE_ON_GITHUB" keep branch tip
+	local list="$REPO_ROOT/.git/AUTOPR_GATE_ON_GITHUB" keep branch tip there
 	[[ -s "$list" ]] || return 0
 	git_net fetch --quiet github dev 2>/dev/null || return 0
+	there=$(git rev-parse --verify --quiet FETCH_HEAD) || return 0
 	keep=$(mktemp)
-	# One line per branch: the tip recorded last is where its branch is now.
 	while read -r branch tip; do
 		[[ -n "$branch" && -n "$tip" ]] || continue
-		if git merge-base --is-ancestor "$tip" FETCH_HEAD 2>/dev/null; then
-			resolve_forge_token
-			git_with_token "${HG_GITHUB_USER:-x-access-token}" "${FORGE_TOKEN:-}" \
-				push --quiet github ":refs/heads/$branch" 2>/dev/null ||
-				true
-		else
+		if ! git merge-base --is-ancestor "$tip" "$there" 2>/dev/null; then
+			echo "$branch $tip" >>"$keep"
+		elif _autopr_gate_github_git push --quiet "--force-with-lease=refs/heads/$branch:$tip" \
+			github ":refs/heads/$branch" 2>/dev/null; then
+			:
+		elif git_net ls-remote github "refs/heads/$branch" 2>/dev/null | grep -q "^$tip"; then
 			echo "$branch $tip" >>"$keep"
 		fi
 	done < <(awk '{ last[$1] = $2 } END { for (b in last) print b, last[b] }' "$list")
@@ -328,35 +655,33 @@ _autopr_gate_sweep() {
 }
 
 # ------------------------------------------------------------------
-# _autopr_gate_github_follows BRANCH TIP
-#   When an earlier step put this branch on GitHub at another tip (a rebase
-#   came between), move it there to TIP: the pull request opened from it shows
-#   as merged only when its head is a commit GitHub's dev comes to hold.
-#   Best-effort; does nothing for a branch that was never put on GitHub.
+# _autopr_gate_withdraw_from_github BRANCH
+#   The change was withdrawn at origin. The branch this checkout put on
+#   GitHub for it to be read is removed (while it is still the commit put
+#   there), and its draft pull request closes with it. Best-effort.
 # ------------------------------------------------------------------
-_autopr_gate_github_follows() {
-	local branch="$1" tip="$2" list="$REPO_ROOT/.git/AUTOPR_GATE_ON_GITHUB" last=""
-	[[ -s "$list" ]] || return 0
-	last=$(awk -v b="$branch" '$1 == b { tip = $2 } END { print tip }' "$list")
-	[[ -n "$last" && "$last" != "$tip" ]] || return 0
-	resolve_forge_token
-	if git_with_token "${HG_GITHUB_USER:-x-access-token}" "${FORGE_TOKEN:-}" \
-		push --quiet --force-with-lease github "$tip:refs/heads/$branch" 2>/dev/null; then
-		echo "$branch $tip" >>"$list"
+_autopr_gate_withdraw_from_github() {
+	local branch="$1" last
+	last=$(_autopr_gate_noted AUTOPR_GATE_ON_GITHUB "$branch")
+	[[ -n "$last" ]] || return 0
+	if _autopr_gate_github_git push --quiet "--force-with-lease=refs/heads/$branch:$last" \
+		github ":refs/heads/$branch" 2>/dev/null; then
+		_autopr_gate_forget AUTOPR_GATE_ON_GITHUB "$branch"
+		echo "   The branch put on GitHub for reading is removed, and its pull request closes with it."
 	else
-		echo "ℹ️  The pull request on GitHub for $branch still shows ${last:0:8}; its branch could not be moved to ${tip:0:8}."
+		echo "   The branch put on GitHub for reading could not be removed: close its pull request there."
 	fi
-	return 0
 }
 
 # ------------------------------------------------------------------
 # _autopr_gate_for_the_owner BRANCH TIP BASE
 #   The worker holds a green change for the owner. Give the owner the change
-#   to read and say how it is approved.
+#   to read and say how it is approved. From here the gate file is a held one.
 # ------------------------------------------------------------------
 _autopr_gate_for_the_owner() {
 	local branch="$1" tip="$2" base="$3"
 	local note="**For reading only: do not merge this pull request.** The change merges in the repository this checkout pushes to, once its owner approves it there. This pull request then shows as merged by itself."
+	_autopr_gate_hold "$branch"
 	echo "---------------------------------------------------"
 	echo "🏛️  The worker ran ${tip:0:8} green and holds it for the owner's approval."
 	[[ -n "$GATE_DETAIL" ]] && echo "   $GATE_DETAIL"
@@ -374,72 +699,147 @@ $DESC" "true"; then
 }
 
 # ------------------------------------------------------------------
-# _autopr_gate_cleanup BRANCH BASE TIP
-#   After a merge: release the gate file, bring the local base up to origin's,
-#   and remove the branch here and at origin once origin's base holds its tip.
+# _autopr_gate_cleanup BRANCH BASE TIP [HOW]
+#   After a merge: release the gate file, bring the local base up to origin's
+#   and remove the branch here and at origin, each by rule 3. The local
+#   branch goes only when the commit it is at NOW is in origin's base (HOW
+#   "patches": when every change it holds is, as after a merge on GitHub
+#   that gave the commits new ids). origin's branch goes only while it is
+#   still at TIP. The checkout is moved to the base only when it is on this
+#   branch; whatever else is checked out stays.
 # ------------------------------------------------------------------
 _autopr_gate_cleanup() {
-	local branch="$1" base="$2" tip="$3"
-	rm -f "$REPO_ROOT/.git/PR_PENDING"
-	git checkout --quiet "$base"
-	if ! git pull --quiet --ff-only origin "$base"; then
-		echo "ℹ️  Could not pull $base from origin. Later: git pull origin $base && git branch -d $branch"
-		return 0
+	local branch="$1" base="$2" tip="$3" how="${4:-commits}" current now_tip left err
+	_autopr_gate_release "$branch"
+	current=$(git branch --show-current)
+	if [[ "$current" == "$branch" ]]; then
+		err=$(mktemp)
+		if ! git checkout --quiet "$base" 2>"$err" && ! git checkout --quiet --track "origin/$base" 2>>"$err"; then
+			echo "⚠️  The merge is done; this checkout could not be moved to $base, and $branch is left as it is:"
+			sed 's/^/      /' "$err"
+			echo "   Later: git checkout $base && git pull origin $base && git branch -d $branch"
+			rm -f "$err"
+			return 0
+		fi
+		rm -f "$err"
+		current="$base"
 	fi
-	if git merge-base --is-ancestor "$tip" "origin/$base" 2>/dev/null; then
-		git branch -D "$branch" >/dev/null 2>&1 || echo "⚠️  Could not delete local branch $branch"
-		GIT_TERMINAL_PROMPT=0 git push --quiet origin ":refs/heads/$branch" 2>/dev/null ||
-			echo "ℹ️  origin still has the branch $branch (it could not be removed now)"
+	if [[ "$current" == "$base" ]]; then
+		git pull --quiet --ff-only origin "$base" 2>/dev/null ||
+			echo "ℹ️  Could not pull $base from origin. Later: git pull origin $base"
 	else
-		echo "⚠️  Keeping $branch: origin's $base does not hold ${tip:0:8} yet"
+		git_net fetch --quiet origin "$base" 2>/dev/null || true
 	fi
-	git_net fetch --prune origin --quiet || true
+	now_tip=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}" || true)
+	if [[ -n "$now_tip" ]]; then
+		if [[ "$how" == "patches" ]]; then
+			left=$(git cherry "origin/$base" "refs/heads/$branch" 2>/dev/null | grep -c '^+' || true)
+		elif git merge-base --is-ancestor "$now_tip" "origin/$base" 2>/dev/null; then
+			left=0
+		else
+			left=$(git rev-list --count "origin/$base..refs/heads/$branch" 2>/dev/null || echo "some")
+		fi
+		if [[ "$left" == "0" ]]; then
+			# With the branch goes the record of its pushes: the name may be
+			# used again, and an old push must not speak for the new branch.
+			if git branch -D "$branch" >/dev/null 2>&1; then
+				_autopr_gate_forget AUTOPR_GATE_PUSHED "$branch"
+			else
+				echo "⚠️  Could not delete local branch $branch"
+			fi
+		else
+			echo "⚠️  Keeping local branch $branch: $left commit(s) on it are not in origin's $base."
+		fi
+	fi
+	GIT_TERMINAL_PROMPT=0 git push --quiet "--force-with-lease=refs/heads/$branch:$tip" \
+		origin ":refs/heads/$branch" 2>/dev/null ||
+		echo "ℹ️  origin's branch $branch is left: it is no longer at ${tip:0:8}, or origin did not answer."
+	git_net fetch --prune origin --quiet 2>/dev/null || true
 	return 0
+}
+
+# ------------------------------------------------------------------
+# _autopr_gate_finish BRANCH BASE TIP STATE
+#   The trunk at origin holds TIP, by the worker's word. Record the outcome,
+#   then the housekeeping, which cannot change it (_autopr_post_merge).
+#   Never returns.
+# ------------------------------------------------------------------
+_autopr_gate_finish() {
+	local branch="$1" base="$2" tip="$3" state="$4"
+	_autopr_state_final="$state"
+	_autopr_state_merged_sha="$tip"
+	echo "✅ Merged: origin's $base holds ${tip:0:8}"
+	# The branch an earlier step put on GitHub for reading follows the commit
+	# that merged: a pull request shows as merged only when its head is a
+	# commit GitHub's dev comes to hold.
+	if [[ -n "$(_autopr_gate_noted AUTOPR_GATE_ON_GITHUB "$branch")" ]]; then
+		_autopr_post_merge _autopr_gate_github_push "$branch" "$tip"
+	fi
+	echo "---------------------------------------------------"
+	echo "🧹 Cleaning up local branch..."
+	_autopr_post_merge _autopr_finish_merged \
+		"$TRACKER_ID" "" "$tip" _autopr_gate_cleanup "$branch" "$base" "$tip"
+	exit 0
 }
 
 # ------------------------------------------------------------------
 # _autopr_gate_run
 #   Push, wait, and act on the worker's result, as the top of this file
-#   says. Reads BRANCH, BASE_BRANCH, LOCAL_SHA, TITLE, DESC, TRACKER_ID and
-#   the timeout; never returns.
+#   says. Reads BRANCH, BASE_BRANCH, TITLE, DESC, TRACKER_ID and the
+#   timeout; never returns.
 # ------------------------------------------------------------------
 _autopr_gate_run() {
 	local branch="$BRANCH" base="$BASE_BRANCH"
 	local limit="${CI_POLL_TIMEOUT:-${CI_TIMEOUT_SECONDS:-2400}}"
 	local poll="${AUTOPR_GATE_POLL_SECONDS:-10}"
 	local max_stale="${AUTOPR_GATE_MAX_STALE:-5}"
-	local deadline tip remote_tip result_id ignore_id rounds=0 push_rc wait_rc told_tip=""
+	local deadline tip now_tip remote_tip result_id ignore_id rounds=0 push_rc wait_rc told_tip=""
 	deadline=$(($(date +%s) + limit))
+	tip=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}")
 
 	_autopr_gate_sweep
 
 	while true; do
 		echo "---------------------------------------------------"
+		# One deadline for the whole run: a round that ends quickly does not
+		# buy the next one a fresh allowance.
+		if [[ $(date +%s) -ge $deadline && $rounds -gt 0 ]]; then
+			echo "⏰ The run's $limit s are up after $rounds round(s) of rebasing. Not merged."
+			echo "   Run auto-pr again when fewer merges are going in."
+			_autopr_state_final="gate_timeout"
+			exit 2
+		fi
+		# Rule 1: the run merges the branch as it stood when it started.
+		now_tip=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}" || true)
+		if [[ "$now_tip" != "$tip" ]]; then
+			echo "❌ $branch moved while this run was under way (${tip:0:8} → ${now_tip:0:8}): not what it was asked to merge."
+			echo "   Nothing more is pushed. Run auto-pr again to merge the branch as it is now."
+			_autopr_state_final="failed_gate_branch_moved"
+			exit 1
+		fi
 		if ! git_net fetch --quiet origin "$base"; then
-			echo "❌ origin could not be reached ($GIT_NET_WHY). Nothing was pushed and nothing is queued:"
+			echo "❌ origin could not be reached ($GIT_NET_WHY). Nothing is queued:"
 			echo "   the commits are on the local branch $branch. Run auto-pr again when origin answers."
 			_autopr_state_final="failed_gate_unreachable"
 			exit 1
 		fi
 
 		# The worker merges by fast-forward, so the tip must hold origin's base.
-		if ! git merge-base --is-ancestor "origin/$base" HEAD; then
-			if pr_branch_has_merges "origin/$base"; then
+		if ! git merge-base --is-ancestor "origin/$base" "$tip"; then
+			if [[ -n "$(git rev-list --merges --max-count=1 "origin/$base..$tip")" ]]; then
 				echo "⚠️  origin's $base has moved, and $branch holds a merge commit, which a rebase would flatten."
 				echo "   Merge origin/$base into $branch again, then re-run."
 				_autopr_state_final="blocked_merge_branch_base_moved"
 				exit 1
 			fi
 			echo "🔁 origin's $base has moved: rebasing $branch onto it"
-			if ! git rebase --quiet "origin/$base" 2>/dev/null; then
-				git rebase --abort 2>/dev/null || true
-				echo "❌ $branch does not rebase onto origin's $base (a conflict, or uncommitted changes)."
-				echo "   Rebase it by hand, then run auto-pr again."
+			if ! _autopr_gate_rebase "$branch" "$base"; then
+				echo "❌ $branch was not rebased onto origin's $base: $GATE_REBASE_WHY."
 				_autopr_state_final="failed_gate_rebase"
 				exit 1
 			fi
+			tip="$GATE_REBASED"
 		fi
-		tip=$(git rev-parse HEAD)
 		LOCAL_SHA="$tip"
 
 		if ! _autopr_gate_ls "refs/heads/$branch" "refs/results/heads/$branch"; then
@@ -454,8 +854,7 @@ _autopr_gate_run() {
 		if [[ "$remote_tip" == "$tip" ]]; then
 			# origin has this very tip: an earlier run pushed it. What the worker
 			# has said of it decides whether it is asked again.
-			_autopr_gate_read_result "$branch"
-			if [[ "$GATE_TIP" != "$tip" || -z "$GATE_STATE" ]]; then
+			if ! _autopr_gate_read_result "$branch" || [[ "$GATE_TIP" != "$tip" ]]; then
 				echo "📤 origin has ${tip:0:8} already and has not judged it yet: waiting for the worker"
 			else
 				case "$GATE_STATE" in
@@ -466,9 +865,11 @@ _autopr_gate_run() {
 				*)
 					# Judged, or dropped, with nothing merged. A second push of
 					# the same commit is no push to git, so the branch is removed
-					# and pushed again: that is what queues it again.
+					# (while it is still this commit) and pushed again: that is
+					# what queues it again.
 					echo "📤 origin has ${tip:0:8} already (the worker said: $GATE_STATE). Asking again."
-					GIT_TERMINAL_PROMPT=0 git push --quiet origin ":refs/heads/$branch" 2>/dev/null || true
+					GIT_TERMINAL_PROMPT=0 git push --quiet "--force-with-lease=refs/heads/$branch:$tip" \
+						origin ":refs/heads/$branch" 2>/dev/null || true
 					remote_tip=""
 					;;
 				esac
@@ -478,27 +879,41 @@ _autopr_gate_run() {
 			echo "📤 Pushing ${tip:0:8} to origin as $branch"
 			push_rc=0
 			_autopr_gate_push "$branch" "$tip" "$remote_tip" || push_rc=$?
-			if [[ $push_rc -eq 1 ]]; then
+			case "$push_rc" in
+			0) ;;
+			1)
 				echo "❌ origin refused the push (its reason is above). Nothing is queued."
 				_autopr_state_final="gate_push_refused"
 				exit 1
-			elif [[ $push_rc -ne 0 ]]; then
+				;;
+			3)
+				echo "❌ origin has a branch $branch at ${remote_tip:0:8} that this checkout did not push,"
+				echo "   and it is not part of this one. It is not replaced. Fetch it and look, or use another name."
+				_autopr_state_final="push_rejected_diverged"
+				exit 1
+				;;
+			*)
 				echo "❌ origin could not be reached for the push. Nothing is queued:"
 				echo "   the commits are on the local branch $branch. Run auto-pr again when origin answers."
 				_autopr_state_final="failed_gate_unreachable"
 				exit 1
-			fi
+				;;
+			esac
 		fi
 
 		echo "⏳ Waiting for origin's worker to test ${tip:0:8} (up to $((deadline - $(date +%s))) s more)"
 		while true; do
 			wait_rc=0
 			_autopr_gate_wait "$branch" "$tip" "$ignore_id" "$deadline" "$poll" || wait_rc=$?
-			if [[ $wait_rc -ne 0 ]]; then
+			if [[ $wait_rc -eq 3 ]]; then
+				echo "❌ The worker has said nothing of ${tip:0:8}, and $GATE_DETAIL: it was moved by somebody else."
+				echo "   This run's commit will not be judged. Fetch the branch and look, then run auto-pr again."
+				_autopr_state_final="gate_superseded"
+				exit 1
+			elif [[ $wait_rc -ne 0 ]]; then
 				if [[ -n "$told_tip" && "$told_tip" == "$tip" ]]; then
 					echo "🏛️  Not approved in this run's time. PR_PENDING stays until the change is merged."
 					echo "   After the approval: ./scripts/auto-pr --gov   (on $branch; it finishes the merge)"
-					_autopr_state_keep_pending=true
 					_autopr_state_final="governance_pending"
 					exit 0
 				fi
@@ -522,8 +937,13 @@ _autopr_gate_run() {
 
 		echo "🧾 origin's worker: $GATE_STATE${GATE_DETAIL:+ ($GATE_DETAIL)}"
 		case "$GATE_STATE" in
-		merged | already-merged)
-			break
+		merged)
+			_autopr_gate_finish "$branch" "$base" "$tip" "merged"
+			;;
+		already-merged)
+			# The trunk came to hold these commits between this run's look
+			# at it and the worker's: they are there, and not by this push.
+			_autopr_gate_finish "$branch" "$base" "$tip" "already_merged"
 			;;
 		stale | stale-after-run)
 			rounds=$((rounds + 1))
@@ -545,13 +965,24 @@ _autopr_gate_run() {
 		fallback)
 			echo "---------------------------------------------------"
 			echo "ℹ️  The change touches the pipeline's own files, which origin's worker does not run."
+			# A pull request is merged on GitHub with whatever its branch holds.
+			# While origin is ahead of GitHub that is more than this change, and
+			# merged there it would come back to origin under new commit ids.
+			if ! git_net fetch --quiet github "$base" 2>/dev/null ||
+				! git merge-base --is-ancestor "origin/$base" FETCH_HEAD 2>/dev/null; then
+				echo "❌ GitHub's $base does not hold everything origin's does yet (or GitHub did not answer)."
+				echo "   A pull request opened now would carry commits that are not this change."
+				echo "   Run auto-pr again once GitHub has what origin has."
+				_autopr_state_final="failed_gate_fallback"
+				exit 1
+			fi
 			if _autopr_gate_open_on_github "$branch" "$tip" "$base" "$TITLE" "$DESC" "false"; then
+				_autopr_gate_hold "$branch"
 				_autopr_state_pr_num="$GATE_PR_NUM"
 				_autopr_state_pr_url="$(pr_web_url "$GATE_PR_NUM")"
 				echo "   Opened for the server to test and the owner to merge on GitHub: $_autopr_state_pr_url"
 				echo "   It reaches origin's $base when the merge is brought there."
 				echo "   Then: ./scripts/auto-pr gov-cleanup $GATE_PR_NUM"
-				_autopr_state_keep_pending=true
 				_autopr_state_final="governance_pending"
 				exit 0
 			fi
@@ -583,33 +1014,37 @@ _autopr_gate_run() {
 			;;
 		esac
 	done
-
-	# Merged. The trunk at origin holds the tip under the id that was pushed.
-	git_net fetch --quiet origin "$base" 2>/dev/null || true
-	_autopr_state_final="merged"
-	_autopr_state_merged_sha="$tip"
-	echo "✅ Merged: origin's $base holds ${tip:0:8}"
-	_autopr_post_merge _autopr_gate_github_follows "$branch" "$tip"
-
-	# --- INV-rahib: past this line the outcome is decided (_autopr_post_merge). ---
-	echo "---------------------------------------------------"
-	echo "🧹 Cleaning up local branch..."
-	_autopr_post_merge _autopr_finish_merged \
-		"$TRACKER_ID" "" "$tip" _autopr_gate_cleanup "$branch" "$base" "$tip"
-	exit 0
 }
 
 # ------------------------------------------------------------------
 # _autopr_gate_gov_cleanup WHAT
-#   `auto-pr gov-cleanup` in a checkout that merges through origin. WHAT is a
-#   branch name (a change the owner approved at origin) or a pull request's
-#   number (a pipeline change merged on GitHub). Either way the local cleanup
-#   happens only when origin's dev holds the branch's tip, and until then the
-#   PR_PENDING file stays (the caller, gov_cleanup, sees to that). Never
-#   returns.
+#   `auto-pr gov-cleanup` in a checkout that merges through origin. WHAT is
+#   one of two things, and each needs its own proof that the change merged:
+#
+#   a branch name   a change the owner approved at origin. Proof: origin's
+#                   dev holds the branch's commit AND it got there as this
+#                   branch (_autopr_gate_went_through). Ancestry alone would
+#                   let any branch that is in dev (dev itself, main) be
+#                   "cleaned up" and the gate file go with it.
+#   a number        a pull request merged on GitHub (a pipeline change).
+#                   Proof: GitHub says it is merged, AND origin's dev holds
+#                   every change of the local branch (the merge there may
+#                   have given the commits new ids, so changes are compared,
+#                   not ids). Until the merge is brought to origin the
+#                   answer is "not yet".
+#
+#   Until then the gate file stays (the caller, gov_cleanup, sees to that),
+#   and it is released only if it is about this change. Two endings release
+#   it with no merge, because the change then waits for nobody: the pull
+#   request was closed on GitHub without a merge (`closed_unmerged`), and
+#   origin no longer has the branch (`gov_withdrawn`: the way to give a held
+#   change up is to delete its branch at origin). Both exit 1 and leave the
+#   local branch. Never returns.
 # ------------------------------------------------------------------
 _autopr_gate_gov_cleanup() {
-	local what="$1" branch="" tip=""
+	local what="$1" branch="" tip="" left="" merged=""
+	git_net fetch --quiet origin dev 2>/dev/null || true
+
 	if [[ "$what" =~ ^[0-9]+$ ]]; then
 		detect_api_base
 		_autopr_state_pr_num="$what"
@@ -619,29 +1054,78 @@ _autopr_gate_gov_cleanup() {
 			exit 1
 		fi
 		branch=$(echo "$API_RESPONSE" | json_field "head.ref")
+		merged=$(echo "$API_RESPONSE" | json_field "merged")
 		if [[ -z "$branch" ]]; then
 			echo "❌ GitHub's answer for PR #$what names no branch."
 			_autopr_state_final="failed_pr_lookup"
 			exit 1
 		fi
-	else
-		branch="$what"
+		if [[ "$merged" != "true" && "$merged" != "True" ]]; then
+			if [[ "$(echo "$API_RESPONSE" | json_field "state")" == "closed" ]]; then
+				echo "❌ PR #$what was closed on GitHub without being merged: it waits for nobody any more."
+				echo "   The branch $branch is left as it is, here and at origin."
+				_autopr_state_final="closed_unmerged"
+				_autopr_gate_release "$branch" "$what"
+				exit 1
+			fi
+			echo "❌ PR #$what is not merged on GitHub yet. Merge it there first, then run this again."
+			_autopr_state_final="failed_not_merged"
+			exit 1
+		fi
+		tip=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}" || true)
+		if [[ -z "$tip" ]]; then
+			echo "✅ PR #$what is merged on GitHub, and there is no local branch $branch left to clean up."
+			_autopr_state_final="merged"
+			_autopr_gate_release "$branch" "$what"
+			exit 0
+		fi
+		left=$(git cherry origin/dev "refs/heads/$branch" 2>/dev/null | grep -c '^+' || true)
+		if [[ "$left" != "0" ]]; then
+			echo "❌ PR #$what is merged on GitHub, and origin's dev does not hold it yet ($left commit(s) of $branch)."
+			echo "   It reaches origin when the merge is brought there; run this again then."
+			_autopr_state_final="failed_not_merged"
+			exit 1
+		fi
+		echo "✅ PR #$what is merged on GitHub and origin's dev holds its changes."
+		_autopr_state_final="merged"
+		_autopr_post_merge _autopr_gate_cleanup "$branch" "dev" "$tip" "patches"
+		echo "✅ Done. Ready for next auto-pr."
+		exit 0
 	fi
+
+	branch="$what"
 	tip=$(git rev-parse --verify --quiet "refs/heads/$branch^{commit}" || true)
 	if [[ -z "$tip" ]]; then
 		echo "❌ There is no local branch '$branch' to clean up."
 		_autopr_state_final="failed_gate_no_branch"
 		exit 1
 	fi
-	git_net fetch --quiet origin dev || true
 	if ! git merge-base --is-ancestor "$tip" origin/dev 2>/dev/null; then
+		# Withdrawn: origin answered, and has no such branch. Nothing is held
+		# there for anybody, so nothing waits. (An origin that did not answer
+		# is not an origin without the branch.)
+		if _autopr_gate_ls "refs/heads/$branch" && [[ -z "$(_autopr_gate_ls_id "refs/heads/$branch")" ]]; then
+			echo "❌ origin has no branch $branch any more, and its dev does not hold ${tip:0:8}:"
+			echo "   the change was withdrawn and waits for nobody. The local branch is left as it is."
+			_autopr_state_final="gov_withdrawn"
+			_autopr_gate_withdraw_from_github "$branch"
+			_autopr_gate_release "$branch"
+			exit 1
+		fi
 		echo "❌ origin's dev does not hold ${tip:0:8} of $branch yet."
 		echo "   Approved at origin: run ./scripts/auto-pr --gov on $branch, which finishes the merge."
-		echo "   Merged on GitHub: it reaches origin when it is brought there; run this again then."
+		echo "   Not to be merged after all: git push origin --delete $branch, then run this again."
 		_autopr_state_final="failed_not_merged"
 		exit 1
 	fi
-	echo "✅ origin's dev holds ${tip:0:8} of $branch."
+	if ! _autopr_gate_went_through "$branch" "$tip"; then
+		echo "❌ origin's dev holds ${tip:0:8}, and nothing says it got there as the branch $branch"
+		echo "   (no push of it recorded here, no word of the worker's at origin):"
+		echo "   this command cleans up after a merge it can see. Nothing was removed."
+		_autopr_state_final="failed_not_merged"
+		exit 1
+	fi
+	echo "✅ origin's dev holds ${tip:0:8}, merged as $branch."
 	_autopr_state_final="merged"
 	_autopr_state_merged_sha="$tip"
 	_autopr_post_merge _autopr_gate_cleanup "$branch" "dev" "$tip"

@@ -1028,7 +1028,11 @@ def publish_status(config: Config, memory: dict[str, Any], report: Report,
     there = gitio.resolve(repo, github_ref(config))
     count = gitio.run(repo, "rev-list", "--count", f"{there}..{home}") if home and there else None
     record = {
-        "run": memory["run"], "at": now, "state": report.state, "detail": report.detail,
+        # ``at`` is when the run began; ``ended_at`` when this record was written. A
+        # reader that asks "is the job still running?" wants the second: a run that
+        # took minutes leaves a record whose ``at`` is already that old.
+        "run": memory["run"], "at": now, "ended_at": time.time(),
+        "state": report.state, "detail": report.detail,
         "trunk": config.trunk, "here": home, "github": there,
         "ahead": int(count.stdout) if count is not None and count.returncode == 0 else None,
         "github_reachable": report.state != "unreachable",
