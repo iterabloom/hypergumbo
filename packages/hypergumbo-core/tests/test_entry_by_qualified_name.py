@@ -18,7 +18,7 @@ import pytest
 from hypergumbo_core.cli import cmd_explain
 from hypergumbo_core.ir import Symbol
 from hypergumbo_core.schema import SCHEMA_VERSION
-from hypergumbo_core.slice import find_entry_nodes
+from hypergumbo_core.slice import find_entry_nodes, find_named_nodes
 
 
 def _node(name: str, qualified: str | None, path: str, language: str = "cpp") -> dict[str, Any]:
@@ -60,3 +60,28 @@ def test_an_entry_is_found_by_its_qualified_name(
     assert cmd_explain(args) == (0 if len(paths) == 1 else 1)
     if len(paths) == 1:
         assert f"Location: {paths[0]}" in capsys.readouterr().out
+
+
+def test_part_of_a_name_is_found_as_an_entry_and_not_as_a_name() -> None:
+    """``find_named_nodes`` stops before the partial match; ``find_entry_nodes``
+    returns its answer when it has one, and the partial matches when not."""
+    nodes = [Symbol.from_dict(n) for n in NODES]
+
+    def names(found: list[Symbol]) -> list[tuple[str, str]]:
+        return [(n.name, n.path) for n in found]
+
+    assert find_named_nodes(nodes, "bar") == []
+    assert names(find_entry_nodes(nodes, "bar")) == [("bare", "c.cpp")]
+    assert find_named_nodes(nodes, "helf::Put") == []
+    assert names(find_entry_nodes(nodes, "helf::Put")) == [
+        ("Shelf::Put", "a.cpp"), ("Shelf::Put", "b.cpp"),
+    ]
+    # The partial match keeps to the language asked for.
+    assert find_entry_nodes(nodes, "bar", language="python") == []
+    assert names(find_entry_nodes(nodes, "open", language="python")) == [
+        ("Till.open", "till.py"),
+    ]
+    for spec in ("bare", "c.cpp", "Till.open", "till:bare", nodes[0].id, "shop.money.Till.open"):
+        named = find_named_nodes(nodes, spec)
+        assert find_entry_nodes(nodes, spec) == (named or [n for n in nodes if spec in n.name])
+    assert names(find_named_nodes(nodes, "bare")) == [("bare", "c.cpp")]

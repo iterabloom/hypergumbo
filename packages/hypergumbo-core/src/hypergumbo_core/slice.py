@@ -448,12 +448,11 @@ def qualified_name_ends_with(qualified_name: str | None, spec: str) -> bool:
     return not before or before.endswith(MEMBER_NAME_SEPARATORS)
 
 
-def find_entry_nodes(
+def find_named_nodes(
     nodes: List[Symbol], entry_spec: str, language: str | None = None
 ) -> List[Symbol]:
-    """Find nodes matching the entry specification.
+    """The nodes ``entry_spec`` names in full, by the first rule that finds any:
 
-    Matching rules (in order of priority):
     1. Exact match on node ID
     2. Exact match on file path
     3. Path suffix match (relative path matches absolute path ending with suffix)
@@ -461,15 +460,17 @@ def find_entry_nodes(
     5. Exact match on symbol name
     6. The qualified name, or the end of it from a separator on
        (:func:`qualified_name_ends_with`)
-    7. Partial match (contains) on symbol name
+
+    A word that is only part of a name finds nothing here, so a caller that
+    answers for one symbol can refuse it; :func:`find_entry_nodes` accepts it.
 
     Args:
         nodes: All available nodes.
-        entry_spec: Entry point specification (name, path, or ID).
+        entry_spec: The name, path or ID.
         language: Optional language filter (e.g., "python").
 
     Returns:
-        List of matching nodes.
+        List of matching nodes, empty when nothing has that name.
     """
     # Apply language filter if specified
     if language:
@@ -516,15 +517,31 @@ def find_entry_nodes(
     if exact_name_matches:
         return exact_name_matches
 
-    qualified_matches = [
+    return [
         n for n in nodes if qualified_name_ends_with(n.qualified_name, entry_spec)
     ]
-    if qualified_matches:
-        return qualified_matches
 
-    # Try partial name match (contains)
-    partial_matches = [n for n in nodes if entry_spec in n.name]
-    return partial_matches
+
+def find_entry_nodes(
+    nodes: List[Symbol], entry_spec: str, language: str | None = None
+) -> List[Symbol]:
+    """Find nodes matching the entry specification.
+
+    The nodes it names in full (:func:`find_named_nodes`, whose rules are tried
+    in order), or, when there are none, every node whose name contains it.
+
+    Args:
+        nodes: All available nodes.
+        entry_spec: Entry point specification (name, path, or ID).
+        language: Optional language filter (e.g., "python").
+
+    Returns:
+        List of matching nodes.
+    """
+    return find_named_nodes(nodes, entry_spec, language) or [
+        n for n in nodes
+        if entry_spec in n.name and (not language or n.language == language)
+    ]
 
 
 _MODULE_NAME_SHORTHAND = re.compile(
