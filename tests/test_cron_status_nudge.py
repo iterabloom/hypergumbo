@@ -536,9 +536,10 @@ def test_session_start_appends_what_the_nudge_prints(tmp_path: Path) -> None:
     shared.mkdir(parents=True)
     shutil.copy(SESSION_START_LOGIC, shared / "session_start_logic.sh")
     (shared / "cron_status_nudge.py").write_text("print('Scheduled-run status not checked: x.')\n")
-    # Only the helper: sourcing the whole file runs the session-start logic.
+    # Only the helpers: sourcing the whole file runs the session-start logic.
     script = (f'REPO_ROOT="{tmp_path}"; '
-              f"eval \"$(sed -n '/^_append_cron_status()/,/^}}/p' '{shared}/session_start_logic.sh')\"; "
+              f"eval \"$(sed -n '/^_append_cron_status()/,/^}}/p; /^_append_nudge_line()/,/^}}/p' "
+              f"'{shared}/session_start_logic.sh')\"; "
               'SESSION_START_MESSAGE=""; _append_cron_status; printf "%s" "$SESSION_START_MESSAGE"')
     proc = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False,
                           env={**os.environ, "REPO_ROOT": str(tmp_path)}, timeout=30)

@@ -82,13 +82,44 @@ ALSO (separate item): ${_msg}"
 # verdict the scheduled runs publish to origin/badges with local git commands
 # (after one fetch bounded at 2 s), needs no virtualenv, and says so in one
 # line when it cannot determine the status instead of printing nothing.
+#
+# The same call appends the sync line: in a checkout that merges at an origin
+# which is not GitHub's, how far GitHub is behind it and what waits on a
+# person (sync_status_nudge.py, whose docstring holds the thresholds). In any
+# other checkout that script prints nothing and makes no network call.
+#
+# THE TWO RUN AT THE SAME TIME. The hook has 5 s for everything and prints
+# nothing at all when they run out, and the scheduled-run script alone can use
+# most of that (a remote that does not answer, a red verdict, a slow tracker).
+# Run one after the other, the sync script's own bounded fetch pushed that
+# case past the limit and cost the whole session-start message. So the sync
+# script runs in the background while the scheduled-run script runs, and its
+# line (the first of the two) is collected afterwards.
 _append_cron_status() {
-    local _nudge_script="$REPO_ROOT/.agent/hooks/_shared/cron_status_nudge.py"
-    if [[ ! -f "$_nudge_script" ]] || ! command -v python3 &>/dev/null; then
-        return 0
+    local _shared="$REPO_ROOT/.agent/hooks/_shared" _sync_out="" _sync_pid=""
+    if [[ -f "$_shared/sync_status_nudge.py" ]] && command -v python3 &>/dev/null; then
+        _sync_out=$(mktemp 2>/dev/null || true)
+        if [[ -n "$_sync_out" ]]; then
+            python3 "$_shared/sync_status_nudge.py" "$REPO_ROOT" >"$_sync_out" 2>/dev/null &
+            _sync_pid=$!
+        fi
     fi
-    local _msg
-    _msg=$(python3 "$_nudge_script" "$REPO_ROOT" 2>/dev/null || true)
+    local _cron_msg=""
+    if [[ -f "$_shared/cron_status_nudge.py" ]] && command -v python3 &>/dev/null; then
+        _cron_msg=$(python3 "$_shared/cron_status_nudge.py" "$REPO_ROOT" 2>/dev/null || true)
+    fi
+    if [[ -n "$_sync_pid" ]]; then
+        wait "$_sync_pid" 2>/dev/null || true
+        _append_nudge_line "$(cat "$_sync_out" 2>/dev/null || true)"
+        rm -f "$_sync_out"
+    fi
+    _append_nudge_line "$_cron_msg"
+}
+
+# Helper: append one nudge's line, as a separate item, to the session-start
+# message. An empty line adds nothing.
+_append_nudge_line() {
+    local _msg="$1"
     if [[ -z "$_msg" ]]; then
         return 0
     fi

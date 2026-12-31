@@ -36,6 +36,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FORGEJO_LIB = REPO_ROOT / "scripts" / "lib" / "forgejo-api.sh"
+GATE_LIB = FORGEJO_LIB.parent / "autopr-gate.sh"
 AUTO_PR = REPO_ROOT / "scripts" / "auto-pr"
 
 
@@ -626,6 +627,33 @@ CONVERGED_FAILURE = frozenset(
         # pull request left exactly as it is.
         "opened_ci_not_passed",
         "opened_ci_not_started",
+        # `gov-cleanup` given nothing to look at: a usage failure that says so,
+        # and not the `unknown` it used to end with.
+        "failed_usage",
+        # Through an origin that tests before it merges (lib/autopr-gate.sh).
+        # Each names what stopped the run. Refused before anything is pushed:
+        "failed_gate_no_branch",
+        "failed_gate_target",
+        "failed_gate_usage",
+        "failed_gate_queue_not_empty",
+        "failed_gate_held_elsewhere",
+        "failed_gate_no_changes",
+        "failed_gov_nothing_governed",
+        # origin did not answer, or refused the push:
+        "failed_gate_unreachable",
+        "gate_push_refused",
+        # the branch could not follow the trunk, or moved under the run:
+        "failed_gate_rebase",
+        "failed_gate_stale",
+        "failed_gate_branch_moved",
+        # the worker's word, or the lack of one:
+        "gate_refused",
+        "gate_not_judged",
+        "gate_timeout",
+        "gate_superseded",
+        # a change to the pipeline's own files that could not be opened as a
+        # pull request on GitHub:
+        "failed_gate_fallback",
     }
 )
 
@@ -650,9 +678,15 @@ CONVERGED_DELIBERATE = frozenset(
     # `blocked_merge_branch_base_moved` (WI-hodah): the base moved during the
     # CI poll and the branch holds a merge commit, which a rebase would
     # flatten. The run refuses to rebase and leaves the pull request open.
+    #
+    # `closed_unmerged` and `gov_withdrawn`: `gov-cleanup` found that the
+    # change it was asked about will not be merged, because somebody decided
+    # so (the pull request was closed without a merge; the branch held for the
+    # owner was deleted at origin). It releases the gate file and leaves the
+    # branch. A decision somebody made, not a failure of the run.
     {"queued_vpr", "governance_pending", "noop_empty_queue", "detached_watching",
      "blocked_scheduled_red", "opened_no_ci", "opened_ci_passed",
-     "blocked_merge_branch_base_moved"}
+     "blocked_merge_branch_base_moved", "closed_unmerged", "gov_withdrawn"}
 )
 
 # A FOURTH bucket, deliberately not folded into any of the three above. A run
@@ -689,6 +723,9 @@ def _emitted_states() -> set[str]:
     import re
 
     states = set(re.findall(r'_autopr_state_final="([a-z_]+)"', AUTO_PR.read_text()))
+    # The way through an origin that tests before it merges is a file auto-pr
+    # sources, and it ends runs too.
+    states |= set(re.findall(r'_autopr_state_final="([a-z_]+)"', GATE_LIB.read_text()))
     # `_autopr_state_final="$CI_VERDICT_STATE"` forwards the CI verdict, whose
     # values are allocated in the forge library rather than in auto-pr.
     states |= set(
@@ -745,6 +782,7 @@ def test_unknown_is_the_default_and_therefore_the_violation_signal() -> None:
     detectable.
     """
     text = AUTO_PR.read_text()
+    assert '_autopr_state_final="unknown"' not in GATE_LIB.read_text()
     assert '_autopr_state_final="unknown"' in text
     assert text.count('_autopr_state_final="unknown"') == 1, (
         "`unknown` must be written in exactly one place (the initializer); "

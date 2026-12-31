@@ -431,16 +431,17 @@ find_open_pr() {
 }
 
 # ------------------------------------------------------------------
-# create_pr HEAD BASE TITLE BODY
+# create_pr HEAD BASE TITLE BODY [DRAFT]
 #   Create a pull request from a branch already pushed (POST /pulls). A
 #   push to GitHub does not open one, so this is how auto-pr opens every
-#   pull request.
+#   pull request. DRAFT "true" asks for a draft: one that is to be read and
+#   not merged.
 #   Sets CREATED_PR_NUM on success. Returns 1 on failure.
 #   Test seam: AUTOPR_TEST_CREATE_PR=<num> returns that number without an
 #   API call; AUTOPR_TEST_CREATE_PR=fail simulates an API failure.
 # ------------------------------------------------------------------
 create_pr() {
-	local head="$1" base="$2" title="$3" body="$4"
+	local head="$1" base="$2" title="$3" body="$4" draft="${5:-false}"
 	CREATED_PR_NUM=""
 
 	if [[ -n "${AUTOPR_TEST_CREATE_PR:-}" ]]; then
@@ -461,8 +462,8 @@ create_pr() {
 	bs_report_scrub "$_body_before" "the PR body"
 
 	local payload
-	payload=$(python3 -c "import json,sys; print(json.dumps({'title': sys.argv[1], 'body': sys.argv[2], 'head': sys.argv[3], 'base': sys.argv[4]}))" \
-		"$title" "$body" "$head" "$base") || return 1
+	payload=$(python3 -c "import json,sys; d={'title': sys.argv[1], 'body': sys.argv[2], 'head': sys.argv[3], 'base': sys.argv[4]}; d.update({'draft': True} if sys.argv[5] == 'true' else {}); print(json.dumps(d))" \
+		"$title" "$body" "$head" "$base" "$draft") || return 1
 
 	# forge-egress: scrubbed
 	if ! api_post "$API_BASE/pulls" "$payload"; then

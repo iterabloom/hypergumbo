@@ -210,7 +210,7 @@ def test_auto_pr_hands_the_manifest_run_the_remote_base() -> None:
     body = _body(AUTO_PR)
     assert re.search(
         r'BASE_BRANCH="\$\(pr_target_remote_ref "\$BASE_BRANCH"\)" \\?\s*'
-        r'"\$SCRIPT_DIR/smart-test" --manifest', body)
+        r'"\$\{AUTOPR_MANIFEST_CMD:-\$SCRIPT_DIR/smart-test\}" --manifest', body)
 
 
 def test_auto_pr_does_not_amend_a_merge_commit_with_the_manifest() -> None:
