@@ -1,0 +1,20 @@
+- op: create  # f30c
+  at: '2026-12-31T11:15:10Z'  # f30c
+  by: agent  # f30c
+  actor: jgstern_agent  # f30c
+  clock: 1  # f30c
+  nonce: f30c  # f30c
+  data:  # f30c
+    kind: work_item  # f30c
+    title: "The test manifest auto-pr writes counts the manifest's own commit as a change and selects every test that names its path"  # f30c
+    status: todo_soft  # f30c
+    priority: 3  # f30c
+    parent:  # f30c
+    tags:  # f30c
+    - smart_test  # f30c
+    isbefore: []  # f30c
+    duplicate_of: []  # f30c
+    not_duplicate_of: []  # f30c
+    pr_ref:  # f30c
+    description: "Found 2026-12-31 while explaining why the homelab worker ran 4,987 tests (136 files) for a one-file test change whose pre-PR run selected 21 files (376 tests). The owner asked which selection is right. Not queued.\n\nREPRO. On a branch with one changed file, run `scripts/prepr` (it restores the manifest with `git checkout -- .ci/affected-tests.txt` before each selection, writes a manifest for the change alone, and COMMITS it), then `scripts/auto-pr` (it regenerates the manifest with `smart-test --manifest` and amends that commit). Compare the two manifests' headers: the first says \"Changed files: 1\", the second \"Changed files: 2\". Same commit otherwise.\nMeasured: guard-test change 21 -> 136 files; revert of one test file 1 -> 127 files (all 127 cite the manifest path); comment fix in scripts/smart-test 93 -> 169 files.\n\nMECHANISM. `changed_files_since` in scripts/smart-test lists every path changed since the baseline, and once pre-PR has committed the manifest, `.ci/affected-tests.txt` is one of them. The citation rule (WI-lujon, scripts/citation_gate_tests.py) then unions in every test whose text names a changed path: 158 test files name `.ci/affected-tests.txt` (most of them write a manifest in a throwaway repository). In a scratch worktree, a change to the manifest ALONE selects 158 test files, logged as \"Citation edges - unioning the tests that check a path this change moved\". So the selection depends on whether the manifest was committed before it was computed, and the manifest counts itself.\n\nWHICH IS RIGHT. The pre-PR selection is the selection for the change. The second is a superset of it in each case measured (nothing in the first was missing from the second), so nothing is under-tested: it costs about 115 more test files on every pull request (about 4,600 tests, about 3 minutes at the worker), and those tests were not run locally before the push.\nEXTENT. Every pull request made with prepr then auto-pr, before the flip too (the three GitHub-era manifests read show it). Not checked: whether the top-level map or the read-record union also react to the manifest (the top-level map selects nothing for it); a run of auto-pr with no manifest commit before it.\n\nRECOMMENDED (the owner's to rule): smart-test leaves its own manifest out of the changed files it selects for, so the two steps agree. Against: a hand-edited manifest would then select nothing extra; the pre-commit \"Test manifest\" check is what guards that.\n\nCLOSE WHEN: for one branch, the manifest prepr commits and the manifest auto-pr writes after it list the same test files (a test in a throwaway repository with a committed manifest), or the owner rules that the larger selection is wanted and the difference is stated where the manifest is written."  # f30c
+    fields: {}  # f30c
