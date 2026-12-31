@@ -21,7 +21,16 @@ from typing import Any
 
 import pytest
 
-from hypergumbo_core.cli import cmd_dead_code_maybe, run_behavior_map, tied_overload_hops
+from hypergumbo_core.cli import (
+    cmd_dead_code_maybe,
+    run_behavior_map,
+    tied_overload_hops,
+    unresolved_call_hops,
+)
+from hypergumbo_core.commands.dead_code_evidence import (
+    tied_overload_edges,
+    unresolved_call_edges,
+)
 
 
 def _node(node_id: str, qualified: str | None) -> dict[str, Any]:
@@ -61,6 +70,30 @@ def test_controls_are_no_reach() -> None:
          "meta": {"candidates": "p"}},
     ]
     assert tied_overload_hops(NODES, edges) == []
+
+
+def test_the_same_pairs_carry_their_edge() -> None:
+    """``tied_overload_edges`` and ``unresolved_call_edges`` yield, pair for
+    pair, what the two hop functions list, with the edge in place of its
+    caller, so a reader can say on which line the call is written."""
+    nodes = [dict(n, language="java", kind="method") for n in NODES]
+    nodes += [
+        {"id": "a", "name": "a", "kind": "function", "language": "java"},
+        {"id": "w", "name": "B.set", "kind": "method", "language": "java",
+         "qualified_name": "B.set"},
+    ]
+    tied = {"src": "a", "dst": "x:set:unresolved", "type": "calls", "is_resolved": False,
+            "line": 7, "meta": {"candidates": ["p", "q"], "callee_name": "set"}}
+    named = {"src": "a", "dst": "x:set:unresolved", "type": "calls", "is_resolved": False,
+             "line": 9, "meta": {"callee_name": "set"}}
+    bound = {"src": "a", "dst": "w", "type": "calls", "is_resolved": True, "line": 11}
+    edges: list[dict[str, Any]] = [tied, named, bound]
+
+    assert [(edge["line"], i) for edge, i in tied_overload_edges(nodes, edges)] == [
+        (7, "p"), (7, "q")]
+    assert [(edge["line"], i) for edge, i in unresolved_call_edges(nodes, edges)] == [(9, "w")]
+    assert tied_overload_hops(nodes, edges) == [("a", "p"), ("a", "q")]
+    assert unresolved_call_hops(nodes, edges) == [("a", "w")]
 
 
 APP = '''def first_overload():

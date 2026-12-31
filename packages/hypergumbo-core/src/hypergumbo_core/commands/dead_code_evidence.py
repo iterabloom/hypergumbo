@@ -3,13 +3,16 @@
 
 The candidate universe (``production_callables``), the hops its walk takes
 beside the graph's own edges (``value_reference_hops``, ``tied_overload_hops``,
-``unresolved_call_hops``), the walk (``_bfs_reachable``), the groups of
-callables the run can see callers of (``call_evidence_groups``: an unreached
-callable of any other group is withheld, not reported), and the signs that a
-candidate is reached some other way: an FFI signature, a path shape, a mention
-of its name in another language's files (``_compute_cross_language_hits``).
+``unresolved_call_hops``; ``tied_overload_edges`` and ``unresolved_call_edges``
+yield the same pairs with the edge in place of its caller), the walk
+(``_bfs_reachable``), the groups of callables the run can see callers of
+(``call_evidence_groups``: an unreached callable of any other group is
+withheld, not reported), and the signs that a candidate is reached some other
+way: an FFI signature, a path shape, a mention of its name in another
+language's files (``_compute_cross_language_hits``).
 """
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
@@ -357,6 +360,22 @@ def value_reference_hops(
     ]
 
 
+def tied_overload_edges(
+    nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
+) -> Iterator[tuple[dict[str, Any], str]]:
+    """``(edge, candidate)`` for every pair of :func:`tied_overload_hops`: the
+    unresolved edge itself, whose line says where the call is written."""
+    qualified = {node["id"]: node.get("qualified_name") for node in nodes}
+    for edge in edges:
+        if edge.get("is_resolved") is not False:
+            continue
+        meta = edge.get("meta") or {}
+        sites = meta.get("candidates_values")
+        for ids in sites if isinstance(sites, list) else [meta.get("candidates")]:
+            if isinstance(ids, list) and of_one_callable(ids, qualified.get):
+                yield from ((edge, i) for i in ids)
+
+
 def tied_overload_hops(
     nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
 ) -> list[tuple[str, str]]:
@@ -377,17 +396,7 @@ def tied_overload_hops(
     it lists. Like the other hops these pairs join only the walk's own
     graph: no emitted edge changes.
     """
-    qualified = {node["id"]: node.get("qualified_name") for node in nodes}
-    hops: list[tuple[str, str]] = []
-    for edge in edges:
-        if edge.get("is_resolved") is not False:
-            continue
-        meta = edge.get("meta") or {}
-        sites = meta.get("candidates_values")
-        for ids in sites if isinstance(sites, list) else [meta.get("candidates")]:
-            if isinstance(ids, list) and of_one_callable(ids, qualified.get):
-                hops.extend((edge["src"], i) for i in ids)
-    return hops
+    return [(edge["src"], i) for edge, i in tied_overload_edges(nodes, edges)]
 
 
 def _bare_type_name(written: str | None) -> str:
@@ -424,6 +433,69 @@ def _takes_argument_count(node: dict[str, Any], count: Any) -> bool:
         return True
     required = sum(1 for parameter in parameters if not parameter.get("default"))
     return required <= count <= len(parameters)
+
+
+def unresolved_call_edges(
+    nodes: list[dict[str, Any]], edges: list[dict[str, Any]],
+) -> Iterator[tuple[dict[str, Any], str]]:
+    """``(edge, callable)`` for every pair of :func:`unresolved_call_hops`,
+    whose rules these are: the unresolved edge itself, whose line says where
+    the call is written."""
+    from ..member_names import member_owner, member_short_name
+    from ..symbol_kinds import type_like_kind_names
+
+    by_id = {node["id"]: node for node in nodes}
+    qualified = {node["id"]: node.get("qualified_name") for node in nodes}
+    type_kinds = type_like_kind_names()
+    callables: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    declared_types: set[tuple[str, str]] = set()
+    for node in nodes:
+        if node.get("protocol_origin"):
+            continue
+        key = (_call_family(node.get("language")), member_short_name(node.get("name") or ""))
+        if node.get("kind") in _DEAD_CODE_CALLABLE_KINDS:
+            callables.setdefault(key, []).append(node)
+        elif node.get("kind") in type_kinds:
+            declared_types.add(key)
+
+    call_family_types = call_family_edge_types()
+    for edge in edges:
+        if edge.get("is_resolved") is not False or edge.get("type") not in call_family_types:
+            continue
+        meta = edge.get("meta") or {}
+        if every_site_tied(meta, qualified.get) and not any(
+            _call_fact_values(meta, "candidates_cut")
+        ):
+            continue
+        caller = by_id.get(edge.get("src", "")) or {}
+        family = _call_family(meta.get("evidence_lang") or caller.get("language"))
+        callee = (
+            meta.get("callee_name")
+            or (edge.get("dst_ref") or {}).get("name")
+            or (by_id.get(edge.get("dst", "")) or {}).get("name")
+            or ""
+        )
+        candidates = callables.get((family, member_short_name(callee)), []) if callee else []
+        counts = _call_fact_values(meta, "argument_count")
+        candidates = [
+            node for node in candidates
+            if any(_takes_argument_count(node, count) for count in counts)
+        ]
+        receiver_types = {
+            _bare_type_name(written)
+            for fact in ("receiver_type_hint", "qualifier")
+            for written in _call_fact_values(meta, fact) if written
+        } - {""}
+        if receiver_types:
+            in_tree = {name for name in receiver_types if (family, name) in declared_types}
+            if not in_tree:
+                continue
+            own = [
+                node for node in candidates
+                if _bare_type_name(member_owner(node.get("name") or "")) in in_tree
+            ]
+            candidates = own or candidates
+        yield from ((edge, node["id"]) for node in candidates)
 
 
 def unresolved_call_hops(
@@ -463,63 +535,7 @@ def unresolved_call_hops(
     evidence that any one of them is called, they join no emitted edge, and
     a common name (``get``, ``close``) admits every holder of it.
     """
-    from ..member_names import member_owner, member_short_name
-    from ..symbol_kinds import type_like_kind_names
-
-    by_id = {node["id"]: node for node in nodes}
-    qualified = {node["id"]: node.get("qualified_name") for node in nodes}
-    type_kinds = type_like_kind_names()
-    callables: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    declared_types: set[tuple[str, str]] = set()
-    for node in nodes:
-        if node.get("protocol_origin"):
-            continue
-        key = (_call_family(node.get("language")), member_short_name(node.get("name") or ""))
-        if node.get("kind") in _DEAD_CODE_CALLABLE_KINDS:
-            callables.setdefault(key, []).append(node)
-        elif node.get("kind") in type_kinds:
-            declared_types.add(key)
-
-    call_family_types = call_family_edge_types()
-    hops: list[tuple[str, str]] = []
-    for edge in edges:
-        if edge.get("is_resolved") is not False or edge.get("type") not in call_family_types:
-            continue
-        meta = edge.get("meta") or {}
-        if every_site_tied(meta, qualified.get) and not any(
-            _call_fact_values(meta, "candidates_cut")
-        ):
-            continue
-        caller = by_id.get(edge.get("src", "")) or {}
-        family = _call_family(meta.get("evidence_lang") or caller.get("language"))
-        callee = (
-            meta.get("callee_name")
-            or (edge.get("dst_ref") or {}).get("name")
-            or (by_id.get(edge.get("dst", "")) or {}).get("name")
-            or ""
-        )
-        candidates = callables.get((family, member_short_name(callee)), []) if callee else []
-        counts = _call_fact_values(meta, "argument_count")
-        candidates = [
-            node for node in candidates
-            if any(_takes_argument_count(node, count) for count in counts)
-        ]
-        receiver_types = {
-            _bare_type_name(written)
-            for fact in ("receiver_type_hint", "qualifier")
-            for written in _call_fact_values(meta, fact) if written
-        } - {""}
-        if receiver_types:
-            in_tree = {name for name in receiver_types if (family, name) in declared_types}
-            if not in_tree:
-                continue
-            own = [
-                node for node in candidates
-                if _bare_type_name(member_owner(node.get("name") or "")) in in_tree
-            ]
-            candidates = own or candidates
-        hops.extend((edge["src"], node["id"]) for node in candidates)
-    return hops
+    return [(edge["src"], i) for edge, i in unresolved_call_edges(nodes, edges)]
 
 
 def call_evidence_groups(
