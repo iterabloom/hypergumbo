@@ -104,18 +104,35 @@ fi
 # release gate on a false positive. `--verify "<ref>^{commit}"` makes
 # rev-parse emit nothing and exit non-zero on an unknown ref, so the
 # fallback branch is the only thing the command substitution captures.
+#
+# WHICH REMOTE. Every branch is compared with origin's, except main: main and
+# the tags are GitHub's, the tag is made on GitHub's main, and in a checkout
+# whose origin is another repository origin's copy of main can be behind
+# GitHub's just after the release pull request is merged. There main is
+# compared with the remote named `github` (lib/forge-remote.sh).
+# >>> up to date
+# shellcheck source=scripts/lib/forge-remote.sh
+source "$SCRIPT_DIR/lib/forge-remote.sh"
+SYNC_REMOTE="origin"
+if [[ "$CURRENT_BRANCH" == "main" ]]; then
+    SYNC_REMOTE="$(forge_remote)"
+fi
 git fetch origin --quiet
+if [[ "$SYNC_REMOTE" != "origin" ]]; then
+    git fetch "$SYNC_REMOTE" --quiet
+fi
 LOCAL=$(git rev-parse HEAD)
-REMOTE=$(git rev-parse --verify "origin/$CURRENT_BRANCH^{commit}" 2>/dev/null || echo "none")
+REMOTE=$(git rev-parse --verify "$SYNC_REMOTE/$CURRENT_BRANCH^{commit}" 2>/dev/null || echo "none")
 if [[ "$LOCAL" == "$REMOTE" ]]; then
-    pass "Branch up to date with origin"
+    pass "Branch up to date with $SYNC_REMOTE"
 elif [[ "$REMOTE" == "none" ]]; then
     warn "No remote tracking branch (expected for a fresh feature or release branch)"
 elif git merge-base --is-ancestor "$REMOTE" "$LOCAL" 2>/dev/null; then
-    warn "Branch is ahead of origin (unpushed commits — expected during prepare-release)"
+    warn "Branch is ahead of $SYNC_REMOTE (unpushed commits — expected during prepare-release)"
 else
-    fail "Branch not in sync with origin (pull or push needed)"
+    fail "Branch not in sync with $SYNC_REMOTE (pull or push needed)"
 fi
+# <<< up to date
 
 # ─────────────────────────────────────────────────────────────
 section "1b. Scheduled Full Suite"

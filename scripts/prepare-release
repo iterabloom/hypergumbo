@@ -171,9 +171,11 @@ CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
 # auto-pr in step 6 and by the forge library in step 7. Both refuse a checkout
 # whose origin is not a github.com repository; asking here means the refusal
 # comes before step 2 has changed a file, not after the release commit exists.
+# The question is about origin itself, as auto-pr asks it: a remote named
+# `github` beside another origin does not make this a checkout to release from.
 # shellcheck source=scripts/lib/forgejo-api.sh
 source "$SCRIPT_DIR/lib/forgejo-api.sh"
-if ! detect_forge_backend; then
+if ! detect_forge_backend_of_origin; then
     echo -e "${RED}✗${NC} A release is prepared in a checkout whose origin is the GitHub repository."
     exit 1
 fi

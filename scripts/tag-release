@@ -90,10 +90,21 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 cd "$PROJECT_ROOT"
 
-# The links printed for the human at the end. The tag itself is pushed to
-# `origin`.
+# The links printed for the human at the end.
 FORGE_LABEL="GitHub"
 FORGE_WEB="https://github.com/iterabloom/hypergumbo"
+
+# main and the tags are GitHub's: main is pulled from GitHub and the tag is
+# pushed there. GH_REMOTE is the remote that is GitHub in this checkout:
+# origin, or the remote named `github` when origin is another repository
+# (lib/forge-remote.sh). GH_URL is its URL, which the credential check reads
+# to tell an https remote from an ssh one.
+# >>> github remote
+# shellcheck source=scripts/lib/forge-remote.sh
+source "$SCRIPT_DIR/lib/forge-remote.sh"
+GH_REMOTE="$(forge_remote)"
+GH_URL="$(git remote get-url "$GH_REMOTE" 2>/dev/null || true)"
+# <<< github remote
 
 echo "╔════════════════════════════════════════╗"
 echo "║        Tag Release $TAG"
@@ -138,7 +149,7 @@ verify_push_credentials() {
     # reads a working key as broken, which is why it is only ever printed here
     # as a human diagnostic and never branched on.
     local probe_exit=0
-    GIT_TERMINAL_PROMPT=0 git ls-remote --heads origin >/dev/null 2>&1 \
+    GIT_TERMINAL_PROMPT=0 git ls-remote --heads "$GH_REMOTE" >/dev/null 2>&1 \
         || probe_exit=$?
 
     # A token in the environment overrides `gh auth login` silently, so the
@@ -151,34 +162,34 @@ verify_push_credentials() {
     fi
 
     if (( probe_exit != 0 )); then
-        echo -e "${YELLOW}!${NC} Cannot authenticate to origin (git ls-remote exit $probe_exit)"
-        if [[ "$ORIGIN_URL" == https://* ]]; then
+        echo -e "${YELLOW}!${NC} Cannot authenticate to $GH_REMOTE (git ls-remote exit $probe_exit)"
+        if [[ "$GH_URL" == https://* ]]; then
             if ! command -v gh >/dev/null 2>&1; then
-                echo -e "${RED}✗${NC} https origin and no 'gh' to supply a credential helper."
+                echo -e "${RED}✗${NC} https $GH_REMOTE and no 'gh' to supply a credential helper."
                 echo "    Install gh, or switch to ssh:"
-                echo "      git remote set-url origin git@github.com:iterabloom/hypergumbo.git"
+                echo "      git remote set-url $GH_REMOTE git@github.com:iterabloom/hypergumbo.git"
                 return 1
             fi
-            echo "  https origin with no working credential helper — running gh auth."
+            echo "  https $GH_REMOTE with no working credential helper — running gh auth."
             if ! gh auth status >/dev/null 2>&1; then
                 run gh auth login || return 1
             fi
             run gh auth setup-git || return 1
             probe_exit=0
-            GIT_TERMINAL_PROMPT=0 git ls-remote --heads origin >/dev/null 2>&1 \
+            GIT_TERMINAL_PROMPT=0 git ls-remote --heads "$GH_REMOTE" >/dev/null 2>&1 \
                 || probe_exit=$?
         else
-            echo -e "${RED}✗${NC} ssh origin whose key is not accepted. Diagnose with:"
+            echo -e "${RED}✗${NC} ssh $GH_REMOTE whose key is not accepted. Diagnose with:"
             echo "      ssh -T git@github.com   # success prints 'successfully authenticated' AND exits 1"
             return 1
         fi
     fi
 
     if (( probe_exit != 0 )); then
-        echo -e "${RED}✗${NC} Still cannot authenticate to origin after gh auth."
+        echo -e "${RED}✗${NC} Still cannot authenticate to $GH_REMOTE after gh auth."
         return 1
     fi
-    echo -e "${GREEN}✓${NC} Authenticated to origin"
+    echo -e "${GREEN}✓${NC} Authenticated to $GH_REMOTE"
 
     # Identity check. Advisory: a push can legitimately be credentialed by ssh
     # with no gh login at all, so an unknown login warns rather than blocks.
@@ -211,8 +222,8 @@ if [[ "$CURRENT_BRANCH" != "main" ]]; then
     run git checkout main
 fi
 
-run git fetch origin main
-run git pull origin main
+run git fetch "$GH_REMOTE" main
+run git pull "$GH_REMOTE" main
 echo -e "${GREEN}✓${NC} On main branch, up to date"
 
 # ─────────────────────────────────────────────────────────────
@@ -309,7 +320,7 @@ if git rev-parse "$TAG" >/dev/null 2>&1; then
     echo
     if [[ $REPLY =~ ^[Yy]$ ]]; then
         run git tag -d "$TAG"
-        run git push origin ":refs/tags/$TAG" || true
+        run git push "$GH_REMOTE" ":refs/tags/$TAG" || true
         echo -e "${GREEN}✓${NC} Deleted existing tag"
     else
         echo "Aborting."
@@ -378,8 +389,8 @@ echo ""
 echo "━━━ Step 6: Push tag ━━━"
 # ─────────────────────────────────────────────────────────────
 
-echo "Pushing tag to origin..."
-run git push origin "$TAG"
+echo "Pushing tag to $GH_REMOTE..."
+run git push "$GH_REMOTE" "$TAG"
 echo -e "${GREEN}✓${NC} Pushed tag: $TAG"
 
 # ─────────────────────────────────────────────────────────────

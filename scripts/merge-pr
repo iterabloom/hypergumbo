@@ -423,12 +423,22 @@ if [[ -f "$REPO_ROOT/.git/PR_PENDING" ]]; then
 fi
 rm -f "$REPO_ROOT/.git/PR_PENDING"
 
-# Try to update local branch
-pull_remote="origin"
-if git rev-parse --verify "$BASE_BRANCH" >/dev/null 2>&1; then
-	git checkout "$BASE_BRANCH" 2>/dev/null || true
-	git pull "$pull_remote" "$BASE_BRANCH" 2>/dev/null || true
-	git branch -d "$HEAD_BRANCH" 2>/dev/null || true
+# Try to update the local base branch. It follows origin. When the merge was
+# made on origin (origin is the GitHub repository), origin has it now and it is
+# pulled. When GitHub is a second remote, origin has the merge only once
+# something brings it there: a pull from origin would get nothing and say
+# nothing, and a pull from GitHub would take the local branch off the
+# repository it follows. So nothing is pulled, and that is said.
+if [[ "${FORGE_REMOTE:-origin}" == "origin" ]]; then
+	if git rev-parse --verify "$BASE_BRANCH" >/dev/null 2>&1; then
+		git checkout "$BASE_BRANCH" 2>/dev/null || true
+		git pull origin "$BASE_BRANCH" 2>/dev/null || true
+		git branch -d "$HEAD_BRANCH" 2>/dev/null || true
+	fi
+else
+	echo "ℹ️  The merge is on GitHub (the remote '$FORGE_REMOTE'), and origin is another repository."
+	echo "   Nothing was pulled: the local $BASE_BRANCH follows origin, which has this merge"
+	echo "   once it is brought there. Then: git pull origin $BASE_BRANCH"
 fi
 
 echo ""
