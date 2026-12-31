@@ -35,6 +35,7 @@ import pytest
 from helpers import make_test_config
 from hypergumbo_tracker import journal
 from hypergumbo_tracker.store import Store
+from hypergumbo_tracker.sync import SyncResult
 
 _INV_FIELDS = {"statement": "s", "root_cause": "rc"}
 
@@ -89,12 +90,10 @@ class _Pre:
         self.changed_files = changed or []
 
 
-class _SyncOK:
-    success = True
-    pr_number = 42
-    files_synced = 3
-    error = None
-    exit_code = 0
+def _sync_ok() -> SyncResult:
+    """What a merged sync returns: the real result type, whose ``how()`` the
+    command's line is made from."""
+    return SyncResult(success=True, pr_number=42, files_synced=3, exit_code=0)
 
 
 class _SyncFail:
@@ -196,9 +195,9 @@ def test_reconcile_flushes_pending_ops_through_do_sync(
     )
     seen: dict[str, object] = {}
 
-    def _fake_sync(**kw: object) -> _SyncOK:
+    def _fake_sync(**kw: object) -> SyncResult:
         seen.update(kw)
-        return _SyncOK()
+        return _sync_ok()
 
     monkeypatch.setattr("hypergumbo_tracker.sync.do_sync", _fake_sync)
     rc = _cmd_reconcile(_ns(repo))
