@@ -146,7 +146,6 @@ In ``commands/survey.py``:
 
 from __future__ import annotations
 
-import os
 import threading
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -165,6 +164,7 @@ from ..framework_roles import (
 )
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
+from ..pool_threads import pool_threads
 from ..run_status import item as status_item, worker_pass
 from ._registration_sites import (
     dispatch_edge,
@@ -1379,8 +1379,8 @@ def run_all_linkers(
             # race conditions (lazy _ensure_indexes is not thread-safe).
             # parsed_trees is shared (dict.get/__setitem__ are atomic in
             # CPython, and the cache is content-stable per file).
-            worker_count = min(len(group), os.cpu_count() or 1)
-            with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            pool_size = pool_threads(len(group))
+            with ThreadPoolExecutor(max_workers=pool_size) as pool:
                 future_to_linker = {}
                 for linker in group:
                     lctx = LinkerContext(

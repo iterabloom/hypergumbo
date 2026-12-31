@@ -70,6 +70,7 @@ Optional: a checkout cloned from GitHub works as before.
 - Build backends are pinned, and `refresh-ci-constraints --keep` adds a dependency without upgrading the rest.
 - `auto-pr` gives up on a fetch after 30 seconds (`HG_GIT_NET_TIMEOUT`).
 - `prepare-release --resume` no longer ends in an error once its work is done, and `tag-release` reports a failed credential check instead of crashing.
+- `compare-surveys` says whether two surveys of one tree agree, across thread counts (`HYPERGUMBO_MAX_THREADS`).
 - No test's `git` reaches the network, and no result depends on `HG_CI_NETWORK`.
 - A test now catches a top-level test file the scheduled suite could not load.
 - `scripts/prepr`'s final checks (each package alone, and the repository-level tests) can run on those machines too.

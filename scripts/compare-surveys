@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Whether two surveys of one tree agree: byte for byte, edge for edge, and in the files they name.
+
+``hypergumbo_core/survey_comparison.py`` says what the three levels are and
+why a reused analysis has to be judged at each. This command runs the surveys
+and hands them over.
+
+``compare CANDIDATE REFERENCE``
+    Compare two survey files at L0 (bytes), L1 (graph) and L2 (file answers).
+    L0 can only hold for files made with ``survey --reproducible``.
+
+``full --repo PATH [--runs N] [--threads 1,4]``
+    Survey one tree N times with ``--reproducible``, each run with an empty
+    cache of its own and a thread cap (``HYPERGUMBO_MAX_THREADS``) taken in
+    turn from ``--threads``, and compare every run with the first. Two fresh
+    runs have to agree before a run that reuses anything can be judged.
+
+Each mode prints one line per comparison and writes the whole report as JSON
+to ``--report`` when given. Exit 0 when every comparison agrees at every level,
+1 when one does not, 2 on a usage or run failure.
+
+THE SURVEY COMMAND is this interpreter's ``hypergumbo_core``, so in a linked
+worktree set ``PYTHONPATH`` to its packages. A survey of a large repository
+takes minutes and gigabytes: run one at a time and never beside a test run.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Optional
+
+from hypergumbo_core import survey_comparison as levels
+
+SURVEY_FLAGS = ("--reproducible", "--no-sketch-fan-out", "--no-handler-slices",
+                "--no-progress")
+
+
+def survey(repo: Path, out: Path, *, threads: Optional[int] = None) -> float:
+    """Survey ``repo`` into ``out`` with an empty cache of its own; the wall
+    seconds it took. Raises ``RuntimeError`` when the survey fails."""
+    cache = Path(tempfile.mkdtemp(prefix="compare-surveys-cache-"))
+    env = {**os.environ, "XDG_CACHE_HOME": str(cache), "HF_HUB_OFFLINE": "1"}
+    if threads is not None:
+        env["HYPERGUMBO_MAX_THREADS"] = str(threads)
+    started = time.monotonic()
+    try:
+        done = subprocess.run(  # noqa: S603
+            [sys.executable, "-m", "hypergumbo_core", "survey", str(repo),
+             "--out", str(out), *SURVEY_FLAGS],
+            env=env, capture_output=True, text=True)
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
+    if done.returncode != 0 or not out.exists():
+        raise RuntimeError(f"survey of {repo} failed (exit {done.returncode}): "
+                           f"{done.stderr.strip()[-400:]}")
+    return time.monotonic() - started
+
+
+def _load(path: Path) -> tuple[bytes, dict[str, Any]]:
+    raw = path.read_bytes()
+    return raw, json.loads(raw)
+
+
+def _line(name: str, report: levels.Report) -> str:
+    parts = []
+    for level in report.levels:
+        if level.equal:
+            parts.append(f"{level.level} equal")
+        elif level.level == "L0":
+            parts.append(f"L0 differs at byte {level.detail['first_difference']}")
+        elif level.level == "L1":
+            d = level.detail
+            parts.append(f"L1 nodes -{d['nodes_missing']}/+{d['nodes_extra']} "
+                         f"edges -{d['edges_missing']}/+{d['edges_extra']}")
+        else:
+            d = level.detail
+            parts.append(f"L2 {d['seeds_differing']}/{d['seeds_compared']} seeds differ "
+                         f"({d['seeds_missing_files']} miss a file)")
+    return f"{name}: " + "; ".join(parts)
+
+
+def _write(report_path: Optional[str], data: dict[str, Any]) -> None:
+    if report_path:
+        Path(report_path).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n",
+                                     encoding="utf-8")
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    try:
+        cand_raw, cand = _load(Path(args.candidate))
+        ref_raw, ref = _load(Path(args.reference))
+    except (OSError, ValueError) as exc:
+        print(f"cannot read a survey: {exc}", file=sys.stderr)
+        return 2
+    report = levels.compare_surveys(cand, ref, candidate_bytes=cand_raw,
+                                    reference_bytes=ref_raw, max_seeds=args.max_seeds)
+    print(_line("compare", report))
+    _write(args.report, report.as_dict())
+    return 0 if report.equal else 1
+
+
+def cmd_full(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    if args.runs < 2:
+        print("--runs must be at least 2: one run agrees with nothing", file=sys.stderr)
+        return 2
+    try:
+        threads = [int(w) for w in args.threads.split(",")] if args.threads else [0]
+    except ValueError:
+        print(f"--threads takes whole numbers, not {args.threads!r}", file=sys.stderr)
+        return 2
+    work = Path(args.work or tempfile.mkdtemp(prefix="compare-surveys-"))
+    work.mkdir(parents=True, exist_ok=True)
+    runs: list[dict[str, Any]] = []
+    first: Optional[tuple[bytes, dict[str, Any]]] = None
+    all_equal = True
+    for index in range(args.runs):
+        cap = threads[index % len(threads)] or None
+        out = work / f"run{index}.json"
+        try:
+            seconds = survey(repo, out, threads=cap)
+        except RuntimeError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        raw, loaded = _load(out)
+        row: dict[str, Any] = {"run": index, "threads": cap, "seconds": round(seconds, 1),
+                               "nodes": len(loaded.get("nodes", ())),
+                               "edges": len(loaded.get("edges", ()))}
+        if first is None:
+            first = (raw, loaded)
+            print(f"run {index} (threads {cap or 'default'}): {seconds:.1f} s, "
+                  f"{row['nodes']} nodes, {row['edges']} edges (the reference)")
+        else:
+            report = levels.compare_surveys(loaded, first[1], candidate_bytes=raw,
+                                            reference_bytes=first[0],
+                                            max_seeds=args.max_seeds)
+            row["report"] = report.as_dict()
+            all_equal = all_equal and report.equal
+            print(_line(f"run {index} (threads {cap or 'default'}, {seconds:.1f} s) "
+                        f"against run 0", report))
+        runs.append(row)
+        if not args.keep and index > 0:
+            out.unlink(missing_ok=True)
+    _write(args.report, {"mode": "full", "repo": str(repo), "runs": runs, "equal": all_equal})
+    return 0 if all_equal else 1
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--report", help="write the whole report as JSON here")
+    parser.add_argument("--max-seeds", type=int, default=None,
+                        help="compare file answers for a fixed sample of this many files")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    compare = sub.add_parser("compare", help="compare two survey files")
+    compare.add_argument("candidate")
+    compare.add_argument("reference")
+    compare.set_defaults(func=cmd_compare)
+    full = sub.add_parser("full", help="survey one tree several times and compare the runs")
+    full.add_argument("--repo", required=True)
+    full.add_argument("--runs", type=int, default=2)
+    full.add_argument("--threads", default="",
+                      help="comma-separated thread caps used in turn (0: no cap)")
+    full.add_argument("--work", help="directory for the surveys (default: a new temp dir)")
+    full.add_argument("--keep", action="store_true", help="keep every run's survey")
+    full.set_defaults(func=cmd_full)
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    args = build_parser().parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -36,7 +36,6 @@ Import points:
 
 from __future__ import annotations
 
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -62,6 +61,7 @@ from ..pass_silence import (
 )
 from ..pass_clock import PassClock, PassCost
 from ..run_status import worker_pass
+from ..pool_threads import pool_threads
 from ..paths import normalize_path
 from ..yaml_catalogs import CatalogueError
 from .base import (
@@ -543,10 +543,10 @@ def run_all_analyzers(
     # parallelism for the expensive parts of each analyzer.
     analyzers = list(_registry_get_all())
     analyzers = _filter_by_file_presence(analyzers, profile, limits)
-    worker_count = max(1, min(len(analyzers), os.cpu_count() or 1))
+    pool_size = pool_threads(len(analyzers))
     out_of_memory = threading.Event()
 
-    with ThreadPoolExecutor(max_workers=worker_count) as pool:
+    with ThreadPoolExecutor(max_workers=pool_size) as pool:
         futures = {}
         for analyzer in analyzers:
             kwargs: dict[str, Any] = {}
