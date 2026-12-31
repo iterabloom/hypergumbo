@@ -1,0 +1,35 @@
+Original commit body from 8b018271118f644cf4d8db23e7d18b33fc968c55:
+
+Fixes for what an independent review of #2949 found, for WI-huzas (routing); the item stays open. **It changes `scripts/lib/autopr-gate.sh`, a governance file.** The owner asked for this review before the first run against the real origin, and for each finding to be fixed with a test. Nothing changes in a checkout whose `origin` is GitHub's.
+
+## Background
+
+#2949 made a replace at origin two pushes (a leased removal, then a plain push), because a repository made with `git init --shared` refuses every forced push to a branch. Between the two, origin has no branch. One reviewer, on Opus, was given that commit and the real repository's two settings (`receive.denyNonFastForwards` true, `receive.denyDeletes` not set) and no account of what to expect, and ran every way of failing in that gap against the real push guard and worker.
+
+**It found no interleaving that overwrote somebody else's commit or lost a local one.** It found four defects of medium severity, two of them new with #2949, and seven deliberate breaks that no test noticed.
+
+## The four findings, and what is done
+
+| Found | Now |
+|---|---|
+| **New.** A replace whose second push failed left origin with no branch, and `gov-cleanup <branch>` then called a live change withdrawn: it released `PR_PENDING` and removed the branch it had put on GitHub, which closes the draft pull request | The gap is recorded before it opens (`.git/AUTOPR_GATE_REPLACING`) and the record goes when the branch is back. While it is there, `gov-cleanup` answers "a replace by this checkout was not finished" and keeps everything |
+| **New consequence.** A new commit that cannot be pushed (origin refuses it; this checkout's own pre-push hook stops it for a missing sign-off) was found out only after the old one was gone, and the report did not say so. The hook's refusal was reported as "origin could not be reached" | The earlier commit is put back, so origin holds what it held and what waited for the owner still waits. Where neither commit can be put there, the run says origin now has no such branch. A refusal says who refused: origin, or a hook of this checkout |
+| **Older.** A push that landed but was not recorded (the run killed, the answer lost) made auto-pr disown its own branch once the trunk moved: `push_rejected_diverged`, on every run made again, with the gate file held | The record of a push is written before the push. A branch at origin that is the very commit this checkout has under that name is recorded as this checkout's before anything can rebase it. Any commit this checkout recorded pushing under the name counts, not only the last |
+| **Older.** "Asking again" after a red ignored a removal that failed. The push of the same commit was then no push to git, nothing was queued, and the run waited its whole time and said the branch was queued | A removal that did not reach origin ends the run at once (`failed_gate_unreachable`); one origin refused ends it `gate_push_refused` |
+
+## The breaks no test noticed
+
+Each now fails a test: the lease taken off the "asking again" removal (it deletes another agent's commit); a forced second push (it overwrites a branch created between the two, on an origin that takes forced pushes); a push that follows a failed removal; when the record of a push is written; an unreachable origin reported as a refusal; a commit added on top going by a removal; and the harness's own `receive.denyNonFastForwards` line, which nothing asserted and on which every test of a replace rests.
+
+## Tests
+
+- `tests/test_autopr_gate.py`: 18 new cases, 134 in all, against the real guard and worker. The gap is entered by a `git` that fails, kills the run, or lets somebody else in at the exact push.
+- 27 deliberate breaks on the reworked push code, each caught.
+
+## Not covered
+
+- Nothing here has run against the real origin.
+- **A push to origin has no time limit.** The reviewer noted it by reading and did not test it; a replace now makes two such pushes. The looks at origin before and after are bounded at 30 seconds. Not changed here.
+- A job already running on the old commit can still merge it after the branch is removed. The reviewer showed the single forced push had the same property.
+- To give up a change after a replace that was not finished takes three steps (run auto-pr again, delete the branch at origin, `gov-cleanup`), since origin's branch is already gone and cannot be deleted to say so.
+- These fixes were not reviewed a third time.
