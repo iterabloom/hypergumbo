@@ -64,11 +64,13 @@
 #    compares the tip the result names with the tip it pushed.
 #
 # 3. NOTHING THIS CHECKOUT DID NOT PUT THERE IS REPLACED OR REMOVED. A branch
-#    at origin or on GitHub is overwritten only when it is still at the tip
+#    at origin or on GitHub is replaced only when it is still at the tip
 #    this checkout recorded pushing (.git/AUTOPR_GATE_PUSHED,
 #    .git/AUTOPR_GATE_ON_GITHUB), and removed only while it is still at the
 #    tip that merged. A local branch is deleted only when the commit it is at
-#    NOW is in origin's trunk.
+#    NOW is in origin's trunk. At origin, replacing is a removal and then a
+#    push, never a forced push, which a shared repository refuses
+#    (_autopr_gate_push).
 #
 # 4. A RUN MADE AGAIN ON AN UNCHANGED BRANCH KEEPS ITS COMMIT. The owner
 #    approved that commit, and the worker's word is about it. So when origin
@@ -365,19 +367,30 @@ _autopr_gate_preflight() {
 #   when it is still at the tip this checkout last pushed there. Returns 0
 #   when pushed; 1 when origin refused it (its words are printed); 2 when
 #   origin could not be reached; 3 when origin's branch is somebody else's.
+#
+#   REPLACED IS NEVER A FORCED PUSH. A repository several accounts push to
+#   is made with `git init --shared`, which sets receive.denyNonFastForwards:
+#   it refuses every non-fast-forward push to a branch, leased or not. So
+#   the earlier commit is REMOVED, which holds only while the branch is
+#   still that commit, and TIP is then an ordinary push of a new branch.
+#   A branch somebody creates between the two is not overwritten either:
+#   the plain push is refused.
 # ------------------------------------------------------------------
 _autopr_gate_push() {
 	local branch="$1" tip="$2" remote_tip="$3" err rc=0
-	local -a how=()
+	err=$(mktemp)
 	if [[ -n "$remote_tip" ]] && ! git merge-base --is-ancestor "$remote_tip" "$tip" 2>/dev/null; then
 		if [[ "$remote_tip" != "$(_autopr_gate_noted AUTOPR_GATE_PUSHED "$branch")" ]]; then
+			rm -f "$err"
 			return 3
 		fi
-		how=("--force-with-lease=refs/heads/$branch:$remote_tip")
 		echo "   origin has $branch at ${remote_tip:0:8}, this checkout's earlier push: it is replaced"
+		GIT_TERMINAL_PROMPT=0 git push --quiet "--force-with-lease=refs/heads/$branch:$remote_tip" \
+			origin ":refs/heads/$branch" 2>"$err" || rc=$?
 	fi
-	err=$(mktemp)
-	GIT_TERMINAL_PROMPT=0 git push --quiet "${how[@]}" origin "$tip:refs/heads/$branch" 2>"$err" || rc=$?
+	if [[ $rc -eq 0 ]]; then
+		GIT_TERMINAL_PROMPT=0 git push --quiet origin "$tip:refs/heads/$branch" 2>"$err" || rc=$?
+	fi
 	if [[ $rc -eq 0 ]]; then
 		rm -f "$err"
 		_autopr_gate_note AUTOPR_GATE_PUSHED "$branch" "$tip"

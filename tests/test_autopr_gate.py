@@ -1025,7 +1025,8 @@ class TestNothingThisCheckoutDidNotPutThereIsReplacedOrRemoved:
             "#!/usr/bin/env bash\n"
             f'if [[ "$*" == *"push --quiet --force"*" origin "*":refs/heads/{BRANCH}" && ! -e "{moved}" ]]; then\n'
             f'  : > "{moved}"\n'
-            f'  {real} -C "{other.path}" push --quiet --force origin "HEAD:refs/heads/{BRANCH}" >/dev/null 2>&1\n'
+            f'  {real} -C "{other.path}" push --quiet origin ":refs/heads/{BRANCH}" >/dev/null 2>&1\n'
+            f'  {real} -C "{other.path}" push --quiet origin "HEAD:refs/heads/{BRANCH}" >/dev/null 2>&1\n'
             f'fi\nexec {real} "$@"\n')
         shim.chmod(0o755)
         done = gate.run(worker=False, timeout="3",
