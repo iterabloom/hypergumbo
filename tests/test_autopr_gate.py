@@ -1741,3 +1741,325 @@ def test_with_a_pull_request_on_github_a_number_that_was_not_found_is_said_as_un
                          bindir=bindir_with_fakes(tmp_path))
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Merged as PR #unknown, dev SHA abcdef123456." in said.read_text()
+
+
+# ══ What a second independent review found, of the two-push replace ═════════
+#
+# A repository made with ``git init --shared`` refuses every forced push to a
+# branch, so a replace at origin is a removal and then a push. Between the two
+# origin has no branch. The review ran every way of failing in that gap against
+# the real guard and worker; each test below is one of them.
+
+REAL_GIT = subprocess.run(["bash", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+PRE_PUSH = AUTO_PR.parent.parent / ".githooks" / "pre-push"
+#: The two pushes of a replace, as a shim's test of its arguments.
+REMOVAL = f'"$*" == "push --quiet --force-with-lease="*" origin :refs/heads/{BRANCH}"'
+PLAIN_PUSH = f'"$*" == "push --quiet origin "*":refs/heads/{BRANCH}"'
+NO_ANSWER = 'echo "fatal: Could not read from remote repository." >&2; exit 128'
+
+
+def _shim(gate: Gate, body: str) -> Path:
+    """A ``git`` that runs ``body`` first and then the real one."""
+    shim = gate.bindir / "git"
+    shim.write_text(f'#!/usr/bin/env bash\n{body}\nexec {REAL_GIT} "$@"\n')
+    shim.chmod(0o755)
+    return shim
+
+
+def _held_signed(gate: Gate) -> str:
+    """A governed, signed-off change, pushed and held for the owner, its draft on GitHub."""
+    gate.agent.start(BRANCH)
+    tip = gate.agent.commit(GOVERNED, "a change\n\nSigned-off-by: A Tester <tester@example.invalid>")
+    done = gate.run("--gov", timeout="3")
+    assert gate.state() == "governance_pending", done.stdout + done.stderr
+    assert gate.at_origin() == tip and gate.pending() == f"gate-held:{BRANCH}"
+    return tip
+
+
+def _reworded(gate: Gate) -> str:
+    """The same change as a new commit that the earlier one is no ancestor of."""
+    gate.agent.git("commit", "--quiet", "--amend", "-s", "-m", "reworded")
+    return gate.agent.sha()
+
+
+def _approve_what_is_held(gate: Gate) -> None:
+    """Approve what the worker holds, once origin's branch IS that commit: the word
+    about a commit outlives the branch it was pushed as."""
+    if not gate.lab.ref(f"refs/results/heads/{BRANCH}"):
+        return
+    result = gate.lab.result(BRANCH)
+    if (result["state"] == "awaiting-approval" and result["tip"] == gate.at_origin()
+            and not gate.lab.ref(f"refs/approvals/{result['tip']}")):
+        assert gate.owner.approve(result["tip"]).returncode == 0
+
+
+def _replacing(gate: Gate) -> str:
+    record = gate.agent.path / ".git" / "AUTOPR_GATE_REPLACING"
+    return record.read_text() if record.exists() else ""
+
+
+def _not_called_withdrawn(gate: Gate) -> None:
+    """``gov-cleanup`` on a branch origin no longer has, after a replace that did not
+    finish: not a change given up. The gate file and what was put on GitHub stay."""
+    on_github = gate.on_github()
+    done = gate.run("gov-cleanup", BRANCH, worker=False)
+    out = done.stdout + done.stderr
+    assert done.returncode == 1 and gate.state() == "failed_not_merged", out
+    assert "a replace by this checkout was not finished" in out
+    assert gate.pending() == f"gate-held:{BRANCH}" and gate.on_github() == on_github
+
+
+class TestANewCommitThatCannotBePushedIsFoundOutAfterTheOldOneIsGone:
+    """The earlier commit is put back: origin holds what it held, and what waited for
+    the owner still waits."""
+
+    def test_a_hook_of_this_checkout_stops_it(self, gate: Gate) -> None:
+        """The repository's own pre-push hook lets a removal through and stops a commit
+        with no sign-off. That is not origin refusing, and not origin out of reach."""
+        old = _held_signed(gate)
+        hooks = gate.tmp / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text(PRE_PUSH.read_text())
+        (hooks / "pre-push").chmod(0o755)
+        gate.agent.git("config", "core.hooksPath", str(hooks))
+        gate.agent.git("commit", "--quiet", "--amend", "-m", "reworded, the sign-off forgotten")
+        done = gate.run("--gov", timeout="3")
+        out = done.stdout + done.stderr
+        assert done.returncode == 1 and gate.state() == "gate_push_refused", out
+        assert "a hook of this checkout refused the push" in out
+        assert "could not be reached" not in out
+        assert f"origin's {BRANCH} is back at {old[:8]}, as it was" in out
+        assert gate.at_origin() == old and _replacing(gate) == ""
+        assert gate.pending() == f"gate-held:{BRANCH}"
+        still = gate.run("gov-cleanup", BRANCH, worker=False)
+        assert gate.state() == "failed_not_merged", still.stdout
+        assert gate.pending() == f"gate-held:{BRANCH}" and f"refs/heads/{BRANCH}" in gate.on_github()
+        # The sign-off added, the run made again replaces the commit that was put back:
+        # it is this checkout's, though the last push this checkout tried was another.
+        gate.agent.git("commit", "--quiet", "--amend", "-s", "--no-edit")
+        again = gate.run("--gov", timeout="3")
+        assert gate.state() == "governance_pending", again.stdout + again.stderr
+        assert gate.at_origin() == gate.agent.sha() != old
+
+    def test_origin_refuses_it(self, gate: Gate) -> None:
+        """origin checks the objects it is sent, and this commit's author line is malformed."""
+        old = _held_signed(gate)
+        raw = gate.agent.git("cat-file", "commit", "HEAD").stdout.replace(" <tester@", "<tester@")
+        bad = subprocess.run(
+            [REAL_GIT, "-C", str(gate.agent.path), "hash-object", "-t", "commit", "-w", "--stdin",
+             "--literally"], input=raw, capture_output=True, text=True, check=True).stdout.strip()
+        gate.agent.git("reset", "--quiet", "--hard", bad)
+        done = gate.run("--gov", timeout="3")
+        out = done.stdout + done.stderr
+        assert done.returncode == 1 and gate.state() == "gate_push_refused", out
+        assert "origin refused the push" in out and "is back at" in out
+        assert gate.at_origin() == old and _replacing(gate) == ""
+
+
+class TestAReplaceThatWasNotFinishedIsNotAChangeWithdrawn:
+    def test_neither_commit_could_be_put_there(self, gate: Gate) -> None:
+        _held_signed(gate)
+        new = _reworded(gate)
+        shim = _shim(gate, f"if [[ {PLAIN_PUSH} ]]; then {NO_ANSWER}; fi")
+        done = gate.run("--gov", timeout="3")
+        out = done.stdout + done.stderr
+        assert done.returncode == 1 and gate.state() == "failed_gate_unreachable", out
+        assert f"origin now has NO branch {BRANCH}" in out, "the report says what origin was left with"
+        assert gate.at_origin() == "" and _replacing(gate).startswith(f"{BRANCH} ")
+        _not_called_withdrawn(gate)
+        shim.unlink()
+        again = gate.run("--gov", during=_approve_what_is_held)
+        assert again.returncode == 0 and gate.state() == "merged", again.stdout + again.stderr
+        assert gate.lab.dev() == new and gate.pending() is None
+
+    def test_the_run_was_killed_between_the_two(self, gate: Gate) -> None:
+        _held_signed(gate)
+        new = _reworded(gate)
+        shim = _shim(gate, f"if [[ {PLAIN_PUSH} ]]; then kill -9 $PPID; exit 1; fi")
+        gate.run("--gov", timeout="3")
+        assert gate.at_origin() == "" and gate.pending() == f"gate-held:{BRANCH}"
+        shim.unlink()
+        _not_called_withdrawn(gate)
+        again = gate.run("--gov", during=_approve_what_is_held)
+        assert again.returncode == 0 and gate.state() == "merged", again.stdout + again.stderr
+        assert gate.lab.dev() == new and _replacing(gate) == ""
+
+    def test_the_removal_landed_and_its_answer_was_lost(self, gate: Gate) -> None:
+        """Nothing says whether the branch is gone, so the gap stays recorded, and no
+        push follows a removal that did not report."""
+        _held_signed(gate)
+        _reworded(gate)
+        pushes = gate.tmp / "plain-pushes"
+        shim = _shim(gate, (
+            f'if [[ {PLAIN_PUSH} ]]; then echo "$*" >> "{pushes}"; fi\n'
+            f'if [[ {REMOVAL} ]]; then {REAL_GIT} "$@"; '
+            'echo "fatal: the remote end hung up unexpectedly" >&2; exit 128; fi'))
+        done = gate.run("--gov", timeout="3")
+        assert done.returncode == 1 and gate.state() == "failed_gate_unreachable", done.stdout
+        assert gate.at_origin() == "" and not pushes.exists()
+        shim.unlink()
+        _not_called_withdrawn(gate)
+        again = gate.run("--gov", during=_approve_what_is_held)
+        assert again.returncode == 0 and gate.state() == "merged", again.stdout + again.stderr
+
+    def test_a_removal_origin_refuses_leaves_no_record_of_a_gap(self, gate: Gate) -> None:
+        """An origin that lets no branch be deleted: the earlier commit stays, the run
+        is refused, and the branch being there is not recorded as a replace under way."""
+        old = _held_signed(gate)
+        gitio.git(gate.lab.bare, "config", "receive.denyDeletes", "true")
+        _reworded(gate)
+        done = gate.run("--gov", timeout="3")
+        assert done.returncode == 1 and gate.state() == "gate_push_refused", done.stdout + done.stderr
+        assert gate.at_origin() == old and _replacing(gate) == ""
+
+
+class TestAPushThatLandedAndWasNotRecorded:
+    """The record of a push is written before the push, and a branch at origin that is
+    the very commit this checkout has under that name is this checkout's."""
+
+    @pytest.mark.parametrize("how", ["the run was killed", "the answer was lost"])
+    def test_the_branch_is_still_this_checkout_s_when_the_trunk_moves(self, gate: Gate, how: str) -> None:
+        _held_signed(gate)
+        mine = _reworded(gate)
+        end = "kill -9 $PPID; exit 1" if how == "the run was killed" else (
+            'echo "fatal: the remote end hung up unexpectedly" >&2; exit 128')
+        shim = _shim(gate, f'if [[ {PLAIN_PUSH} ]]; then {REAL_GIT} "$@"; {end}; fi')
+        gate.run("--gov", timeout="3", worker=False)
+        assert gate.at_origin() == mine, "the push did land"
+        shim.unlink()
+        gate.lab.drain()
+        gate.move_dev({"docs/other.md": "theirs\n"})
+        done = gate.run("--gov", timeout="5")
+        out = done.stdout + done.stderr
+        assert gate.state() == "governance_pending", out
+        assert "this checkout did not push" not in out and "it is replaced" in out
+        assert gate.at_origin() == gate.agent.sha() != mine
+        assert _replacing(gate) == "", "the branch is back: no replace is under way"
+
+    def test_and_when_the_commit_is_changed_again_before_the_next_run(self, gate: Gate) -> None:
+        """origin's branch is then a commit this checkout no longer has under that name,
+        and only the record written before the push says whose it is."""
+        _held_signed(gate)
+        landed = _reworded(gate)
+        shim = _shim(gate, f'if [[ {PLAIN_PUSH} ]]; then {REAL_GIT} "$@"; kill -9 $PPID; exit 1; fi')
+        gate.run("--gov", timeout="3", worker=False)
+        assert gate.at_origin() == landed
+        shim.unlink()
+        gate.agent.git("commit", "--quiet", "--amend", "-s", "-m", "reworded once more")
+        done = gate.run("--gov", timeout="5")
+        out = done.stdout + done.stderr
+        assert gate.state() == "governance_pending", out
+        assert "it is replaced" in out and gate.at_origin() == gate.agent.sha() != landed
+
+    def test_a_checkout_that_lost_its_record_still_knows_its_own_commit_at_origin(
+            self, gate: Gate) -> None:
+        mine = _held_signed(gate)
+        (gate.agent.path / ".git" / "AUTOPR_GATE_PUSHED").unlink()
+        gate.move_dev({"docs/other.md": "theirs\n"})
+        done = gate.run("--gov", timeout="5")
+        out = done.stdout + done.stderr
+        assert gate.state() == "governance_pending", out
+        assert "it is replaced" in out and gate.at_origin() == gate.agent.sha() != mine
+
+    def test_a_commit_at_origin_that_is_not_this_checkout_s_is_still_not_replaced(
+            self, gate: Gate) -> None:
+        """The other side of the same rule: lost record, and origin's branch is a
+        commit this checkout does not have under that name."""
+        _held_signed(gate)
+        (gate.agent.path / ".git" / "AUTOPR_GATE_PUSHED").unlink()
+        theirs = gate.at_origin()
+        _reworded(gate)
+        done = gate.run("--gov", timeout="3")
+        assert done.returncode == 1 and gate.state() == "push_rejected_diverged", done.stdout
+        assert gate.at_origin() == theirs
+
+
+class TestAskingAgainRemovesTheBranchOrSaysItCouldNot:
+    def _red(self, gate: Gate) -> str:
+        tip = gate.change(CODE)
+        gate.lab.plan(steps={"lint": 0, "pytest": 1})
+        assert gate.run().returncode == 1
+        gate.lab.plan()
+        return tip
+
+    def test_a_removal_that_did_not_reach_origin_ends_the_run_at_once(self, gate: Gate) -> None:
+        """With the branch still there, pushing the same commit is no push to git:
+        nothing is queued, and the run used to wait its whole time and then say the
+        branch was queued."""
+        self._red(gate)
+        _shim(gate, f"if [[ {REMOVAL} ]]; then {NO_ANSWER}; fi")
+        started = time.monotonic()
+        done = gate.run(timeout="60")
+        out = done.stdout + done.stderr
+        assert done.returncode == 1 and gate.state() == "failed_gate_unreachable", out
+        assert time.monotonic() - started < 30 and "still queued" not in out
+        assert "could not be reached to ask again" in out and gate.lab.queue() == []
+
+    def test_a_commit_somebody_pushed_onto_it_meanwhile_is_not_removed(self, gate: Gate) -> None:
+        self._red(gate)
+        other = gate.lab.clone("agent-b")
+        other.git("checkout", "--quiet", "-B", BRANCH, f"origin/{BRANCH}")
+        theirs = other.commit({"theirs.txt": "theirs\n"}, "another clone's commit")
+        _shim(gate, (f"if [[ {REMOVAL} ]]; then "
+                     f'{REAL_GIT} -C "{other.path}" push --quiet origin HEAD:refs/heads/{BRANCH}; fi'))
+        done = gate.run(timeout="3", worker=False)
+        out = done.stdout + done.stderr
+        assert done.returncode == 1 and gate.state() == "gate_push_refused", out
+        assert gate.at_origin() == theirs and "could not be removed to be pushed again" in out
+
+
+class TestTheTwoPushesOfAReplace:
+    @pytest.mark.parametrize("refuses_forced_pushes", ["true", "false"])
+    def test_a_branch_somebody_creates_between_them_is_not_overwritten(
+            self, gate: Gate, refuses_forced_pushes: str) -> None:
+        """Whatever origin's own setting: the second push is a plain one."""
+        gitio.git(gate.lab.bare, "config", "receive.denyNonFastForwards", refuses_forced_pushes)
+        _held_signed(gate)
+        _reworded(gate)
+        other = gate.lab.clone("agent-b")
+        other.git("checkout", "--quiet", "-B", BRANCH, "origin/dev")
+        theirs = other.commit({"theirs.txt": "theirs\n"}, "another clone's commit")
+        created = gate.tmp / "created-once"
+        _shim(gate, (f'if [[ {PLAIN_PUSH} && ! -e "{created}" ]]; then : > "{created}"; '
+                     f'{REAL_GIT} -C "{other.path}" push --quiet origin HEAD:refs/heads/{BRANCH}; fi'))
+        done = gate.run("--gov", timeout="3", worker=False)
+        out = done.stdout + done.stderr
+        assert done.returncode == 1 and gate.state() == "gate_push_refused", out
+        assert gate.at_origin() == theirs
+
+    def test_a_commit_added_on_top_goes_up_with_no_removal(self, gate: Gate) -> None:
+        """origin's branch is an ancestor of the new tip: one plain push, and the branch
+        is at no moment absent."""
+        gate.change(CODE)
+        gate.lab.plan(steps={"lint": 0, "pytest": 1})
+        assert gate.run().returncode == 1
+        gate.lab.plan()
+        tip = gate.agent.commit({"src/fix.py": "z = 3\n"}, "the fix, on top")
+        pushes = gate.tmp / "pushes-to-origin"
+        _shim(gate, f'if [[ "$*" == "push --quiet "*" origin "* || "$*" == "push --quiet origin "* ]]; then echo "$*" >> "{pushes}"; fi')
+        done = gate.run()
+        assert done.returncode == 0 and gate.lab.dev() == tip, done.stdout + done.stderr
+        first = pushes.read_text().splitlines()[0]
+        assert first == f"push --quiet origin {tip}:refs/heads/{BRANCH}", first
+
+    def test_a_first_push_that_does_not_reach_origin_is_said_as_that(self, gate: Gate) -> None:
+        gate.change(CODE)
+        _shim(gate, f"if [[ {PLAIN_PUSH} ]]; then {NO_ANSWER}; fi")
+        done = gate.run()
+        out = done.stdout + done.stderr
+        assert done.returncode == 1 and gate.state() == "failed_gate_unreachable", out
+        assert "origin could not be reached for the push" in out and "NO branch" not in out
+
+
+def test_the_lab_s_repository_refuses_a_forced_push_to_a_branch_as_a_shared_one_does(
+        gate: Gate) -> None:
+    """Every test of a replace here rests on this: with a repository that takes forced
+    pushes, a return to the forced push would pass them all."""
+    gate.change(CODE)
+    assert gate.agent.push(f"HEAD:refs/heads/{BRANCH}").returncode == 0
+    old = gate.agent.sha()
+    gate.agent.git("commit", "--quiet", "--amend", "-m", "reworded")
+    for how in ("--force", f"--force-with-lease=refs/heads/{BRANCH}:{old}"):
+        refused = gate.agent.git("push", "--quiet", how, "origin", f"HEAD:refs/heads/{BRANCH}", check=False)
+        assert refused.returncode != 0 and "non-fast-forward" in refused.stderr, refused.stderr
+    assert gate.at_origin() == old
