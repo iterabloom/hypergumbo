@@ -1,0 +1,27 @@
+Original commit body from b8634c8fb73ca47a3a845f59935a51c30d735801:
+
+A fix to #2946, for WI-huzas (routing); the item stays open. **It changes `scripts/lib/autopr-gate.sh`, a governance file. The owner approved this change and its merging without `--gov`** (in the session, 2026-12-31, after reading the finding below). Nothing changes in a checkout whose `origin` is GitHub's.
+
+## The defect
+
+A repository several accounts push to is made with `git init --bare --shared`, and git then sets `receive.denyNonFastForwards` on it: it refuses every non-fast-forward push to a branch, forced or leased.
+
+`auto-pr`'s way through an origin that tests before it merges replaced its own earlier push with a leased forced push, in two cases: after a rebase onto a trunk that had moved, and for an amended commit run again. On such an origin both would end `gate_push_refused`. The first is the ordinary "somebody else merged first" case.
+
+No test saw it: the harness's repository was made without `--shared` and with git's machine settings cut off, so it accepted forced pushes. It was found while testing the tracker's sync (#2948) against a shared repository.
+
+## The fix
+
+- `_autopr_gate_push` removes the earlier commit, which holds only while the branch is still that commit, and then pushes the new one as an ordinary push of a new branch. A branch somebody creates between the two is not overwritten: the plain push is refused.
+- `tests/_homelab_harness.py`: the lab's repository gets `receive.denyNonFastForwards`, as the one it stands in for has, and `Clone.push(force=True)` replaces a branch the way a client of such a repository must (remove, push again). Every test that uses the harness now runs against the stricter repository.
+
+## Tests
+
+- With the harness changed and the old push code, **9 tests of `tests/test_autopr_gate.py` fail**; with the fix, the 862 tests of the gate, the tracker's sync through the gate and the homelab files pass.
+- Deliberate breaks on the push function, each caught: a forced push in place of the removal (9 tests fail), a leased forced push (9), a removal with no lease (1), another clone's branch replaced (1), a refusal called unreachable (2), the push not recorded (12).
+
+## Not covered
+
+- Nothing here has run against the real origin. Whether its repository has the setting was not read from it; the install note makes it with `--shared`, which sets it.
+- A repository that also refuses deletions (`receive.denyDeletes`, which `--shared` does not set) would refuse the removal; the run then ends `gate_push_refused` with the repository's words.
+- Not reviewed independently.
