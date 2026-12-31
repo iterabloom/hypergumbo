@@ -26,8 +26,8 @@
 #                   and read with `-H @-` (curl 7.55.0 and later). Bash writes
 #                   a here-string itself; no process is started for it.
 #
-# Sourced by forgejo-api.sh (so by auto-pr, merge-pr, contribute and ci-debug)
-# and by scripts/release. `tests/test_token_not_on_command_line.py` runs both
+# Sourced by forgejo-api.sh (so by auto-pr, merge-pr, contribute and ci-debug).
+# `tests/test_token_not_on_command_line.py` runs both
 # functions against stand-ins that record their own arguments, and scans the
 # scripts for the two old spellings.
 

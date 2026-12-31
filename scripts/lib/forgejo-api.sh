@@ -70,23 +70,22 @@ _forge_url_for_display() {
 	printf '%s\n' "$1" | sed -E 's#//[^/@]*@#//#'
 }
 
-# ------------------------------------------------------------------
-# _forge_url_is_github URL
-#   Whether the URL's HOST is github.com (or ssh.github.com, GitHub's SSH on
-#   port 443). The host is matched, not the string: a URL that merely
-#   contains "github.com" in a longer host name or in its path is not
-#   GitHub's.
-# ------------------------------------------------------------------
-_forge_url_is_github() {
-	[[ "$1" =~ ^(https?://([^/@]+@)?|ssh://([^/@]+@)?|[^/@:]+@)(ssh\.)?github\.com([:/]|$) ]]
-}
+# Which remote is GitHub (forge_remote), and what a GitHub URL is
+# (_forge_url_is_github): one small file, which the scripts that need only the
+# remote's name source by itself.
+# shellcheck source=scripts/lib/forge-remote.sh
+source "$(dirname "${BASH_SOURCE[0]}")/forge-remote.sh"
 
 # ------------------------------------------------------------------
 # detect_forge_backend [REMOTE_URL]
 #   These scripts talk to ONE forge, GitHub. Sets FORGE_BACKEND=github and
-#   returns 0 when the remote (default: origin) is a github.com repository.
-#   For any other remote it prints why, leaves FORGE_BACKEND empty and
-#   returns 1: no address is derived and no request is made to any host.
+#   returns 0 when the remote is a github.com repository. For any other
+#   remote it prints why, leaves FORGE_BACKEND empty and returns 1: no
+#   address is derived and no request is made to any host.
+#
+#   With no URL given, the remote is the one forge_remote names: origin, or
+#   the remote named `github` in a checkout whose origin is another
+#   repository (lib/forge-remote.sh).
 #
 #   There is deliberately no second forge and no default address. A remote
 #   that is not GitHub's is somebody's private repository as far as these
@@ -100,7 +99,7 @@ _forge_url_is_github() {
 #   can make these scripts address such a remote. Any other value is refused.
 # ------------------------------------------------------------------
 detect_forge_backend() {
-	local remote_url="${1:-$(git remote get-url origin 2>/dev/null)}"
+	local remote_url="${1:-$(git remote get-url "$(forge_remote)" 2>/dev/null)}"
 	FORGE_BACKEND=""
 	if [[ -n "${HYPERGUMBO_FORGE_BACKEND:-}" && "$HYPERGUMBO_FORGE_BACKEND" != "github" ]]; then
 		echo "❌ HYPERGUMBO_FORGE_BACKEND='$HYPERGUMBO_FORGE_BACKEND': GitHub is the only forge these scripts talk to. Unset it." >&2
@@ -116,7 +115,23 @@ detect_forge_backend() {
 	fi
 	echo "❌ The remote '$(_forge_url_for_display "${remote_url:-<none>}")' is not a github.com repository." >&2
 	echo "   These scripts talk to GitHub and to no other forge. Stopping here: no request was made to any host." >&2
+	echo "   (A checkout whose origin is another repository names GitHub with a remote named 'github'.)" >&2
 	return 1
+}
+
+# ------------------------------------------------------------------
+# detect_forge_backend_of_origin
+#   detect_forge_backend, asked of `origin` itself and of no other remote.
+#   For a script that pushes a branch to origin and opens the pull request on
+#   the repository it pushed to: a remote named `github` beside an origin that
+#   is another repository must not get such a script past this, or it would
+#   push to one repository and open the pull request on another. A checkout
+#   with no origin is refused like one whose origin is not GitHub's.
+# ------------------------------------------------------------------
+detect_forge_backend_of_origin() {
+	local origin_url
+	origin_url="$(git remote get-url origin 2>/dev/null || true)"
+	detect_forge_backend "${origin_url:-<none>}"
 }
 
 # ------------------------------------------------------------------
@@ -142,17 +157,20 @@ load_env() {
 }
 
 # ------------------------------------------------------------------
-# detect_api_base: Set API_BASE and REPO_SLUG from origin's URL.
-#   Returns 1, with both left empty, when origin is not a github.com
-#   repository (detect_forge_backend says why). Under `set -e` a caller
-#   that calls it as a plain command stops there.
+# detect_api_base: Set FORGE_REMOTE, and API_BASE and REPO_SLUG from that
+#   remote's URL. FORGE_REMOTE is the name forge_remote gives: origin, or the
+#   remote named `github` in a checkout whose origin is another repository.
+#   Returns 1, with API_BASE and REPO_SLUG left empty, when that remote is
+#   not a github.com repository (detect_forge_backend says why). Under
+#   `set -e` a caller that calls it as a plain command stops there.
 # ------------------------------------------------------------------
 detect_api_base() {
 	local remote_url
-	remote_url="$(git remote get-url origin 2>/dev/null || true)"
+	FORGE_REMOTE="$(forge_remote)"
+	remote_url="$(git remote get-url "$FORGE_REMOTE" 2>/dev/null || true)"
 	API_BASE=""
 	REPO_SLUG=""
-	detect_forge_backend "$remote_url" || return 1
+	detect_forge_backend "${remote_url:-<none>}" || return 1
 	REPO_SLUG="$(echo "$remote_url" | sed 's/\.git$//' | awk -F'[:/]' '{print $(NF-1)"/"$NF}')"
 	API_BASE="https://api.github.com/repos/$REPO_SLUG"
 }
@@ -1451,10 +1469,12 @@ _attach_git_note() {
 		return 0
 	fi
 
-	local base_branch="${BASE_BRANCH:-dev}"
-	git_net fetch origin "$base_branch" --quiet 2>/dev/null || return 0
+	# The squashed commit is on GitHub, and so is the notes ref: both are
+	# read from and pushed to the remote the API calls went to.
+	local base_branch="${BASE_BRANCH:-dev}" remote="${FORGE_REMOTE:-origin}"
+	git_net fetch "$remote" "$base_branch" --quiet 2>/dev/null || return 0
 	local new_sha
-	new_sha=$(git rev-parse --verify "origin/$base_branch^{commit}" 2>/dev/null) || return 0
+	new_sha=$(git rev-parse --verify "$remote/$base_branch^{commit}" 2>/dev/null) || return 0
 
 	echo "📝 Attaching git note with original commit body..."
 	git notes add -f -m "Original commit body from $orig_sha:
@@ -1470,7 +1490,7 @@ $desc" "$new_sha" 2>/dev/null || true
 	# rather than the 726th.
 	local notes_err
 	notes_err=$(mktemp -t htrac-notes-push.XXXXXX)
-	if git push origin refs/notes/commits --quiet 2>"$notes_err"; then
+	if git push "$remote" refs/notes/commits --quiet 2>"$notes_err"; then
 		echo "   Note attached to $new_sha and pushed"
 	else
 		echo "⚠️  Note attached to $new_sha LOCALLY, but the push FAILED (non-fatal — the merge is unaffected):" >&2

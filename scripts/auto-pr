@@ -448,16 +448,19 @@ _autopr_on_signal() {
 
 # ------------------------------------------------------------------
 # _autopr_require_github
-#   The first thing an action does once it has work to send. origin must be a
-#   github.com repository; for any other remote the forge library says why
-#   and this run ends, exit 1, with the terminal state
+#   The first thing an action does once it has work to send. origin ITSELF
+#   must be a github.com repository, because the branch is pushed to origin
+#   and the pull request is opened on the repository it was pushed to: a
+#   remote named `github` beside another origin does not count here
+#   (detect_forge_backend_of_origin). For any other origin the forge library
+#   says why and this run ends, exit 1, with the terminal state
 #   `refused_remote_not_github`. Nothing has been pushed or asked by then, and
 #   nothing is queued: a queue entry would only be refused again at the flush.
 #   Declared here, not left to `set -e`, so the refusal is a named outcome in
 #   the sentinel and the ledger and not an undeclared abort.
 # ------------------------------------------------------------------
 _autopr_require_github() {
-	if ! detect_forge_backend; then
+	if ! detect_forge_backend_of_origin; then
 		_autopr_state_final="refused_remote_not_github"
 		exit 1
 	fi

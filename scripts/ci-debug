@@ -38,7 +38,7 @@ usage() {
   echo "  status [sha]      Get status for a specific commit (default: HEAD)"
   echo "  cron-status [ref] [limit]"
   echo "                    Most recent CRON verdict per workflow, whatever commit"
-  echo "                    carries it (default: origin/dev, 40 commits), with"
+  echo "                    carries it (default: GitHub's dev, 40 commits), with"
   echo "                    each STEP's own verdict when .env carries the"
   echo "                    Woodpecker credentials (status does the same)"
   echo "  pr-status <num>   Show PR state, merged status, HEAD SHA"
@@ -234,9 +234,14 @@ _expected_cron_contexts() {
 }
 
 cmd_cron_status() {
-  local ref="${1:-origin/dev}"
+  # The verdicts are commit statuses on GitHub, so the commits walked are
+  # GitHub's dev: origin's, or the remote named `github`'s in a checkout whose
+  # origin is another repository, whose dev can hold commits GitHub has not seen.
+  local default_ref
+  default_ref="$(forge_remote)/dev"
+  local ref="${1:-$default_ref}"
   local limit="${2:-40}"
-  [[ -n "$ref" ]] || ref="origin/dev"
+  [[ -n "$ref" ]] || ref="$default_ref"
   [[ -n "$limit" ]] || limit=40
 
   git rev-parse --verify --quiet "$ref" >/dev/null 2>&1 || ref="HEAD"
