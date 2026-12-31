@@ -18,6 +18,7 @@ from hypergumbo_core.change_reach import (
     Step,
     change_steps,
     nearest,
+    open_constructions,
     roles_of_test_code,
 )
 from hypergumbo_core.ir import Edge, Symbol
@@ -231,6 +232,50 @@ def test_no_inherited_initializer_where_there_is_none_or_the_language_has_no_suc
         kid, _edge("Mum", "Mum.Mum", "contains"), _edge("make", "Kid", "instantiates"),
     ])
     assert set(links) == {("make", "Kid")}
+
+
+def test_an_unresolved_construction_may_run_the_initializers_of_that_name() -> None:
+    def made(name: str, src: str = "make", **meta: Any) -> Row:
+        return _edge(src, f"python:pkg:0-0:{name}:external_symbol", "instantiates",
+                     resolved=False, callee_name=name, **meta)
+
+    nodes = [
+        _node("make"), _node("Mum", kind="class"), _node("Kid", kind="class"),
+        _node("Bare", kind="class"), _node("Mum.__init__", kind="method"),
+        _node("Kid@go", kind="struct", language="go"), _node("Kid@stub", kind="class", protocol_origin="x"),
+    ]
+    known = [_edge("Mum", "Mum.__init__", "contains"), _edge("Kid", "Mum", "extends")]
+
+    def runs(edge: Row) -> list[str]:
+        return [i for found, i in open_constructions(nodes, [*known, edge]) if found is edge]
+
+    assert runs(made("Mum")) == runs(made("Kid")) == runs(made("pkg.Kid")) == ["Mum.__init__"]
+    assert runs(made("Bare")) == ["Bare"]
+    assert runs(made("Kid", evidence_lang="go")) == ["Kid@go"]
+    assert runs(made("Other")) == runs(made("Mum", src="gone")) == []
+    assert runs(_edge("make", "Mum", "instantiates")) == []  # tied: a link, not a guess
+    assert runs(_edge("make", "Mum", resolved=False, callee_name="Mum")) == []  # a call
+    unnamed = made("Mum")
+    del unnamed["meta"]
+    assert runs(unnamed) == []
+
+
+def test_an_initializer_does_not_dispatch_to_a_subclasss() -> None:
+    """``Kid.__init__`` calls ``Mum.__init__``; making a ``Mum`` runs no ``Kid``."""
+    nodes = [
+        _node(name, kind="method") for name in ("Mum.__init__", "Kid.__init__", "Mum.run", "Kid.run")
+    ]
+    assert set(_links(nodes, [
+        _edge("Mum.__init__", "Kid.__init__", "dispatches_to"),
+        _edge("Kid.__init__", "Mum.__init__"),
+        _edge("Mum.run", "Kid.run", "dispatches_to"),
+        _edge("Mum.run", "Kid.__init__", "dispatches_to"),
+        _edge("Mum.__init__", "gone", "dispatches_to"),
+    ])) == {("Kid.__init__", "Mum.__init__"), ("Mum.run", "Kid.run"), ("Mum.run", "Kid.__init__")}
+    swift = [_node(name, kind="constructor", language="swift") for name in ("Shape.init", "Box.init")]
+    assert set(_links(swift, [_edge("Shape.init", "Box.init", "dispatches_to")])) == {
+        ("Shape.init", "Box.init"),
+    }
 
 
 # ---- roles

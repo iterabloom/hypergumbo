@@ -22,14 +22,19 @@ nowhere (``construction``). Where the site does not say which of several
 initializers runs, each is offered and each says how many there were
 (``Step.one_of``). A Python, Ruby, PHP, JavaScript or TypeScript class with no
 initializer of its own runs an ancestor's: the nearest one up each resolved
-``extends`` branch. In Java, C#, C++, Kotlin and Swift the constructor a
-subclass leaves unwritten runs its parent's too; no link is drawn here for that.
+``extends`` branch. In those languages an initializer is overridden like any
+method, so the map may hold a dispatch from a class's to a subclass's; it is
+no link, since a construction names its class. In Java, C#, C++, Kotlin and
+Swift the constructor a subclass leaves unwritten runs its parent's too; no link
+is drawn here for that.
 
 DECLARED OR INFERRED (``Step.declared``). A link is declared when a rule of
 the language, or a compiler-grade backend, ties the call to that declaration
 (:data:`MARK_TIES_CALL` over ``Edge.resolved_by``), at one call site or more.
 A link made by looking a name up, by a type's dispatch, by a held function, or
-among several initializers is inferred. An unresolved call is no link at all.
+among several initializers is inferred. An unresolved call is no link at all;
+:func:`open_constructions` says which initializers an unresolved construction
+may run, as ``dead_code_evidence.unresolved_call_edges`` does for a call.
 
 THE ROLES (:func:`roles_of_test_code`). ``reach_by_tests.is_test_symbol`` says which
 callables are test code. Of those, a test runner starts the TESTS; the
@@ -44,7 +49,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, NamedTuple
 
@@ -55,7 +60,7 @@ from .dead_code_structure import call_family
 from .edge_types import is_grpc_rpc_implementation
 from .member_names import member_short_name
 from .reach_by_tests import framework_test_marks, is_test_symbol
-from .symbol_kinds import container_kind_names, is_initializer
+from .symbol_kinds import container_kind_names, is_initializer, type_like_kind_names
 
 Node = Mapping[str, Any]
 Edge = Mapping[str, Any]
@@ -190,9 +195,19 @@ def change_steps(nodes: Sequence[Node], edges: Sequence[Edge]) -> list[Step]:
         if held is None or _step_order(step) < _step_order(held):
             best[src, dst] = step
 
+    def between_initializers(edge: Edge) -> bool:
+        return all(
+            (node := by_id.get(edge[end])) is not None
+            and node.get("language") in _INHERITED_INITIALIZER_LANGUAGES
+            and is_initializer(node["kind"], node["name"], node["language"])
+            for end in ("src", "dst")
+        )
+
     resolved = [edge for edge in edges if edge.get("is_resolved") is not False]
     for edge in resolved:
         relation = edge["type"]
+        if relation == "dispatches_to" and between_initializers(edge):
+            continue
         if relation in REACHABILITY_EDGE_TYPES or is_grpc_rpc_implementation(
             relation, edge.get("meta"),
         ):
@@ -223,6 +238,34 @@ def change_steps(nodes: Sequence[Node], edges: Sequence[Edge]) -> list[Step]:
                     one_of=len(above) if len(above) > 1 else None,
                 )
     return list(best.values())
+
+
+def open_constructions(
+    nodes: Sequence[Node], edges: Sequence[Edge],
+) -> Iterator[tuple[Edge, str]]:
+    """``(edge, id)`` for each construction tied to no type (``httpx.Client()``,
+    where the package offers a class of one of its modules) and each initializer
+    it may run: those of the types of that name in its language family, or the
+    type itself where it runs none."""
+    by_id = {node["id"]: node for node in nodes}
+    kinds = type_like_kind_names()
+    types: dict[tuple[str, str], list[str]] = {}
+    for node in nodes:
+        if node["kind"] in kinds and not node.get("protocol_origin"):
+            key = call_family(node.get("language")), member_short_name(node["name"])
+            types.setdefault(key, []).append(node["id"])
+    declared, inherited = _initializers(
+        by_id, (edge for edge in edges if edge.get("is_resolved") is not False),
+    )
+    for edge in edges:
+        if edge["type"] != "instantiates" or edge.get("is_resolved") is not False:
+            continue
+        meta = edge.get("meta") or {}
+        family = call_family(
+            meta.get("evidence_lang") or by_id.get(edge["src"], {}).get("language"))
+        for made in types.get((family, member_short_name(meta.get("callee_name") or "")), ()):
+            for i in declared.get(made) or inherited(made) or [made]:
+                yield edge, i
 
 
 def _step_order(step: Step) -> tuple[bool, int, str]:

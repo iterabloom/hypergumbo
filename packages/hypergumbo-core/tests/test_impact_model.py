@@ -497,3 +497,28 @@ def test_names_files_and_object_literals_keep_symbols_apart() -> None:
     nodes = [_node("list", "a.js", 2), _node("list@2", "a.js", 6)]
     held = _edge("f", "list", "references", evidence_type="object_field_reference")
     assert same_declaration_groups(["list", "list@2"], nodes, [held]) == [["list"], ["list@2"]]
+
+
+def test_an_unresolved_construction_is_reported_both_ways() -> None:
+    """``pkg.Client()`` through the package's own name: on no path, and said."""
+    nodes = [
+        _node("Client", "client.py", kind="class"), _node("Client.__init__", "client.py", 2, kind="method"),
+        _node("save", "client.py", 9), _test("test_client", 4), _node("run", "run.py", 1),
+    ]
+    made = {"callee_name": "Client", "evidence_lang": "python"}
+    stand_in = "python:pkg:0-0:Client:external_symbol"
+    edges = [
+        _edge("Client", "Client.__init__", "contains"), _edge("Client.__init__", "save"), _writes("save"),
+        _edge("test_client", stand_in, "instantiates", 5, resolved=False, **made),
+        _edge("run", stand_in, "instantiates", 2, resolved=False, **made),
+    ]
+    answer = _impact(nodes, edges, "Client.__init__")
+    assert answer["tests"]["by_steps"] == {}
+    assert [(r["id"], r["from_line"]) for r in answer["possible_callers"]["shown"]] == [
+        ("test_client", 5), ("run", 2),
+    ]
+    effects = _impact(nodes, edges, "run")["effects"]
+    assert (effects["status"], effects["unresolved_calls"]) == ("none_found", 1)
+    assert [(r["id"], r["sites"], r["reaches"]) for r in effects["possible_calls"]["shown"]] == [
+        ("Client.__init__", 1, ["fs_write"]),
+    ]

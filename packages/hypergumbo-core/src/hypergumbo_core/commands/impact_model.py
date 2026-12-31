@@ -26,7 +26,8 @@ does.
 
 WHAT THE WALKS DO NOT FOLLOW IS REPORTED. An unresolved call is on no path. By
 its name and arguments it may still run a function of the repository
-(``dead_code_evidence.unresolved_call_edges``, ``tied_overload_edges``):
+(``dead_code_evidence.unresolved_call_edges``, ``tied_overload_edges``,
+``change_reach.open_constructions``):
 backward those callers are ``possible_callers``; forward those functions are
 ``effects.possible_calls``, each with the I/O it leads to, since "no I/O found"
 is false comfort where a call on the way could not be tied to its target. A
@@ -39,9 +40,9 @@ that serves them, so the two commands can differ on one function.
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ..axis_meta_keys import call_family_edge_types
 from ..change_reach import (
@@ -53,6 +54,7 @@ from ..change_reach import (
     Walk,
     change_steps,
     nearest,
+    open_constructions,
     place,
     roles_of_test_code,
 )
@@ -140,10 +142,11 @@ class _Map:
             self.users.setdefault(step.dst, []).append((step.src, step))
             self.used.setdefault(step.src, []).append((step.dst, step))
         #: Every unresolved call with a callable it may run.
-        self.open_calls = [
-            *tied_overload_edges(self.nodes, self.edges),
-            *unresolved_call_edges(self.nodes, self.edges),
-        ]
+        self.open_calls = list({
+            (id(edge), callee): (edge, callee)
+            for find in (tied_overload_edges, unresolved_call_edges, open_constructions)
+            for edge, callee in find(self.nodes, self.edges)
+        }.values())
 
     def is_container(self, i: str) -> bool:
         return self.by_id[i]["kind"] in self.containers
@@ -350,7 +353,7 @@ def _effects(
         return walk, {i for i, d in walk.depth.items() if not d or not graph.is_container(i)}
 
     walk, on_way = code_from(start)
-    open_calls: dict[str, list[Row]] = {}
+    open_calls: dict[str, list[Mapping[str, Any]]] = {}
     for edge, callee in graph.open_calls:
         if edge["src"] in on_way and callee not in walk.depth and callee not in outside:
             open_calls.setdefault(callee, []).append(edge)
@@ -420,7 +423,7 @@ def _effects(
 
 
 def _possible_calls(
-    graph: _Map, walk: Walk, open_calls: Mapping[str, list[Row]],
+    graph: _Map, walk: Walk, open_calls: Mapping[str, list[Mapping[str, Any]]],
     sources: Mapping[str, set[str]], outside: Collection[str], unsupported: set[str],
 ) -> list[Row]:
     """One row per function an unresolved call on the way may run: the first
