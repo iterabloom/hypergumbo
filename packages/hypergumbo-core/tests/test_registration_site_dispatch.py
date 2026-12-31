@@ -209,8 +209,9 @@ def _spanning(path: str, start: int, end: int, name: str, kind: str = "function"
     return symbol
 
 
-def _anonymous(path: str, line: int, name: str) -> Symbol:
+def _anonymous(path: str, line: int, name: str, column: int) -> Symbol:
     symbol = _function(path, line, name)
+    symbol.span = Span(line, line, column, column + 5)
     symbol.meta = {"anonymous": True}
     return symbol
 
@@ -252,8 +253,9 @@ class TestEventListeners:
         a, b = _function("b.js", 22, "a"), _function("b.js", 23, "b")
         own = _function("b.js", 24, "Panel.onOwn")
         inline, first, second = (
-            _anonymous("b.js", line, name)
-            for line, name in ((8, "_cb_8"), (10, "_cb_r"), (10, "_cb_s"))
+            _anonymous("b.js", line, name, column)
+            for line, name, column in (
+                (8, "_cb_8", 23), (10, "_cb_r", 18), (10, "_cb_s", 46))
         )
         ctx = LinkerContext(
             repo_root=tmp_path, symbols=[wire, one, late, a, b, own, inline, first, second],
@@ -276,7 +278,9 @@ class TestEventListeners:
             ("event_subscriber:job:p", "dispatches_to", "a"),
             ("event_subscriber:job:q", "dispatches_to", "b"),
             ("event_subscriber:job:own", "dispatches_to", "Panel.onOwn"),
-            # ... and two functions written on one line do not.
+            # ... and its place says which function written there.
+            ("event_subscriber:job:r", "dispatches_to", "_cb_r"),
+            ("event_subscriber:job:s", "dispatches_to", "_cb_s"),
         }
 
     def test_a_token_seen_by_a_type_backend_is_no_handler_by_itself(
@@ -295,7 +299,7 @@ class TestEventListeners:
         """The analyzer dates both callbacks from line 1."""
         _write(tmp_path, {"b.js": "run(() => 1); bus.on('job:one',\n  (m) => m);\n"})
         module = _function("b.js", 1, "b.js")
-        other, inline = _anonymous("b.js", 1, "_cb_run"), _anonymous("b.js", 2, "_cb_on")
+        other, inline = _anonymous("b.js", 1, "_cb_run", 4), _anonymous("b.js", 2, "_cb_on", 2)
         ctx = LinkerContext(
             repo_root=tmp_path, symbols=[module, other, inline],
             edges=[_passed(module, other, 1), _passed(module, inline, 1)],
@@ -322,7 +326,7 @@ class TestEventListeners:
             "preload.js": "const { ipcRenderer } = require('electron');\n"
                           "ipcRenderer.send('log:write');\n",
         })
-        module, inline = _function("main.js", 1, "main.js"), _anonymous("main.js", 2, "_cb")
+        module, inline = _function("main.js", 1, "main.js"), _anonymous("main.js", 2, "_cb", 24)
         ctx = LinkerContext(
             repo_root=tmp_path, symbols=[module, inline], edges=[_passed(module, inline, 2)],
         )

@@ -176,6 +176,57 @@ FILES = {
         "function readFile(stream) { stream.on('data', onChunk); }\n"
         "module.exports = { wireToo, wireLost, readFile };\n"
     ),
+    # One line: a registration inside another callback, and two in a row.
+    "line_a.js": (
+        "const { bus } = require('./bus');\n"
+        "function sendLeft() { bus.emit('peer:left', 1); }\n"
+        "function sendFirst() { bus.emit('line:first', 1); }\n"
+        "module.exports = { sendLeft, sendFirst };\n"
+    ),
+    "line_b.js": (
+        "function cleanup(p) { console.log(p); }\n"
+        "function count(p) { console.log(p); }\n"
+        "function wireLine(peers, bus) {\n"
+        "  peers.forEach((p) => { count(p); p.on('peer:left', () => cleanup(p)); });\n"
+        "  bus.on('line:first', (é) => cleanup(é)); bus.on('line:second', () => count(1));\n"
+        "}\n"
+        "module.exports = { wireLine };\n"
+    ),
+    # A subscribe call of an object that is no queue client, and one that is.
+    "store_a.js": (
+        "function sendTick(client) { client.publish('tick', 1); }\n"
+        "module.exports = { sendTick };\n"
+    ),
+    "store_b.js": (
+        "function draw(m) { console.log(m); }\n"
+        "function onTick(m) { console.log(m); }\n"
+        "function wireStore(store, redisClient) {\n"
+        "  store.subscribe('tick', draw);\n"
+        "  redisClient.subscribe('tick', onTick);\n"
+        "}\n"
+        "module.exports = { wireStore };\n"
+    ),
+    # Django: a signal two files share, and two parameters of one name.
+    "sig_a.py": (
+        "from django.dispatch import Signal\n"
+        "order_paid = Signal()\n"
+        "def finish():\n"
+        "    order_paid.send(sender=None)\n"
+        "def notify_all(signal):\n"
+        "    signal.send(sender=None)\n"
+    ),
+    "sig_b.py": (
+        "from django.dispatch import receiver\n"
+        "from sig_a import order_paid\n"
+        "def receipt(sender, **kw):\n"
+        "    print(sender)\n"
+        "def purge(sender, **kw):\n"
+        "    print(sender)\n"
+        "def sig_setup():\n"
+        "    order_paid.connect(receipt)\n"
+        "def hook(signal):\n"
+        "    signal.connect(purge)\n"
+    ),
     # A read that tests the message, a Yjs point read, and an observer.
     "disp_a.js": (
         "function sendPing(ws) { ws.send(JSON.stringify({ type: 'ping_msg' })); }\n"
@@ -352,6 +403,10 @@ def surveyed(tmp_path_factory: pytest.TempPathFactory) -> Surveyed:
     ("sendNamed", {"onJavaNamed", "work"}),
     ("busSend", {"onGoNamed", "goWork"}),
     ("ask", {"onOrders"}),
+    ("sendLeft", {"cleanup"}),
+    ("sendFirst", {"cleanup"}),
+    ("sendTick", {"onTick"}),
+    ("finish", {"receipt"}),
 ])
 def test_a_forward_slice_from_the_sender_reaches_the_consumer(
     surveyed: Surveyed, sender: str, reached: set[str],
@@ -381,6 +436,11 @@ def test_a_reverse_slice_from_the_consumer_reaches_the_sender(
     ("bus_place", "bus_setup"),
     ("bus_place", "bus_wire"),
     ("ask", "ipcSetup"),
+    # The callback around the registration, the other one of the line, and a
+    # listener of an object that is no client of the queue.
+    ("sendLeft", "count"),
+    ("sendFirst", "count"),
+    ("sendTick", "draw"),
 ])
 def test_the_function_that_only_registers_is_not_reached(
     surveyed: Surveyed, sender: str, registrar: str,
@@ -395,6 +455,7 @@ def test_the_function_that_only_registers_is_not_reached(
     # listener of a type the scan does not read, an observer of any map.
     ("emitData", "event_subscriber:data", {"onChunk", "readFile"}),
     ("sendPing", "message_handler:ping_msg", {"onMsg", "processPing"}),
+    ("notify_all", "event_subscriber:signal", {"purge", "hook"}),
     ("sendSpring", "event_subscriber:ApplicationEvent", {"onSpring", "work"}),
     ("writeAny", "crdt_subscriber:yjs", {"onAny", "watchAny"}),
     # The call passes a function, but not as its message handler.

@@ -963,8 +963,18 @@ class TestReceiveForm:
         ("a.py", "channel.basic_consume('q', h)\n", "registered"),
         ("a.js", "channel.consume('q', h);\n", "registered"),
         ("a.py", "channel.basic_consume(h, queue='q', no_ack=True)\n", "registered"),
-        ("a.py", "bus.subscribe('q', handler=h)\n", "registered"),
-        ("A.java", 'bus.subscribe("q", this::h);\n', "registered"),
+        ("a.py", "client.subscribe('q', handler=h)\n", "registered"),
+        ("A.java", 'this.redisClient.subscribe("q", this::h);\n', "registered"),
+        ("a.js", "subscriber .subscribe('q', h);\n", "registered"),
+        # Any object may have a subscribe method.
+        ("a.py", "bus.subscribe('q', handler=h)\n", "unresolved"),
+        ("a.js", "client.store.subscribe('q', h);\n", "unresolved"),
+        ("A.java", 'bus.subscribe("q", this::h);\n', "unresolved"),
+        # A callback with nothing to read a message from.
+        ("a.js", "client.subscribe('q', () => {});\n", "unresolved"),
+        ("a.js", "client.subscribe('q', async function done () {});\n", "unresolved"),
+        ("a.py", "channel.basic_consume('q', on_message_callback=h)\n", "registered"),
+        ("a.py", "channel.basic_consume('q', consumer_callback=h)\n", "registered"),
         ("a.js", "client.subscribe('q', (message) => {});\n", "registered"),
         # The call takes no message handler, or names none.
         ("a.js", "consumer.subscribe({ topic: 'q' });\n", "unresolved"),

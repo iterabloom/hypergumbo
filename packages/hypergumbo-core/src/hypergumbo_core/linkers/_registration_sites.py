@@ -39,9 +39,10 @@ says which argument its API documents as the message handler, and
   read (``scip_occurrence_ref``). It names the method the token is bound to;
   an attribute that holds a function is no method and gives no edge;
 * a function written INLINE in JavaScript or TypeScript, which is a node of
-  its own: the handler is the anonymous function that starts on the
-  argument's line. In the other languages an inline function has no node, and
-  the functions its body passes on are not the handler: unresolved.
+  its own: the handler is the anonymous function that starts where the
+  argument does, by line and column (the end of the site's span). In the
+  other languages an inline function has no node, and the functions its body
+  passes on are not the handler: unresolved.
 
 An argument written any other way (``wrap(h)``, ``handlers[0]``, a python
 ``module.handler``) is unresolved, and so is a name two functions answer to.
@@ -58,14 +59,13 @@ it, ``f``), so two facts narrow it:
 * with no such function, a line that passes exactly one function names it,
   and a line that passes several names none.
 
-Before either, and for an inline handler, a function passed from inside
-another candidate (a callback the handler itself registers, written on the
-same line: ``io.on('connection', (s) => { s.on('ping', h); })``) is dropped:
+Before either, a function passed from inside another candidate (a callback the
+handler itself registers, written on the same line: ``io.on('connection', (s) => { s.on('ping', h); })``) is dropped:
 the site's handler is the outermost. A line holding two such sites links none:
 which function serves which channel is not known from a line. The pass asks for
 one role at a time, because two linkers may read one call (``ipcMain.on`` is an
-IPC receive and an emitter's ``on``). A named argument says which function it
-is, so it has no such limit.
+IPC receive and an emitter's ``on``). A handler argument says which function it
+is, by name or by place, so it has no such limit.
 
 Site paths are made repo-relative the way the orchestrator normalizes them
 (prefix strip, forward slashes), because the linkers mint their nodes from
@@ -139,6 +139,7 @@ class HandlerArgument:
 
     written: str  # the function's name as written, or ``INLINE_HANDLER``
     line: int  # the line it stands on
+    column: int  # and where on it, in bytes: how the analyzers count
     text: str  # the whole argument, cut where the call is no longer read
 
 
@@ -212,7 +213,9 @@ def handler_argument(
     written = _written_handler(text, language, whole)
     if written is None:
         return None
-    return HandlerArgument(written, line + window.count("\n", 0, opened + 1 + at), text)
+    begins = start + opened + 1 + at
+    column = len(content[content.rfind("\n", 0, begins) + 1:begins].encode())
+    return HandlerArgument(written, line + content.count("\n", start, begins), column, text)
 
 
 def receiver_line(site: Symbol) -> int:
@@ -243,15 +246,25 @@ def handed_over(
     return passed
 
 
-def _outermost(found: Iterable[tuple[Symbol, Edge]]) -> list[tuple[Symbol, Edge]]:
-    """The functions JS/TS calls hand over, one entry each, without those
-    passed from INSIDE another of them (a callback registered in the handler's
-    own body, on the same line)."""
+def _js_callbacks(found: Iterable[tuple[Symbol, Edge]]) -> dict[str, tuple[Symbol, Edge]]:
+    """The functions JS/TS calls hand over, one entry each, by id."""
     first: dict[str, tuple[Symbol, Edge]] = {}
     for handler, edge in found:
         if edge.evidence_type in _JS_CALLBACK:
             first.setdefault(handler.id, (handler, edge))
+    return first
+
+
+def _outermost(found: Iterable[tuple[Symbol, Edge]]) -> list[tuple[Symbol, Edge]]:
+    """Those of :func:`_js_callbacks` that are not passed from INSIDE another
+    of them (a callback registered in the handler's own body, on its line)."""
+    first = _js_callbacks(found)
     return [(h, e) for h, e in first.values() if e.src not in first]
+
+
+def _starts_at(handler: Symbol, line: int, column: int) -> bool:
+    return handler.span is not None and (
+        handler.span.start_line, handler.span.start_col) == (line, column)
 
 
 def _named_handlers(
@@ -281,25 +294,24 @@ def site_handlers(
          (site.meta or {}).get("handler_argument"))
         for site in sites if site.span is not None
     ]
-    # A named argument says whose it is; the others are read from their line.
-    per_line = Counter(
-        (path, end) for _, path, _, end, written in placed
-        if written in (None, INLINE_HANDLER)
-    )
+    # A handler argument says whose it is; the others are read from their line.
+    per_line = Counter((path, end) for _, path, _, end, written in placed if written is None)
     for site, path, start, end, written in placed:
         found = [
             known for line in sorted({start, end}) for known in passed.get((path, line), ())
         ]
-        if written is not None and written != INLINE_HANDLER:
-            candidates = _named_handlers(written, found)
-        elif per_line[(path, end)] != 1:
-            continue
-        else:
+        if written == INLINE_HANDLER:
+            assert site.span is not None  # ``placed`` holds none without
             candidates = [
-                (h, e) for h, e in _outermost(found)
-                if written is None
-                or ((h.meta or {}).get("anonymous") and h.span and h.span.start_line == end)
+                (h, e) for h, e in _js_callbacks(found).values()
+                if _starts_at(h, end, site.span.end_col)
             ]
+        elif written is not None:
+            candidates = _named_handlers(written, found)
+        elif per_line[(path, end)] == 1:
+            candidates = _outermost(found)
+        else:
+            continue
         tagged = [(h, e) for h, e in candidates if concept and has_concept(h, concept)]
         for handler, edge in tagged or (candidates if len(candidates) == 1 else []):
             yield site, handler, edge

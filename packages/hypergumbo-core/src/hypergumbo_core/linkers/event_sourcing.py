@@ -22,8 +22,12 @@ name means a shared event (:func:`_names_its_event`). ``emit('data')`` and
 ``on('data', h)`` in one repository are two streams far more often than one,
 and there the subscriber stays a node with no edge out. Never followed:
 
-- a one-word event of a receiver that may be any object (``emitter.on``, a
-  Java or Go ``x.on``);
+- a one-word event, except on python's ``event_bus``, which is one bus in a
+  repository: ``emitter.on``, ``key_events.on`` and a Java or Go ``x.on`` may
+  be any object;
+- a Django signal of one word (``signal.connect``, ``client.connect``): the
+  scan sees the receiver's name, which a parameter may have too. Two signals
+  of one longer name, in two applications, are still taken for one;
 - an event written as a variable (``emitter.on(name, h)``);
 - a Go channel: its name is a local variable;
 - ``@EventListener`` and Guava's ``@Subscribe``: the event is a type the scan
@@ -127,7 +131,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterator
 
-from ..analyze.base import make_protocol_stable_id, make_symbol_id
+from ..analyze.base import find_matching_paren, make_protocol_stable_id, make_symbol_id
 from ..discovery import find_non_test_files
 from ..framework_evidence import ImportEvidence
 from ..framework_patterns import _evidence_modules, load_framework_patterns
@@ -172,6 +176,7 @@ class EventPattern:
     receive_form: str | None = None  # subscribe only (``framework_roles``)
     handler: HandlerArgument | None = None  # the function a registering call passes
     end_line: int | None = None  # the handler's line, where it is not ``line``
+    on_event_bus: bool = False  # python: the receiver is ``event_bus`` itself
 
     @property
     def arg(self) -> NameArg:
@@ -229,20 +234,25 @@ def _names_its_event(pattern: EventPattern) -> bool:
     """Whether a site that names this event may be taken to mean the same one
     as another site that does.
 
-    A Django signal is an object both files import, and python's ``event_bus``
-    is one bus, so any name does there. An emitter, and a Java or Go receiver,
-    may be any object: a one-word name (``data``, ``close``, ``change``) is
-    shared by unrelated ones, so two words are asked for (``joinRoom``,
-    ``user:created``). A variable names nothing two files share
-    (:attr:`NameArg.shared`).
+    Python's ``event_bus`` is one bus, so any name does there. Any other
+    receiver may be any object: a one-word name (``data``, ``close``,
+    ``change``) is shared by unrelated ones, so two words are asked for
+    (``joinRoom``, ``user:created``). A variable names nothing two files share
+    (:attr:`NameArg.shared`); a Django signal is written as one, the object
+    both files import (``post_save``), and its name is asked for two words too.
     """
-    if pattern.framework == "django":
-        return True
-    if not pattern.arg.shared:
+    if pattern.framework != "django" and not pattern.arg.shared:
         return False
     # ``RoomEvent.Closed`` is one word: the owner is not part of the name.
     name = pattern.event_name if pattern.arg.value else pattern.event_name.rpartition(".")[2]
-    return pattern.language == "python" or len(_WORD.findall(name)) > 1
+    return pattern.on_event_bus or len(_WORD.findall(name)) > 1
+
+
+def _is_the_event_bus(content: str, start: int) -> bool:
+    """Whether the python receiver at ``start`` is ``event_bus`` and not a
+    longer name that ends in it (``my_event_bus``) or ``events``."""
+    whole = start == 0 or not (content[start - 1].isalnum() or content[start - 1] == "_")
+    return whole and _THE_EVENT_BUS.match(content, start) is not None
 
 
 def _received(pattern: EventPattern, handler: HandlerArgument | None) -> EventPattern:
@@ -253,28 +263,48 @@ def _received(pattern: EventPattern, handler: HandlerArgument | None) -> EventPa
         pattern, receive_form=REGISTERED, handler=handler, end_line=handler.line)
 
 
-def _marked(pattern: EventPattern, end_line: int) -> EventPattern:
-    """A subscriber that marks the function declared on ``end_line``."""
-    if not _names_its_event(pattern):
+def _marked(pattern: EventPattern, end_line: int | None) -> EventPattern:
+    """A subscriber that marks the function declared on ``end_line``, None
+    when it marks no function."""
+    if end_line is None or not _names_its_event(pattern):
         return replace(pattern, receive_form=UNRESOLVED)
     return replace(pattern, receive_form=DECLARED, end_line=end_line)
 
 
-#: The declaration a python decorator stands on: decorators are followed by
-#: decorators, then by it.
-_PYTHON_DECLARATION = re.compile(r"^[ \t]*(?:(?:async[ \t]+)?def|(class))\b", re.MULTILINE)
+#: What may stand between a python decorator and the function it decorates:
+#: space, comments and other decorators, up to their arguments.
+_PYTHON_BETWEEN = re.compile(r"(?:\s+|\#[^\n]*|@[\w.]+)+")
+_PYTHON_DEF = re.compile(r"(?:async[ \t]+)?def\b")
+#: Whether a python receiver is the bus itself (``event_bus``, ``app.EventBus``).
+_THE_EVENT_BUS = re.compile(r"(?:event_bus|EventBus)\.", re.IGNORECASE)
 #: What stands on the line before the bus of a decorator (``@app.events.on``).
 _DECORATOR_PREFIX = re.compile(r"[ \t]*@[\w.]*")
+_DECORATOR_NAME = re.compile(r"@?[\w.]+")
 
 
-def _decorated_line(content: str, start: int, line: int) -> int:
+def _decorated_line(content: str, start: int, line: int) -> int | None:
     """The ``def`` line under the python decorator at ``start`` (on ``line``),
-    whose function's span the decorator stands outside of; ``line`` for a
-    decorated class."""
-    found = _PYTHON_DECLARATION.search(content, start)
-    if found is None or found.group(1):
-        return line
-    return line + content.count("\n", start, found.end())
+    whose function's span the decorator stands outside of. None for a
+    decorated class, and for text that decorates nothing (an example in a
+    string)."""
+    at = start
+    while content[(opened := _skipped(content, at)):opened + 1] == "(":
+        close = find_matching_paren(content, opened)
+        if close < 0:
+            return None
+        at = close + 1
+    if not _PYTHON_DEF.match(content, opened):
+        return None
+    return line + content.count("\n", start, opened)
+
+
+def _skipped(content: str, at: int) -> int:
+    """Where the next arguments or declaration start, from ``at``: the rest of
+    a decorator's own name, then what :data:`_PYTHON_BETWEEN` passes over."""
+    name = _DECORATOR_NAME.match(content, at)
+    at = name.end() if name else at
+    between = _PYTHON_BETWEEN.match(content, at)
+    return between.end() if between else at
 
 
 # ============================================================================
@@ -590,7 +620,10 @@ def _scan_python_events(
     for match in PYTHON_EVENT_SUBSCRIBE_PATTERN.finditer(content):
         arg = name_arg_from_match(match, 1, 2, resolver)
         line = content[: match.start()].count("\n") + 1
-        site = _named_event(arg, "subscribe", line, file_path, "python", "event_bus")
+        site = replace(
+            _named_event(arg, "subscribe", line, file_path, "python", "event_bus"),
+            on_event_bus=_is_the_event_bus(content, match.start()),
+        )
         # ``@app.events.on('x')`` decorates its handler; the call form is given it.
         line_start = content.rfind("\n", 0, match.start()) + 1
         if _DECORATOR_PREFIX.fullmatch(content, line_start, match.start()):
@@ -837,7 +870,7 @@ def _create_event_symbol(pattern: EventPattern, root: Path) -> Symbol:
             start_line=pattern.line,
             start_col=0,
             end_line=end_line,
-            end_col=0,
+            end_col=pattern.handler.column if pattern.handler else 0,
         ),
         # ADR-0031 Class B: synthetic stand-in for an event-sourcing
         # publisher / subscriber discovered in pattern.file_path.

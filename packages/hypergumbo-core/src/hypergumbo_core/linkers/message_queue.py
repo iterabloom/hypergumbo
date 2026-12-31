@@ -35,6 +35,7 @@ pass links the node to that function (``_registration_sites``):
   of amqplib's ``consume`` and node-redis' ``subscribe``);
 - ``unresolved``: a subscribe call that takes no message handler (Kafka's
   ``consumer.subscribe([...])``, whose ``on_assign=`` runs on a rebalance;
+  a subscribe call of an object that is not named as a queue's client;
   kafkajs, whose handler is given to ``run``; ioredis and mqtt.js, whose
   callback says the subscription is done), a handler that is not one named
   function, and a topic written as a variable. ``topic`` in one file and
@@ -330,16 +331,29 @@ _PIKA_HANDLER = ("on_message_callback", "consumer_callback")
 _SUBSCRIBE_HANDLER = ("handler", "callback", "listener", "cb")
 
 #: A JS client whose ``subscribe(name, cb)`` calls ``cb`` when the subscription
-#: is made, not when a message arrives; and such a callback by its first
-#: parameter, Node's convention for "the operation ended".
+#: is made, not when a message arrives; and such a callback by its parameters:
+#: an error first, Node's convention for "the operation ended", or none, so
+#: that it cannot read a message.
+_RECEIVER_WINDOW = 80
 _COMPLETION_CLIENT = re.compile(r"""['"](?:ioredis|mqtt)['"]""")
-_COMPLETION_CALLBACK = re.compile(r"(?:async\s+)?(?:function\b[^(]*)?\(?\s*(?:_?err|error)\b")
+_COMPLETION_CALLBACK = re.compile(
+    r"(?:async\s*)?(?:function\b[^(]*)?(?:\(?\s*(?:_?err|error)\b|\(\s*\))")
+#: The receiver of a subscribe call that is a queue's client by its name
+#: (``redis``, ``pubsub``, ``this.redisClient``, node-redis' ``subscriber``).
+#: ``store.subscribe('data', draw)`` has the same form and no queue.
+_QUEUE_CLIENT = re.compile(r"(?:redis|pubsub|client|subscriber)\s*\Z", re.IGNORECASE)
 
 
 def _subscribe_handler(
     content: str, start: int, line: int, language: str,
 ) -> HandlerArgument | None:
-    """The message handler of ``x.subscribe('name', h)``, if it takes one."""
+    """The message handler of ``x.subscribe('name', h)``, if it takes one.
+
+    A client made in another file (``import { redis } from './client'``) does
+    not say that it is ioredis: its named callback is taken for a handler."""
+    receiver = content[max(0, start - _RECEIVER_WINDOW):content.index("(", start)]
+    if not _QUEUE_CLIENT.search(receiver.rpartition(".")[0]):
+        return None
     handler = handler_argument(content, start, line, language, 1, _SUBSCRIBE_HANDLER)
     if handler is None or language not in JS_TS_LANGUAGES:
         return handler
@@ -561,7 +575,7 @@ def _create_symbol(pattern: MessageQueuePattern, root: Path) -> Symbol:
             start_line=pattern.line,
             start_col=0,
             end_line=end_line,
-            end_col=0,
+            end_col=pattern.handler.column if pattern.handler else 0,
         ),
         # ADR-0031 Class B: synthetic stand-in for a message-queue
         # publisher / subscriber.
