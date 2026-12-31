@@ -214,7 +214,8 @@ def test_a_cut_list_says_how_much_was_left_out(run: Run) -> None:
 def test_a_thin_survey_is_said_beside_the_tests_it_found(run: Run) -> None:
     nodes = [_node("f"), *(_test(f"test_{i}", i) for i in range(5))]
     edges = [_edge("test_0", "f")]
-    said = "tests in this survey {} a call that was tied to python code, so others may reach it unseen."
+    said = "tests in this survey {} a path into python code under test, so "
+    said += "others may reach it unseen."
     assert "Only 1 of the 5 " + said.format("has") in run.text(nodes, edges, "f")
     edges.append(_edge("test_1", "f"))
     assert "Only 2 of the 5 " + said.format("have") in run.text(nodes, edges, "f")
@@ -230,8 +231,8 @@ BLIND = (
 
 
 @pytest.mark.parametrize(("tied", "said"), [
-    (1, "1 of the 2 tests in this survey has a call that was tied to python code."),
-    (2, "2 of the 2 tests in this survey have a call that was tied to python code."),
+    (1, "1 of the 2 tests in this survey has a path into python code under test."),
+    (2, "2 of the 2 tests in this survey have a path into python code under test."),
 ])
 def test_no_test_found_is_not_no_test(run: Run, tied: int, said: str) -> None:
     nodes = [_node("f"), _node("g"), _node("h"), _test("test_0"), _test("test_1", 2)]
@@ -249,11 +250,12 @@ def test_no_test_found_is_not_no_test(run: Run, tied: int, said: str) -> None:
 def test_a_survey_that_cannot_tell(run: Run) -> None:
     nodes = [_node("f"), _test("test_0"), _test("test_1", 2)]
     assert (
-        "Tests: not known. None of the 2 tests in this survey has a call that was tied to python "
-        "code,\nso it cannot say which tests reach f.\n"
+        "Tests: not known. None of the 2 tests in this survey has a path into "
+        "python code under test,\nso it cannot say which tests reach f.\n"
     ) in run.text(nodes, [], "f")
     assert (
-        "Tests: not known. The one test in this survey has no call that was tied to python code,\n"
+        "Tests: not known. The one test in this survey has no path into python "
+        "code under test,\n"
     ) in run.text(nodes[:2], [], "f")
     assert (
         "No test function was recognised in this survey. "
@@ -442,7 +444,7 @@ def test_a_node_without_a_language_or_a_place(run: Run) -> None:
     bare = {"id": "f", "name": "f", "kind": "function", "language": None, "path": "x.py"}
     text = run.text([bare, _test("test_a")], [], "f")
     assert text.startswith("f (function)                                          x.py\n")
-    assert "tied to its language's code" in text
+    assert "into its language's code under test" in text
 
 
 # ---- the name

@@ -262,19 +262,27 @@ def test_the_other_statuses() -> None:
     assert (none["status"], none["in_survey"], none["listed_to"]) == ("no_test_code", 0, None)
     assert none["groups"] == {"total": 0, "shown": []}
 
-    # Tests are there, and none has a call that was tied to code under test:
+    # Tests are there, and none has a path into code under test:
     # a value of the test file and another language's function do not count.
     blind = [
         app, other, _test("test_a"), _node("CASES", "tests/test_app.py", kind="variable"),
         _node("go_b", "b.go", language="go"),
     ]
-    edges = [_edge("test_a", "CASES"), _edge("test_a", "go_b"), _edge("test_a", "b", "references")]
+    edges = [_edge("test_a", "CASES"), _edge("test_a", "go_b")]
     tests = _impact(blind, edges, "a")["tests"]
     assert (tests["status"], tests["with_tied_call"]) == ("no_test_calls_tied", 0)
     assert tests["groups"] is None
 
     tests = _impact(blind, [*edges, _edge("test_a", "b")], "a")["tests"]
     assert (tests["status"], tests["with_tied_call"], tests["by_steps"]) == ("none_found", 1, {})
+
+    # Counted by the walk that lists tests: through a helper, or by a function
+    # the test passes on.
+    passed = [*edges, _edge("test_a", "b", "references")]
+    assert _impact(blind, passed, "a")["tests"]["with_tied_call"] == 1
+    helper = _node("make_b", "tests/helpers.py")
+    by_helper = [*edges, _edge("test_a", "make_b"), _edge("make_b", "b")]
+    assert _impact([*blind, helper], by_helper, "a")["tests"]["with_tied_call"] == 1
 
 
 # ---- what is neither a test nor a caller to test
@@ -540,6 +548,52 @@ def test_a_call_on_an_outside_type_may_run_the_repositorys_subclass(
     for target in ("Worker.run", "Pool.run", "Plan.run"):
         callers = _names(_impact(nodes, edges, target)["possible_callers"])
         assert callers == (["launch"] if target in runs else [])
+
+
+@pytest.mark.parametrize(("own", "runs"), [
+    # An exception's constructor calls Exception's, and no other class's.
+    ("ShopError", []),
+    # Its base, by its id or as a stand-in of that name.
+    ("Sub", ["Ledger.__init__"]),
+    ("Stand", ["Ledger.__init__"]),
+    # ``class Both(Mixin, Ledger)``: the next class after Mixin is Ledger.
+    ("Mixin", ["Ledger.__init__"]),
+    # The survey does not say in which order Both names its bases.
+    ("Ledger", ["Mixin.__init__"]),
+])
+def test_a_super_call_runs_a_method_of_a_type_above(own: str, runs: list[str]) -> None:
+    names = ("ShopError", "Sub", "Stand", "Mixin", "Both", "Ledger")
+    nodes = [_node(name, line=i, kind="class") for i, name in enumerate(names)] + [
+        _node(f"{name}.__init__", line=20 + i, kind="method") for i, name in enumerate(names)]
+    edges = [
+        *(_edge(name, f"{name}.__init__", "contains") for name in names),
+        _edge("ShopError", "python:external:0-0:Exception:external_symbol", "extends", resolved=False),
+        _edge("Stand", "python:shop:0-0:Ledger:external_symbol", "extends", resolved=False),
+        *(_edge(src, dst, "extends") for src, dst in (
+            ("Sub", "Ledger"), ("Both", "Mixin"), ("Both", "Ledger"))),
+        _open(f"{own}.__init__", "__init__", super_receiver=True, enclosing_class_id=own),
+        *([] if own == "Ledger" else [_writes("Ledger.__init__", 7)]),
+    ]
+    effects = _impact(nodes, edges, f"{own}.__init__")["effects"]
+    assert _names(effects["possible_calls"]) == runs
+    if own != "Ledger":
+        callers = _impact(nodes, edges, "Ledger.__init__")["possible_callers"]
+        assert _names(callers) == ([f"{own}.__init__"] if runs else [])
+
+
+@pytest.mark.parametrize(("page", "language"), [("docs/stripe.md", "markdown"), ("stripe.html", "html")])
+def test_a_page_named_after_a_library_does_not_make_it_the_repositorys(
+    page: str, language: str,
+) -> None:
+    call = _library("bill", "stripe", "record", 2)
+    nodes = [
+        _node("bill"),
+        _node(f"{language}:{page}:1-1:file:file", page, kind="file", language=language),
+        {**_node(call["dst"], "", kind="external_symbol"), "meta": {"external_boundary": True}},
+    ]
+    effects = _impact(nodes, [call], "bill")["effects"]
+    assert effects["unknown"]["modules"]["shown"] == ["stripe"]
+    assert effects["unresolved_calls"] == 0
 
 
 @pytest.mark.parametrize(("language", "value", "runs"), [

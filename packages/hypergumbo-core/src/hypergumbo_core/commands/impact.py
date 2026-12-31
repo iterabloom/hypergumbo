@@ -379,8 +379,8 @@ def _tests(response: Row) -> list[str]:
     if tests["status"] == "no_test_calls_tied":
         none = "The one test" if in_survey == 1 else f"None of the {in_survey} tests"
         return [
-            f"Tests: not known. {none} in this survey has {'no' if in_survey == 1 else 'a'} call "
-            f"that was tied to {language} code,",
+            f"Tests: not known. {none} in this survey has {'no' if in_survey == 1 else 'a'} path "
+            f"into {language} code under test,",
             f"so it cannot say which tests reach {name}.",
         ]
     return [
@@ -388,7 +388,7 @@ def _tests(response: Row) -> list[str]:
         "That is not evidence that no test runs it.",
         *_blind_spots(),
         f"{tied} of the {_count(in_survey, 'test')} in this survey "
-        f"{'has' if tied == 1 else 'have'} a call that was tied to {language} code.",
+        f"{'has' if tied == 1 else 'have'} a path into {language} code under test.",
     ]
 
 
@@ -427,8 +427,8 @@ def _tests_found(response: Row) -> list[str]:
     if tied * 2 < in_survey:
         lines.append(
             f"Only {tied} of the {in_survey} tests in this survey "
-            f"{'has' if tied == 1 else 'have'} a call that was tied to {_language(response)} "
-            "code, so others may reach it unseen."
+            f"{'has' if tied == 1 else 'have'} a path into "
+            f"{_language(response)} code under test, so others may reach it unseen."
         )
     for group in groups["shown"]:
         lines += ["", *_group(group)]

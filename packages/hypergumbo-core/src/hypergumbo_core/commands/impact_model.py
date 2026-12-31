@@ -171,7 +171,12 @@ class _Map:
             self.users.setdefault(step.dst, []).append((step.src, step))
             self.used.setdefault(step.src, []).append((step.dst, step))
         self.packages = packages
-        files = [node["id"] for node in self.nodes if node["kind"] == "file"]
+        # Of the files nothing calls from, only a script can be a module: a page
+        # ``docs/stripe.md`` does not make the package ``stripe`` the repository's.
+        files = [
+            node["id"] for node in self.nodes
+            if node["kind"] == "file" and node.get("language") in ("javascript", "typescript")
+        ]
         self.read = analyzed_modules([*files, *(edge["src"] for edge in self.edges)])
         types = [n for n in self.nodes if n["kind"] in type_like_kind_names() | {"module"}]
         self.types = {
@@ -191,9 +196,11 @@ class _Map:
         }
         self.holder = {e["dst"]: e["src"] for e in self.edges if e["type"] == "contains"}
         self.bases: dict[str, set[str]] = {}
+        self.heirs: dict[str, set[str]] = {}
         for edge in self.edges:
             if edge["type"] in ("extends", "implements"):
                 self.bases.setdefault(edge["src"], set()).add(edge["dst"])
+                self.heirs.setdefault(edge["dst"], set()).add(edge["src"])
         #: Every unresolved call with a callable whose name and arguments fit it.
         self.open_calls = list({
             (id(edge), callee): (edge, callee)
@@ -256,9 +263,9 @@ class _Map:
 
     def foreign(self, edge: Mapping[str, Any], callee: str) -> bool:
         """Whether the survey bound the call away from ``callee``: to a value of
-        the language, or outside the repository, to no type ``callee`` overrides a
+        the language, to types above the caller's that do not hold it, or outside the repository, to no type ``callee`` overrides a
         method of. A C call's module lists what its file includes and binds nothing."""
-        return self.on_builtin(edge) or (
+        return self.on_builtin(edge) or self.passes_over(edge, callee) or (
             not module_slot_lists_call_site_homes(edge["type"], edge["dst"])
             and not {"candidates", "candidates_values"} & (edge.get("meta") or {}).keys()
             and self.leaves(edge) and not self.may_override(edge, callee)
@@ -271,18 +278,24 @@ class _Map:
         meta = edge.get("meta") or {}
         if meta.get("super_receiver") or meta.get("qualifier"):
             return False
-        above: set[str] = set()
-        pending = [self.holder.get(callee, "")]
-        while pending:
-            bases = self.bases.get(pending.pop(), set()) - above
-            above |= bases
-            pending.extend(bases)
+        above = _closure({self.holder.get(callee, "")}, self.bases)
         module = target_module_slot(edge["dst"], edge.get("dst_ref")) or ""
         made_on = normalize_module_separators(module).rpartition(".")[2]
         own = None if meta.get("inherited_field_receiver") else meta.get("enclosing_class_id")
         return own in {None, *above} and any(
-            made_on == member_short_name(i.rsplit(":", 2)[-2:][0]) for i in above
+            made_on == _short_name(i) for i in above
         )
+
+    def passes_over(self, edge: Mapping[str, Any], callee: str) -> bool:
+        """Whether the call is on ``super()`` and no type it can go to has the name
+        of the one holding ``callee``: those above the caller's type, and those
+        above a type that extends it, where Python may find a sibling's method."""
+        meta = edge.get("meta") or {}
+        own = meta.get("enclosing_class_id")
+        if not (meta.get("super_receiver") and own):
+            return False
+        above = _closure({own, *_closure({own}, self.heirs)}, self.bases) - {own}
+        return _short_name(self.holder.get(callee, "")) not in map(_short_name, above)
 
     def on_builtin(self, edge: Mapping[str, Any]) -> bool:
         """Whether the call is on a value of the language itself and runs nothing
@@ -339,6 +352,22 @@ class _Map:
         return {"total": len(rows), "shown": list(rows[:self.limit] if self.limit else rows)}
 
 
+def _closure(start: Iterable[str], links: Mapping[str, set[str]]) -> set[str]:
+    """Everything ``links`` lead to from ``start``, at any distance."""
+    found: set[str] = set()
+    pending = list(start)
+    while pending:
+        new = links.get(pending.pop(), set()) - found
+        found |= new
+        pending.extend(new)
+    return found
+
+
+def _short_name(symbol_id: str) -> str:
+    """The short name a symbol's id ends in."""
+    return member_short_name(symbol_id.rsplit(":", 2)[-2:][0])
+
+
 def _callee(edge: Mapping[str, Any]) -> str:
     """The short name an unresolved call is written with."""
     name = (edge.get("meta") or {}).get("callee_name") or edge["dst"].rsplit(":", 2)[-2:][0]
@@ -381,12 +410,16 @@ def _reached_by(graph: _Map, targets: list[str], start: list[str], max_hops: int
 
     in_survey = sum(role == TEST for role in roles.values())
     families = {call_family(graph.by_id[i].get("language")) for i in targets}
-    with_tied_call = len({
-        step.src for step in graph.steps
-        if roles.get(step.src) == TEST and step.relation in call_family_edge_types()
-        and call_family(graph.by_id[step.dst].get("language")) in families
-        and not is_test_symbol(graph.by_id[step.dst])
-    })
+    # By the walk the listed tests are found with, from all code under test.
+    under_test = [
+        node["id"] for node in graph.nodes
+        if node["kind"] in CALLABLE_KINDS and not is_test_symbol(node)
+        and call_family(node.get("language")) in families
+    ]
+    with_tied_call = sum(
+        roles.get(i) == TEST
+        for i in nearest(under_test, graph.users, graph.by_id, stop=graph.ends_backward).depth
+    )
     if tests:
         status = "found"
     elif not in_survey:
