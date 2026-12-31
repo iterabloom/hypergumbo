@@ -25,9 +25,10 @@ the I/O catalogues. A site is what the code on the way can do, not what a run
 does.
 
 WHAT THE WALKS DO NOT FOLLOW IS REPORTED. An unresolved call is on no path. One
-the survey bound to a module that is not the repository's own
-(:meth:`_Map.foreign`) runs none of its functions. Any other may, by its name
-and arguments (``dead_code_evidence.unresolved_call_edges``,
+the survey bound to a module that is not the repository's own runs none of its
+functions, except a method that overrides the one called: ``thread.run()`` may
+run its ``Worker(Thread).run`` (:meth:`_Map.foreign`). Any other may run what
+its name and arguments fit (``dead_code_evidence.unresolved_call_edges``,
 ``tied_overload_edges``, ``change_reach.open_constructions``): backward those
 callers are ``possible_callers``; forward those functions are
 ``effects.possible_calls``, each with the I/O it leads to. "No I/O found" is
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from collections import Counter
+from pathlib import PurePosixPath
 from typing import Any, Callable, Final, Iterable, Mapping, Sequence
 
 from ..axis_meta_keys import call_family_edge_types
@@ -69,6 +71,7 @@ from ..io_boundary import (
     normalize_module_separators,
 )
 from ..ir import module_slot_lists_call_site_homes, symbol_path_slot, target_module_slot
+from ..linkers.inherited_calls import _STDLIB_BASE_METHODS
 from ..member_names import member_short_name
 from ..reach_by_tests import is_test_symbol
 from ..receiver_origin import BUILTIN_VALUE, stated
@@ -77,9 +80,15 @@ from .dead_code_evidence import tied_overload_edges, unresolved_call_edges
 from .io_boundaries import _rehydrate_io_boundary_edges
 
 Row = dict[str, Any]
-#: Go imports the repository's own code by its whole path, JavaScript by a relative
-#: one; a base directory set in JavaScript's build configuration is not read.
+#: A line that calls an I/O primitive: boundary, primitive, caller, line.
+Site = tuple[str, str, str, int]
+#: Go imports the repository's own code by its whole path, JavaScript by one relative
+#: to the file (:meth:`_Map.beside`) or, not read here, to a configured directory.
 _OWN_IMPORTS_ARE_PATHS: Final = frozenset({"go", "javascript", "typescript"})
+#: Languages in which a repository adds no method to a value of the language itself.
+_VALUES_ARE_CLOSED: Final = frozenset({"python", "java", "go", "php", "javascript", "typescript"})
+#: The names every ``str``, ``dict`` and the like answers to.
+_BUILTIN_METHODS: Final = frozenset().union(*_STDLIB_BASE_METHODS.values())
 #: ``languages -> (catalogue by language, languages that have none)``.
 CatalogsFor = Callable[[set[str]], tuple[dict[str, Any], Collection[str]]]
 
@@ -162,7 +171,8 @@ class _Map:
             self.users.setdefault(step.dst, []).append((step.src, step))
             self.used.setdefault(step.src, []).append((step.dst, step))
         self.packages = packages
-        self.read = analyzed_modules(edge["src"] for edge in self.edges)
+        files = [node["id"] for node in self.nodes if node["kind"] == "file"]
+        self.read = analyzed_modules([*files, *(edge["src"] for edge in self.edges)])
         types = [n for n in self.nodes if n["kind"] in type_like_kind_names() | {"module"}]
         self.types = {
             normalize_module_separators(name)
@@ -179,6 +189,11 @@ class _Map:
             and edge["dst"] in self.by_id
             for line in (edge.get("meta") or {}).get("call_lines") or [edge.get("line")]
         }
+        self.holder = {e["dst"]: e["src"] for e in self.edges if e["type"] == "contains"}
+        self.bases: dict[str, set[str]] = {}
+        for edge in self.edges:
+            if edge["type"] in ("extends", "implements"):
+                self.bases.setdefault(edge["src"], set()).add(edge["dst"])
         #: Every unresolved call with a callable whose name and arguments fit it.
         self.open_calls = list({
             (id(edge), callee): (edge, callee)
@@ -195,13 +210,16 @@ class _Map:
         rule ``io-boundaries`` uses, given every file the survey read, or as one
         of its types, alone (Ruby's ``Cart``) or after such a module
         (``shop.Cart``). Of C's headers, one is enough. A file ``strings`` here
-        does not make the standard library's ``strings`` the repository's."""
+        does not make the standard library's ``strings`` the repository's, nor
+        in JavaScript any package of that name: the file must lie beside the caller."""
         if (self.by_id.get(callee, {}).get("meta") or {}).get("ecosystem") == ECOSYSTEM_STDLIB:
             return False
         language = callee.split(":", 1)[0]
         bare = language in _OWN_IMPORTS_ARE_PATHS and "/" not in module and module[:1] != "."
 
         def first_party(name: str) -> bool:
+            if language in ("javascript", "typescript") and self.beside(caller, name):
+                return True
             return is_first_party_package(name, self.packages) if bare else is_first_party_module(
                 language, name, importer=symbol_path_slot(caller),
                 analyzed=self.read, packages=self.packages,
@@ -217,6 +235,17 @@ class _Map:
                     return True
         return False
 
+    def beside(self, caller: str, module: str) -> bool:
+        """Whether the survey read another file ``module`` in the caller's folder
+        or one above it. The analyzer drops the ``./`` and ``../`` JavaScript
+        writes before its own files: ``./logger`` and a package are ``logger``."""
+        spelled = analyzed_modules(
+            f"javascript:{folder / name}:0-0::file"
+            for folder in PurePosixPath(symbol_path_slot(caller) or "").parents
+            for name in (module, f"{module}/index")
+        )
+        return not self.read.isdisjoint(spelled - analyzed_modules([caller]))
+
     def leaves(self, edge: Mapping[str, Any]) -> bool:
         """Whether the call names a module, and none of the repository's."""
         module = target_module_slot(edge["dst"], edge.get("dst_ref"))
@@ -225,25 +254,48 @@ class _Map:
             and not self.owns(edge["src"], edge["dst"], module)
         )
 
-    def foreign(self, edge: Mapping[str, Any]) -> bool:
-        """Whether the survey bound the call outside the repository. A C call's
-        module lists what its file includes and binds nothing."""
-        return (
+    def foreign(self, edge: Mapping[str, Any], callee: str) -> bool:
+        """Whether the survey bound the call away from ``callee``: to a value of
+        the language, or outside the repository, to no type ``callee`` overrides a
+        method of. A C call's module lists what its file includes and binds nothing."""
+        return self.on_builtin(edge) or (
             not module_slot_lists_call_site_homes(edge["type"], edge["dst"])
             and not {"candidates", "candidates_values"} & (edge.get("meta") or {}).keys()
-            and self.leaves(edge)
+            and self.leaves(edge) and not self.may_override(edge, callee)
+        )
+
+    def may_override(self, edge: Mapping[str, Any], callee: str) -> bool:
+        """Whether the call is on an object of an outside type that the type
+        holding ``callee`` extends, directly or not; if on ``self``, of the caller's
+        own type too. ``super().run()`` and ``Thread.run(self)`` name one method."""
+        meta = edge.get("meta") or {}
+        if meta.get("super_receiver") or meta.get("qualifier"):
+            return False
+        above: set[str] = set()
+        pending = [self.holder.get(callee, "")]
+        while pending:
+            bases = self.bases.get(pending.pop(), set()) - above
+            above |= bases
+            pending.extend(bases)
+        module = target_module_slot(edge["dst"], edge.get("dst_ref")) or ""
+        made_on = normalize_module_separators(module).rpartition(".")[2]
+        own = None if meta.get("inherited_field_receiver") else meta.get("enclosing_class_id")
+        return own in {None, *above} and any(
+            made_on == member_short_name(i.rsplit(":", 2)[-2:][0]) for i in above
         )
 
     def on_builtin(self, edge: Mapping[str, Any]) -> bool:
-        """Whether the call is on a value of the language itself, and no function
-        here (a Kotlin extension) has its name."""
+        """Whether the call is on a value of the language itself and runs nothing
+        here: no function has its name, or the language, unlike Kotlin, has no way
+        to add one to such a value."""
         meta = edge.get("meta") or {}
-        table = TABLES.get(meta.get("evidence_lang") or "")
-        return _callee(edge) not in self.members and (
-            meta.get("receiver_builtin_value") is True
-            or (stated(meta) or {}).get("kind") == BUILTIN_VALUE
-            or (table is not None and meta.get("receiver_type_hint") in table.builtins)
-        )
+        language = meta.get("evidence_lang") or ""
+        literal = meta.get("receiver_builtin_value") is True or (
+            (stated(meta) or {}).get("kind") == BUILTIN_VALUE)
+        if _callee(edge) in self.members:
+            return literal and language in _VALUES_ARE_CLOSED
+        table = TABLES.get(language)
+        return literal or (table is not None and meta.get("receiver_type_hint") in table.builtins)
 
     def is_container(self, i: str) -> bool:
         """A file or a type, unless making an object runs the type's body."""
@@ -440,7 +492,7 @@ def _possible_callers(
         caller, line = edge["src"], edge.get("line")
         if (
             onto not in wanted or caller in walk.depth or caller not in graph.by_id
-            or graph.foreign(edge)
+            or graph.foreign(edge, onto)
         ):
             continue
         key = (
@@ -473,7 +525,7 @@ def _effects(graph: _Map, start: list[str], catalogs_for: CatalogsFor) -> Row:
     for edge, callee in graph.open_calls:
         if (
             edge["src"] in on_way and callee not in walk.depth and callee not in outside
-            and not graph.foreign(edge)
+            and not graph.foreign(edge, callee)
         ):
             open_calls.setdefault(callee, []).append(edge)
     fits = {id(edge): (edge["src"], edge["dst"]) for edges in open_calls.values() for edge in edges}
@@ -491,29 +543,36 @@ def _effects(graph: _Map, start: list[str], catalogs_for: CatalogsFor) -> Row:
     stamped = _rehydrate_io_boundary_edges(raw)
     boundary_map = compute_boundary_map(stamped, catalogs, nodes_by_id=by_id)
 
-    sites: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
+    sites: dict[Site, bool] = {}
     sources: dict[str, set[str]] = {}
     for edge, light in zip(raw, stamped, strict=True):
         src, meta = edge["src"], light.meta or {}
         for boundary in boundaries_of(meta):
             sources.setdefault(boundary, set()).add(src)
             if src in on_way:
-                sites.setdefault((boundary, meta["io_primitive"]), []).append((
-                    walk.depth[src], graph.place(src), edge.get("line") or 0,
-                    len(meta.get("call_lines") or [0]), src,
-                ))
+                for line in meta.get("call_lines") or [edge.get("line")]:
+                    site = boundary, meta["io_primitive"], src, line or 0
+                    sites[site] = sites.get(site, True) and (
+                        meta.get("evidence_type") == "scip_occurrence_ref")
+    rows: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
+    for boundary, primitive, src, line in _named_once(sites):
+        rows.setdefault((boundary, primitive), []).append(
+            (walk.depth[src], graph.place(src), line, src))
+    # The nearest first, and a first row of each boundary before a second of any.
+    ordered = sorted(rows.items(), key=lambda item: (min(item[1]), item[0]))
+    first = {boundary: primitive for (boundary, primitive), _found in reversed(ordered)}
     calls = []
     for (boundary, primitive), found in sorted(
-        sites.items(), key=lambda item: (min(item[1]), item[0]),
+        ordered, key=lambda item: first[item[0][0]] != item[0][1],
     ):
-        steps, _place, line, _count, caller = min(found)
+        steps, _place, line, caller = min(found)
         path, at = [], caller
         while at in walk.via:
             path.append(graph.step(walk.via[at]))
             at = walk.via[at].src
         calls.append({
             "boundary": boundary, "primitive": primitive, "caller": graph.node(caller),
-            "line": line or None, "steps": steps, "sites": sum(site[3] for site in found),
+            "line": line or None, "steps": steps, "sites": len(found),
             "path": path[::-1],
         })
 
@@ -522,18 +581,27 @@ def _effects(graph: _Map, start: list[str], catalogs_for: CatalogsFor) -> Row:
     settled = set(fits.values())
     # The calls into source that was not read, and the library modules of each.
     unread = [
-        (pair, names) for chain in (potential.chains if potential else ())
+        (pair, chain, names) for chain in (potential.chains if potential else ())
         if chain.io_edge_src in on_way
         and (pair := (chain.io_edge_src, chain.io_edge_dst)) not in settled
         and (names := [name for name in chain.untraced_as if not graph.owns(*pair, name)])
     ]
-    settled |= {pair for pair, _names in unread}
+    settled |= {pair for pair, _chain, _names in unread}
+    # A library before a module that comes with the language.
+    modules = sorted({
+        (chain.dst_ecosystem == ECOSYSTEM_STDLIB, name)
+        for _pair, chain, names in unread for name in names
+    })
     unmatched = sorted((
         edge for edge, light in zip(raw, stamped, strict=True)
         if edge["src"] in on_way and edge["type"] in family and edge.get("is_resolved") is False
         and (edge["src"], edge["dst"]) not in settled and not boundaries_of(light.meta or {})
         and not graph.is_tied(edge) and not graph.leaves(edge) and not graph.on_builtin(edge)
-    ), key=lambda edge: (_nearest_first(graph, walk, edge), _callee(edge)))
+    ), key=lambda edge: (
+        # Last, a name that says little: a ``dict`` or an array has it too.
+        _callee(edge) in _BUILTIN_METHODS or "stdlib_member_name" in (edge.get("meta") or {}),
+        _nearest_first(graph, walk, edge), _callee(edge),
+    ))
     return {
         "status": "found" if calls else "not_checked" if missing and missing == here
         else "none_found",
@@ -548,10 +616,26 @@ def _effects(graph: _Map, start: list[str], catalogs_for: CatalogsFor) -> Row:
         },
         "unknown": {
             "calls": len(unread),
-            "modules": graph.listed(sorted({name for _pair, names in unread for name in names})),
+            "modules": graph.listed(list(dict.fromkeys(name for _, name in modules))),
         },
         "languages_without_catalogue": sorted(missing),
     }
+
+
+def _named_once(sites: Mapping[Site, bool]) -> list[Site]:
+    """``sites`` with one name per call; the value says that only a type backend
+    gives it. The survey holds two edges for a call that the analyzer names as the
+    code imports it (``warnings.warn``) and a backend by the module that defines
+    it (``_warnings.warn``), and two rows would read as two calls. The imported
+    name is kept. Two calls on one line that the analyzer names stay two."""
+    def call(site: Site) -> tuple[str, str, int, str]:
+        boundary, primitive, caller, line = site
+        return boundary, caller, line, member_short_name(primitive)
+
+    imported = {call(site) for site, by_backend in sites.items() if not by_backend}
+    return [
+        site for site, by_backend in sites.items() if not by_backend or call(site) not in imported
+    ]
 
 
 def _nearest_first(graph: _Map, walk: Walk, edge: Mapping[str, Any]) -> tuple[Any, ...]:

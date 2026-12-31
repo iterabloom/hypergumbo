@@ -166,6 +166,11 @@ def test_the_nearest_tests_when_none_is_near(run: Run) -> None:
     edges = [_edge(src, dst) for dst, src in zip(names, [*names[1:], "test_one"], strict=True)]
     text = run.text(nodes, edges, "a")
     assert "No test found within 2 steps. The nearest is 4 steps away: 1 test." in text
+    assert (
+        "1 test.\nNearest does not mean most relevant: a text search in the tests may serve better.\n"
+    ) in text
+    assert "Nearest does" not in run.text(nodes, edges, "c")
+    assert "Nearest does" in run.text(nodes, edges, "a", "--max-hops", "5")
     assert "farther" not in text
     edges += [_edge("test_two", "d")]
     text = run.text(nodes, edges, "a", "--max-hops", "1")
@@ -322,6 +327,12 @@ def test_the_body_of_a_file_or_a_type(run: Run) -> None:
     ) in text
 
 
+def test_a_call_in_the_body_of_a_file_has_its_line(run: Run) -> None:
+    nodes = [_node("f"), _node("file", "jobs.py", kind="file")]
+    text = run.text(nodes, [_open("file", "f", 88)], "f")
+    assert "\n  <module level>                                      jobs.py:88\n" in text
+
+
 def test_a_constructor_runs_the_body_of_its_type(run: Run) -> None:
     java = {"language": "java"}
     nodes = [_node("Cfg", kind="class", **java), _node("Cfg.Cfg", line=3, kind="constructor", **java),
@@ -371,9 +382,10 @@ def test_what_a_call_on_the_way_may_run(run: Run) -> None:
     assert (
         "    Memo.save                                         app.py:9  no known I/O\n"
     ) in run.text(nodes, edges, "checkout", "--limit", "0")
-    assert (
-        "  1 call on the way is not resolved; by name it may run 2 functions here, with no known I/O.\n"
-    ) in run.text(nodes, edges[:1], "checkout")
+    # Where none does, there is nothing to act on.
+    assert "\nOutside systems: no known I/O call on the resolved paths from checkout.\n" in (
+        text := run.text(nodes, edges[:1], "checkout"))
+    assert "on the way" not in text
     edges.append(_open("checkout", "save", 3))
     text = run.text(nodes, edges, "checkout", "--limit", "1")
     assert "  2 calls on the way are not resolved; by name they may run:\n" in text
@@ -625,9 +637,9 @@ def test_the_command_reads_the_manifest_and_hands_minimal_on(
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(impact, "_get_or_run_analysis", survey)
         for flags in ([], ["--minimal"]):
-            assert main(["impact", "run", str(tmp_path), *flags]) == 0
+            assert main(["impact", "run", str(tmp_path), "--limit", "0", *flags]) == 0
     assert asked == [False, True]
-    assert "by name it may run 1 function here" in capsys.readouterr().out
+    assert "by name it may run:\n    Client  " in capsys.readouterr().out
 
 
 # ---- bad input

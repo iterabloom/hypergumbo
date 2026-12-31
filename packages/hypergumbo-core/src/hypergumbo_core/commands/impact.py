@@ -283,8 +283,8 @@ def _name(node: Row) -> str:
 
 
 def _at(node: Row, line: int | None = None) -> str:
-    line = line or node["line"]
-    return node["path"] if line is None or node["kind"] == "file" else f"{node['path']}:{line}"
+    line = line or (None if node["kind"] == "file" else node["line"])
+    return node["path"] if line is None else f"{node['path']}:{line}"
 
 
 def _row(indent: int, left: str, right: str) -> str:
@@ -412,6 +412,10 @@ def _tests_found(response: Row) -> list[str]:
         ]
     else:
         lines = [f"{_count(near, 'test')} found within {_count(listed_to, 'step')}."]
+    if min(by_steps) > 2:
+        lines.append(
+            "Nearest does not mean most relevant: a text search in the tests may serve better."
+        )
     beyond = {steps: count for steps, count in by_steps.items() if steps > listed_to}
     if beyond:
         far, first = sum(beyond.values()), min(beyond)
@@ -538,17 +542,16 @@ def _effects(response: Row) -> list[str]:
 
 def _may_run(response: Row, calls: int, possible: Row) -> list[str]:
     """What the unresolved calls on the way may run: the first three that lead
-    outside, as the rest say nothing of outside systems. ``--limit 0`` lists all."""
+    outside, and nothing where none does. ``--limit 0`` lists all."""
     if response["query"]["limit"]:
         leading = [row for row in possible["shown"] if row["reaches"] != []]
         possible = _first_three({**possible, "shown": leading})
-    one = calls == 1
-    said = f"  {_count(calls, 'call')} on the way {'is' if one else 'are'} not resolved; by name "
-    said += f"{'it' if one else 'they'} may run"
     if not possible["shown"]:
-        return [f"{said} {_count(possible['total'], 'function')} here, with no known I/O."]
+        return []
+    one = calls == 1
     return [
-        f"{said}:",
+        f"  {_count(calls, 'call')} on the way {'is' if one else 'are'} not resolved; "
+        f"by name {'it' if one else 'they'} may run:",
         *(_row(4, _name(row), f"{_at(row)}  {_reaches(row)}") for row in possible["shown"]),
         *_more(possible, 4),
     ]

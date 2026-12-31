@@ -476,6 +476,89 @@ def test_the_standard_library_is_not_a_file_of_its_name(
     assert _names(answer["possible_callers"]) == ([] if binds else ["main"])
 
 
+@pytest.mark.parametrize(("caller", "module", "own"), [
+    # The analyzer drops the ``./`` and ``../`` the import is written with.
+    ("src/shop/order.js", "store", True), ("src/shop/order.js", "store.js", True),
+    ("src/shop/order.js", "utils", True), ("src/shop/order.js", "shop/store.js", True),
+    # A file elsewhere does not make a package of its name the repository's.
+    ("src/shop/order.js", "chai", False), ("bench/run.js", "store", False),
+    # Nor does the file that imports the package.
+    ("src/shop/store.js", "store", False),
+])
+def test_a_javascript_file_beside_the_caller_is_the_repositorys(
+    caller: str, module: str, own: bool,
+) -> None:
+    js = {"language": "javascript"}
+    place = {**_node(f"javascript:{caller}:4-4:place:function", caller, 4, **js), "name": "place"}
+    saves = [
+        {**_node(f"javascript:{path}:2-2:Store.save:method", path, 2, kind="method", **js),
+         "name": "Store.save"}
+        for path in ("src/shop/store.js", "src/utils/index.js", "test/chai.js")
+    ]
+    dst = f"javascript:{module}:0-0:save:external_symbol"
+    # A file is known as read by its node, or by an edge that leaves it.
+    nodes = [place, *saves, _node("late", **js), {
+        **_node(dst, "", kind="external_symbol", **js), "meta": {"external_boundary": True}},
+        _node("javascript:src/utils/index.js:1-1:file:file", kind="file", **js)]
+    call = {**_open(place["id"], "save", evidence_lang="javascript"), "dst": dst}
+    answer = _impact(nodes, [call, *(_edge(saves[i]["id"], "late") for i in (0, 2))], place["id"])
+    assert answer["effects"]["unresolved_calls"] == (1 if own else 0)
+    assert answer["effects"]["unknown"]["modules"]["shown"] == ([] if own else [module])
+
+
+_THREAD = "python:threading:0-0:Thread:external_symbol"
+
+
+@pytest.mark.parametrize(("module", "said", "runs"), [
+    ("threading.Thread", {}, ["Pool.run", "Worker.run"]),
+    ("queue.Queue", {}, []),
+    # The class itself is named, or its own method is.
+    ("threading.Thread", {"super_receiver": True}, []),
+    ("threading.Thread", {"qualifier": "threading.Thread"}, []),
+    # ``self`` is one of the caller's class: a subclass of that, no other thread.
+    ("threading.Thread", {"enclosing_class_id": "Worker"}, ["Pool.run"]),
+    # ``self.worker`` is any thread.
+    ("threading.Thread", {"enclosing_class_id": "Plan", "inherited_field_receiver": "worker"},
+     ["Pool.run", "Worker.run"]),
+])
+def test_a_call_on_an_outside_type_may_run_the_repositorys_subclass(
+    module: str, said: Row, runs: list[str],
+) -> None:
+    """``thread.run()``, where ``Worker`` here is a ``threading.Thread``."""
+    nodes = [_node("launch"), _node("Worker", line=5, kind="class"),
+             _node("Worker.run", line=6, kind="method"), _node("Pool", line=9, kind="class"),
+             _node("Pool.run", line=10, kind="method"), _node("Plan", line=15, kind="class"),
+             _node("Plan.run", line=16, kind="method")]
+    edges = [
+        _library("launch", module, "run", 2, call_construct="method", **said),
+        _edge("Worker", _THREAD, "extends", resolved=False), _edge("Pool", "Worker", "extends"),
+        *(_edge(name, f"{name}.run", "contains") for name in ("Worker", "Pool", "Plan")),
+        _writes("Worker.run", 7),
+    ]
+    effects = _impact(nodes, edges, "launch")["effects"]
+    assert sorted(_names(effects["possible_calls"])) == runs
+    for target in ("Worker.run", "Pool.run", "Plan.run"):
+        callers = _names(_impact(nodes, edges, target)["possible_callers"])
+        assert callers == (["launch"] if target in runs else [])
+
+
+@pytest.mark.parametrize(("language", "value", "runs"), [
+    ("python", {"receiver_builtin_value": True}, False),
+    ("java", {"receiver_origin": {"kind": "builtin_value"}}, False),
+    # Kotlin can add a function to a String.
+    ("kotlin", {"receiver_origin": {"kind": "builtin_value"}}, True),
+])
+def test_a_call_on_a_value_of_the_language_runs_no_function_here(
+    language: str, value: Row, runs: bool,
+) -> None:
+    """``", ".join(names)`` beside the repository's own ``URL.join``."""
+    nodes = [_node("main", language=language), _node("URL.join", kind="method", language=language)]
+    call = _open("main", "join", evidence_lang=language, **value)
+    assert _names(_impact(nodes, [call], "URL.join")["possible_callers"]) == ["main"] * runs
+    effects = _impact(nodes, [call], "main")["effects"]
+    assert (effects["unresolved_calls"], effects["unmatched"]["calls"]) == (int(runs), 0)
+
+
 def test_a_c_files_headers_bind_no_call() -> None:
     """The slot of a C call lists what the file includes, its own headers too."""
     c = {"language": "c"}
@@ -526,6 +609,36 @@ def test_the_nearest_site_of_each_boundary_and_the_number_of_sites() -> None:
     assert effects["calls"]["shown"][0]["path"] == []
     assert [(s["id"], s["from_line"]) for s in effects["calls"]["shown"][1]["path"]] == [("log", 2)]
     assert ASKED[-1] == {"python"}
+
+
+def test_each_boundary_has_a_row_before_any_has_two() -> None:
+    nodes = [_node("a"), _node("log", line=5)]
+    edges = [_library("a", "os", "getenv", 2), _library("a", "os", "environ", 3),
+             _library("a", "os", "listdir", 4), _edge("a", "log", line=5),
+             _library("log", "os", "mkdir", 6), _library("log", "os", "remove", 7)]
+    calls = _impact(nodes, edges, "a")["effects"]["calls"]["shown"]
+    assert [call["primitive"] for call in calls] == [
+        "os.getenv", "os.listdir", "os.mkdir", "os.environ", "os.remove"]
+
+
+def test_a_call_that_two_producers_name_is_one_row() -> None:
+    """The code writes ``warnings.warn``; the type backend finds it in ``_warnings``."""
+    backend = {"evidence_type": "scip_occurrence_ref"}
+    nodes = [_node("a"), _node("b", line=20)]
+    edges = [
+        _library("a", "_warnings", "warn", 3, call_lines=[3, 9], **backend),
+        _library("a", "warnings", "warn", 3, call_lines=[3, 9]),
+        # The analyzer names two calls on one line: two calls.
+        _library("a", "os", "open", 5), _library("a", "builtins", "open", 5),
+        _edge("a", "b", line=6),
+        # What the backend alone names, here on a line of its own, is kept.
+        _library("b", "warnings", "warn", 21), _library("b", "_warnings", "warn", 21, call_lines=[21, 22], **backend),
+    ]
+    calls = _impact(nodes, edges, "a")["effects"]["calls"]["shown"]
+    assert sorted((c["primitive"], c["caller"]["id"], c["line"], c["sites"]) for c in calls) == [
+        ("_warnings.warn", "b", 22, 1), ("builtins.open", "a", 5, 1), ("os.open", "a", 5, 1),
+        ("warnings.warn", "a", 3, 3),
+    ]
 
 
 def test_code_at_module_level_is_not_on_the_way_forward() -> None:
@@ -603,6 +716,23 @@ def test_a_call_into_a_library_that_was_not_read_is_unknown() -> None:
     effects = _impact(nodes, edges, "a", packages=frozenset({"shop"}))["effects"]
     assert effects["status"] == "none_found"
     assert effects["unknown"] == {"calls": 1, "modules": {"total": 1, "shown": ["leftpad"]}}
+
+
+def test_what_a_reader_can_act_on_is_named_first() -> None:
+    """A library before the standard library's modules; a name that only this
+    code uses before one that every ``dict`` has."""
+    nodes, edges = [_node("a")], [_open("a", "pop", 5), _open("a", "handler", 6),
+                                  _open("a", "push", 7, stdlib_member_name=True), _open("a", "app", 8)]
+    for line, (module, ecosystem) in enumerate([
+        ("http.cookiejar", "stdlib"), ("zstandard", "third_party"), ("brotli", None),
+    ], 1):
+        edge = _library("a", module, "go", line)
+        edges.append(edge)
+        nodes.append({**_node(edge["dst"], "", kind="external_symbol"),
+                      "meta": {"external_boundary": True, "ecosystem": ecosystem}})
+    effects = _impact(nodes, edges, "a")["effects"]
+    assert effects["unknown"]["modules"]["shown"] == ["brotli", "zstandard", "http.cookiejar"]
+    assert effects["unmatched"]["names"]["shown"] == ["handler", "app", "pop", "push"]
 
 
 def test_a_language_without_a_catalogue_is_not_checked() -> None:
