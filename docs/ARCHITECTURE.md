@@ -15,7 +15,7 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **519** Python modules: 167 in the language packages, of which 125 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
+- **520** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
 - **86419** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21715, of which 12293 are functions, methods or classes
 - **355033** edges, test code included, by type:
   - calls: 196090
@@ -54,7 +54,7 @@ separate install:
 
 | Package | Role |
 |---------|------|
-| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 69 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 118 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
+| **hypergumbo-core** | IR types (`Symbol`, `Edge`, `Span`), CLI, analysis base classes, 70 linkers (Protocol / Bridge / Framework / Infrastructure — ADR-3bbb), 118 YAML pattern files, sketch/slice output, supply chain classification, symbol resolution, ranking |
 | **hypergumbo-lang-mainstream** | 38 analyzers for widely-used languages (Python, JS/TS, Java, Go, Rust, C/C++, Ruby, PHP, C#, Kotlin, Swift, Scala, etc.) |
 | **hypergumbo-lang-common** | 41 analyzers for domain-specific and functional languages (Haskell, Elixir, OCaml, Dart, Julia, CUDA, GraphQL, HCL, etc.) |
 | **hypergumbo-lang-extended1** | 41 analyzers for specialized languages (Zig, Odin, Solidity, Verilog, VHDL, Agda, Lean, Wolfram, etc.) |
@@ -85,7 +85,7 @@ Source files
   4. ENRICH    YAML patterns add meta.concepts (ADR-3aaa):
   │            12 files always loaded, 106 more when their framework
   │            is detected; route symbols materialized
-  5. LINK      69 linkers (P11 / B12 / F35 / I11) recover cross-file and
+  5. LINK      70 linkers (P11 / B12 / F36 / I11) recover cross-file and
   │            cross-language edges; synthetic identities reconciled;
   │            edges deduplicated
   6. CLASSIFY  fingerprints stamped; supply chain tier assigned per file;
@@ -1047,6 +1047,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 - **`hypergumbo_core.linkers.graphql_sdl`**: Infrastructure linker: GraphQL SDL embedded in host-language source.
 - **`hypergumbo_core.linkers.grpc`**: Framework linker: gRPC/Protobuf for detecting RPC communication pat...
 - **`hypergumbo_core.linkers.http`**: Protocol linker: HTTP client-server for detecting cross-language AP...
+- **`hypergumbo_core.linkers.in_process_client`**: Framework linker: a test client's request to the handler that answe...
 - **`hypergumbo_core.linkers.inheritance`**: Infrastructure linker: inheritance for creating extends/implements/...
 - **`hypergumbo_core.linkers.inherited_calls`**: Infrastructure linker: inherited-call resolution via ancestor walking.
 - **`hypergumbo_core.linkers.ipc`**: Protocol linker: IPC for detecting inter-process communication patt...

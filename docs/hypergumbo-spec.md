@@ -839,7 +839,7 @@ Public outputs are **compiled views** from this IR — the IR defines the canoni
 
 ## 7) Linkers
 
-Hypergumbo provides **best-effort edge recovery** for patterns that language analyzers cannot see statically. These are AST-based heuristics with string literal matching and metadata comparison, not type-resolved or dataflow analysis. Linkers fall into four subcategories per [ADR-3bbb](adr/3bbb-linker-subcategory-restoration.md): Protocol (framework-agnostic pattern matching), Bridge (language-pair-specific FFI conventions), Framework (framework-specific dispatch), and Infrastructure (graph-structural utilities). This section specifies three linkers in detail — JNI (Bridge), IPC (Protocol), HTTP client-server (Protocol); for the full catalog of 69 linkers grouped by subcategory, see [LINKERS.md](LINKERS.md).
+Hypergumbo provides **best-effort edge recovery** for patterns that language analyzers cannot see statically. These are AST-based heuristics with string literal matching and metadata comparison, not type-resolved or dataflow analysis. Linkers fall into four subcategories per [ADR-3bbb](adr/3bbb-linker-subcategory-restoration.md): Protocol (framework-agnostic pattern matching), Bridge (language-pair-specific FFI conventions), Framework (framework-specific dispatch), and Infrastructure (graph-structural utilities). This section specifies three linkers in detail — JNI (Bridge), IPC (Protocol), HTTP client-server (Protocol); for the full catalog of 70 linkers grouped by subcategory, see [LINKERS.md](LINKERS.md).
 
 **Inheritance-aware call resolution is a linker, not an analyzer job** ([ADR-0029](adr/0029-cross-language-inherited-call-linker.md)). Language analyzers MUST NOT walk ancestor chains themselves; they emit an unresolved edge carrying optional `Edge.meta` hints (`enclosing_class`, `receiver_type_hint`, `inherited_field_receiver`) and the Infrastructure linker `linkers/inherited_calls.py` walks the chain with per-language MRO rules. Centralizing it is what keeps the resolution semantics identical across languages instead of re-derived once per analyzer.
 
@@ -933,6 +933,10 @@ Per ADR-0023 / audit-findings 0002, all five patterns emit the same canonical ed
 **Confidence scoring** (see [§12](#12-confidence-scoring) for the full confidence model):
 * Literal URL match: 0.90
 * Variable/computed URL, or a method that was not read: 0.65
+
+### In-process test clients
+
+🟩 The in-process client linker (`linkers/in_process_client.py`) links a request a Python test client makes (`TestClient(app).post("/api/orders")`) to the handler that answers it, by a `calls` edge from the calling function with `meta["protocol"] = "http"`, so `test-coverage` and a reverse slice reach the test. The receiver's type decides (FastAPI / Starlette `TestClient`, Flask `test_client()`, the Django and DRF clients, an `httpx` client built with the app), never a variable's name, and the edge is made only when one endpoint of the tree has the method and path. Not read: a client held in a field (`self.client`), a prefix given at `include_router`, a URL from `reverse()` or `url_for()`.
 
 ### DI resolution linking
 

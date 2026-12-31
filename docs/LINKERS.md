@@ -42,6 +42,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | graphql_sdl | Infrastructure | GraphQL SDL embedded in `gql` tagged template literals → schema type / interface / field symbols, for the two linkers above. Emits no edges. |
 | grpc | Framework | Protobuf services, generated stubs, and servicer implementations across languages. Cross-language in use, but framework-specific by protocol. |
 | http | Protocol | `fetch()`, `axios`, `requests`, `http.Get`, `RestTemplate`, etc. HTTP client calls → server route handlers via URL pattern matching. |
+| in_process_client | Framework | A Python test client's request → the handler that answers it, as a direct `calls` edge: `TestClient(app).post("/orders")`, Flask `app.test_client()`, Django and DRF clients, an `httpx` client built with the app. Keyed on the receiver's type, never a variable's name; linked only when one endpoint has the method and path. |
 | inheritance | Infrastructure | `base_classes` analyzer metadata → `extends` / `implements` edges. Shared across all languages. |
 | inherited_calls | Infrastructure | Inheritance-aware call resolution: unresolved `field.method()` / `super().method()` / inherited-method call sites → the ancestor-defined target by walking the class's base chain (Java sites + Ruby `include`/`extend` mixins). |
 | ipc | Protocol | Electron `ipcRenderer` / `ipcMain`, Web Workers, `postMessage` patterns. Publisher → handler by channel name. |
@@ -88,7 +89,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | xpidl_interface | Framework | Gecko XPCOM: each method and attribute of an `.idl` interface → the C++ methods (`GetFoo` / `SetFoo` for an attribute) of every class deriving from it, via `dispatches_to`. |
 | yjs_crdt | Framework | Yjs shared-type reactive data flow — writers → observers via `crdt_publishes` edges. |
 
-**Count:** 69 linkers — Protocol 11, Bridge 12, Framework 35, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
+**Count:** 70 linkers — Protocol 11, Bridge 12, Framework 36, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
 
 Subcategory assignments above are the initial baseline per ADR-3bbb Appendix B; borderline cases (e.g., `grpc` is framework-specific in protocol but cross-language in use) are documented in that ADR's appendix and will be refined as the subcategory vocabulary matures.
 

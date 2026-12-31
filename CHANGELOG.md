@@ -18,6 +18,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 
 ### Added
 
+- **A test that calls the app through its test client is linked to the handler** (`TestClient(app).post("/orders")`, Flask, Django, `httpx`), so `test-coverage` and reverse slices see it.
 - **Reading the host's locale is a finding in JavaScript.** Constructing an `Intl` formatter (`new Intl.NumberFormat()`) or calling `Intl.DateTimeFormat()` is a `host_info_read`.
 - **A JavaScript construction through a global is in the map** (`new window.WebSocket(url)`). It was missing.
 - **51 more JavaScript names are read in full**, among them `URL`, `AbortController`, `Event`, `Storage` and `TextDecoder`: a call on one no longer withholds `verify-claims`' all-clear, and one on a value typed `Storage` is reported as a browser-storage read or write. The [survey](docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md) lists the 32 still withheld, and why.
