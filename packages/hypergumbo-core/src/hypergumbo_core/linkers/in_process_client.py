@@ -70,11 +70,8 @@ from __future__ import annotations
 import ast
 import re
 import time
-import warnings
 from collections import defaultdict
-from dataclasses import dataclass, field
-from pathlib import Path, PurePath
-from typing import Iterator
+from pathlib import PurePath
 
 from .. import resolved_by
 from ..ir import (
@@ -88,16 +85,20 @@ from ..ir import (
 )
 from ..pass_silence import silence_reason_for_candidates
 from ..routes import is_route
+from ._client_source import (
+    HTTPX_TYPES,
+    ClientSource,
+    FunctionNode,
+    own_nodes,
+    parse_client_source,
+    values_bound_to,
+)
 from ._concept_utils import has_concept
-from ._name_args import ConstantResolver
-from ._text_filters import read_source_bytes
 from .http import _extract_path_from_url, _only_endpoint_of, _route_table
 from .method_call_recovery import parse_unresolved_name
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
 PASS_ID = make_pass_id("in-process-client-linker")
-
-_FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
 _VERBS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
 
@@ -111,19 +112,14 @@ _CLIENT_TYPES = frozenset({
     "rest_framework.test.APIClient",
 })
 
-#: ... and the ones whose instances do when they are built with it.
-_HTTPX_TYPES = frozenset({"httpx.Client", "httpx.AsyncClient"})
-_APP_TRANSPORTS = frozenset({"ASGITransport", "WSGITransport"})
-
 #: The method of a Flask or Quart application that makes its client.
 _CLIENT_FACTORY = "test_client"
 
 _CLIENT_MODULES = frozenset(
-    name.rpartition(".")[0] for name in _CLIENT_TYPES | _HTTPX_TYPES)
+    name.rpartition(".")[0] for name in _CLIENT_TYPES | HTTPX_TYPES)
 
-#: A part of a URL that is not known, and one that does not start its segment:
-#: it may carry a query string (``f"/orders{query}"``).
-_UNKNOWN = "{}"
+#: A part of a URL that is not known (``UNKNOWN_PART``) and does not start its
+#: segment: it may carry a query string (``f"/orders{query}"``).
 _UNKNOWN_INSIDE_A_SEGMENT = re.compile(r"[^/]\{\}")
 
 #: A route nothing literal of which says that it answers a request: a router's
@@ -135,114 +131,17 @@ _STARTS_WITH_A_PARAMETER = re.compile(r"/?[<{:]")
 _CONFIDENCE = 0.9
 
 
-@dataclass
-class _Source:
-    """What the pass reads in one caller's file."""
-
-    constants: ConstantResolver
-    #: Every method call, by the position of the method's name
-    #: (``callee_token``): the call and its receiver.
-    calls: dict[tuple[int, int], tuple[ast.Call, ast.expr]] = field(default_factory=dict)
-    #: Every function, by the line of its ``def``.
-    functions: dict[int, _FunctionNode] = field(default_factory=dict)
-    #: The dotted name each import binds a local one to.
-    imported: dict[str, str] = field(default_factory=dict)
-    #: Every name an import binds, a relative one too; ``*`` for a star import.
-    import_names: set[str] = field(default_factory=set)
-    #: What each module-level name is assigned, one entry an assignment.
-    module_values: dict[str, list[ast.expr]] = field(default_factory=dict)
-    #: The names assigned a transport that runs an application.
-    app_transports: set[str] = field(default_factory=set)
-    #: For each ``httpx`` client built in the file: whether it runs one.
-    httpx_clients: list[bool] = field(default_factory=list)
-
-    def dotted(self, node: ast.expr) -> str:
-        """The imported thing an expression names (``httpx.Client``), or ``""``."""
-        if isinstance(node, ast.Name):
-            return self.imported.get(node.id, "")
-        if isinstance(node, ast.Attribute):
-            owner = self.dotted(node.value)
-            return f"{owner}.{node.attr}" if owner else ""
-        return ""
-
-    def maker(self, receiver: ast.expr, short_name: str) -> str:
-        """The dotted name of the callable whose result a module-level name
-        holds, given its short one; ``""`` when the name is assigned more than
-        once, or by another callable."""
-        values = self.module_values.get(receiver.id, []) if isinstance(receiver, ast.Name) else []
-        if len(values) != 1 or not isinstance(values[0], ast.Call):
-            return ""
-        made_by = values[0].func
-        stated = made_by.attr if isinstance(made_by, ast.Attribute) else getattr(made_by, "id", "")
-        return self.dotted(made_by) if stated == short_name else ""
-
-    def is_app_transport(self, node: ast.expr) -> bool:
-        if isinstance(node, ast.Name):
-            return node.id in self.app_transports
-        return (isinstance(node, ast.Call)
-                and self.dotted(node.func).rpartition(".")[2] in _APP_TRANSPORTS)
-
-    def runs_an_app(self, client: ast.Call) -> bool:
-        """Whether an ``httpx`` client is built with an application to call."""
-        return any(
-            keyword.arg == "app"
-            or (keyword.arg == "transport" and self.is_app_transport(keyword.value))
-            for keyword in client.keywords
-        )
-
-    def text(self, node: ast.expr) -> str:
-        """The string an expression makes, ``{}`` for each part not known."""
-        if isinstance(node, ast.Constant):
-            return str(node.value)
-        if isinstance(node, ast.Name):
-            return self.constants.resolve(node.id) or _UNKNOWN
-        if isinstance(node, ast.FormattedValue):
-            return self.text(node.value)
-        if isinstance(node, ast.JoinedStr):
-            return "".join(self.text(part) for part in node.values)
-        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-            return self.text(node.left) + self.text(node.right)
-        return _UNKNOWN
-
-    def requested_path(self, call: ast.Call) -> str | None:
-        """The path a request names, or ``None`` when it is not read."""
-        urls = call.args[:1] or [
-            keyword.value for keyword in call.keywords if keyword.arg in ("url", "path")]
-        path = _extract_path_from_url(self.text(urls[0])) if urls else None
-        if not path or not path.startswith("/") or _UNKNOWN_INSIDE_A_SEGMENT.search(path):
-            return None
-        return path
+def _requested_path(source: ClientSource, call: ast.Call) -> str | None:
+    """The path a request names, or ``None`` when it is not read."""
+    urls = call.args[:1] or [
+        keyword.value for keyword in call.keywords if keyword.arg in ("url", "path")]
+    path = _extract_path_from_url(source.text(urls[0])) if urls else None
+    if not path or not path.startswith("/") or _UNKNOWN_INSIDE_A_SEGMENT.search(path):
+        return None
+    return path
 
 
-def _own_nodes(function: _FunctionNode) -> Iterator[ast.AST]:
-    """Every node of a function's body that is not in a function or class
-    nested in it."""
-    waiting: list[ast.AST] = list(function.body)
-    while waiting:
-        node = waiting.pop()
-        yield node
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            waiting.extend(ast.iter_child_nodes(node))
-
-
-def _values_bound_to(name: str, function: _FunctionNode) -> list[ast.expr | None]:
-    """What the function binds ``name`` to, one entry a binding: the value of a
-    plain assignment or of a ``with``, ``None`` for any other form."""
-    known: dict[ast.AST, ast.expr] = {}
-    for node in _own_nodes(function):
-        if isinstance(node, ast.Assign):
-            known.update((target, node.value) for target in node.targets)
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            known[node.target] = node.value
-        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
-            known[node.optional_vars] = node.context_expr
-    return [
-        known.get(node) for node in _own_nodes(function)
-        if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)
-    ]
-
-
-def _is_given(name: str, function: _FunctionNode) -> bool:
+def _is_given(name: str, function: FunctionNode) -> bool:
     """Whether pytest gives the function a fixture under ``name``: a parameter
     no ``parametrize`` names."""
     args = function.args
@@ -269,58 +168,12 @@ def _class_of(symbol: Symbol) -> str:
     return symbol.name.rpartition(".")[0]
 
 
-def _parse_client_source(path: Path) -> _Source | None:
-    """The file's :class:`_Source`; ``None`` when it cannot be read or parsed."""
-    try:
-        data = read_source_bytes(path)
-        with warnings.catch_warnings():
-            # The scanned code's own (an invalid escape), not this tool's.
-            warnings.simplefilter("ignore", SyntaxWarning)
-            tree = ast.parse(data)
-    except (OSError, SyntaxError, ValueError):
-        return None
-    source = _Source(ConstantResolver(data.decode("utf-8", "ignore"), "python"))
-    nodes = list(ast.walk(tree))
-    for statement in tree.body:
-        if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
-            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    source.module_values.setdefault(target.id, []).append(statement.value)
-    for node in nodes:
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            source.import_names.update(alias.asname or alias.name for alias in node.names)
-        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            for alias in node.names:
-                source.imported[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                top = alias.name.partition(".")[0]
-                source.imported[alias.asname or top] = alias.name if alias.asname else top
-    for node in nodes:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            source.functions[node.lineno] = node
-        elif isinstance(node, ast.Assign) and source.is_app_transport(node.value):
-            source.app_transports.update(
-                target.id for target in node.targets if isinstance(target, ast.Name))
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            name = node.func
-            source.calls[
-                (name.end_lineno or 0, (name.end_col_offset or 0) - len(name.attr.encode()))
-            ] = (node, name.value)
-    source.httpx_clients = [
-        source.runs_an_app(node) for node in nodes
-        if isinstance(node, ast.Call) and source.dotted(node.func) in _HTTPX_TYPES
-    ]
-    return source
-
-
 class _Tree:
     """The graph's side of the rule: its callers, clients and handlers."""
 
     def __init__(self, ctx: LinkerContext) -> None:
         self._root = ctx.repo_root
-        self._sources: dict[str, _Source | None] = {}
+        self._sources: dict[str, ClientSource | None] = {}
         self.by_id: dict[str, Symbol] = {symbol.id: symbol for symbol in ctx.symbols}
         # In process: a Python client reaches the routes of Python code.
         self.routes = [
@@ -363,13 +216,13 @@ class _Tree:
             elif meta.get("dispatch_kind") == "route" and not meta.get("disambiguation_fallback"):
                 self._below[edge.src].add(edge.dst)
 
-    def parsed_caller_file(self, path: str) -> _Source | None:
-        """The file's :class:`_Source`, read once."""
+    def parsed_caller_file(self, path: str) -> ClientSource | None:
+        """The file's :class:`ClientSource`, read once."""
         if path not in self._sources:
-            self._sources[path] = _parse_client_source(self._root / path)
+            self._sources[path] = parse_client_source(self._root / path)
         return self._sources[path]
 
-    def _code_of(self, symbol: Symbol) -> tuple[_Source | None, _FunctionNode | None]:
+    def _code_of(self, symbol: Symbol) -> tuple[ClientSource | None, FunctionNode | None]:
         source = self.parsed_caller_file(symbol.path)
         line = symbol.span.start_line if symbol.span else 0
         return source, source.functions.get(line) if source else None
@@ -382,16 +235,16 @@ class _Tree:
             return self.makes_flask_clients
         if made_by and caller.path in self._importers:
             return True
-        return target_module_slot(stub.dst, stub.dst_ref) in _CLIENT_TYPES | _HTTPX_TYPES
+        return target_module_slot(stub.dst, stub.dst_ref) in _CLIENT_TYPES | HTTPX_TYPES
 
-    def is_client(self, stub: Edge, source: _Source, receiver: ast.expr) -> bool:
+    def is_client(self, stub: Edge, source: ClientSource, receiver: ast.expr) -> bool:
         """Whether a receiver that may be one runs the application."""
         made_by = (stub.meta or {}).get("receiver_produced_by")
         if made_by == _CLIENT_FACTORY:
             return True
         kind = (source.maker(receiver, str(made_by)) if made_by
                 else target_module_slot(stub.dst, stub.dst_ref))
-        if kind in _HTTPX_TYPES:
+        if kind in HTTPX_TYPES:
             return bool(source.httpx_clients) and all(source.httpx_clients)
         return kind in _CLIENT_TYPES
 
@@ -409,7 +262,7 @@ class _Tree:
         _source, function = self._code_of(taker)
         if (
             function is None or not isinstance(receiver, ast.Name)
-            or not _is_given(receiver.id, function) or _values_bound_to(receiver.id, function)
+            or not _is_given(receiver.id, function) or values_bound_to(receiver.id, function)
         ):
             return False
         name, owner = receiver.id, _class_of(taker)
@@ -447,14 +300,14 @@ class _Tree:
         if source is None or function is None:
             return False
         given = [
-            node.value for node in _own_nodes(function)
+            node.value for node in own_nodes(function)
             if isinstance(node, (ast.Return, ast.Yield)) and node.value is not None
         ]
         if len(given) != 1:
             return False
         value: ast.expr | None = given[0]
         if isinstance(value, ast.Name):
-            bound = _values_bound_to(value.id, function)
+            bound = values_bound_to(value.id, function)
             if not bound:
                 return self.is_given_client(fixture, value)
             value = bound[0] if len(bound) == 1 else None
@@ -463,7 +316,7 @@ class _Tree:
         if isinstance(value.func, ast.Attribute) and value.func.attr == _CLIENT_FACTORY:
             return self.makes_flask_clients
         made = source.dotted(value.func)
-        return made in _CLIENT_TYPES or (made in _HTTPX_TYPES and source.runs_an_app(value))
+        return made in _CLIENT_TYPES or (made in HTTPX_TYPES and source.runs_an_app(value))
 
     def handler(self, path: str, verb: str) -> Symbol | None:
         """The one function or method that answers a request, or ``None``."""
@@ -522,7 +375,7 @@ def link_requests(ctx: LinkerContext, run: AnalysisRun) -> list[Edge]:
             ):
                 continue
             requests.append(call)
-            path = source.requested_path(call)
+            path = _requested_path(source, call)
             handler = tree.handler(path, parse_unresolved_name(stub.dst) or "") if path else None
             if handler is None:
                 continue

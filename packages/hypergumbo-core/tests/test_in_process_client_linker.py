@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/in_process_client.py
+# covers: packages/hypergumbo-core/src/hypergumbo_core/linkers/_client_source.py
 """A test that calls the app through its test client is linked to the handler.
 
 ``client = TestClient(app); client.post("/api/orders")`` gave no edge: the
@@ -25,11 +26,8 @@ from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers import http
-from hypergumbo_core.linkers.in_process_client import (
-    PASS_ID,
-    _parse_client_source,
-    link_in_process_client,
-)
+from hypergumbo_core.linkers._client_source import parse_client_source
+from hypergumbo_core.linkers.in_process_client import PASS_ID, link_in_process_client
 from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.pass_silence import CANDIDATES_UNRESOLVED
 from hypergumbo_core.reach_by_tests import tests_reaching as reached_by_tests
@@ -902,7 +900,7 @@ def test_a_scanned_files_syntax_warning_is_not_ours_to_print(tmp_path: Path) -> 
     (tmp_path / "a.py").write_text('x = "\\d"\n')
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert _parse_client_source(tmp_path / "a.py") is not None
+        assert parse_client_source(tmp_path / "a.py") is not None
 
 
 def test_a_route_is_compiled_once(monkeypatch: pytest.MonkeyPatch) -> None:
