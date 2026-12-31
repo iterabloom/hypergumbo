@@ -1,0 +1,21 @@
+- op: create  # 4fa8
+  at: '2026-12-31T06:28:55Z'  # 4fa8
+  by: agent  # 4fa8
+  actor: jgstern_agent  # 4fa8
+  clock: 1  # 4fa8
+  nonce: 4fa8  # 4fa8
+  data:  # 4fa8
+    kind: work_item  # 4fa8
+    title: "htrac sync stages no op, and reports a merged sync, in a repository with one of the two ops directories"  # 4fa8
+    status: todo_soft  # 4fa8
+    priority: 2  # 4fa8
+    parent:  # 4fa8
+    tags:  # 4fa8
+    - tracker  # 4fa8
+    - sync  # 4fa8
+    isbefore: []  # 4fa8
+    duplicate_of: []  # 4fa8
+    not_duplicate_of: []  # 4fa8
+    pr_ref:  # 4fa8
+    description: "In a repository that has one of the two ops directories and not the other, `htrac sync` stages no op and still reports a merged sync.\n\nREPRO (git alone, any empty repository):\n  mkdir -p .agent/tracker/.ops && echo one > .agent/tracker/.ops/.WI-a.ops\n  git add --ignore-removal -- .agent/tracker/.ops/ .agent/tracker-workspace/.ops/\n  -> fatal: pathspec '.agent/tracker-workspace/.ops/' did not match any files ; exit 128 ; nothing staged\nThrough sync: `_stage_tracker_ops_additive` runs exactly that command with check=False and ignores the exit code, so the temporary index stays the base's tree. `do_sync` then commits that tree, pushes it, opens a pull request with no change in it, merges it, and reports \"synced N file(s)\". The ops stay pending locally and the next sync does the same.\n\nMECHANISM: a git command given BOTH ops directories as pathspecs refuses the whole command when one of them matches nothing. Members found in packages/hypergumbo-tracker/src/hypergumbo_tracker/sync.py:\n  1. `_stage_tracker_ops_additive`: `git add --ignore-removal -- <both>` (stages neither directory).\n  2. the post-merge cleanup in `do_sync`: `git checkout HEAD -- <both>` (resets neither, when one directory holds nothing HEAD knows; the fast-forward that follows is then refused over the modified op-logs, and the checkout stays behind). Seen as the log line \"checkout HEAD failed during cleanup: error: pathspec ... did not match any file(s) known to git\".\nChecked and not affected (they tolerate a pathspec that matches nothing): `git status --porcelain -- <both>`, `git ls-files --others -- <both>`, `git diff --numstat ... -- <both>`.\nNot checked: other modules of the tracker that name both directories (store.py, journal.py, git_hooks.py), and the shell scripts.\n\nWHY IT DOES NOT SHOW IN THIS REPOSITORY: both directories exist here and both hold tracked files.\n\nWHAT IS ALREADY IN PLACE: on the path for a remote that merges what is pushed to it (added with step 5's third pull request), a staging failure ends the sync with \"the ops could not be staged: <git's words>\" instead of being taken for \"the remote holds these ops already\" (tests: TestACommitThatCannotBeBuilt in packages/hypergumbo-tracker/tests/test_sync_push_backend.py). The forge paths are unchanged and still report success.\n\nWHY IT WAS NOT FIXED THERE: naming only the directories that exist changes the sequence of git calls that about 25 tests of `do_sync` pin one for one, and the cleanup needs one checkout per directory. That is its own change.\n\nCLOSE WHEN: in a repository with only `.agent/tracker/.ops/` (and, separately, only `.agent/tracker-workspace/.ops/`), a sync through a forge stand-in commits the op-log (the merged commit's diff names it), and after the merge the checkout is at the merged commit with `git status --porcelain -- <ops dirs>` empty; and the two members above no longer name a directory that is absent or holds nothing HEAD knows."  # 4fa8
+    fields: {}  # 4fa8
