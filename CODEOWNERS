@@ -44,6 +44,11 @@
 /scripts/lib/autopr-gate.sh    @josh-iterabloom
 /scripts/lib/forge-remote.sh   @josh-iterabloom
 
+# --- The self-hosted gate: the hooks, the worker, the runner and the publish job.
+# --- They are what holds a governance change for the owner, so a change to
+# --- them is one.
+/scripts/homelab/              @josh-iterabloom
+
 # --- CI definitions: a pull request must not change the checks that judge it ---
 /.woodpecker/                  @josh-iterabloom
 /.github/workflows/            @josh-iterabloom

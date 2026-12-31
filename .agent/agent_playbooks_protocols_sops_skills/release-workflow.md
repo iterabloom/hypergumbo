@@ -13,10 +13,30 @@ Releases use a two-step workflow that separates agent preparation from human aut
 # 2. Updates CHANGELOG.md ([Unreleased] → [0.8.0])
 # 3. Commits: "chore: release 0.8.0"
 # 4. Runs ./scripts/release-check (all validations)
-# 5. Pushes to dev
+# 5. Merges the release commit into dev (auto-pr)
 # 6. Creates PR: dev → main
 # 7. Outputs handoff instructions
 ```
+
+**In a checkout whose `origin` is not GitHub's** (the merging-through-origin playbook), `dev`
+merges at `origin` first and reaches GitHub some minutes later, while `main`, the tags and the
+pull request to `main` are GitHub's. `prepare-release` handles the gap itself:
+
+- It refuses to start unless GitHub's `dev` is `origin`'s `dev`, commit for commit, and prints
+  both commits when it is not. Wait for the publish (the session-start line says when it is
+  blocked) and run it again.
+- Step 5 merges the release commit through `origin` like any change.
+- It then waits, up to `RELEASE_SYNC_WAIT` seconds (900), until GitHub's `dev` holds that
+  commit, and only then opens the pull request. If the wait runs out, no pull request is
+  opened: the release commit is merged and not yet published. Continue **on `dev`** with
+  `./scripts/prepare-release VERSION --resume` (give `--tracker` as the first run did), which
+  goes straight to the wait.
+- The pull request's head commit already carries the green status posted when it was
+  published, so GitHub can show the required check as passed before the CI server's own run
+  of the pull request has ended. Wait for that run before merging.
+- `tag-release` reads `main` from GitHub and pushes the tag there. Its last step sends the
+  merge of `main` into `dev` to `origin` as a branch through `auto-pr`; that branch holds a
+  merge commit and is never rebased.
 
 **When a release check fails (step 4 above).** The release commit exists by then, on the
 local branch `release/vVERSION`, and nothing is pushed. Fix what the check found, amend the
@@ -84,6 +104,5 @@ the agent seat; step 4 warns whenever either variable is set. This repo's own
 | `./scripts/prepare-release VERSION` | Agent | Prepare everything, create PR |
 | `./scripts/prepare-release VERSION --resume` | Agent | Continue at the checks after a fix is amended into the release commit |
 | `./scripts/tag-release VERSION` | Human | Sign and push tag after PR merge |
-| `./scripts/release VERSION` | Either | Legacy single-step (detects protection) |
 | `./scripts/release-check` | Either | Validate release readiness |
 | `./scripts/bump-version VERSION` | Either | Just bump version (part of prepare-release) |

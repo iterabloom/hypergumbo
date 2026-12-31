@@ -38,7 +38,6 @@ Three kinds of test, because each catches what the others cannot:
 # covers: scripts/auto-pr
 # covers: scripts/contribute
 # covers: scripts/ci-debug
-# covers: scripts/release
 # covers: packages/hypergumbo-tracker/src/hypergumbo_tracker/sync.py
 from __future__ import annotations
 
@@ -223,7 +222,7 @@ def _hits(pattern: re.Pattern[str]) -> list[str]:
 class TestNoOldSpellingAnywhere:
     def test_the_scan_reads_the_files_it_is_about(self) -> None:
         names = {str(p.relative_to(REPO_ROOT)) for p in _scanned_files()}
-        for needed in ("scripts/auto-pr", "scripts/contribute", "scripts/ci-debug", "scripts/release",
+        for needed in ("scripts/auto-pr", "scripts/contribute", "scripts/ci-debug",
                        "scripts/lib/forgejo-api.sh", "scripts/lib/github-api.sh",
                        "packages/hypergumbo-tracker/src/hypergumbo_tracker/sync.py"):
             assert needed in names, needed

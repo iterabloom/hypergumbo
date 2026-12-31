@@ -352,7 +352,7 @@ class TestSentinelOverwrite:
 
 class TestAlreadyMergedDetection:
     """auto-pr must detect Forgejo's 'same as old commit' rejection,
-    look up the merged PR, and clean up locally without queueing a vPR.
+    look up the merged PR, and clean up locally without opening a second one.
 
     Because the rejection requires actually contacting Forgejo with a
     valid refs/for/ push, we use the AUTO_PR_SIMULATE_ALREADY_MERGED

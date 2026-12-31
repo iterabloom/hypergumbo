@@ -370,7 +370,7 @@ The `scripts/auto-pr` script automates the entire PR lifecycle: push, CI polling
 4. **Merge** — Uses GitHub's **rebase merge** by default (keeps each commit's message, body and DCO sign-off)
 5. **Cleanup** — Switches back to `dev`, pulls, and deletes the local feature branch
 
-If the remote is unavailable (503 errors, network issues), the PR is **queued locally** and can be pushed later with `./scripts/auto-pr flush`.
+If the remote is unavailable (503 errors, network issues), the run fails and says so. Nothing is queued: your commits are on your local branch, and you run `./scripts/auto-pr` again when the remote is back.
 
 ### Merge Strategy
 
@@ -450,9 +450,6 @@ If a token ever lands in a transcript or log, rotate it: see [docs/sops/TOKEN_RO
 # Force squash merge (emergency only - use only if the normal merge and rebasing both fail)
 ./scripts/auto-pr --squash
 
-# Queue management (when remote is unavailable)
-./scripts/auto-pr list    # Show queued PRs
-./scripts/auto-pr flush   # Push queued PRs when remote is back
 ./scripts/auto-pr --help  # Show all options
 ```
 
@@ -485,18 +482,13 @@ git add . && git commit -s -m "feat: my change"
 # 5. Script handles everything, you end up back on dev with changes merged
 ```
 
-### Offline Resilience (vPR Queue)
+### When GitHub is unavailable
 
-When GitHub is unavailable, `auto-pr` automatically:
-1. Retries up to 3 times with 10-second delays
-2. If still failing, queues as a **vPR (virtual PR)** in `.git/PR_QUEUE`
-3. Exits cleanly so you can continue working
-
-**vPR workflow:**
-- vPRs form a linear chain (each branches from the previous)
-- To add more changes: `git checkout -b new-branch $(./scripts/auto-pr status | grep tip | awk '{print $3}')`
-- When GitHub is back: `./scripts/auto-pr flush`
-- Flush pushes ALL vPRs as a **single atomic PR** (individual commits preserved)
+`auto-pr` fails with exit 1 and `Nothing is queued`. Your commits stay on your local branch;
+run it again when GitHub answers. (Older versions kept such a pull request in a local queue,
+`.git/PR_QUEUE`, with `auto-pr list` and `auto-pr flush`. That queue is gone. If the file is
+still in your clone, `auto-pr` stops and lists the branches it names: check out the last one,
+delete the file, and run `auto-pr` there.)
 
 ### Troubleshooting
 
@@ -507,7 +499,7 @@ When GitHub is unavailable, `auto-pr` automatically:
 | `Could not find open PR` | API timing issue | Wait and retry, or check the PR on GitHub |
 | `CI Failed` | Tests/linting failed | Fix issues, amend commit, re-run |
 | `Merge failed` | Conflicts or permissions | Check the PR on GitHub for details |
-| `PR queued locally` | Remote unavailable | Run `./scripts/auto-pr flush` when remote is back |
+| `Nothing is queued` | Remote unavailable | Run `./scripts/auto-pr` again when the remote is back |
 
 ---
 

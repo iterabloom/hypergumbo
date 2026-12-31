@@ -37,7 +37,6 @@ marked block, and the block is run.
 # covers: scripts/verify-tracker-pr
 # covers: scripts/prepare-release
 # covers: scripts/tag-release
-# covers: scripts/release
 
 from __future__ import annotations
 
@@ -382,7 +381,6 @@ class TestNoScriptChoosesAnotherForge:
         "contribute",
         "prepare-release",
         "tag-release",
-        "release",
         "list-my-prs",
         "verify-tracker-pr",
     ]

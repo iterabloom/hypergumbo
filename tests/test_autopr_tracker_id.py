@@ -411,7 +411,6 @@ def _build_merged_repo(tmp_path: Path, *, collide: bool = False) -> Path:
     if collide:
         (repo / "ops.txt").write_text("C\n")
     (repo / ".git" / "PR_PENDING").write_text("123\n")
-    (repo / ".git" / "PR_QUEUE").write_text('{"branch": "feat/x"}\n')
     return repo
 
 

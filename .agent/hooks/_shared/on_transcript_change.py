@@ -382,7 +382,7 @@ PLAYBOOKS = [
     ("pre-work-playbook",
      ".agent/agent_playbooks_protocols_sops_skills/pre-work-playbook.md",
      "Checklist before starting any new feature: verify no auto-pr is in flight "
-     "(PR_PENDING gate), flush queued vPRs if remote is available, sync dev and main "
+     "(PR_PENDING gate), sync dev and main "
      "branches, review the spec and changelog for current progress, then create a feature "
      "branch with the naming convention author/[feat|fix|docs|refactor]/description."),
     ("recover-state-playbook",
@@ -411,18 +411,29 @@ PLAYBOOKS = [
      "100% coverage (pytest -n auto --cov-fail-under=100), update CHANGELOG.md and spec "
      "status indicators if feature status changed, check tracker for open items if fixing "
      "a bakeoff signal, then commit with sign-off (git commit -s)."),
-    ("vpr-usage",
-     ".agent/agent_playbooks_protocols_sops_skills/vpr-usage.md",
-     "When the remote is unavailable, auto-pr queues virtual PRs (vPRs) in .git/PR_QUEUE. "
-     "vPRs form a linear chain; flush pushes all as a single atomic PR. Commands: auto-pr "
-     "list (show queue), auto-pr status (queue state and next steps), auto-pr flush (push "
-     "all). To add changes while queue is non-empty, branch from the queue tip."),
+    ("merging-through-origin",
+     ".agent/agent_playbooks_protocols_sops_skills/merging-through-origin-playbook.md",
+     "In a checkout whose origin is not GitHub's and which names GitHub with a remote called "
+     "github, auto-pr opens no pull request and polls no CI: it pushes the branch to origin, "
+     "whose worker tests it and moves dev on green, and waits for the worker's result. A "
+     "moved trunk is rebased and retried by the run itself; a red is ci_failed; a change to "
+     "a path CODEOWNERS gives an owner is held at origin until the owner approves it there, "
+     "with or without --gov (which only adds a draft pull request on GitHub to read), and "
+     "the run ends governance_pending with PR_PENDING kept as gate-held:<branch>; running "
+     "auto-pr on the branch again finishes it, and gov-cleanup <branch> ends one that will "
+     "not merge. Nothing is queued locally: the offline queue (.git/PR_QUEUE, auto-pr "
+     "list/status/flush) is gone, and origin out of reach fails the run with the commits "
+     "left on the local branch. A job at origin publishes dev to GitHub; the session-start "
+     "line says when it is behind or blocked."),
     ("release-workflow",
      ".agent/agent_playbooks_protocols_sops_skills/release-workflow.md",
      "Two-step release workflow: agent runs prepare-release VERSION (bumps version, updates "
      "changelog, runs release-check, creates dev-to-main PR). Human then merges the PR and "
      "runs tag-release VERSION to create a GPG-signed tag and push it, triggering the "
-     "release CI workflow. Separation ensures branch protection and human authorization."),
+     "release CI workflow. Separation ensures branch protection and human authorization. "
+     "In a checkout whose origin is not GitHub's, prepare-release starts only when GitHub's "
+     "dev is origin's dev, and waits for the release commit to be published before it opens "
+     "the pull request; a wait that runs out is continued on dev with --resume."),
     ("ci-debug-protocol",
      ".agent/agent_playbooks_protocols_sops_skills/ci-debug-protocol.md",
      "When CI fails but tests pass locally, use ci-debug runs/status/analyze-deps. Four CI "
@@ -430,8 +441,8 @@ PLAYBOOKS = [
      ".woodpecker/nightly.yml (multi-Python matrix + integration tests), all on Woodpecker, and .github/workflows/release.yml (on tag push) on GitHub Actions. Common root "
      "causes: missing pyproject.toml dependencies, version mismatches, platform differences. "
      "Never use pytest.skip() to hide failures. Also covers `auto-pr` exit-code recovery — "
-     "when ./scripts/auto-pr exits non-zero, recover by code: Exit 0 (success — PR merged "
-     "or vPR queued; flush vPR with ./scripts/auto-pr flush when remote returns), Exit 1 "
+     "when ./scripts/auto-pr exits non-zero, recover by code: Exit 0 (success — merged, "
+     "or left for the owner; nothing is ever queued locally), Exit 1 "
      "(failure — diagnose with ./scripts/ci-debug status, fix, then re-run auto-pr or "
      "./scripts/merge-pr <PR_NUM> --wait-for-ci), Exit 2 (timeout — try ./scripts/merge-pr "
      "<PR_NUM> --wait-for-ci --timeout 3600, or merge-pr <PR_NUM> if CI already passed; if "

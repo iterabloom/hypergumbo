@@ -269,15 +269,16 @@ it is neither. Note that `GH_TOKEN` / `GITHUB_TOKEN` in the environment override
 push as the agent; the step warns when either is set. (`HG_GITHUB_TOKEN`, this
 repo's own variable, is not one `gh` reads and is not affected.)
 
-### Alternative: Direct Release (No Branch Protection)
+### From a checkout whose origin is not GitHub's
 
-If your repository doesn't have branch protection on main:
-
-```bash
-./scripts/release 0.8.0
-```
-
-This script will detect if main is protected and suggest the agent+human workflow if needed.
+Where a checkout merges through an `origin` that tests before it merges and names GitHub
+with a remote called `github`, `dev` reaches GitHub some minutes after it merges. The same
+two scripts are run, and `prepare-release` handles the gap: it starts only when GitHub's
+`dev` is `origin`'s `dev`, merges the release commit through `origin`, and opens the pull
+request to `main` only once that commit has been published. If its wait runs out, continue
+on `dev` with `./scripts/prepare-release VERSION --resume`. `tag-release` reads `main` from
+GitHub and ends by sending the merge of `main` into `dev` to `origin` as a branch. The
+agent's playbook (`release-workflow.md`) has the detail.
 
 ### Manual Dispatch (for testing)
 
@@ -310,7 +311,6 @@ curl -X POST \
 |--------|----------|---------|
 | `./scripts/prepare-release VERSION [--tracker TV]` | Agent | Full preparation: bump, changelog, validate, PR |
 | `./scripts/tag-release VERSION` | Human | Create signed tag after PR merge |
-| `./scripts/release VERSION` | Either | Legacy single-step (detects branch protection) |
 | `./scripts/release-check` | Either | Validate release readiness (standalone) |
 | `./scripts/bump-version VERSION [--tracker TV]` | Either | Just bump version (used by prepare-release) |
 

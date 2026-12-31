@@ -36,7 +36,6 @@ The tests run the real scripts as subprocesses behind the harness's fake
 # covers: scripts/prepare-release
 # covers: scripts/tag-release
 # covers: scripts/release-check
-# covers: scripts/release
 
 from __future__ import annotations
 
@@ -521,19 +520,11 @@ class TestReleaseCheckComparesWithTheRightRemote:
 
 # ── scripts/release: the old one-step release ───────────────────────────────
 
-class TestTheOldReleaseScriptRefuses:
-    @pytest.mark.parametrize("argv", [(), ("1.2.3",), ("--dry-run", "1.2.3"), ("--help",)])
-    def test_it_does_nothing_and_says_what_to_run(self, tmp_path: Path, argv: tuple[str, ...]) -> None:
-        repo = _repo(tmp_path, GITHUB, None)
-        bindir, git_log = _recording_git(tmp_path)
-        res, logs = run_script("release", repo, argv, bindir=bindir,
-                               env=dict(_CREDENTIALS, GIT_LOG=str(git_log)))
-        out = res.stdout + res.stderr
-        assert res.returncode == 1, out
-        assert "prepare-release" in out and "tag-release" in out
-        assert _git_commands(git_log) == [] and calls(logs["curl"]) == []
-
-    def test_it_holds_no_push(self) -> None:
-        code = "\n".join(ln for ln in (SCRIPTS / "release").read_text().splitlines()
-                         if not ln.lstrip().startswith("#"))
-        assert "git push" not in code and "git pull" not in code
+def test_the_old_one_step_release_script_is_gone() -> None:
+    """It pushed main, the tag and dev directly. ``prepare-release`` and
+    ``tag-release`` replace it, and no script, playbook or SOP names it."""
+    assert not (SCRIPTS / "release").exists()
+    for path in ("AGENTS.md", "docs/sops/RELEASE_SOP.md",
+                 ".agent/agent_playbooks_protocols_sops_skills/release-workflow.md"):
+        text = (SCRIPTS.parent / path).read_text()
+        assert not re.search(r"scripts/release(?![-\w/*])", text), path
