@@ -150,3 +150,23 @@ def test_a_backtick_quoted_attribute_names_the_member_it_quotes() -> None:
                   property_field_names=("@template_string",),
                   attribute_names=frozenset({"env"}))
     assert _dsts(edges) == ["javascript:process:0-0:process.env:attribute"]
+
+
+class TestAnOperatorInCalleePosition:
+    """``call_function_wrapper_kinds``: the callee is inside such a node.
+    Parentheses stand for the operator, which the JavaScript grammar never
+    misplaces (tree-sitter-typescript does: ``await f.g<T>(x)``)."""
+
+    def test_the_callee_inside_is_no_attribute_read(self) -> None:
+        source = "(process.exit)(1);\n"
+        assert _dsts(_emit(source)) == ["javascript:process:0-0:process.exit:attribute"]
+        assert _emit(source, call_function_wrapper_kinds=("parenthesized_expression",)) == []
+
+    def test_the_call_on_what_is_read_is_its_carrier(self) -> None:
+        source = "const a = [];\n(process.stdout.write)('x');\n"
+        kinds = {"carrier_call_kinds": ("call_expression",)}
+        (without,) = _emit(source, **kinds)
+        (within,) = _emit(
+            source, call_function_wrapper_kinds=("parenthesized_expression",), **kinds)
+        assert "attr_carrier" not in (without.meta or {})
+        assert within.meta["attr_carrier"] == "process.stdout.write)@2"

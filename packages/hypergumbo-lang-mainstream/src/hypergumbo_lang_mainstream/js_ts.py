@@ -424,6 +424,7 @@ from hypergumbo_core.analyze.base import (
     AnalysisResult,
     TreeSitterAnalyzer,
     ancestor_labels,
+    called_expression,
     emit_module_attribute_refs,
     stamp_io_mode_from_call,
     symbols_by_path_index,
@@ -732,6 +733,9 @@ _IMPORT_STATEMENTS = frozenset({"import_statement"})
 _VARIABLE_DECLARATORS = frozenset({"variable_declarator"})
 _VARIABLE_DECLARATIONS = frozenset({"variable_declarator", "lexical_declaration"})
 _CALL_EXPRESSIONS = frozenset({"call_expression"})
+#: What stands in callee position where a call has type arguments and an
+#: operator before it: ``await f<T>(x)``, ``!f<T>(x)``, ``a + f<T>(x)``.
+_MISPLACED_OPERATORS = ("await_expression", "unary_expression", "binary_expression")
 _EXPORT_STATEMENTS = frozenset({"export_statement"})
 _PRELOAD_NODES = frozenset({"call_expression", "pair"})
 
@@ -6148,7 +6152,7 @@ def _callee_last_name(
     ``getHandler()(cb)``), in which case the caller falls back to a generic
     name.
     """
-    fn = call.child_by_field_name("function")
+    fn = _called(call)
     if fn is None:
         # ``new X(cb)`` is a ``new_expression`` whose callee is the
         # ``constructor`` field, not ``function``.
@@ -7850,6 +7854,11 @@ def _stamp_listener_event_crossing(
         write_meta_key(edge.meta, "io_target_kind", kind)
 
 
+def _called(call: "tree_sitter.Node") -> "tree_sitter.Node | None":
+    """What a call expression calls (``called_expression``)."""
+    return called_expression(call, ("function",), _MISPLACED_OPERATORS)
+
+
 def _callee_name_token(func_node: "tree_sitter.Node | None") -> "tree_sitter.Node | None":
     """The token that NAMES the callee of a call whose function part is ``func_node``.
 
@@ -8138,7 +8147,7 @@ def _registration_call_name(
     mount(p, f)`` -> ``koa-mount``), a named import as
     ``<module>.<exported name>``. A bare callee bound by no import is ``None``.
     """
-    fn = call.child_by_field_name("function")
+    fn = _called(call)
     if fn is None:  # pragma: no cover - defensive: a call always has a callee
         return None
     if fn.type == "identifier":
@@ -8545,7 +8554,7 @@ def _extract_edges(
         first_string = next(
             (_node_text(a, source).strip("'\"`") for a in args if a.type == "string"), None,
         )
-        callee = call.child_by_field_name("function")
+        callee = _called(call)
         if callee is not None and callee.type == "identifier":
             receiver, method = "", _node_text(callee, source)
         else:
@@ -8736,6 +8745,12 @@ def _extract_edges(
                 elif child.type in ("member_expression", "subscript_expression"):
                     # WI-vipos: ``obj['m'](x)`` is a member call too.
                     func_node = child
+                elif child.type in _MISPLACED_OPERATORS:
+                    under = _called(node)
+                    if under is not None and under.type in (
+                        "identifier", "member_expression", "subscript_expression",
+                    ):
+                        func_node = under
                 elif child.type == "arguments":
                     args_node = child
 
@@ -10464,6 +10479,7 @@ def _analyze_javascript_impl(
                 run_id=run.execution_id,
                 call_node_kinds=("call_expression",),
                 call_function_field_names=("function",),
+                call_function_wrapper_kinds=_MISPLACED_OPERATORS,
                 # INV-hopib: record the call a stream is handed to.
                 carrier_call_kinds=("call_expression", "new_expression"),
                 # Anchor each read to the callable that performs it, not to the

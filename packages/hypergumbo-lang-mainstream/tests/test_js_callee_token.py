@@ -106,3 +106,42 @@ def test_a_callee_that_is_not_a_name_writes_no_token(tmp_path: Path) -> None:
     (iife,) = [
         edge for edges in _calls(tmp_path).values() for edge in edges if edge.line == 16]
     assert "callee_token" not in (iife.meta or {})
+
+
+_TYPE_ARGUMENTS = """\
+import axios from 'axios';
+import { get } from './get';
+const c = new Client();
+async function load(a: number) {
+  await c.plain<Order>(1);
+  return await axios.get<Order>('/orders');
+}
+async function others(a: number) {
+  await get<Order>(1);
+  if (!c.negated<Order>(1)) return a + c.added<Order>(1);
+  (await c.parenthesised)<Order>(1);
+  (await axios.defaults).adapter;
+  await axios.defaults.get<Order>(1);
+}
+"""
+
+
+def test_an_operator_before_a_call_with_type_arguments_is_not_its_callee(tmp_path: Path) -> None:
+    """The grammar reads ``await c.plain<T>(1)`` as a call of ``await c.plain``.
+    The call is the one ``c.plain<T>(1)`` is, and no attribute read. The control:
+    a callee in parentheses is awaited itself, and names nothing."""
+    (tmp_path / "a.ts").write_text(_TYPE_ARGUMENTS)
+    edges = [edge for edge in analyze_javascript(tmp_path).edges if "a.ts:" in edge.src]
+    calls = {
+        (edge.dst.split(":")[-2], edge.line): edge for edge in edges
+        if edge.edge_type == "calls" and "callee_token" in (edge.meta or {})
+    }
+    assert {site: edge.meta["callee_token"] for site, edge in calls.items()} == {
+        ("plain", 5): [5, 10], ("get", 6): [6, 21], ("get", 9): [9, 8],
+        ("negated", 10): [10, 9], ("added", 10): [10, 41], ("get", 13): [13, 23]}
+    reads = {
+        (edge.dst.split(":")[-2], edge.line): (edge.meta or {}).get("attr_carrier")
+        for edge in edges if edge.edge_type == "module_attr_ref"}
+    assert reads == {
+        ("axios.defaults", 12): None,
+        ("axios.defaults", 13): "axios.defaults.get<Order>@13"}

@@ -5523,6 +5523,7 @@ def emit_module_attribute_refs(
     is_local_value: "Callable[[tree_sitter.Node], bool] | None" = None,
     carrier_argument_wrapper_kinds: tuple[str, ...] = (),
     attribute_names: "Container[str] | None" = None,
+    call_function_wrapper_kinds: tuple[str, ...] = (),
 ) -> None:
     """Emit ``module_attr_ref`` edges for attribute reads on imported modules.
 
@@ -5573,6 +5574,9 @@ def emit_module_attribute_refs(
             duplicated.
         call_function_field_names: Child-field names to try for the
             callee of a call node.
+        call_function_wrapper_kinds: Node types that stand in callee
+            position where the grammar misplaces an operator written before
+            the call (:func:`called_expression`); the callee is inside.
         skip_context_kinds: Ancestor node types that mean "this scoped
             name is a DECLARATION or a TYPE, not a value being read" —
             ``use_declaration`` / ``using_declaration`` for imports,
@@ -5686,7 +5690,7 @@ def emit_module_attribute_refs(
     for node in iter_tree(root):
         if node.type not in call_node_kinds:
             continue
-        callee = _child_by_fields(node, call_function_field_names)
+        callee = called_expression(node, call_function_field_names, call_function_wrapper_kinds)
         if callee is None:
             continue
         if callee.type in node_kinds:
@@ -5760,7 +5764,7 @@ def emit_module_attribute_refs(
             node, source, node_kinds, object_field_names,
             call_function_field_names, carrier_call_kinds,
             carrier_receiver_fields, carrier_arguments_field,
-            carrier_argument_wrapper_kinds,
+            carrier_argument_wrapper_kinds, call_function_wrapper_kinds,
         )
         # Through the factory (ADR-0036 Ruling 1). A scoped path names its
         # last component alone: ``std::env::consts::OS`` in the name slot
@@ -5813,6 +5817,23 @@ def _child_by_fields(
     return None
 
 
+def called_expression(
+    call: "tree_sitter.Node", function_fields: tuple[str, ...],
+    wrapper_kinds: tuple[str, ...],
+) -> "tree_sitter.Node | None":
+    """What a call node calls, past an operator the grammar misplaced.
+
+    tree-sitter-typescript reads ``await api.get<T>(u)`` as a call of ``await
+    api.get``: with type arguments, an operator written before the call binds
+    to the callee and not to the call. JavaScript itself has no such reading (a
+    callee that awaits is written in parentheses), so an operator node in
+    callee position always means this, and the callee is its last operand."""
+    callee = _child_by_fields(call, function_fields)
+    while callee is not None and callee.type in wrapper_kinds:
+        callee = callee.named_children[-1]
+    return callee
+
+
 def _attr_carrier(
     node: "tree_sitter.Node",
     source: bytes,
@@ -5823,6 +5844,7 @@ def _attr_carrier(
     receiver_fields: tuple[str, ...],
     arguments_field: str,
     argument_wrapper_kinds: tuple[str, ...] = (),
+    function_wrapper_kinds: tuple[str, ...] = (),
 ) -> Optional[str]:
     """``<callee>@<line>`` of the call that USES ``node``, or None (INV-hopib).
 
@@ -5839,7 +5861,9 @@ def _attr_carrier(
     while holder.type in argument_wrapper_kinds and holder.parent is not None:
         holder = holder.parent
     grand = parent.parent
-    call = None
+    while grand is not None and grand.type in function_wrapper_kinds:
+        grand = grand.parent
+    call = begin = None
     holder_parent = holder.parent
     if holder_parent is not None and holder_parent.type in call_kinds:
         args = _child_by_fields(holder_parent, (arguments_field,))
@@ -5858,15 +5882,16 @@ def _attr_carrier(
         and grand.type in call_kinds
         and (o := _child_by_fields(parent, object_field_names)) is not None
         and o.id == node.id
-        and (c := _child_by_fields(grand, call_function_field_names)) is not None
+        and (c := called_expression(
+            grand, call_function_field_names, function_wrapper_kinds)) is not None
         and c.id == parent.id
     ):
-        call = grand
+        call, begin = grand, parent
     if call is None:
         return None
     args = _child_by_fields(call, (arguments_field,))
     end = args.start_byte if args is not None else call.end_byte
-    callee = source[call.start_byte:end].decode("utf-8", "replace").strip()
+    callee = source[(begin or call).start_byte:end].decode("utf-8", "replace").strip()
     return f"{callee}@{call.start_point[0] + 1}"
 
 
