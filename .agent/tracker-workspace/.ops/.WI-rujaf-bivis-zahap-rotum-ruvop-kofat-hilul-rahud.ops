@@ -1,0 +1,20 @@
+- op: create  # 5761
+  at: '2026-12-31T13:21:00Z'  # 5761
+  by: agent  # 5761
+  actor: jgstern_agent  # 5761
+  clock: 1  # 5761
+  nonce: '5761'  # 5761
+  data:  # 5761
+    kind: work_item  # 5761
+    title: "After a tracker sync, checking out a branch cut before it shows the synced ops as local changes, and rebase and checkout both refuse"  # 5761
+    status: todo_soft  # 5761
+    priority: 2  # 5761
+    parent:  # 5761
+    tags:  # 5761
+    - tracker  # 5761
+    isbefore: []  # 5761
+    duplicate_of: []  # 5761
+    not_duplicate_of: []  # 5761
+    pr_ref:  # 5761
+    description: "Observed 2026-12-31, once, in the main checkout; the owner asked for it to be filed. Not queued.\n\nWHAT HAPPENED. A feature branch was cut from dev. Two tracker writes were then made (a note on one item, one new item) and `./scripts/tracker sync` ran on dev: it merged them (through the push path, origin not being a forge), and dev's working tree was clean. `git checkout <the feature branch>` then left:\n  M  .agent/tracker-workspace/.ops/.<the noted item>.ops\n  ?? .agent/tracker-workspace/.ops/.<the new item>.ops\nBoth working copies were byte-identical to what dev holds (`git diff --quiet dev -- <file>` for the first; `git hash-object` against `git rev-parse dev:<file>` for the second). From that state:\n  - `git rebase dev` refused: \"cannot rebase: You have unstaged changes\";\n  - `git checkout dev` refused: \"Your local changes to the following files would be overwritten by checkout\" and \"untracked working tree files would be overwritten\";\nso the checkout could go neither forward nor back without touching the two files.\nThe way out that was used: after the identity check above, `git checkout -- <the first file>` and removing the second (their content being in dev already), then `git rebase dev`. No stash. `scripts/tracker reconcile` was not tried.\n\nMECHANISM: NOT ESTABLISHED. Two candidates, neither checked:\n  (a) `.githooks/post-checkout` runs `tracker git-hook post-checkout`, which restores \"tracker ops a branch switch dropped\" from the journal. The branch's tree lacks the synced ops (they are in dev, not in the branch's base), so the hook may take ops that are merged for ops that were dropped, and write them back.\n  (b) the journal still held the two ops after the sync (the push path may not clear it as the pull-request path does), and (a) then restores them on any checkout.\nNot checked either: whether the same happens after a sync by the pull-request path (a checkout whose origin is GitHub's); whether it happened before today and went unnoticed because the branch was rebased by auto-pr in its own work tree.\n\nEXTENT. Any branch cut before a tracker sync and checked out after it, in a checkout where the hook is installed. The agent's ordinary day does this: a tracker write, a sync, then back to the feature branch.\n\nWHY IT MATTERS. The state looks like pending tracker work and blocks rebase and checkout; the obvious ways out (`git stash`, `git checkout --` without the identity check, `git clean`) either are forbidden here or can lose ops that really are pending.\n\nCLOSE WHEN: with a branch cut before a tracker sync, `git checkout <branch>` after the sync leaves `git status` clean of tracker ops whose content the base branch already holds (a test in a throwaway repository with the hooks installed, for the push path and for the pull-request path), and ops that are really pending are still restored."  # 5761
+    fields: {}  # 5761
