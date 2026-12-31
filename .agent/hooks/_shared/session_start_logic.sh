@@ -82,8 +82,21 @@ ALSO (separate item): ${_msg}"
 # verdict the scheduled runs publish to origin/badges with local git commands
 # (after one fetch bounded at 2 s), needs no virtualenv, and says so in one
 # line when it cannot determine the status instead of printing nothing.
+#
+# The same call appends the sync line: in a checkout that merges at an origin
+# which is not GitHub's, how far GitHub is behind it and what waits on a
+# person (sync_status_nudge.py, whose docstring holds the thresholds). In any
+# other checkout that script prints nothing and makes no network call.
 _append_cron_status() {
-    local _nudge_script="$REPO_ROOT/.agent/hooks/_shared/cron_status_nudge.py"
+    _append_nudge_line "$REPO_ROOT/.agent/hooks/_shared/sync_status_nudge.py"
+    _append_nudge_line "$REPO_ROOT/.agent/hooks/_shared/cron_status_nudge.py"
+}
+
+# Helper: run one nudge script on this repository and append what it prints,
+# as a separate item, to the session-start message. A script that is missing,
+# fails or prints nothing adds nothing.
+_append_nudge_line() {
+    local _nudge_script="$1"
     if [[ ! -f "$_nudge_script" ]] || ! command -v python3 &>/dev/null; then
         return 0
     fi

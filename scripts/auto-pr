@@ -27,6 +27,13 @@ set -Eeuo pipefail
 #   2 = timeout (CI still pending after deadline)
 #   3 = hung (no CI jobs started; retries exhausted)
 #
+# WHEN ORIGIN IS NOT GITHUB'S and GitHub is the remote named `github`, none of
+# the above about pull requests applies to a run: origin tests a pushed branch
+# and merges it itself, so the run pushes there and waits for its word. No
+# pull request, no CI poll, no queue. lib/autopr-gate.sh holds that whole way
+# and says what each result means; the exit codes keep their meanings (3 is
+# then "origin could not judge the change").
+#
 # Merge Strategy:
 #   Default: a rebase merge on GitHub (keeps each commit's body and DCO
 #   sign-off; the commit ids change), a merge commit when GitHub refuses it.
@@ -44,6 +51,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # shellcheck source=lib/forgejo-api.sh
 source "$SCRIPT_DIR/lib/forgejo-api.sh"
+# The other way to merge: through an origin that tests before it merges.
+# shellcheck source=lib/autopr-gate.sh
+source "$SCRIPT_DIR/lib/autopr-gate.sh"
 
 load_env
 
@@ -899,10 +909,13 @@ _autopr_append_tracker_discussion() {
 
 	local tracker_bin="${AUTOPR_TRACKER_CMD:-$SCRIPT_DIR/tracker}"
 	local short_sha="${merged_sha:0:12}"
-	local pr_display="${pr_num:-unknown}"
 	local merged_into
 	merged_into="$(pr_target_name "${BASE_BRANCH:-dev}")"
-	local msg="Merged as PR #${pr_display}, ${merged_into} SHA ${short_sha}."
+	# A merge through origin's gate has no pull request: the commit is the record.
+	local msg="Merged as PR #${pr_num}, ${merged_into} SHA ${short_sha}."
+	if [[ -z "$pr_num" ]]; then
+		msg="Merged by origin's worker, with no pull request: ${merged_into} SHA ${short_sha}."
+	fi
 
 	# WI-kifuh guard. The only correct caller is _autopr_finish_merged, which
 	# reaches here after cleanup has removed PR_PENDING. If the gate is still
@@ -2148,19 +2161,41 @@ do_pr() {
 	# warning about.
 	_autopr_run_started_epoch=$(date +%s)
 
-	# The remote is checked first: a remote that is not GitHub's stops the run
-	# here, before anything is pushed or asked. Then the credential. The API
-	# takes the token alone. A push over SSH uses neither value; a push over
-	# HTTPS sends the token as the password, and GitHub ignores the user name
-	# sent with a token, so USER only has to be non-empty.
-	_autopr_require_github
-	resolve_forge_token
-	USER="${HG_GITHUB_USER:-x-access-token}"
-	TOKEN="${FORGE_TOKEN:-}"
-	if [[ -z "$TOKEN" ]]; then
-		echo "Error: no forge credential. Set HG_GITHUB_TOKEN in .env."
-		_autopr_state_final="auth_error"
-		exit 1
+	# TWO WAYS TO MERGE, chosen by what origin is (lib/autopr-gate.sh).
+	# origin is GitHub's: a pull request there, as everything below describes.
+	# origin is another repository and GitHub is the remote named `github`:
+	# origin tests a pushed branch and merges it itself, so this run pushes
+	# there and waits for its word (_gate=true). The remote named `github`
+	# must then be GitHub's, since a change held for the owner is put there to
+	# be read. Any other pair of remotes is refused.
+	local _gate=false
+	if _autopr_gate_mode; then
+		_gate=true
+		if ! detect_forge_backend; then
+			_autopr_state_final="refused_remote_not_github"
+			exit 1
+		fi
+		echo "ℹ️  origin is not GitHub's: this run pushes the branch to origin and waits for its worker."
+		# The credential is GitHub's, and is needed only to put a change there
+		# for reading; the step that needs it says so when it is missing.
+		resolve_forge_token
+		USER="${HG_GITHUB_USER:-x-access-token}"
+		TOKEN="${FORGE_TOKEN:-}"
+	else
+		# The remote is checked first: a remote that is not GitHub's stops the
+		# run here, before anything is pushed or asked. Then the credential.
+		# The API takes the token alone. A push over SSH uses neither value; a
+		# push over HTTPS sends the token as the password, and GitHub ignores
+		# the user name sent with a token, so USER only has to be non-empty.
+		_autopr_require_github
+		resolve_forge_token
+		USER="${HG_GITHUB_USER:-x-access-token}"
+		TOKEN="${FORGE_TOKEN:-}"
+		if [[ -z "$TOKEN" ]]; then
+			echo "Error: no forge credential. Set HG_GITHUB_TOKEN in .env."
+			_autopr_state_final="auth_error"
+			exit 1
+		fi
 	fi
 
 	# Check for tracker sync in progress (WI-nutin: flock-based, with
@@ -2232,6 +2267,12 @@ do_pr() {
 	echo "🚀 Target: $REPO_SLUG"
 	echo "🌿 Branch: $BRANCH → $BASE_BRANCH"
 	echo "🔑 Commit: ${LOCAL_SHA:0:7}"
+
+	# What origin's gate refuses, said before the manifest step below can
+	# change a commit.
+	if [[ "$_gate" == "true" ]]; then
+		_autopr_gate_preflight "$BRANCH" "$BASE_BRANCH"
+	fi
 
 	# What the target allows (lib/pr-target.sh). For dev and main everything
 	# below runs as it always has. Any other target is a long-lived branch
@@ -2341,6 +2382,25 @@ do_pr() {
 		exit 1
 	}
 	LOCAL_SHA="$(git rev-parse HEAD)"
+
+	# Through origin's gate: the same two checks a pull request gets before its
+	# push (the scheduled-run gate, then the PR_PENDING file and a second look
+	# at the tracker's sync), and then the push and the wait, which end the run.
+	if [[ "$_gate" == "true" ]]; then
+		# The scheduled-run gate judges a merge into the trunk, and the target
+		# here is the trunk: _autopr_gate_preflight refused any other.
+		if pr_target_is_trunk "$BASE_BRANCH" && ! _scheduled_run_gate "$BASE_BRANCH"; then
+			_autopr_state_final="blocked_scheduled_red"
+			exit 1
+		fi
+		echo "gate:$BRANCH" >"$REPO_ROOT/.git/PR_PENDING"
+		if _gate_msg=$(_autopr_sync_gate_held); then
+			echo "Error: $_gate_msg"
+			_autopr_state_final="failed_tracker_sync_pending"
+			exit 1
+		fi
+		_autopr_gate_run
+	fi
 
 	# Check if queue is non-empty - if so, queue this too (maintain atomicity)
 	if [[ "$queue_count_val" -gt 0 && "$_target_trunk" == "false" ]]; then
@@ -2970,6 +3030,19 @@ gov_cleanup() {
 
 	local pr_num="${1:?Usage: auto-pr gov-cleanup <PR_NUM>}"
 	load_env
+	# The PR_PENDING file is there because a change waits for the owner. It
+	# goes when the change is seen merged (the cleanup below removes it), and
+	# not because this command was run and found it unmerged, or could not ask.
+	_autopr_state_keep_pending=true
+	# Through origin's gate the argument is a branch the owner approved there,
+	# or the number of a pull request merged on GitHub (lib/autopr-gate.sh).
+	if _autopr_gate_mode; then
+		if ! detect_forge_backend; then
+			_autopr_state_final="refused_remote_not_github"
+			exit 1
+		fi
+		_autopr_gate_gov_cleanup "$pr_num"
+	fi
 	_autopr_require_github
 	detect_api_base
 
@@ -3087,6 +3160,16 @@ help | --help | -h)
 	echo "  Human reviews PR, then merges via:"
 	echo "    ./scripts/merge-pr <PR_NUM>                        # recommended"
 	echo "    Web UI merge + ./scripts/auto-pr gov-cleanup N     # alternative"
+	echo ""
+	echo "When origin is not GitHub's (and GitHub is the remote named 'github'):"
+	echo "  origin tests the pushed branch and merges it itself. auto-pr pushes it there"
+	echo "  and waits for origin's word: no pull request, no CI poll, nothing queued."
+	echo "  A change to a path CODEOWNERS gives an owner is held at origin until the owner"
+	echo "  approves it there; the run puts it on GitHub as a draft pull request to be"
+	echo "  read (never merged there), waits, and ends with PR_PENDING kept if no approval"
+	echo "  came in its time. Afterwards, on the branch: ./scripts/auto-pr --gov"
+	echo "  or: ./scripts/auto-pr gov-cleanup <branch>."
+	echo "  --gov on a change that touches no such path is refused: origin would merge it."
 	echo ""
 	echo "Arguments (for default command):"
 	echo "  [title]       PR title (default: last commit message)"

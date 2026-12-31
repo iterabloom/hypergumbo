@@ -16,9 +16,11 @@ itself with git (the pull of ``main`` before a tag, the push of the tag), ask
 Why the refusals are tested again here. A remote named ``github`` is a name
 somebody typed, not a proof: its URL is held to the same rule as origin's, and
 one that is not a github.com repository is refused with no request made.
-``auto-pr`` pushes the branch to ``origin`` and opens the pull request on the
-repository it pushed to, and ``prepare-release`` merges through ``auto-pr``, so
-those two go on asking about ``origin`` itself whatever else is named.
+``prepare-release`` opens its pull request on the repository ``auto-pr`` merged
+into, so it goes on asking about ``origin`` itself whatever else is named.
+``auto-pr`` beside a remote named ``github`` merges through origin and opens no
+pull request (``tests/test_autopr_gate.py``): it never pushes to one of the two
+and opens a pull request on the other.
 
 The tests run the real scripts as subprocesses behind the harness's fake
 ``curl`` and a recording ``git`` (bash contributes no Python coverage).
@@ -202,42 +204,62 @@ class TestTheScriptsThatAskGitHub:
         assert calls(logs["curl"]) == []
 
 
-#: ``auto-pr`` pushes to origin and opens the pull request where it pushed.
-AUTO_PR = [("--foreground", "--title", "a change"), ("flush",), ("gov-cleanup", "123")]
+#: ``auto-pr`` with an origin that is not GitHub's. Beside a remote named ``github`` it
+#: merges through origin (``tests/test_autopr_gate.py``); it never pushes a branch to
+#: one of the two and opens a pull request for it on the other.
+
+def _auto_pr(tmp_path: Path, repo: Path, argv: tuple[str, ...]) -> tuple[str, int, str, list, list[str]]:
+    bindir, git_log = _recording_git(tmp_path)
+    sentinel = tmp_path / "result.json"
+    env = dict(_CREDENTIALS, GIT_LOG=str(git_log), AUTOPR_RESULT_FILE=str(sentinel),
+               AUTOPR_HISTORY_FILE=str(tmp_path / "history.jsonl"), AUTO_PR_SKIP_MANIFEST="1")
+    res, logs = run_script("auto-pr", repo, argv, bindir=bindir, env=env)
+    state = json.loads(sentinel.read_text())["final_state"]
+    return res.stdout + res.stderr, res.returncode, state, calls(logs["curl"]), _git_commands(git_log)
 
 
-class TestAutoPrAsksAboutOriginItself:
-    @pytest.mark.parametrize("argv", AUTO_PR)
-    def test_an_origin_that_is_not_github_s_stops_it_whatever_else_is_named(
-            self, tmp_path: Path, argv: tuple[str, ...]) -> None:
+class TestAutoPrNeverMixesTheTwoRemotes:
+    @pytest.mark.parametrize("origin", [ELSEWHERE, None])
+    def test_a_run_goes_to_origin_and_asks_github_nothing(
+            self, tmp_path: Path, origin: str | None) -> None:
+        """origin cannot be reached from here, so the run ends there: it does not
+        fall back to a pull request on the remote named ``github``."""
+        repo = _repo(tmp_path, origin, GITHUB, branch="someone/feat/a-change")
+        out, code, state, asked, commands = _auto_pr(tmp_path, repo, ("--foreground", "--title", "a change"))
+        assert code == 1 and state == "failed_gate_unreachable", out
+        assert asked == []
+        assert [c for c in commands if re.search(r"(^|\s)push(\s|$)", c)] == []
+        assert not (repo / ".git" / "PR_QUEUE").exists()
+
+    def test_a_flush_of_the_queue_is_refused_for_an_origin_that_is_not_github_s(
+            self, tmp_path: Path) -> None:
+        """The queue is of pull requests for origin: with another origin there is
+        nowhere to open them."""
         repo = _repo(tmp_path, ELSEWHERE, GITHUB, branch="someone/feat/a-change")
-        bindir, git_log = _recording_git(tmp_path)
-        sentinel = tmp_path / "result.json"
-        env = dict(_CREDENTIALS, GIT_LOG=str(git_log), AUTOPR_RESULT_FILE=str(sentinel),
-                   AUTOPR_HISTORY_FILE=str(tmp_path / "history.jsonl"))
-        if argv == ("flush",):
-            (repo / ".git" / "PR_QUEUE").write_text(
-                '{"vpr":1,"branch":"someone/feat/a-change","base":"dev","title":"a change",'
-                '"desc":"","sha":"0","ts":"2026-01-01T00:00:00Z"}\n')
-        res, logs = run_script("auto-pr", repo, argv, bindir=bindir, env=env)
-        out = res.stdout + res.stderr
-        assert res.returncode != 0, out
-        assert "example.invalid:x.git' is not a github.com repository" in out, out
-        assert json.loads(sentinel.read_text())["final_state"] == "refused_remote_not_github"
-        assert calls(logs["curl"]) == []
-        assert [c for c in _git_commands(git_log) if re.search(r"(^|\s)(push|ls-remote)(\s|$)", c)] == []
+        (repo / ".git" / "PR_QUEUE").write_text(
+            '{"vpr":1,"branch":"someone/feat/a-change","base":"dev","title":"a change",'
+            '"desc":"","sha":"0","ts":"2026-01-01T00:00:00Z"}\n')
+        out, code, state, asked, commands = _auto_pr(tmp_path, repo, ("flush",))
+        assert code != 0 and state == "refused_remote_not_github", out
+        assert "example.invalid:x.git' is not a github.com repository" in out
+        assert asked == []
+        assert [c for c in commands if re.search(r"(^|\s)(push|ls-remote)(\s|$)", c)] == []
 
-    def test_a_checkout_with_no_origin_is_refused_too(self, tmp_path: Path) -> None:
-        repo = _repo(tmp_path, None, GITHUB, branch="someone/feat/a-change")
-        bindir, git_log = _recording_git(tmp_path)
-        sentinel = tmp_path / "result.json"
-        res, logs = run_script(
-            "auto-pr", repo, ("--foreground", "--title", "a change"), bindir=bindir,
-            env=dict(_CREDENTIALS, GIT_LOG=str(git_log), AUTOPR_RESULT_FILE=str(sentinel),
-                     AUTOPR_HISTORY_FILE=str(tmp_path / "history.jsonl")))
-        assert res.returncode != 0
-        assert json.loads(sentinel.read_text())["final_state"] == "refused_remote_not_github"
-        assert calls(logs["curl"]) == []
+    def test_gov_cleanup_by_number_asks_github_and_pushes_nothing(self, tmp_path: Path) -> None:
+        repo = _repo(tmp_path, ELSEWHERE, GITHUB, branch="someone/feat/a-change")
+        out, code, state, asked, commands = _auto_pr(tmp_path, repo, ("gov-cleanup", "123"))
+        assert code == 1 and state == "failed_pr_lookup", out
+        assert [c["url"] for c in asked] == [f"{API}/pulls/123"]
+        assert [c for c in commands if re.search(r"(^|\s)push(\s|$)", c)] == []
+
+    @pytest.mark.parametrize("argv", [("--foreground", "--title", "a change"), ("gov-cleanup", "123")])
+    def test_with_no_remote_named_github_an_origin_that_is_not_github_s_is_refused(
+            self, tmp_path: Path, argv: tuple[str, ...]) -> None:
+        repo = _repo(tmp_path, ELSEWHERE, None, branch="someone/feat/a-change")
+        out, code, state, asked, commands = _auto_pr(tmp_path, repo, argv)
+        assert code != 0 and state == "refused_remote_not_github", out
+        assert asked == []
+        assert [c for c in commands if re.search(r"(^|\s)(push|ls-remote)(\s|$)", c)] == []
 
 
 class TestPrepareReleaseAsksAboutOriginItself:
