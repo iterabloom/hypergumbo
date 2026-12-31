@@ -88,9 +88,10 @@ patterns:
     language: "^python$"
     symbol_path: "(^|/)(test_[^/]*|[^/]*_test|tests)\\.py$|(^|/)tests?/"
 
-  # pytest fixture functions (decorated with @pytest.fixture)
+  # pytest fixture functions (decorated with @pytest.fixture, or with
+  # pytest-asyncio's @pytest_asyncio.fixture)
   - concept: test_fixture
-    decorator: "^(pytest\\.)?fixture$"
+    decorator: "^(pytest(_asyncio)?\\.)?fixture$"
     language: "^python$"
 
   # ====== Go ======

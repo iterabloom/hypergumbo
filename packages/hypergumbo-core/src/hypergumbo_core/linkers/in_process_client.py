@@ -20,7 +20,13 @@ generator's ``self.client`` calls another machine):
   module-level client), read through the caller file's own imports, so an
   alias is followed. ``test_client`` is the exception: it is the method of a
   Flask or Quart application that makes one, and is taken for that when the
-  repository declares no callable of that name.
+  repository declares no callable of that name;
+- else, for a parameter of a pytest test or fixture, the fixture pytest gives
+  it: the one of that name (or that ``name=``) in the file, else in the
+  nearest ``conftest.py`` up the tree. It counts when the one value it returns
+  or yields is a call that makes a client, a local bound once to such a call
+  (``with TestClient(app) as c: yield c``), or a parameter given one in turn.
+  A parameter the function rebinds or ``parametrize`` fills is not read.
 
 An ``httpx`` client is one of these only when it is built with the
 application (``app=``, or an ASGI / WSGI transport); every ``httpx`` client
@@ -46,7 +52,8 @@ method is called too.
 
 What it does not read
 ---------------------
-A client that is a field (``self.client``) or an unannotated parameter, a prefix given at
+A client that is a field (``self.client``), a client from a plugin's fixture
+(pytest-django's ``client``) or from a helper a fixture calls, a prefix given at
 ``include_router``, a path from ``reverse()`` or ``url_for()``, and clients of
 languages other than Python: each gives no edge.
 """
@@ -56,8 +63,10 @@ from __future__ import annotations
 import ast
 import re
 import time
+from collections import defaultdict
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
+from typing import Iterator
 
 from .. import resolved_by
 from ..ir import (
@@ -71,6 +80,7 @@ from ..ir import (
 )
 from ..pass_silence import silence_reason_for_candidates
 from ..routes import is_route
+from ._concept_utils import has_concept
 from ._name_args import ConstantResolver
 from ._text_filters import read_source_bytes
 from .http import _extract_path_from_url, _only_endpoint_of, _route_table
@@ -78,6 +88,8 @@ from .method_call_recovery import parse_unresolved_name
 from .registry import LinkerActivation, LinkerContext, LinkerResult, register_linker
 
 PASS_ID = make_pass_id("in-process-client-linker")
+
+_FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 
 _VERBS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
 
@@ -115,8 +127,11 @@ class _Source:
     """What the pass reads in one caller's file."""
 
     constants: ConstantResolver
-    #: Every method call, by the position of the method's name (``callee_token``).
-    calls: dict[tuple[int, int], ast.Call] = field(default_factory=dict)
+    #: Every method call, by the position of the method's name
+    #: (``callee_token``): the call and its receiver.
+    calls: dict[tuple[int, int], tuple[ast.Call, ast.expr]] = field(default_factory=dict)
+    #: Every function, by the line of its ``def``.
+    functions: dict[int, _FunctionNode] = field(default_factory=dict)
     #: The dotted name each import binds a local one to.
     imported: dict[str, str] = field(default_factory=dict)
     #: The names assigned a transport that runs an application.
@@ -171,6 +186,56 @@ class _Source:
         return path
 
 
+def _own_nodes(function: _FunctionNode) -> Iterator[ast.AST]:
+    """Every node of a function's body that is not in a function or class
+    nested in it."""
+    waiting: list[ast.AST] = list(function.body)
+    while waiting:
+        node = waiting.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            waiting.extend(ast.iter_child_nodes(node))
+
+
+def _values_bound_to(name: str, function: _FunctionNode) -> list[ast.expr | None]:
+    """What the function binds ``name`` to, one entry a binding: the value of a
+    plain assignment or of a ``with``, ``None`` for any other form."""
+    known: dict[ast.AST, ast.expr] = {}
+    for node in _own_nodes(function):
+        if isinstance(node, ast.Assign):
+            known.update((target, node.value) for target in node.targets)
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            known[node.target] = node.value
+        elif isinstance(node, ast.withitem) and node.optional_vars is not None:
+            known[node.optional_vars] = node.context_expr
+    return [
+        known.get(node) for node in _own_nodes(function)
+        if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)
+    ]
+
+
+def _is_given(name: str, function: _FunctionNode) -> bool:
+    """Whether pytest gives the function a fixture under ``name``: a parameter
+    no ``parametrize`` names."""
+    args = function.args
+    named = {
+        word for decorator in function.decorator_list for node in ast.walk(decorator)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        for word in re.split(r"[\s,]+", node.value)
+    }
+    return name not in named and any(
+        arg.arg == name for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs))
+
+
+def _fixture_name(fixture: Symbol) -> str:
+    """The name tests ask for a fixture by: its ``name=``, else the function's."""
+    for decorator in (fixture.meta or {}).get("decorators", []):
+        stated = (decorator.get("kwargs") or {}).get("name")
+        if isinstance(stated, str):
+            return stated
+    return fixture.name.rpartition(".")[2]
+
+
 def _read_source(path: Path) -> _Source | None:
     """The file's :class:`_Source`; ``None`` when it cannot be read or parsed."""
     try:
@@ -189,14 +254,16 @@ def _read_source(path: Path) -> _Source | None:
                 top = alias.name.partition(".")[0]
                 source.imported[alias.asname or top] = alias.name if alias.asname else top
     for node in nodes:
-        if isinstance(node, ast.Assign) and source.is_app_transport(node.value):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            source.functions[node.lineno] = node
+        elif isinstance(node, ast.Assign) and source.is_app_transport(node.value):
             source.app_transports.update(
                 target.id for target in node.targets if isinstance(target, ast.Name))
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             name = node.func
             source.calls[
                 (name.end_lineno or 0, (name.end_col_offset or 0) - len(name.attr.encode()))
-            ] = node
+            ] = (node, name.value)
     source.httpx_clients = [
         source.runs_an_app(node) for node in nodes
         if isinstance(node, ast.Call) and source.dotted(node.func) in _HTTPX_TYPES
@@ -212,33 +279,48 @@ class _Tree:
         self._sources: dict[str, _Source | None] = {}
         self.by_id: dict[str, Symbol] = {symbol.id: symbol for symbol in ctx.symbols}
         # In process: a Python client reaches the routes of Python code.
-        routes = [s for s in ctx.symbols if is_route(s) and s.host_language == "python"]
-        self.routes = _route_table(routes)
+        self.routes = _route_table(
+            [s for s in ctx.symbols if is_route(s) and s.host_language == "python"])
+        # A fixture of that name is asked for, never called.
         self.makes_flask_clients = not any(
-            symbol.name.rpartition(".")[2] == _CLIENT_FACTORY for symbol in ctx.symbols)
+            symbol.name.rpartition(".")[2] == _CLIENT_FACTORY
+            and not has_concept(symbol, "test_fixture") for symbol in ctx.symbols)
+        #: The pytest fixtures, by file and the name tests ask for them by.
+        self._fixtures: dict[tuple[str, str], list[Symbol]] = {}
+        for symbol in ctx.symbols:
+            if symbol.language == "python" and has_concept(symbol, "test_fixture"):
+                self._fixtures.setdefault(
+                    (symbol.path, _fixture_name(symbol)), []).append(symbol)
+        self._fixture_names = {name for _path, name in self._fixtures}
+        self._gives_client: dict[str, bool] = {}
         #: The files that import something from a client's module.
         self._importers: set[str] = set()
-        #: What a route's marker dispatches to, and what a routed class contains.
-        self._below: dict[str, set[str]] = {route.id: set() for route in routes}
+        #: What a route's marker dispatches to, and a class's methods named
+        #: for a verb.
+        self._below: dict[str, set[str]] = defaultdict(set)
         for edge in ctx.edges:
             meta = edge.meta or {}
             if edge.edge_type == "imports":
                 if target_module_slot(edge.dst, edge.dst_ref) in _CLIENT_MODULES:
-                    self._importers.add(self._path_of(edge.src))
-            elif edge.src in self._below and (edge.edge_type == "contains" or (
-                meta.get("dispatch_kind") == "route" and not meta.get("disambiguation_fallback")
-            )):
+                    importer = self.by_id.get(edge.src)
+                    self._importers.add(importer.path if importer else "")
+            elif edge.edge_type == "contains":
+                member = self.by_id.get(edge.dst)
+                if member is not None and member.name.rpartition(".")[2] in _VERBS:
+                    self._below[edge.src].add(edge.dst)
+            elif meta.get("dispatch_kind") == "route" and not meta.get("disambiguation_fallback"):
                 self._below[edge.src].add(edge.dst)
-
-    def _path_of(self, symbol_id: str) -> str:
-        symbol = self.by_id.get(symbol_id)
-        return symbol.path if symbol is not None else ""
 
     def source(self, path: str) -> _Source | None:
         """The file's :class:`_Source`, read once."""
         if path not in self._sources:
             self._sources[path] = _read_source(self._root / path)
         return self._sources[path]
+
+    def _code_of(self, symbol: Symbol) -> tuple[_Source | None, _FunctionNode | None]:
+        source = self.source(symbol.path)
+        line = symbol.span.start_line if symbol.span else 0
+        return source, source.functions.get(line) if source else None
 
     def receiver_is_client(self, stub: Edge, caller: Symbol) -> bool:
         """Whether the stub's receiver runs the application (module docstring)."""
@@ -253,6 +335,64 @@ class _Tree:
             source = self.source(caller.path)
             return bool(source and source.httpx_clients and all(source.httpx_clients))
         return receiver in _CLIENT_TYPES
+
+    def may_be_given_client(self, caller: Symbol) -> bool:
+        """Whether pytest gives the caller some fixture of the tree: asked
+        before its file is read."""
+        meta = caller.meta or {}
+        return (has_concept(caller, "test_function") or has_concept(caller, "test_fixture")) and any(
+            parameter.get("name") in self._fixture_names
+            for parameter in meta.get("parameters", []))
+
+    def is_given_client(self, taker: Symbol, receiver: ast.expr) -> bool:
+        """Whether ``receiver`` is a parameter of ``taker``, a test or a
+        fixture, that pytest fills with a client."""
+        _source, function = self._code_of(taker)
+        if (
+            function is None or not isinstance(receiver, ast.Name)
+            or not _is_given(receiver.id, function) or _values_bound_to(receiver.id, function)
+        ):
+            return False
+        for place in (taker.path, *(str(up / "conftest.py") for up in PurePath(taker.path).parents)):
+            # A fixture that takes its own name overrides an outer one with it.
+            nearest = [
+                fixture for fixture in self._fixtures.get((place, receiver.id), [])
+                if fixture.id != taker.id
+            ]
+            if nearest:
+                return len(nearest) == 1 and self._fixture_gives_client(nearest[0])
+        return False
+
+    def _fixture_gives_client(self, fixture: Symbol) -> bool:
+        """Whether the one value a fixture returns or yields is a client."""
+        if fixture.id not in self._gives_client:
+            # Held while it is decided: two fixtures that take each other end.
+            self._gives_client[fixture.id] = False
+            self._gives_client[fixture.id] = self._read_fixture(fixture)
+        return self._gives_client[fixture.id]
+
+    def _read_fixture(self, fixture: Symbol) -> bool:
+        source, function = self._code_of(fixture)
+        if source is None or function is None:
+            return False
+        given = [
+            node.value for node in _own_nodes(function)
+            if isinstance(node, (ast.Return, ast.Yield)) and node.value is not None
+        ]
+        if len(given) != 1:
+            return False
+        value: ast.expr | None = given[0]
+        if isinstance(value, ast.Name):
+            bound = _values_bound_to(value.id, function)
+            if not bound:
+                return self.is_given_client(fixture, value)
+            value = bound[0] if len(bound) == 1 else None
+        if not isinstance(value, ast.Call):
+            return False
+        if isinstance(value.func, ast.Attribute) and value.func.attr == _CLIENT_FACTORY:
+            return self.makes_flask_clients
+        made = source.dotted(value.func)
+        return made in _CLIENT_TYPES or (made in _HTTPX_TYPES and source.runs_an_app(value))
 
     def handler(self, path: str, verb: str) -> Symbol | None:
         """The one function or method that answers a request, or ``None``."""
@@ -289,12 +429,18 @@ def link_requests(ctx: LinkerContext, run: AnalysisRun) -> list[Edge]:
     requests: list[ast.Call] = []
     for stub in stubs:
         caller = tree.by_id.get(stub.src)
-        if caller is None or not tree.receiver_is_client(stub, caller):
+        if caller is None:
+            continue
+        typed = tree.receiver_is_client(stub, caller)
+        if not typed and not tree.may_be_given_client(caller):
             continue
         source = tree.source(caller.path)
         for token in callee_tokens(stub) or []:
-            call = source.calls.get(token) if source else None
-            if source is None or call is None:
+            found = source.calls.get(token) if source else None
+            if source is None or found is None:
+                continue
+            call, receiver = found
+            if not typed and not tree.is_given_client(caller, receiver):
                 continue
             requests.append(call)
             path = source.requested_path(call)

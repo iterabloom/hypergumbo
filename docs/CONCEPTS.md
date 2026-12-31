@@ -8,7 +8,7 @@ This file enumerates every concept string that the framework-YAML pattern layer 
 - **inert** — producers exist but no consumer reads the concept. Candidates for either removing the producer pattern or writing a Framework-subcategory linker that consumes it.
 - **ghost** — a consumer mentions the concept by name but no YAML emits it. Likely dead code or a leftover reference to a removed pattern; investigate.
 
-Total concepts: **322** (live: 48, inert: 274, ghost: 0).
+Total concepts: **322** (live: 49, inert: 273, ghost: 0).
 
 ## Inventory
 
@@ -296,8 +296,8 @@ Total concepts: **322** (live: 48, inert: 274, ghost: 0).
 | `template_test` | inert | flask | _(none)_ |
 | `test` | inert | aiohttp, cakephp, laminas, quarkus, tornado, yii | _(none)_ |
 | `test_class` | inert | test-frameworks | _(none)_ |
-| `test_fixture` | inert | test-frameworks | _(none)_ |
-| `test_function` | live | test-frameworks | `entrypoints.py` |
+| `test_fixture` | live | test-frameworks | `linkers/in_process_client.py` |
+| `test_function` | live | test-frameworks | `entrypoints.py`, `linkers/in_process_client.py` |
 | `test_lifecycle` | inert | test-frameworks | _(none)_ |
 | `test_suite` | inert | test-frameworks | _(none)_ |
 | `theme` | inert | electron | _(none)_ |
