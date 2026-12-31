@@ -27,7 +27,7 @@ from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers import http
 from hypergumbo_core.linkers.in_process_client import (
     PASS_ID,
-    _read_source,
+    _parse_client_source,
     link_in_process_client,
 )
 from hypergumbo_core.linkers.registry import LinkerContext
@@ -902,7 +902,7 @@ def test_a_scanned_files_syntax_warning_is_not_ours_to_print(tmp_path: Path) -> 
     (tmp_path / "a.py").write_text('x = "\\d"\n')
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        assert _read_source(tmp_path / "a.py") is not None
+        assert _parse_client_source(tmp_path / "a.py") is not None
 
 
 def test_a_route_is_compiled_once(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -269,7 +269,7 @@ def _class_of(symbol: Symbol) -> str:
     return symbol.name.rpartition(".")[0]
 
 
-def _read_source(path: Path) -> _Source | None:
+def _parse_client_source(path: Path) -> _Source | None:
     """The file's :class:`_Source`; ``None`` when it cannot be read or parsed."""
     try:
         data = read_source_bytes(path)
@@ -363,14 +363,14 @@ class _Tree:
             elif meta.get("dispatch_kind") == "route" and not meta.get("disambiguation_fallback"):
                 self._below[edge.src].add(edge.dst)
 
-    def source(self, path: str) -> _Source | None:
+    def parsed_caller_file(self, path: str) -> _Source | None:
         """The file's :class:`_Source`, read once."""
         if path not in self._sources:
-            self._sources[path] = _read_source(self._root / path)
+            self._sources[path] = _parse_client_source(self._root / path)
         return self._sources[path]
 
     def _code_of(self, symbol: Symbol) -> tuple[_Source | None, _FunctionNode | None]:
-        source = self.source(symbol.path)
+        source = self.parsed_caller_file(symbol.path)
         line = symbol.span.start_line if symbol.span else 0
         return source, source.functions.get(line) if source else None
 
@@ -428,7 +428,7 @@ class _Tree:
                 if (path, name) in self._class_fixtures:
                     return False
                 continue
-            source = self.source(path)
+            source = self.parsed_caller_file(path)
             if source is not None and source.import_names & {name, "*"}:
                 # The name is a fixture of the module it comes from.
                 return False
@@ -510,7 +510,7 @@ def link_requests(ctx: LinkerContext, run: AnalysisRun) -> list[Edge]:
         typed, given = tree.may_be_client(stub, caller), tree.may_be_given_client(caller)
         if not typed and not given:
             continue
-        source = tree.source(caller.path)
+        source = tree.parsed_caller_file(caller.path)
         for token in callee_tokens(stub) or []:
             found = source.calls.get(token) if source else None
             if source is None or found is None:
