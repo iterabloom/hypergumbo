@@ -262,10 +262,19 @@ class ConstantResolver:
             return None
         start, end, value = definitions[0]
         rest = self._content[:start] + " " * (end - start) + self._content[end:]
-        for binder in self._rules.binders:
-            if re.search(binder.format(n=n), rest, re.MULTILINE):
-                return None
-        return value
+        return None if _any_binder(self._rules, n, rest) else value
+
+
+def _any_binder(rules: _LanguageRules, escaped_name: str, content: str) -> bool:
+    return any(
+        re.search(binder.format(n=escaped_name), content, re.MULTILINE) for binder in rules.binders)
+
+
+def is_bound_in(content: str, name: str, language: str) -> bool:
+    """Whether ``content``, a file with the binding a caller read blanked, binds
+    ``name`` once more: by the resolver's own patterns, which report too many
+    bindings rather than too few."""
+    return _any_binder(_RULES[language], re.escape(name), content)
 
 
 def name_arg(

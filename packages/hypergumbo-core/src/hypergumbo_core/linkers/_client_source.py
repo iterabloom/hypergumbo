@@ -51,6 +51,8 @@ class ClientSource:
     import_names: set[str] = field(default_factory=set)
     #: What each module-level name is assigned, one entry an assignment.
     module_values: dict[str, list[ast.expr]] = field(default_factory=dict)
+    #: What each field (``self.name``) is assigned, one entry an assignment.
+    field_values: dict[str, list[ast.expr]] = field(default_factory=dict)
     #: The names assigned a transport that runs an application.
     app_transports: set[str] = field(default_factory=set)
     #: For each ``httpx`` client built in the file: whether it runs one.
@@ -75,6 +77,25 @@ class ClientSource:
         made_by = values[0].func
         stated = made_by.attr if isinstance(made_by, ast.Attribute) else getattr(made_by, "id", "")
         return self.dotted(made_by) if stated == short_name else ""
+
+    def bound_to(
+        self, receiver: ast.expr, function: FunctionNode | None,
+    ) -> list[ast.expr | None]:
+        """What a call's receiver holds, one entry a binding: the expression
+        itself, what the calling function (else the module) binds the name to,
+        what the file's classes assign the field. None for a parameter."""
+        if isinstance(receiver, ast.Name):
+            if function is not None:
+                bound = values_bound_to(receiver.id, function)
+                if bound or receiver.id in {
+                    node.arg for node in ast.walk(function.args) if isinstance(node, ast.arg)
+                }:
+                    return bound
+            return [*self.module_values.get(receiver.id, [])]
+        if isinstance(receiver, ast.Attribute):
+            is_field = isinstance(receiver.value, ast.Name) and receiver.value.id == "self"
+            return [*self.field_values.get(receiver.attr, [])] if is_field else []
+        return [receiver]
 
     def is_app_transport(self, node: ast.expr) -> bool:
         if isinstance(node, ast.Name):
@@ -164,9 +185,15 @@ def parse_client_source(path: Path) -> ClientSource | None:
     for node in nodes:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             source.functions[node.lineno] = node
-        elif isinstance(node, ast.Assign) and source.is_app_transport(node.value):
-            source.app_transports.update(
-                target.id for target in node.targets if isinstance(target, ast.Name))
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+                    if target.value.id == "self":
+                        source.field_values.setdefault(target.attr, []).append(node.value)
+            if source.is_app_transport(node.value):
+                source.app_transports.update(
+                    target.id for target in targets if isinstance(target, ast.Name))
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             name = node.func
             source.calls[

@@ -37,11 +37,20 @@ JavaScript/TypeScript:
 - $.get("/api/users") - jQuery shorthand
 - $.post("/api/users", data) - jQuery shorthand
 - $.ajax({url: '/api/users', type: 'GET'}) - jQuery $.ajax
+- axios.create({ baseURL: "/api" }).. api.get("/users"), axios({ method, url }),
+  Angular's this.http.get<User[]>("/api/users") - calls on a client object
+  (``_http_client_instances``)
 
 Python:
 - requests.get("/api/users") - requests library with literal URL
 - requests.get(API_URL) - requests library with variable URL
 - httpx.get("/api/users") - httpx library
+- session.get("/api/users") on a requests.Session, httpx.Client, httpx.AsyncClient
+  or aiohttp.ClientSession (``_http_client_instances``)
+
+A client object is known by where it comes from, never by its name, and its
+base URL is joined to the call's. That module says how, and what is not read:
+interceptors, wrappers (``apiFetch(..)``), instances a factory function returns.
 
 Go:
 - http.Get("/api/users") - net/http standard library
@@ -113,7 +122,8 @@ How It Works
 1. Collect route symbols from language analyzers, identified by
    ``meta['framework_role']=='route'`` or ``concept: route`` — not by
    ``kind``, which is ``function`` for a route handler (ADR-0027)
-2. Scan source files for HTTP client calls
+2. Scan source files for HTTP client calls, and read the unresolved calls of
+   the graph whose receiver is a client object
 3. Extract URL and method from each call (literal or variable)
 4. Match to route symbols by method + path pattern
 5. Create canonical 'calls' edges with meta['protocol']='http' linking
@@ -137,7 +147,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
 from urllib.parse import urlparse
 
 from .. import resolved_by
@@ -160,6 +170,9 @@ from .registry import LinkerContext, LinkerResult, LinkerRequirement, register_l
 from ._text_filters import js_ts_language_from_path, read_masked_source
 from ._name_args import KIND_UNRESOLVED, ConstantResolver, name_arg_from_match
 
+if TYPE_CHECKING:
+    from ._http_client_instances import ClientInstances
+
 PASS_ID = make_pass_id("http-linker")
 
 
@@ -177,6 +190,9 @@ class HttpClientCall:
     # identifier: the URL is NOT known), or "variable" (a template literal
     # folded to a literal prefix).
     url_type: str = "literal"
+    # The index of the method's name in the file's masked text, where a call
+    # read by the library's name may also be read as one on an instance.
+    verb_at: int = -1
 
 
 @dataclass
@@ -443,8 +459,11 @@ def _fetch_method(text: str, after_url: int, *, unstated: str = "GET") -> str:
     if not text.startswith("{", options_at):
         return METHOD_NOT_READ
     properties = _top_level_properties(text, options_at, end)
-    if properties is None:
-        return METHOD_NOT_READ
+    return METHOD_NOT_READ if properties is None else _stated_method(properties, unstated)
+
+
+def _stated_method(properties: list[str], unstated: str) -> str:
+    """The method the properties of an options object state (``_fetch_method``)."""
     method = unstated
     for written in properties:
         literal = _METHOD_LITERAL.match(written)
@@ -881,6 +900,7 @@ def _scan_python_file(file_path: Path, content: str) -> list[HttpClientCall]:
                 file_path=str(file_path),
                 language="python",
                 url_type=url_type,
+                verb_at=match.start(1),
             )
         )
 
@@ -929,6 +949,7 @@ def _scan_javascript_file(file_path: Path, content: str) -> list[HttpClientCall]
                 file_path=str(file_path),
                 language=js_ts_language_from_path(file_path),
                 url_type=url_type,
+                verb_at=match.start(1),
             )
         )
 
@@ -980,6 +1001,7 @@ def _scan_javascript_file(file_path: Path, content: str) -> list[HttpClientCall]
                 file_path=str(file_path),
                 language=js_ts_language_from_path(file_path),
                 url_type=url_type,
+                verb_at=match.start(1),
             )
         )
 
@@ -1645,12 +1667,17 @@ def _route_table(route_symbols: list[Symbol]) -> list[tuple[str, str, Symbol]]:
     ]
 
 
-def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
+def link_http(
+    root: Path, route_symbols: list[Symbol], instances: "ClientInstances | None" = None,
+) -> HttpLinkResult:
     """Link HTTP client calls to server route handlers.
 
     Args:
         root: Repository root path.
         route_symbols: Route-marker symbols from language analyzers.
+        instances: The reader of calls on a client object. One it reads is
+            not taken from the scan too (``_axios.get(..)``): only the reader
+            knows the instance's base.
 
     Returns:
         HttpLinkResult with edges linking clients to servers.
@@ -1683,7 +1710,9 @@ def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
             else:
                 calls = _scan_javascript_file(file_path, content)
 
-            all_calls.extend(calls)
+            held = instances.requests_in(file_path, content) if instances else {}
+            all_calls.extend(call for call in calls if call.verb_at not in held)
+            all_calls.extend(held.values())
         except (OSError, IOError):  # pragma: no cover
             pass
 
@@ -1903,7 +1932,10 @@ def http_linker(ctx: LinkerContext) -> LinkerResult:
     Extracts route symbols from ctx and delegates to the core linking logic.
     """
     route_symbols = _get_route_symbols(ctx)
-    result = link_http(ctx.repo_root, route_symbols)
+    # Imported here: the reader is built from this module's own readers.
+    from ._http_client_instances import ClientInstances
+
+    result = link_http(ctx.repo_root, route_symbols, ClientInstances(ctx))
 
     return LinkerResult(
         symbols=result.symbols,
