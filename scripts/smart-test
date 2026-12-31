@@ -3480,7 +3480,7 @@ done
 # Estimate wall-clock time from test timing data (non-fatal, informational)
 TIMINGS_PATH="$HOME/hypergumbo_lab_notebook/test_timings.json"
 if [[ -f "$TIMINGS_PATH" ]]; then
-    # Sum mean durations of slow tests (>100ms) in affected files, divide by CPU count
+    # Sum the mean stored duration of every test of the affected files, divide by CPU count
     # The list goes in on stdin: one argument holds 128 KiB at most, about 2,100 files.
     ETA=$(python3 -c "
 import json, os, sys
