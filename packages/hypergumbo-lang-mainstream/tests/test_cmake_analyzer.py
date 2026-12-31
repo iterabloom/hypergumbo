@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for CMake analyzer using tree-sitter-cmake.
+"""Tests for CMake analyzer using tree-sitter.
 
 Tests verify that the analyzer correctly extracts:
 - Project definitions

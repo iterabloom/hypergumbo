@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for GraphQL analyzer using tree-sitter-graphql.
+"""Tests for GraphQL analyzer using tree-sitter.
 
 Tests verify that the analyzer correctly extracts:
 - Type definitions (object, input, interface, enum, scalar)

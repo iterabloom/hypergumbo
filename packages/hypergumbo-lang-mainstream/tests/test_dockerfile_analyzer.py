@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Tests for Dockerfile analyzer using tree-sitter-dockerfile.
+"""Tests for Dockerfile analyzer using tree-sitter.
 
 Tests verify that the analyzer correctly extracts:
 - Build stages (FROM ... AS)

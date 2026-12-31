@@ -22,13 +22,12 @@ dependencies = [
   # Tree-sitter grammars for common languages
   "tree-sitter-haskell~=0.23.1",
   "tree-sitter-ocaml~=0.24.2",
-  "tree-sitter-language-pack~=0.13.0",  # Elixir, Dart, LaTeX, R, COBOL
+  "tree-sitter-language-pack~=0.13.0",  # Elixir, Dart, LaTeX, R, COBOL, GraphQL
   "tree-sitter-commonlisp~=0.4.1",
   # Additional common language grammars (separate packages, not in language-pack)
   "tree-sitter-cuda~=0.21.1",
   "tree-sitter-fortran~=0.5.1",
   "tree-sitter-glsl~=0.2.0",
-  "tree-sitter-graphql~=0.1.0",
   "tree-sitter-hcl~=1.2.0",
   "tree-sitter-julia~=0.23.1",
   "tree-sitter-nix~=0.1.0",

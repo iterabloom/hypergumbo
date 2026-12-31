@@ -59,10 +59,9 @@ dependencies = [
   "tree-sitter-yaml~=0.7.2",
   "tree-sitter-xml~=0.7.0",
   "tree-sitter-toml~=0.7.0",
-  "tree-sitter-dockerfile~=0.2.0",
   "tree-sitter-make~=1.1.1",
-  "tree-sitter-cmake~=0.7.2",
-  # Perl uses the language pack (not a separate tree-sitter-perl package)
+  # Perl, Dockerfile and CMake use the language pack: their own packages
+  # lack wheels for most platforms, so installing them took a compiler.
   "tree-sitter-language-pack~=0.13.0",
 ]
 

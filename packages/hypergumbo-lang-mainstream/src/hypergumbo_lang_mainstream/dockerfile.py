@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Dockerfile analysis pass using tree-sitter-dockerfile.
+"""Dockerfile analysis pass using tree-sitter.
 
 This analyzer uses tree-sitter to parse Dockerfiles and extract:
 - Build stages (FROM ... AS name)
@@ -9,12 +9,12 @@ This analyzer uses tree-sitter to parse Dockerfiles and extract:
 - Build arguments (ARG)
 - Multi-stage build dependencies (COPY --from)
 
-If tree-sitter-dockerfile is not installed, the analyzer
+If tree-sitter-language-pack is not installed, the analyzer
 gracefully degrades and returns an empty result.
 
 How It Works
 ------------
-1. Check if tree-sitter-dockerfile is available
+1. Check if tree-sitter-language-pack is available
 2. If not available, return skipped result (not an error)
 3. Single-pass analysis: parse each file once and, in the same AST
    traversal, extract stages/ports/env/arg symbols and the stage links
@@ -26,7 +26,9 @@ How It Works
 Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
-- Uses tree-sitter-dockerfile package for grammar
+- Uses tree-sitter-language-pack's grammar: tree-sitter-dockerfile has wheels for two
+  platforms and no source archive, so elsewhere (Linux on ARM, an Intel Mac) nothing
+  could be installed
 - The stage registry persists across files within the single pass, allowing COPY --from / base-image references to resolve to stages defined in other Dockerfiles. A file's symbols and links read only the file (forked workers may read them), and the links are drawn in the parent, in file order.
 - Container-specific: stages, ports, env vars are first-class symbols
 - Identity (ADR-0035, WI-tusad): every symbol mints
@@ -394,7 +396,7 @@ _DockerfileOutcome = tuple[list[Symbol], list[_StageStep], bool, Optional[str]]
 class DockerfileAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based Dockerfile analyzer.
 
-    Uses tree-sitter-dockerfile to parse Dockerfiles and extract build stages,
+    Uses tree-sitter to parse Dockerfiles and extract build stages,
     base images, exposed ports, environment variables, build arguments, and
     multi-stage build dependencies (COPY --from).
 
@@ -407,7 +409,7 @@ class DockerfileAnalyzer(TreeSitterAnalyzer):
     file_patterns: ClassVar[list[str]] = ["Dockerfile", "Dockerfile.*", "*.dockerfile"]
     #: ``analyze`` shares its files among forked workers.
     own_loop_in_workers: ClassVar[bool] = True
-    grammar_module = "tree_sitter_dockerfile"
+    language_pack_name = "dockerfile"
 
     def analyze(
         self,

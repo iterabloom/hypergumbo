@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""CMake analysis pass using tree-sitter-cmake.
+"""CMake analysis pass using tree-sitter.
 
 This analyzer uses tree-sitter to parse CMakeLists.txt and ``*.cmake`` files
 and extract:
@@ -14,12 +14,12 @@ and extract:
 - Calls to the repository's own functions and macros (``calls``), and
   ``include()`` / ``add_subdirectory()`` as ``includes`` edges
 
-If tree-sitter-cmake is not installed, the analyzer
+If tree-sitter-language-pack is not installed, the analyzer
 gracefully degrades and returns an empty result.
 
 How It Works
 ------------
-1. Check if tree-sitter-cmake is available
+1. Check if tree-sitter-language-pack is available
 2. If not available, return skipped result (not an error)
 3. Pass 1, file by file: a single tree traversal extracts target/function/
    macro definitions and the file's target steps (each target defined, each
@@ -86,7 +86,8 @@ written (a CMake-shipped module such as ``GNUInstallDirs``).
 Why This Design
 ---------------
 - Optional dependency keeps base install lightweight
-- Uses tree-sitter-cmake package for grammar
+- Uses tree-sitter-language-pack's grammar: tree-sitter-cmake has a wheel for Windows
+  alone, so installing it elsewhere took a C compiler
 - Shared target registry across files allows resolution of targets defined
   earlier in iteration order; unresolved names are treated as external library
   references. Such a ``links`` edge ends at a stand-in in the id grammar
@@ -990,7 +991,7 @@ def _cmake_call_edges(
 class CMakeAnalyzer(TreeSitterAnalyzer):
     """Tree-sitter-based CMake analyzer.
 
-    Uses tree-sitter-cmake to parse CMakeLists.txt and *.cmake files.
+    Uses tree-sitter to parse CMakeLists.txt and *.cmake files.
     Extracts projects, library/executable targets, functions, macros,
     packages, subdirectories, and ``links`` edges from target_link_libraries.
 
@@ -1006,7 +1007,7 @@ class CMakeAnalyzer(TreeSitterAnalyzer):
     file_patterns: ClassVar[list[str]] = ["CMakeLists.txt", "*.cmake"]
     #: ``analyze`` shares both passes' files among forked workers.
     own_loop_in_workers = True
-    grammar_module = "tree_sitter_cmake"
+    language_pack_name = "cmake"
 
     def analyze(
         self,

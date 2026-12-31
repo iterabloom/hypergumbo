@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""GraphQL schema analysis pass using tree-sitter-graphql.
+"""GraphQL schema analysis pass using tree-sitter.
 
 This analyzer uses tree-sitter to parse GraphQL schema and query files and extract:
 - Type definitions (object, input, interface, enum, scalar, union)
@@ -7,7 +7,7 @@ This analyzer uses tree-sitter to parse GraphQL schema and query files and extra
 - Fragment definitions
 - Directives
 
-If tree-sitter-graphql is not installed, the analyzer
+If tree-sitter-language-pack is not installed, the analyzer
 gracefully degrades and returns an empty result.
 
 How It Works
@@ -24,7 +24,8 @@ Why This Design
 ---------------
 - TreeSitterAnalyzer eliminates boilerplate orchestration code
 - Optional dependency keeps base install lightweight
-- Uses tree-sitter-graphql package for grammar (grammar_module)
+- Uses tree-sitter-language-pack's grammar: the graphql package has no wheel for Linux, so
+  installing it took a C compiler
 - GraphQL-specific: type definitions, operations, fragments and directives
   are first-class; fields are not extracted as symbols
 - Useful for API schema analysis and documentation generation
@@ -293,14 +294,14 @@ def _process_graphql_tree(
 
 
 class GraphqlAnalyzer(TreeSitterAnalyzer):
-    """GraphQL language analyzer using tree-sitter-graphql."""
+    """GraphQL language analyzer using tree-sitter."""
 
     lang = "graphql"
     file_patterns: ClassVar[list[str]] = ["*.graphql", "*.gql"]
     # Keeps nothing between files (checked by hypergumbo_core.parallel_parity),
     # so both passes may run in forked workers.
     keeps_no_pass_state = True
-    grammar_module = "tree_sitter_graphql"
+    language_pack_name = "graphql"
     create_file_symbols = False
 
     def extract_symbols_from_file(
