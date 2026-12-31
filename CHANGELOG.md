@@ -26,6 +26,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 ### Fixed
 
 - **`pip install hypergumbo` needs no C compiler, and works on Linux ARM, Alpine and Intel Macs.** Three grammar packages had no wheel there.
+- **A route with a converter is matched** (`/orders/<int:id>` in Flask and Django, `/orders/{id:int}` in Starlette). A client call to one had no edge.
 - **A JavaScript `fetch` is linked by the method its options state.** ``fetch(`/items/${id}`, {method: 'POST'})`` was linked to the GET handler. A method held in a variable is no longer assumed to be GET.
 - **A Rust method call is no longer mistaken for a module's function.** `w.write(b)` beside `use std::fs::write` was reported as a file write, and `trim` on a string from `fs::read_to_string` was filed under `std::fs`.
 - **A Rust value that a library returned is no longer matched to your only method of that name.** On ripgrep, 9 wrong targets are gone; 5 calls gain the right one.

@@ -104,6 +104,9 @@ Parameterized routes are supported:
 - /users/:id (Express/Rails style)
 - /users/{id} (FastAPI/Retrofit style)
 - /users/<id> (Flask style)
+- /users/<int:id> (Flask, Django) and /users/{id:int} (Starlette): with a
+  converter, whose name is not checked against the value, except that a
+  ``path`` converter also takes slashes
 
 How It Works
 ------------
@@ -706,13 +709,22 @@ def _extract_path_from_url(url: str) -> str | None:
     return url
 
 
+#: A parameter of a route path, with its converter when it states one:
+#: ``<name>`` and ``<conv:name>``, ``{name}`` and ``{name:conv}``, ``:name``.
+_ROUTE_PARAMETER = re.compile(
+    r"<(?:(?P<before>\w+):)?\w+>|\{\w+(?::(?P<after>[^{}]*))?\}|:\w+")
+
+
+def _parameter_regex(parameter: re.Match[str]) -> str:
+    """What a route parameter takes: one segment, or the rest of the path when
+    its converter is ``path`` (the name Flask, Django and Starlette all use)."""
+    return ".+" if "path" in parameter.group("before", "after") else "[^/]+"
+
+
 def _match_route_pattern(request_path: str, route_pattern: str) -> bool:
     """Check if a request path matches a route pattern.
 
-    Handles parameterized routes:
-    - :param (Express/Flask)
-    - {param} (FastAPI)
-    - <param> (Flask)
+    Handles parameterized routes (``_ROUTE_PARAMETER``).
 
     Args:
         request_path: The actual path from the HTTP call (e.g., /users/123)
@@ -729,21 +741,8 @@ def _match_route_pattern(request_path: str, route_pattern: str) -> bool:
     if request_path == route_pattern:
         return True
 
-    # Convert route pattern to regex
-    # Escape special regex chars except our param patterns
-    pattern = route_pattern
-
-    # Replace :param with regex group
-    pattern = re.sub(r":(\w+)", r"[^/]+", pattern)
-
-    # Replace {param} with regex group
-    pattern = re.sub(r"\{(\w+)\}", r"[^/]+", pattern)
-
-    # Replace <param> with regex group
-    pattern = re.sub(r"<(\w+)>", r"[^/]+", pattern)
-
-    # Escape remaining special chars
-    pattern = pattern.replace(".", r"\.")
+    # Convert route pattern to regex: the dots are literal, a parameter is not
+    pattern = _ROUTE_PARAMETER.sub(_parameter_regex, route_pattern.replace(".", r"\."))
 
     # Match full path
     pattern = f"^{pattern}$"
@@ -1575,9 +1574,12 @@ def _names_the_handler(marker: Symbol, handler: Symbol) -> bool:
     )
 
 
-def _only_endpoint_of(call_path: str, route_info: list[tuple[str, str, Symbol]]) -> Symbol | None:
-    """The one endpoint that answers ``call_path`` over HTTP, whatever its
-    verb; ``None`` when there is none, or more than one.
+def _only_endpoint_of(
+    call_path: str, route_info: list[tuple[str, str, Symbol]], method: str | None = None,
+) -> Symbol | None:
+    """The one endpoint that answers ``call_path`` over HTTP, by ``method``
+    when it is given and whatever its verb when it is not; ``None`` when there
+    is none, or more than one.
 
     An endpoint is a handler together with the markers that name it: a survey
     gives both symbols for most routes, and one handler may serve several
@@ -1587,8 +1589,9 @@ def _only_endpoint_of(call_path: str, route_info: list[tuple[str, str, Symbol]])
     wanted = call_path.rstrip("/") or "/"
     answering = [
         (route_path.rstrip("/") or "/", route)
-        for route_path, _method, route in route_info
+        for route_path, route_method, route in route_info
         if (route_of(route) or {}).get("protocol") == "http"
+        and (method is None or method_matches(route_method, method))
         and _match_route_pattern(call_path, route_path)
     ]
     exact = [route for route_path, route in answering if route_path == wanted]
@@ -1603,6 +1606,16 @@ def _only_endpoint_of(call_path: str, route_info: list[tuple[str, str, Symbol]])
         unclaimed.setdefault((marker.path, str(ref or marker.id)), marker)
     endpoints = [*handlers.values(), *unclaimed.values()]
     return endpoints[0] if len(endpoints) == 1 else None
+
+
+def _route_table(route_symbols: list[Symbol]) -> list[tuple[str, str, Symbol]]:
+    """``(path, method, symbol)`` of every route that states a path; the
+    method is ``""`` when the route states none."""
+    return [
+        (path, method or "", route)
+        for route in route_symbols
+        for path, method in [_get_route_info_from_concept(route)] if path
+    ]
 
 
 def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
@@ -1648,14 +1661,7 @@ def link_http(root: Path, route_symbols: list[Symbol]) -> HttpLinkResult:
             pass
 
     # Pre-extract route metadata once to avoid per-call re-extraction.
-    # Each entry is (route_path, route_method, route_symbol).
-    route_info: list[tuple[str, str, Symbol]] = []
-    for route in route_symbols:
-        concept_path, concept_method = _get_route_info_from_concept(route)
-        route_path = concept_path or ""
-        route_method = concept_method or ""
-        if route_path:
-            route_info.append((route_path, route_method, route))
+    route_info = _route_table(route_symbols)
 
     # Group routes by HTTP method for faster filtering.
     # "ANY" or empty-method routes go into every method bucket.
