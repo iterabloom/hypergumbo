@@ -20,6 +20,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 
 - **A test that calls the app through its test client is linked to the handler** (`TestClient(app).post("/orders")`, Flask, Django, `httpx`, or a pytest fixture that returns one), so `test-coverage` and reverse slices see it.
 - **A request through a client object is linked to its handler**: an `axios.create()` instance, Angular's `HttpClient`, `requests.Session`, `httpx.Client` or `aiohttp.ClientSession`, base URL included.
+- **`hypergumbo impact SYMBOL` says what a change to a function can reach**: the tests with a path to it, each path line by line, the callers no test was found for, and the files, network and processes it may touch. Nothing is run, and what the survey could not resolve is said beside the answer.
 - **Reading the host's locale is a finding in JavaScript.** Constructing an `Intl` formatter (`new Intl.NumberFormat()`) or calling `Intl.DateTimeFormat()` is a `host_info_read`.
 - **A JavaScript construction through a global is in the map** (`new window.WebSocket(url)`). It was missing.
 - **51 more JavaScript names are read in full**, among them `URL`, `AbortController`, `Event`, `Storage` and `TextDecoder`: a call on one no longer withholds `verify-claims`' all-clear, and one on a value typed `Storage` is reported as a browser-storage read or write. The [survey](docs/surveys/javascript-builtin-and-dom-type-io-verdicts.md) lists the 32 still withheld, and why.

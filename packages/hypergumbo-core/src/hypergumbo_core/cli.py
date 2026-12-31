@@ -13,7 +13,8 @@ The CLI uses argparse with subcommands for different operations:
   ``run`` is a deprecated alias kept for one minor-version window (ADR-0042).
 - **Graph queries**: ``slice`` (subgraph from an entry point), ``search``,
   ``routes``, ``explain``, ``symbols``, ``compact``, ``io-boundaries``,
-  ``verify-claims``, ``repeat-finder``, ``dead-code-maybe``, ``test-coverage``.
+  ``verify-claims``, ``repeat-finder``, ``dead-code-maybe``, ``test-coverage``,
+  ``impact`` (the tests that reach one symbol and what it can touch).
 - **History**: ``jank`` (churn over the first-parent commit history, joined
   to a survey's complexity, readability band, callers and untested functions
   when one is given or cached, ADR-0065).
@@ -124,6 +125,7 @@ from .commands.backends import BACKEND_CHOICES, _BACKEND_LANGUAGES
 from .commands.coverage import cmd_test_coverage
 from .commands.dead_code import cmd_dead_code_maybe
 from .commands.explain import cmd_explain
+from .commands.impact import cmd_impact
 from .commands.io_boundaries import cmd_io_boundaries
 from .commands.repeat_finder import cmd_repeat_finder
 from .commands.routes import cmd_routes
@@ -606,6 +608,8 @@ _REEXPORTED_MODULES = (
     commands.explain,
     commands.extras,
     commands.handler_slices,
+    commands.impact,
+    commands.impact_model,
     commands.io_boundaries,
     commands.io_catalogs,
     commands.jank,
@@ -1193,7 +1197,7 @@ def _commands_that_analyse() -> "frozenset[Callable[[argparse.Namespace], int]]"
     return frozenset({
         cmd_sketch, cmd_run, cmd_slice, cmd_search, cmd_routes, cmd_explain,
         cmd_test_coverage, cmd_dead_code_maybe, cmd_repeat_finder, cmd_symbols,
-        cmd_io_boundaries, cmd_verify_claims,
+        cmd_io_boundaries, cmd_verify_claims, cmd_impact,
     })
 
 

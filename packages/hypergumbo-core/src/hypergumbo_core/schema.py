@@ -33,6 +33,7 @@ Version Distinction
   wire shape independently, at which point it promotes to its own named
   constant, as `dead-code-maybe` (`DEAD_CODE_MAYBE_SCHEMA_VERSION`),
   `repeat-finder` (`REPEAT_FINDER_SCHEMA_VERSION`),
+  `impact` (`IMPACT_SCHEMA_VERSION`),
   `io-boundaries` (`io_boundary.IO_BOUNDARIES_SCHEMA_VERSION`),
   `verify-claims` (`verify_claims.VERIFY_CLAIMS_SCHEMA_VERSION`), and the
   embedded `validation_report` block
@@ -164,8 +165,8 @@ VIEW_NAMES = ("behavior_map", "compact", "tiered")
 # share one placeholder version until a view needs to evolve its wire shape
 # independently — at which point it promotes to its own named constant, as
 # dead-code-maybe (DEAD_CODE_MAYBE_SCHEMA_VERSION, below), repeat-finder
-# (REPEAT_FINDER_SCHEMA_VERSION, below), io-boundaries
-# (IO_BOUNDARIES_SCHEMA_VERSION) and verify-claims
+# (REPEAT_FINDER_SCHEMA_VERSION, below), impact (IMPACT_SCHEMA_VERSION, below),
+# io-boundaries (IO_BOUNDARIES_SCHEMA_VERSION) and verify-claims
 # (VERIFY_CLAIMS_SCHEMA_VERSION) already have. Single-sourced here (WI-bobog) so
 # the five view sites cannot drift; DISTINCT from the top-level bm.json
 # SCHEMA_VERSION (a read view is not the behavior map) and from __version__ (the
@@ -184,6 +185,9 @@ DEAD_CODE_MAYBE_SCHEMA_VERSION = "0.8.0"
 # the kinds it compares, a change of its wire shape alone. Additions bump MINOR;
 # the per-version record is CHANGELOG.md.
 REPEAT_FINDER_SCHEMA_VERSION = "0.2.0"
+# Version of the ``impact`` envelope: its own from the start, because the view's
+# shape grows with the command. Additions bump MINOR.
+IMPACT_SCHEMA_VERSION = "0.1.0"
 # Format is ``hypergumbo-evidence-vMAJOR.MINOR`` (spec Appendix C): bump MINOR
 # for a refinement (new evidence types, new evidence handling, re-derived
 # scores in the same bands), MAJOR for an incompatible change.

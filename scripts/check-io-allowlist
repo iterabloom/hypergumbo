@@ -866,7 +866,7 @@ HEADER = """\
 #
 # Command shorthands used below:
 #   <analysis>   any `hypergumbo` subcommand that builds an analysis:
-#                sketch survey slice search routes explain symbols
+#                sketch survey slice search routes explain impact symbols
 #                test-coverage dead-code-maybe repeat-finder io-boundaries
 #                verify-claims (compact and backend-agreement only read one,
 #                and are named on the entries they reach)

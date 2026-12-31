@@ -61,7 +61,7 @@ RESOLUTION (static), each rule pinned by a test in
 * Command C reaches ``reach(cmd_C) | reach(main)``, where ``main``'s edges into
   any ``cmd_*`` are cut: ``main`` stands for what runs around dispatch.
 
-``<analysis>`` in an entry means the twelve subcommands that BUILD an analysis
+``<analysis>`` in an entry means the thirteen subcommands that BUILD an analysis
 (:data:`ANALYSIS`); ``compact`` and ``backend-agreement`` only read one and are
 named where they reach. A command string is a subcommand list with optional
 conditions: text in parentheses and after `` with `` is a condition, and a
@@ -106,7 +106,7 @@ EXCLUDED_PACKAGES = ("hypergumbo-tracker", "hypergumbo-social")
 EXCLUDED_MODULES = tuple(name.replace("-", "_") for name in EXCLUDED_PACKAGES)
 
 ANALYSIS = frozenset(
-    "sketch survey slice search routes explain symbols test-coverage "
+    "sketch survey slice search routes explain impact symbols test-coverage "
     "dead-code-maybe repeat-finder io-boundaries verify-claims".split())
 DISTINCT = 3
 ALWAYS_RESOLVE = frozenset({"analyze"})
@@ -944,6 +944,7 @@ def _variants(scratch: str) -> list[tuple]:
     ]
     for cmd, argv in (("slice", ["slice", "--entry", "foo", "."]), ("search", ["search", "foo", "."]),
                       ("routes", ["routes", "."]), ("explain", ["explain", "foo", "."]),
+                      ("impact", ["impact", "foo", "."]),
                       ("symbols", ["symbols", "."]), ("test-coverage", ["test-coverage", "."]),
                       ("dead-code-maybe", ["dead-code-maybe", "."]), ("repeat-finder", ["repeat-finder", "."]),
                       ("io-boundaries", ["io-boundaries", "."]),

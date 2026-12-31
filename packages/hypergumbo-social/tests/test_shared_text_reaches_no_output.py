@@ -337,6 +337,8 @@ def _commands(world: Path) -> "list[tuple[str, object, list[str]]]":
         ("survey", core, ["survey", repo, "--out", survey]),
         ("sketch", core, ["sketch", repo]),
         ("explain", core, ["explain", "index", repo]),
+        ("impact", core, ["impact", "index", repo]),
+        ("impact json", core, ["impact", "index", repo, "--format", "json"]),
         ("search", core, ["search", "index", repo]),
         ("routes", core, ["routes", repo]),
         ("routes json", core, ["routes", repo, "--format", "json"]),

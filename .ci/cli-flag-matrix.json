@@ -110,6 +110,21 @@
     "-t",
     "-x"
   ],
+  "impact": [
+    "--file",
+    "--format",
+    "--help",
+    "--in-repo-catalogs",
+    "--in-repo-catalogues",
+    "--input",
+    "--io-primitives",
+    "--limit",
+    "--max-hops",
+    "--minimal",
+    "--no-default-overlays",
+    "--path",
+    "-h"
+  ],
   "init-catalogs": [
     "--format",
     "--help",

@@ -373,9 +373,9 @@ class TestTheCallersHandTheProbeTheRepositoryRoot:
         assert asked == [repo.resolve()]
 
 
-#: The subcommands that analyse a repository: the twelve that build an
+#: The subcommands that analyse a repository: the thirteen that build an
 #: analysis (``scripts/check-allowlist-commands``' ``ANALYSIS``), jank and run.
-ANALYSING = ("sketch", "survey", "slice", "search", "routes", "explain", "symbols",
+ANALYSING = ("sketch", "survey", "slice", "search", "routes", "explain", "impact", "symbols",
              "test-coverage", "dead-code-maybe", "repeat-finder", "io-boundaries",
              "verify-claims", "jank", "run")
 

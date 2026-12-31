@@ -14,7 +14,8 @@ bodies, for startup cost and cycle avoidance, and take their types under
 - Graph queries: :mod:`.slice`, :mod:`.search`, :mod:`.routes`,
   :mod:`.explain`, :mod:`.symbols`, :mod:`.compact`, :mod:`.coverage`
   (``test-coverage``), :mod:`.repeat_finder`, :mod:`.dead_code` (with
-  :mod:`.dead_code_evidence`), :mod:`.jank`.
+  :mod:`.dead_code_evidence`), :mod:`.impact` (over :mod:`.impact_model`),
+  :mod:`.jank`.
 - Boundaries and claims: :mod:`.io_boundaries`, :mod:`.verify_claims` (with
   :mod:`.taint_coverage`), both over :mod:`.io_catalogs`.
 - Setup and introspection: :mod:`.catalogs`, :mod:`.backends`, :mod:`.extras`,

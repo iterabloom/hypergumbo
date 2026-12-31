@@ -40,6 +40,10 @@ sources:
       start_at: callee
       functions:
         - cmd_explain
+    - module: hypergumbo_core.commands.impact
+      start_at: callee
+      functions:
+        - cmd_impact
     - module: hypergumbo_core.commands.symbols
       start_at: callee
       functions:

@@ -34,6 +34,7 @@ def _argv(command: str, repo: Path, claims: Path, input_path: Path) -> list[str]
         "search": ["search", "foo", t, "--input", x],
         "routes": ["routes", t, "--input", x],
         "explain": ["explain", "foo", "--path", t, "--input", x],
+        "impact": ["impact", "foo", "--path", t, "--input", x],
         "test-coverage": ["test-coverage", t, "--input", x],
         "dead-code-maybe": ["dead-code-maybe", t, "--input", x],
         "repeat-finder": ["repeat-finder", t, "--input", x],
@@ -48,7 +49,7 @@ def _argv(command: str, repo: Path, claims: Path, input_path: Path) -> list[str]
 _COMMANDS = [
     "sketch", "slice", "search", "routes", "explain", "test-coverage",
     "dead-code-maybe", "repeat-finder", "symbols", "io-boundaries",
-    "verify-claims", "compact", "jank",
+    "verify-claims", "compact", "jank", "impact",
 ]
 
 

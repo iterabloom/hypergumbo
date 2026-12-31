@@ -213,7 +213,7 @@ cmd_io_boundaries, cmd_verify_claims, cmd_catalog,
 cmd_test_coverage, cmd_dead_code_maybe, cmd_config,
 cmd_cache_status, cmd_cache_clear, cmd_trust_backend,
 cmd_trust_catalogues, cmd_init_catalogs, cmd_backend_agreement,
-cmd_repeat_finder, cmd_catalog_inventory, and the one-time repo-tier
+cmd_repeat_finder, cmd_catalog_inventory, cmd_impact, and the one-time repo-tier
 offer main() makes after any of them) do not write to arbitrary
 filesystem paths. All writes go through the safety_zones wrappers in
 their respective peer zones: cache_write (user_cache), user_out_write

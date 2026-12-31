@@ -64,6 +64,7 @@ from .commands.extras import (
     cmd_uninstall_gitleaks,
 )
 from .commands.handler_slices import _DEFAULT_MAX_HANDLER_SLICES
+from .commands.impact import cmd_impact
 from .commands.io_boundaries import cmd_io_boundaries
 from .commands.jank import cmd_jank
 from .commands.repeat_finder import cmd_repeat_finder
@@ -949,6 +950,80 @@ Auto-discovers cached results from 'hypergumbo survey', or specify --input."""
     )
     _add_minimal_argument(p_explain)
     p_explain.set_defaults(func=cmd_explain)
+
+    # hypergumbo impact
+    impact_epilog = """\
+Examples:
+  hypergumbo impact parse_config            # Tests that reach it, and what it can touch
+  hypergumbo impact Session.prepare         # One method
+  hypergumbo impact Session                 # A class: every method in it
+  hypergumbo impact main --file cmd/run.go  # The main of one file
+  hypergumbo impact merge --max-hops 3      # List tests up to 3 steps away
+  hypergumbo impact merge --format json     # The whole answer for a program
+
+Read the answer in two halves. Backward: the tests that reach the symbol, each
+with one shortest path, line by line; then the callers no listed test goes
+through. Forward: the files, network, environment and other outside systems the
+symbol can lead to.
+
+A step is one link between two functions: a call, a construction (which runs the
+constructor), a method of an interface to a method that implements it, or a
+function passed on or used as a decorator. A step marked (inferred) was found by
+a name, a type or a stored function, and may lead elsewhere. Messages between a
+sender and a receiver (queues, events) are not followed.
+
+These are paths in the source, not test results. "No test found" does not say
+that no test runs the code, and this is not a way to choose which tests to run.
+
+The symbol is a full name, or the end of one (prepare for Session.prepare). A
+name that fits several symbols is refused with the text that selects each.
+
+Exit codes: 0 answered, also when no test was found; 2 the name is unknown or
+fits several symbols, or a flag or input file is wrong."""
+
+    p_impact = sub.add_parser(
+        "impact",
+        help="Show which tests reach a symbol and what outside systems it can touch",
+        epilog=impact_epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_impact.add_argument(
+        "symbol",
+        help="Function, method, constructor or type to answer for, by its full name",
+    )
+    _add_path_argument(p_impact)
+    _add_input_argument(p_impact)
+    p_impact.add_argument(
+        "--file",
+        default=None,
+        metavar="SUFFIX",
+        help="Only a symbol defined in a file whose path ends with SUFFIX "
+             "(whole path parts: cart.py is not minicart.py)",
+    )
+    p_impact.add_argument(
+        "--max-hops",
+        type=_positive_int_arg("--max-hops"),
+        default=2,
+        metavar="N",
+        dest="max_hops",
+        help="List the tests up to N steps away (default: 2). Farther ones are "
+             "counted. When no test is that near, the nearest are listed.",
+    )
+    p_impact.add_argument(
+        "--limit",
+        type=_nonneg_int_arg("--limit"),
+        default=5,
+        metavar="N",
+        help="Show at most N entries of each list (default: 5; 0 shows all). "
+             "Every total counts them all.",
+    )
+    p_impact.add_argument(
+        "--format", choices=["text", "json"], default="text",
+        help="Output format (default: text)",
+    )
+    _add_io_catalogue_flags(p_impact)
+    _add_minimal_argument(p_impact)
+    p_impact.set_defaults(func=cmd_impact)
 
     # hypergumbo catalog
     catalog_epilog = """\
@@ -2160,7 +2235,7 @@ what I could not check" -- and decide per repository whether that is acceptable.
     # Assign subcommands to groups for help formatting
     # Core analysis commands (group_order=0) - ordered by suborder
     core_cmds = ["sketch", "survey", "slice", "search", "routes", "explain",
-                 "catalog", "config", "test-coverage", "jank",
+                 "impact", "catalog", "config", "test-coverage", "jank",
                  "dead-code-maybe", "repeat-finder", "symbols", "compact",
                  "io-boundaries", "verify-claims"]
     for i, cmd in enumerate(core_cmds):
