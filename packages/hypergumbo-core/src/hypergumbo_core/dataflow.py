@@ -59,6 +59,7 @@ from pathlib import Path
 from typing import Any, Container, Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from . import kept_work
+from .ast_walk import walk_module
 from .axis_meta_keys import is_access_mode_not_applicable
 from .tree_walk import iter_tree_with_context
 from .yaml_catalogs import reject_unknown_keys, safe_load_once
@@ -670,7 +671,7 @@ def annotate_dataflow_ast(
 
     # Build line -> access_mode map from AST
     line_modes: Dict[int, str] = {}
-    for node in ast.walk(tree):
+    for node in walk_module(tree):
         if isinstance(node, ast.Assign):
             line_modes[node.lineno] = "write"
         elif isinstance(node, ast.AugAssign):

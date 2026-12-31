@@ -37,6 +37,10 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **A Go method call resolves when the file does not import the type's package** (`c := wrap.Make(); c.Do()`). On lazygit, 167 more calls reach their method.
 - **An answer is no longer served from before your last edit.** After an edit to a `Makefile`, `Dockerfile`, `pyproject.toml`, YAML or other non-code file, `search` and its siblings kept reporting the old names. A new Python version or an edited catalogue also starts afresh. `repo_fingerprint_scheme` is `hypergumbo-repofp-v4`.
 
+### Changed
+
+- **Python analysis takes about a fifth less CPU time**, with the same output: each file's syntax tree is walked once.
+
 ### Development tools and CI
 
 Nothing below changes the `hypergumbo` command.
