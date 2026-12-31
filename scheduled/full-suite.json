@@ -2,11 +2,11 @@
   "schema": 1,
   "workflow": "full-suite",
   "leg": null,
-  "commit": "88c41dc446e2a55cd4760de3059ed7d0b56052f3",
-  "pipeline": 8513,
-  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/8513",
-  "finished_at": "2026-12-31T09:24:08Z",
-  "status": "failed",
+  "commit": "6c36db8fd9b03a72d5bf362ecb51087fdfd4e6f9",
+  "pipeline": 8535,
+  "url": "https://ci.revolving-tactile.com.de/repos/1/pipeline/8535",
+  "finished_at": "2026-12-31T21:23:53Z",
+  "status": "passed",
   "steps": [
     {
       "name": "prepare-git",
@@ -38,7 +38,7 @@
     },
     {
       "name": "test-agent-infra",
-      "result": "not_passed"
+      "result": "passed"
     }
   ],
   "coverage": {
