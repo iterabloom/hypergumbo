@@ -49,8 +49,10 @@ SET-UP code (fixtures, ``setUp``, ``beforeEach``) runs around them; the rest
 are HELPERS that tests call. A framework mark decides where there is one, then
 the name a framework reserves. What is left is a helper where other test code
 calls it. Else it is taken for a test in a language family where marks are the
-exception (JavaScript, C++), and is UNMARKED where they are the rule: a test
-whose mark is not known and a helper nothing calls look the same.
+exception (C++), and is UNMARKED where they are the rule: a test whose mark is
+not known and a helper nothing calls look the same. In JavaScript the callback
+handed to ``it`` is the test, so where the survey holds one, a function with a
+name of its own (a mock's method) is UNMARKED too.
 """
 from __future__ import annotations
 
@@ -368,7 +370,8 @@ def roles_of_test_code(nodes: Iterable[Node], edges: Iterable[Edge]) -> dict[str
     A callable with neither mark nor reserved name is a helper when it holds
     test code (a ``describe`` callback), a named test or set-up holds it, or
     test code calls it. Any other is ``UNMARKED`` in a language family where the
-    marked tests are at least half of the tests and unmarked callables."""
+    marked tests are at least half of the tests and unmarked callables, or, when
+    it has a name, where a callback is a test."""
     tests = {
         node["id"]: node for node in nodes
         if node.get("kind") in CALLABLE_KINDS and not node.get("protocol_origin")
@@ -377,12 +380,15 @@ def roles_of_test_code(nodes: Iterable[Node], edges: Iterable[Edge]) -> dict[str
     roles = {i: role for i, node in tests.items() if (role := _named_role(node))}
 
     marked: Counter[str] = Counter()
+    called_back: set[str] = set()
     unmarked: Counter[str] = Counter()
     for i, node in tests.items():
         family = call_family(node.get("language"))
         if i not in roles:
             unmarked[family] += 1
-        elif roles[i] == TEST and not _TEST_CALLBACK.fullmatch(member_short_name(node["name"])):
+        elif _TEST_CALLBACK.fullmatch(member_short_name(node["name"])):
+            called_back.add(family)
+        elif roles[i] == TEST:
             marked[family] += 1
 
     helped: set[str] = set()
@@ -401,7 +407,8 @@ def roles_of_test_code(nodes: Iterable[Node], edges: Iterable[Edge]) -> dict[str
     for i, node in tests.items():
         if i not in roles:
             family = call_family(node.get("language"))
-            by_mark = 0 < marked[family] >= unmarked[family]
+            named = not member_short_name(node["name"]).startswith("_cb_")
+            by_mark = 0 < marked[family] >= unmarked[family] or (named and family in called_back)
             roles[i] = HELPER if i in helped else UNMARKED if by_mark else TEST
     return roles
 

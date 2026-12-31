@@ -430,6 +430,16 @@ def test_a_test_that_hands_on_a_callback_is_still_the_test() -> None:
     }
 
 
+def test_where_a_callback_is_the_test_a_named_function_is_not() -> None:
+    """The method of a mock class beside ``it('adds', () => ...)``."""
+    nodes = _js("_cb_test", "Mock.get", "_cb_anonymous")
+    assert roles_of_test_code(nodes, []) == {
+        "_cb_test": "test", "Mock.get": "unmarked", "_cb_anonymous": "test",
+    }
+    # Where no test is a callback, a function with a name may be one.
+    assert roles_of_test_code(nodes[1:], []) == {"Mock.get": "test", "_cb_anonymous": "test"}
+
+
 def test_a_main_that_calls_its_test_functions_is_the_one_test() -> None:
     nodes = [_node(n, "tests/t.cpp", language="cpp") for n in ("main", "check_a", "check_b")]
     edges = [_edge("main", "check_a"), _edge("main", "check_b")]
