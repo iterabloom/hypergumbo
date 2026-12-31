@@ -412,6 +412,16 @@ EXEMPT: dict[str, str] = {
     _CORE + "ir.py::AnalysisRun.__post_init__": _CONSTRUCTION,
     _CORE + "ir.py::Edge.__post_init__": _CONSTRUCTION,
     _CORE + "limits.py::Limits.record_crashed_pass": _per_run("the run's own Limits"),
+    _CORE + "linkers/_http_client_instances.py::_JsFile._nested_parameters":
+        _per_run("one _JsFile per file and linker run"),
+    _CORE + "linkers/_http_client_instances.py::_JsFile.axios_names":
+        _per_run("one _JsFile per file and linker run"),
+    _CORE + "linkers/_http_client_instances.py::_JsFile.client_types":
+        _per_run("one _JsFile per file and linker run"),
+    _CORE + "linkers/_http_client_instances.py::_JsFile.default_imports":
+        _per_run("one _JsFile per file and linker run"),
+    _CORE + "linkers/_http_client_instances.py::_JsFile.exported_as":
+        _per_run("one _JsFile per file and linker run"),
     _CORE + "linkers/registry.py::LinkerContext._ensure_indexes":
         _per_run("one LinkerContext per run_all_linkers"),
     _CORE + "linkers/registry.py::LinkerContext.base_name_origins":
