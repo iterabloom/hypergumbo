@@ -1,0 +1,43 @@
+Original commit body from 264b2488b0092ccaa7530953c469ded4ee88c74e:
+
+Third of the pull requests for WI-huzas (routing); the item stays open. It touches the tracker package and no governance file. **Nothing changes for a sync to GitHub or to a Forgejo remote**, which is every sync today: such a sync makes no git or API call it did not make before.
+
+## What it adds
+
+Some repositories are no forge: a pushed branch is tested there and, on a pass, the repository itself moves its base branch to the branch's tip. There are no pull requests, no API and no token. `htrac sync` now works through one.
+
+- **Which remote is one.** Its URL is not a forge's (a path, an SSH alias), and the remote, asked with one `ls-remote`, shows a ref such a repository keeps (`refs/results/*` or `refs/notes/ci`). A remote that is neither is refused as before: a branch pushed to a plain repository would wait for a word that never comes, and stay there. No new setting.
+- **What the sync does there.** It builds the same commit as for a forge (tracker data alone, on the remote's base, signed off), pushes it as `tracker-sync/<time>`, and waits for the result the remote leaves at `refs/results/heads/<branch>`, acting on it only when it names the commit pushed.
+
+| The remote's word | The sync |
+|---|---|
+| merged | done; the pushed branch is removed; the checkout follows as after a merged pull request |
+| stale (the base moved, before or during the run) | builds the commit again on the new base and pushes again, at most five times |
+| red | fails, exit 1, with the remote's reason and where the run's log is |
+| held for an owner | fails, exit 1; sync does not wait for an approval (tracker data is on no governed path here) |
+| the run judged nothing | fails, exit 3; run sync again |
+| any other word | fails, exit 1, naming it |
+| none in `--timeout` seconds | fails, exit 2; the branch stays queued there |
+
+- **`htrac sync --prune`** removes a superseded branch there with a push (there is no pull request to close), and only while the branch is what the fetch showed.
+- **`htrac setup`** asks for no token for such a remote.
+- **The line a merged sync prints** names the commit (`via a push the remote merged as <commit>`), since there is no pull request to name.
+
+## Found while testing it
+
+1. **A shared repository refuses every non-fast-forward push to a branch, leased or not.** `git init --bare --shared` sets `receive.denyNonFastForwards`. So the rebuilt commit never goes by a forced push: the earlier commit is removed (which holds only while the branch is still that commit) and the new one is pushed as a new branch. The test remote is made `--shared` so this is pinned. **`auto-pr`'s own path through such a remote, merged in #2946, replaces its branch with a leased force-push and would be refused there; that fix is the next pull request**, with the owner's go-ahead.
+2. **A defect that predates this change, filed and not fixed here** (one tracker item): in a repository that has one of the two ops directories and not the other, `git add` refuses the whole staging command, and a sync through a forge commits nothing and reports a merged sync. This repository has both directories. On the new path a staging failure ends the sync with git's words instead of being taken for "the remote holds these ops already".
+
+## Tests
+
+- `packages/hypergumbo-tracker/tests/test_sync_push_backend.py`, 44 cases: the real `preflight_check` and `do_sync` on real repositories, with a shared bare repository as the remote and a thread standing in for its worker. The new code in `sync.py` is covered line for line.
+- `tests/test_tracker_sync_through_gate.py`, 4 cases: the same two functions against the **real push guard and worker** of `scripts/homelab`, on a repository with `receive.denyNonFastForwards`: recognised, merged, followed after the trunk moved, and a red run.
+- Two existing tests gain one expected call each: on the path that used to end in "could not parse a forge API URL", the remote is now asked once what it is.
+- 31 deliberate breaks, applied one at a time, each fail a test (one by tests that did not end; that test now fails fast instead).
+
+## Not covered
+
+- Nothing here has run against the real remote: every case uses throwaway repositories.
+- This change was not reviewed independently.
+- An op-log that both sides changed: the commit is built from the working tree's files on top of the base's tree, on this path as on the forge paths, so lines the base has and this checkout lacks are kept only where the working tree already has them. Unchanged by this pull request, and not tested here.
+- The tracker's sync still goes to GitHub in this repository until `origin` is another repository (the step after this one, done with the owner).
