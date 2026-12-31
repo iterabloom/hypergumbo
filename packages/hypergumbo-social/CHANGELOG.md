@@ -9,7 +9,6 @@ No release of this package exists: nothing is published, and installing it means
 
 ### Added
 
-- **Three invariants are proved in Lean** (`formal/`): a rounded count never hides a lost true finding, a refused key changes nothing a reader sees, and a community row never makes a verdict cleaner. A test holds the model's key lists equal to the allowlist, and its files equal to the ones Lean checked.
 - **Share catalogue overlays without an account.** `social init` makes an ed25519 key, for a person or an agent. `publish` signs an overlay's data, never its comments, and sends it to relays over your own onion router (`--via-onion`) or writes it to a folder. `pull` installs overlays from keys you follow, read from relays' git mirrors, plain Git repositories (`social sources`) or a folder, at the `community` tier. The package ships the relay, `hypergumbo-social-relay`. Core never imports it, ships no relay address and makes no network call.
 - **Assertions and evidence (ADR-0069).** A published overlay states where it holds (`--applies-to`). An evidence record reports one experiment about one assertion, with counts rounded unless it names a repository, and names by hash the catalogue files its run read. `social evidence dead-code REPO --assertion HASH` makes one. Every record is scanned with gitleaks before it is signed (`--without-secret-scan` skips it).
 - **Choosing what installs.** An optional `policy.toml` admits assertions on evidence from keys you choose, `social suggest` lists stored assertions that apply to a repository, `social adopt` installs one, and `social refuse KEY` shuts a key out whatever else says to.
@@ -24,5 +23,6 @@ No release of this package exists: nothing is published, and installing it means
 - The key file is `identity.private.key`, with `identity.public.key` beside it.
 - Envelopes sign the UTC day (`created_day`), not the second, and the relay commits whatever git shows uncommitted, so a failed commit or a restart loses nothing.
 - `pull` and the relay start `git` by its resolved path and read no Git attributes file of the home folder. The dead-code commands run no module of the directory they are typed in.
+- **Three invariants are proved in Lean** (`formal/`): a rounded count never hides a lost true finding, a refused key changes nothing a reader sees, and a community row never makes a verdict cleaner. A test holds the model's key lists equal to the allowlist, and its files equal to the ones Lean checked.
 - The README covers key files, retractions, the project-key offer, a key's record, and what goes over the network and when.
 - It needs hypergumbo-core 12.0.0 or later.

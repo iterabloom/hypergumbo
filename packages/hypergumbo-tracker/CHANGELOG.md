@@ -9,11 +9,11 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 ### Added
 
-- **`htrac sync` works through a remote that is not a forge**: a repository that tests what is pushed to it and merges it itself, with no pull requests, no API and no token. Sync recognises one by a URL that is no forge's together with the refs such a repository keeps (`refs/results/*`, `refs/notes/ci`), pushes its commit there, and waits for the result the remote leaves about that commit. When the base moved it builds the commit again and pushes again, without a forced push, which a shared repository refuses. `htrac sync --prune` removes a superseded branch there with a push, and `htrac setup` asks for no token. A remote that is neither a forge nor such a repository is refused as before. The line a merged sync prints names the commit there (`via a push the remote merged as <commit>`), since there is no pull request to name. The README's "Syncing with a forge" has the table of results.
+- **`htrac sync` works through a self-hosted repository that tests and merges what is pushed to it**, with no pull request, API or token. It recognises such a remote by itself, waits for the result, and pushes again when the base has moved. The README's "Syncing with a forge" lists the outcomes.
 
 ### Development
 
-- A test pins the TUI's tree search on a child item; module docstrings corrected.
+- A test pins the TUI's tree search on a child item; docstrings corrected.
 
 ## [0.13.0] - 2026-12-15
 
