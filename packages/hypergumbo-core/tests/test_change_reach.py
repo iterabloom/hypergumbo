@@ -20,6 +20,7 @@ from hypergumbo_core.change_reach import (
     nearest,
     open_constructions,
     roles_of_test_code,
+    runs_when_constructed,
 )
 from hypergumbo_core.ir import Edge, Symbol
 from hypergumbo_core.ranking import compute_transitive_test_coverage
@@ -110,6 +111,31 @@ def test_a_file_that_lists_a_function_does_not_run_it() -> None:
     }
 
 
+def test_a_type_dispatches_to_nothing() -> None:
+    """Rust maps draw a trait onto a function its implementor has of its own."""
+    assert _links(NODES, [_edge("C", "b", "dispatches_to")]) == {}
+
+
+@pytest.mark.parametrize("held", ["references", "decorated_by"])
+def test_a_backends_call_where_the_function_is_only_held_is_no_call(held: str) -> None:
+    """scip-python reports every occurrence of a function as a call of it."""
+    def seen(line: int, *lines: int) -> Row:
+        more = {"call_lines": [line, *lines]} if lines else {}
+        return _edge("a", "b", line=line, by="semantic_backend",
+                     evidence_type="scip_occurrence_ref", **more)
+
+    exact = _edge("a", "b", held, 7)
+    for edges in ([seen(7), exact], [exact, seen(7)]):
+        link = _links(NODES, edges)["a", "b"]
+        assert (link.relation, link.declared) == (held, False)
+    # An occurrence on another line is a call.
+    for call in (seen(9), seen(7, 9)):
+        link = _links(NODES, [call, exact])["a", "b"]
+        assert (link.relation, link.line, link.declared) == ("calls", 9, True)
+    # What another producer read as a call stays one.
+    assert _links(NODES, [_edge("a", "b", line=7, by="import"), exact])["a", "b"].declared
+
+
 @pytest.mark.parametrize(("edge", "declared", "marks"), [
     (_edge("a", "b", by="import"), True, ("import",)),
     (_edge("a", "b", by="same_file"), False, ("same_file",)),
@@ -129,11 +155,11 @@ def test_a_link_is_declared_when_a_rule_ties_the_call(
 
 def test_of_two_links_the_declared_one_is_kept_then_the_first() -> None:
     held, late, early = (
-        _edge("a", "b", "references", 1), _edge("a", "b", line=9, by="import"),
-        _edge("a", "b", line=4, by="import"),
+        _edge("a", "b", "references", 1), _edge("a", "b", line=10, by="import"),
+        _edge("a", "b", line=9, by="import"),
     )
     for edges in ([held, late, early], [early, late, held]):
-        assert _links(NODES, edges)["a", "b"].line == 4
+        assert _links(NODES, edges)["a", "b"].line == 9  # by number, not by edge id
 
 
 def _construction(language: str, names: list[str], *edges: Row) -> dict[tuple[str, str], Step]:
@@ -176,6 +202,24 @@ def test_several_initializers_are_each_offered_and_none_is_declared() -> None:
     chosen = _links(nodes, [*edges, _edge("make", "two", line=3, by="import")])
     assert ("make", "one") not in chosen
     assert (chosen["make", "two"].declared, chosen["make", "two"].one_of) == (True, None)
+
+
+@pytest.mark.parametrize(("language", "runs"), [("java", True), ("python", False)])
+def test_a_constructor_runs_the_body_of_its_type(language: str, runs: bool) -> None:
+    """``String key = readKey();`` in the class runs when the constructor does."""
+    kid = _node("Kid", kind="class", language=language)
+    nodes = [kid, _node("Kid.Kid", kind="constructor", line=4, language=language),
+             _node("read", language=language)]
+    contains = _edge("Kid", "Kid.Kid", "contains")
+    links = _links(nodes, [contains, _edge("Kid", "read", line=2)])
+    assert (("Kid.Kid", "Kid") in links) is runs
+    assert runs_when_constructed(kid) is runs
+    if runs:
+        link = links["Kid.Kid", "Kid"]
+        assert (link.relation, link.line, link.declared) == ("runs_body", None, True)
+    # A body that runs nothing is no step.
+    assert _links(nodes, [contains]) == {}
+    assert not runs_when_constructed(_node("Kid.java", kind="file", language=language))
 
 
 def test_each_line_of_a_collapsed_construction_is_read_by_itself() -> None:
@@ -223,6 +267,8 @@ def test_each_branch_of_the_ancestors_gives_its_nearest() -> None:
 def test_no_inherited_initializer_where_there_is_none_or_the_language_has_no_such_rule() -> None:
     kid = _edge("Kid", "Mum", "extends")
     assert _construction("python", ["Mum.run"], kid) == {}
+    loop = [_edge("Mum", "Gran", "extends"), _edge("Gran", "Mum", "extends")]
+    assert _construction("python", ["Mum.run"], kid, *loop) == {}  # and it ends
     nodes = [
         _node("make", language="java"), _node("Kid", kind="class", language="java"),
         _node("Mum", kind="class", language="java"),
@@ -296,12 +342,19 @@ def test_a_framework_mark_decides_the_role() -> None:
     }
 
 
+def test_a_test_that_calls_itself_is_still_a_test() -> None:
+    nodes = _js("walk")
+    assert roles_of_test_code(nodes, [_edge("walk", "walk")]) == {"walk": "test"}
+
+
 def test_a_node_marked_twice_takes_the_stronger_role() -> None:
     node = _node("t", "tests/a.py")
     node["meta"] = {"concepts": [
         {"concept": "test_suite"}, {"concept": "test_function"}, "odd", {"concept": None},
     ]}
     assert roles_of_test_code([node], []) == {"t": "test"}
+    node["meta"]["concepts"].append({"concept": "test_fixture"})
+    assert roles_of_test_code([node], []) == {"t": "setup"}
 
 
 @pytest.mark.parametrize(("name", "role"), [
@@ -309,18 +362,23 @@ def test_a_node_marked_twice_takes_the_stronger_role() -> None:
     ("Case.tear_down", "setup"), ("teardown_module", "setup"), ("pytest_configure", "setup"),
     ("beforeEach", "setup"), ("_cb_beforeEach", "setup"), ("_cb_after", "setup"),
     ("_cb_it", "test"), ("_cb_test", "test"),
-    ("before", "test"), ("Case.upset", "test"),
+    ("before", "test"), ("Case.upset", "test"), ("TestMain", "test"),
 ])
 def test_a_name_a_framework_reserves_decides_where_there_is_no_mark(name: str, role: str) -> None:
     assert roles_of_test_code([_node(name, "tests/a.js", language="javascript")], []) == {name: role}
 
 
-def test_no_mark_means_a_helper_where_marks_are_the_rule() -> None:
+def test_gos_test_main_is_set_up_whatever_its_mark() -> None:
+    node = _node("TestMain", "api_test.go", language="go", mark="test_function")
+    assert roles_of_test_code([node], []) == {"TestMain": "setup"}
+
+
+def test_where_marks_are_the_rule_no_mark_is_said_and_a_called_one_is_a_helper() -> None:
     marked = [_node(f"test_{n}", "tests/test_a.py", mark="test_function") for n in range(2)]
     bare = [_node(f"make_{n}", "tests/base.py") for n in range(3)]
     script = _node("main", "tests/run.sh", language="bash")
-    assert roles_of_test_code([*marked, *bare[:2], script], []) == {
-        "test_0": "test", "test_1": "test", "make_0": "helper", "make_1": "helper",
+    assert roles_of_test_code([*marked, *bare[:2], script], [_edge("test_0", "make_1")]) == {
+        "test_0": "test", "test_1": "test", "make_0": "unmarked", "make_1": "helper",
         "main": "test",  # a language family of its own, with no mark
     }
     # Marks are the exception: two of five.
@@ -336,7 +394,7 @@ def test_setup_by_name_does_not_weigh_against_the_marks() -> None:
         _node("make", "tests/base.py"),
     ]
     assert roles_of_test_code(nodes, []) == {
-        "test_x": "test", "Case.setUp": "setup", "pytest_configure": "setup", "make": "helper",
+        "test_x": "test", "Case.setUp": "setup", "pytest_configure": "setup", "make": "unmarked",
     }
 
 

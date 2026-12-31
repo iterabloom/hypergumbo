@@ -85,3 +85,8 @@ def test_part_of_a_name_is_found_as_an_entry_and_not_as_a_name() -> None:
         named = find_named_nodes(nodes, spec)
         assert find_entry_nodes(nodes, spec) == (named or [n for n in nodes if spec in n.name])
     assert names(find_named_nodes(nodes, "bare")) == [("bare", "c.cpp")]
+    # A path names the nodes of a file, unless the caller asks for names alone.
+    in_folder = [Symbol.from_dict({**NODES[0], "path": "src/a.cpp"})]
+    for path in ("src/a.cpp", "/src/a.cpp"):
+        assert find_named_nodes(in_folder, path) == in_folder
+        assert find_named_nodes(in_folder, path, paths=False) == []

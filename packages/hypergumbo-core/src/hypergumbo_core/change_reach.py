@@ -13,8 +13,10 @@ walks (:data:`REACHABILITY_EDGE_TYPES`: a call, a construction, a dispatch, a
 wrap) and a gRPC method's implementation, plus two that hold a function
 without calling it: a ``references`` or ``decorated_by`` edge onto a callable.
 Imports, inheritance and containment are not links: importing a function does
-not run it. Nor is a ``references`` edge that leaves a file or a type:
-``module.exports = { add }`` lists ``add`` and does not run it.
+not run it. Nor is a ``references`` or ``dispatches_to`` edge that leaves a file
+or a type: ``module.exports = { add }`` lists ``add`` and does not run it. A
+backend that reports each occurrence of a function as a call (scip-python) is
+not believed where the analyzer read that line as holding the function.
 
 A construction is one link straight to the initializer it runs, at the line
 that writes it, because the map draws it onto the type and a type leads
@@ -28,6 +30,11 @@ no link, since a construction names its class. In Java, C#, C++, Kotlin and
 Swift the constructor a subclass leaves unwritten runs its parent's too; no link
 is drawn here for that.
 
+In the languages of ``_BODY_RUNS_AT_CONSTRUCTION`` the body of a type (a field's
+value, Kotlin's ``init``) runs when an object is made: a walk goes on through
+the type, and its constructor has a step to it (:data:`RUNS_BODY`). Elsewhere a
+type, like a file, runs when it is loaded, and a walk ends there.
+
 DECLARED OR INFERRED (``Step.declared``). A link is declared when a rule of
 the language, or a compiler-grade backend, ties the call to that declaration
 (:data:`MARK_TIES_CALL` over ``Edge.resolved_by``), at one call site or more.
@@ -40,10 +47,10 @@ THE ROLES (:func:`roles_of_test_code`). ``reach_by_tests.is_test_symbol`` says w
 callables are test code. Of those, a test runner starts the TESTS; the
 SET-UP code (fixtures, ``setUp``, ``beforeEach``) runs around them; the rest
 are HELPERS that tests call. A framework mark decides where there is one, then
-the name a framework reserves. What is left has no mark, and what that means
-depends on the language family: where marks are the rule, no mark means a
-helper; where they are the exception (JavaScript, C++), a callable no other
-test code runs or holds is taken for a test.
+the name a framework reserves. What is left is a helper where other test code
+calls it. Else it is taken for a test in a language family where marks are the
+exception (JavaScript, C++), and is UNMARKED where they are the rule: a test
+whose mark is not known and a helper nothing calls look the same.
 """
 from __future__ import annotations
 
@@ -116,9 +123,19 @@ _INHERITED_INITIALIZER_LANGUAGES: Final[frozenset[str]] = frozenset({
     "python", "ruby", "php", "javascript", "typescript",
 })
 
+#: Languages in which the body of a type runs each time an object is made.
+_BODY_RUNS_AT_CONSTRUCTION: Final[frozenset[str]] = frozenset({
+    "java", "kotlin", "csharp", "swift", "scala", "groovy", "dart", "cpp",
+    "typescript", "javascript",
+})
+
+#: ``Step.relation`` from a constructor to its type. The others are edge types.
+RUNS_BODY: Final = "runs_body"
+
 TEST: Final = "test"
 SETUP: Final = "setup"
 HELPER: Final = "helper"
+UNMARKED: Final = "unmarked"
 
 #: The framework marks that do not say "this is one test".
 _ROLE_OF_MARK: Final[dict[str, str]] = {
@@ -172,6 +189,14 @@ def _marks(edge: Edge) -> tuple[str, ...]:
     return tuple(sorted(value for value in values if value))
 
 
+def runs_when_constructed(node: Node) -> bool:
+    """Whether ``node`` is a type whose body runs when an object is made."""
+    return (
+        node.get("language") in _BODY_RUNS_AT_CONSTRUCTION
+        and node["kind"] in type_like_kind_names()
+    )
+
+
 def change_steps(nodes: Sequence[Node], edges: Sequence[Edge]) -> list[Step]:
     """Every link of the map (module docstring), one per pair of nodes: a
     declared one before an inferred one, then the first by line and edge id."""
@@ -204,9 +229,21 @@ def change_steps(nodes: Sequence[Node], edges: Sequence[Edge]) -> list[Step]:
         )
 
     resolved = [edge for edge in edges if edge.get("is_resolved") is not False]
+    holds = {
+        (edge["src"], edge["dst"], edge.get("line")) for edge in resolved
+        if edge["type"] in ("references", "decorated_by")
+    }
     for edge in resolved:
         relation = edge["type"]
-        if relation == "dispatches_to" and between_initializers(edge):
+        if relation == "dispatches_to" and (
+            by_id.get(edge["src"], {}).get("kind") in containers or between_initializers(edge)
+        ):
+            continue
+        meta = edge.get("meta") or {}
+        if relation == "calls" and meta.get("evidence_type") == "scip_occurrence_ref":
+            for line in meta.get("call_lines") or [edge.get("line")]:
+                if (edge["src"], edge["dst"], line) not in holds:
+                    offer(edge, edge["dst"], line)
             continue
         if relation in REACHABILITY_EDGE_TYPES or is_grpc_rpc_implementation(
             relation, edge.get("meta"),
@@ -237,6 +274,10 @@ def change_steps(nodes: Sequence[Node], edges: Sequence[Edge]) -> list[Step]:
                     edge, initializer, edge.get("line"), chosen=False,
                     one_of=len(above) if len(above) > 1 else None,
                 )
+    bodies = {src for src, _dst in best if runs_when_constructed(by_id[src])}
+    for made in bodies & declared_by_type.keys():
+        for initializer in declared_by_type[made]:
+            best[initializer, made] = Step(initializer, made, None, RUNS_BODY, True, (), None)
     return list(best.values())
 
 
@@ -309,25 +350,25 @@ def _initializers(
 
 def _named_role(node: Node) -> str | None:
     """The role a framework mark gives the callable, else its reserved name."""
-    marks = framework_test_marks(node)
+    marks, name = framework_test_marks(node), member_short_name(node["name"])
+    if name == "TestMain" and node.get("language") == "go":
+        return SETUP
     if marks:
         roles = {_ROLE_OF_MARK.get(mark, TEST) for mark in marks}
         return next(role for role in (SETUP, TEST, HELPER) if role in roles)
-    name = member_short_name(node["name"])
     if _TEST_CALLBACK.fullmatch(name):
         return TEST
     return SETUP if _SETUP_NAME.fullmatch(name) else None
 
 
 def roles_of_test_code(nodes: Iterable[Node], edges: Iterable[Edge]) -> dict[str, str]:
-    """``TEST``, ``SETUP`` or ``HELPER`` for every callable of the test code
-    (module docstring). A linker's stand-in (``protocol_origin``) has no role.
+    """The role of every callable of the test code (module docstring). A
+    linker's stand-in (``protocol_origin``) has none.
 
-    A callable with neither mark nor reserved name is a helper in a language
-    family where the marked tests are at least half of the tests and unmarked
-    callables. Elsewhere it is a test, unless it holds test code (a
-    ``describe`` callback), a named test or set-up holds it, or test code
-    calls it."""
+    A callable with neither mark nor reserved name is a helper when it holds
+    test code (a ``describe`` callback), a named test or set-up holds it, or
+    test code calls it. Any other is ``UNMARKED`` in a language family where the
+    marked tests are at least half of the tests and unmarked callables."""
     tests = {
         node["id"]: node for node in nodes
         if node.get("kind") in CALLABLE_KINDS and not node.get("protocol_origin")
@@ -361,7 +402,7 @@ def roles_of_test_code(nodes: Iterable[Node], edges: Iterable[Edge]) -> dict[str
         if i not in roles:
             family = call_family(node.get("language"))
             by_mark = 0 < marked[family] >= unmarked[family]
-            roles[i] = HELPER if by_mark or i in helped else TEST
+            roles[i] = HELPER if i in helped else UNMARKED if by_mark else TEST
     return roles
 
 

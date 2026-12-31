@@ -967,10 +967,11 @@ through. Forward: the files, network, environment and other outside systems the
 symbol can lead to.
 
 A step is one link between two functions: a call, a construction (which runs the
-constructor), a method of an interface to a method that implements it, or a
-function passed on or used as a decorator. A step marked (inferred) was found by
-a name, a type or a stored function, and may lead elsewhere. Messages between a
-sender and a receiver (queues, events) are not followed.
+constructor, and in some languages the body of the type), a method of an
+interface to a method that implements it, or a function passed on or used as a
+decorator. A step marked (inferred) was found by a name, a type or a stored
+function, and may lead elsewhere. Messages between a sender and a receiver
+(queues, events) are not followed.
 
 These are paths in the source, not test results. "No test found" does not say
 that no test runs the code, and this is not a way to choose which tests to run.

@@ -8,8 +8,9 @@ prints.
 THE NAME. ``slice`` and ``explain`` accept part of a name and the stand-in of
 an outside function; an answer about one symbol cannot. :class:`_Names` looks
 among the functions, methods, constructors and types the survey found defined,
-with whatever else makes a call (a variable that holds a function), by
-``slice.find_named_nodes``, which matches full names only. Declarations of one
+with whatever else makes a call or is called (a variable or a field that holds
+a function), by ``slice.find_named_nodes`` without its rules for a path, so full
+names only. Declarations of one
 symbol, such as overloads, are answered together
 (``impact_model.same_declaration_groups``). Two symbols are ambiguous, in one
 file too: each is then offered with text that selects it and nothing else,
@@ -40,8 +41,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from ..axis_meta_keys import call_family_edge_types
-from ..change_reach import CALLABLE_KINDS, HELPER, SETUP, place
-from ..ir import Symbol, symbol_path_slot
+from ..change_reach import CALLABLE_KINDS, HELPER, RUNS_BODY, SETUP, UNMARKED, place
+from ..ir import Symbol
 from ..member_names import member_short_name
 from ..paths import path_ends_with
 from ..ranking import STATIC_TEST_REACH_BLIND_SPOT
@@ -50,7 +51,6 @@ from ..slice import find_named_nodes
 from ..supply_chain import collect_first_party_package_names
 from ..symbol_kinds import container_kind_names, type_like_kind_names
 from ..terminal_text import visible
-from .backends import _BACKEND_LANGUAGES
 from .impact_model import build_impact, same_declaration_groups
 from .io_catalogs import _resolve_io_catalogs
 from .output import _print_output_summary, add_schema_envelope
@@ -70,22 +70,26 @@ class _Names:
         self.nodes, self.edges = nodes, edges
         self.by_id = {node["id"]: node for node in nodes}
         family = call_family_edge_types()
-        calling = {edge["src"] for edge in edges if edge["type"] in family}
+        in_calls = {
+            edge[end] for edge in edges if edge["type"] in family for end in ("src", "dst")
+            if end == "src" or edge.get("is_resolved") is not False
+        }
         wanted, containers = CALLABLE_KINDS | type_like_kind_names(), container_kind_names()
         self.pool = [
             Symbol.from_dict(node) for node in nodes
             if not node.get("protocol_origin") and (
                 node["kind"] in wanted
-                or (node["id"] in calling and node["kind"] not in containers)
+                or (node["id"] in in_calls and node["kind"] not in containers)
             )
         ]
 
     def named(self, name: str, file: str | None = None) -> set[str]:
         """The ids ``name`` gives in full, in the files ending with ``file``."""
         pool = self.pool if file is None else [
-            symbol for symbol in self.pool if path_ends_with(symbol.path, file)
+            symbol for symbol in self.pool
+            if path_ends_with(symbol.path, file.removeprefix("./"))
         ]
-        return {symbol.id for symbol in find_named_nodes(pool, name)}
+        return {symbol.id for symbol in find_named_nodes(pool, name, paths=False)}
 
     def symbols(self, ids: Iterable[str]) -> list[list[str]]:
         return same_declaration_groups(ids, self.nodes, self.edges)
@@ -116,15 +120,6 @@ class _Names:
             if symbol.name == node["name"] and symbol.path == node.get("path")
         ]
         return next(group for group in self.symbols(alike) if i in group)
-
-    def called_only(self, name: str) -> bool:
-        """Whether a call of ``name`` (``requests.get``) is here with no
-        definition behind it."""
-        return any(
-            node["kind"] == "external_symbol"
-            and name in (node["name"], f"{symbol_path_slot(node['id'])}.{node['name']}")
-            for node in self.nodes
-        )
 
     def like(self, name: str) -> list[str]:
         """The names that contain ``name``, whatever its case, else those that
@@ -164,10 +159,6 @@ def _resolved(names: _Names, symbol: str, file: str | None, limit: int) -> Row:
             f"No function, method, constructor or type named '{symbol}' "
             f"is defined {where or 'here'}."
         )
-        if names.called_only(symbol):
-            message += (
-                " It is called here, but what the call runs was not found in this repository."
-            )
         choices = [[i] for i in near]
         shown = [names.declarations(i) for i in near[:limit or None]]
     return {
@@ -202,19 +193,10 @@ def _incomplete(limits: Mapping[str, Any]) -> list[str]:
 
 def _survey(behavior_map: Mapping[str, Any], path: Path, matches_tree: bool) -> Row:
     """The survey the answer rests on, and what is known to be missing from it."""
-    runs = behavior_map.get("analysis_runs") or []
-    limits = behavior_map.get("limits") or {}
-    backends = {name.replace("-", "_") for name in _BACKEND_LANGUAGES}
     return {
         "path": str(path),
         "matches_tree": True if matches_tree else None,
-        "analyzer_version": limits.get("analyzer_version"),
-        "repo_fingerprint": runs[0].get("repo_fingerprint") if runs else None,
-        "backends": sorted({
-            run["pass"] for run in runs
-            if run.get("pass") in backends and not run.get("silence_reason")
-        }),
-        "incomplete": _incomplete(limits),
+        "incomplete": _incomplete(behavior_map.get("limits") or {}),
     }
 
 
@@ -280,13 +262,16 @@ _VERBS = {
     "references": "passes or stores {}",
     "decorated_by": "is decorated by {}",
     "implements": "is implemented over gRPC by {}",
+    RUNS_BODY: "runs the body of {}",
 }
 
 #: A function written as an argument has no name of its own; the survey names
 #: it after the call it is handed to.
 _CALLBACK = re.compile(r"_cb_(.+)")
 
-_ROLES = {SETUP: "set-up", HELPER: "test helper"}
+_ROLES = {
+    SETUP: "set-up", HELPER: "test helper", UNMARKED: "test code, not recognised as a test",
+}
 
 
 def _name(node: Row) -> str:
@@ -306,6 +291,10 @@ def _row(indent: int, left: str, right: str) -> str:
     return f"{' ' * indent}{left:<{_WIDTH - indent}}  {right}".rstrip()
 
 
+def _first_three(listed: Row) -> Row:
+    return {**listed, "shown": listed["shown"][:3]}
+
+
 def _more(listed: Row, indent: int, noun: str = "") -> list[str]:
     """The line under a list that was cut."""
     left = listed["total"] - len(listed["shown"])
@@ -313,6 +302,11 @@ def _more(listed: Row, indent: int, noun: str = "") -> list[str]:
         return []
     what = f"{left} more" + (f" {noun}{'' if left == 1 else 's'}" if noun else "")
     return [f"{' ' * indent}and {what} (--limit 0 lists all)"]
+
+
+def _inline(listed: Row) -> str:
+    left = listed["total"] - len(listed["shown"])
+    return ", ".join(listed["shown"]) + (f" and {left} more" if left else "")
 
 
 def _language(response: Row) -> str:
@@ -379,7 +373,8 @@ def _tests(response: Row) -> list[str]:
         return _tests_found(response)
     if tests["status"] == "no_test_code":
         return [
-            "This survey holds no test function. If tests were left out of it (-e), it cannot say.",
+            "No test function was recognised in this survey. "
+            "If tests were left out of it (-e), it cannot say.",
         ]
     if tests["status"] == "no_test_calls_tied":
         none = "The one test" if in_survey == 1 else f"None of the {in_survey} tests"
@@ -389,7 +384,8 @@ def _tests(response: Row) -> list[str]:
             f"so it cannot say which tests reach {name}.",
         ]
     return [
-        f"No path from a test to {name} was found. That is not evidence that no test runs it.",
+        f"No path from a recognised test to {name} was found. "
+        "That is not evidence that no test runs it.",
         *_blind_spots(),
         f"{tied} of the {_count(in_survey, 'test')} in this survey "
         f"{'has' if tied == 1 else 'have'} a call that was tied to {language} code.",
@@ -454,6 +450,13 @@ def _group(group: Row) -> list[str]:
     ]
 
 
+def _use(row: Row) -> str:
+    """How a caller uses the target, where it does not simply call it."""
+    if row["relation"] in _VERBS and row["relation"] != "calls":
+        return "  " + _VERBS[row["relation"]].format("it")
+    return "  (inferred)" if row["basis"] == "inferred" else ""
+
+
 def _others(response: Row) -> list[str]:
     """What else uses the target, a section each; an empty one is not printed."""
     tests, lines = response["tests"], []
@@ -463,20 +466,23 @@ def _others(response: Row) -> list[str]:
             lines.extend(["", *heading, *rows, *_more(listed, 2)])
 
     also = response["also_reached_by"]
-    heading = ["Also reached by set-up code, test helpers and code run at load"]
+    heading = ["Also reached from other test code, or from the body of a file or a type"]
     if any(row["role"] == SETUP for row in also["shown"]):
         heading.append("(which tests the set-up code runs for is not known here)")
+    if any(row["role"] == "body" and row["test_code"] for row in also["shown"]):
+        heading.append("(the test blocks of a test file may be tests this survey does not name)")
+    body = "in the {}'s own body"
     section(heading, also, (
-        _row(2, _name(row), f"{_at(row)}  {_ROLES.get(row['role'], 'run at load')}"
+        _row(2, _name(row), f"{_at(row)}  "
+             + (_ROLES.get(row["role"]) or body.format("file" if row["kind"] == "file" else "type"))
              + (f", {row['steps']} steps away" if row["steps"] > 1 else ""))
         for row in also["shown"]
     ))
     callers = response["other_callers"]
-    found = tests["status"] == "found"
     section(
-        [f"Callers with no test found within {_count(tests['listed_to'], 'step')}" if found
-         else "Callers"],
-        callers, (_row(2, _name(row), _at(row)) for row in callers["shown"]),
+        [f"Used by, with no test found within {_count(tests['listed_to'], 'step')}"
+         if tests["status"] == "found" else "Used by"],
+        callers, (_row(2, _name(row), _at(row) + _use(row)) for row in callers["shown"]),
     )
     possible, targets = response["possible_callers"], {n["id"] for n in response["targets"]}
     section(
@@ -495,6 +501,7 @@ def _effects(response: Row) -> list[str]:
     effects, name = response["effects"], _name(response["targets"][0])
     without = ", ".join(effects["languages_without_catalogue"])
     calls, possible, unknown = effects["calls"], effects["possible_calls"], effects["unknown"]
+    unmatched, everything = effects["unmatched"], response["query"]["limit"] == 0
     if effects["status"] == "not_checked":
         lines = [f"Outside systems: not known. hypergumbo has no I/O catalogue for {without}."]
     elif effects["status"] == "found":
@@ -505,28 +512,46 @@ def _effects(response: Row) -> list[str]:
             *(_effect(row, wide) for row in calls["shown"]), *_more(calls, 2),
         ]
     else:
-        paths = "the resolved paths" if possible["total"] else "any path forward"
+        paths = "any path forward"
+        if possible["total"] or unmatched["calls"]:
+            paths = "the resolved paths"
         lines = [f"Outside systems: no known I/O call on {paths} from {name}."]
     if possible["total"]:
-        open_calls = effects["unresolved_calls"]
-        lines += [
-            f"  {_count(open_calls, 'call')} on the way "
-            + ("is not resolved; by name it may run:" if open_calls == 1
-               else "are not resolved; by name they may run:"),
-            *(_row(4, _name(row), f"{_at(row)}  {_reaches(row)}") for row in possible["shown"]),
-            *_more(possible, 4),
-        ]
+        lines += _may_run(response, effects["unresolved_calls"], possible)
+    if unmatched["calls"]:
+        names = unmatched["names"] if everything else _first_three(unmatched["names"])
+        lines.append(
+            f"  {_count(unmatched['calls'], 'call')} on the way "
+            f"{'is' if unmatched['calls'] == 1 else 'are'} not resolved, "
+            f"and what {'it runs' if unmatched['calls'] == 1 else 'they run'} is not known: "
+            f"{_inline(names)}."
+        )
     if unknown["calls"]:
-        modules = unknown["modules"]
-        left = modules["total"] - len(modules["shown"])
-        more = f" and {left} more" if left else ""
         lines.append(
             f"  I/O not known: {_count(unknown['calls'], 'call')} into "
-            f"{', '.join(modules['shown'])}{more}, whose source was not analysed."
+            f"{_inline(unknown['modules'])}, whose source was not analysed."
         )
     if without and effects["status"] != "not_checked":
         lines.append(f"  Not checked for {without}: no I/O catalogue.")
     return lines
+
+
+def _may_run(response: Row, calls: int, possible: Row) -> list[str]:
+    """What the unresolved calls on the way may run: the first three that lead
+    outside, as the rest say nothing of outside systems. ``--limit 0`` lists all."""
+    if response["query"]["limit"]:
+        leading = [row for row in possible["shown"] if row["reaches"] != []]
+        possible = _first_three({**possible, "shown": leading})
+    one = calls == 1
+    said = f"  {_count(calls, 'call')} on the way {'is' if one else 'are'} not resolved; by name "
+    said += f"{'it' if one else 'they'} may run"
+    if not possible["shown"]:
+        return [f"{said} {_count(possible['total'], 'function')} here, with no known I/O."]
+    return [
+        f"{said}:",
+        *(_row(4, _name(row), f"{_at(row)}  {_reaches(row)}") for row in possible["shown"]),
+        *_more(possible, 4),
+    ]
 
 
 def _effect(row: Row, wide: int) -> str:
@@ -548,7 +573,8 @@ def _closing(response: Row) -> list[str]:
     lines = []
     if response["tests"]["status"] == "found":
         lines += ["", "These are paths in the code, not test results.", *_blind_spots()]
-    if any(step["basis"] == "inferred" for group in groups for step in group["path"]):
+    steps = [step for group in groups for step in group["path"]]
+    if any(step["basis"] == "inferred" for step in [*steps, *response["other_callers"]["shown"]]):
         lines.append(
             "(inferred): found by a name, a type or a stored function; "
             "the line may run something else."

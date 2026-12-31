@@ -449,7 +449,7 @@ def qualified_name_ends_with(qualified_name: str | None, spec: str) -> bool:
 
 
 def find_named_nodes(
-    nodes: List[Symbol], entry_spec: str, language: str | None = None
+    nodes: List[Symbol], entry_spec: str, language: str | None = None, *, paths: bool = True,
 ) -> List[Symbol]:
     """The nodes ``entry_spec`` names in full, by the first rule that finds any:
 
@@ -468,6 +468,7 @@ def find_named_nodes(
         nodes: All available nodes.
         entry_spec: The name, path or ID.
         language: Optional language filter (e.g., "python").
+        paths: Whether a file's path names its nodes (rules 2 and 3).
 
     Returns:
         List of matching nodes, empty when nothing has that name.
@@ -482,13 +483,13 @@ def find_named_nodes(
         return exact_id_matches
 
     # Try exact file path match
-    exact_path_matches = [n for n in nodes if n.path == entry_spec]
+    exact_path_matches = [n for n in nodes if paths and n.path == entry_spec]
     if exact_path_matches:
         return exact_path_matches
 
     # Try path suffix match (handles relative paths like "src/main.go")
     # Only if entry_spec looks like a path (contains / or \)
-    if "/" in entry_spec or "\\" in entry_spec:
+    if paths and ("/" in entry_spec or "\\" in entry_spec):
         normalized_spec = normalize_path(entry_spec)
         suffix_matches = [
             n for n in nodes

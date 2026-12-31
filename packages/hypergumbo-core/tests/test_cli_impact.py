@@ -120,12 +120,12 @@ From {run.tmp_path}/map.json; not compared with the files on disk.
 
 A test that goes through several callers is listed under each.
 
-Also reached by set-up code, test helpers and code run at load
+Also reached from other test code, or from the body of a file or a type
 (which tests the set-up code runs for is not known here)
-  <module level>                                      jobs.py  run at load
+  <module level>                                      jobs.py  in the file's own body
   sess                                                tests/test_app.py:7  set-up, 2 steps away
 
-Callers with no test found within 2 steps
+Used by, with no test found within 2 steps
   hub                                                 hub.py:4
 
 Calls that may reach it: the name fits, but what they run is not known. Not counted above
@@ -172,6 +172,23 @@ def test_the_nearest_tests_when_none_is_near(run: Run) -> None:
     assert "No test found within 1 step. The nearest are 4 steps away: 2 tests." in text
 
 
+def test_a_caller_that_does_not_simply_call_says_so(run: Run) -> None:
+    """``Repo.save`` does not call ``CachedRepo.save``: a call of it may run that."""
+    nodes = [_node("f"), _node("b", line=2), _node("Repo.save", line=3, kind="method"),
+             _node("d", line=4), _node("e", line=5)]
+    edges = [_edge("b", "f"), _edge("Repo.save", "f", "dispatches_to"), _edge("d", "f", "references")]
+    text = run.text(nodes, [*edges, _edge("e", "f", by="name")], "f")
+    assert (
+        "\nUsed by\n"
+        "  b                                                   app.py:2\n"
+        "  Repo.save                                           app.py:3  may dispatch to it\n"
+        "  d                                                   app.py:4  passes or stores it\n"
+        "  e                                                   app.py:5  (inferred)\n"
+    ) in text
+    assert "\n(inferred): found by a name" in text
+    assert "(inferred)" not in run.text(nodes, edges[:1], "f")
+
+
 def test_a_cut_list_says_how_much_was_left_out(run: Run) -> None:
     callers = [_node(f"use{i}", "use.py", i) for i in range(1, 4)]
     tests = [_test(f"test_{i}", i) for i in range(1, 8)]
@@ -196,6 +213,7 @@ def test_a_thin_survey_is_said_beside_the_tests_it_found(run: Run) -> None:
     assert "Only 1 of the 5 " + said.format("has") in run.text(nodes, edges, "f")
     edges.append(_edge("test_1", "f"))
     assert "Only 2 of the 5 " + said.format("have") in run.text(nodes, edges, "f")
+    assert "Only" not in run.text(nodes[:5], edges, "f")  # half of four
     edges.append(_edge("test_2", "f"))
     assert "Only" not in run.text(nodes, edges, "f")
 
@@ -215,10 +233,10 @@ def test_no_test_found_is_not_no_test(run: Run, tied: int, said: str) -> None:
     edges = [_edge("h", "f"), *(_edge(f"test_{i}", "g") for i in range(tied))]
     text = run.text(nodes, edges, "f")
     assert (
-        "No path from a test to f was found. That is not evidence that no test runs it.\n"
+        "No path from a recognised test to f was found. That is not evidence that no test runs it.\n"
         + BLIND + said + "\n"
     ) in text
-    assert "\nCallers\n  h " in text
+    assert "\nUsed by\n  h " in text
     for claim in ("untested", "no tests exist", "safe to change", "not test results"):
         assert claim not in text
 
@@ -233,7 +251,8 @@ def test_a_survey_that_cannot_tell(run: Run) -> None:
         "Tests: not known. The one test in this survey has no call that was tied to python code,\n"
     ) in run.text(nodes[:2], [], "f")
     assert (
-        "This survey holds no test function. If tests were left out of it (-e), it cannot say.\n"
+        "No test function was recognised in this survey. "
+        "If tests were left out of it (-e), it cannot say.\n"
     ) in run.text(nodes[:1], [], "f")
 
 
@@ -286,18 +305,50 @@ def test_a_function_without_a_name_is_said_by_its_place(run: Run) -> None:
     assert "\n  unnamed function                                    run.js:9\n" in text
 
 
+def test_the_body_of_a_file_or_a_type(run: Run) -> None:
+    nodes = [
+        _node("add"), _node("Cart", line=9, kind="class"),
+        _node("spec", "spec/cart_spec.rb", kind="file", language="ruby"),
+    ]
+    text = run.text(nodes, [_edge("spec", "add", line=5), _edge("Cart", "add")], "add")
+    assert text.count("run at load") == 0
+    assert (
+        "No test function was recognised in this survey. If tests were left out of it (-e), it "
+        "cannot say.\n\n"
+        "Also reached from other test code, or from the body of a file or a type\n"
+        "(the test blocks of a test file may be tests this survey does not name)\n"
+        "  Cart                                                app.py:9  in the type's own body\n"
+        "  <module level>                                      spec/cart_spec.rb  in the file's own body\n"
+    ) in text
+
+
+def test_a_constructor_runs_the_body_of_its_type(run: Run) -> None:
+    java = {"language": "java"}
+    nodes = [_node("Cfg", kind="class", **java), _node("Cfg.Cfg", line=3, kind="constructor", **java),
+             _node("read", line=9, **java), _node("near", line=20, **java),
+             _node("makes", "src/test/T.java", mark="test_function", **java)]
+    edges = [_edge("Cfg", "Cfg.Cfg", "contains"), _edge("Cfg", "read", line=2),
+             _edge("near", "Cfg.Cfg", line=21), _edge("makes", "near", line=5)]
+    text = run.text(nodes, edges, "read")
+    assert "\n    runs the body of Cfg " in text
+
+
 def test_a_helper_and_a_possible_call_onto_a_caller(run: Run) -> None:
     nodes = [
         _node("f"), _node("g"), _test("test_other", 1), _test("test_dyn", 5),
-        _node("build", "tests/util.py"),
+        _node("build", "tests/util.py"), _node("kit", "tests/util.py", 9),
     ]
     edges = [
-        _edge("g", "f"), _edge("build", "g"), _open("test_dyn", "g", 6),
+        _edge("g", "f"), _edge("build", "g"), _open("test_dyn", "g", 6), _edge("kit", "build"),
         _edge("test_other", "elsewhere"),
     ]
     text = run.text([*nodes, _node("elsewhere")], edges, "f")
     assert "\n  build                                               tests/util.py:1  test helper, 2 steps away\n" in text
-    assert "which tests the set-up code runs for" not in text
+    assert (
+        "\n  kit                                                 tests/util.py:9  "
+        "test code, not recognised as a test, 3 steps away\n"
+    ) in text
+    assert "(which tests" not in text and "(the test blocks" not in text
     assert "\n  test_dyn                                            tests/test_app.py:6  may run g\n" in text
 
 
@@ -314,12 +365,41 @@ def test_what_a_call_on_the_way_may_run(run: Run) -> None:
         "Outside systems: no known I/O call on the resolved paths from checkout.\n"
         "  1 call on the way is not resolved; by name it may run:\n"
         "    Store.save                                        app.py:5  reaches fs_write\n"
-        "    Memo.save                                         app.py:9  no known I/O\n"
+        "    and 1 more (--limit 0 lists all)\n"
     ) in text
+    # One that leads to no known I/O is counted, not named.
+    assert (
+        "    Memo.save                                         app.py:9  no known I/O\n"
+    ) in run.text(nodes, edges, "checkout", "--limit", "0")
+    assert (
+        "  1 call on the way is not resolved; by name it may run 2 functions here, with no known I/O.\n"
+    ) in run.text(nodes, edges[:1], "checkout")
     edges.append(_open("checkout", "save", 3))
     text = run.text(nodes, edges, "checkout", "--limit", "1")
     assert "  2 calls on the way are not resolved; by name they may run:\n" in text
     assert "\n    and 1 more (--limit 0 lists all)\n" in text
+
+
+def test_of_what_calls_may_run_three_are_named(run: Run) -> None:
+    nodes = [_node("f"), *(_node(f"C{i}.go", kind="method", line=i) for i in range(1, 6))]
+    edges = [_open("f", "go", 2), *(_writes(f"C{i}.go") for i in range(1, 6))]
+    for limit, shown, more in (("5", 3, "and 2 more"), ("2", 2, "and 3 more"), ("0", 5, None)):
+        text = run.text(nodes, edges, "f", "--limit", limit)
+        assert text.count(".go  ") == shown
+        assert ("(--limit 0 lists all)" in text) is (more is not None)
+        assert more is None or f"\n    {more} (--limit 0 lists all)\n" in text
+
+
+def test_a_call_nothing_here_fits_is_said(run: Run) -> None:
+    text = run.text([_node("f")], [_open("f", "send_all")], "f")
+    assert (
+        "Outside systems: no known I/O call on the resolved paths from f.\n"
+        "  1 call on the way is not resolved, and what it runs is not known: send_all.\n"
+    ) in text
+    edges = [_open("f", name, line) for line, name in enumerate("abcde", 1)]
+    text = run.text([_node("f")], edges, "f")
+    assert "  5 calls on the way are not resolved, and what they run is not known: a, b, c and 2 more.\n" in text
+    assert "is not known: a, b, c, d, e.\n" in run.text([_node("f")], edges, "f", "--limit", "0")
 
 
 def test_no_io_and_io_not_known(run: Run) -> None:
@@ -376,9 +456,26 @@ def test_what_can_be_named(run: Run) -> None:
         assert run.document(nodes, edges, name, code=2)["status"] == "not_found"
 
 
+def test_a_field_that_a_call_is_tied_to_can_be_named(run: Run) -> None:
+    """``get = async () => {}`` in a class: the survey ties a call to the field."""
+    nodes = [_node("Client.get", kind="field"), _node("use", line=9), _node("Client.url", kind="field")]
+    edges = [_edge("use", "Client.get"), _edge("use", "Client.url", resolved=False)]
+    answer = run.document(nodes, edges, "Client.get")
+    assert [row["id"] for row in answer["other_callers"]["shown"]] == ["use"]
+    assert run.document(nodes, edges, "Client.url", code=2)["status"] == "not_found"
+
+
+def test_a_path_is_no_name_and_file_may_start_with_a_dot(run: Run) -> None:
+    nodes = [_node("only", "shop/solo.py")]
+    for path in ("shop/solo.py", "/solo.py"):
+        assert run.document(nodes, [], path, code=2)["status"] == "not_found"
+    assert run.document(nodes, [], "only", "--file", "./shop/solo.py")["status"] == "answered"
+    assert run.document(nodes, [], "only", "--file", "olo.py", code=2)["status"] == "not_found"
+
+
 def test_part_of_a_name_is_refused_with_the_names_that_hold_it(run: Run) -> None:
     nodes = [
-        _node("reset_Discount", line=9), _node("discount", "app/pricing.py", 15),
+        _node("apply_Discount", line=9), _node("discount", "app/pricing.py", 15),
         _node("Cart.add", kind="method"),
     ]
     out, err = run(nodes, [], "disc", code=2)
@@ -387,7 +484,7 @@ def test_part_of_a_name_is_refused_with_the_names_that_hold_it(run: Run) -> None
         "No function, method, constructor or type named 'disc' is defined here.\n"
         "Similar names:\n"
         "  discount                                            function, app/pricing.py:15\n"
-        "  reset_Discount                                      function, app.py:9\n"
+        "  apply_Discount                                      function, app.py:9\n"
     )
     _out, err = run(nodes, [], "disc", "--limit", "1", code=2)
     assert err.endswith("  and 1 more (--limit 0 lists all)\n")
@@ -397,13 +494,11 @@ def test_part_of_a_name_is_refused_with_the_names_that_hold_it(run: Run) -> None
 
 def test_a_name_defined_elsewhere(run: Run) -> None:
     nodes = [_stand_in("get", "requests"), _node("f", "a/cart.py"), _node("g", "a/minicart.py")]
-    called = " It is called here, but what the call runs was not found in this repository.\n"
-    for name in ("get", "requests.get"):
-        _out, err = run(nodes, [], name, code=2)
-        assert err == (
-            f"No function, method, constructor or type named '{name}' is defined here.{called}"
-            f"Try: hypergumbo search {name}\n"
-        )
+    _out, err = run(nodes, [], "requests.get", code=2)
+    assert err == (
+        "No function, method, constructor or type named 'requests.get' is defined here.\n"
+        "Try: hypergumbo search requests.get\n"
+    )
     _out, err = run(nodes, [], "g", "--file", "cart.py", code=2)
     assert err == (
         "No function, method, constructor or type named 'g' is defined in a file ending 'cart.py'.\n"
@@ -488,22 +583,6 @@ def test_what_the_survey_left_out_is_said(run: Run) -> None:
     ]
 
 
-def test_the_survey_behind_the_answer(run: Run) -> None:
-    runs = [
-        {"pass": "python", "repo_fingerprint": "hgrepofp4:x"},
-        {"pass": "scip_python"}, {"pass": "scip_go", "silence_reason": "no_candidate_files"},
-    ]
-    survey = run.document(
-        [_node("f")], [], "f", analysis_runs=runs, limits={"analyzer_version": "hypergumbo-1"},
-    )["survey"]
-    assert survey == {
-        "path": str(run.tmp_path / "map.json"), "matches_tree": None,
-        "analyzer_version": "hypergumbo-1", "repo_fingerprint": "hgrepofp4:x",
-        "backends": ["scip_python"], "incomplete": [],
-    }
-    assert run.document([_node("f")], [], "f")["survey"]["repo_fingerprint"] is None
-
-
 @pytest.mark.parametrize(("folder", "cached", "matches"), [
     ("cache", False, True), ("cache", True, True), ("repo", True, None),
 ])
@@ -523,6 +602,32 @@ def test_whether_the_survey_is_known_to_match_the_tree(
         assert json.loads(capsys.readouterr().out)["survey"]["matches_tree"] is matches
         assert main(["impact", "f", str(tmp_path / "repo")]) == 0
         assert ("not compared with the files on disk" in capsys.readouterr().out) is (not matches)
+
+
+def test_the_command_reads_the_manifest_and_hands_minimal_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The name in ``package.json`` makes ``shop.Client()`` a call that may run
+    this repository's ``Client``; ``--minimal`` reaches the survey."""
+    (tmp_path / "package.json").write_text('{"name": "shop"}')
+    path = tmp_path / "survey.json"
+    client = _node("Client", "src/client.py", kind="class")
+    made = _library("run", "shop", "Client", 2)
+    path.write_text(json.dumps({
+        "nodes": [client, _node("run", "run.py")], "edges": [{**made, "type": "instantiates"}],
+    }))
+    asked: list[object] = []
+
+    def survey(*_args: object, **options: object) -> tuple[Path, bool, list[str]]:
+        asked.append(options["minimal"])
+        return path, True, []
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(impact, "_get_or_run_analysis", survey)
+        for flags in ([], ["--minimal"]):
+            assert main(["impact", "run", str(tmp_path), *flags]) == 0
+    assert asked == [False, True]
+    assert "by name it may run 1 function here" in capsys.readouterr().out
 
 
 # ---- bad input

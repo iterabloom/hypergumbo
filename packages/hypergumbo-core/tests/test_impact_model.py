@@ -81,9 +81,11 @@ def _catalogs(languages: set[str]) -> tuple[Row, Collection[str]]:
 
 def _impact(
     nodes: list[Row], edges: list[Row], *targets: str, max_hops: int = 2, limit: int = 0,
+    packages: frozenset[str] = frozenset(),
 ) -> Row:
     answer = build_impact(
         {"nodes": nodes, "edges": edges}, targets, _catalogs, max_hops=max_hops, limit=limit,
+        first_party_packages=packages,
     )
     json.dumps(answer)
     return answer
@@ -236,6 +238,15 @@ def test_a_step_that_rests_on_a_name_or_a_choice_says_so() -> None:
     ]
 
 
+def test_a_caller_says_how_it_uses_the_target() -> None:
+    nodes = [_node("a"), _node("b", line=2), _node("c", line=3), _node("d", line=4)]
+    edges = [_edge("b", "a"), _edge("c", "a", "dispatches_to"), _edge("d", "a", by="name")]
+    assert [
+        (row["id"], row["relation"], row["basis"])
+        for row in _impact(nodes, edges, "a")["other_callers"]["shown"]
+    ] == [("b", "calls", "declared"), ("c", "dispatches_to", "inferred"), ("d", "calls", "inferred")]
+
+
 def test_a_target_that_is_test_code_is_answered() -> None:
     nodes = [_test("test_a"), _node("make", "tests/base.py"), _node("save", "tests/base.py", 5)]
     edges = [_edge("test_a", "make"), _edge("make", "save"), _writes("save", 6)]
@@ -269,18 +280,25 @@ def test_the_other_statuses() -> None:
 # ---- what is neither a test nor a caller to test
 
 
-def test_setup_helpers_and_load_time_code_are_listed_apart() -> None:
+def test_setup_helpers_and_the_body_of_a_file_are_listed_apart() -> None:
     nodes = [
         _node("a"), _node("app.py", kind="file"), _node("Box", line=9, kind="class"),
         _test("test_a"), _node("sess", "tests/test_app.py", 7, mark="test_fixture"),
         _node("make", "tests/base.py", 3),
     ]
+    nodes += [_node("spec", "tests/spec.py", kind="file"), _node("lone", "tests/base.py", 9),
+              _test("test_b", 20), _node("go", line=50)]
     edges = [_edge("sess", "a"), _edge("app.py", "a", line=30), _edge("Box", "a"),
-             _edge("make", "a"), _edge("test_a", "a")]
+             _edge("make", "a"), _edge("test_a", "a"), _edge("spec", "a"), _edge("lone", "a"),
+             _edge("test_b", "go"), _edge("go", "make")]
     answer = _impact(nodes, edges, "a")
-    assert [(r["name"], r["role"], r["steps"]) for r in answer["also_reached_by"]["shown"]] == [
-        ("<module level>", "load", 1), ("Box", "load", 1), ("make", "helper", 1),
-        ("sess", "setup", 1),
+    assert [
+        (r["name"], r["role"], r["test_code"], r["steps"])
+        for r in answer["also_reached_by"]["shown"]
+    ] == [
+        ("<module level>", "body", False, 1), ("Box", "body", False, 1),
+        ("make", "unmarked", True, 1), ("lone", "unmarked", True, 1),
+        ("<module level>", "body", True, 1), ("sess", "setup", True, 1),
     ]
     assert _names(answer["other_callers"]) == []
     assert _groups(answer) == {None: {"test_a": 1}}
@@ -296,11 +314,51 @@ def test_a_helper_a_listed_test_comes_through_is_not_listed_again() -> None:
     # ``deep`` serves only a test beyond the radius, which is not listed.
     assert _names(answer["also_reached_by"]) == ["deep"]
     assert _names(_impact(nodes, edges, "a", max_hops=3)["also_reached_by"]) == []
+    # Nor does a test listed for its own call of ``a`` stand for ``deep``.
+    direct = _impact(nodes, [*edges, _edge("test_far", "a")], "a")
+    assert _names(direct["also_reached_by"]) == ["deep"]
 
 
 def test_a_file_that_exports_the_target_is_not_said_to_run_it() -> None:
     nodes = [_node("a"), _node("app.py", kind="file")]
     assert _names(_impact(nodes, [_edge("app.py", "a", "references")], "a")["also_reached_by"]) == []
+
+
+def _java() -> tuple[list[Row], list[Row]]:
+    """``class Cfg { String text = read(); Cfg() {} }``, made by ``boot``, by a
+    test, and by the field of a test class."""
+    java = {"language": "java"}
+    nodes = [
+        _node("Cfg", "Cfg.java", 1, 9, kind="class", **java),
+        _node("Cfg.Cfg", "Cfg.java", 3, kind="constructor", **java),
+        _node("read", "Cfg.java", 12, **java), _node("boot", "Cfg.java", 15, **java),
+        _node("Bag", "Cfg.java", 20, kind="class", **java),
+        _node("makes", "src/test/java/T.java", 5, mark="test_function", **java),
+        _node("TTest", "src/test/java/T.java", 1, 9, kind="class", **java),
+    ]
+    edges = [
+        _edge("Cfg", "Cfg.Cfg", "contains"), _edge("Cfg", "read", line=2),
+        _edge("boot", "Cfg", "instantiates", 16), _edge("makes", "Cfg", "instantiates", 6),
+        _edge("TTest", "boot", line=2), _edge("Bag", "read", line=21),
+        {**_writes("read"), "dst": "java:java.nio.file.Files:0-0:writeString:external_symbol",
+         "dst_ref": {"lang": "java", "module_path": "java.nio.file.Files", "name": "writeString"}},
+    ]
+    return nodes, edges
+
+
+def test_making_an_object_runs_the_body_of_its_type() -> None:
+    """In Java, Kotlin, C# and their like. A Python class body runs at import."""
+    nodes, edges = _java()
+    assert [_impact(nodes, edges, at)["effects"]["status"] for at in ("boot", "Cfg.Cfg", "Cfg")] == [
+        "found"] * 3
+    answer = _impact(nodes, edges, "read")
+    assert _groups(answer) == {"Cfg": {"makes": 2}}
+    # A type nothing in the map makes is a caller like another.
+    assert _names(answer["other_callers"]) == ["Bag"]
+    # A test class is no caller to test: a runner makes it.
+    also = _impact(nodes, edges, "boot")["also_reached_by"]["shown"]
+    assert [(row["id"], row["role"], row["test_code"]) for row in also] == [("TTest", "body", True)]
+    assert _names(_impact(nodes, edges, "boot")["other_callers"]) == []
 
 
 # ---- calls that are not tied to a target
@@ -328,6 +386,14 @@ def test_an_unresolved_call_that_fits_is_a_possible_caller_and_no_more() -> None
     assert _names(answer["other_callers"]) == []
 
 
+def test_a_call_a_second_producer_tied_is_no_open_call() -> None:
+    """The analyzer left ``x.get()`` open and a type checker tied it to ``A.get``."""
+    nodes = [_node("main"), _node("A.get", kind="method"), _node("B.get", line=5, kind="method")]
+    edges = [_open("main", "get", 2), _edge("main", "A.get", line=2)]
+    assert _names(_impact(nodes, edges, "B.get")["possible_callers"]) == []
+    assert _names(_impact(nodes, edges[:1], "B.get")["possible_callers"]) == ["main"]
+
+
 def test_with_no_test_found_a_call_that_may_run_a_caller_is_listed_too() -> None:
     nodes = [_node("a"), _node("outer", line=5), _node("other", line=8), _test("test_dyn"),
              _test("test_o", 9)]
@@ -341,10 +407,103 @@ def test_with_no_test_found_a_call_that_may_run_a_caller_is_listed_too() -> None
     assert _names(found["possible_callers"]) == []
 
 
+@pytest.mark.parametrize("edge", [
+    _library("main", "builtins.dict", "get", 2, call_construct="method"),
+    _library("main", "threading", "Lock", 2, qualifier="threading"),
+    # A type of another package that shares its name with one here.
+    _library("main", "threading.Lock", "get", 2, call_construct="method"),
+    {**_library("main", "threading", "Lock", 2), "type": "instantiates"},
+])
+def test_a_call_bound_to_an_outside_module_is_no_open_call(edge: Row) -> None:
+    """``{...}.get(k)`` beside the repository's own ``get``."""
+    nodes = [_node("main"), _node("get", line=5), _node("Lock", line=9, kind="class"),
+             _node("Lock.__init__", line=10, kind="method")]
+    edges = [_edge("Lock", "Lock.__init__", "contains"), _writes("get"), _writes("Lock.__init__"), edge]
+    for target in ("get", "Lock.__init__"):
+        assert _names(_impact(nodes, edges, target)["possible_callers"]) == []
+    effects = _impact(nodes, edges, "main")["effects"]
+    assert (effects["unresolved_calls"], effects["unmatched"]["calls"]) == (0, 0)
+
+
+@pytest.mark.parametrize(("module", "packages"), [
+    ("shop", frozenset({"shop"})),  # a name the repository publishes itself under
+    ("pkg.store", frozenset()),  # a file the survey read
+    ("pkg.Store", frozenset()),  # a type of the repository, by the package that offers it
+    ("Store", frozenset()),  # by its own name, as Ruby and C# state it
+])
+def test_a_call_bound_to_a_name_of_the_repository_is_open(
+    module: str, packages: frozenset[str],
+) -> None:
+    nodes = [_node("main"), _node("Store", "pkg/store.py", kind="class"),
+             {**_node("save", "pkg/store.py", 5), "id": "python:pkg/store.py:5-5:save:function"},
+             _node("z", line=9)]
+    save = nodes[2]["id"]
+    # The file is known as read by an edge that is on no path from ``main``.
+    edges = [_library("main", module, "save", 2), _edge(save, "z"), _library("main", module, "gone", 3)]
+    nodes += [{**_node(edge["dst"], "", kind="external_symbol"), "meta": {"external_boundary": True}}
+              for edge in (edges[0], edges[2])]
+    assert _names(_impact(nodes, edges, save, packages=packages)["possible_callers"]) == ["main"]
+    effects = _impact(nodes, edges, "main", packages=packages)["effects"]
+    assert _names(effects["possible_calls"]) == [save]
+    # It is never a library whose source was not read; what fits nothing is said.
+    assert effects["unknown"]["calls"] == 0
+    assert effects["unmatched"] == {"calls": 1, "names": {"total": 1, "shown": ["gone"]}}
+
+
+@pytest.mark.parametrize(("path", "module", "ecosystem", "binds"), [
+    # The stand-in says which library it is.
+    ("util/strings.py", "strings", "stdlib", True),
+    ("util/strings.py", "strings", "third_party", False),
+    # Go and JavaScript import their own code by a path, not by one word.
+    ("util/strings.go", "strings", None, True), ("util/strings.js", "strings", None, True),
+    ("util/strings.js", "util/strings", None, False), ("util/index.js", ".", None, False),
+])
+def test_the_standard_library_is_not_a_file_of_its_name(
+    path: str, module: str, ecosystem: str | None, binds: bool,
+) -> None:
+    """``strings.get()`` in a repository that holds a file ``strings``."""
+    language = {"py": "python", "go": "go", "js": "javascript"}[path[-2:]]
+    own = f"{language}:{path}:3-4:get:function"
+    dst = f"{language}:{module}:0-0:get:external_symbol"
+    nodes = [
+        _node("main", language=language), {**_node(own, path, 3, language=language), "name": "get"},
+        _node("late", line=9, language=language),
+        {**_node(dst, "", kind="external_symbol", language=language),
+         "meta": {"external_boundary": True, "ecosystem": ecosystem}},
+    ]
+    call = {**_open("main", "get", evidence_lang=language), "dst": dst}
+    answer = _impact(nodes, [call, _edge(own, "late")], own)
+    assert _names(answer["possible_callers"]) == ([] if binds else ["main"])
+
+
+def test_a_c_files_headers_bind_no_call() -> None:
+    """The slot of a C call lists what the file includes, its own headers too."""
+    c = {"language": "c"}
+    nodes = [_node("main", "main.c", **c), _node("put", "a.c", 3, **c),
+             {**_node("c:src/log.h:1-1:LOG:function", "src/log.h", **c), "name": "level"}]
+    edges = [_edge("c:src/log.h:1-1:LOG:function", "put")]
+    for line, (name, headers) in enumerate([
+        ("put", "stdio.h"), ("fopen", "log.h,stdio.h"), ("LOG", "log.h"), ("zmq_send", "log.h,zmq.h"), ("isdigit", "ctype.h"),
+    ], 1):
+        edge = _library("main", headers, name, line)
+        dst = f"c:external:0-0:{name}:external_symbol"
+        edges.append({**edge, "dst": dst, "meta": {**edge["meta"], "evidence_lang": "c"},
+                      "dst_ref": {**edge["dst_ref"], "lang": "c"}})
+        nodes.append({**_node(dst, "", kind="external_symbol"), "meta": {"external_boundary": True}})
+    effects = _impact(nodes, edges, "main")["effects"]
+    assert _names(effects["possible_calls"]) == ["put"]
+    assert [call["primitive"] for call in effects["calls"]["shown"]] == ["stdio.fopen"]
+    assert effects["unmatched"]["names"]["shown"] == ["LOG"]
+    assert effects["unknown"] == {"calls": 1, "modules": {"total": 1, "shown": ["zmq"]}}
+
+
 def test_a_call_tied_among_overloads_is_a_possible_caller() -> None:
     nodes = [_node("set", qualified_name="A.set", kind="method"),
              _node("set@2", line=5, qualified_name="A.set", kind="method"), _node("main", line=9)]
     edge = _edge("main", "x", line=10, resolved=False, candidates=["set", "set@2"])
+    assert _names(_impact(nodes, [edge], "set")["possible_callers"]) == ["main"]
+    # The call is drawn onto a real function, whose file is no outside module.
+    edge["dst"] = "java:lib/A.java:1-1:set:method"
     assert _names(_impact(nodes, [edge], "set")["possible_callers"]) == ["main"]
 
 
@@ -361,9 +520,9 @@ def test_the_nearest_site_of_each_boundary_and_the_number_of_sites() -> None:
     effects = _impact(nodes, edges, "a")["effects"]
     assert effects["status"] == "found"
     assert [
-        (c["boundary"], c["caller"]["id"], c["line"], c["steps"], c["sites"], c["community_row"])
+        (c["boundary"], c["caller"]["id"], c["line"], c["steps"], c["sites"])
         for c in effects["calls"]["shown"]
-    ] == [("env_read", "a", 3, 0, 1, False), ("fs_write", "log", 6, 1, 3, False)]
+    ] == [("env_read", "a", 3, 0, 1), ("fs_write", "log", 6, 1, 3)]
     assert effects["calls"]["shown"][0]["path"] == []
     assert [(s["id"], s["from_line"]) for s in effects["calls"]["shown"][1]["path"]] == [("log", 2)]
     assert ASKED[-1] == {"python"}
@@ -400,6 +559,39 @@ def test_an_unresolved_call_on_the_way_says_what_it_may_lead_to() -> None:
     assert [c["id"] for c in again["possible_calls"]["shown"]] == ["Memo.save"]
 
 
+def test_a_call_that_fits_nothing_is_counted_and_named() -> None:
+    nodes = [_node("lost"), _node("deep", line=5), _node("Fake.send_all", "tests/fake.py", kind="method"),
+             _node("shout", line=9)]
+    edges = [
+        _edge("lost", "deep", line=3), _open("deep", "execute", 6), _open("deep", "execute", 7),
+        # A function calling its own name on another object (``cursor.execute``).
+        _open("lost", "send_all", 2), _open("lost", "lost", 4),
+        # A second producer tied the call on this line.
+        _open("lost", "deep", 3),
+        # A value of the language runs nothing of this repository's.
+        _open("lost", "strip", receiver_builtin_value=True),
+        _open("lost", "strip", receiver_origin={"kind": "builtin_value"}),
+        _open("lost", "trim", evidence_lang="java", receiver_type_hint="String"),
+        # Unless the repository adds the function to that type.
+        _open("lost", "shout", evidence_lang="csharp", receiver_type_hint="string"),
+        # A type parameter is no type outside the tree.
+        _open("lost", "put_twice", 11, receiver_type_hint="S"),
+    ]
+    effects = _impact(nodes, edges, "lost")["effects"]
+    assert (effects["status"], effects["unresolved_calls"]) == ("none_found", 0)
+    assert effects["unmatched"] == {"calls": 6, "names": {
+        "total": 5, "shown": ["shout", "send_all", "lost", "put_twice", "execute"]}}
+
+
+def test_a_name_read_from_a_module_is_an_outside_system() -> None:
+    """``os.environ["HOME"]``: no call, and it reads the environment."""
+    read = {**_library("home", "os", "environ"), "type": "module_attr_ref"}
+    effects = _impact([_node("home")], [read], "home")["effects"]
+    assert [(c["boundary"], c["primitive"]) for c in effects["calls"]["shown"]] == [
+        ("env_read", "os.environ")]
+    assert effects["unmatched"]["calls"] == 0
+
+
 def test_a_call_into_a_library_that_was_not_read_is_unknown() -> None:
     edges = [_library("a", "leftpad", "pad", 2), _library("a", "shop.core", "go", 3),
              _library("up", "elsewhere", "go")]
@@ -407,10 +599,8 @@ def test_a_call_into_a_library_that_was_not_read_is_unknown() -> None:
     for edge in edges:
         stub = _node(edge["dst"], "", kind="external_symbol")
         nodes.append({**stub, "meta": {"external_boundary": True}})
-    effects = build_impact(
-        {"nodes": nodes, "edges": edges}, ["a"], _catalogs, max_hops=2, limit=5,
-        first_party_packages=frozenset({"shop"}),  # its own package is no library
-    )["effects"]
+    # Its own package is no library.
+    effects = _impact(nodes, edges, "a", packages=frozenset({"shop"}))["effects"]
     assert effects["status"] == "none_found"
     assert effects["unknown"] == {"calls": 1, "modules": {"total": 1, "shown": ["leftpad"]}}
 
@@ -452,9 +642,10 @@ def test_a_map_with_gaps_is_answered() -> None:
     bare = {"id": "a", "name": "a", "kind": "function"}
     user = {"id": "u", "name": "u", "kind": "function", "path": None, "span": None, "meta": None}
     answer = _impact([bare, user], [{"src": "u", "dst": "a", "type": "calls"}], "a")
-    assert answer["other_callers"]["shown"] == [
-        {"id": "u", "name": "u", "kind": "function", "language": None, "path": "", "line": None},
-    ]
+    assert answer["other_callers"]["shown"] == [{
+        "id": "u", "name": "u", "kind": "function", "language": None, "path": "", "line": None,
+        "relation": "calls", "basis": "inferred",
+    }]
     assert answer["effects"]["status"] == "none_found"
 
 
@@ -500,24 +691,25 @@ def test_names_files_and_object_literals_keep_symbols_apart() -> None:
 
 
 def test_an_unresolved_construction_is_reported_both_ways() -> None:
-    """``pkg.Client()`` through the package's own name: on no path, and said."""
+    """``shop.Client()`` through the package's own name: on no path, and said."""
     nodes = [
         _node("Client", "client.py", kind="class"), _node("Client.__init__", "client.py", 2, kind="method"),
         _node("save", "client.py", 9), _test("test_client", 4), _node("run", "run.py", 1),
     ]
     made = {"callee_name": "Client", "evidence_lang": "python"}
-    stand_in = "python:pkg:0-0:Client:external_symbol"
+    stand_in = "python:shop:0-0:Client:external_symbol"
+    shop = frozenset({"shop"})
     edges = [
         _edge("Client", "Client.__init__", "contains"), _edge("Client.__init__", "save"), _writes("save"),
         _edge("test_client", stand_in, "instantiates", 5, resolved=False, **made),
         _edge("run", stand_in, "instantiates", 2, resolved=False, **made),
     ]
-    answer = _impact(nodes, edges, "Client.__init__")
+    answer = _impact(nodes, edges, "Client.__init__", packages=shop)
     assert answer["tests"]["by_steps"] == {}
     assert [(r["id"], r["from_line"]) for r in answer["possible_callers"]["shown"]] == [
         ("test_client", 5), ("run", 2),
     ]
-    effects = _impact(nodes, edges, "run")["effects"]
+    effects = _impact(nodes, edges, "run", packages=shop)["effects"]
     assert (effects["status"], effects["unresolved_calls"]) == ("none_found", 1)
     assert [(r["id"], r["sites"], r["reaches"]) for r in effects["possible_calls"]["shown"]] == [
         ("Client.__init__", 1, ["fs_write"]),

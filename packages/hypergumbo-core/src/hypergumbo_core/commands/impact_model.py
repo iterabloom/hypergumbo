@@ -10,45 +10,41 @@ it was asked and nothing was found.
 
 THE BACKWARD WALK starts at the target (a type's callables with it) and follows
 ``change_reach``'s links to whatever uses it, with no limit on distance. It
-does not go past a test, or past a file or a type, whose own code runs when it
-is loaded and which nothing calls. ``max_hops`` limits what is listed, not what
+does not go past a test, past a file, or past a type whose body runs when it is
+loaded and not when an object is made. ``max_hops`` limits what is listed, not what
 is counted, and gives way when no test is that near: the nearest ones are then
 listed, however far (``tests.listed_to``). Tests are grouped by the immediate
 caller they come through, and a test that comes through two is in both groups.
-Set-up code, helpers and load-time code that reach the target are not tests;
-they are listed apart, a helper or set-up only when no listed test already
-comes through it.
+``also_reached_by`` lists the other test code, and the bodies of files and types
+(``role`` ``body``), that reach the target, unless a listed test comes through
+them. In a test file such a body may hold the tests, as RSpec's ``it`` blocks.
 
 THE FORWARD WALK follows the same links the other way, never into test code
 unless the target is test code itself, and classifies the calls it passes with
 the I/O catalogues. A site is what the code on the way can do, not what a run
 does.
 
-WHAT THE WALKS DO NOT FOLLOW IS REPORTED. An unresolved call is on no path. By
-its name and arguments it may still run a function of the repository
-(``dead_code_evidence.unresolved_call_edges``, ``tied_overload_edges``,
-``change_reach.open_constructions``):
-backward those callers are ``possible_callers``; forward those functions are
-``effects.possible_calls``, each with the I/O it leads to, since "no I/O found"
-is false comfort where a call on the way could not be tied to its target. A
-call into a library whose source was not read is counted in
-``effects.unknown``.
-
-The two walks see what ``test-coverage`` sees and more: they follow
-constructors, dispatch and held functions, and count tests without the code
-that serves them, so the two commands can differ on one function.
+WHAT THE WALKS DO NOT FOLLOW IS REPORTED. An unresolved call is on no path. One
+the survey bound to a module that is not the repository's own
+(:meth:`_Map.foreign`) runs none of its functions. Any other may, by its name
+and arguments (``dead_code_evidence.unresolved_call_edges``,
+``tied_overload_edges``, ``change_reach.open_constructions``): backward those
+callers are ``possible_callers``; forward those functions are
+``effects.possible_calls``, each with the I/O it leads to. "No I/O found" is
+false comfort where a call on the way was not tied, so each is in one count:
+``unresolved_calls`` when a function the walk did not reach fits it, ``unknown``
+when it goes into a library whose source was not read, else ``unmatched``.
+Calls on values of the language itself are in none.
 """
 from __future__ import annotations
 
 from collections.abc import Collection
 from collections import Counter
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Final, Iterable, Mapping, Sequence
 
 from ..axis_meta_keys import call_family_edge_types
 from ..change_reach import (
     CALLABLE_KINDS,
-    HELPER,
-    SETUP,
     TEST,
     Step,
     Walk,
@@ -57,15 +53,33 @@ from ..change_reach import (
     open_constructions,
     place,
     roles_of_test_code,
+    runs_when_constructed,
 )
+from ..argument_fit import TABLES
 from ..dead_code_structure import call_family
-from ..io_boundary import boundaries_of, compute_boundary_map, untraced_modules
+from ..io_boundary import (
+    ECOSYSTEM_STDLIB,
+    _UNRESOLVED_MODULE_PLACEHOLDERS_IO,
+    analyzed_modules,
+    boundaries_of,
+    compute_boundary_map,
+    is_first_party_module,
+    is_first_party_package,
+    module_hint_disjuncts,
+    normalize_module_separators,
+)
+from ..ir import module_slot_lists_call_site_homes, symbol_path_slot, target_module_slot
+from ..member_names import member_short_name
 from ..reach_by_tests import is_test_symbol
+from ..receiver_origin import BUILTIN_VALUE, stated
 from ..symbol_kinds import container_kind_names, type_like_kind_names
 from .dead_code_evidence import tied_overload_edges, unresolved_call_edges
 from .io_boundaries import _rehydrate_io_boundary_edges
 
 Row = dict[str, Any]
+#: Go imports the repository's own code by its whole path, JavaScript by a relative
+#: one; a base directory set in JavaScript's build configuration is not read.
+_OWN_IMPORTS_ARE_PATHS: Final = frozenset({"go", "javascript", "typescript"})
 #: ``languages -> (catalogue by language, languages that have none)``.
 CatalogsFor = Callable[[set[str]], tuple[dict[str, Any], Collection[str]]]
 
@@ -124,11 +138,17 @@ def _enclosing(node: Mapping[str, Any], around: Iterable[Mapping[str, Any]]) -> 
     return max(holders, key=lambda h: (h[0], (-h[1][0], -h[1][1]), h[2]))[2] if holders else ""
 
 
+def _basis(step: Step) -> str:
+    return "declared" if step.declared else "inferred"
+
+
 class _Map:
     """A behavior map's links both ways, its test roles, and how a node, a step
     and a list are written in the answer."""
 
-    def __init__(self, behavior_map: Mapping[str, Any], limit: int) -> None:
+    def __init__(
+        self, behavior_map: Mapping[str, Any], limit: int, packages: frozenset[str],
+    ) -> None:
         self.nodes: list[Row] = behavior_map["nodes"]
         self.edges: list[Row] = behavior_map["edges"]
         self.by_id = {node["id"]: node for node in self.nodes}
@@ -141,18 +161,102 @@ class _Map:
         for step in self.steps:
             self.users.setdefault(step.dst, []).append((step.src, step))
             self.used.setdefault(step.src, []).append((step.dst, step))
-        #: Every unresolved call with a callable it may run.
+        self.packages = packages
+        self.read = analyzed_modules(edge["src"] for edge in self.edges)
+        types = [n for n in self.nodes if n["kind"] in type_like_kind_names() | {"module"}]
+        self.types = {
+            normalize_module_separators(name)
+            for node in types for name in (node["name"], node.get("qualified_name")) if name
+        }
+        self.members = {
+            member_short_name(node["name"]) for node in self.nodes if node["kind"] in CALLABLE_KINDS
+        }
+        family = call_family_edge_types()
+        self.tied = {
+            (edge["src"], line, member_short_name(self.by_id[edge["dst"]]["name"]))
+            for edge in self.edges
+            if edge["type"] in family and edge.get("is_resolved") is not False
+            and edge["dst"] in self.by_id
+            for line in (edge.get("meta") or {}).get("call_lines") or [edge.get("line")]
+        }
+        #: Every unresolved call with a callable whose name and arguments fit it.
         self.open_calls = list({
             (id(edge), callee): (edge, callee)
             for find in (tied_overload_edges, unresolved_call_edges, open_constructions)
-            for edge, callee in find(self.nodes, self.edges)
+            for edge, callee in find(self.nodes, self.edges) if not self.is_tied(edge)
         }.values())
 
+    def is_tied(self, edge: Mapping[str, Any]) -> bool:
+        """Whether a second producer tied the call of that name on that line."""
+        return (edge["src"], edge.get("line"), _callee(edge)) in self.tied
+
+    def owns(self, caller: str, callee: str, module: str) -> bool:
+        """Whether ``module``, which the call names, is the repository's: by the
+        rule ``io-boundaries`` uses, given every file the survey read, or as one
+        of its types, alone (Ruby's ``Cart``) or after such a module
+        (``shop.Cart``). Of C's headers, one is enough. A file ``strings`` here
+        does not make the standard library's ``strings`` the repository's."""
+        if (self.by_id.get(callee, {}).get("meta") or {}).get("ecosystem") == ECOSYSTEM_STDLIB:
+            return False
+        language = callee.split(":", 1)[0]
+        bare = language in _OWN_IMPORTS_ARE_PATHS and "/" not in module and module[:1] != "."
+
+        def first_party(name: str) -> bool:
+            return is_first_party_package(name, self.packages) if bare else is_first_party_module(
+                language, name, importer=symbol_path_slot(caller),
+                analyzed=self.read, packages=self.packages,
+            )
+
+        for spellings in module_hint_disjuncts(module, language):
+            for spelling in spellings:
+                name = normalize_module_separators(spelling)
+                owner, _dot, last = name.rpartition(".")
+                if name in self.types or first_party(spelling) or (
+                    owner and last in self.types and first_party(owner)
+                ):
+                    return True
+        return False
+
+    def leaves(self, edge: Mapping[str, Any]) -> bool:
+        """Whether the call names a module, and none of the repository's."""
+        module = target_module_slot(edge["dst"], edge.get("dst_ref"))
+        return (
+            bool(module) and module not in _UNRESOLVED_MODULE_PLACEHOLDERS_IO
+            and not self.owns(edge["src"], edge["dst"], module)
+        )
+
+    def foreign(self, edge: Mapping[str, Any]) -> bool:
+        """Whether the survey bound the call outside the repository. A C call's
+        module lists what its file includes and binds nothing."""
+        return (
+            not module_slot_lists_call_site_homes(edge["type"], edge["dst"])
+            and not {"candidates", "candidates_values"} & (edge.get("meta") or {}).keys()
+            and self.leaves(edge)
+        )
+
+    def on_builtin(self, edge: Mapping[str, Any]) -> bool:
+        """Whether the call is on a value of the language itself, and no function
+        here (a Kotlin extension) has its name."""
+        meta = edge.get("meta") or {}
+        table = TABLES.get(meta.get("evidence_lang") or "")
+        return _callee(edge) not in self.members and (
+            meta.get("receiver_builtin_value") is True
+            or (stated(meta) or {}).get("kind") == BUILTIN_VALUE
+            or (table is not None and meta.get("receiver_type_hint") in table.builtins)
+        )
+
     def is_container(self, i: str) -> bool:
-        return self.by_id[i]["kind"] in self.containers
+        """A file or a type, unless making an object runs the type's body."""
+        node = self.by_id[i]
+        return node["kind"] in self.containers and not runs_when_constructed(node)
 
     def ends_backward(self, i: str) -> bool:
         return self.roles.get(i) == TEST or self.is_container(i)
+
+    def is_body(self, i: str) -> bool:
+        """A body no code here runs: at load, or of a class a test runner makes."""
+        node = self.by_id[i]
+        return self.is_container(i) or (runs_when_constructed(node) and is_test_symbol(node))
 
     def place(self, i: str) -> tuple[str, int, str]:
         return place(self.by_id[i])
@@ -173,7 +277,7 @@ class _Map:
             **self.node(step.dst),
             "from_line": step.line,
             "relation": step.relation,
-            "basis": "declared" if step.declared else "inferred",
+            "basis": _basis(step),
             "one_of": step.one_of,
             "resolved_by": list(step.resolved_by),
             "edge_id": step.edge_id,
@@ -181,6 +285,12 @@ class _Map:
 
     def listed(self, rows: Sequence[Any]) -> Row:
         return {"total": len(rows), "shown": list(rows[:self.limit] if self.limit else rows)}
+
+
+def _callee(edge: Mapping[str, Any]) -> str:
+    """The short name an unresolved call is written with."""
+    name = (edge.get("meta") or {}).get("callee_name") or edge["dst"].rsplit(":", 2)[-2:][0]
+    return member_short_name(name)
 
 
 def build_impact(
@@ -191,7 +301,7 @@ def build_impact(
     ``targets``, ``tests``, ``other_callers``, ``also_reached_by``,
     ``possible_callers`` and ``effects``. ``catalogs_for`` is asked once, for
     the languages of the forward walk alone."""
-    graph = _Map(behavior_map, limit)
+    graph = _Map(behavior_map, limit, first_party_packages)
     targets = sorted(set(target_ids), key=graph.place)
     start = list(dict.fromkeys([*targets, *(
         edge["dst"] for edge in graph.edges
@@ -201,7 +311,7 @@ def build_impact(
     return {
         "targets": [graph.node(i) for i in targets],
         **_reached_by(graph, targets, start, max_hops),
-        "effects": _effects(graph, start, catalogs_for, first_party_packages),
+        "effects": _effects(graph, start, catalogs_for),
     }
 
 
@@ -242,12 +352,13 @@ def _reached_by(graph: _Map, targets: list[str], start: list[str], max_hops: int
         stop=graph.ends_backward, within=listed_to,
     ).depth
     also = [
-        {**graph.node(i), "steps": walk.depth[i], "role": roles.get(i, "load")}
+        {
+            **graph.node(i), "steps": walk.depth[i], "role": roles.get(i, "body"),
+            "test_code": is_test_symbol(graph.by_id[i]),
+        }
         for i in reached
-        if graph.is_container(i) or (
-            roles.get(i) in (SETUP, HELPER)
-            and (i not in from_tests or from_tests[i] + walk.depth[i] > (listed_to or 0))
-        )
+        if roles.get(i) != TEST and (i in roles or graph.is_body(i))
+        and (i not in from_tests or from_tests[i] + walk.depth[i] > (listed_to or 0))
     ]
     return {
         "tests": {
@@ -261,7 +372,11 @@ def _reached_by(graph: _Map, targets: list[str], start: list[str], max_hops: int
             },
             "groups": None if status == "no_test_calls_tied" else graph.listed(groups),
         },
-        "other_callers": graph.listed([graph.node(i) for i in untested if i not in roles]),
+        "other_callers": graph.listed([
+            {**graph.node(i), "relation": step.relation, "basis": _basis(step)}
+            for i in untested if i not in roles and not graph.is_body(i)
+            for step in [walk.via[i]]
+        ]),
         "also_reached_by": graph.listed(also),
         "possible_callers": graph.listed(_possible_callers(graph, walk, start, bool(tests))),
     }
@@ -323,7 +438,10 @@ def _possible_callers(
     best: dict[str, tuple[tuple[Any, ...], str, int | None]] = {}
     for edge, onto in graph.open_calls:
         caller, line = edge["src"], edge.get("line")
-        if onto not in wanted or caller in walk.depth or caller not in graph.by_id:
+        if (
+            onto not in wanted or caller in walk.depth or caller not in graph.by_id
+            or graph.foreign(edge)
+        ):
             continue
         key = (
             walk.depth[onto], caller not in graph.roles, graph.place(caller),
@@ -340,12 +458,10 @@ def _possible_callers(
     ]
 
 
-def _effects(
-    graph: _Map, start: list[str], catalogs_for: CatalogsFor, first_party: frozenset[str],
-) -> Row:
+def _effects(graph: _Map, start: list[str], catalogs_for: CatalogsFor) -> Row:
     """The forward half: the outside systems on the way, and the unresolved
     calls on the way that may lead to more."""
-    by_id = graph.by_id
+    by_id, family = graph.by_id, call_family_edge_types()
     outside: Collection[str] = () if any(i in graph.roles for i in start) else graph.roles
 
     def code_from(origins: Iterable[str]) -> tuple[Walk, set[str]]:
@@ -355,8 +471,12 @@ def _effects(
     walk, on_way = code_from(start)
     open_calls: dict[str, list[Mapping[str, Any]]] = {}
     for edge, callee in graph.open_calls:
-        if edge["src"] in on_way and callee not in walk.depth and callee not in outside:
+        if (
+            edge["src"] in on_way and callee not in walk.depth and callee not in outside
+            and not graph.foreign(edge)
+        ):
             open_calls.setdefault(callee, []).append(edge)
+    fits = {id(edge): (edge["src"], edge["dst"]) for edges in open_calls.values() for edge in edges}
     _beyond, behind = code_from(open_calls)
 
     def languages(ids: Iterable[str]) -> set[str]:
@@ -366,12 +486,10 @@ def _effects(
     raw = [
         edge for edge in graph.edges
         if (edge["src"] in on_way or edge["src"] in behind)
-        and (edge["type"] in call_family_edge_types() or edge["type"] == "module_attr_ref")
+        and (edge["type"] in family or edge["type"] == "module_attr_ref")
     ]
     stamped = _rehydrate_io_boundary_edges(raw)
-    boundary_map = compute_boundary_map(
-        stamped, catalogs, nodes_by_id=by_id, first_party_packages=first_party,
-    )
+    boundary_map = compute_boundary_map(stamped, catalogs, nodes_by_id=by_id)
 
     sites: dict[tuple[str, str], list[tuple[Any, ...]]] = {}
     sources: dict[str, set[str]] = {}
@@ -382,44 +500,62 @@ def _effects(
             if src in on_way:
                 sites.setdefault((boundary, meta["io_primitive"]), []).append((
                     walk.depth[src], graph.place(src), edge.get("line") or 0,
-                    meta.get("io_unvouched") is True, len(meta.get("call_lines") or [0]), src,
+                    len(meta.get("call_lines") or [0]), src,
                 ))
     calls = []
     for (boundary, primitive), found in sorted(
         sites.items(), key=lambda item: (min(item[1]), item[0]),
     ):
-        steps, _place, line, community, _count, caller = min(found)
+        steps, _place, line, _count, caller = min(found)
         path, at = [], caller
         while at in walk.via:
             path.append(graph.step(walk.via[at]))
             at = walk.via[at].src
         calls.append({
             "boundary": boundary, "primitive": primitive, "caller": graph.node(caller),
-            "line": line or None, "steps": steps, "sites": sum(site[4] for site in found),
-            "community_row": community, "path": path[::-1],
+            "line": line or None, "steps": steps, "sites": sum(site[3] for site in found),
+            "path": path[::-1],
         })
 
     here, missing = languages(on_way), languages(on_way) & set(unsupported)
     potential = boundary_map.entries.get("external_potential")
+    settled = set(fits.values())
+    # The calls into source that was not read, and the library modules of each.
     unread = [
-        chain for chain in (potential.chains if potential else ())
-        if chain.io_edge_src in on_way and not chain.first_party
+        (pair, names) for chain in (potential.chains if potential else ())
+        if chain.io_edge_src in on_way
+        and (pair := (chain.io_edge_src, chain.io_edge_dst)) not in settled
+        and (names := [name for name in chain.untraced_as if not graph.owns(*pair, name)])
     ]
-    modules = {name for names in untraced_modules(unread).values() for name in names}
+    settled |= {pair for pair, _names in unread}
+    unmatched = sorted((
+        edge for edge, light in zip(raw, stamped, strict=True)
+        if edge["src"] in on_way and edge["type"] in family and edge.get("is_resolved") is False
+        and (edge["src"], edge["dst"]) not in settled and not boundaries_of(light.meta or {})
+        and not graph.is_tied(edge) and not graph.leaves(edge) and not graph.on_builtin(edge)
+    ), key=lambda edge: (_nearest_first(graph, walk, edge), _callee(edge)))
     return {
         "status": "found" if calls else "not_checked" if missing and missing == here
         else "none_found",
         "calls": graph.listed(calls),
-        "unresolved_calls": len({id(edge) for edges in open_calls.values() for edge in edges}),
+        "unresolved_calls": len(fits),
         "possible_calls": graph.listed(
             _possible_calls(graph, walk, open_calls, sources, outside, set(unsupported)),
         ),
+        "unmatched": {
+            "calls": len(unmatched),
+            "names": graph.listed(list(dict.fromkeys(map(_callee, unmatched)))),
+        },
         "unknown": {
             "calls": len(unread),
-            "modules": graph.listed(sorted(modules)),
+            "modules": graph.listed(sorted({name for _pair, names in unread for name in names})),
         },
         "languages_without_catalogue": sorted(missing),
     }
+
+
+def _nearest_first(graph: _Map, walk: Walk, edge: Mapping[str, Any]) -> tuple[Any, ...]:
+    return walk.depth[edge["src"]], graph.place(edge["src"]), edge.get("line") or 0
 
 
 def _possible_calls(
@@ -440,12 +576,10 @@ def _possible_calls(
 
     rows = []
     for callee, edges in open_calls.items():
-        first = min(edges, key=lambda e: (
-            walk.depth[e["src"]], graph.place(e["src"]), e.get("line") or 0,
-        ))
+        first = min(edges, key=lambda edge: _nearest_first(graph, walk, edge))
         reaches = None if graph.by_id[callee].get("language") in unsupported else sorted(
             leads_to[callee])
-        order = not reaches, walk.depth[first["src"]], graph.place(callee)
+        order = reaches == [], walk.depth[first["src"]], graph.place(callee)
         rows.append((order, {
             **graph.node(callee), "caller": graph.node(first["src"]),
             "from_line": first.get("line"), "sites": len(edges), "reaches": reaches,
