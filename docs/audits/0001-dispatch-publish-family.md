@@ -215,6 +215,14 @@ had diverging mental models of what the edge meant. Phase 3 producer
 migration picked "drop the producer; the information is recoverable
 from `Symbol.span`" as the resolution.
 
+*Note, 2026-12-31.* The verdict stands: no edge type returns. The reason
+"recoverable from `Symbol.span`" does not hold any more, because all sites
+of one topic or event share one node (`dedup_logical_synthetic_identities`),
+which keeps the span of one of them. The question a reader asks of a
+subscriber is which function runs, and the canonical `dispatches_to`
+answers it: the enclosure pass draws it from each receive stand-in to that
+function, never to a function that only registers it.
+
 ## Migration impact (historical)
 
 Phase 3 producer migration (WI-mokam-jalig) used the table below as

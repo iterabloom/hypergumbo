@@ -12,10 +12,14 @@ Supported Directives
   line (kind ``function``, named after the channel,
   ``meta.framework_role="event_publisher"``) and an ``event_publishes`` edge
   (tagged ``meta.mechanism="annotation"``) from it to each subscriber node.
-  The enclosing function is not looked up and gets no edge.
+  The enclosure pass gives the node a ``uses`` edge from the function the
+  directive stands in.
 - ``@hg:subscribes <channel>`` — the matching synthetic subscriber node
   (``meta.framework_role="event_subscriber"``) at the directive's line,
-  minted only when a ``@hg:publishes`` directive names the same channel.
+  minted only when a ``@hg:publishes`` directive names the same channel. It
+  marks the function it stands IN as the subscriber (``receive_form``
+  ``declared``: a ``dispatches_to`` edge to that function); a directive above
+  a function stands in the file and marks none.
 - ``@hg:route <method> <path>`` — creates a route symbol (``kind="function"``
   with ``meta.framework_role="route"``) with the given method and
   path/identifier.
@@ -72,6 +76,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..framework_roles import DECLARED
 from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..paths import is_test_file
 from ..analyze.base import make_route_symbol, make_symbol_id, mint_stand_in_fingerprint
@@ -317,6 +322,7 @@ def link_annotations(
                             "hg_annotation": "subscribes",
                             "channel": channel,
                             "framework_role": "event_subscriber",
+                            "receive_form": DECLARED,
                         },
                         supply_chain_reason="@hg:subscribes annotation",
                     ))

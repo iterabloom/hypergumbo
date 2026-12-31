@@ -1336,6 +1336,9 @@
             "parent_base_classes": {
               "description": "On a METHOD: the bases of its own class, as written (py, java, objc, ruby analyzers). ``parent_base_class:`` rows read it."
             },
+            "receive_form": {
+              "description": "How a message reaches the function that serves a receive stand-in (a queue subscriber, an event listener): 'pull' (the site reads it where it stands), 'declared' (the site marks a function as the handler) or 'registered' (the call hands a function over). Stated by the linker that mints the node; the enclosure pass picks the target of the node's ``dispatches_to`` edge by it. Absent on a send."
+            },
             "reference_syntax": {
               "description": "Use-site reference syntax of an external boundary Symbol (e.g. 'unresolved', 'attribute', 'module', 'namespace') whose canonical ``Symbol.kind`` is 'external_symbol'. Per ADR-0036 Ruling 2 the id kind-slot is a pure copy of ``Symbol.kind``, so the reference syntax that used to live there moves to this registered home. WI-pubiv."
             },
@@ -1943,7 +1946,7 @@
               "description": "True when the edge's destination was resolved by simple-name fallback (no fully-qualified module / namespace / kind disambiguator available). Carries with it the contract that ``confidence <= 0.5`` on the same edge \u2014 see INV-zuhub. Consumers filter the fallback population from the precision-resolved one by checking this flag. Set by several linkers (inheritance, dependency, the FFI bridges, framework-dispatch linkers, ...); per-linker conformance for the four remaining edge-type families (calls / dispatches_to / references / module_exports) tracked under INV-zuhub items 1-3."
             },
             "dispatch_kind": {
-              "description": "Dispatch shape on ``dispatches_to`` edges (e.g. 'route', 'di_register', 'di_resolve', 'annotated'). Fold residue from ADR-0023 Phase 4b dispatch / publish family."
+              "description": "Dispatch shape on ``dispatches_to`` edges (e.g. 'route', 'di_register', 'di_resolve', 'annotated', 'listener', 'receiver'). Fold residue from ADR-0023 Phase 4b dispatch / publish family."
             },
             "enclosing_class": {
               "description": "Short name of the class that lexically owns an unresolved call site (Site 1: a bare / ``self`` / ``this`` call; Site 3 beside ``inherited_field_receiver``). Written by ``analyze.base.make_unresolved_edge`` for every language that passes it, and by py.py's Site-3 branch; read by the ``inherited_calls`` linker to walk the ancestor chain and by py.py's Django-ORM instance check. PER CALL SITE: a site that states it folded with one that does not (``m()`` beside ``x.m()``) leaves ``enclosing_class_values``."

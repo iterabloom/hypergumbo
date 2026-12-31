@@ -41,8 +41,9 @@ applies (its centrality path filters to it; its connectivity path takes seeds
 only from it). ``KEY_SYMBOL_KINDS`` is an allowlist of declaration kinds across
 languages; ``is_key_symbol`` requires a kind in it, a symbol that is not
 test code (neither in a test file nor carrying a test annotation,
-``paths.is_test_node``), no ``test_`` substring in the name, and
-``supply_chain_tier != 4``; ``key_symbols`` filters a list by it; and
+``paths.is_test_node``), no ``test_`` substring in the name,
+``supply_chain_tier != 4``, and not a linker's stand-in for a call site;
+``key_symbols`` filters a list by it; and
 ``production_edges`` drops edges whose source symbol is test code by the
 same predicate (edges into test code are kept). The
 allowlist is deliberately not the complement of the ``EXCLUDED_KINDS``
@@ -63,6 +64,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
+from ..framework_roles import is_call_site_stand_in
 from ..noise_filter import _NOISE_SECTION_LANGUAGES
 from ..paths import is_test_file, is_test_node
 
@@ -147,7 +149,7 @@ def is_excluded_kind(
         ``True`` iff the symbol should be excluded by selection /
         compact filters.
 
-    Same shape as :func:`hypergumbo_core.linkers.registry._is_synthetic_node`,
+    Same shape as :func:`hypergumbo_core.framework_roles.is_call_site_stand_in`,
     which matches ``SYNTHETIC_FRAMEWORK_ROLES`` the same way.
     """
     if kind == "section" and language is not None:
@@ -254,12 +256,16 @@ KEY_SYMBOL_KINDS = frozenset({
 })
 
 
-def is_key_symbol(symbol: "Symbol") -> bool:
-    """The four-clause "is this worth showing a reader" predicate.
+def is_key_symbol(symbol: "Symbol", *, stand_ins: bool = False) -> bool:
+    """The five-clause "is this worth showing a reader" predicate.
 
     A key symbol is a declaration of a kind in :data:`KEY_SYMBOL_KINDS`, not
     test code (``paths.is_test_node``: a test file or a test annotation), not
-    named like a test function, and not a derived artifact.
+    named like a test function, not a derived artifact, and not a linker's
+    stand-in for a call site (``framework_roles.is_call_site_stand_in``). Such
+    a node has the kind ``function`` but declares nothing; the functions on
+    both sides of it are what the reader is asking about. ``stand_ins=True``
+    admits one of a key kind, for a view that keeps edges and not only names.
 
     The ``"test_" not in symbol.name`` clause is deliberately a SUBSTRING test
     rather than a prefix test: it also catches ``helper_test_case`` and the
@@ -272,6 +278,7 @@ def is_key_symbol(symbol: "Symbol") -> bool:
         and not is_test_node(symbol.path, symbol.meta)
         and "test_" not in symbol.name
         and symbol.supply_chain_tier != 4
+        and (stand_ins or not is_call_site_stand_in(symbol))
     )
 
 

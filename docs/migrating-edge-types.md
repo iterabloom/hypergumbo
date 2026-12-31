@@ -131,15 +131,17 @@ Two edges no longer get emitted at all:
   Its forward counterpart is `event_publishes` (`sender` →
   `receiver`); the reverse direction is recoverable from any edge
   by inverting `src` / `dst`. If your consumer needs "who sent to
-  me," walk `event_publishes` edges with the receiver as `dst`.
+  me," walk `event_publishes` edges with the receiver as `dst`. The
+  receiver's own `dispatches_to` edge names the function it runs.
 
 - **`event_subscribes`** (event-sourcing linker) — used to be
   emitted as `subscriber_symbol` → `enclosing_method`, expressing
   the structural fact "this subscriber is registered inside this
-  method." That information is recoverable from `Symbol.span`: a
-  subscriber's span fits inside its enclosing method's span. If
-  your consumer needs the enclosing method, look up the
-  subscriber's `path` and find the symbol whose span contains it.
+  method." If your consumer needs the function an event runs, follow
+  the subscriber's `dispatches_to` edges; a subscriber whose handler is
+  not known has none, and a `uses` edge comes in from the registering
+  method instead. Do not read either from `Symbol.span`: all
+  subscribers of one event share one node.
 
 ## The meta-key vocabulary
 

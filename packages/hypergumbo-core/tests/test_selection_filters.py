@@ -335,6 +335,17 @@ class TestKeySymbolPolicy:
         """Tier 4 is minified/bundled/generated output."""
         assert not is_key_symbol(_sym("chunk", tier=4))
 
+    def test_rejects_a_linker_stand_in(self):
+        """``sqs:subscribe:orders`` has the kind ``function`` and an edge out to
+        every consumer, so it would rank first among names a reader can open.
+        ``stand_ins=True`` admits it, and no other clause gives way."""
+        site = _sym("sqs:subscribe:orders")
+        site.meta = {"framework_role": "mq_subscriber"}
+        assert not is_key_symbol(site)
+        assert is_key_symbol(site, stand_ins=True)
+        site.path = "tests/test_queue.py"
+        assert not is_key_symbol(site, stand_ins=True)
+
     def test_key_symbols_filters_the_population(self):
         syms = [
             _sym("real"),

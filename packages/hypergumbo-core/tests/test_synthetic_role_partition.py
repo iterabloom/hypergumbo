@@ -10,6 +10,10 @@ naming ``ipc_publisher`` / ``ipc_subscriber``. A node minted as
 ``kind="call_site"`` must be admitted by its kind, or its role being listed does
 not help. A listed value no linker writes is dead weight that hides the drift.
 
+A role that is attached is a SEND (its function ``uses`` the node) or a RECEIVE
+(the node ``dispatches_to`` the function that serves it), and a linker that
+writes a receive role states the form of the site beside it.
+
 THE PARTITION IS READ FROM THE LINKER SOURCES, so a role a linker starts to
 write fails here until someone decides which side it is on.
 """
@@ -21,16 +25,20 @@ from pathlib import Path
 
 import pytest
 
+from hypergumbo_core.framework_roles import (
+    NOT_ENCLOSED_FRAMEWORK_ROLES,
+    RECEIVE_FRAMEWORK_ROLES,
+    SEND_FRAMEWORK_ROLES,
+    SYNTHETIC_FRAMEWORK_ROLES,
+    is_call_site_stand_in,
+)
 from hypergumbo_core.ir import Span, Symbol
 from hypergumbo_core.linkers import ipc as ipc_mod
 from hypergumbo_core.linkers import registry
 from hypergumbo_core.linkers.grpc import _PATTERN_FOLDS
 from hypergumbo_core.linkers.registry import (
-    NOT_ENCLOSED_FRAMEWORK_ROLES,
-    SYNTHETIC_FRAMEWORK_ROLES,
     LinkerContext,
     _connect_synthetic_to_enclosing,
-    _is_synthetic_node,
 )
 
 _LINKERS = Path(registry.__file__).parent
@@ -88,6 +96,33 @@ def test_the_two_sets_partition_what_the_linkers_write() -> None:
     assert SYNTHETIC_FRAMEWORK_ROLES | set(NOT_ENCLOSED_FRAMEWORK_ROLES) == roles
 
 
+def test_an_attached_role_is_a_send_or_a_receive() -> None:
+    """A new linker's role fails the partition above until it is in one."""
+    assert not SEND_FRAMEWORK_ROLES & set(RECEIVE_FRAMEWORK_ROLES)
+    assert SEND_FRAMEWORK_ROLES | set(RECEIVE_FRAMEWORK_ROLES) == SYNTHETIC_FRAMEWORK_ROLES
+
+
+def test_a_receive_role_is_written_with_its_form() -> None:
+    """Every meta literal that may carry a receive role also writes
+    ``receive_form``; one written from a table may carry either."""
+    tables = {"grpc.py"}  # its table holds no receive role
+    assert not {role for role, _kind in _PATTERN_FOLDS.values()} & set(RECEIVE_FRAMEWORK_ROLES)
+    stated: set[str] = set()
+    for path in sorted(_LINKERS.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Dict) or path.name in tables:
+                continue
+            for key, value in zip(node.keys, node.values, strict=True):
+                if not (isinstance(key, ast.Constant) and key.value == "framework_role"):
+                    continue
+                if isinstance(value, ast.Constant) and value.value not in RECEIVE_FRAMEWORK_ROLES:
+                    continue
+                keys = {n.value for n in ast.walk(node) if isinstance(n, ast.Constant)}
+                assert "receive_form" in keys, (path.name, node.lineno)
+                stated.add(path.name)
+    assert {"message_queue.py", "tauri_ipc.py", "websocket.py"} <= stated
+
+
 def test_every_set_aside_role_says_why() -> None:
     assert all(reason.strip() for reason in NOT_ENCLOSED_FRAMEWORK_ROLES.values())
 
@@ -117,7 +152,7 @@ def _stand_in(kind: str, role: str | None) -> Symbol:
     ("variable", None, False),
 ])
 def test_the_predicate(kind: str, role: str | None, expected: bool) -> None:
-    assert _is_synthetic_node(_stand_in(kind, role)) is expected
+    assert is_call_site_stand_in(_stand_in(kind, role)) is expected
 
 
 # ---------------------------------------------------------------------------

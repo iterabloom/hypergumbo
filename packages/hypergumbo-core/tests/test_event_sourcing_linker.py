@@ -4,6 +4,8 @@
 from pathlib import Path
 from textwrap import dedent
 
+import pytest
+
 from hypergumbo_core.analyze.base import make_symbol_id
 from hypergumbo_core.ir import Symbol, Span, Edge
 from hypergumbo_core.spec_validator import _check_id_format
@@ -1185,141 +1187,68 @@ class TestFindSourceFiles:
         assert Path(result.symbols[0].path).name == "emitter.js"
 
 
-class TestEventSubscriberToMethodEdges:
-    """Tests asserting that subscriber→enclosing-method edges are NOT
-    emitted (audit-findings 0001; WI-vasik-jofiv).
+class TestReceiveForm:
+    """How each subscriber says its event reaches a function.
 
-    An ``event_subscribes`` edge from subscriber → enclosing method would
-    express structural containment under a name suggesting pub-sub
-    semantics, so it is DEPRECATE-NO-FOLD (audit-findings 0001). The
-    subscriber-is-enclosed-by-method information is recoverable from
-    Symbol.span (the subscriber's span fits inside the method's span), so
-    the edge would be a denormalization no downstream consumer needs.
-    Same verdict pattern as message_receive (audit-findings 0002).
-
-    These tests pin that no event_subscribes edge is emitted, regardless
-    of input shape.
+    The linker itself emits no edge out of a subscriber, and no edge of the
+    type ``event_subscribes`` exists (audit-findings 0001): the enclosure pass
+    reads the form and gives the node its ``dispatches_to`` edge
+    (``test_registration_site_dispatch``).
     """
 
-    def test_no_event_subscribes_edge_emitted_with_enclosing_method(
-        self, tmp_path: Path
+    @pytest.mark.parametrize("name, source, form, span", [
+        ("a.js", "bus.on('x', h);\n", "registered", (1, 1)),
+        ("a.js", "el.addEventListener(\n  'x',\n  h,\n);\n", "registered", (1, 4)),
+        ("a.py", "post_save.connect(h)\n", "registered", (1, 1)),
+        ("a.py", "event_bus.subscribe('x', h)\n", "registered", (1, 1)),
+        ("a.py", "@event_bus.on('x')\nasync def h():\n    pass\n", "declared", (1, 2)),
+        ("a.py", "@receiver(post_save)\n@other\ndef h():\n    pass\n", "declared", (1, 3)),
+        ("a.py", "@on_event('x')\nclass Handler:\n    def h(self):\n        pass\n",
+         "declared", (1, 1)),
+        ("a.py", "@on_event('x')\n", "declared", (1, 1)),
+        ("A.java", "@EventListener\nvoid h(E e) {}\n", "declared", (1, 1)),
+        ("A.java", "@TransactionalEventListener\nvoid h(E e) {}\n", "declared", (1, 1)),
+        ("A.java", "@Subscribe\nvoid h(E e) {}\n", "declared", (1, 1)),
+        ("A.java", 'bus.register("x", this::h);\n', "registered", (1, 1)),
+        ("a.go", 'bus.Subscribe("x", h)\n', "registered", (1, 1)),
+        ("a.go", "v := <-ch\n", "pull", (1, 1)),
+    ])
+    def test_the_form(
+        self, tmp_path: Path, name: str, source: str, form: str, span: tuple[int, int],
     ) -> None:
-        """Even with enclosing method present, no event_subscribes edge."""
-        # Create JS files with emit and on patterns
-        pub_file = tmp_path / "emitter.js"
-        pub_file.write_text("this.emit('data:ready', payload);")
+        (tmp_path / name).write_text(source)
+        result = link_events(tmp_path)
+        (symbol,) = [
+            s for s in result.symbols
+            if s.meta["framework_role"] == "event_subscriber"
+        ]
+        assert symbol.meta["receive_form"] == form
+        assert (symbol.span.start_line, symbol.span.end_line) == span
+        assert result.edges == []
 
-        sub_file = tmp_path / "handler.js"
-        sub_file.write_text("emitter.on('data:ready', this.handleData);")
+    def test_a_publisher_states_none(self, tmp_path: Path) -> None:
+        (tmp_path / "a.js").write_text("bus.emit('x', 1);\n")
+        (symbol,) = link_events(tmp_path).symbols
+        assert "receive_form" not in symbol.meta
 
-        # Create enclosing method symbol that contains the subscriber
-        handler_method = Symbol(
-            id="javascript:handler.js:1-1:Controller.setup:method",
-            name="Controller.setup",
-            kind="method",
-            language="javascript",
-            path=str(sub_file),
-            span=Span(start_line=1, end_line=1, start_col=0, end_col=50),
-        )
 
-        ctx = LinkerContext(
-            symbols=[handler_method],
-            edges=[],
-            repo_root=tmp_path,
-        )
+class TestGoArrows:
+    """An arrow with a channel before it sends; the word after it is a value."""
 
-        result = event_sourcing_linker(ctx)
-
-        # event_publishes edges still emitted (publisher → subscriber)
-        pub_edges = [e for e in result.edges if e.edge_type == "event_publishes"]
-        assert len(pub_edges) == 1
-
-        # event_subscribes edges are NOT emitted (WI-vasik-jofiv).
-        sub_edges = [e for e in result.edges if e.edge_type == "event_subscribes"]
-        assert sub_edges == []
-
-    def test_no_subscribes_edge_when_no_subscribers(
-        self, tmp_path: Path
-    ) -> None:
-        """No event_subscribes edges when there are only publishers."""
-        pub_file = tmp_path / "emitter.js"
-        pub_file.write_text("this.emit('data:ready', payload);")
-
-        ctx = LinkerContext(
-            symbols=[],
-            edges=[],
-            repo_root=tmp_path,
-        )
-
-        result = event_sourcing_linker(ctx)
-
-        # Should have publisher symbol but no subscriber symbols
-        pub_syms = [s for s in result.symbols if (s.meta or {}).get("framework_role") == "event_publisher"]
-        sub_syms = [s for s in result.symbols if (s.meta or {}).get("framework_role") == "event_subscriber"]
-        assert len(pub_syms) >= 1
-        assert len(sub_syms) == 0
-
-        # No event_subscribes edges
-        sub_edges = [e for e in result.edges if e.edge_type == "event_subscribes"]
-        assert len(sub_edges) == 0
-
-    def test_no_subscribes_edge_when_no_enclosing_method(
-        self, tmp_path: Path
-    ) -> None:
-        """No event_subscribes edge when subscriber has no enclosing method."""
-        sub_file = tmp_path / "standalone.js"
-        sub_file.write_text("emitter.on('data:ready', handleData);")
-
-        # No method symbols covering this line
-        ctx = LinkerContext(
-            symbols=[],
-            edges=[],
-            repo_root=tmp_path,
-        )
-
-        result = event_sourcing_linker(ctx)
-
-        sub_edges = [e for e in result.edges if e.edge_type == "event_subscribes"]
-        assert len(sub_edges) == 0
-
-    def test_no_event_subscribes_edge_with_relative_context_paths(
-        self, tmp_path: Path
-    ) -> None:
-        """No event_subscribes edge regardless of context-symbol path
-        format.
-
-        A context symbol with a relative path (as the CLI pipeline
-        normalizes) against the linker's absolute scan paths drives the
-        tombstone's suffix-matching path fallback, which bridges the
-        absolute-vs-relative mismatch; no event_subscribes edge is emitted
-        at the end.
-        """
-        pub_file = tmp_path / "emitter.js"
-        pub_file.write_text("this.emit('data:ready', payload);")
-
-        sub_file = tmp_path / "handler.js"
-        sub_file.write_text("emitter.on('data:ready', this.handleData);")
-
-        # Context symbol with RELATIVE path (as the CLI pipeline normalizes)
-        handler_method = Symbol(
-            id="javascript:handler.js:1-1:Controller.setup:method",
-            name="Controller.setup",
-            kind="method",
-            language="javascript",
-            path="handler.js",  # relative, not absolute
-            span=Span(start_line=1, end_line=1, start_col=0, end_col=50),
-        )
-
-        ctx = LinkerContext(
-            symbols=[handler_method],
-            edges=[],
-            repo_root=tmp_path,
-        )
-
-        result = event_sourcing_linker(ctx)
-
-        sub_edges = [e for e in result.edges if e.edge_type == "event_subscribes"]
-        assert sub_edges == []
+    @pytest.mark.parametrize("line, received", [
+        ("v := <-ch", ["ch"]),
+        ("case <-done:", ["done"]),
+        ("return <-ch", ["ch"]),
+        ("work(<-ch)", ["ch"]),
+        ("ch <- v", []),
+        ("chans[i] <- v", []),
+        ("func f(in <-chan int, out chan<- int) {", []),
+        ("case <-chan int:", []),
+        ("out := make([]<-chan int, 2)", []),
+    ])
+    def test_a_receive(self, tmp_path: Path, line: str, received: list[str]) -> None:
+        found = _scan_go_events(tmp_path / "a.go", f"package p\n\t{line}\n")
+        assert [p.event_name for p in found if p.pattern_type == "subscribe"] == received
 
 
 class TestJavaCustomEventBusPatterns:

@@ -19,9 +19,9 @@ Socket.io (JavaScript):
 - io.of('/ns').on('connection', handler) -> endpoint (WI-movur)
 - an endpoint dispatches to the function its call hands over
   (``dispatches_to ws:connection -> handler``, meta ``channel_kind=
-  "websocket"``), read from the analyzer's callback reference at the
-  endpoint's line (``_registration_sites``); the handler's entry comes from
-  socketio.yaml
+  "websocket"``), read by the enclosure pass from the analyzer's callback
+  reference at the endpoint's line (``_registration_sites``); the handler's
+  entry comes from socketio.yaml
 
 Native WebSocket API (JavaScript):
 - new WebSocket(url) -> endpoint
@@ -117,11 +117,11 @@ from typing import Iterator
 from .. import resolved_by
 from ..analyze.base import make_file_id, make_file_stable_id, make_symbol_id
 from ..discovery import find_non_test_files
+from ..framework_roles import REGISTERED
 from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
-from ._registration_sites import site_dispatch_edges
 from ._text_filters import js_ts_language_from_path, language_from_path, read_masked_source
 from ._name_args import (
     KIND_LITERAL,
@@ -774,6 +774,7 @@ def link_websocket(
                 "pattern_type": ep.pattern_type,
                 "event_type": ep.event_type,
                 "framework_role": "websocket_endpoint",
+                "receive_form": REGISTERED,
             },
         ))
 
@@ -1017,21 +1018,8 @@ def websocket_linker(ctx: LinkerContext) -> LinkerResult:
     """
     existing_ids: set[str] = {s.id for s in ctx.symbols}
     result = link_websocket(ctx.repo_root, existing_symbol_ids=existing_ids)
-    # WI-movur: a connection endpoint dispatches to the function its call
-    # hands over (``io.on('connection', h)`` -> ``h``), read from the
-    # analyzer's callback reference at the endpoint's line.
-    endpoints = [
-        s for s in result.symbols
-        if (s.meta or {}).get("framework_role") == "websocket_endpoint"
-    ]
-    run_id = result.run.execution_id if result.run is not None else ""
-    dispatch = site_dispatch_edges(
-        endpoints, ctx.symbols, ctx.edges, "websocket_handler", ctx.repo_root,
-        "websocket", PASS_ID, run_id,
-    )
-
     return LinkerResult(
         symbols=result.symbols,
-        edges=result.edges + dispatch,
+        edges=result.edges,
         run=result.run,
     )

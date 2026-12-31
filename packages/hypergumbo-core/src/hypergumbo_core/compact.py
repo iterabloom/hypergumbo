@@ -81,7 +81,8 @@ kept its order.
   ``select_by_connectivity`` with ``interleave=True``: seeds alternate with
   greedy bridge picks against the total budget, so seeds are metered rather
   than preloaded. Only key symbols may enter as seeds
-  (``seed_eligible=is_key_symbol``); bridge picks are otherwise unfiltered by
+  (``is_key_symbol`` with ``stand_ins=True``, so a linker's stand-in keeps the
+  edges it is an end of); bridge picks are otherwise unfiltered by
   kind, so a file node can still join two islands.
 
 Projected-view shape
@@ -140,6 +141,7 @@ import heapq
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from typing import AbstractSet, Any, Callable, Dict, List, Sequence, Tuple
 
 from .ir import Symbol, Edge, is_external_boundary
@@ -1438,7 +1440,8 @@ def format_compact_behavior_map(
     #     does — they have no source, and two callers of ``time.monotonic`` are
     #     not structurally joined by it, so a boundary "bridge" manufactures
     #     connectivity the code does not have (WI-fadab);
-    # (b) admits only key symbols as seeds or as the bootstrap (``seed_eligible``
+    # (b) admits only key symbols, linker stand-ins of a key kind among
+    #     them, as seeds or as the bootstrap (``seed_eligible``
     #     below), because the seed list is the "important symbols" claim and
     #     the bridge picks are not (WI-fadab);
     # (c) drops test-path symbols from its population and test-sourced edges
@@ -1546,7 +1549,9 @@ def format_compact_behavior_map(
         # ordered prefix of a larger one's (WI-zulij).
         conn_result = select_by_connectivity(
             symbols, edges, seed_order, config.max_symbols, interleave=True,
-            seed_eligible=is_key_symbol,
+            # A stand-in is an end of the edges that cross a queue or a
+            # protocol, which the seeds are there to keep.
+            seed_eligible=partial(is_key_symbol, stand_ins=True),
         )
 
         # Create compact output

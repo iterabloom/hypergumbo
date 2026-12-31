@@ -4,6 +4,8 @@
 from pathlib import Path
 from textwrap import dedent
 
+import pytest
+
 from hypergumbo_core.linkers.message_queue import (
     _scan_file,
     link_message_queues,
@@ -948,3 +950,60 @@ class TestJsTsPatternLanguageFollowsFileSuffix:
         # Both ends TypeScript: same-language literal match keeps 0.9.
         assert len(result.edges) == 1
         assert result.edges[0].confidence == 0.9
+
+
+class TestReceiveForm:
+    """How each subscriber says its message reaches a function."""
+
+    @pytest.mark.parametrize("name, source, form", [
+        ("a.py", "sqs.receive_message(QueueUrl='q')\n", "pull"),
+        ("a.js", "sqs.receiveMessage({ QueueUrl: 'q' });\n", "pull"),
+        ("A.java", '@KafkaListener(topics = "q")\nvoid on(String m) {}\n', "declared"),
+        ("a.py", "channel.basic_consume(queue='q', on_message_callback=h)\n", "registered"),
+        ("a.py", "channel.basic_consume('q', h)\n", "registered"),
+        ("a.js", "channel.consume('q', h);\n", "registered"),
+        ("a.js", "consumer.subscribe({ topic: 'q' });\n", "registered"),
+        ("a.js", "redis.subscribe('q');\nfor (const m of redis) {}\n", "registered"),
+    ])
+    def test_the_form(self, tmp_path: Path, name: str, source: str, form: str) -> None:
+        (tmp_path / name).write_text(source)
+        (symbol,) = link_message_queues(tmp_path).symbols
+        assert symbol.meta["receive_form"] == form
+
+    def test_a_publisher_states_none(self, tmp_path: Path) -> None:
+        (tmp_path / "a.py").write_text("producer.send('q', b'x')\n")
+        (symbol,) = link_message_queues(tmp_path).symbols
+        assert "receive_form" not in symbol.meta
+
+    @pytest.mark.parametrize("body, form", [
+        # Read further down the same block.
+        ("    consumer.subscribe(['q'])\n\n    for m in consumer:\n        work(m)\n", "pull"),
+        ("    self.consumer.subscribe(['q'])\n    while True:\n"
+         "        m = self.consumer.poll(1.0)\n", "pull"),
+        ("    p = r.pubsub()\n    p.subscribe('q')\n    for m in p.listen():\n        work(m)\n",
+         "pull"),
+        # Another consumer's messages.
+        ("    consumer.subscribe(['q'])\n    for m in other.consumer:\n        work(m)\n",
+         "registered"),
+        # Read by a function defined below, after the block, or nowhere.
+        ("    consumer.subscribe(['q'])\n    def loop():\n        consumer.poll()\n",
+         "registered"),
+        ("    if on:\n        consumer.subscribe(['q'])\n    consumer.poll()\n", "registered"),
+        ("    consumer.subscribe(['q'])\n", "registered"),
+        # No name to look for.
+        ("    pubsub().subscribe('q')\n    pubsub().listen()\n", "registered"),
+    ])
+    def test_a_python_consumer_read_where_it_is_subscribed(
+        self, tmp_path: Path, body: str, form: str,
+    ) -> None:
+        (tmp_path / "a.py").write_text("def loop():\n" + body)
+        (symbol,) = link_message_queues(tmp_path).symbols
+        assert symbol.meta["receive_form"] == form
+
+    def test_a_registering_call_is_spanned_to_its_end(self, tmp_path: Path) -> None:
+        (tmp_path / "a.py").write_text(
+            "channel.basic_consume(\n    queue='q',\n    on_message_callback=h,\n)\n"
+        )
+        (symbol,) = link_message_queues(tmp_path).symbols
+        assert (symbol.span.start_line, symbol.span.end_line) == (1, 4)
+        assert ":1-4:" in symbol.id

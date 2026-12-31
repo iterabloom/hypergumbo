@@ -7,10 +7,14 @@ events) and links event publishers to their subscribers.
 ``depends_on`` is EMPTY because no edge of this linker needs a pass's output
 (WI-zujan). ``link_events(root, ...)`` finds its own files
 (``_find_source_files``) and MINTS BOTH ENDS of every edge it emits. It reads
-``ctx.symbols`` and ``ctx.edges`` for two things: the import graph, which
-withholds a site that names a framework (below) when the analyzers made none,
-and the tombstone ``_create_subscriber_to_method_edges`` (WI-vasik-jofiv),
-which computes an enclosing method and discards it.
+``ctx.symbols`` and ``ctx.edges`` for the import graph alone, which withholds a
+site that names a framework (below) when the analyzers made none.
+
+A subscriber is only an edge DESTINATION here. It states how the event reaches
+its function (``meta["receive_form"]``: ``registered`` for a call given a
+handler, ``declared`` for a decorator or annotation on one, ``pull`` for a Go
+channel receive), and the enclosure pass links the node to that function with
+``dispatches_to`` (``_registration_sites``).
 
 A site that names a framework (a Django signal's ``x.send(...)`` /
 ``x.connect(...)`` / ``@receiver(x)``, Spring's ``publishEvent`` /
@@ -114,9 +118,11 @@ from ..analyze.base import make_protocol_stable_id, make_symbol_id
 from ..discovery import find_non_test_files
 from ..framework_evidence import ImportEvidence
 from ..framework_patterns import _evidence_modules, load_framework_patterns
+from ..framework_roles import DECLARED, PULL, REGISTERED
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs, extension_suffixes
+from ._registration_sites import call_end_line
 from ._text_filters import js_ts_language_from_path
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
 from ._text_filters import read_masked_source
@@ -150,6 +156,8 @@ class EventPattern:
     framework: str  # Framework: emitter, django, spring
     event_type: str = KIND_LITERAL  # literal | constant | unresolved | variable
     event_identifier: str | None = None  # identifier written at the site, if any
+    receive_form: str | None = None  # subscribe only: 'pull' | 'declared' | 'registered'
+    end_line: int | None = None  # where a call or a marked declaration ends; None: ``line``
 
     @property
     def arg(self) -> NameArg:
@@ -183,6 +191,8 @@ def _named_event(
     file_path: Path,
     language: str,
     framework: str,
+    receive_form: str | None = None,
+    end_line: int | None = None,
 ) -> EventPattern:
     """An :class:`EventPattern` whose event name is a classified :class:`NameArg`."""
     return EventPattern(
@@ -194,7 +204,24 @@ def _named_event(
         framework=framework,
         event_type=arg.kind,
         event_identifier=arg.identifier,
+        receive_form=receive_form,
+        end_line=end_line,
     )
+
+
+#: The declaration a python decorator stands on: decorators are followed by
+#: decorators, then by it.
+_PYTHON_DECLARATION = re.compile(r"^[ \t]*(?:(?:async[ \t]+)?def|(class))\b", re.MULTILINE)
+
+
+def _decorated_line(content: str, start: int, line: int) -> int:
+    """The ``def`` line under the python decorator at ``start`` (on ``line``),
+    whose function's span the decorator stands outside of; ``line`` for a
+    decorated class."""
+    found = _PYTHON_DECLARATION.search(content, start)
+    if found is None or found.group(1):
+        return line
+    return line + content.count("\n", start, found.end())
 
 
 # ============================================================================
@@ -335,6 +362,13 @@ GO_CHANNEL_RECEIVE_PATTERN = re.compile(
     re.MULTILINE,
 )
 
+# What stands before an arrow that is no receive: the channel of a send
+# (``ch <- v``, ``chans[i] <- v``) or the ``chan`` of a type (``chan<- int``).
+# A keyword there opens an expression (``case <-ch``).
+GO_ARROW_OPERAND_PATTERN = re.compile(
+    r"(?<!\w)(?!(?:case|return|range|if|switch)\s*$)\w+\s*$|[)\]]\s*$"
+)
+
 # Go event bus publish: bus.Publish("event", ...) or bus.Emit("event", ...)
 GO_EVENT_BUS_PUBLISH_PATTERN = re.compile(
     rf"(\w+)\s*\.\s*(?:Publish|Emit|Fire|Dispatch|Send|Notify)\s*\(\s*{_EVENT_ARG}",
@@ -416,6 +450,7 @@ def _scan_javascript_events(file_path: Path, content: str) -> list[EventPattern]
         line = content[: match.start()].count("\n") + 1
         patterns.append(_named_event(
             arg, "subscribe", line, file_path, js_ts_language_from_path(file_path), "emitter",
+            REGISTERED, call_end_line(content, match.start(), line),
         ))
 
     # addEventListener patterns (subscribers) - supports variables
@@ -424,6 +459,7 @@ def _scan_javascript_events(file_path: Path, content: str) -> list[EventPattern]
         line = content[: match.start()].count("\n") + 1
         patterns.append(_named_event(
             arg, "subscribe", line, file_path, js_ts_language_from_path(file_path), "emitter",
+            REGISTERED, call_end_line(content, match.start(), line),
         ))
 
     return patterns
@@ -473,6 +509,8 @@ def _scan_python_events(
             framework="django",
             event_type=KIND_VARIABLE,  # Django signals are always identifiers
             event_identifier=signal_name,
+            receive_form=REGISTERED,
+            end_line=call_end_line(content, match.start(), line),
         ))
 
     # Django @receiver decorator patterns (subscribers)
@@ -488,6 +526,8 @@ def _scan_python_events(
             framework="django",
             event_type=KIND_VARIABLE,  # Django signals are always identifiers
             event_identifier=signal_name,
+            receive_form=DECLARED,
+            end_line=_decorated_line(content, match.start(), line),
         ))
 
     # Generic event bus publish patterns - supports variables
@@ -500,10 +540,15 @@ def _scan_python_events(
 
     # Generic event bus subscribe patterns - supports variables
     for match in PYTHON_EVENT_SUBSCRIBE_PATTERN.finditer(content):
+        # ``@event_bus.on('x')`` decorates its handler; the call form is given it.
+        decorates = content[:match.start()].endswith("@")
         arg = name_arg_from_match(match, 1, 2, resolver)
         line = content[: match.start()].count("\n") + 1
         patterns.append(_named_event(
             arg, "subscribe", line, file_path, "python", "event_bus",
+            DECLARED if decorates else REGISTERED,
+            _decorated_line(content, match.start(), line) if decorates
+            else call_end_line(content, match.start(), line),
         ))
 
     # Event handler decorator patterns - supports variables
@@ -512,6 +557,7 @@ def _scan_python_events(
         line = content[: match.start()].count("\n") + 1
         patterns.append(_named_event(
             arg, "subscribe", line, file_path, "python", "event_bus",
+            DECLARED, _decorated_line(content, match.start(), line),
         ))
 
     return patterns
@@ -546,6 +592,7 @@ def _scan_java_events(file_path: Path, content: str) -> list[EventPattern]:
             file_path=str(file_path),
             language="java",
             framework="spring",
+            receive_form=DECLARED,
         ))
 
     # Spring @TransactionalEventListener patterns (subscribers)
@@ -558,6 +605,7 @@ def _scan_java_events(file_path: Path, content: str) -> list[EventPattern]:
             file_path=str(file_path),
             language="java",
             framework="spring",
+            receive_form=DECLARED,
         ))
 
     # Guava EventBus: bus.post() — publish via posting event objects
@@ -582,6 +630,7 @@ def _scan_java_events(file_path: Path, content: str) -> list[EventPattern]:
             file_path=str(file_path),
             language="java",
             framework="event_bus",
+            receive_form=DECLARED,
         ))
 
     # Generic Java event publishing: fire/dispatch/notify with string args
@@ -598,6 +647,7 @@ def _scan_java_events(file_path: Path, content: str) -> list[EventPattern]:
         line = content[: match.start()].count("\n") + 1
         patterns.append(_named_event(
             arg, "subscribe", line, file_path, "java", "event_bus",
+            REGISTERED, call_end_line(content, match.start(), line),
         ))
 
     return patterns
@@ -635,8 +685,12 @@ def _scan_go_events(file_path: Path, content: str) -> list[EventPattern]:
     # Channel receive: val := <-ch or case val := <-ch
     for match in GO_CHANNEL_RECEIVE_PATTERN.finditer(content):
         channel_name = match.group(2)
-        if channel_name is None:
-            continue  # pragma: no cover
+        if match.group(1) is None:
+            line_start = content.rfind("\n", 0, match.start()) + 1
+            if GO_ARROW_OPERAND_PATTERN.search(content, line_start, match.start()):
+                continue
+        if channel_name == "chan":  # the type ``<-chan T``
+            continue
         line = content[: match.start()].count("\n") + 1
         patterns.append(EventPattern(
             event_name=channel_name,
@@ -647,6 +701,7 @@ def _scan_go_events(file_path: Path, content: str) -> list[EventPattern]:
             framework="channel",
             event_type=KIND_VARIABLE,
             event_identifier=channel_name,
+            receive_form=PULL,
         ))
 
     # Event bus publish: bus.Publish("event", ...) etc.
@@ -663,6 +718,7 @@ def _scan_go_events(file_path: Path, content: str) -> list[EventPattern]:
         line = content[: match.start()].count("\n") + 1
         patterns.append(_named_event(
             arg, "subscribe", line, file_path, "go", "event_bus",
+            REGISTERED, call_end_line(content, match.start(), line),
         ))
 
     return patterns
@@ -714,6 +770,9 @@ def _create_event_symbol(pattern: EventPattern, root: Path) -> Symbol:
     # ``meta["event_name"]`` / ``meta["event_identifier"]``; the stable id is
     # hashed from the pattern, not the name, so it does not move.
     name = f"{framework_role}:{pattern.event_name}"
+    # A registering call is spanned to its closing parenthesis (the handler may
+    # stand on a later line of it), a decorator to the ``def`` it marks.
+    end_line = pattern.line if pattern.end_line is None else pattern.end_line
 
     return Symbol(
         # ADR-0036 Ruling 2: kind slot == Symbol.kind ("function"); the role
@@ -723,7 +782,7 @@ def _create_event_symbol(pattern: EventPattern, root: Path) -> Symbol:
         # the factory folds to '.' in the name slot so the id parses back into
         # its five slots (ADR-0036 Ruling 1). Symbol.name keeps the literal.
         id=make_symbol_id(
-            pattern.language, str(rel_path), pattern.line, pattern.line,
+            pattern.language, str(rel_path), pattern.line, end_line,
             name, "function",
         ),
         name=name,
@@ -732,7 +791,7 @@ def _create_event_symbol(pattern: EventPattern, root: Path) -> Symbol:
         span=Span(
             start_line=pattern.line,
             start_col=0,
-            end_line=pattern.line,
+            end_line=end_line,
             end_col=0,
         ),
         # ADR-0031 Class B: synthetic stand-in for an event-sourcing
@@ -764,6 +823,7 @@ def _create_event_symbol(pattern: EventPattern, root: Path) -> Symbol:
             "pattern_type": pattern.pattern_type,
             "event_type": pattern.event_type,
             "framework_role": framework_role,
+            **({"receive_form": pattern.receive_form} if pattern.receive_form else {}),
         },
     )
 
@@ -920,99 +980,6 @@ def link_events(
 
 
 # =============================================================================
-# Subscriber → Method Edges
-# =============================================================================
-
-
-def _create_subscriber_to_method_edges(
-    event_symbols: list[Symbol],
-    context_symbols: list[Symbol],
-    run: AnalysisRun,
-) -> list[Edge]:
-    """Tombstone for the dropped subscriber→enclosing-method edge.
-
-    No ``event_subscribes`` edge is emitted (DEPRECATE-NO-FOLD per
-    ADR-0023 §6 / audit-findings 0001; WI-vasik-jofiv). Its shape would be
-    subscriber→enclosing-function -- structural containment under a name
-    suggesting pub-sub -- and the subscriber-is-enclosed-by-method
-    information is recoverable from ``Symbol.span``, so the edge would be
-    a denormalization no downstream consumer needs.
-
-    This function is a tombstone documenting that decision; it always
-    returns an empty edge list. The forward-slice flow is::
-
-        publisher_method → event_publisher → event_publishes → event_subscriber
-
-    Consumers that need the enclosing method should look up the
-    subscriber's ``path`` and find the symbol whose span contains
-    the subscriber's span (suffix path matching handles abs/rel
-    mismatches between the linker's filesystem-derived paths and
-    the analyzer pipeline's normalized paths).
-    """
-    # Event symbols are kind="function"; the role is in meta["framework_role"].
-    subscribers = [
-        s for s in event_symbols
-        if (s.meta or {}).get("framework_role") == "event_subscriber"
-    ]
-    if not subscribers:
-        return []
-
-    # Build file → methods index for fast lookup
-    methods_by_file: dict[str, list[Symbol]] = {}
-    for sym in context_symbols:
-        if sym.kind in ("method", "function") and sym.path and sym.span:
-            if sym.path not in methods_by_file:
-                methods_by_file[sym.path] = []
-            methods_by_file[sym.path].append(sym)
-
-    def _find_methods_for_path(path: str) -> list[Symbol]:
-        """Find methods matching a path, with suffix fallback.
-
-        Handles absolute/relative path mismatches: event symbols may have
-        absolute paths while context symbols have relative paths (or vice
-        versa) after path normalization in the analyzer pipeline.
-        """
-        # Exact match first (fast path)
-        candidates = methods_by_file.get(path, [])
-        if candidates:
-            return candidates
-        # Suffix match fallback (handles abs/rel mismatch)
-        for p, syms in methods_by_file.items():
-            if p.endswith(path) or path.endswith(p):
-                return syms
-        return []
-
-    edges: list[Edge] = []
-    for sub in subscribers:
-        if not sub.path or not sub.span:
-            continue  # pragma: no cover
-
-        # Find enclosing method: same file, line range contains subscriber line
-        candidates = _find_methods_for_path(sub.path)
-        enclosing = None
-        best_size = float("inf")
-        for method in candidates:
-            if (method.span
-                    and method.span.start_line <= sub.span.start_line
-                    and method.span.end_line >= sub.span.end_line):
-                # Pick the tightest enclosing method (smallest line range)
-                size = method.span.end_line - method.span.start_line
-                if size < best_size:
-                    best_size = size
-                    enclosing = method
-
-        # No subscriber→enclosing-method edge is emitted: containment is
-        # recoverable from Symbol.span (the subscriber's span fits inside
-        # the method's span). See the docstring and audit-findings 0001;
-        # same verdict pattern as message_receive in audit-findings 0002.
-        # `enclosing` is computed by the loop above, which walks methods to
-        # find the tightest scope, but is not materialized as an edge.
-        _ = enclosing  # explicitly drop the value; no edge emitted
-
-    return edges
-
-
-# =============================================================================
 # Linker Registry Integration
 # =============================================================================
 
@@ -1028,28 +995,14 @@ def _create_subscriber_to_method_edges(
 def event_sourcing_linker(ctx: LinkerContext) -> LinkerResult:
     """Event sourcing linker for registry-based dispatch.
 
-    This wraps link_events() and invokes the dropped-edge tombstone
-    helper. ``event_subscribes`` is DEPRECATE-NO-FOLD per
-    audit-findings 0001 (WI-vasik-jofiv); the helper always returns an
-    empty list, so the linker emits only the edges produced by
-    ``link_events()``. The helper call is kept as a documented no-op so
-    the deprecation rationale stays adjacent to the code.
+    This wraps link_events() to use the LinkerContext/LinkerResult interface.
     """
     result = link_events(
         ctx.repo_root, detected_frameworks=ctx.detected_frameworks,
         analysis_symbols=ctx.symbols, analysis_edges=ctx.edges,
     )
-
-    # Tombstone for the dropped subscriber → enclosing-method edge
-    # (DEPRECATE-NO-FOLD per audit-findings 0001 / WI-vasik-jofiv;
-    # always an empty list — see _create_subscriber_to_method_edges).
-    subscribes_edges = _create_subscriber_to_method_edges(
-        result.symbols, ctx.symbols, result.run,
-    )
-    all_edges = result.edges + subscribes_edges
-
     return LinkerResult(
         symbols=result.symbols,
-        edges=all_edges,
+        edges=result.edges,
         run=result.run,
     )

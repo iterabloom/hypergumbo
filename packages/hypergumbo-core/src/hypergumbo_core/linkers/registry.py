@@ -78,14 +78,10 @@ How It Works
 
 Synthetic-symbol vocabulary
 ---------------------------
-``SYNTHETIC_FRAMEWORK_ROLES`` names the ``meta["framework_role"]``
-values of the CALL-SITE stand-ins the enclosure pass attaches to their
-enclosing function (an IPC send, an MQ publish, a client call); every
-``kind="call_site"`` node is one too. ``NOT_ENCLOSED_FRAMEWORK_ROLES``
-names the rest of what linkers write, each with its reason, and the two
-partition the linker sources (``test_synthetic_role_partition``; WI-pokuz).
-Roles live on ``meta["framework_role"]``, not ``Symbol.kind``
-(ADR-0027 Phase 4b kind-vs-framework-role axis split).
+Which linker nodes the enclosure pass connects, and which way control runs
+at each, is the vocabulary of :mod:`hypergumbo_core.framework_roles`: at a
+SEND the enclosing function ``uses`` the node, and a RECEIVE node
+``dispatches_to`` the function that serves it.
 
 Why This Design
 ---------------
@@ -152,6 +148,7 @@ from __future__ import annotations
 
 import os
 import threading
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import chain, groupby
@@ -159,9 +156,21 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable, Iterator, TypeVar, cast
 
 from ..candidates import listed
+from ..framework_roles import (
+    DECLARED,
+    PULL,
+    RECEIVE_FRAMEWORK_ROLES,
+    is_call_site_stand_in,
+)
 from ..pass_clock import PassClock
 from ..pass_silence import silence_reason_for_candidates
 from ..run_status import item as status_item, worker_pass
+from ._registration_sites import (
+    dispatch_edge,
+    handed_over,
+    receiver_line,
+    site_handlers,
+)
 
 if TYPE_CHECKING:
     from ..import_scope import ImportScope
@@ -1466,85 +1475,53 @@ def run_all_linkers(
     # synthetic nodes this pass connects to their enclosing functions.
     if not enclosure_edges:
         enclosure_run.silence_reason = silence_reason_for_candidates(
-            [s for s in all_linker_symbols if hasattr(s, "kind") and _is_synthetic_node(s)]
+            [s for s in all_linker_symbols if hasattr(s, "kind") and is_call_site_stand_in(s)]
         )
     results.append(("enclosure", LinkerResult(edges=enclosure_edges, run=enclosure_run)))
 
     return results
 
 
-# The linker nodes the enclosure pass connects to the real function they sit
-# in: CALL-SITE STAND-INS -- a send, a publish, a client call, a handler
-# registration -- minted at one line inside a function, whose linker emits
-# edges OUT of the node and none into it. Without the enclosure edge such a
-# node is reachable from no real symbol, so a slice from application code
-# never reaches it.
-#
-# Values of ``Symbol.meta["framework_role"]`` (not ``Symbol.kind``; ADR-0027
-# Phase 4b). The set is one half of a PARTITION of every role a linker
-# writes, with NOT_ENCLOSED_FRAMEWORK_ROLES below, and
-# ``test_synthetic_role_partition`` reads the linker sources to keep it so:
-# a hand-maintained list drifts from what the linkers actually write (a role
-# spelled differently by its producer silently loses its enclosure edge).
-# (WI-pokuz)
-SYNTHETIC_FRAMEWORK_ROLES = frozenset({
-    "crypto_consumer",
-    "crypto_producer",
-    "event_publisher",
-    "event_subscriber",
-    "graphql_client",
-    "grpc_client",
-    "grpc_stub",
-    "http_client",
-    "ipc_bridge_caller",
-    "ipc_caller",
-    "ipc_publisher",
-    "ipc_receive",
-    "ipc_send",
-    "message_handler",
-    "message_sender",
-    "mq_publisher",
-    "mq_subscriber",
-    "websocket_endpoint",
-})
+def _receive_dispatch_edges(
+    ctx: LinkerContext,
+    enclosing_ctx: LinkerContext,
+    stand_ins: list["Symbol"],
+    *,
+    pass_id: str,
+    run_id: str,
+) -> dict[str, "Edge"]:
+    """Receive node id -> its edge to the function that serves it, where known.
 
-#: The roles a linker writes that the enclosure pass leaves alone, and why.
-NOT_ENCLOSED_FRAMEWORK_ROLES: dict[str, str] = {
-    "dispatcher": (
-        "an @hg:dispatches annotation marker; whether it belongs to the "
-        "function below it or the one around it is not reviewed"
-    ),
-    "graphql_resolver": "a resolver DECLARATION, not a call inside one",
-    "grpc_server": (
-        "minted kind=class; the predicate admits call-site kinds only, and "
-        "whether a server construction should attach is not reviewed"
-    ),
-    "grpc_service": "the .proto service declaration (kind=interface)",
-    "grpc_servicer": "a server-side implementation class (kind=class)",
-    "objc_bridge": "an @objc / NSObject-subclass DECLARATION marker",
-    "openapi_operation": "an operation in a spec file; no function encloses it",
-    "selector_ref": "minted kind=reference, a name, not a call site",
-}
-
-
-def _is_synthetic_node(sym: "Symbol") -> bool:
-    """True if *sym* is a linker-synthesized framework-role node.
-
-    Producers emit ``Symbol.kind="function"|"method"`` with the role
-    qualifier on ``Symbol.meta["framework_role"]`` (ADR-0027 §6); role
-    names are not ``Symbol.kind`` values, so the kind alone never
-    identifies a role. A ``kind="call_site"`` node also qualifies.
+    ``enclosing_ctx`` holds no stand-in, so a site is never its own encloser.
     """
-    # A ``call_site`` node is a stand-in by construction -- the http,
-    # database, subprocess and solidity-ABI linkers fold their call sites to
-    # it (``call_kind`` says which) -- so it qualifies whatever its meta says;
-    # testing function/method alone would miss it. (WI-pokuz)
-    if sym.kind == "call_site":
-        return True
-    if sym.kind in {"function", "method"}:
-        meta = getattr(sym, "meta", None) or {}
-        return meta.get("framework_role") in SYNTHETIC_FRAMEWORK_ROLES
-    return False
+    served: dict[str, "Edge"] = {}
+    registrations: dict[tuple[str, str | None], list["Symbol"]] = defaultdict(list)
+    for sym in stand_ins:
+        meta = sym.meta or {}
+        role = meta.get("framework_role")
+        if role not in RECEIVE_FRAMEWORK_ROLES or sym.span is None:
+            continue
+        if meta.get("receive_form") not in (PULL, DECLARED):
+            registrations[(role, sym.protocol_origin)].append(sym)
+            continue
+        around = enclosing_ctx.find_enclosing_symbol(sym.path, receiver_line(sym))
+        if around is not None and around.kind in ("function", "method"):
+            served[sym.id] = dispatch_edge(
+                sym, around, sym.span.start_line,
+                RECEIVE_FRAMEWORK_ROLES[role].channel_kind, pass_id, run_id,
+            )
+    if registrations:
+        passed = handed_over(ctx.symbols, ctx.edges, ctx.repo_root)
+        for (role, _), sites in registrations.items():
+            receive = RECEIVE_FRAMEWORK_ROLES[role]
+            for site, handler, reference in site_handlers(
+                sites, passed, receive.concept, receive.evidence, ctx.repo_root,
+            ):
+                served[site.id] = dispatch_edge(
+                    site, handler, reference.line, receive.channel_kind,
+                    pass_id, run_id, reference,
+                )
+    return served
 
 
 def _connect_synthetic_to_enclosing(
@@ -1554,18 +1531,33 @@ def _connect_synthetic_to_enclosing(
     pass_id: str,
     run_id: str,
 ) -> list["Edge"]:
-    """Connect synthetic nodes to their enclosing functions.
+    """Connect synthetic nodes to the real functions around them.
 
     This post-processing pass enables slice traversal from application code
-    through linker-created synthetic nodes (grpc_stub, mq_publisher, etc.).
+    through linker-created synthetic nodes (grpc_stub, mq_publisher, etc.):
+
+    * a ``uses`` edge from the enclosing function to the node, the direction
+      control runs at a send;
+    * a ``dispatches_to`` edge from a RECEIVE node to the function that serves
+      it, by the form its linker states (``_registration_sites``): the
+      function around or under the site, or the one the call hands over. Never
+      to a file or a class.
+
+    A receive node with a dispatch edge gets no ``uses`` edge from its own
+    site where the node stands for the site's function (pull, declared), nor
+    where all sites of a topic become ONE node
+    (``analyze.base.dedup_logical_synthetic_identities``): an edge in from one
+    consumer would lead on to every other consumer of the topic. A
+    registration whose handler is not known keeps its ``uses`` edge.
 
     Args:
         ctx: LinkerContext with analyzer symbols for enclosing lookup
         linker_symbols: Symbols created by linkers in this run
 
     Returns:
-        List of 'uses' edges from enclosing functions to synthetic nodes.
+        List of ``uses`` and ``dispatches_to`` edges.
     """
+    from ..analyze.base import LOGICAL_DEDUP_PROTOCOL_ORIGINS
     from ..ir import Edge
 
     edges: list[Edge] = []
@@ -1578,10 +1570,12 @@ def _connect_synthetic_to_enclosing(
     # their own encloser. Build an enclosing-search context that excludes
     # the synthetic nodes from this run; only non-synthetic real
     # callables can be enclosers.
-    synthetic_ids = {
-        s.id for s in linker_symbols
-        if hasattr(s, "kind") and _is_synthetic_node(s)
-    }
+    # An object that is no Symbol (mock data in tests) is skipped.
+    stand_ins = [
+        s for s in linker_symbols
+        if hasattr(s, "kind") and is_call_site_stand_in(s)
+    ]
+    synthetic_ids = {s.id for s in stand_ins}
     if synthetic_ids:
         enclosing_ctx = LinkerContext(
             repo_root=ctx.repo_root,
@@ -1594,17 +1588,20 @@ def _connect_synthetic_to_enclosing(
     else:  # pragma: no cover - defensive: no synthetics means no edges anyway
         enclosing_ctx = ctx
 
-    for sym in linker_symbols:
-        # Skip non-Symbol objects (e.g., mock data in tests)
-        if not hasattr(sym, "kind"):
-            continue
+    served = _receive_dispatch_edges(
+        ctx, enclosing_ctx, stand_ins, pass_id=pass_id, run_id=run_id,
+    )
+    edges.extend(served.values())
 
-        # Only process synthetic framework-role nodes.
-        if not _is_synthetic_node(sym):
-            continue
-
+    for sym in stand_ins:
         # Need span to find enclosing function
         if sym.span is None:  # pragma: no cover - defensive for malformed symbols
+            continue
+
+        if sym.id in served and (
+            (sym.meta or {}).get("receive_form") in (PULL, DECLARED)
+            or sym.protocol_origin in LOGICAL_DEDUP_PROTOCOL_ORIGINS
+        ):
             continue
 
         # Find enclosing function/method/class (excluding synthetic

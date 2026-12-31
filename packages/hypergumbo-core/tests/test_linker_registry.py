@@ -1047,7 +1047,7 @@ class TestEnclosureLinker:
         """A synthetic node with kind="method" + meta['framework_role'] is
         recognised as synthetic and gets an enclosure edge.
 
-        Pins that ``_is_synthetic_node`` reads the role from ``Symbol.meta``
+        Pins that ``is_call_site_stand_in`` reads the role from ``Symbol.meta``
         for both callable kinds, not just ``kind="function"`` (ADR-0027
         §"Phase 3" Wave 5).
         """

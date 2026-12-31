@@ -229,6 +229,7 @@ from .entrypoint_kinds import (
     kind_tie_rank,
     kinds_with_role,
 )
+from .framework_roles import is_call_site_stand_in
 from .ir import Symbol, Edge, is_external_boundary
 from .routes import method_token, route_of
 from .js_package_entry import declares_exports_map, nearest_package_root
@@ -1741,7 +1742,9 @@ def _connectivity_fallback(
     without any framework or convention patterns, a library whose only
     detected entries are tests).
 
-    Only callable symbols (functions, methods, constructors) are considered.
+    Only callable symbols (functions, methods, constructors) are considered,
+    and no linker's stand-in for a call site: it has the kind ``function`` and
+    edges out to every consumer of its topic, but nothing starts there.
     Confidence is set to 0.50, lower than any concept-based entrypoint, so
     these never outrank pattern-detected entries in mixed scenarios.
 
@@ -1757,7 +1760,7 @@ def _connectivity_fallback(
     # Filter to callable symbols with at least one outgoing edge
     candidates: list[tuple[Symbol, int]] = []
     for node in nodes:
-        if node.kind not in _CALLABLE_KINDS:
+        if node.kind not in _CALLABLE_KINDS or is_call_site_stand_in(node):
             continue
         out_count = outgoing.get(node.id, 0)
         if out_count > 0:

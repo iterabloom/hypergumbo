@@ -197,9 +197,10 @@ def test_the_survey_links_the_creator_to_the_reader(tmp_path: Path) -> None:
     run_behavior_map(repo_root=root, out_path=out, include_sketch_precomputed=False)
     data = json.loads(out.read_text())
     names = {n["id"]: n["name"] for n in data["nodes"]}
-    uses = {(e["dst"]): names.get(e["src"]) for e in data["edges"] if e["type"] == "uses"}
+    uses = {e["dst"]: names.get(e["src"]) for e in data["edges"] if e["type"] == "uses"}
+    reads = {e["src"]: names.get(e["dst"]) for e in data["edges"] if e["type"] == "dispatches_to"}
     pairs = {
-        (uses.get(e["src"]), uses.get(e["dst"]))
+        (uses.get(e["src"]), reads.get(e["dst"]))
         for e in data["edges"] if e["type"] == "event_publishes"
     }
     assert ("startCollab", "joinCollab") in pairs, pairs

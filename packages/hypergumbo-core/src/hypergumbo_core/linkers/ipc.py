@@ -35,7 +35,8 @@ Electron IPC (receive side — main and renderer):
 Electron IPC handler dispatch (WI-pahom, WI-movur):
 - A receive node dispatches to the function its call hands over:
   ``ipcMain.handle('ch', h)`` -> ``dispatches_to ipc:receive:ch -> h``
-  (meta ``dispatch_kind="listener"``, ``channel_kind="ipc"``), read from the
+  (meta ``dispatch_kind="listener"``, ``channel_kind="ipc"``). The enclosure
+  pass makes the edge from ``meta["receive_form"]="registered"`` and the
   analyzer's ``callback_argument_reference`` at the site's line
   (``_registration_sites``). No concept is stamped here: the handler's
   ``ipc_handler`` concept and entry come from electron.yaml's registration
@@ -149,9 +150,9 @@ from typing import Iterator
 from .. import resolved_by
 from ..analyze.base import make_symbol_id
 from ..discovery import find_non_test_files
+from ..framework_roles import REGISTERED
 from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs
-from ._registration_sites import site_dispatch_edges
 from ._text_filters import js_ts_language_from_path, read_source_bytes
 from ._name_args import (
     KIND_LITERAL,
@@ -961,6 +962,7 @@ def link_ipc(repo_root: Path) -> IpcLinkResult:
                     "channel_identifier": pattern.channel_identifier,
                     "pattern_type": pattern.pattern_type,
                     "framework_role": IPC_FRAMEWORK_ROLES[pattern.type],
+                    **({"receive_form": REGISTERED} if pattern.type == "receive" else {}),
                 },
             ))
             created_symbol_ids.add(sym_id)
@@ -1309,21 +1311,8 @@ def ipc_linker(ctx: LinkerContext) -> LinkerResult:
     This wraps link_ipc() to use the LinkerContext/LinkerResult interface.
     """
     result = link_ipc(ctx.repo_root)
-    # WI-pahom: a receive site dispatches to the function its call hands
-    # over (``ipcMain.handle('ch', h)`` -> ``h``), read from the analyzer's
-    # callback reference at the site's line (_registration_sites).
-    receivers = [
-        s for s in result.symbols
-        if (s.meta or {}).get("framework_role") == IPC_FRAMEWORK_ROLES["receive"]
-    ]
-    run_id = result.run.execution_id if result.run is not None else ""
-    dispatch = site_dispatch_edges(
-        receivers, ctx.symbols, ctx.edges, "ipc_handler", ctx.repo_root,
-        "ipc", PASS_ID, run_id,
-    )
-
     return LinkerResult(
         symbols=result.symbols,
-        edges=result.edges + dispatch,
+        edges=result.edges,
         run=result.run,
     )

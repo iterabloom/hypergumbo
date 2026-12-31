@@ -1,17 +1,31 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Infrastructure linker helper: the function a registration site hands over.
+"""Infrastructure linker helper: the function that serves a receive site.
 
-The IPC and WebSocket linkers find a registration by its text
-(``ipcMain.handle('ch', h)``, ``io.on('connection', h)``) and mint a node
-for the site (``ipc:receive:ch``, ``ws:connection``), but the function the
-call hands over was not linked to the node: the handler's only incoming
-edge was the ``references`` edge the analyzer emits for a function passed
-as an argument (``callback_argument_reference``), and no edge joined the
-channel to the code that serves it (WI-pahom, WI-movur).
+A linker finds a receive site by its text (``ipcMain.handle('ch', h)``,
+``bus.on('x', h)``, ``sqs.receive_message(...)``) and mints a node for it.
+Control runs from that node to the function that serves it, so a slice from a
+sender crosses the channel only when the node has an edge out to that
+function. The enclosure pass (``registry._connect_synthetic_to_enclosing``)
+makes it, by the form the producing linker states on the node
+(``meta["receive_form"]``):
 
-:func:`site_handlers` joins them through that edge. The handler of a site
-is a function a ``callback_argument_reference`` from the site's FILE, at
-the site's LINE, points at. A line can pass several functions
+* :data:`PULL`: the call reads the message where it stands
+  (``receive_message``, ``<-ch``, ``case 'ping':``), so the function around it
+  serves the site;
+* :data:`DECLARED`: the site marks a function as the handler
+  (``@KafkaListener``, ``def handle_in``), so the function it marks serves
+  it. Where the marker stands before the function's span (a Python
+  decorator), the site's span runs to the declaration line, and
+  :func:`receiver_line` reads its end;
+* :data:`REGISTERED`: the call hands a function over, and the function around
+  it only registers. :func:`site_handlers` reads which one.
+
+:func:`site_handlers` reads the handler from the edge the analyzer emits for a
+function passed as an argument (:data:`HANDED_OVER_EVIDENCE`): the handler is
+a function such an edge from the site's FILE, at the site's LINE, points at.
+Only where nothing is passed on that line are the call's other lines read (the
+site's span, :func:`call_end_line`): a line of an inline handler's body passes
+functions of its own. A line can pass several functions
 (``ipcMain.handle('ch', () => xs.map(f))`` passes the callback and, inside
 it, ``f``), so two facts narrow it:
 
@@ -27,10 +41,12 @@ the handler itself registers, written on the same line:
 site's handler is the outermost.
 
 A line holding two sites links none: which function serves which channel
-is not known from a line. Site paths are made repo-relative the way the
-orchestrator normalizes them (prefix strip, forward slashes), because the
-linkers mint their nodes from absolute file paths while the analyzers'
-symbols are already relative when linkers run.
+is not known from a line. The caller passes the sites of ONE linker at a time,
+because two linkers may read one call (``ipcMain.on`` is an IPC receive and an
+emitter's ``on``) and it still hands over one function. Site paths are made
+repo-relative the way the orchestrator normalizes them (prefix strip, forward
+slashes), because the linkers mint their nodes from absolute file paths while
+the analyzers' symbols are already relative when linkers run.
 
 :func:`registered_function` answers the same question for a registration
 that names the function rather than passing it, in C or C++
@@ -46,11 +62,38 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Iterator
+from typing import Collection, Iterable, Iterator
 
+from ..analyze.base import find_matching_paren
+from ..framework_roles import DECLARED, HANDED_OVER_EVIDENCE
 from ..ir import Edge, Symbol
 from ..paths import normalize_path
 from ._concept_utils import has_concept
+
+#: ``(path, line)`` -> the functions passed there, each with its edge.
+HandedOver = dict[tuple[str, int], dict[str, tuple[Symbol, Edge]]]
+
+#: How far a call is read for its closing parenthesis, in characters.
+_CALL_WINDOW = 2000
+
+
+def call_end_line(content: str, start: int, line: int) -> int:
+    """The line on which the call starting at ``start`` (on ``line``) closes.
+
+    ``line`` itself when no closing parenthesis is found within
+    :data:`_CALL_WINDOW` characters: an inline handler that long is passed on
+    the first lines or not read.
+    """
+    window = content[start:start + _CALL_WINDOW]
+    close = find_matching_paren(window, window.find("("))
+    return line if close < 0 else line + window.count("\n", 0, close)
+
+
+def receiver_line(site: Symbol) -> int:
+    """The line whose enclosing function serves a pull or declared site."""
+    assert site.span is not None  # the enclosure pass skips a span-less site
+    declared = (site.meta or {}).get("receive_form") == DECLARED
+    return site.span.end_line if declared else site.span.start_line
 
 
 def _relative(path: str, root_prefix: str) -> str:
@@ -58,74 +101,90 @@ def _relative(path: str, root_prefix: str) -> str:
     return normed[len(root_prefix):] if normed.startswith(root_prefix) else normed
 
 
-def site_handlers(
-    sites: list[Symbol],
-    symbols: list[Symbol],
-    edges: list[Edge],
-    concept: str,
-    repo_root: Path,
-) -> Iterator[tuple[Symbol, Symbol, Edge]]:
-    """``(site, handler, reference edge)`` for each site whose handler is known."""
+def handed_over(
+    symbols: Iterable[Symbol], edges: Iterable[Edge], repo_root: Path,
+) -> HandedOver:
+    """Every function the analyzers saw passed as an argument, by place."""
     root_prefix = normalize_path(repo_root).rstrip("/") + "/"
     by_id: dict[str, Symbol] = {s.id: s for s in symbols}
-    passed: dict[tuple[str, int], dict[str, tuple[Symbol, Edge]]] = defaultdict(dict)
+    passed: HandedOver = defaultdict(dict)
     for edge in edges:
-        if edge.edge_type != "references" or edge.evidence_type != "callback_argument_reference":
+        if edge.evidence_type not in HANDED_OVER_EVIDENCE:
             continue
         src, dst = by_id.get(edge.src), by_id.get(edge.dst)
         if src is not None and dst is not None and dst.kind in ("function", "method"):
             passed[(_relative(src.path, root_prefix), edge.line)].setdefault(dst.id, (dst, edge))
+    return passed
+
+
+def site_handlers(
+    sites: list[Symbol],
+    passed: HandedOver,
+    concept: str,
+    evidence: Collection[str],
+    repo_root: Path,
+) -> Iterator[tuple[Symbol, Symbol, Edge]]:
+    """``(site, handler, reference edge)`` for each site whose handler is known.
+
+    ``evidence`` names which of :data:`HANDED_OVER_EVIDENCE` the caller reads.
+    """
+    root_prefix = normalize_path(repo_root).rstrip("/") + "/"
     lines = [
-        (site, (_relative(site.path, root_prefix), site.span.start_line))
+        (site, (_relative(site.path, root_prefix), site.span.start_line), site.span.end_line)
         for site in sites if site.span is not None
     ]
-    per_line = Counter(key for _, key in lines)
-    for site, key in lines:
+    per_line = Counter(key for _, key, _ in lines)
+    for site, key, end_line in lines:
         if per_line[key] != 1:
             continue
-        candidates = list(passed.get(key, {}).values())
+        path, start_line = key
+        found = passed.get(key) or {
+            target: known
+            for line in range(start_line + 1, end_line + 1)
+            for target, known in passed.get((path, line), {}).items()
+        }
+        candidates = [(h, e) for h, e in found.values() if e.evidence_type in evidence]
         # A function passed from INSIDE another candidate (a callback
         # registered in the handler's own body, on the same line) is not
         # the site's: keep the outermost.
         inner = {h.id for h, _ in candidates}
         candidates = [(h, e) for h, e in candidates if e.src not in inner]
-        tagged = [(h, e) for h, e in candidates if has_concept(h, concept)]
+        tagged = [(h, e) for h, e in candidates if concept and has_concept(h, concept)]
         for handler, edge in tagged or (candidates if len(candidates) == 1 else []):
             yield site, handler, edge
 
 
-def site_dispatch_edges(
-    sites: list[Symbol],
-    symbols: list[Symbol],
-    edges: list[Edge],
-    concept: str,
-    repo_root: Path,
+def dispatch_edge(
+    site: Symbol,
+    receiver: Symbol,
+    line: int,
     channel_kind: str,
     origin: str,
     origin_run_id: str,
-) -> list[Edge]:
-    """A ``dispatches_to`` edge from each site to the function it hands over.
+    reference: Edge | None = None,
+) -> Edge:
+    """The ``dispatches_to`` edge from a receive site to the function serving it.
 
-    The edge carries ``meta.dispatch_kind="listener"`` and the site's
-    ``channel_kind`` (``ipc`` / ``websocket``), and names the reference edge
-    it was read from in ``derived_from``.
+    With the ``reference`` a handler was read from, the site hands it over
+    (``meta.dispatch_kind="listener"``) and ``derived_from`` names that edge;
+    without, ``receiver`` is the function the site stands in or marks
+    (``"receiver"``). ``channel_kind`` (``ipc`` / ``websocket`` / ``queue`` /
+    ``message_bus``) is written when the site's role implies one.
     """
-    return [
-        Edge.create(
-            src=site.id,
-            dst=handler.id,
-            edge_type="dispatches_to",
-            line=reference.line,
-            evidence_type="dispatch_pattern",
-            origin=origin,
-            origin_run_id=origin_run_id,
-            meta={"dispatch_kind": "listener", "channel_kind": channel_kind},
-            derived_from=[site.id, handler.id, reference.id],
-        )
-        for site, handler, reference in site_handlers(
-            sites, symbols, edges, concept, repo_root,
-        )
-    ]
+    meta = {"dispatch_kind": "receiver" if reference is None else "listener"}
+    if channel_kind:
+        meta["channel_kind"] = channel_kind
+    return Edge.create(
+        src=site.id,
+        dst=receiver.id,
+        edge_type="dispatches_to",
+        line=line,
+        evidence_type="enclosing_scope" if reference is None else "dispatch_pattern",
+        origin=origin,
+        origin_run_id=origin_run_id,
+        meta=meta,
+        derived_from=[site.id, receiver.id, *([] if reference is None else [reference.id])],
+    )
 
 
 def registered_function(

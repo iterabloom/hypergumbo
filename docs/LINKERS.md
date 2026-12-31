@@ -34,7 +34,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | di_resolution | Framework | Interface methods → DI-bound implementation methods via `di_resolves` edges. Supports Guice, Spring `@Bean`, ASP.NET Core DI, NestJS/Angular, InversifyJS, Koin, Python `injector`, Java SPI. Heuristic fallbacks for single-impl and naming conventions. |
 | django_orm_dispatch | Framework | Django ORM/admin/form dispatch: subclasses of Django `Model` / `Manager` / `QuerySet` (and form/admin/DRF/Wagtail bases) → their framework-called override methods (`save`, `delete`, `clean`, `get_queryset`, `__str__`, …) via `dispatches_to` edges. |
 | _third_party_bases | Framework | Registers `django-third-party-dispatch-linker`: third-party Django/DRF/Wagtail/hierarkey subclasses → framework-called override methods via `dispatches_to` edges. Cascade partner to `django_orm_dispatch`, covering bases that live in third-party packages whose `meta.base_classes` in-tree analysis cannot see. |
-| event_sourcing | Protocol | Event publishers (`EventEmitter.emit`, Django signals, Spring `@EventListener`) → subscribers by event name. |
+| event_sourcing | Protocol | Event publishers (`EventEmitter.emit`, Django signals, Spring `@EventListener`) → subscribers by event name; a subscriber `dispatches_to` its handler. |
 | go_cobra | Framework | Cobra `cobra.Command{Run: handler}` struct-literal dispatch → `RunE`/`PreRunE` handler functions. |
 | go_memberlist | Framework | HashiCorp `memberlist.Create(delegate)` call sites → `NodeMeta` / `NotifyJoin` / etc. delegate callback methods. |
 | graphql | Framework | `gql` client queries / mutations → GraphQL schema type definitions. |
@@ -53,7 +53,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | kafka_streams_dispatch | Framework | Kafka Streams topology-builder dispatch: concrete impls of Kafka Streams callback interfaces → the framework-called interface methods via `dispatches_to` edges (Java, Kotlin, Scala). |
 | lua_ffi | Bridge | LuaJIT FFI (`ffi.C.funcname`, `ffi.load`) ↔ C function implementations. |
 | message_dispatch | Protocol | Typed wire-protocol messages (JS/TS object discriminators, Rust `#[serde(tag)]` enums) — senders ↔ handlers by message-type name. |
-| message_queue | Protocol | Kafka, RabbitMQ, SQS, Redis Pub/Sub — publishers ↔ subscribers by topic / queue name. |
+| message_queue | Protocol | Kafka, RabbitMQ, SQS, Redis Pub/Sub — publishers ↔ subscribers by topic / queue name; a subscriber `dispatches_to` the function that reads or handles its messages. |
 | method_call_recovery | Protocol | Recovers `Class().method()` chained-call edges at the IR level. Language-agnostic post-analysis rewrite consuming the `unresolved-call` convention emitted by JS/TS, Java, Kotlin, Python, and Go analyzers. |
 | middleware_chain | Framework | Consecutive middleware symbols in the same file, ordered by source line. Works with 58+ middleware-concept-tagged framework patterns (Flask, Django, FastAPI, Go, Rails, etc.). |
 | napi | Bridge | JavaScript / TypeScript calls ↔ C / C++ addon functions registered via Node-API or node-addon-api. |

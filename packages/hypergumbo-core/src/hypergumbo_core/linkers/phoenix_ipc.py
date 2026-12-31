@@ -47,6 +47,7 @@ from typing import Iterator
 
 from ..analyze.base import make_symbol_id
 from ..discovery import find_non_test_files
+from ..framework_roles import DECLARED
 from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from ..taxonomy import get_language
@@ -350,6 +351,7 @@ def link_phoenix_ipc(repo_root: Path) -> PhoenixLinkResult:
                     "pattern_type": pattern.pattern_type,
                     "topic": pattern.topic,
                     "framework_role": IPC_FRAMEWORK_ROLES[pattern.type],
+                    **({"receive_form": DECLARED} if pattern.type == "receive" else {}),
                 },
             ))
             created_symbol_ids.add(sym_id)

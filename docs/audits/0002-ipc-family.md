@@ -157,6 +157,12 @@ pattern explicitly in an ADR amendment. (Phase 3 picked "drop, since
 the forward `event_publishes` edge already captures the relationship
 and hypergumbo's traversal handles inverse direction natively.")
 
+*Note, 2026-12-31.* The verdict stands: no converse edge returns. The
+forward `event_publishes` ends at the receive stand-in, so on its own it
+reaches no handler in either direction. A `dispatches_to` edge joins the
+stand-in to the function that serves it, for every receive role (see the
+note in [audit-findings 0001](0001-dispatch-publish-family.md)).
+
 **3. `channel_kind` became a closed enumeration de facto.** This
 audit added `ipc`, `websocket`, `queue` as `channel_kind` values;
 audit-findings 0001 established `crdt`, `message_bus`, `queue`,

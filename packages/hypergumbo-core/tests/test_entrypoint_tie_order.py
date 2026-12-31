@@ -773,6 +773,16 @@ def test_connectivity_fallback_still_puts_out_degree_first() -> None:
     assert got[1:] == [c.id for c in callers[:4]]
 
 
+def test_connectivity_fallback_takes_no_linker_stand_in() -> None:
+    """A topic has an edge out to each consumer, and nothing starts there."""
+    consumers = [_plain(f"c{i}", f"p{i}.py") for i in range(3)]
+    topic = _plain("sqs:subscribe:orders", "a.py")
+    topic.meta = {"framework_role": "mq_subscriber"}
+    edges = _calls(topic, consumers) + _calls(consumers[0], [consumers[1]])
+    got = [ep.symbol_id for ep in _connectivity_fallback([topic, *consumers], edges)]
+    assert got == [consumers[0].id]
+
+
 # ------------- a sketch display group deals its tied share across files
 
 

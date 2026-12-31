@@ -637,7 +637,8 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "``edge_types.BRIDGE_KINDS``."),
     MetaKeySpec("dispatch_kind", AXIS_EDGE_META,
                 "Dispatch shape on ``dispatches_to`` edges (e.g. "
-                "'route', 'di_register', 'di_resolve', 'annotated'). "
+                "'route', 'di_register', 'di_resolve', 'annotated', "
+                "'listener', 'receiver'). "
                 "Fold residue from ADR-0023 Phase 4b dispatch / "
                 "publish family."),
     MetaKeySpec("channel_kind", AXIS_EDGE_META,
@@ -1021,6 +1022,14 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "(e.g. 'event_publisher', 'route', 'graphql_resolver'). "
                 "Fold residue per audit-findings 0013 / WI-habut "
                 "Wave 5."),
+    MetaKeySpec("receive_form", AXIS_SYMBOL_META,
+                "How a message reaches the function that serves a receive "
+                "stand-in (a queue subscriber, an event listener): 'pull' "
+                "(the site reads it where it stands), 'declared' (the site "
+                "marks a function as the handler) or 'registered' (the call "
+                "hands a function over). Stated by the linker that mints the "
+                "node; the enclosure pass picks the target of the node's "
+                "``dispatches_to`` edge by it. Absent on a send."),
     MetaKeySpec("generated_from", AXIS_SYMBOL_META,
                 "The qualified name of the interface definition whose code "
                 "generator writes this class. The class is C++ no file of "

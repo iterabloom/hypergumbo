@@ -3339,7 +3339,7 @@ def populate_synthetic_class_b_identity(symbols: list[Symbol]) -> None:
 # across files, so graphql collisions flow to the SITE occurrence-index pass instead.
 # Cross-file graphql collisions remain open, tracked with the top-level tree-sitter
 # file-identity family (INV-zudob).
-_LOGICAL_DEDUP_PROTOCOL_ORIGINS = frozenset({"message_queue", "event_sourcing"})
+LOGICAL_DEDUP_PROTOCOL_ORIGINS = frozenset({"message_queue", "event_sourcing"})
 
 
 def _occurrence_sort_key(sym: Symbol) -> tuple[int, int, int, int, str]:
@@ -3363,7 +3363,7 @@ def dedup_logical_synthetic_identities(
     thing, deduped" (ADR-0035 §3). Their linkers emit one Class-B Symbol per
     reference SITE (each with its own ``id``), all sharing the LOGICAL
     ``stable_id``. (graphql is excluded — see
-    :data:`_LOGICAL_DEDUP_PROTOCOL_ORIGINS`.) This collapses each duplicate group to one
+    :data:`LOGICAL_DEDUP_PROTOCOL_ORIGINS`.) This collapses each duplicate group to one
     survivor (deterministic by span/id) and rewires EVERY edge endpoint
     (``src`` / ``dst`` / ``derived_from``) that pointed at a dropped node to the
     survivor — so a topic's full publisher/subscriber connectivity lands on the
@@ -3374,13 +3374,13 @@ def dedup_logical_synthetic_identities(
     so they survive on the hub) and BEFORE ``finalize`` (R1: set membership is
     final on finalize entry). Keyed on ``stable_id`` so only true logical
     duplicates collapse; SITE-axis stand-ins (http / sql call_sites, whose
-    protocol_origin is not in :data:`_LOGICAL_DEDUP_PROTOCOL_ORIGINS`) are left
+    protocol_origin is not in :data:`LOGICAL_DEDUP_PROTOCOL_ORIGINS`) are left
     for :func:`split_within_file_stable_id_collisions`.
     """
     groups: dict[str, list[Symbol]] = {}
     for sym in symbols:
         if (
-            sym.protocol_origin in _LOGICAL_DEDUP_PROTOCOL_ORIGINS
+            sym.protocol_origin in LOGICAL_DEDUP_PROTOCOL_ORIGINS
             and sym.stable_id is not None
         ):
             groups.setdefault(sym.stable_id, []).append(sym)

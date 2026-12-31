@@ -4956,6 +4956,32 @@ class TestConnectivityDefaultPopulation:
             assert [s.name for s in nothing_eligible.included.symbols] == ["f.toml"]
 
 
+def test_the_connectivity_view_keeps_both_ends_of_a_queue():
+    """A topic's stand-ins are no key symbols, but they may seed the view:
+    without them it would show the publisher and the consumer unjoined.
+    """
+    from hypergumbo_core.compact import format_compact_behavior_map
+
+    names = ("enqueue", "sqs:publish:q", "sqs:subscribe:q", "poll")
+    nodes = [make_symbol(name, path=f"src/{i}.py") for i, name in enumerate(names)]
+    nodes[1].meta = {"framework_role": "mq_publisher"}
+    nodes[2].meta = {"framework_role": "mq_subscriber"}
+    edges = [
+        make_edge(nodes[0].id, nodes[1].id, edge_type="uses"),
+        make_edge(nodes[1].id, nodes[2].id, edge_type="event_publishes"),
+        make_edge(nodes[2].id, nodes[3].id, edge_type="dispatches_to"),
+    ]
+    for size in (1, 4):
+        view = format_compact_behavior_map(
+            {"nodes": [], "edges": []}, nodes, edges,
+            CompactConfig(max_symbols=size, min_symbols=1, target_coverage=1.0),
+            connectivity_aware=True,
+        )
+        kept = {n["name"] for n in view["nodes"]}
+        assert len(kept) == size
+        assert kept & set(names[1:3])
+
+
 class TestConnectivityContainmentMonotonicity:
     """The --max-symbols containment property, for CONNECTIVITY mode.
 
