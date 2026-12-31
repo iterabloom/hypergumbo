@@ -94,6 +94,12 @@ def test_the_real_measure_arms_survey_is_ignored_where_nothing_is_installed() ->
     assert "tests/test_measure_arms_survey.py" in _ignored()
 
 
+def test_the_tracker_s_sync_through_the_gate_is_ignored_where_nothing_is_installed() -> None:
+    """It imports ``hypergumbo_tracker``. Left in, the whole step goes red on one
+    collection error, in the scheduled run and nowhere else."""
+    assert "tests/test_tracker_sync_through_gate.py" in _ignored()
+
+
 def test_every_ignored_test_runs_where_the_packages_are_installed() -> None:
     packages = _commands("test-all-packages")
     assert "pip install -e packages/hypergumbo-core" in packages
