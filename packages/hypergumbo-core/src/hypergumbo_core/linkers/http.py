@@ -1909,9 +1909,14 @@ HTTP_REQUIREMENTS = [
     priority=60,  # Run after analyzers have produced route symbols
     description="HTTP client-server linking (fetch, axios, requests to routes)",
     requirements=HTTP_REQUIREMENTS,
-    # CNF (WI-zujan): the linker reads ONE thing from the graph -- path-bearing
-    # route records, its edge destination (``_get_route_symbols`` ->
-    # ``route_of``); the client side is its own disk scan. Both ``route_of``
+    # CNF (WI-zujan): the linker cannot run without ONE thing from the graph --
+    # path-bearing route records, its edge destination (``_get_route_symbols``
+    # -> ``route_of``). The client side has two readers: a disk scan, which
+    # needs no pass, and ``_http_client_instances``, which reads the
+    # unresolved calls, the class and field symbols, the edges of imports to
+    # files and the import tables the javascript and python analyzers state. A
+    # run without those analyzers still links what the scan finds (a Ruby
+    # client, an Elm one), so they are no clause of their own. Both ``route_of``
     # arms trace to a HOST analyzer: markers minted via ``make_route_symbol``,
     # and framework-YAML concepts enriched onto a host record's
     # decorators/annotations or UsageContext (the enrichment is not a pass).

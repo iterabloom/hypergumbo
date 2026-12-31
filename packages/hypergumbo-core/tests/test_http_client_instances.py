@@ -13,6 +13,7 @@ or on one whose origin the code does not settle.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,8 @@ import pytest
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 from hypergumbo_core.ir import Edge, Span, Symbol
-from hypergumbo_core.linkers._http_client_instances import ClientInstances
+from hypergumbo_core.linkers import _http_client_instances
+from hypergumbo_core.linkers._http_client_instances import ClientInstances, _alternatives, _JsFile
 from hypergumbo_core.linkers.registry import LinkerContext
 
 _API = '''\
@@ -39,12 +41,14 @@ def delete_order(order_id: int): return {}
 def root_orders(): return []
 @app.get("/api/{section}")
 def any_section(section: str): return {}
+@app.get("/v2/orders")
+def second_orders(): return []
 '''
 
 _WEB = {
     "web/api.ts": '''\
 import axios, { AxiosInstance } from 'axios';
-import { BASE, moving } from './config';
+import { BASE, moving, FALLBACK } from './config';
 import { Cache } from './cache';
 const HERE = '/api';
 export const api = axios.create({ baseURL: '/api' });
@@ -67,9 +71,178 @@ export const cache = new Cache();
 export const either = moving ? axios.create({ baseURL: '/api' }) : cache;
 export let twice = axios.create({ baseURL: '/api' });
 twice = cache;
+const HOST = 'http://orders';
+export const orElse = axios.create({ baseURL: import.meta.env.VITE_API || '/api' });
+export const nullish = axios.create({ baseURL: window.urls[0] ?? 'http://localhost/v2' });
+export const oneOf = axios.create({ baseURL: moving ? 'http://localhost/api' : '/api' });
+export const noneOf = axios.create({ baseURL: moving ? HERE + moving : `${moving}/x` });
+export const eitherBase = axios.create({ baseURL: moving ? '/api' : '/v2' });
+export const threeWays = axios.create({ baseURL: moving || moving ? '/v2' : '/v2' });
+const DEFAULT = import.meta.env.VITE_API || '/api';
+export const byDefault = axios.create({ baseURL: DEFAULT });
+export const byFallback = axios.create({ baseURL: FALLBACK });
+const options = { timeout: 5, baseURL: '/v2' };
+export const byOptions = axios.create(options);
+const changed = { baseURL: '/nowhere' };
+changed.baseURL = '/api';
+export const byChanged = axios.create(changed);
+const bag = { baseURL: '/nowhere' };
+export const byBag = axios.create(bag);
+export function fill(bag) { return bag; }
+export const quoted = axios.create({ "baseURL": '/v2' });
+export const computed = axios.create({ baseURL: '/nowhere', [moving]: 1 });
+const baseURL = '/v2';
+export const shorthand = axios.create({ baseURL });
+export const setLater = axios.create();
+setLater.defaults.baseURL = '/v2';
+export const setTwice = axios.create({ baseURL: '/api' });
+setTwice.defaults.baseURL = '/v2';
+export const setToEither = axios.create();
+setToEither.defaults.baseURL = moving ? '/api' : '/v2';
+export const setOverLines = axios.create();
+setOverLines.defaults.baseURL = `/v2${
+  moving}`;
 ''',
-    "web/config.ts": "export const BASE = '/api';\nexport let moving = window.base;\n",
+    "web/config.ts": "export const BASE = '/api';\nexport let moving = window.base;\n"
+                     "export const FALLBACK: string = window.fallback\n  ?? '/v2';\n",
     "web/cache.ts": "export class Cache { get(k: string) { return k; } post(k: string, v: object) {} }\n",
+    "web/named_api.ts": '''\
+import Axios from 'axios';
+import type { User } from '../types/api';
+const lazy = () => import('./api');
+export const api = Axios.create({
+  baseURL: import.meta.env.VITE_API_URL || '/api',
+});
+''',
+    "web/axios.ts": "import Axios from 'axios';\nconst axios = Axios.create({ baseURL: '/v2' });\nexport default axios;\n",
+    "web/of_own_axios.ts": '''\
+import axios from './axios';
+import { api } from './named_api';
+import { real, api as shown } from './exported';
+const more = axios.create({ baseURL: '/api' });
+export function f() {
+  axios.get('/orders'); // own_axios
+  api.get('/orders'); // named_as_a_path
+  more.get('/orders'); // no_made_by_an_instance
+  real.get('/orders'); // exported_as
+  shown.get('/orders'); // no_other_exported_as
+}
+''',
+    "web/shadowed_axios.ts": '''\
+import axios from './axios';
+import { Cache } from './cache';
+export function f(axios: Cache) { axios.post('/api/orders', {}); } // scan_shadowed
+''',
+    "web/exported.ts": '''\
+import axios from 'axios';
+import { Cache } from './cache';
+const api = axios.create({ baseURL: '/api' });
+const kept = new Cache();
+export { kept as api, api as real, };
+''',
+    "web/awaited.ts": '''\
+import axios from 'axios';
+import { api, orElse, nullish, oneOf, noneOf, eitherBase, threeWays } from './api';
+import { byDefault, byFallback, byOptions, byChanged, byBag, quoted, computed, shorthand, setLater, setTwice, setToEither, setOverLines } from './api';
+import request from './request';
+import anonymous from './anonymous';
+import moved from './anonymous';
+moved.defaults.baseURL = '/v2';
+export async function load(id: string, q: string, given) {
+  await api.get<Order[]>('/orders'); // awaited
+  const { data } = await axios.get<Order>(`/api/orders/${id}`); // awaited_library
+  await axios<Order>({ url: '/api/orders' }); // awaited_config
+  await request<Order>({ url: '/orders', method: 'post' }); // awaited_instance
+  if (!api.get<boolean>('/orders')) return; // negated
+  await Promise.all([api.get('/orders'), api.get(`/orders/${id}`)]); // two_on_a_line
+  api.get('/orders'); [api].map((api) => api.get('/orders/1')); // rebound_on_the_line
+  await anonymous<Order>({ url: '/orders' }); // anonymous_called
+  moved.get('/orders'); // no_base_set_by_the_importer
+  orElse.get('/orders'); // or_default
+  nullish.get('/orders'); // nullish_default
+  oneOf.get('/orders'); // same_path_either_way
+  noneOf.get('/api/orders'); // no_arm_read
+  eitherBase.get('/orders'); // no_base_of_two
+  threeWays.get('/api/orders'); // choice_not_read
+  byDefault.get('/orders'); // default_in_a_constant
+  byFallback.get('/orders'); // default_in_an_imported_constant
+  byOptions.get('/orders'); // options_constant
+  byChanged.get('/api/orders'); // options_changed
+  byBag.get('/api/orders'); // options_bound_twice
+  quoted.get('/orders'); // quoted_key
+  given().api({ url: '/orders' }); // no_member_of_that_name
+  computed.get('/api/orders'); // computed_last
+  shorthand.get('/orders'); // shorthand
+  setLater.get('/orders'); // defaults_only
+  setTwice.get('/orders'); // no_base_set_again
+  setToEither.get('/orders'); // no_base_set_to_two
+  setOverLines.get('/api/orders'); // base_over_lines
+  api.get(); // no_argument
+  api.get(-1); // no_url_number
+  api.get('/orders', { baseURL: '/v2' }); // own_base
+  api.get('/orders', { ...given, params: { q } }); // own_options
+  api.post('/orders', { baseURL: '/nowhere' }, { baseURL: '/api' }); // own_base_after_a_body
+  api.get(`/orders${q ? `?q=${q}` : ''}`); // nested_template
+  api.get('//orders'); // no_protocol_relative
+  const é = 'é😀'; api.get('/orders'); // after_wide_text
+  api.get('/orders' as const); // no_url_cast
+  api.get(`/orders/${id}` - 1); // no_url_operator
+  return await api.post<Order>('/orders', {}); // awaited_returned
+}
+''',
+    "web/shadows.ts": '''\
+import http from './anonymous';
+import other from './anonymous';
+import axios, { AxiosInstance } from 'axios';
+import { Cache } from './cache';
+const nested = axios.create({ baseURL: '/api' });
+const own: Wrapped = axios.create({ baseURL: '/api' });
+let late: AxiosInstance;
+let later: AxiosInstance;
+function init() {
+  late = axios.create({ baseURL: '/api' });
+  later = axios.create({ baseURL: '/api' }); later = axios.create({ baseURL: '/v2' });
+}
+export function made() { const { http } = context(); return http.get('/orders'); } // no_default_shadowed
+export function passed(cb = (x) => x, nested) { nested.get('/orders'); } // no_parameter_after_brackets
+export function held(all: Cache[]) {
+  own.get('/orders'); // declared_as_its_own
+  if (ready() && other) { ready(); }
+  other.get('/orders'); // default_not_shadowed
+  late.get('/orders'); // assigned_once
+  later.get('/orders'); // no_assigned_twice
+}
+export function given(end = ')', own: Cache) { own.get('/orders'); } // no_declared_parameter
+''',
+    "web/classes.ts": '''\
+import axios, { AxiosInstance } from 'axios';
+import { Cache } from './cache';
+export class First {
+  private api = axios.create({ baseURL: '/api' });
+  #hidden = axios.create({ baseURL: '/v2' });
+  load() {
+    this.api.get('/orders'); // first_class
+    this.#hidden.get('/orders'); // hidden_field
+  }
+}
+export class Second {
+  constructor(private api: Cache) {}
+  load() { this.api.get('/orders'); } // no_second_class
+}
+export class Third {
+  private readonly api: AxiosInstance;
+  constructor() { this.api = axios.create({ baseURL: '/v2' }); }
+  load() { this.api.get('/orders'); } // third_class
+}
+export class Fourth {
+  private api: AxiosInstance;
+  constructor(cache) { this.api = axios.create({ baseURL: '/api' }); }
+  reset(cache) { this.api = cache; }
+  load() { this.api.get('/orders'); } // no_field_given_another
+}
+function Old() { this.api = axios.create({ baseURL: '/v2' }); }
+Old.prototype.load = function () { this.api.get('/orders'); }; // of_a_function
+''',
     "web/request.js": '''\
 import axios from 'axios';
 const service = axios.create({ baseURL: '/api' });
@@ -153,7 +326,7 @@ const _axios = axios.create({ baseURL: '/api' });
 const chained = axios.create({ baseURL: '/api' }).extend(inner);
 class Orders {
   private field = axios.create({ baseURL: '/api' });
-  constructor(other) { this.made = axios.create({ baseURL: '/api' }); this.other = other; this.two = axios.create(); this.two = other; }
+  constructor(other) { this.made = axios.create({ baseURL: '/api' }); this.other = other; this.two = axios.create(); this.two = other; this.second = axios.create({ baseURL: '/v2' }); }
   load() {
     inner.get('/orders'); // same_file
     _axios.get('/orders'); // named_as_the_scan_reads
@@ -162,6 +335,7 @@ class Orders {
     this.made.get('/orders'); // field_assigned
     this.other.get('/api/orders'); // no_field
     this.two.get('/api/orders'); // no_field_twice
+    this.second.get('/orders'); // two_made_on_a_line
     this.made.nested.get('/api/orders'); // no_deeper
   }
   held() {
@@ -199,7 +373,9 @@ export class OrdersService {
       .get<Array<Map<string, number>>>('/api/orders') // angular_next_line
       .pipe(x);
     this.injected.get('/api/orders'); // angular_inject
+    if (this.path == id) return;
     this.http.get(this.path); // angular_field_url
+    this.http.get('/api/orders', { baseURL: '/nowhere' }); // angular_knows_no_base
     this.http.delete(`${this.path}/${id}`); // angular_field_slot
     this.http.get(this.moved); // no_field_moved
     this.kv.get('/api/orders'); // no_store
@@ -212,10 +388,13 @@ export function byParameter(http: HttpClient) {
 ''',
     "ng/other.ts": '''\
 import { HttpClient } from './own';
+import { inject } from '@angular/core';
 export class Other {
+  private readonly injected = inject(HttpClient);
   constructor(private http: HttpClient) {}
   load() {
     this.http.get('/api/orders'); // no_own_httpclient
+    this.injected.get('/api/orders'); // no_own_injected
   }
 }
 ''',
@@ -311,10 +490,97 @@ class Holder:
         self.moved.get("/orders")  # no_py_field_moved
 ''',
     "client/shared.py": "store = {}\n",
+    "client/bindings.py": '''\
+import aiohttp
+import httpx
+from httpx import MockTransport
+
+switched = httpx.Client(base_url="http://orders/api")
+if __debug__:
+    switched = dict()
+declared: httpx.Client
+declared = httpx.Client(base_url="http://orders/api")
+replaced = httpx.Client(base_url="http://orders/api")
+moved = httpx.Client(base_url="http://orders/api")
+moved.base_url = "http://orders/v2"
+answers = MockTransport(print)
+
+
+def f():
+    global replaced
+    switched.get("/orders")  # no_py_rebound_by_an_if
+    declared.get("/orders")  # py_declared_first
+    replaced = {}
+
+
+def g():
+    replaced.get("/orders")  # no_py_global
+    moved.get("/orders")  # no_py_rebased
+    mocked = httpx.Client(transport=httpx.MockTransport(print), base_url="http://orders/api")
+    mocked.get("/orders")  # no_py_mocked
+    named = httpx.Client(transport=answers, base_url="http://orders/api")
+    named.get("/orders")  # no_py_mocked_by_name
+    plain = httpx.Client(transport=httpx.HTTPTransport(), base_url="http://orders/api")
+    plain.get("/orders"), plain.get("/orders/1")  # py_two_on_a_line
+
+
+def h():
+    c = httpx.Client(base_url="http://orders/api")
+    c.get("/orders")  # py_rebased_elsewhere
+
+
+def i():
+    c = httpx.Client(base_url="http://orders/api")
+    c.base_url = "http://orders/v2"
+    c.get("/orders")  # no_py_rebased_here
+
+
+async def positional():
+    async with aiohttp.ClientSession("http://orders/api") as s:
+        await s.get("orders")  # no_py_aiohttp_first_argument
+
+
+class First:
+    def __init__(self):
+        self.c: httpx.Client = httpx.Client(base_url="http://orders/api")
+
+    def load(self, other):
+        other.c = httpx.Client(base_url="http://orders/v2")
+        self.c.get("/orders")  # py_first_class
+
+
+class Second:
+    def __init__(self):
+        self.c = httpx.Client(base_url="http://orders/v2")
+        self.d = httpx.Client(base_url="http://orders/api")
+
+    def load(self):
+        self.c.get("/orders")  # py_second_class
+        self.d.get("/orders")  # no_py_field_rebased
+        self.d.base_url = "http://orders/v2"
+
+
+class Third:
+    def __init__(self, c):
+        self.c = httpx.Client(base_url="http://orders/api")
+        self.c = c
+
+    def load(self):
+        self.c.get("/orders")  # no_py_field_given_another
+''',
+    "client/app_beside.py": '''\
+import httpx
+from api.main import app
+runs = httpx.Client(app=app)
+
+
+def f(typed: httpx.Client):
+    typed.get("/api/orders")  # no_py_typed_beside_an_app
+''',
 }
 
 #: What each call of the tree reaches, by the name in its comment.
-LINKED = {
+LINKED: dict[str, str | tuple[str, ...]] = {
     "scan": "get_order", "base": "get_order", "type_argument": "list_orders",
     "next_line": "create_order", "constant_url": "list_orders", "sum": "get_order",
     "query": "list_orders", "tail": "list_orders", "host": "create_order",
@@ -336,7 +602,7 @@ LINKED = {
     "angular": "get_order", "angular_type_argument": "create_order",
     "angular_next_line": "list_orders", "angular_inject": "list_orders",
     "angular_field_url": "list_orders", "angular_field_slot": "delete_order",
-    "angular_parameter": "list_orders",
+    "angular_parameter": "list_orders", "angular_knows_no_base": "list_orders",
     "py_module": "create_order", "py_factory": "list_orders", "py_module_httpx": "list_orders",
     "py_sum": "get_order", "py_unknown_host": "list_orders", "py_request": "create_order",
     "py_request_keywords": "create_order", "py_keyword": "list_orders",
@@ -346,6 +612,27 @@ LINKED = {
     "py_base_unknown": "list_orders", "py_async": "list_orders", "py_aiohttp": "list_orders",
     "py_field": "list_orders", "py_field_httpx": "list_orders",
     "py_named_as_the_scan_reads": "create_order",
+    "own_axios": "second_orders", "named_as_a_path": "list_orders", "exported_as": "list_orders",
+    "scan_shadowed": "create_order",
+    "awaited": "list_orders", "awaited_library": "get_order", "awaited_config": "list_orders",
+    "awaited_instance": "create_order", "negated": "list_orders",
+    "awaited_returned": "create_order", "two_on_a_line": ("get_order", "list_orders"),
+    "rebound_on_the_line": "list_orders", "anonymous_called": "list_orders",
+    "or_default": "list_orders", "nullish_default": "second_orders",
+    "same_path_either_way": "list_orders", "no_arm_read": "list_orders",
+    "choice_not_read": "list_orders",
+    "default_in_a_constant": "list_orders", "default_in_an_imported_constant": "second_orders",
+    "options_constant": "second_orders", "options_changed": "list_orders", "options_bound_twice": "list_orders",
+    "quoted_key": "second_orders", "computed_last": "list_orders", "shorthand": "second_orders",
+    "defaults_only": "second_orders", "base_over_lines": "list_orders", "own_base": "second_orders", "own_options": "list_orders",
+    "own_base_after_a_body": "create_order", "nested_template": "list_orders",
+    "after_wide_text": "list_orders",
+    "declared_as_its_own": "list_orders",
+    "two_made_on_a_line": "second_orders", "of_a_function": "second_orders", "default_not_shadowed": "list_orders", "assigned_once": "list_orders",
+    "first_class": "list_orders", "hidden_field": "second_orders", "third_class": "second_orders",
+    "py_declared_first": "list_orders", "py_two_on_a_line": ("get_order", "list_orders"),
+    "py_rebased_elsewhere": "list_orders", "py_first_class": "list_orders",
+    "py_second_class": "second_orders",
 }
 
 
@@ -387,7 +674,9 @@ def _http_edges(surveyed: tuple[Path, dict[str, Any]]) -> list[tuple[str, dict[s
 
 def test_every_form_reaches_its_handler_and_no_control_does(surveyed) -> None:
     found = sorted((label, handler) for label, _edge, handler in _http_edges(surveyed))
-    assert found == sorted(LINKED.items())
+    assert found == sorted(
+        (label, handler) for label, reached in LINKED.items()
+        for handler in ([reached] if isinstance(reached, str) else reached))
 
 
 def test_the_edge_has_the_shape_of_the_library_call(surveyed) -> None:
@@ -431,3 +720,56 @@ def test_a_caller_or_a_file_that_cannot_be_read_gives_no_request(tmp_path: Path)
     reader = ClientInstances(LinkerContext(repo_root=tmp_path, symbols=[caller], edges=stubs))
     assert reader.requests_in(tmp_path / "old.py", "") == {}
     assert reader.requests_in(tmp_path / "gone.py", "") == {}
+
+
+def test_text_with_no_end_gives_nothing() -> None:
+    assert _alternatives("a || (b") == []
+    assert _alternatives("a ? 'x' : 'y'") == [" 'x' ", " 'y'"]
+    assert _JsFile("a.js", "f(a, (b", []).arguments(2) == []
+
+
+def test_a_minified_file_is_not_read_whole_for_each_call() -> None:
+    """A file of one line: a call's surroundings are a stretch of it."""
+    file = _JsFile("a.js", "x" * 9_000, [])
+    assert file.line_around(5_000) == (3_000, 7_000)
+    assert file.line_around(10) == (0, 2_010)
+
+
+def test_the_whole_file_is_not_searched_for_each_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """300 calls ask for a type, a field, an import or nothing at all: what
+    they ask of the file as a whole is searched for once and looked up after."""
+    lines = [
+        "import { HttpClient } from '@angular/common/http'; class A { base = '/api';",
+        *(f"m{n}(k) {{ this.http.get(`${{this.base}}/{n}`); bare{n}(k); k.get({n}); }}"
+          for n in range(100)),
+        "}"]
+    caller = Symbol(
+        id="javascript:a.js:1-1:file:file", name="a.js", kind="file", language="javascript",
+        path="a.js", span=Span(1, 1, 0, 0), stable_id=f"{STABLE_ID_PREFIX}f")
+    stubs = [
+        Edge.create(
+            src=caller.id, dst=f"javascript:external:0-0:{name}:unresolved", edge_type="calls",
+            line=line, origin="javascript", origin_run_id="run", is_resolved=False,
+            meta={"callee_token": [line, written.index(called)], **facts})
+        for line, written in enumerate(lines[1:-1], 2)
+        for name, called, facts in (
+            ("get", "get", {"receiver_type_hint": "HttpClient"}),
+            (f"bare{line - 2}", "bare", {}), ("get", f"get({line - 2})", {}))
+    ]
+    searches: list[str] = []
+
+    class Counted:
+        """``re``, its searches of a text counted."""
+
+        def __getattr__(self, name: str) -> Any:
+            if name in ("search", "finditer", "findall", "subn"):
+                searches.append(name)
+            return getattr(re, name)
+
+    reader = ClientInstances(LinkerContext(repo_root=tmp_path, symbols=[caller], edges=stubs))
+    monkeypatch.setattr(_http_client_instances, "re", Counted())
+    found = reader.requests_in(tmp_path / "a.js", "\n".join(lines))
+    assert [call.url for call in found.values()] == [f"/api/{n}" for n in range(100)]
+    assert 0 < len(searches) < 20

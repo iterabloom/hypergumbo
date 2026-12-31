@@ -10,7 +10,11 @@ method's name (``callee_token``, the position the graph states), what each
 import binds, what each name is assigned, and the string an expression makes.
 
 A name is followed to the ONE expression bound to it. A name bound twice, or
-by a form with no expression of its own (a loop target, a tuple), has none.
+by a form with no expression of its own (a loop target, a tuple), has none. A
+module-level name is bound by every statement outside a function or a class, an
+``if`` or a ``try`` included, and by a function that declares it ``global``. A
+field is bound by the class whose methods assign it: ``self.client`` of two
+classes of a file are two fields.
 """
 
 from __future__ import annotations
@@ -30,6 +34,8 @@ FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef
 #: built with one, and call a server when they are not.
 HTTPX_TYPES = frozenset({"httpx.Client", "httpx.AsyncClient"})
 _APP_TRANSPORTS = frozenset({"ASGITransport", "WSGITransport"})
+#: The transport that answers from a function and sends nothing.
+_MOCK_TRANSPORT = "MockTransport"
 
 #: A part of a string that is not known.
 UNKNOWN_PART = "{}"
@@ -49,14 +55,22 @@ class ClientSource:
     imported: dict[str, str] = field(default_factory=dict)
     #: Every name an import binds, a relative one too; ``*`` for a star import.
     import_names: set[str] = field(default_factory=set)
-    #: What each module-level name is assigned, one entry an assignment.
-    module_values: dict[str, list[ast.expr]] = field(default_factory=dict)
-    #: What each field (``self.name``) is assigned, one entry an assignment.
-    field_values: dict[str, list[ast.expr]] = field(default_factory=dict)
-    #: The names assigned a transport that runs an application.
-    app_transports: set[str] = field(default_factory=set)
+    #: What each module-level name is bound to, one entry a binding.
+    module_values: dict[str, list[ast.expr | None]] = field(default_factory=dict)
+    #: What each field (``self.name``) is assigned, one entry an assignment,
+    #: by the first line of the class and the field's name.
+    field_values: dict[tuple[int, str], list[ast.expr | None]] = field(default_factory=dict)
+    #: The first and the last line of each class.
+    classes: list[tuple[int, int]] = field(default_factory=list)
+    #: The clients whose ``base_url`` is assigned after they are made: the
+    #: line, and the client as written.
+    rebased: list[tuple[int, str]] = field(default_factory=list)
+    #: The class of the ``httpx`` transport each name is assigned.
+    transports: dict[str, str] = field(default_factory=dict)
     #: For each ``httpx`` client built in the file: whether it runs one.
     httpx_clients: list[bool] = field(default_factory=list)
+    #: What each function asked about binds, by its line: none for a parameter.
+    _bound_in: dict[int, dict[str, list[ast.expr | None]]] = field(default_factory=dict)
 
     def dotted(self, node: ast.expr) -> str:
         """The imported thing an expression names (``httpx.Client``), or ``""``."""
@@ -78,6 +92,14 @@ class ClientSource:
         stated = made_by.attr if isinstance(made_by, ast.Attribute) else getattr(made_by, "id", "")
         return self.dotted(made_by) if stated == short_name else ""
 
+    def _names_in(self, function: FunctionNode) -> dict[str, list[ast.expr | None]]:
+        """What a function binds each name to; nothing for a parameter."""
+        if function.lineno not in self._bound_in:
+            self._bound_in[function.lineno] = {
+                **{node.arg: [] for node in ast.walk(function.args) if isinstance(node, ast.arg)},
+                **_bindings(function)}
+        return self._bound_in[function.lineno]
+
     def bound_to(
         self, receiver: ast.expr, function: FunctionNode | None,
     ) -> list[ast.expr | None]:
@@ -85,31 +107,51 @@ class ClientSource:
         itself, what the calling function (else the module) binds the name to,
         what the file's classes assign the field. None for a parameter."""
         if isinstance(receiver, ast.Name):
-            if function is not None:
-                bound = values_bound_to(receiver.id, function)
-                if bound or receiver.id in {
-                    node.arg for node in ast.walk(function.args) if isinstance(node, ast.arg)
-                }:
-                    return bound
-            return [*self.module_values.get(receiver.id, [])]
+            if function is not None and receiver.id in self._names_in(function):
+                return self._names_in(function)[receiver.id]
+            return self.module_values.get(receiver.id, [])
         if isinstance(receiver, ast.Attribute):
             is_field = isinstance(receiver.value, ast.Name) and receiver.value.id == "self"
-            return [*self.field_values.get(receiver.attr, [])] if is_field else []
+            field_of = (self.class_at(receiver.lineno), receiver.attr)
+            return self.field_values.get(field_of, []) if is_field else []
         return [receiver]
 
-    def is_app_transport(self, node: ast.expr) -> bool:
+    def is_rebased(self, receiver: ast.expr, function: FunctionNode | None) -> bool:
+        """Whether the ``base_url`` of what a receiver names is assigned where
+        that is the same thing: in the function that binds the name, in the
+        class of the field, anywhere for a module-level name."""
+        written = ast.unparse(receiver)
+        lines = [line for line, named in self.rebased if named == written]
+        if isinstance(receiver, ast.Attribute):
+            return self.class_at(receiver.lineno) in {self.class_at(line) for line in lines}
+        if (function is not None and isinstance(receiver, ast.Name)
+                and receiver.id in self._names_in(function)):
+            return any(function.lineno <= line <= (function.end_lineno or 0) for line in lines)
+        return bool(lines)
+
+    def class_at(self, line: int) -> int:
+        """The first line of the innermost class around a line; 0 for none."""
+        return max((first for first, last in self.classes if first <= line <= last), default=0)
+
+    def transport(self, node: ast.expr) -> str:
+        """The class of the ``httpx`` transport an expression is, or ``""``."""
         if isinstance(node, ast.Name):
-            return node.id in self.app_transports
-        return (isinstance(node, ast.Call)
-                and self.dotted(node.func).rpartition(".")[2] in _APP_TRANSPORTS)
+            return self.transports.get(node.id, "")
+        made = self.dotted(node.func).rpartition(".")[2] if isinstance(node, ast.Call) else ""
+        return made if made in _APP_TRANSPORTS or made == _MOCK_TRANSPORT else ""
+
+    def _transport_of(self, client: ast.Call) -> str:
+        return next((self.transport(keyword.value) for keyword in client.keywords
+                     if keyword.arg == "transport"), "")
 
     def runs_an_app(self, client: ast.Call) -> bool:
         """Whether an ``httpx`` client is built with an application to call."""
-        return any(
-            keyword.arg == "app"
-            or (keyword.arg == "transport" and self.is_app_transport(keyword.value))
-            for keyword in client.keywords
-        )
+        return (any(keyword.arg == "app" for keyword in client.keywords)
+                or self._transport_of(client) in _APP_TRANSPORTS)
+
+    def calls_no_server(self, client: ast.Call) -> bool:
+        """Whether a client's requests stay in the process."""
+        return self.runs_an_app(client) or self._transport_of(client) == _MOCK_TRANSPORT
 
     def text(self, node: ast.expr) -> str:
         """The string an expression makes, ``{}`` for each part not known."""
@@ -126,10 +168,10 @@ class ClientSource:
         return UNKNOWN_PART
 
 
-def own_nodes(function: FunctionNode) -> Iterator[ast.AST]:
-    """Every node of a function's body that is not in a function or class
-    nested in it."""
-    waiting: list[ast.AST] = list(function.body)
+def own_nodes(scope: FunctionNode | ast.Module) -> Iterator[ast.AST]:
+    """Every node of a scope's body that is not in a function or class nested
+    in it."""
+    waiting: list[ast.AST] = list(scope.body)
     while waiting:
         node = waiting.pop()
         yield node
@@ -137,21 +179,33 @@ def own_nodes(function: FunctionNode) -> Iterator[ast.AST]:
             waiting.extend(ast.iter_child_nodes(node))
 
 
-def values_bound_to(name: str, function: FunctionNode) -> list[ast.expr | None]:
-    """What the function binds ``name`` to, one entry a binding: the value of a
-    plain assignment or of a ``with``, ``None`` for any other form."""
+def _bindings(scope: FunctionNode | ast.Module) -> dict[str, list[ast.expr | None]]:
+    """What a scope binds each name to, one entry a binding: the value of a
+    plain assignment or of a ``with``, ``None`` for any other form. A name
+    declared with a type alone is not bound."""
+    nodes = list(own_nodes(scope))
     known: dict[ast.AST, ast.expr] = {}
-    for node in own_nodes(function):
+    declared: set[ast.AST] = set()
+    for node in nodes:
         if isinstance(node, ast.Assign):
             known.update((target, node.value) for target in node.targets)
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            known[node.target] = node.value
+        elif isinstance(node, ast.AnnAssign):
+            if node.value is None:
+                declared.add(node.target)
+            else:
+                known[node.target] = node.value
         elif isinstance(node, ast.withitem) and node.optional_vars is not None:
             known[node.optional_vars] = node.context_expr
-    return [
-        known.get(node) for node in own_nodes(function)
-        if isinstance(node, ast.Name) and node.id == name and not isinstance(node.ctx, ast.Load)
-    ]
+    bound: dict[str, list[ast.expr | None]] = {}
+    for node in nodes:
+        if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load) and node not in declared:
+            bound.setdefault(node.id, []).append(known.get(node))
+    return bound
+
+
+def values_bound_to(name: str, function: FunctionNode) -> list[ast.expr | None]:
+    """What the function binds ``name`` to, one entry a binding (``_bindings``)."""
+    return _bindings(function).get(name, [])
 
 
 def parse_client_source(path: Path) -> ClientSource | None:
@@ -166,12 +220,9 @@ def parse_client_source(path: Path) -> ClientSource | None:
         return None
     source = ClientSource(ConstantResolver(data.decode("utf-8", "ignore"), "python"))
     nodes = list(ast.walk(tree))
-    for statement in tree.body:
-        if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
-            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-            for target in targets:
-                if isinstance(target, ast.Name):
-                    source.module_values.setdefault(target.id, []).append(statement.value)
+    source.module_values = _bindings(tree)
+    source.classes = [
+        (node.lineno, node.end_lineno or 0) for node in nodes if isinstance(node, ast.ClassDef)]
     for node in nodes:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             source.import_names.update(alias.asname or alias.name for alias in node.names)
@@ -185,20 +236,26 @@ def parse_client_source(path: Path) -> ClientSource | None:
     for node in nodes:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             source.functions[node.lineno] = node
+        elif isinstance(node, ast.Global):
+            for name in node.names:
+                source.module_values.setdefault(name, []).append(None)
         elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
-                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
-                    if target.value.id == "self":
-                        source.field_values.setdefault(target.attr, []).append(node.value)
-            if source.is_app_transport(node.value):
-                source.app_transports.update(
-                    target.id for target in targets if isinstance(target, ast.Name))
+                if isinstance(target, ast.Name):
+                    if transport := source.transport(node.value):
+                        source.transports[target.id] = transport
+                elif isinstance(target, ast.Attribute):
+                    if target.attr == "base_url":
+                        source.rebased.append((target.lineno, ast.unparse(target.value)))
+                    elif isinstance(target.value, ast.Name) and target.value.id == "self":
+                        source.field_values.setdefault(
+                            (source.class_at(target.lineno), target.attr), []).append(node.value)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-            name = node.func
+            called = node.func
             source.calls[
-                (name.end_lineno or 0, (name.end_col_offset or 0) - len(name.attr.encode()))
-            ] = (node, name.value)
+                (called.end_lineno or 0, (called.end_col_offset or 0) - len(called.attr.encode()))
+            ] = (node, called.value)
     source.httpx_clients = [
         source.runs_an_app(node) for node in nodes
         if isinstance(node, ast.Call) and source.dotted(node.func) in HTTPX_TYPES

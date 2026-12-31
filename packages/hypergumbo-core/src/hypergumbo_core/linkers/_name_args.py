@@ -184,7 +184,10 @@ _JS_BINDERS: tuple[str, ...] = (
     r"(?<![\w$.])(?!(?:if|for|while|switch|with|return)\b)[A-Za-z_$][\w$]*"
     r"\s*\([^()]*\b{n}\b[^()]*\)\s*(?::[^{{;]*)?\{{",
     r"\bcatch\s*\(\s*{n}\b",
-    r"\bimport\b[^;\n]*\b{n}\b",
+    # Up to the quoted module, over the lines a clause takes: a name inside
+    # ``'../types/api'`` is a path, and ``import.meta`` / ``import(..)`` bind
+    # nothing.
+    r"\bimport\b(?!\s*[.(])[^;'\"]*\b{n}\b",
 )
 _JAVA_BINDERS: tuple[str, ...] = (
     r"(?<![\w.]){n}\s*(?:[-+*/%|&^]|<<|>>>?)?=(?!=)",
@@ -272,8 +275,10 @@ def _any_binder(rules: _LanguageRules, escaped_name: str, content: str) -> bool:
 
 def is_bound_in(content: str, name: str, language: str) -> bool:
     """Whether ``content``, a file with the binding a caller read blanked, binds
-    ``name`` once more: by the resolver's own patterns, which report too many
-    bindings rather than too few."""
+    ``name`` once more: by the resolver's own patterns. They report too many
+    bindings rather than too few, but for one form: a JS / TS parameter after
+    one whose default or type holds parentheses (``(cb = (x) => x, name)``),
+    which a caller that needs it looks for itself."""
     return _any_binder(_RULES[language], re.escape(name), content)
 
 
