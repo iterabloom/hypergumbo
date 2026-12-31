@@ -13,15 +13,21 @@ Template-Haskell / QuickCheck ``prop_*`` shape (WI-dulav). A test is never a
 target: a function cannot be both the test and the thing under test.
 
 A target is reached by every test from which it can be reached over the
-edges :func:`walked_by_tests` names, the ONE definition this walk and the
-sketch's coverage line read: every edge of the call family
-(``axis_meta_keys.call_family_edge_types``: ``calls`` and ``instantiates``;
-a test that constructs a class reaches it, and from it the code anchored on
-the class) plus the walk-only anchor edges (module-level code and class
-bodies run with their container, so a test reaches its own module's and
-class's: WI-fakuh). This is reachability, not execution: a test that reaches
-code through reflection or a dispatch table the graph does not see leaves it
-"untested".
+edges :func:`walked_by_tests` names, the one definition behind
+``test-coverage``, ``jank`` and the sketch's coverage line: every edge of the
+call family (``axis_meta_keys.call_family_edge_types``: ``calls`` and
+``instantiates``; a test that constructs a class reaches it, and from it the
+code anchored on the class) plus the walk-only anchor edges (module-level code
+and class bodies run with their container, so a test reaches its own module's
+and class's: WI-fakuh). This is reachability, not execution: a test that
+reaches code through reflection or a dispatch table the graph does not see
+leaves it "untested".
+
+:mod:`hypergumbo_core.change_reach` answers another question about the same
+tests, for the ``impact`` command: how each one gets to a single function. It
+takes :func:`is_test_symbol` from here and walks links of its own (dispatch,
+constructors and held functions too, module-level code apart), so its count
+for a function can differ from this one.
 """
 from __future__ import annotations
 
@@ -35,14 +41,20 @@ from .ranking import compute_transitive_test_coverage
 _CALLABLE_KINDS = ("function", "method")
 
 
-def has_test_concept(node: Mapping[str, Any]) -> bool:
-    """The framework enrichment tagged ``node`` with a ``test*`` concept."""
+def framework_test_marks(node: Mapping[str, Any]) -> set[str]:
+    """The ``test*`` concepts the framework enrichment tagged ``node`` with."""
     meta = node.get("meta") or {}
+    marks = set()
     for concept in meta.get("concepts", ()) or ():
         name = concept.get("concept") if isinstance(concept, dict) else None
         if isinstance(name, str) and name.startswith("test"):
-            return True
-    return False
+            marks.add(name)
+    return marks
+
+
+def has_test_concept(node: Mapping[str, Any]) -> bool:
+    """The framework enrichment tagged ``node`` with a ``test*`` concept."""
+    return bool(framework_test_marks(node))
 
 
 def is_test_symbol(node: Mapping[str, Any]) -> bool:

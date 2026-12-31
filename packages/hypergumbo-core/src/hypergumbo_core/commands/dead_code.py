@@ -33,9 +33,11 @@ import json
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import Any, Final
+from typing import Any
 
-from ..axis_meta_keys import call_family_edge_types
+# One object, imported by each reader, so its closure gate and the ``impact``
+# walk cannot hold a second copy that disagrees with it.
+from ..change_reach import REACHABILITY_EDGE_TYPES as _REACHABILITY_EDGE_TYPES
 # The construction pairs the walks read (INV-rolok, WI-satal, WI-jatob).
 from ..construction import (
     initializer_hops as _construction_initializer_edges,
@@ -61,35 +63,6 @@ from .substrate import (
     _get_or_run_analysis,
     _load_command_substrate,
     _restores_declaration,
-)
-
-
-# The edge types the dead-code BFS treats as conferring reachability.
-#
-# MODULE-LEVEL ON PURPOSE, so consumers — its closure gate
-# (``test_dispatch_closure_gate``) among them — import THIS object instead of
-# keeping a second copy of the literal that could silently disagree with
-# it (history: INV-lalad).
-# Making the drift impossible is stronger than detecting it.
-#
-# calls:          direct function/method calls (also covers FFI/IPC/RPC
-#                 bridges via meta['bridge_kind']/['protocol'])
-# dispatches_to:  interface/abstract method → concrete implementation
-#                 (also covers HTTP routes via meta['dispatch_kind']='route')
-# wraps:          middleware wrapper → inner handler
-# instantiates:   object creation. Constructing an object makes its
-#                 constructor reachable (INV-kahig). Without this type, on
-#                 ``main -[instantiates]-> init -[calls]-> polish`` with
-#                 seeds={main}, ``_bfs_reachable`` reaches ONLY ``main`` —
-#                 both ``init`` and ``polish`` fall out as false dead code.
-#
-# The call-family half DERIVES from the registry (INV-lalad) rather than being
-# restated here, so this set cannot silently disagree with taint's and
-# verify-claims'. Local extras are UNIONED, never
-# substituted — ``dispatches_to``/``wraps`` are reachability-conferring but are
-# not call constructs.
-_REACHABILITY_EDGE_TYPES: Final[frozenset[str]] = call_family_edge_types() | frozenset(
-    {"dispatches_to", "wraps"}
 )
 
 

@@ -48,11 +48,15 @@ nowhere admits a new spelling of an old fact with no review. A value is added
 HERE, with its statement, before a producer may pass it; ``Edge.create``
 raises on any other.
 
-ONE READER DECIDES ON IT. ``receiver_blind_magnets`` asks the mark first
-whether the type that owns the target was established
-(``MARK_IDENTIFIES_TARGET``): the typed binds and the inherited-call
-recoveries are spelled ``ast_call``, like a bind by name, and only the mark
-tells them apart. Everything else writes and counts it.
+TWO READERS DECIDE ON IT, each by its own question and its own table over
+every value. ``receiver_blind_magnets`` asks the mark first whether the type
+that owns the target was established (``MARK_IDENTIFIES_TARGET``): the typed
+binds and the inherited-call recoveries are spelled ``ast_call``, like a bind
+by name, and only the mark tells them apart. ``change_reach`` asks whether a
+rule of the language or a compiler-grade backend ties the call to that
+declaration (``MARK_TIES_CALL``), and calls the link declared or inferred. An
+import answers the second and not the first. Everything else writes and counts
+the mark.
 """
 
 from __future__ import annotations
