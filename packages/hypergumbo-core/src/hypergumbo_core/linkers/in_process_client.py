@@ -17,13 +17,16 @@ generator's ``self.client`` calls another machine):
 - the module slot of the stub, where the analyzer typed the receiver (a local,
   a ``with ... as``, an annotated parameter, ``TestClient(app).get(..)``);
 - else the callable that made the receiver (``receiver_produced_by``: a
-  module-level client), read through the caller file's own imports, so an
-  alias is followed. ``test_client`` is the exception: it is the method of a
+  module-level client), read at the one assignment of the name through the
+  caller file's own imports, so an alias is followed and ``docker.Client()``
+  is not Django's ``Client``. ``test_client`` is the exception: it is the method of a
   Flask or Quart application that makes one, and is taken for that when the
   repository declares no callable of that name;
 - else, for a parameter of a pytest test or fixture, the fixture pytest gives
-  it: the one of that name (or that ``name=``) in the file, else in the
-  nearest ``conftest.py`` up the tree. It counts when the one value it returns
+  it: the one of that name (or that ``name=``) in the test's class, else in the
+  file, else in the nearest ``conftest.py`` up the tree. One of these files
+  that imports the name, or imports ``*``, ends the search: the fixture is
+  another module's, which is not read. A fixture counts when the one value it returns
   or yields is a call that makes a client, a local bound once to such a call
   (``with TestClient(app) as c: yield c``), or a parameter given one in turn.
   A parameter the function rebinds or ``parametrize`` fills is not read.
@@ -38,7 +41,11 @@ stands for one path segment. Method and path are matched by the HTTP linker's
 matcher (``http._only_endpoint_of``) against the Python routes of the tree
 (the client runs the application in its own process), and the edge is made
 only when ONE endpoint answers. Two applications of a tree that serve one path
-give no edge: nothing here says which of them the client was built with.
+give no edge: nothing here says which of them the client was built with. That
+holds where both applications' routes are in the graph; when only one's are,
+its handler is taken for the other's too. A route that starts with a parameter
+is never taken: a router's own ``/{user_id}`` fits any one-segment path until
+the prefix it is mounted under is known.
 
 The edge
 --------
@@ -63,6 +70,7 @@ from __future__ import annotations
 import ast
 import re
 import time
+import warnings
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
@@ -118,6 +126,11 @@ _CLIENT_MODULES = frozenset(
 _UNKNOWN = "{}"
 _UNKNOWN_INSIDE_A_SEGMENT = re.compile(r"[^/]\{\}")
 
+#: A route nothing literal of which says that it answers a request: a router's
+#: own ``/{user_id}`` takes any one-segment path until the prefix it is mounted
+#: under is known.
+_STARTS_WITH_A_PARAMETER = re.compile(r"/?[<{:]")
+
 #: A string at the site, or one read through a constant of the same module.
 _CONFIDENCE = 0.9
 
@@ -134,6 +147,10 @@ class _Source:
     functions: dict[int, _FunctionNode] = field(default_factory=dict)
     #: The dotted name each import binds a local one to.
     imported: dict[str, str] = field(default_factory=dict)
+    #: Every name an import binds, a relative one too; ``*`` for a star import.
+    import_names: set[str] = field(default_factory=set)
+    #: What each module-level name is assigned, one entry an assignment.
+    module_values: dict[str, list[ast.expr]] = field(default_factory=dict)
     #: The names assigned a transport that runs an application.
     app_transports: set[str] = field(default_factory=set)
     #: For each ``httpx`` client built in the file: whether it runs one.
@@ -147,6 +164,17 @@ class _Source:
             owner = self.dotted(node.value)
             return f"{owner}.{node.attr}" if owner else ""
         return ""
+
+    def maker(self, receiver: ast.expr, short_name: str) -> str:
+        """The dotted name of the callable whose result a module-level name
+        holds, given its short one; ``""`` when the name is assigned more than
+        once, or by another callable."""
+        values = self.module_values.get(receiver.id, []) if isinstance(receiver, ast.Name) else []
+        if len(values) != 1 or not isinstance(values[0], ast.Call):
+            return ""
+        made_by = values[0].func
+        stated = made_by.attr if isinstance(made_by, ast.Attribute) else getattr(made_by, "id", "")
+        return self.dotted(made_by) if stated == short_name else ""
 
     def is_app_transport(self, node: ast.expr) -> bool:
         if isinstance(node, ast.Name):
@@ -236,16 +264,32 @@ def _fixture_name(fixture: Symbol) -> str:
     return fixture.name.rpartition(".")[2]
 
 
+def _class_of(symbol: Symbol) -> str:
+    """The class a method is defined in, by name; ``""`` for a function."""
+    return symbol.name.rpartition(".")[0]
+
+
 def _read_source(path: Path) -> _Source | None:
     """The file's :class:`_Source`; ``None`` when it cannot be read or parsed."""
     try:
         data = read_source_bytes(path)
-        tree = ast.parse(data)
+        with warnings.catch_warnings():
+            # The scanned code's own (an invalid escape), not this tool's.
+            warnings.simplefilter("ignore", SyntaxWarning)
+            tree = ast.parse(data)
     except (OSError, SyntaxError, ValueError):
         return None
     source = _Source(ConstantResolver(data.decode("utf-8", "ignore"), "python"))
     nodes = list(ast.walk(tree))
+    for statement in tree.body:
+        if isinstance(statement, (ast.Assign, ast.AnnAssign)) and statement.value is not None:
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    source.module_values.setdefault(target.id, []).append(statement.value)
     for node in nodes:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            source.import_names.update(alias.asname or alias.name for alias in node.names)
         if isinstance(node, ast.ImportFrom) and node.module and not node.level:
             for alias in node.names:
                 source.imported[alias.asname or alias.name] = f"{node.module}.{alias.name}"
@@ -279,19 +323,27 @@ class _Tree:
         self._sources: dict[str, _Source | None] = {}
         self.by_id: dict[str, Symbol] = {symbol.id: symbol for symbol in ctx.symbols}
         # In process: a Python client reaches the routes of Python code.
-        self.routes = _route_table(
-            [s for s in ctx.symbols if is_route(s) and s.host_language == "python"])
+        self.routes = [
+            route for route in _route_table(
+                [s for s in ctx.symbols if is_route(s) and s.host_language == "python"])
+            if not _STARTS_WITH_A_PARAMETER.match(route[0])
+        ]
         # A fixture of that name is asked for, never called.
         self.makes_flask_clients = not any(
             symbol.name.rpartition(".")[2] == _CLIENT_FACTORY
             and not has_concept(symbol, "test_fixture") for symbol in ctx.symbols)
-        #: The pytest fixtures, by file and the name tests ask for them by.
-        self._fixtures: dict[tuple[str, str], list[Symbol]] = {}
+        #: The pytest fixtures, by file, the class that defines them (``""``
+        #: for the module) and the name tests ask for them by.
+        self._fixtures: dict[tuple[str, str, str], list[Symbol]] = {}
         for symbol in ctx.symbols:
             if symbol.language == "python" and has_concept(symbol, "test_fixture"):
                 self._fixtures.setdefault(
-                    (symbol.path, _fixture_name(symbol)), []).append(symbol)
-        self._fixture_names = {name for _path, name in self._fixtures}
+                    (symbol.path, _class_of(symbol), _fixture_name(symbol)), []).append(symbol)
+        self._fixture_names = {name for _path, _class, name in self._fixtures}
+        #: The names a class of a file defines a fixture under.
+        self._class_fixtures = {
+            (path, name) for path, owner, name in self._fixtures if owner}
+        self._handlers: dict[tuple[str, str], Symbol | None] = {}
         self._gives_client: dict[str, bool] = {}
         #: The files that import something from a client's module.
         self._importers: set[str] = set()
@@ -322,19 +374,26 @@ class _Tree:
         line = symbol.span.start_line if symbol.span else 0
         return source, source.functions.get(line) if source else None
 
-    def receiver_is_client(self, stub: Edge, caller: Symbol) -> bool:
-        """Whether the stub's receiver runs the application (module docstring)."""
+    def may_be_client(self, stub: Edge, caller: Symbol) -> bool:
+        """Whether the graph's own facts leave the stub's receiver a client:
+        asked before the caller's file is read."""
         made_by = (stub.meta or {}).get("receiver_produced_by")
-        receiver = target_module_slot(stub.dst, stub.dst_ref)
         if made_by == _CLIENT_FACTORY:
             return self.makes_flask_clients
         if made_by and caller.path in self._importers:
-            source = self.source(caller.path)
-            receiver = source.imported.get(str(made_by), "") if source else ""
-        if receiver in _HTTPX_TYPES:
-            source = self.source(caller.path)
-            return bool(source and source.httpx_clients and all(source.httpx_clients))
-        return receiver in _CLIENT_TYPES
+            return True
+        return target_module_slot(stub.dst, stub.dst_ref) in _CLIENT_TYPES | _HTTPX_TYPES
+
+    def is_client(self, stub: Edge, source: _Source, receiver: ast.expr) -> bool:
+        """Whether a receiver that may be one runs the application."""
+        made_by = (stub.meta or {}).get("receiver_produced_by")
+        if made_by == _CLIENT_FACTORY:
+            return True
+        kind = (source.maker(receiver, str(made_by)) if made_by
+                else target_module_slot(stub.dst, stub.dst_ref))
+        if kind in _HTTPX_TYPES:
+            return bool(source.httpx_clients) and all(source.httpx_clients)
+        return kind in _CLIENT_TYPES
 
     def may_be_given_client(self, caller: Symbol) -> bool:
         """Whether pytest gives the caller some fixture of the tree: asked
@@ -353,14 +412,26 @@ class _Tree:
             or not _is_given(receiver.id, function) or _values_bound_to(receiver.id, function)
         ):
             return False
-        for place in (taker.path, *(str(up / "conftest.py") for up in PurePath(taker.path).parents)):
+        name, owner = receiver.id, _class_of(taker)
+        conftests = [str(up / "conftest.py") for up in PurePath(taker.path).parents]
+        places = [(taker.path, owner)] if owner else []
+        for path, within in [*places, *((path, "") for path in (taker.path, *conftests))]:
             # A fixture that takes its own name overrides an outer one with it.
             nearest = [
-                fixture for fixture in self._fixtures.get((place, receiver.id), [])
+                fixture for fixture in self._fixtures.get((path, within, name), [])
                 if fixture.id != taker.id
             ]
             if nearest:
                 return len(nearest) == 1 and self._fixture_gives_client(nearest[0])
+            if within:
+                # Another class of the file may be this one's base.
+                if (path, name) in self._class_fixtures:
+                    return False
+                continue
+            source = self.source(path)
+            if source is not None and source.import_names & {name, "*"}:
+                # The name is a fixture of the module it comes from.
+                return False
         return False
 
     def _fixture_gives_client(self, fixture: Symbol) -> bool:
@@ -396,6 +467,11 @@ class _Tree:
 
     def handler(self, path: str, verb: str) -> Symbol | None:
         """The one function or method that answers a request, or ``None``."""
+        if (path, verb) not in self._handlers:
+            self._handlers[path, verb] = self._find_handler(path, verb)
+        return self._handlers[path, verb]
+
+    def _find_handler(self, path: str, verb: str) -> Symbol | None:
         found = _only_endpoint_of(path, self.routes, verb.upper())
         if found is not None and (found.meta or {}).get("framework_role") == "route":
             found = self._only_below(found)
@@ -431,8 +507,8 @@ def link_requests(ctx: LinkerContext, run: AnalysisRun) -> list[Edge]:
         caller = tree.by_id.get(stub.src)
         if caller is None:
             continue
-        typed = tree.receiver_is_client(stub, caller)
-        if not typed and not tree.may_be_given_client(caller):
+        typed, given = tree.may_be_client(stub, caller), tree.may_be_given_client(caller)
+        if not typed and not given:
             continue
         source = tree.source(caller.path)
         for token in callee_tokens(stub) or []:
@@ -440,7 +516,10 @@ def link_requests(ctx: LinkerContext, run: AnalysisRun) -> list[Edge]:
             if source is None or found is None:
                 continue
             call, receiver = found
-            if not typed and not tree.is_given_client(caller, receiver):
+            if not (
+                (typed and tree.is_client(stub, source, receiver))
+                or (given and tree.is_given_client(caller, receiver))
+            ):
                 continue
             requests.append(call)
             path = source.requested_path(call)

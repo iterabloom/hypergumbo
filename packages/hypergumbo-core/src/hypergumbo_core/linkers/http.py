@@ -132,6 +132,7 @@ Why This Design
 
 from __future__ import annotations
 
+import functools
 import re
 import time
 from dataclasses import dataclass, field
@@ -715,10 +716,34 @@ _ROUTE_PARAMETER = re.compile(
     r"<(?:(?P<before>\w+):)?\w+>|\{\w+(?::(?P<after>[^{}]*))?\}|:\w+")
 
 
+#: What the converters that Flask, Django and Starlette share by name take.
+_CONVERTER_TAKES = {
+    "path": ".+",
+    "int": r"\d+",
+    "float": r"\d+(?:\.\d+)?",
+    "uuid": r"[0-9a-fA-F]{8}-?(?:[0-9a-fA-F]{4}-?){3}[0-9a-fA-F]{12}",
+}
+
+#: A segment holding a part that was not read (``{}``, ``${id}``, ``%s``,
+#: ``:id``): it may be any value.
+_UNREAD_SEGMENT = r"[^/]*[{%:][^/]*"
+
+
 def _parameter_regex(parameter: re.Match[str]) -> str:
-    """What a route parameter takes: one segment, or the rest of the path when
-    its converter is ``path`` (the name Flask, Django and Starlette all use)."""
-    return ".+" if "path" in parameter.group("before", "after") else "[^/]+"
+    """What a route parameter takes: one segment, unless its converter says
+    more or less (``_CONVERTER_TAKES``)."""
+    converter = parameter["before"] or parameter["after"]
+    takes = _CONVERTER_TAKES.get(converter)
+    return f"(?:{takes}|{_UNREAD_SEGMENT})" if takes else "[^/]+"
+
+
+@functools.lru_cache(maxsize=None)
+def _route_regex(route_pattern: str) -> re.Pattern[str]:
+    """The route as an expression: its dots are literal, a parameter is not.
+
+    Kept for the process: a tree's routes are each held against every request
+    of the tree, and there can be more of them than ``re`` keeps compiled."""
+    return re.compile(_ROUTE_PARAMETER.sub(_parameter_regex, route_pattern.replace(".", r"\.")))
 
 
 def _match_route_pattern(request_path: str, route_pattern: str) -> bool:
@@ -741,14 +766,8 @@ def _match_route_pattern(request_path: str, route_pattern: str) -> bool:
     if request_path == route_pattern:
         return True
 
-    # Convert route pattern to regex: the dots are literal, a parameter is not
-    pattern = _ROUTE_PARAMETER.sub(_parameter_regex, route_pattern.replace(".", r"\."))
-
-    # Match full path
-    pattern = f"^{pattern}$"
-
     try:
-        return bool(re.match(pattern, request_path))
+        return _route_regex(route_pattern).fullmatch(request_path) is not None
     except re.error:  # pragma: no cover
         return False
 
@@ -1598,6 +1617,14 @@ def _only_endpoint_of(
     routes = exact or [route for _path, route in answering]
     markers = [r for r in routes if (r.meta or {}).get("framework_role") == "route"]
     handlers = {r.id: r for r in routes if (r.meta or {}).get("framework_role") != "route"}
+    if method is not None and len(handlers) > 1 and markers:
+        # A handler that states no verb is chosen by the marker that names it
+        # for this one (Starlette's ``Route(path, view, methods=[..])``).
+        handlers = {
+            handler.id: handler for handler in handlers.values()
+            if (route_of(handler) or {}).get("method")
+            or any(_names_the_handler(marker, handler) for marker in markers)
+        }
     unclaimed: dict[tuple[str, str], Symbol] = {}
     for marker in markers:
         if any(_names_the_handler(marker, handler) for handler in handlers.values()):

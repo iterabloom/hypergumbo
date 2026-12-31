@@ -15,6 +15,7 @@ fixture pytest would choose.
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -23,10 +24,15 @@ import pytest
 from hypergumbo_core.cli import run_behavior_map
 from hypergumbo_core.identity_schemes import STABLE_ID_PREFIX
 from hypergumbo_core.ir import Edge, Span, Symbol
-from hypergumbo_core.linkers.in_process_client import PASS_ID, link_in_process_client
+from hypergumbo_core.linkers import http
+from hypergumbo_core.linkers.in_process_client import (
+    PASS_ID,
+    _read_source,
+    link_in_process_client,
+)
 from hypergumbo_core.linkers.registry import LinkerContext
 from hypergumbo_core.pass_silence import CANDIDATES_UNRESOLVED
-from hypergumbo_core.reach_by_tests import tests_reaching
+from hypergumbo_core.reach_by_tests import tests_reaching as reached_by_tests
 
 _TREE = {
     "requirements.txt": "fastapi\nflask\ndjango\nhttpx\n",
@@ -81,7 +87,19 @@ class Page(HTTPEndpoint):
         return None
 
 
-pages = Starlette(routes=[Route("/pages/{slug}", Page)])
+async def list_pages(request):
+    return []
+
+
+async def add_page(request):
+    return None
+
+
+pages = Starlette(routes=[
+    Route("/pages/{slug}", Page),
+    Route("/pages", list_pages, methods=["GET"]),
+    Route("/pages", add_page, methods=["POST"]),
+])
 ''',
     "site/urls.py": '''\
 from django.urls import path
@@ -232,6 +250,10 @@ def test_class_based_view():
 def test_class_based_view_without_the_method():
     c = Client()
     c.delete("/things/3/")
+
+
+def test_starlette_verbs_of_one_path():
+    TestClient(app).post("/pages")
 
 
 def test_starlette_endpoint_class():
@@ -515,16 +537,19 @@ def test_httpx_network():
 }
 
 
-@pytest.fixture(scope="module")
-def surveyed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
-    root = tmp_path_factory.mktemp("tree")
-    for name, text in _TREE.items():
+def _survey(root: Path, files: dict[str, str]) -> dict[str, Any]:
+    for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8")
     out = root.parent / f"{root.name}.json"
     run_behavior_map(repo_root=root, out_path=out, include_sketch_precomputed=False,
                      progress=False, enable_handler_slices=False)
     return dict(json.loads(out.read_text()))
+
+
+@pytest.fixture(scope="module")
+def surveyed(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    return _survey(tmp_path_factory.mktemp("tree"), _TREE)
 
 
 def _made(surveyed: dict[str, Any], caller: str) -> list[str]:
@@ -552,6 +577,7 @@ def _made(surveyed: dict[str, Any], caller: str) -> list[str]:
     ("test_httpx_transport_by_name", ["create_order"]),
     ("test_django", ["health"]),
     ("test_class_based_view", ["ThingView.get"]),
+    ("test_starlette_verbs_of_one_path", ["add_page"]),
     ("test_starlette_endpoint_class", ["Page.get"]),
     ("test_handler_found_through_the_route", ["both"]),
     ("test_given", ["create_order"]),
@@ -605,7 +631,7 @@ def test_what_is_not_known_is_not_linked(surveyed: dict[str, Any], caller: str) 
 def test_the_handler_and_what_it_calls_are_reached_by_the_test(surveyed: dict[str, Any]) -> None:
     """The edge is one ``test-coverage`` walks: from the test, to the handler."""
     names = {node["id"]: node["name"] for node in surveyed["nodes"]}
-    _tests, _targets, reached = tests_reaching(surveyed["nodes"], surveyed["edges"])
+    _tests, _targets, reached = reached_by_tests(surveyed["nodes"], surveyed["edges"])
     by_name = {names[target]: {names[t] for t in tests} for target, tests in reached.items()}
     assert "test_module_level" in by_name["create_order"]
     assert "test_module_level" in by_name["save"]
@@ -622,6 +648,271 @@ def test_the_edge_says_what_it_is(surveyed: dict[str, Any]) -> None:
     stub, handler = edge["derived_from"]
     (consumed,) = [e for e in surveyed["edges"] if e["id"] == stub]
     assert consumed["src"] == edge["src"] and handler == edge["dst"]
+
+
+# ── what looks like the client's application and is not ──────────────
+
+_LOOKALIKES = {
+    "requirements.txt": "fastapi\nflask\ndjango\ndocker\nrequests\n",
+    "app/__init__.py": "",
+    "app/main.py": '''\
+from fastapi import FastAPI
+
+from app import users
+
+app = FastAPI()
+app.include_router(users.router, prefix="/users")
+
+
+@app.get("/health")
+def health():
+    return 1
+
+
+@app.head("/probe")
+def probe():
+    return None
+''',
+    "app/users.py": '''\
+from fastapi import APIRouter
+
+router = APIRouter()
+
+
+@router.get("/{user_id}")
+def read_user(user_id: str):
+    return user_id
+''',
+    "lib/__init__.py": "",
+    "lib/net.py": '''\
+import pytest
+import requests
+
+
+@pytest.fixture
+def client():
+    return requests.Session()
+''',
+    "tests/conftest.py": '''\
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+@pytest.fixture
+def client():
+    return TestClient(app)
+
+
+@pytest.fixture
+def outer_is_a_client():
+    return TestClient(app)
+
+
+@pytest.fixture
+def inner_is_a_client():
+    return object()
+
+
+@pytest.fixture
+def client_first(request):
+    if request.param:
+        return TestClient(app)
+    return object()
+
+
+@pytest.fixture
+def client_last(request):
+    if request.param:
+        return object()
+    return TestClient(app)
+''',
+    "tests/test_names.py": '''\
+import docker
+from django.test import AsyncClient, Client
+from fastapi import testclient
+from fastapi.testclient import TestClient
+from flask.testing import FlaskClient
+from rest_framework.test import APIClient
+
+from app.main import app
+
+ESCAPE = "\\d"
+dock = docker.Client()
+by_module = testclient.TestClient(app)
+twice = TestClient(app)
+twice = docker.Client()
+
+
+def test_docker():
+    dock.get("/health")
+
+
+def test_by_module():
+    by_module.get("/health")
+
+
+def test_bound_twice():
+    twice.get("/health")
+
+
+def test_mounted_elsewhere():
+    TestClient(app).get("/users")
+
+
+def test_drf():
+    APIClient().get("/health")
+
+
+async def test_django_async():
+    await AsyncClient().get("/health")
+
+
+def test_flask_annotated(c: FlaskClient):
+    c.get("/health")
+
+
+def test_head():
+    TestClient(app).head("/probe")
+
+
+def test_first(client_first):
+    client_first.get("/health")
+
+
+def test_last(client_last):
+    client_last.get("/health")
+''',
+    "tests/test_imported.py": '''\
+from lib.net import client
+
+
+def test_imported(client):
+    client.get("/health")
+''',
+    "tests/near/conftest.py": '''\
+import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+@pytest.fixture
+def outer_is_a_client():
+    return object()
+
+
+@pytest.fixture
+def inner_is_a_client():
+    return TestClient(app)
+''',
+    "tests/near/test_near.py": '''\
+def test_inner(inner_is_a_client):
+    inner_is_a_client.get("/health")
+
+
+def test_outer(outer_is_a_client):
+    outer_is_a_client.get("/health")
+
+
+def test_past_a_conftest_that_does_not_name_it(client):
+    client.get("/health")
+''',
+    "tests/relative/__init__.py": "",
+    "tests/relative/net.py": "from lib.net import client\n",
+    "tests/relative/conftest.py": "from .net import client\n",
+    "tests/relative/test_relative.py": '''\
+def test_relative(client):
+    client.get("/health")
+''',
+    "tests/star/conftest.py": "from lib.net import *\n",
+    "tests/star/test_star.py": '''\
+def test_star(client):
+    client.get("/health")
+''',
+    "tests/test_classes.py": '''\
+import pytest
+import requests
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+class TestLocal:
+    @pytest.fixture
+    def http(self):
+        return TestClient(app)
+
+    @pytest.fixture
+    def client(self):
+        return requests.Session()
+
+    def test_own(self, http):
+        http.get("/health")
+
+    def test_own_network(self, client):
+        client.get("/health")
+
+
+class TestOther:
+    def test_not_its_own(self, http):
+        http.get("/health")
+
+
+def test_outside(client):
+    client.get("/health")
+''',
+}
+
+
+@pytest.fixture(scope="module")
+def lookalikes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    return _survey(tmp_path_factory.mktemp("lookalikes"), _LOOKALIKES)
+
+
+@pytest.mark.parametrize(("caller", "handlers"), [
+    ("test_docker", []),  # a library's class of the same short name
+    ("test_by_module", ["health"]),
+    ("test_bound_twice", []),
+    ("test_mounted_elsewhere", []),  # not the router's /{user_id}
+    ("test_drf", ["health"]),
+    ("test_django_async", ["health"]),
+    ("test_flask_annotated", ["health"]),
+    ("test_head", ["probe"]),
+    ("test_first", []),
+    ("test_last", []),
+    ("test_imported", []),  # the file's import, not the conftest's fixture
+    ("test_relative", []),
+    ("test_star", []),
+    ("test_inner", ["health"]),
+    ("test_outer", []),
+    ("test_past_a_conftest_that_does_not_name_it", ["health"]),
+    ("TestLocal.test_own", ["health"]),
+    ("TestLocal.test_own_network", []),
+    ("TestOther.test_not_its_own", []),
+    ("test_outside", ["health"]),
+])
+def test_the_client_is_the_one_the_code_names(
+        lookalikes: dict[str, Any], caller: str, handlers: list[str]) -> None:
+    assert _made(lookalikes, caller) == handlers
+
+
+def test_a_scanned_files_syntax_warning_is_not_ours_to_print(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text('x = "\\d"\n')
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert _read_source(tmp_path / "a.py") is not None
+
+
+def test_a_route_is_compiled_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each request of a tree is held against each of its routes: past the size
+    of ``re``'s own cache every pair compiled its pattern again."""
+    http._route_regex.cache_clear()
+    for n in range(3):
+        for route in ("/a/{x}", "/b/{x}"):
+            http._match_route_pattern(f"/a/{n}", route)
+    assert http._route_regex.cache_info().misses == 2
 
 
 # ── input a survey does not give ─────────────────────────────────────
