@@ -2400,6 +2400,15 @@ module_completeness:
   - module: gc
     completeness: complete
     retrieved: "2026-08-15"
+  - module: weakref
+    completeness: complete
+    retrieved: "2026-12-31"
+    types_read: "2026-12-31"
+    notes: >-
+      Read in CPython 3.12 weakref.py: ref, proxy, WeakMethod, KeyedRef,
+      WeakSet, WeakKeyDictionary and WeakValueDictionary hold in-process
+      state. finalize calls the function it is given, whose I/O is its own;
+      an exception in one at interpreter exit goes to sys.excepthook, rowed.
 
   # ---------------------------------------------------------------------
   # 2026-08-23. Added because hypergumbo itself began reading TOML
