@@ -57,6 +57,9 @@ class Gate:
     run ``auto-pr`` there while the lab's worker works."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        #: Seconds the stand-in worker waits between its hook's look at the queue and
+        #: its own. Zero but for the test that shows the order holds whatever the wait.
+        self.lag = 0.0
         self.tmp = tmp_path
         home = tmp_path / "home"
         home.mkdir()
@@ -105,9 +108,19 @@ class Gate:
         def work() -> None:
             try:
                 while not stop.is_set():
+                    # THE HOOK SEES AN ENTRY BEFORE THE WORKER TAKES IT. The queue is
+                    # read first, then the hook runs, and the worker takes what is
+                    # queued only in a round whose first reading was not empty. A push
+                    # that lands after that reading waits for the next round. Read the
+                    # other way round (hook, then drain), a push landing between the
+                    # two was judged before any hook had seen it queued, and a test
+                    # whose hook acts "once something is queued" then never acted.
+                    queued = self.lab.queue()
                     if during is not None:
                         during(self)
-                    self.lab.drain()
+                    time.sleep(self.lag)
+                    if queued or during is None:
+                        self.lab.drain()
                     time.sleep(0.05)
             except BaseException as error:  # shown by the test's own thread, after the run
                 self.errors.append(error)
@@ -738,6 +751,26 @@ class TestTheRunIsAboutOneBranchNotAboutWhatIsCheckedOut:
         assert done.returncode == 1 and gate.state() == "failed_gate_branch_moved"
         assert "added while it waited" not in _log_of_dev(gate)
         assert gate.agent.git("rev-parse", BRANCH).stdout.strip() == late[0]
+
+    def test_the_hook_acts_before_the_worker_takes_the_entry_however_slow_the_worker(
+            self, gate: Gate) -> None:
+        """The same case with a worker that looks at the queue a while after its hook
+        did, so that the push lands between the two looks. Taken in that round, the
+        commit was merged before the hook had seen anything queued (a run of this
+        test's sibling failed that way on the CI server)."""
+        gate.lag = 0.4
+        gate.change(CODE)
+        late: list[str] = []
+
+        def commit_more_and_move_the_trunk(g: Gate) -> None:
+            if not late and g.lab.queue():
+                late.append(g.agent.commit({"src/later.py": "y = 2\n"}, "added while it waited"))
+                g.move_dev({"docs/other.md": "theirs\n"})
+
+        done = gate.run(during=commit_more_and_move_the_trunk)
+        assert late, "the hook saw the entry queued"
+        assert done.returncode == 1 and gate.state() == "failed_gate_branch_moved"
+        assert "added while it waited" not in _log_of_dev(gate)
 
     def test_a_detached_head_is_said_to_be_one(self, gate: Gate) -> None:
         gate.change(CODE)

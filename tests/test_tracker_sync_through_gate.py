@@ -70,9 +70,14 @@ def the_worker(lab: Lab, before: Callable[[], None] | None = None) -> Iterator[N
     def work() -> None:
         try:
             while not stop.is_set():
+                # The hook sees an entry before the worker takes it: the queue is read
+                # first, and the worker takes what is queued only in a round whose
+                # first reading was not empty (tests/test_autopr_gate.py, Gate.run).
+                queued = lab.queue()
                 if before is not None:
                     before()
-                lab.drain()
+                if queued or before is None:
+                    lab.drain()
                 time.sleep(0.05)
         except BaseException as error:  # shown by the test's own thread
             errors.append(error)
