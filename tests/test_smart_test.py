@@ -579,6 +579,7 @@ def _catalogue_block_selection(changed: str) -> set[str]:
     script = (
         'log() { :; }\n'
         f'REPO_ROOT="{REPO_ROOT}"\n'
+        f'CATALOGUE_TERMS_HELPER="{REPO_ROOT}/scripts/catalogue_gate_terms.py"\n'
         'CHANGED_FILES="$1"\nAFFECTED_TESTS=""\n'
         f"{block}\n"
         'printf "%s\\n" "$AFFECTED_TESTS"\n'
@@ -618,6 +619,16 @@ class TestCatalogueSelectsTheRootSuite:
         root = {f"tests/{p.name}" for p in (REPO_ROOT / "tests").glob("test_*.py")}
         assert len(root) > 100  # reach
         assert root <= _catalogue_block_selection(FRAMEWORKS_YAML)
+
+    def test_a_helper_that_names_a_catalogue_stands_for_the_tests_that_import_it(self) -> None:
+        """A helper module is no test file: pytest collects nothing from it, and the
+        runners refuse a selection that holds one, so the whole run stays local."""
+        helper = "packages/hypergumbo-lang-mainstream/tests/_pulled_type_token.py"
+        text = (REPO_ROOT / helper).read_text()
+        assert any(term in text for term in _catalogue_gate_greps(FRAMEWORKS_YAML))  # reach
+        selected = _catalogue_block_selection(FRAMEWORKS_YAML)
+        assert not [f for f in selected if not Path(f).name.startswith(("test_", "BRANCHES_test_"))]
+        assert "packages/hypergumbo-lang-mainstream/tests/test_pulled_type_token_go.py" in selected
 
     def test_a_python_source_change_does_not_select_the_root_suite(self) -> None:
         """The import slice owns Python sources. The union is for data only."""

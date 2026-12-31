@@ -2600,6 +2600,19 @@ if [[ -n "$CHANGED_CATALOGUE_FILES" ]]; then
             grep -rlF "$term" packages/*/tests/*.py tests/*.py 2>/dev/null || true
         fi
     done | sort -u)
+    # A helper module that names a term is no test file: pytest collects nothing from it,
+    # and one in the selection makes the runners refuse the whole run. The test files
+    # beside it that name the helper stand for it.
+    CATALOGUE_GATE_TESTS=$(cd "$REPO_ROOT" && echo "$CATALOGUE_GATE_TESTS" | while IFS= read -r hit; do
+        case "${hit##*/}" in
+            "") ;;
+            test_*|BRANCHES_test_*) echo "$hit" ;;
+            *)
+                stem="${hit##*/}"
+                grep -lwF "${stem%.py}" "${hit%/*}"/test_*.py "${hit%/*}"/BRANCHES_test_*.py 2>/dev/null || true
+                ;;
+        esac
+    done | sort -u)
     if [[ -n "$CATALOGUE_GATE_TESTS" ]]; then
         log "Catalogue YAML changed - unioning the tests that read it (INV-muvis, INV-bigaz)"
         log "  families: $(echo "$CATALOGUE_GATE_TERMS" | tr '\n' ' ')"
