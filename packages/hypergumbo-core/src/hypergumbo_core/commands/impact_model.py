@@ -59,6 +59,7 @@ from ..change_reach import (
 )
 from ..argument_fit import TABLES
 from ..dead_code_structure import call_family
+from ..edge_types import INHERITANCE_EDGE_TYPES
 from ..io_boundary import (
     ECOSYSTEM_STDLIB,
     _UNRESOLVED_MODULE_PLACEHOLDERS_IO,
@@ -198,7 +199,7 @@ class _Map:
         self.bases: dict[str, set[str]] = {}
         self.heirs: dict[str, set[str]] = {}
         for edge in self.edges:
-            if edge["type"] in ("extends", "implements"):
+            if edge["type"] in INHERITANCE_EDGE_TYPES:
                 self.bases.setdefault(edge["src"], set()).add(edge["dst"])
                 self.heirs.setdefault(edge["dst"], set()).add(edge["src"])
         #: Every unresolved call with a callable whose name and arguments fit it.

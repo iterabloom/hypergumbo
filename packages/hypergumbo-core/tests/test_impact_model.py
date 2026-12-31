@@ -67,11 +67,7 @@ def _writes(src: str, line: int = 1, **meta: Any) -> Row:
     return _library(src, "builtins", "open", line, io_mode="w", **meta)
 
 
-ASKED: list[set[str]] = []
-
-
 def _catalogs(languages: set[str]) -> tuple[Row, Collection[str]]:
-    ASKED.append(set(languages))
     found = {language: load_catalog(language) for language in languages}
     return (
         {language: c for language, c in found.items() if c.is_supported and c.primitives},
@@ -550,6 +546,17 @@ def test_a_call_on_an_outside_type_may_run_the_repositorys_subclass(
         assert callers == (["launch"] if target in runs else [])
 
 
+def test_solidity_inherits_is_inheritance() -> None:
+    nodes = [_node("Token", kind="contract"), _node("Vault", line=9, kind="contract"),
+             _node("Token.mint", line=2, kind="method"), _node("Vault.mint", line=10, kind="method")]
+    edges = [
+        _edge("Token", "Token.mint", "contains"), _edge("Vault", "Vault.mint", "contains"),
+        _edge("Vault", "Token", "inherits"), _writes("Token.mint"),
+        _open("Vault.mint", "mint", super_receiver=True, enclosing_class_id="Vault"),
+    ]
+    assert _names(_impact(nodes, edges, "Vault.mint")["effects"]["possible_calls"]) == ["Token.mint"]
+
+
 @pytest.mark.parametrize(("own", "runs"), [
     # An exception's constructor calls Exception's, and no other class's.
     ("ShopError", []),
@@ -662,7 +669,18 @@ def test_the_nearest_site_of_each_boundary_and_the_number_of_sites() -> None:
     ] == [("env_read", "a", 3, 0, 1), ("fs_write", "log", 6, 1, 3)]
     assert effects["calls"]["shown"][0]["path"] == []
     assert [(s["id"], s["from_line"]) for s in effects["calls"]["shown"][1]["path"]] == [("log", 2)]
-    assert ASKED[-1] == {"python"}
+
+
+def test_catalogues_are_asked_for_the_languages_on_the_way_alone() -> None:
+    asked: list[set[str]] = []
+
+    def catalogs(languages: set[str]) -> tuple[Row, Collection[str]]:
+        asked.append(set(languages))
+        return _catalogs(languages)
+
+    nodes = [_node("a"), _node("go_b", "b.go", language="go")]
+    build_impact({"nodes": nodes, "edges": [_writes("a")]}, ["a"], catalogs, max_hops=2, limit=0)
+    assert asked == [{"python"}]
 
 
 def test_each_boundary_has_a_row_before_any_has_two() -> None:
