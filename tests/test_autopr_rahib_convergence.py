@@ -577,9 +577,9 @@ def test_json_field_still_conflates_them_which_is_why_the_helper_exists() -> Non
 # --------------------------------------------------------------------
 # The declared terminal-state vocabulary (INV-rahib clauses (a)/(c)).
 #
-# "Merged or explicit failure" alone is too narrow: `queued_vpr`,
-# `governance_pending` and `noop_empty_queue` are deliberate, documented,
-# human-approved outcomes (WI-hajif). So convergence is a DECLARED CLOSED SET:
+# "Merged or explicit failure" alone is too narrow: `governance_pending` and
+# `detached_watching` are deliberate, documented, human-approved outcomes
+# (WI-hajif). So convergence is a DECLARED CLOSED SET:
 # every run must record a state drawn from this vocabulary, and `unknown` (the
 # default) is the violation signal.
 # --------------------------------------------------------------------
@@ -593,7 +593,12 @@ CONVERGED_FAILURE = frozenset(
         # pushes or asks anything, and names what it refused.
         "refused_remote_not_github",
         "failed_already_merged_check",
-        "failed_flush_remote_unavailable",
+        # The push, or the request that opens the pull request, did not get
+        # through. The run ends there: nothing is queued for later.
+        "failed_remote_unavailable",
+        # A queue file an older auto-pr left (.git/PR_QUEUE): refused before
+        # anything is pushed, with the branches it names.
+        "failed_queue_left_over",
         "failed_merge",
         "failed_not_merged",
         "failed_pr_lookup",
@@ -602,9 +607,6 @@ CONVERGED_FAILURE = frozenset(
         # Exits that each name what they decided, so they record a
         # converged failure rather than the `unknown` initializer (WI-nazoj).
         "failed_branch_ownership",
-        "failed_queue_not_linear",
-        "failed_queue_unresolvable",
-        "flush_push_rejected",
         "push_rejected_diverged",
         # Set by ci_verdict_permits_merge and propagated via CI_VERDICT_STATE.
         "ci_failed",
@@ -615,12 +617,6 @@ CONVERGED_FAILURE = frozenset(
         # refused before doing any work, because exit 0 means different things
         # in the two modes and guessing would conflate them (WI-hajak).
         "failed_mode_undeclared",
-        # The offline queue is flushed as one pull request into dev and
-        # merged; a pull request into another branch is never queued, and a
-        # queue entry for one (written before that rule) is not flushed
-        # (WI-hodah).
-        "failed_not_queued_outside_trunk",
-        "failed_flush_outside_trunk",
         # A pull request into a branch other than dev or main (WI-hodah) is
         # opened and never merged by the run. Its one CI poll said the run
         # did not pass, or never started: reported, exit non-zero, and the
@@ -635,7 +631,6 @@ CONVERGED_FAILURE = frozenset(
         "failed_gate_no_branch",
         "failed_gate_target",
         "failed_gate_usage",
-        "failed_gate_queue_not_empty",
         "failed_gate_held_elsewhere",
         "failed_gate_no_changes",
         "failed_gov_nothing_governed",
@@ -660,7 +655,7 @@ CONVERGED_FAILURE = frozenset(
 # Deliberate non-merge outcomes. Converged by ruling, not by accident.
 CONVERGED_DELIBERATE = frozenset(
     # `detached_watching` (WI-hajak) belongs here for the same reason
-    # `queued_vpr` does: the run did exactly what it set out to do. It did not
+    # `governance_pending` does: the run did exactly what it set out to do. It did not
     # merge, and it did not fail to merge — it handed the poll to a watcher
     # that outlives the caller's turn, and that watcher writes its own row.
     #
@@ -684,7 +679,7 @@ CONVERGED_DELIBERATE = frozenset(
     # so (the pull request was closed without a merge; the branch held for the
     # owner was deleted at origin). It releases the gate file and leaves the
     # branch. A decision somebody made, not a failure of the run.
-    {"queued_vpr", "governance_pending", "noop_empty_queue", "detached_watching",
+    {"governance_pending", "detached_watching",
      "blocked_scheduled_red", "opened_no_ci", "opened_ci_passed",
      "blocked_merge_branch_base_moved", "closed_unmerged", "gov_withdrawn"}
 )
@@ -703,7 +698,7 @@ EXTERNALLY_TERMINATED = frozenset(
 # silently tolerated, so that their number is visible and does not grow
 # unnoticed.
 TEST_SEAM_STATES = frozenset(
-    {"test_gh_flush_ok", "test_gh_push_ok"}
+    {"test_gh_push_ok"}
 )
 
 NON_CONVERGENT = frozenset({"unknown"})

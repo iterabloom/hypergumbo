@@ -4,8 +4,8 @@
 A push to GitHub opens no pull request, so auto-pr does it in two steps
 (``_autopr_github_push_create``): a plain branch push, then ``create_pr``
 through the forge library, reusing an open pull request for the branch if
-there is one. The same helper serves a direct run and a flush of the offline
-queue. On a CI run that never starts, the pull request is closed and reopened
+there is one. A push or a create that fails ends the run: nothing is queued
+for later. On a CI run that never starts, the pull request is closed and reopened
 to trigger a new one; after a rebase the head is pushed with
 ``--force-with-lease``; and after the merge the merged tip is fetched, because
 a rebase merge gives the commits new ids.
@@ -54,49 +54,23 @@ class TestDoPrGitHubPush:
         posts = [c for c in calls(logs["curl"]) if c["method"] == "POST"]
         assert posts and "api.github.com/repos/test/repo/pulls" in posts[0]["url"]
 
-    def test_push_failure_queues_vpr(self, tmp_path):
+    def test_a_push_that_fails_ends_the_run_and_queues_nothing(self, tmp_path):
         repo = fake_repo(tmp_path, "https://github.com/test/repo.git", branch="feature")
         bindir = bindir_with_fakes(tmp_path)
         r, _ = run_script(
             AUTO_PR, repo, ("--foreground", "--title", "fix: x", "--description", "y"),
             fixtures=[{"match": "GET", "code": 200, "body": "[]"}],
-            env=dict(_BASE_ENV, AUTO_PR_SIMULATE_GH_PUSH="fail"),
+            env=dict(_BASE_ENV, AUTO_PR_SIMULATE_GH_PUSH="fail",
+                     AUTOPR_RESULT_FILE=str(tmp_path / "result.json")),
             bindir=bindir,
         )
-        assert r.returncode == 0, r.stdout + r.stderr
-        assert (repo / ".git" / "PR_QUEUE").exists()
-
-
-class TestFlushQueueGitHubPush:
-    def test_flush_identifies_pr_no_parse_abort(self, tmp_path):
-        # Regression for the set -o pipefail abort: on github, flush's
-        # identification consumed parse_pr_from_push("") — which returns
-        # non-zero on no match — killing the script. The github arm must
-        # consume FALLBACK_PR_NUM instead.
-        repo = fake_repo(tmp_path, "https://github.com/test/repo.git", branch="feature")
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True
-        ).stdout.strip()
-        queue = {
-            "vpr": 1, "branch": "feature", "base": "dev",
-            "title": "t: x", "desc": "d", "sha": head,
-            "ts": "2026-01-01T00:00:00+00:00",
-        }
-        (repo / ".git" / "PR_QUEUE").write_text(json.dumps(queue) + "\n")
-        bindir = bindir_with_fakes(tmp_path)
-        r, _ = run_script(
-            AUTO_PR, repo, ("flush",),
-            fixtures=[
-                {"match": "POST", "code": 201, "body": json.dumps({"number": 55})},
-                {"match": "GET", "code": 200, "body": "[]"},
-            ],
-            env=dict(_BASE_ENV, AUTO_PR_SIMULATE_GH_PUSH="ok"),
-            bindir=bindir,
-        )
-        assert r.returncode == 0, r.stdout + r.stderr
-        # Reaching this line means we got PAST the identification block.
-        assert "Created PR #55 (contains 1 vPRs)" in r.stdout
-        assert "flush identified PR #55" in r.stdout
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "GitHub push/PR-create failed. Nothing is queued" in r.stdout
+        assert "the commits are on the local\n   branch feature" in r.stdout
+        assert json.loads((tmp_path / "result.json").read_text())["final_state"] == (
+            "failed_remote_unavailable")
+        assert not (repo / ".git" / "PR_QUEUE").exists()
+        assert not (repo / ".git" / "PR_PENDING").exists()
 
 
 def _extract_func(name: str, path=None) -> str:
@@ -146,10 +120,9 @@ class TestStructuralGates:
                 f"scripts/{name} spells a pull request link; call pr_web_url instead"
             )
 
-    def test_do_pr_and_flush_gate_github_push(self):
+    def test_the_push_goes_through_the_one_helper(self):
         text = AUTO_PR.read_text()
-        # Both primary pushes route through the github helper.
-        assert text.count('_autopr_github_push_create "$push_remote"') == 2
+        assert text.count('_autopr_github_push_create "$push_remote"') == 1
 
     def test_recovery_and_force_push_gated(self):
         text = AUTO_PR.read_text()
@@ -161,6 +134,5 @@ class TestStructuralGates:
     def test_merged_sha_recaptured_for_github(self):
         text = AUTO_PR.read_text()
         assert text.count('rev-parse --verify "origin/$BASE_BRANCH^{commit}" 2>/dev/null || echo "$LOCAL_SHA"') == 1
-        assert text.count('rev-parse --verify "origin/$base_branch^{commit}" 2>/dev/null || echo "$tip_sha"') == 1
-        # Both do_pr AND flush_queue recapture the merged SHA (not LOCAL_SHA/tip_sha).
-        assert text.count('_autopr_state_merged_sha="$_merged_sha"') == 2
+        # The sentinel gets the merged tip as fetched, not the commit that was pushed.
+        assert text.count('_autopr_state_merged_sha="$_merged_sha"') == 1

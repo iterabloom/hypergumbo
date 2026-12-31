@@ -22,10 +22,9 @@ This test file pins the post-fix behaviour:
 * ``--title`` / ``--description`` with no value fail loudly (mirroring
   the ``--tracker-id`` precedent).
 
-The vPR queue file is the cheap observation surface: ``AUTO_PR_SIMULATE_OUTAGE=1``
-queues a vPR record that includes the resolved title/description as JSON
-fields. Reading the queue file lets the test verify what ``auto-pr``
-resolved without round-tripping to Forgejo.
+What is observed is the request that opens the pull request: the push is
+simulated (``AUTO_PR_SIMULATE_GH_PUSH=ok``), the API is the harness's fake
+``curl``, and the title and body it was sent are what ``auto-pr`` resolved.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from _forge_github_harness import without_network
+from _forge_github_harness import bindir_with_fakes, calls, run_script, without_network
 
 REPO_ROOT_REAL = Path(__file__).resolve().parent.parent
 AUTO_PR_PATH = REPO_ROOT_REAL / "scripts" / "auto-pr"
@@ -72,6 +71,13 @@ def _init_fake_repo(tmp_path: Path, branch: str = "feature") -> Path:
 def _run_autopr(
     fake_root: Path, *args: str, extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
+    if extra_env and "AUTO_PR_SIMULATE_GH_PUSH" in extra_env:
+        done, _ = run_script(
+            AUTO_PR_PATH, fake_root, ("--foreground", *args),
+            fixtures=[{"match": "POST", "code": 201, "body": json.dumps({"number": 7777})},
+                      {"match": "GET", "code": 200, "body": "[]"}],
+            env=extra_env, bindir=bindir_with_fakes(fake_root.parent), timeout=150)
+        return done
     env = without_network(dict(os.environ))
     for k in (
         "HG_GITHUB_TOKEN", "HG_GITHUB_USER", "HYPERGUMBO_FORGE_BACKEND",
@@ -91,29 +97,26 @@ def _run_autopr(
 
 
 def _outage_env() -> dict[str, str]:
-    """Env block for the simulated-outage path that exercises queue_vpr.
+    """Env for a run that gets as far as opening the pull request and stops there.
 
     AUTO_PR_SKIP_MANIFEST=1 short-circuits ``scripts/smart-test --manifest``
     which would otherwise try to install hypergumbo into the fake repo.
     """
-    return {
-        "HG_GITHUB_TOKEN": "t",
-        "AUTO_PR_SIMULATE_OUTAGE": "1",
-        "AUTO_PR_SKIP_MANIFEST": "1",
-    }
+    return {"AUTO_PR_SIMULATE_GH_PUSH": "ok", "AUTO_PR_SKIP_MANIFEST": "1"}
 
 
 def _read_queue_entry(fake_root: Path) -> dict:
-    queue = fake_root / ".git" / "PR_QUEUE"
-    assert queue.exists(), "vPR queue file not created"
-    line = queue.read_text().strip().splitlines()[-1]
-    return json.loads(line)
+    """The title and description the pull request was opened with."""
+    opened = [json.loads(call["data"]) for call in calls(fake_root / "curl.log")
+              if call["method"] == "POST" and call["url"].endswith("/pulls")]
+    assert len(opened) == 1, opened
+    return {"title": opened[0]["title"], "desc": opened[0]["body"]}
 
 
 class TestFlagForm:
     """``--title X --description Y`` populates TITLE and DESC correctly."""
 
-    def test_both_flags_populate_queue_entry(self, tmp_path: Path) -> None:
+    def test_both_flags_reach_the_pull_request(self, tmp_path: Path) -> None:
         fake = _init_fake_repo(tmp_path, branch="feature")
         title = "fix(scope): a meaningful PR title"
         desc = "Body line one.\nBody line two."
@@ -126,10 +129,9 @@ class TestFlagForm:
         assert result.returncode == 0, result.stdout + result.stderr
         entry = _read_queue_entry(fake)
         assert entry["title"] == title, entry
-        # ``queue_vpr`` JSON-escapes newlines as ``\\n`` on the wire;
-        # ``json.loads`` reverses that, so the parsed value matches the
-        # original Python string.
-        assert entry["desc"] == desc, entry
+        # The pull request is opened with the description as one line; the real
+        # newlines are put back through the API once it exists.
+        assert entry["desc"] == desc.replace("\n", "\\n"), entry
 
     def test_title_only_falls_back_to_commit_body_for_desc(
         self, tmp_path: Path,
@@ -279,13 +281,12 @@ class TestCoexistsWithOtherFlags:
         entry = _read_queue_entry(fake)
         assert entry["title"] == "fix: scope of work", entry
 
-    def test_does_not_break_list_subcommand(self, tmp_path: Path) -> None:
-        """``--title X list`` still dispatches ``list`` cleanly."""
+    def test_a_command_word_of_the_old_queue_is_refused_and_not_taken_for_a_title(
+            self, tmp_path: Path) -> None:
+        """``list`` was a command. Left to the default it would open a pull request
+        titled "list"."""
         fake = _init_fake_repo(tmp_path, branch="feature")
-        # Empty queue → list command should succeed and report empty.
-        result = _run_autopr(
-            fake,
-            "--title", "irrelevant", "list",
-            extra_env={"HG_GITHUB_TOKEN": "t"},
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
+        result = _run_autopr(fake, "--title", "irrelevant", "list", extra_env=_outage_env())
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "no longer has an offline queue" in result.stdout
+        assert calls(fake / "curl.log") == []

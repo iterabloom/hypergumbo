@@ -116,7 +116,7 @@ def test_clean_ledger_reports_converged(tmp_path: Path) -> None:
     """
     rows = [_row("merged", 0, pr=i) for i in range(1, 6)]
     rows.append(_row("ci_failed", 1, pr=6, sha=None))
-    rows.append(_row("queued_vpr", 0, pr=7, sha=None))
+    rows.append(_row("governance_pending", 0, pr=7, sha=None))
     rc, out = aac.run([str(_ledger(tmp_path, rows))])
     assert rc == aac.EXIT_OK, f"a clean ledger returned rc={rc}:\n{out}"
     assert "converged" in out.lower()

@@ -38,9 +38,10 @@ THE TWO VIOLATION CLASSES
 2. **An undeclared terminal state.** ``unknown`` is the initializer and is
    overwritten before any deliberate exit, so reaching it means the run fell
    off the end. This, not "merged or explicit failure, no third state", is
-   *the* violation signal: ``queued_vpr``, ``governance_pending`` and
-   ``noop_empty_queue`` are deliberate non-merge outcomes that a two-state rule
-   would condemn.
+   *the* violation signal: ``governance_pending`` and ``detached_watching``
+   (and, in rows written while auto-pr had an offline queue, ``queued_vpr``
+   and ``noop_empty_queue``) are deliberate non-merge outcomes that a
+   two-state rule would condemn.
    An undeclared run that exited **0** is counted and reported separately: it
    claimed success for a run that recorded neither a terminal state nor a
    merge, which is a different thing to have told the caller.

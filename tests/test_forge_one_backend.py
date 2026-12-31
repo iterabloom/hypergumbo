@@ -238,7 +238,6 @@ SCRIPTS_THAT_NAME_A_FORGE = [
     ("list-my-prs", ()),
     ("verify-tracker-pr", ("123",)),
     ("auto-pr", ("--foreground", "--title", "a change")),
-    ("auto-pr", ("flush",)),
     ("auto-pr", ("gov-cleanup", "123")),
 ]
 
@@ -258,12 +257,6 @@ class TestEveryScriptRefusesWithNoRequest:
         env = dict(_CREDENTIALS, GIT_LOG=str(git_log))
         if hook:
             env["HYPERGUMBO_FORGE_BACKEND"] = hook
-        if argv == ("flush",):
-            # A queue with one entry, so the flush has something to send.
-            (repo / ".git" / "PR_QUEUE").write_text(
-                '{"vpr":1,"branch":"someone/feat/a-change","base":"dev","title":"a change",'
-                '"desc":"","sha":"0","ts":"2026-01-01T00:00:00Z"}\n'
-            )
         sentinel = tmp_path / "result.json"
         env["AUTOPR_RESULT_FILE"] = str(sentinel)
         env["AUTOPR_HISTORY_FILE"] = str(tmp_path / "history.jsonl")
@@ -277,8 +270,7 @@ class TestEveryScriptRefusesWithNoRequest:
             # A named outcome, not an undeclared abort, and nothing queued.
             assert json.loads(sentinel.read_text())["final_state"] == "refused_remote_not_github"
             assert "CONVERGENCE VIOLATION" not in out
-            if argv != ("flush",):
-                assert not (repo / ".git" / "PR_QUEUE").exists()
+            assert not (repo / ".git" / "PR_QUEUE").exists()
 
 
 class TestContributeRefusesEitherRemote:

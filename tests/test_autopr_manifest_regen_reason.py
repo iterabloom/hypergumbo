@@ -24,7 +24,7 @@ copies ``scripts/`` into a throwaway tree and replaces that one file with a stub
 of known exit code and known stderr. A test that asserted on the real
 smart-test's current wording would pin the wording, not the relay.
 
-NO NETWORK. ``AUTO_PR_SIMULATE_OUTAGE=1`` makes the push queue a vPR locally,
+NO NETWORK. ``AUTO_PR_SIMULATE_OUTAGE=1`` ends the run where the push would be made,
 and the check for it sits *after* the regen block, so the run reaches the code
 under test and then stops without touching a remote. That matters: a test that
 passes because a push fails fast is a flake with a good day (WI-hajak).

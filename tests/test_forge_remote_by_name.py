@@ -232,19 +232,20 @@ class TestAutoPrNeverMixesTheTwoRemotes:
         assert [c for c in commands if re.search(r"(^|\s)push(\s|$)", c)] == []
         assert not (repo / ".git" / "PR_QUEUE").exists()
 
-    def test_a_flush_of_the_queue_is_refused_for_an_origin_that_is_not_github_s(
+    def test_a_queue_file_an_older_auto_pr_left_is_refused_before_anything_is_pushed(
             self, tmp_path: Path) -> None:
-        """The queue is of pull requests for origin: with another origin there is
-        nowhere to open them."""
+        """Its records are local branches: a run beside it would deliver its own branch
+        and leave theirs forgotten."""
         repo = _repo(tmp_path, ELSEWHERE, GITHUB, branch="someone/feat/a-change")
         (repo / ".git" / "PR_QUEUE").write_text(
-            '{"vpr":1,"branch":"someone/feat/a-change","base":"dev","title":"a change",'
+            '{"vpr":1,"branch":"someone/feat/earlier","base":"dev","title":"a change",'
             '"desc":"","sha":"0","ts":"2026-01-01T00:00:00Z"}\n')
-        out, code, state, asked, commands = _auto_pr(tmp_path, repo, ("flush",))
-        assert code != 0 and state == "refused_remote_not_github", out
-        assert "example.invalid:x.git' is not a github.com repository" in out
+        out, code, state, asked, commands = _auto_pr(
+            tmp_path, repo, ("--foreground", "--title", "a change"))
+        assert code == 1 and state == "failed_queue_left_over", out
+        assert "Check out its last branch (someone/feat/earlier)" in out
         assert asked == []
-        assert [c for c in commands if re.search(r"(^|\s)(push|ls-remote)(\s|$)", c)] == []
+        assert [c for c in commands if re.search(r"(^|\s)(push|ls-remote|fetch)(\s|$)", c)] == []
 
     def test_gov_cleanup_by_number_asks_github_and_pushes_nothing(self, tmp_path: Path) -> None:
         repo = _repo(tmp_path, ELSEWHERE, GITHUB, branch="someone/feat/a-change")

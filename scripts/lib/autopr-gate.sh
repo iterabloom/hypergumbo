@@ -306,17 +306,6 @@ _autopr_gate_preflight() {
 		exit 1
 	fi
 
-	local queued
-	queued=$(queue_count)
-	if [[ "$queued" -gt 0 ]]; then
-		echo "❌ .git/PR_QUEUE holds $queued vPR(s). The queue was for pull requests on GitHub, and"
-		echo "   this checkout merges through origin, which needs no queue."
-		echo "   Its entries are local branches stacked on one another: check out the last one"
-		echo "   ($(queue_tip)), delete .git/PR_QUEUE, and run auto-pr there. That delivers all of them."
-		_autopr_state_final="failed_gate_queue_not_empty"
-		exit 1
-	fi
-
 	if ! git_net fetch --quiet origin "$base"; then
 		echo "❌ origin could not be reached ($GIT_NET_WHY). Nothing was pushed and nothing is queued:"
 		echo "   the commits are on the local branch $branch. Run auto-pr again when origin answers."

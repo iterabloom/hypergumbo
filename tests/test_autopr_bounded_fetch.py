@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The scripts' own look at the remote is bounded, and what they could not look at
-they neither drop nor present as known.
+"""The scripts' own look at the remote is bounded.
 
 ``auto-pr``, ``merge-pr`` and the forge library fetch from the remote before they
-decide: is this queued change already merged, has the base moved, what is the merged
-tip. Those fetches are made to look, and "the remote did not answer" is an answer the
-caller handles. Three rules, each tested here against the real scripts:
+decide: has the base moved, what is the merged tip. Those fetches are made to look,
+and "the remote did not answer" is an answer the caller handles. Two rules, each
+tested here against the real scripts:
 
 * **A fetch ends.** ``git_net`` (``scripts/lib/git-net.sh``) runs git under a
   bound (``HG_GIT_NET_TIMEOUT``, 30 seconds unless set) and ends everything git
@@ -13,15 +12,6 @@ caller handles. Three rules, each tested here against the real scripts:
   for minutes, once per call.
 * **A run told it has no network does not try.** ``HG_CI_NETWORK=none`` is how a
   pipeline step learns it; git is then not started at all.
-* **One fetch per base branch**, however many queued entries name it.
-
-And for the queue, when the fetch did not happen (not tried, no answer, refused):
-
-* ``prune`` keeps every entry it could not check. An entry whose commit is not in
-  this clone is dropped only after a fetch that worked still did not bring it; an
-  entry whose content is in the base as last fetched is dropped either way, because
-  that is shown, not assumed.
-* ``list`` and ``status`` say that their view of what is merged may be out of date.
 
 The remote is a stand-in ``ssh`` (``ssh_stand_in`` in the harness): one that never
 answers, one that refuses, one that answers from a bare repository on disk. Nothing
@@ -70,21 +60,6 @@ def _git(repo: Path, *args: str) -> str:
                           text=True).stdout.strip()
 
 
-def _queue(repo: Path, *entries: tuple[str, str]) -> None:
-    """Queue ``(sha, base)`` entries, in order."""
-    lines = [json.dumps({"vpr": n, "branch": f"q-{n}", "base": base, "title": f"t{n}",
-                         "desc": "d", "sha": sha, "ts": "2026-08-01T00:00:00-04:00"})
-             for n, (sha, base) in enumerate(entries, 1)]
-    (repo / ".git" / "PR_QUEUE").write_text("\n".join(lines) + "\n")
-
-
-def _queued(repo: Path) -> list[str]:
-    path = repo / ".git" / "PR_QUEUE"
-    if not path.exists():
-        return []
-    return [json.loads(line)["sha"] for line in path.read_text().splitlines() if line]
-
-
 def _repo(tmp_path: Path) -> Path:
     """A clone whose origin is reached through ssh, with ``origin/dev`` as last fetched."""
     repo = fake_repo(tmp_path, SSH_ORIGIN)
@@ -101,31 +76,6 @@ def _remote_of(repo: Path, tmp_path: Path) -> Path:
     _git(repo, "init", "-q", "--bare", "-b", "dev", str(bare))
     _git(repo, "push", "-q", str(bare), "dev:dev")
     return bare
-
-
-def _unmerged(repo: Path) -> str:
-    _git(repo, "checkout", "-q", "-b", "q-live")
-    (repo / "src.py").write_text("UNMERGED\n")
-    _git(repo, "commit", "-q", "-am", "feat: unmerged")
-    sha = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "checkout", "-q", "dev")
-    return sha
-
-
-def _merged(repo: Path) -> str:
-    """A commit whose content is in ``origin/dev`` as this clone last fetched it."""
-    (repo / "other.py").write_text("merged\n")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "feat: merged")
-    sha = _git(repo, "rev-parse", "HEAD")
-    _git(repo, "update-ref", "refs/remotes/origin/dev", "HEAD")
-    return sha
-
-
-def _auto_pr(repo: Path, command: str, env: dict[str, str]):
-    started = time.monotonic()
-    done, _ = run_script(AUTO_PR, repo, (command,), env={**BASE_ENV, **env}, timeout=90)
-    return done, time.monotonic() - started
 
 
 def _alive(pid: int) -> bool:
@@ -188,166 +138,6 @@ class TestGitNet:
         done, _ = run_lib(repo, self.SNIPPET + '; echo "limit=$(git_net_limit)"',
                           env={**env, "HG_GIT_NET_TIMEOUT": value})
         assert "rc=0 why=[]" in done.stdout and "limit=30" in done.stdout, done.stdout
-
-
-class TestPruneKeepsWhatItCouldNotCheck:
-    NOT_FETCHED = {
-        "hang": f"no answer in {BOUND} s",
-        "refuse": "git exited 128",
-        "none": "HG_CI_NETWORK=none",
-    }
-
-    def _env(self, tmp_path: Path, how: str) -> tuple[dict[str, str], Path]:
-        env, log = ssh_stand_in(tmp_path, "hang" if how == "none" else how)
-        env["HG_GIT_NET_TIMEOUT"] = BOUND
-        if how == "none":
-            env["HG_CI_NETWORK"] = "none"
-        return env, log
-
-    @pytest.mark.parametrize("how", ["hang", "refuse", "none"])
-    def test_an_entry_whose_commit_is_not_here_is_kept(self, tmp_path: Path, how: str) -> None:
-        """Its commit may be in the base by now, or may be the only copy's name. Without
-        a fetch that cannot be told, and dropping it would lose the entry for good."""
-        repo = _repo(tmp_path)
-        _queue(repo, (GONE, "dev"))
-        env, log = self._env(tmp_path, how)
-        done, took = _auto_pr(repo, "prune", env)
-        said = done.stdout + done.stderr
-        assert done.returncode == 0, said
-        assert took < SOON, f"took {took:.0f}s"
-        assert _queued(repo) == [GONE], said
-        assert "origin/dev was not fetched" in said and self.NOT_FETCHED[how] in said, said
-        assert "1 entry could not be checked and is kept" in said, said
-        assert "dropping" not in said.lower()
-        assert len(ssh_starts(log)) == (0 if how == "none" else 1)
-
-    def test_after_a_fetch_that_worked_it_is_dropped_and_said_loudly(
-            self, tmp_path: Path) -> None:
-        repo = _repo(tmp_path)
-        env, _log = ssh_stand_in(tmp_path, _remote_of(repo, tmp_path))
-        _queue(repo, (GONE, "dev"))
-        done, _took = _auto_pr(repo, "prune", env)
-        said = done.stdout + done.stderr
-        assert done.returncode == 0, said
-        assert _queued(repo) == [], said
-        assert "unresolvable" in said.lower()
-        assert "was not fetched" not in said
-
-    def test_a_fetch_brings_the_commit_and_shows_it_merged(self, tmp_path: Path) -> None:
-        """The case the keeping is for: the entry's commit is on the remote's base and
-        not in this clone. Unfetched it is unknown; fetched it is plainly merged."""
-        repo = _repo(tmp_path)
-        other = tmp_path / "elsewhere"
-        _git(repo, "clone", "-q", str(repo), str(other))
-        (other / "new.py").write_text("merged elsewhere\n")
-        _git(other, "add", "-A")
-        _git(other, "-c", "user.email=t@e.com", "-c", "user.name=T", "commit", "-q", "-m", "x")
-        merged = _git(other, "rev-parse", "HEAD")
-        bare = tmp_path / "remote.git"
-        _git(other, "init", "-q", "--bare", "-b", "dev", str(bare))
-        _git(other, "push", "-q", str(bare), "HEAD:dev")
-        _queue(repo, (merged, "dev"))
-
-        env, _log = self._env(tmp_path, "none")
-        done, _took = _auto_pr(repo, "prune", env)
-        assert _queued(repo) == [merged], done.stdout
-
-        env, _log = ssh_stand_in(tmp_path, bare)
-        done, _took = _auto_pr(repo, "prune", env)
-        assert _queued(repo) == [], done.stdout
-        assert "content already in origin" in done.stdout
-
-    def test_what_is_shown_merged_is_dropped_and_the_rest_kept_in_order(
-            self, tmp_path: Path) -> None:
-        repo = _repo(tmp_path)
-        merged = _merged(repo)
-        live = _unmerged(repo)
-        _queue(repo, (GONE, "dev"), (merged, "dev"), (live, "dev"))
-        env, _log = self._env(tmp_path, "none")
-        done, _took = _auto_pr(repo, "prune", env)
-        said = done.stdout + done.stderr
-        assert done.returncode == 0, said
-        assert _queued(repo) == [GONE, live], said
-        assert "content already in origin" in said
-        assert "1 entry could not be checked and is kept" in said
-
-    def test_nothing_to_prune_still_says_the_view_may_be_old(self, tmp_path: Path) -> None:
-        repo = _repo(tmp_path)
-        live = _unmerged(repo)
-        _queue(repo, (live, "dev"))
-        env, _log = self._env(tmp_path, "none")
-        done, _took = _auto_pr(repo, "prune", env)
-        assert _queued(repo) == [live]
-        assert "origin/dev was not fetched" in done.stdout
-        assert "may be out of date" in done.stdout
-
-
-class TestOneFetchPerBase:
-    @pytest.mark.parametrize("command", ["prune", "list", "status"])
-    def test_however_many_entries_name_it(self, tmp_path: Path, command: str) -> None:
-        repo = _repo(tmp_path)
-        live = _unmerged(repo)
-        _git(repo, "update-ref", "refs/remotes/origin/main", "dev")
-        env, log = ssh_stand_in(tmp_path, "refuse")
-        _queue(repo, (live, "dev"), (GONE, "dev"), (live, "main"), (GONE, "dev"), (live, "main"))
-        done, _took = _auto_pr(repo, command, env)
-        assert done.returncode == 0, done.stdout + done.stderr
-        fetched = [re.search(r"upload-pack", line) is not None for line in ssh_starts(log)]
-        assert fetched == [True, True], ssh_starts(log)
-
-    def test_the_whole_queue_waits_one_bound_per_base_not_per_entry(
-            self, tmp_path: Path) -> None:
-        repo = _repo(tmp_path)
-        live = _unmerged(repo)
-        env, log = ssh_stand_in(tmp_path, "hang")
-        _queue(repo, *[(live, "dev")] * 12)
-        done, took = _auto_pr(repo, "list", {**env, "HG_GIT_NET_TIMEOUT": BOUND})
-        assert done.returncode == 0, done.stdout + done.stderr
-        assert len(ssh_starts(log)) == 1
-        assert took < SOON, f"took {took:.0f}s"
-
-
-class TestListSaysWhenItsViewMayBeOld:
-    @pytest.mark.parametrize("command", ["list", "status"])
-    @pytest.mark.parametrize("how", ["hang", "refuse", "none"])
-    def test_a_fetch_that_did_not_happen_is_said(self, tmp_path: Path, command: str,
-                                                 how: str) -> None:
-        repo = _repo(tmp_path)
-        merged = _merged(repo)
-        live = _unmerged(repo)
-        _queue(repo, (merged, "dev"), (live, "dev"), (GONE, "dev"))
-        env, _log = ssh_stand_in(tmp_path, "hang" if how == "none" else how)
-        env["HG_GIT_NET_TIMEOUT"] = BOUND
-        if how == "none":
-            env["HG_CI_NETWORK"] = "none"
-        done, took = _auto_pr(repo, command, env)
-        said = done.stdout + done.stderr
-        assert done.returncode == 0, said
-        assert took < SOON, f"took {took:.0f}s"
-        assert "origin/dev was not fetched" in said, said
-        assert TestPruneKeepsWhatItCouldNotCheck.NOT_FETCHED[how] in said, said
-        assert "may be out of date" in said, said
-        assert "1 entry could not be checked" in said, said
-        assert _queued(repo) == [merged, live, GONE], "looking changes nothing"
-
-    @pytest.mark.parametrize("command", ["list", "status"])
-    def test_a_fetch_that_worked_is_not_remarked_on(self, tmp_path: Path,
-                                                    command: str) -> None:
-        repo = _repo(tmp_path)
-        live = _unmerged(repo)
-        env, _log = ssh_stand_in(tmp_path, _remote_of(repo, tmp_path))
-        _queue(repo, (live, "dev"))
-        done, _took = _auto_pr(repo, command, env)
-        said = done.stdout + done.stderr
-        assert done.returncode == 0, said
-        assert "not fetched" not in said and "out of date" not in said, said
-
-    def test_list_marks_an_unchecked_entry(self, tmp_path: Path) -> None:
-        repo = _repo(tmp_path)
-        env, _log = ssh_stand_in(tmp_path, "refuse")
-        _queue(repo, (GONE, "dev"))
-        done, _took = _auto_pr(repo, "list", env)
-        assert "NOT CHECKED" in done.stdout, done.stdout
 
 
 class TestAWholeRun:

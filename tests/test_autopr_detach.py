@@ -25,7 +25,7 @@ The push is idempotent for exactly this reason (an existing open PR for the
 branch is reused, not duplicated), which is already exercised in production.
 
 So the parent's only job is to hand off, and `detached_watching` is a
-deliberate non-merge outcome in the sense `queued_vpr` already is: the run did
+deliberate non-merge outcome in the sense `governance_pending` already is: the run did
 what it set out to do.
 
 ABSENT IS NOT EMPTY, AGAIN

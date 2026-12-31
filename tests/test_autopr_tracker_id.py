@@ -31,9 +31,9 @@ The test file exercises four surfaces:
    back to auto-pr's caller.
 
 Integration of the helper with the actual merge-success sites (do_pr,
-flush_queue, already-merged recovery) is validated structurally by grep: a
+already-merged recovery) is validated structurally by grep: a
 single point of truth (``_autopr_finish_merged``, the only caller of the
-helper) is called from all three sites.
+helper) is called from both sites.
 
 4. **WI-kifuh: the record runs outside auto-pr's own PR_PENDING gate.**
    ``tracker discuss`` runs the tracker's auto-sync, which waits up to 900 s
@@ -152,12 +152,10 @@ class TestTrackerIdArgAccepted:
         )
         assert result.returncode == 1, result.stdout + result.stderr
 
-    def test_simulated_outage_with_tracker_id_queues_vpr(self, tmp_path: Path) -> None:
-        """AUTO_PR_SIMULATE_OUTAGE + --tracker-id still queues a vPR.
 
-        The tracker-discuss helper must NOT fire on the vPR-queue path
-        because no merge happened yet. The stub log must remain empty.
-        """
+    def test_a_run_that_could_not_reach_the_remote_records_nothing(self, tmp_path: Path) -> None:
+        """AUTO_PR_SIMULATE_OUTAGE + --tracker-id: the run fails and nothing merged,
+        so the tracker-discuss helper must not fire. The stub log stays empty."""
         fake = _init_fake_repo(tmp_path, branch="feature")
         sentinel = tmp_path / "sentinel.json"
         stub, log = _make_tracker_stub(tmp_path)
@@ -173,11 +171,10 @@ class TestTrackerIdArgAccepted:
                 "AUTOPR_TRACKER_CMD": str(stub),
             },
         )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert (fake / ".git" / "PR_QUEUE").exists()
-        # Helper must not have been invoked — no merge happened.
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert not (fake / ".git" / "PR_QUEUE").exists()
         assert not log.exists() or log.read_text() == "", (
-            f"tracker-discuss helper fired on a vPR-queue path: {log.read_text()}"
+            f"tracker-discuss helper fired on a run that merged nothing: {log.read_text()}"
         )
 
     def test_missing_tracker_id_value_errors(self, tmp_path: Path) -> None:
@@ -322,8 +319,7 @@ class TestWiring:
         """Assert ``func_name``'s FINAL merge-success site calls the helper.
 
         Scoped to the function body (via the ``name() {`` … column-0 ``}``
-        delimiters) so do_pr and flush_queue can't cross-match — both
-        record the merged SHA via a ``_merged_sha`` local, so a line-window
+        delimiters) so two functions can't cross-match: a line-window
         marker alone is ambiguous. The final site is distinguished from the
         recovery gates (which also set ``_autopr_state_final="merged"``) by the
         nearby ``_autopr_state_merged_sha=`` sentinel assignment, which only the
@@ -353,10 +349,6 @@ class TestWiring:
     def test_helper_called_from_do_pr(self) -> None:
         """The do_pr merge-success site calls the helper."""
         self._merge_site_calls_helper("do_pr")
-
-    def test_helper_called_from_flush_queue(self) -> None:
-        """The flush_queue merge-success site calls the helper."""
-        self._merge_site_calls_helper("flush_queue")
 
 
 # ---------------------------------------------------------------------------
@@ -392,9 +384,8 @@ def _git_in(repo: Path, *args: str) -> None:
 def _build_merged_repo(tmp_path: Path, *, collide: bool = False) -> Path:
     """A repo where auto-pr sits the instant after its merge has landed.
 
-    feat/x's commit is already on origin/dev (the merge), PR_PENDING holds the
-    PR number as auto-pr writes it, and a one-line vPR queue names feat/x for
-    the flush path. ``collide=True`` dirties a file that differs between
+    feat/x's commit is already on origin/dev (the merge) and PR_PENDING holds the
+    PR number as auto-pr writes it. ``collide=True`` dirties a file that differs between
     feat/x and dev, so the post-merge ``git checkout`` refuses -- the
     pending-``.ops`` shape that makes cleanup fail part-way.
     """
@@ -500,17 +491,6 @@ class TestRecordRunsOutsideGate:
         assert "PR #123" in lines[0] and _SHA[:12] in lines[0]
         assert not (repo / ".git" / "PR_PENDING").exists()
 
-    def test_flush_tail_records_after_gate_released(self, tmp_path: Path) -> None:
-        """flush_queue shape: _autopr_flush_cleanup, then the record."""
-        repo = _build_merged_repo(tmp_path)
-        stub, log = _gate_probe_stub(tmp_path, repo)
-        r = _run_sourced(repo, stub, (
-            f'_autopr_finish_merged "$TRACKER_ID" 123 {_SHA} '
-            '_autopr_flush_cleanup dev'
-        ))
-        assert "TAIL-RC=0" in r.stdout, r.stdout + r.stderr
-        assert log.read_text().split()[:2] == ["released", "unset"]
-        assert not (repo / ".git" / "PR_QUEUE").exists(), "flush cleanup did not run"
 
     def test_record_still_runs_when_cleanup_fails(self, tmp_path: Path) -> None:
         """A cleanup whose checkout fails (dirty .ops) must not lose the record.
@@ -574,7 +554,6 @@ class TestSingleRecordSite:
 
     @pytest.mark.parametrize("func, cleanup", [
         ("do_pr", "cleanup_local"),
-        ("flush_queue", "_autopr_flush_cleanup"),
         ("_autopr_handle_already_merged", "cleanup_local"),
     ])
     def test_merge_site_uses_finish_merged(self, func: str, cleanup: str) -> None:

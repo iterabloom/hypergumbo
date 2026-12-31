@@ -8,29 +8,26 @@
 set -Eeuo pipefail
 
 # ------------------------------------------------------------------
-# auto-pr: Push branch, poll CI, merge PR (with vPR queue for offline resilience)
+# auto-pr: Push branch, poll CI, merge PR
 #
 # Usage:
-#   auto-pr [title] [description]   Push and create PR (queues as vPR on failure)
+#   auto-pr [title] [description]   Push and create PR
 #   auto-pr --squash                Force squash merge (discouraged)
 #   auto-pr --gov                   Push + CI, but don't auto-merge (human reviews)
 #   auto-pr --timeout SECS          CI polling timeout (default: 2400s = 40 min)
-#   auto-pr list                    Show queued vPRs
-#   auto-pr flush                   Flush all vPRs as single atomic PR
-#   auto-pr status                  Show queue status and next steps
 #   auto-pr gov-cleanup <PR_NUM>    Clean up after human merges --gov PR via web UI
 #   auto-pr --help                  Show help
 #
 # Exit codes:
-#   0 = success (merged, or vPR queued)
-#   1 = failure (CI failed, merge rejected, auth error)
+#   0 = success (merged)
+#   1 = failure (CI failed, merge rejected, auth error, remote not reached)
 #   2 = timeout (CI still pending after deadline)
 #   3 = hung (no CI jobs started; retries exhausted)
 #
 # WHEN ORIGIN IS NOT GITHUB'S and GitHub is the remote named `github`, none of
 # the above about pull requests applies to a run: origin tests a pushed branch
 # and merges it itself, so the run pushes there and waits for its word. No
-# pull request, no CI poll, no queue. lib/autopr-gate.sh holds that whole way
+# pull request and no CI poll. lib/autopr-gate.sh holds that whole way
 # and says what each result means; the exit codes keep their meanings (3 is
 # then "origin could not judge the change").
 #
@@ -40,11 +37,16 @@ set -Eeuo pipefail
 #   If diverged: prompts to rebase first
 #   --squash: fallback that preserves body via git notes, adds [from <sha>] to subject
 #
-# vPR (Virtual PR): A logical PR queued locally when remote is unavailable.
-# Multiple vPRs are flushed as a single atomic PR to avoid race conditions.
+# NOTHING IS QUEUED. A run that cannot reach its remote fails, and the commits
+# stay on the local branch for the next run. (There used to be an offline
+# queue, .git/PR_QUEUE, flushed later as one pull request. A checkout that
+# merges through an origin that is not GitHub's needs none: what has merged
+# there and is not on GitHub yet is the queue, and origin's own job delivers
+# it. A queue file an older auto-pr left is refused, with what to do:
+# _autopr_refuse_leftover_queue.)
 #
 # Testing:
-#   AUTO_PR_SIMULATE_OUTAGE=1 auto-pr    Force push to fail (queues as vPR)
+#   AUTO_PR_SIMULATE_OUTAGE=1 auto-pr    Force the push to fail
 # ------------------------------------------------------------------
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,7 +61,7 @@ load_env
 
 # NOT FROM A LINKED WORKTREE (WI-lazak). Every file this script keeps is
 # "$REPO_ROOT/.git/<name>" (PR_PENDING, the watcher handle and log, the result
-# sentinel, the history ledger, the vPR queue), and REPO_ROOT is the worktree's
+# sentinel, the history ledger), and REPO_ROOT is the worktree's
 # top level, where .git is a FILE: every one of those writes fails, and the
 # PR_PENDING gate other runs wait on is never set. Refused here, before the
 # mode gate and before any write -- the sentinel cannot be written either, so
@@ -70,8 +72,6 @@ if [[ -f "$REPO_ROOT/.git" ]]; then
 	echo "   Run it from the main checkout: cd $_main_checkout (check the branch out there first)." >&2
 	exit 1
 fi
-
-QUEUE_FILE="$REPO_ROOT/.git/PR_QUEUE"
 
 # ------------------------------------------------------------------
 # Amend-ownership guard (WI-libok)
@@ -319,7 +319,7 @@ DESC_FLAG=""
 # WI-miriz: AUTOPR_LAST_RESULT.json sentinel
 #
 # Final-state marker file written on every exit from an action path
-# (do_pr, flush_queue, gov_cleanup).  Lets external observers (and
+# (do_pr, gov_cleanup).  Lets external observers (and
 # the agent that backgrounded the script) discover whether the run
 # succeeded without depending on captured stdout — which is the gap
 # that produced the silent-success / stale-vPR incident behind WI-miriz.
@@ -464,8 +464,7 @@ _autopr_on_signal() {
 #   remote named `github` beside another origin does not count here
 #   (detect_forge_backend_of_origin). For any other origin the forge library
 #   says why and this run ends, exit 1, with the terminal state
-#   `refused_remote_not_github`. Nothing has been pushed or asked by then, and
-#   nothing is queued: a queue entry would only be refused again at the flush.
+#   `refused_remote_not_github`. Nothing has been pushed or asked by then.
 #   Declared here, not left to `set -e`, so the refusal is a named outcome in
 #   the sentinel and the ledger and not an undeclared abort.
 # ------------------------------------------------------------------
@@ -960,8 +959,8 @@ _autopr_append_tracker_discussion() {
 # reconcile is done). The defect was making a tracker MUTATION inside our
 # own gate. The cure is the order, and this function is the one place that
 # holds it, so a merge path cannot get it wrong by hand: the cleanup
-# (cleanup_local or _autopr_flush_cleanup, each of which removes PR_PENDING
-# as its FIRST step) runs first, then the record -- ungated, back on the
+# (cleanup_local, which removes PR_PENDING as its FIRST step) runs first,
+# then the record -- ungated, back on the
 # base after its pull, so auto-sync can actually sync.
 #
 # Both steps go through _autopr_post_merge (INV-rahib): the outcome is
@@ -1046,13 +1045,11 @@ _autopr_handle_already_merged() {
 #   The push. A plain branch push to refs/heads/<branch> with the GitHub
 #   credential, then create_pr from the pushed branch: a push to GitHub opens
 #   no pull request by itself. An open pull request for the branch or the
-#   commit is reused (C10). Sets FALLBACK_PR_NUM, which do_pr and the flush
-#   read as the pull request's number. Returns 1 on a genuine
-#   push/create failure (caller queues a vPR); returns 2 on a NON-FAST-FORWARD
-#   REJECTION with a diverged remote branch (WI-buniz) — the remote is
-#   demonstrably reachable, so the caller must NOT queue a vPR (a queued
-#   duplicate of a remote branch is how phantom vPRs are born; observed live
-#   on PR #144, where the rejection was mislabeled "remote unavailable").
+#   commit is reused (C10). Sets FALLBACK_PR_NUM, which do_pr reads as the
+#   pull request's number. Returns 1 on a genuine push/create failure;
+#   returns 2 on a NON-FAST-FORWARD REJECTION with a diverged remote branch
+#   (WI-buniz): the remote is demonstrably reachable, and the caller says
+#   that, not "remote unavailable" (observed live on PR #144).
 #   A rejection whose remote tip already equals LOCAL_SHA is treated as a
 #   completed push (auto-pr's own hung-run re-push cycle leaves exactly that).
 #   Test seam: AUTO_PR_SIMULATE_GH_PUSH=ok|fail|reject-same|reject-diverged
@@ -1082,7 +1079,7 @@ _autopr_github_push_create() {
 		;;
 	reject-diverged)
 		echo "   ❌ Push REJECTED (non-fast-forward): remote branch '$branch' has diverged."
-		echo "      This is not an offline condition — NOT queueing a vPR (WI-buniz)."
+		echo "      The remote answered: this is not an offline condition (WI-buniz)."
 		echo "      Reconcile (fetch + rebase, or drive the open PR with merge-pr), then retry."
 		return 2
 		;;
@@ -1097,7 +1094,7 @@ _autopr_github_push_create() {
 			# WI-buniz: a non-fast-forward rejection is the remote WORKING,
 			# not the remote missing. Two sub-cases: the remote branch is
 			# already at our sha (a prior push landed — proceed), or it
-			# genuinely diverged (surface it; never queue a duplicate vPR).
+			# genuinely diverged (surface it as that).
 			if grep -qE "\[rejected\]|non-fast-forward" <<<"$_push_out"; then
 				local _remote_tip=""
 				_remote_tip=$(git_with_token "$USER" "$FORGE_TOKEN" \
@@ -1107,7 +1104,7 @@ _autopr_github_push_create() {
 					pushed=true
 				else
 					echo "   ❌ Push REJECTED (non-fast-forward): remote '$branch' at ${_remote_tip:0:8}, local at ${local_sha:0:8}."
-					echo "      This is not an offline condition — NOT queueing a vPR (WI-buniz)."
+					echo "      The remote answered: this is not an offline condition (WI-buniz)."
 					echo "      Reconcile (fetch + rebase, or drive the open PR with merge-pr), then retry."
 					return 2
 				fi
@@ -1151,861 +1148,36 @@ _autopr_github_push_create() {
 }
 
 # ------------------------------------------------------------------
-# Queue management functions
+# _autopr_refuse_leftover_queue
+#   auto-pr no longer queues anything (see the top of this file). A queue
+#   file an older auto-pr left, .git/PR_QUEUE, is a list of records, each
+#   naming a local branch; the commits are on those branches and nowhere
+#   else. A run beside such a file would deliver its own branch and leave
+#   theirs forgotten, so it is refused, with the branches and what to do.
+#   The queue was one chain, each branch made from the one before: the last
+#   branch holds every commit, and delivering it delivers all of them.
+#   Returns 0 when there is no such file or it is empty; exits 1 otherwise.
 # ------------------------------------------------------------------
-
-# Get the number of vPRs in queue
-queue_count() {
-	if [[ ! -f "$QUEUE_FILE" ]] || [[ ! -s "$QUEUE_FILE" ]]; then
-		echo 0
-	else
-		wc -l <"$QUEUE_FILE" | tr -d ' '
+_autopr_refuse_leftover_queue() {
+	local file="$REPO_ROOT/.git/PR_QUEUE" line branch last=""
+	if [[ ! -s "$file" ]]; then
+		return 0
 	fi
-}
-
-# Get the tip branch (last queued vPR's branch)
-queue_tip() {
-	if [[ ! -f "$QUEUE_FILE" ]] || [[ ! -s "$QUEUE_FILE" ]]; then
-		echo ""
-	else
-		tail -1 "$QUEUE_FILE" | json_field "branch"
-	fi
-}
-
-# Queue a vPR
-queue_vpr() {
-	local branch="$1" base="$2" title="$3" desc="$4" sha="$5"
-	local ts vpr_num
-
-	# The queue is one chain, flushed as one pull request and merged. A
-	# pull request into a branch other than dev or main is never merged by
-	# this tool (lib/pr-target.sh), so it has no place in the chain: say so
-	# and fail, with the branch as it is.
-	if ! pr_target_is_trunk "$base"; then
-		echo ""
-		echo "❌ $branch → $base was not pushed, and is not queued: the offline queue"
-		echo "   is flushed as one pull request into dev and merged, and nothing is"
-		echo "   merged into '$base' by this tool. Re-run when the remote answers."
-		_autopr_state_final="failed_not_queued_outside_trunk"
-		exit 1
-	fi
-
-	ts="$(date -Iseconds)"
-	vpr_num=$(($(queue_count) + 1))
-
-	# Escape for JSON: backslashes, quotes, then newlines
-	title="${title//\\/\\\\}"
-	title="${title//\"/\\\"}"
-	desc="${desc//\\/\\\\}"
-	desc="${desc//\"/\\\"}"
-	desc="${desc//$'\n'/\\n}"
-
-	echo "{\"vpr\":$vpr_num,\"branch\":\"$branch\",\"base\":\"$base\",\"title\":\"$title\",\"desc\":\"$desc\",\"sha\":\"$sha\",\"ts\":\"$ts\"}" >>"$QUEUE_FILE"
-
-	echo ""
-	echo "📥 Queued as vPR #$vpr_num: $branch"
-	echo "   Title: $title"
-	echo ""
-	echo "ℹ️  Queue now has $vpr_num vPR(s). When remote is available:"
-	echo "   ./scripts/auto-pr flush    # Push all as single atomic PR"
-	echo ""
-	echo "⚠️  To add more changes, branch from the queue tip:"
-	echo "   git checkout -b <new-branch> $branch"
+	echo "❌ .git/PR_QUEUE holds $(wc -l <"$file" | tr -d ' ') record(s) of the offline queue, which auto-pr no longer has."
+	echo "   Each names a local branch, and the commits are on those branches:"
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		branch=$(echo "$line" | json_field "branch" 2>/dev/null || true)
+		echo "     ${branch:-(a record with no branch name)}"
+		last="${branch:-$last}"
+	done <"$file"
+	echo "   The queue was one chain. Check out its last branch${last:+ ($last)}, delete"
+	echo "   .git/PR_QUEUE, and run auto-pr there: that delivers all of them."
+	_autopr_state_final="failed_queue_left_over"
+	exit 1
 }
 
 # ------------------------------------------------------------------
-# WI-kugob: vPR queue reconciliation
-#
-# When a backgrounded auto-pr completes silently and the agent later
-# re-runs auto-pr, the new run can queue a stale vPR pointing at a
-# commit that's already in dev.  Before WI-kugob, `auto-pr list` and
-# `auto-pr status` reported these stale entries at face value, leaving
-# the user to manually `rm .git/PR_QUEUE` to recover.
-#
-# Reconciliation is now run on demand by `list`, `status`, and the
-# new `prune` subcommand.  The check is purely local — no forge API
-# call required — using `git merge-base --is-ancestor` against
-# `origin/$base`.  This is the same primitive used by WI-bahuf's
-# already-merged detection, so the two paths agree on what "stale"
-# means.
-#
-# Pairs with WI-miriz (sentinel) and WI-bahuf (rejection-message
-# hint): together they cover the three observation points where a
-# silent-success blip can be detected — exit time, next push time,
-# and any queue inspection.
-# ------------------------------------------------------------------
-
-# Return 0 (true) if vPR's commit is already in origin/$base.
-# Reads what this clone holds and nothing else: the one fetch of each base
-# is _autopr_reconcile_queue's, which also knows whether it worked. If
-# origin/$base is missing entirely, treat the entry as live (return 1) so
-# the user is never warned about a vPR that we genuinely can't classify.
-# Returns: 0 = stale (content contained in origin/<base>), 1 = live,
-#          2 = sha unresolvable locally — e.g. its branch was deleted after
-#              a merge; flush would die on it with git's raw "Needed a
-#              single revision". Whether that makes the entry BROKEN (to be
-#              dropped) or only NOT CHECKED (to be kept) depends on whether
-#              the base was fetched: the caller decides.
-#
-# WI-buniz: staleness is CONTENT identity, not sha identity. A flush
-# REBUILDS commits, so a merged vPR's recorded sha never appears in the
-# base branch and the old ancestor-only check called it "live" forever.
-# Two content checks, cheap first:
-#   (a) tree-diff vs the base TIP, excluding the regenerated-every-run
-#       test manifest (measured on PR #144: the sole difference between
-#       the queued commit and the merged one was the manifest's timestamp
-#       header line);
-#   (b) a bounded patch-id scan over recent base commits, with the same
-#       manifest exclusion, for merges that are no longer at the tip.
-_autopr_vpr_is_stale() {
-	local sha="$1" base="$2"
-	if [[ -z "$sha" || -z "$base" ]]; then
-		return 1
-	fi
-	if ! git cat-file -e "$sha" 2>/dev/null; then
-		return 2
-	fi
-	if ! git rev-parse --verify "origin/$base" >/dev/null 2>&1; then
-		return 1
-	fi
-	if git merge-base --is-ancestor "$sha" "origin/$base" 2>/dev/null; then
-		return 0
-	fi
-	# An entry with NO content of its own (an empty commit) cannot be
-	# judged by content — its tree trivially equals whatever it sits on.
-	# Ancestry above is the only stale signal for it; otherwise: live.
-	if ! git rev-parse -q --verify "$sha^" >/dev/null 2>&1 \
-		|| [[ -z "$(git diff "$sha^" "$sha" 2>/dev/null)" ]]; then
-		return 1
-	fi
-	# (a) tree identity with the base tip, modulo the manifest.
-	if [[ -z "$(git diff "origin/$base" "$sha" -- . ':(exclude).ci/affected-tests.txt' 2>/dev/null)" ]]; then
-		return 0
-	fi
-	# (b) bounded filtered-patch-id scan. Needs a parent to diff against.
-	if git rev-parse -q --verify "$sha^" >/dev/null 2>&1; then
-		local want have c
-		want=$(git diff "$sha^" "$sha" -- . ':(exclude).ci/affected-tests.txt' \
-			| git patch-id --stable 2>/dev/null | cut -d' ' -f1)
-		if [[ -n "$want" ]]; then
-			while IFS= read -r c; do
-				have=$(git diff "$c^" "$c" -- . ':(exclude).ci/affected-tests.txt' 2>/dev/null \
-					| git patch-id --stable 2>/dev/null | cut -d' ' -f1)
-				if [[ -n "$have" && "$have" == "$want" ]]; then
-					return 0
-				fi
-			done < <(git rev-list "origin/$base" -100 2>/dev/null)
-		fi
-	fi
-	return 1
-}
-
-# Walk the queue and print, for each entry, "stale" or "live" plus
-# its sha/branch.  Used by both list_queue and prune_queue so the
-# reconciliation logic lives in exactly one place.
-#
-# Sets:
-#   _AUTOPR_RECON_STALE_LINES=()  array of stale queue lines
-#   _AUTOPR_RECON_LIVE_LINES=()   array of live queue lines
-#   _AUTOPR_RECON_STALE_COUNT     count of stale entries
-#   _AUTOPR_RECON_LIVE_COUNT      count of live entries
-_autopr_reconcile_queue() {
-	_AUTOPR_RECON_STALE_LINES=()
-	_AUTOPR_RECON_LIVE_LINES=()
-	_AUTOPR_RECON_BROKEN_LINES=()
-	_AUTOPR_RECON_UNCHECKED_LINES=()
-	_AUTOPR_RECON_UNFETCHED=()
-	_AUTOPR_RECON_STALE_COUNT=0
-	_AUTOPR_RECON_LIVE_COUNT=0
-	_AUTOPR_RECON_BROKEN_COUNT=0
-	_AUTOPR_RECON_UNCHECKED_COUNT=0
-
-	if [[ ! -f "$QUEUE_FILE" ]] || [[ ! -s "$QUEUE_FILE" ]]; then
-		return 0
-	fi
-
-	# ONE fetch per base branch, however many entries name it: with a remote
-	# that does not answer, a fetch per entry is a wait per entry. What did
-	# not get fetched is kept by name and reason, for the two things that
-	# depend on it: prune keeps what it could not check, and list and status
-	# say their view may be out of date.
-	local -A _fetch_of=()
-	local line
-	while IFS= read -r line; do
-		[[ -z "$line" ]] && continue
-		local _base
-		_base=$(echo "$line" | json_field "base")
-		if [[ -z "$_base" || -n "${_fetch_of[$_base]:-}" ]]; then
-			continue
-		fi
-		if git_net fetch origin "$_base" --quiet 2>/dev/null; then
-			_fetch_of[$_base]="ok"
-		else
-			_fetch_of[$_base]="$GIT_NET_WHY"
-			_AUTOPR_RECON_UNFETCHED+=("origin/$_base was not fetched ($GIT_NET_WHY)")
-		fi
-	done <"$QUEUE_FILE"
-
-	while IFS= read -r line; do
-		[[ -z "$line" ]] && continue
-		local sha base _st_rc
-		sha=$(echo "$line" | json_field "sha")
-		base=$(echo "$line" | json_field "base")
-		_st_rc=0
-		_autopr_vpr_is_stale "$sha" "$base" || _st_rc=$?
-		if [[ "$_st_rc" -eq 0 ]]; then
-			_AUTOPR_RECON_STALE_LINES+=("$line")
-			_AUTOPR_RECON_STALE_COUNT=$((_AUTOPR_RECON_STALE_COUNT + 1))
-		elif [[ "$_st_rc" -eq 2 && "${_fetch_of[$base]:-}" != "ok" ]]; then
-			# The commit is not in this clone, and the base was not fetched:
-			# it may be merged there by now, or the entry may hold the only
-			# name the work has. That cannot be told from here, so the entry
-			# is NOT CHECKED, and it is kept: counted with the live ones, in
-			# its place in the queue.
-			_AUTOPR_RECON_UNCHECKED_LINES+=("$line")
-			_AUTOPR_RECON_UNCHECKED_COUNT=$((_AUTOPR_RECON_UNCHECKED_COUNT + 1))
-			_AUTOPR_RECON_LIVE_LINES+=("$line")
-			_AUTOPR_RECON_LIVE_COUNT=$((_AUTOPR_RECON_LIVE_COUNT + 1))
-		elif [[ "$_st_rc" -eq 2 ]]; then
-			# WI-buniz: unresolvable sha (branch deleted), after a fetch of
-			# its base that worked. Unverifiable AND unflushable — a dead
-			# entry that must be prunable, loudly.
-			_AUTOPR_RECON_BROKEN_LINES+=("$line")
-			_AUTOPR_RECON_BROKEN_COUNT=$((_AUTOPR_RECON_BROKEN_COUNT + 1))
-		else
-			_AUTOPR_RECON_LIVE_LINES+=("$line")
-			_AUTOPR_RECON_LIVE_COUNT=$((_AUTOPR_RECON_LIVE_COUNT + 1))
-		fi
-	done <"$QUEUE_FILE"
-}
-
-# Say what the reconciliation could not look at: each base that was not
-# fetched and why, what that means for the view just printed, and how many
-# entries could not be checked at all. Prints nothing after fetches that
-# worked. Caller runs _autopr_reconcile_queue first.
-_autopr_print_unfetched_note() {
-	if [[ "${#_AUTOPR_RECON_UNFETCHED[@]}" -eq 0 ]]; then
-		return 0
-	fi
-	echo ""
-	local _note
-	for _note in "${_AUTOPR_RECON_UNFETCHED[@]}"; do
-		echo "⚠️  $_note"
-	done
-	echo "    What is shown as merged or not is judged against the base as this clone"
-	echo "    last fetched it, and may be out of date."
-	if [[ "$_AUTOPR_RECON_UNCHECKED_COUNT" -eq 1 ]]; then
-		echo "    1 entry could not be checked and is kept: its commit is not in this clone."
-	elif [[ "$_AUTOPR_RECON_UNCHECKED_COUNT" -gt 1 ]]; then
-		echo "    $_AUTOPR_RECON_UNCHECKED_COUNT entries could not be checked and are kept: their commits are not in this clone."
-	fi
-}
-
-# Print a one-line stale warning for each stale entry in the
-# reconciliation result.  Caller is responsible for running
-# _autopr_reconcile_queue first.
-_autopr_print_stale_warnings() {
-	if [[ "$_AUTOPR_RECON_STALE_COUNT" -eq 0 ]]; then
-		return 0
-	fi
-	echo ""
-	echo "⚠️  ${_AUTOPR_RECON_STALE_COUNT} of ${#_AUTOPR_RECON_STALE_LINES[@]} vPR(s) appear stale (commit already in origin):"
-	local stale_line
-	for stale_line in "${_AUTOPR_RECON_STALE_LINES[@]}"; do
-		local vpr branch sha
-		vpr=$(echo "$stale_line" | json_field "vpr")
-		branch=$(echo "$stale_line" | json_field "branch")
-		sha=$(echo "$stale_line" | json_field "sha")
-		echo "    vPR #$vpr ($branch @ ${sha:0:8}) — already merged"
-	done
-	echo ""
-	echo "Run './scripts/auto-pr prune' to remove stale entries."
-}
-
-# List queued vPRs
-list_queue() {
-	local count
-	count=$(queue_count)
-
-	if [[ "$count" -eq 0 ]]; then
-		echo "📭 No vPRs queued"
-		echo ""
-		echo "When remote is unavailable, auto-pr queues changes as vPRs (virtual PRs)."
-		echo "Use './scripts/auto-pr flush' to push them when remote recovers."
-		return 0
-	fi
-
-	# Reconcile up front so we can annotate each entry.
-	_autopr_reconcile_queue
-
-	echo "📋 Queued vPRs ($count total):"
-	echo "---------------------------------------------------"
-
-	# Build a set of stale shas for O(1) lookup during the per-entry
-	# print loop.  Use an associative array for portability.
-	declare -A stale_shas=()
-	local stale_line
-	for stale_line in "${_AUTOPR_RECON_STALE_LINES[@]}"; do
-		local s
-		s=$(echo "$stale_line" | json_field "sha")
-		stale_shas["$s"]=1
-	done
-	declare -A unchecked_shas=()
-	for stale_line in "${_AUTOPR_RECON_UNCHECKED_LINES[@]}"; do
-		local s
-		s=$(echo "$stale_line" | json_field "sha")
-		unchecked_shas["$s"]=1
-	done
-
-	while IFS= read -r line; do
-		[[ -z "$line" ]] && continue
-		local vpr branch title ts sha marker
-		vpr=$(echo "$line" | json_field "vpr")
-		branch=$(echo "$line" | json_field "branch")
-		title=$(echo "$line" | json_field "title")
-		ts=$(echo "$line" | json_field "ts")
-		sha=$(echo "$line" | json_field "sha")
-		marker=""
-		if [[ -n "${stale_shas[$sha]:-}" ]]; then
-			marker=" ⚠️  STALE (already merged)"
-		elif [[ -n "${unchecked_shas[$sha]:-}" ]]; then
-			marker=" ❔ NOT CHECKED (its commit is not in this clone)"
-		fi
-		echo "  vPR #$vpr: $title$marker"
-		echo "       Branch: $branch"
-		echo "       Queued: $ts"
-		echo ""
-	done <"$QUEUE_FILE"
-
-	local tip
-	tip=$(queue_tip)
-	echo "---------------------------------------------------"
-	echo "📍 Queue tip: $tip"
-
-	_autopr_print_stale_warnings
-	_autopr_print_unfetched_note
-
-	echo ""
-	echo "Next steps:"
-	echo "  • Add more changes: git checkout -b <new-branch> $tip"
-	echo "  • Flush to remote:  ./scripts/auto-pr flush"
-	if [[ "$_AUTOPR_RECON_STALE_COUNT" -gt 0 ]]; then
-		echo "  • Prune stale:      ./scripts/auto-pr prune"
-	fi
-}
-
-# Show queue status
-show_status() {
-	local count tip
-	count=$(queue_count)
-	tip=$(queue_tip)
-
-	if [[ "$count" -eq 0 ]]; then
-		echo "✅ Queue empty - remote workflow active"
-		echo ""
-		echo "Create a feature branch and run auto-pr normally:"
-		echo "  git checkout -b author/feat/name"
-		echo "  # make changes..."
-		echo "  ./scripts/auto-pr"
-		return 0
-	fi
-
-	# Reconcile so the headline accurately reflects live vs. stale.
-	_autopr_reconcile_queue
-
-	if [[ "$_AUTOPR_RECON_LIVE_COUNT" -eq 0 ]]; then
-		# Whole queue is stale — degraded reporting.
-		echo "⚠️  Queue has $count vPR(s) but ALL appear stale (already merged)"
-		_autopr_print_stale_warnings
-		_autopr_print_unfetched_note
-		return 0
-	fi
-
-	echo "📦 Queue has $count vPR(s) - offline workflow active"
-	if [[ "$_AUTOPR_RECON_STALE_COUNT" -gt 0 ]]; then
-		echo "    ($_AUTOPR_RECON_LIVE_COUNT live, $_AUTOPR_RECON_STALE_COUNT stale)"
-	fi
-	echo ""
-	echo "Queue tip: $tip"
-	_autopr_print_stale_warnings
-	_autopr_print_unfetched_note
-	echo ""
-	echo "Options:"
-	echo "  • Add more changes: git checkout -b <new-branch> $tip"
-	echo "  • View queue:       ./scripts/auto-pr list"
-	echo "  • Flush to remote:  ./scripts/auto-pr flush"
-	if [[ "$_AUTOPR_RECON_STALE_COUNT" -gt 0 ]]; then
-		echo "  • Prune stale:      ./scripts/auto-pr prune"
-	fi
-}
-
-# Remove stale vPR entries from the queue.  Stale = commit is
-# reachable from origin/<base> (i.e. already merged).
-prune_queue() {
-	local count
-	count=$(queue_count)
-	if [[ "$count" -eq 0 ]]; then
-		echo "📭 No vPRs queued — nothing to prune"
-		return 0
-	fi
-
-	_autopr_reconcile_queue
-
-	if [[ "$_AUTOPR_RECON_STALE_COUNT" -eq 0 && "$_AUTOPR_RECON_BROKEN_COUNT" -eq 0 ]]; then
-		if [[ "${#_AUTOPR_RECON_UNFETCHED[@]}" -eq 0 ]]; then
-			echo "✅ Queue clean — no stale entries to prune ($count live vPR(s))"
-		else
-			echo "ℹ️  Nothing pruned ($count vPR(s) kept)"
-			_autopr_print_unfetched_note
-		fi
-		return 0
-	fi
-
-	echo "🧹 Pruning $((_AUTOPR_RECON_STALE_COUNT + _AUTOPR_RECON_BROKEN_COUNT)) vPR(s) of $count total..."
-	# Print details of what we're about to remove for the audit trail.
-	local stale_line
-	for stale_line in "${_AUTOPR_RECON_STALE_LINES[@]}"; do
-		local vpr branch sha
-		vpr=$(echo "$stale_line" | json_field "vpr")
-		branch=$(echo "$stale_line" | json_field "branch")
-		sha=$(echo "$stale_line" | json_field "sha")
-		echo "  − vPR #$vpr ($branch @ ${sha:0:8}) — content already in origin"
-	done
-	# WI-buniz: broken entries (unresolvable sha, e.g. the branch was
-	# deleted after its content merged) are unverifiable AND unflushable —
-	# leaving them makes flush die on git's raw 'Needed a single revision'.
-	# Dropping unverifiable content must be LOUD.
-	local broken_line
-	for broken_line in "${_AUTOPR_RECON_BROKEN_LINES[@]}"; do
-		local vpr branch sha
-		vpr=$(echo "$broken_line" | json_field "vpr")
-		branch=$(echo "$broken_line" | json_field "branch")
-		sha=$(echo "$broken_line" | json_field "sha")
-		echo "  ⚠️  vPR #$vpr ($branch @ ${sha:0:8}) — UNRESOLVABLE sha (branch"
-		echo "      deleted?). Content cannot be verified locally; dropping the"
-		echo "      entry. If this was NOT merged, the reflog/PR history is the"
-		echo "      recovery path."
-	done
-
-	# Rewrite the queue file with only the live entries.  Empty file
-	# (all stale) is the same as no queue at all — remove it.
-	if [[ "$_AUTOPR_RECON_LIVE_COUNT" -eq 0 ]]; then
-		rm -f "$QUEUE_FILE"
-		echo ""
-		echo "✅ Pruned $((_AUTOPR_RECON_STALE_COUNT + _AUTOPR_RECON_BROKEN_COUNT)) entries — queue is now empty"
-		_autopr_print_unfetched_note
-		return 0
-	fi
-
-	local tmp_queue
-	tmp_queue=$(mktemp)
-	local live_line
-	for live_line in "${_AUTOPR_RECON_LIVE_LINES[@]}"; do
-		echo "$live_line" >>"$tmp_queue"
-	done
-	mv "$tmp_queue" "$QUEUE_FILE"
-	echo ""
-	echo "✅ Pruned $((_AUTOPR_RECON_STALE_COUNT + _AUTOPR_RECON_BROKEN_COUNT)) entries — $_AUTOPR_RECON_LIVE_COUNT live vPR(s) remain"
-	_autopr_print_unfetched_note
-}
-
-# Flush all vPRs as a single atomic PR
-flush_queue() {
-	_autopr_install_traps
-
-	# Suppress the recovery hooks for this action's WHOLE run, CI poll included.
-	# See _autopr_hold_recover_lock for why this is a lock and not a flag.
-	_autopr_hold_recover_lock
-
-	# WI-dofaz: capture the run-start epoch before any work on the forge.
-	_autopr_run_started_epoch=$(date +%s)
-
-	local count
-	count=$(queue_count)
-
-	if [[ "$count" -eq 0 ]]; then
-		echo "📭 No vPRs to flush"
-		_autopr_state_final="noop_empty_queue"
-		return 0
-	fi
-
-	# The remote is checked first: a remote that is not GitHub's stops the run
-	# here, before anything is pushed or asked. Then the credential. The API
-	# takes the token alone. A push over SSH uses neither value; a push over
-	# HTTPS sends the token as the password, and GitHub ignores the user name
-	# sent with a token, so USER only has to be non-empty.
-	_autopr_require_github
-	resolve_forge_token
-	USER="${HG_GITHUB_USER:-x-access-token}"
-	TOKEN="${FORGE_TOKEN:-}"
-	if [[ -z "$TOKEN" ]]; then
-		echo "Error: no forge credential. Set HG_GITHUB_TOKEN in .env."
-		_autopr_state_final="auth_error"
-		exit 1
-	fi
-
-	echo "🔄 Flushing $count vPR(s) as single atomic PR..."
-	echo "---------------------------------------------------"
-
-	# Get the tip branch (contains all changes due to linear chain).
-	# NOTE on --verify: `git rev-parse <ref>` without --verify echoes the input
-	# ref to stdout AND returns non-zero on an unresolvable ref, contaminating
-	# any command-substitution capture. See scripts/release-check:93-102 for
-	# the long-form rationale. `--verify "<ref>^{commit}"` makes rev-parse
-	# emit nothing on failure, so command substitutions stay safe.
-	local tip_branch tip_sha base_branch
-	tip_branch=$(queue_tip)
-	tip_sha=$(git rev-parse --verify "$tip_branch^{commit}")
-	base_branch=$(head -1 "$QUEUE_FILE" | json_field "base")
-
-	# A flush pushes the chain as one pull request and MERGES it. Nothing is
-	# merged into a branch other than dev or main by this tool, and nothing
-	# is queued for one any more; an entry written before that rule is
-	# refused here, before anything is pushed.
-	if ! pr_target_is_trunk "$base_branch"; then
-		echo "❌ The queue's target '$base_branch' is not dev or main: a flush merges, and"
-		echo "   this tool merges nothing there. Push that branch by itself:"
-		echo "     git checkout $tip_branch && BASE_BRANCH=$base_branch ./scripts/auto-pr --detach"
-		echo "   then remove its line from $QUEUE_FILE."
-		_autopr_state_final="failed_flush_outside_trunk"
-		exit 1
-	fi
-
-	# Build PR title and description
-	local pr_title pr_desc vpr_list=""
-
-	if [[ "$count" -eq 1 ]]; then
-		# Single vPR - use its title directly
-		pr_title=$(head -1 "$QUEUE_FILE" | json_field "title")
-		pr_desc=$(head -1 "$QUEUE_FILE" | json_field "desc")
-	else
-		# Multiple vPRs - create summary
-		pr_title="flush: $count vPRs from offline queue"
-
-		while IFS= read -r line; do
-			local vpr title branch
-			vpr=$(echo "$line" | json_field "vpr")
-			title=$(echo "$line" | json_field "title")
-			branch=$(echo "$line" | json_field "branch")
-			vpr_list+="- **vPR $vpr/$count**: $title (\`$branch\`)"$'\n'
-		done <"$QUEUE_FILE"
-
-		pr_desc="## Queued Virtual PRs
-
-This PR contains $count vPRs created during remote unavailability:
-
-$vpr_list
-Individual commits are preserved in the history."
-	fi
-
-	echo "📤 Pushing: $tip_branch → $base_branch"
-	echo "   Title: $pr_title"
-	echo "   Contains: $count vPR(s)"
-
-	# Simulate outage for testing
-	if [[ "${AUTO_PR_SIMULATE_OUTAGE:-}" == "1" ]]; then
-		echo ""
-		echo "⚠️  [SIMULATED OUTAGE] AUTO_PR_SIMULATE_OUTAGE=1"
-		echo "❌ Remote still unavailable (simulated)"
-		echo "   vPRs remain queued. Try again later with: ./scripts/auto-pr flush"
-		_autopr_state_final="failed_flush_remote_unavailable"
-		exit 1
-	fi
-
-	# Checkout tip and push
-	git checkout "$tip_branch"
-
-	# Exclude tracker ops files from PR (they flow through tracker sync)
-	# IMPORTANT: Use index-only operations to avoid overwriting the working
-	# tree. `git checkout <base> -- <file>` would destroy locally-appended
-	# ops (status updates, discussion entries) that haven't synced yet.
-	_autopr_exclude_tracker_ops "$base_branch" "flush PR" || {
-		_autopr_state_final="failed_branch_ownership"
-		exit 1
-	}
-	tip_sha=$(git rev-parse HEAD)
-
-	detect_api_base
-
-	local push_remote="origin"
-
-	local push_success=false
-
-	# Title must be single line; description preserves newlines
-	pr_title="${pr_title//$'\n'/ }"
-	pr_title="${pr_title//$'\r'/ }"
-	pr_desc="${pr_desc//$'\r'/}"
-
-	# WI-sidot: scrub HERE, above the push_desc derivation, so the one scrub
-	# covers both copies of this text -- the `-o description=` push option and
-	# the REST PATCH that follows it. Scrubbing after the split would leave
-	# whichever copy was taken first unscrubbed, which is the class of bug that
-	# put a vendor session URL in a merged PR body in the first place.
-	local _desc_before="$pr_desc"
-	pr_title="$(bs_scrub_title "$pr_title" "$pr_title")"
-	pr_desc="$(bs_scrub_body "$pr_desc")"
-	bs_report_scrub "$_desc_before" "the PR body"
-
-	# The description as one line: what the push helper is given.
-	local push_desc="${pr_desc//$'\n'/\\n}"
-
-	local sha
-	while IFS= read -r line; do
-	  sha=$(echo "$line" | json_field "sha")
-	  # WI-buniz: an unresolvable sha (its branch was deleted) previously
-	  # surfaced here as git's raw "fatal: Not a valid object name" /
-	  # "Needed a single revision" — diagnose it and point at the remedy.
-	  if ! git cat-file -e "$sha" 2>/dev/null; then
-	    echo "❌ vPR commit $sha is UNRESOLVABLE (branch deleted?)."
-	    echo "   Run './scripts/auto-pr prune' to reconcile the queue, then re-flush."
-	    _autopr_state_final="failed_queue_unresolvable"
-	    exit 1
-	  fi
-	  if ! git merge-base --is-ancestor "$sha" HEAD; then
-	    echo "❌ Queue is not a linear stack; vPR commit $sha is not included in tip $tip_branch."
-	    _autopr_state_final="failed_queue_not_linear"
-	    exit 1
-	  fi
-	done <"$QUEUE_FILE"
-
-	# --- INV-rahib fix: create gate BEFORE push (same as do_pr) ---
-	echo "preparing" >"$REPO_ROOT/.git/PR_PENDING"
-	# (WI-miriz: trap _autopr_finalize is already installed at flush_queue's
-	# entry; it removes PR_PENDING on exit.  No replacement trap needed here.)
-
-	if _gate_msg=$(_autopr_sync_gate_held); then
-		echo "Error: $_gate_msg"
-		_autopr_state_final="failed_tracker_sync_pending"
-		exit 1
-	fi
-
-	# A plain push of the queue tip, then the pull request is opened through
-	# the API. When the remote cannot be reached the vPRs stay queued (the
-	# push_success check below says so and exits).
-	_gh_flush_rc=0
-	_autopr_github_push_create "$push_remote" "$tip_branch" "$base_branch" "$pr_title" "$push_desc" "$tip_sha" || _gh_flush_rc=$?
-	if [[ "$_gh_flush_rc" -eq 0 ]]; then
-		push_success=true
-	elif [[ "$_gh_flush_rc" -eq 2 ]]; then
-		# WI-buniz: the queue tip diverged from its remote branch. The
-		# vPRs stay queued (their content lives only here), but this is
-		# NOT the offline path — say so instead of "remote unavailable".
-		echo ""
-		echo "❌ Flush push rejected (non-fast-forward): the queue tip diverged"
-		echo "   from the remote branch. vPRs remain queued. Reconcile the remote"
-		echo "   branch (or prune if the content is already merged), then re-flush."
-		_autopr_state_final="flush_push_rejected"
-		exit 1
-	fi
-
-	if [[ "$push_success" != "true" ]]; then
-		echo ""
-		echo "❌ Remote still unavailable"
-		echo "   vPRs remain queued. Try again later with: ./scripts/auto-pr flush"
-		_autopr_state_final="failed_flush_remote_unavailable"
-		exit 1
-	fi
-
-	echo "---------------------------------------------------"
-	echo "🔍 Identifying Pull Request..."
-
-	local PR_NUM HEAD_SHA
-
-	# The push helper named the pull request it opened or reused.
-	PR_NUM="$FALLBACK_PR_NUM"
-
-	if [[ -n "$PR_NUM" ]]; then
-		HEAD_SHA="$tip_sha"
-	# Fallback: API search (if push output format changes)
-	else
-		sleep 2
-		if find_open_pr "branch" "$tip_branch"; then
-			PR_NUM="$FOUND_PR_NUM"
-			HEAD_SHA="$FOUND_PR_SHA"
-		elif find_open_pr "sha" "$tip_sha"; then
-			PR_NUM="$FOUND_PR_NUM"
-			HEAD_SHA="$FOUND_PR_SHA"
-		else
-			echo "❌ Could not find open PR for branch $tip_branch or commit $tip_sha"
-			_autopr_state_final="failed_pr_lookup"
-			exit 1
-		fi
-	fi
-
-	# Set the pull request's body with its real newlines
-	if [[ -n "$pr_desc" ]]; then
-		local json_body
-		json_body=$(python3 -c "import json,sys; print(json.dumps({'body': sys.stdin.read()}))" <<<"$pr_desc")
-		# forge-egress: scrubbed
-		api_patch "$API_BASE/pulls/$PR_NUM" "$json_body" || true
-	fi
-
-	# Update gate file with actual PR number (gate already created before push)
-	echo "$PR_NUM" >"$REPO_ROOT/.git/PR_PENDING"
-
-	# WI-miriz: record PR identity for the sentinel.
-	_autopr_state_pr_num="$PR_NUM"
-	_autopr_state_pr_url="$(pr_web_url "$PR_NUM")"
-
-	echo "✅ Created PR #$PR_NUM (contains $count vPRs)"
-	echo "🔗 $_autopr_state_pr_url"
-
-	# Test seam: stop after identification so the github flush arm is observable
-	# without a live CI poll (parallels do_pr's AUTO_PR_SIMULATE_GH_PUSH seam).
-	if [[ -n "${AUTO_PR_SIMULATE_GH_PUSH:-}" ]]; then
-		echo "✅ [test] flush identified PR #$PR_NUM"
-		rm -f "$REPO_ROOT/.git/PR_PENDING"
-		_autopr_state_final="test_gh_flush_ok"
-		exit 0
-	fi
-
-	# Poll CI
-	echo "---------------------------------------------------"
-	echo "⏳ Polling CI Status..."
-
-	if [[ -n "$CI_POLL_TIMEOUT" ]]; then
-		export CI_TIMEOUT_SECONDS="$CI_POLL_TIMEOUT"
-	fi
-
-	local poll_result=0
-	poll_ci "$HEAD_SHA" || poll_result=$?
-
-	# WI-ditav: default-deny. ci_verdict_permits_merge owns the decision; this
-	# site owns only the recovery text, which legitimately differs from the
-	# other call sites (flush resumes via `auto-pr flush`, not merge-pr).
-	if ! ci_verdict_permits_merge "$poll_result"; then
-		echo ""
-		case $poll_result in
-			3) echo "⚠️  CI was never dispatched. For flush, retry manually:"
-			   echo "  ./scripts/merge-pr $PR_NUM --wait-for-ci" ;;
-			1) echo "Fix the issues, amend commits, then run: ./scripts/auto-pr flush" ;;
-			*) echo "Recovery: ./scripts/merge-pr $PR_NUM --wait-for-ci" ;;
-		esac
-		_autopr_state_final="$CI_VERDICT_STATE"
-		exit "$poll_result"
-	fi
-
-	# WI-kidop: the verdict may have turned red while CI was polled.
-	if ! _scheduled_run_gate "$base_branch"; then
-		echo ""
-		echo "PR #$PR_NUM is open and its own CI passed; it is not merged."
-		echo "When the block lifts: ./scripts/merge-pr $PR_NUM"
-		_autopr_state_final="blocked_scheduled_red"
-		exit 1
-	fi
-
-	# Merge the pull request: a rebase merge, then a merge commit if GitHub
-	# refuses it; a squash with --squash.
-	echo "---------------------------------------------------"
-	echo "🔀 Merging PR #$PR_NUM..."
-
-	local squash_flag="false"
-	if [[ "$FORCE_SQUASH" == "true" ]]; then
-		squash_flag="--squash"
-	fi
-
-	if ! do_merge_guarded "$PR_NUM" "$pr_title" "$pr_desc" "$tip_sha" "$squash_flag"; then
-		echo ""
-		echo "Recovery: ./scripts/merge-pr $PR_NUM"
-		_autopr_state_final="failed_merge"
-		exit 1
-	fi
-
-	# WI-miriz: capture merged-state into the sentinel.  Trap stays
-	# installed; the natural exit fires it.  Cleanup below also rm's
-	# PR_PENDING explicitly (idempotent with the trap).
-	# A rebase merge gives the commits new ids, so tip_sha is not on dev after
-	# the merge: the merged tip is fetched for the sentinel and the discussion
-	# (as do_pr does).
-	local _merged_sha="$tip_sha"
-	git_net fetch origin "$base_branch" --quiet 2>/dev/null || true
-	_merged_sha="$(git rev-parse --verify "origin/$base_branch^{commit}" 2>/dev/null || echo "$tip_sha")"
-	_autopr_state_final="merged"
-	_autopr_state_merged_sha="$_merged_sha"
-
-	# --- INV-rahib: past this line the outcome is decided (see
-	# _autopr_post_merge). The flush path carries the same exposure as do_pr:
-	# its `git checkout "$base_branch"` below is bare, and it runs after the
-	# merge. ---
-
-	# WI-dofaz: surface any tracker-sync PR that existed before this
-	# flush run and is still open.  Best-effort warning only.
-	_autopr_post_merge _autopr_warn_orphan_tracker_sync_prs
-
-	# Cleanup, then (WI-mokak) the durable post-merge discussion entry on
-	# the --tracker-id item. WI-kifuh: in that order, so the record runs
-	# outside our own PR_PENDING gate.
-	echo "---------------------------------------------------"
-	echo "🧹 Cleaning up..."
-	_autopr_post_merge _autopr_finish_merged \
-		"$TRACKER_ID" "$PR_NUM" "$_merged_sha" _autopr_flush_cleanup "$base_branch"
-
-	echo ""
-	echo "✅ Flushed $count vPR(s) successfully!"
-	echo "   Queue cleared, local branches deleted."
-	exit 0
-}
-
-# ------------------------------------------------------------------
-# flush_queue's post-merge housekeeping, extracted so it can be run through
-# _autopr_post_merge as one unit (INV-rahib). Reads $QUEUE_FILE and
-# $REPO_ROOT; clears the queue, returns to the base branch and deletes the
-# vPR branches that just landed.
-# ------------------------------------------------------------------
-_autopr_flush_cleanup() {
-	local base_branch="$1"
-
-	rm -f "$REPO_ROOT/.git/PR_PENDING"
-
-	# Collect all vPR branches for deletion
-	local branches_to_delete=()
-	while IFS= read -r line; do
-		local branch
-		branch=$(echo "$line" | json_field "branch")
-		branches_to_delete+=("$branch")
-	done <"$QUEUE_FILE"
-
-	# Clear queue
-	rm -f "$QUEUE_FILE"
-
-	# Switch to base and pull
-	git checkout "$base_branch"
-	local flush_remote="origin"
-	git pull "$flush_remote" "$base_branch" || true
-
-	# Delete local branches
-	for branch in "${branches_to_delete[@]}"; do
-		git branch -D "$branch" 2>/dev/null || true
-	done
-}
-
-ensure_stacked_on_tip() {
-	local tip="$1"
-	local branch="$2"
-
-	# Already stacked
-	if git merge-base --is-ancestor "$tip" "$branch" 2>/dev/null; then
-		return 0
-	fi
-
-	# Require clean tree for a safe rebase
-	if ! git diff --quiet || ! git diff --cached --quiet; then
-		echo "❌ Working tree has uncommitted changes; cannot auto-stack onto queue tip."
-		echo "   Commit/stash changes, then rerun."
-		exit 1
-	fi
-
-	echo "🔧 Queue is non-empty; auto-stacking '$branch' onto queue tip '$tip'..."
-	if ! git rebase "$tip"; then
-		echo "❌ Auto-stack rebase failed."
-		echo "   Resolve conflicts, then run: git rebase --continue"
-		echo "   Or abort with: git rebase --abort"
-		exit 1
-	fi
-}
-
-# ------------------------------------------------------------------
-# Main PR workflow (push, poll, merge) - or queue if offline
+# Main PR workflow (push, poll, merge)
 # ------------------------------------------------------------------
 # Take tracker op logs out of the commit about to be pushed. $1 the branch the
 # pull request merges into, $2 what to call the push in the message.
@@ -2222,12 +1394,7 @@ do_pr() {
 		exit 1
 	fi
 
-	# Check if queue is non-empty
-	local queue_count_val tip
-	queue_count_val=$(queue_count)
-	if [[ "$queue_count_val" -gt 0 ]]; then
-		tip=$(queue_tip)
-	fi
+	_autopr_refuse_leftover_queue
 
 	detect_api_base
 	LOCAL_SHA="$(git rev-parse HEAD)"
@@ -2424,27 +1591,6 @@ do_pr() {
 		_autopr_gate_run
 	fi
 
-	# Check if queue is non-empty - if so, queue this too (maintain atomicity)
-	if [[ "$queue_count_val" -gt 0 && "$_target_trunk" == "false" ]]; then
-		echo ""
-		echo "📦 The queue holds $queue_count_val vPR(s) waiting for dev: left as they are."
-		echo "   This pull request goes into '$BASE_BRANCH' by itself."
-	elif [[ "$queue_count_val" -gt 0 ]]; then
-		echo ""
-		echo "📦 Queue already has $queue_count_val vPR(s) - adding to queue for atomic flush"
-
-		# Ensure this branch is stacked on the queue tip so flush is truly atomic
-		tip=$(queue_tip)
-		ensure_stacked_on_tip "$tip" "$BRANCH"
-
-		# Rebase can change HEAD, so refresh SHA before queueing
-		LOCAL_SHA="$(git rev-parse HEAD)"
-
-		queue_vpr "$BRANCH" "$BASE_BRANCH" "$TITLE" "$DESC" "$LOCAL_SHA"
-		_autopr_state_final="queued_vpr"
-		exit 0
-	fi
-
 	# Try to push directly
 	echo "---------------------------------------------------"
 	echo "📤 Pushing to GitHub..."
@@ -2453,10 +1599,10 @@ do_pr() {
 	if [[ "${AUTO_PR_SIMULATE_OUTAGE:-}" == "1" ]]; then
 		echo "⚠️  [SIMULATED OUTAGE] AUTO_PR_SIMULATE_OUTAGE=1"
 		echo ""
-		echo "❌ Remote unavailable (simulated)"
-		queue_vpr "$BRANCH" "$BASE_BRANCH" "$TITLE" "$DESC" "$LOCAL_SHA"
-		_autopr_state_final="queued_vpr"
-		exit 0
+		echo "❌ Remote unavailable (simulated). Nothing was pushed and nothing is queued:"
+		echo "   the commits are on the local branch $BRANCH. Run auto-pr again when the remote answers."
+		_autopr_state_final="failed_remote_unavailable"
+		exit 1
 	fi
 
 	# Test hook for the already-merged path: no push is made, and the run
@@ -2521,7 +1667,8 @@ do_pr() {
 
 	# A plain branch push, then the pull request is opened (or an open one
 	# reused) through the API: a push to GitHub opens none. The helper says
-	# which pull request it is. A failure to reach the remote queues a vPR.
+	# which pull request it is. A failure to push or to open it ends the run:
+	# nothing is queued, and the commits stay on the local branch.
 	if _autopr_github_push_create "$push_remote" "$BRANCH" "$BASE_BRANCH" "$TITLE" "$PUSH_DESC" "$LOCAL_SHA"; then
 		PR_NUM="$FALLBACK_PR_NUM"
 		HEAD_SHA="$LOCAL_SHA"
@@ -2534,19 +1681,19 @@ do_pr() {
 	else
 		_gh_push_rc=$?
 		if [[ "$_gh_push_rc" -eq 2 ]]; then
-			# WI-buniz: rejection with a diverged remote branch — the
-			# remote is reachable, so queueing would mint a phantom
-			# duplicate of a branch that already exists there.
+			# WI-buniz: rejection with a diverged remote branch: the
+			# remote is reachable, and this is said as what it is.
 			echo ""
-			echo "❌ Push rejected (remote branch diverged) — NOT queueing a vPR."
+			echo "❌ Push rejected (remote branch diverged)."
 			_autopr_state_final="push_rejected_diverged"
 			exit 1
 		fi
 		echo ""
-		echo "❌ GitHub push/PR-create failed — queueing vPR"
-		queue_vpr "$BRANCH" "$BASE_BRANCH" "$TITLE" "$DESC" "$LOCAL_SHA"
-		_autopr_state_final="queued_vpr"
-		exit 0
+		echo "❌ GitHub push/PR-create failed. Nothing is queued: the commits are on the local"
+		echo "   branch $BRANCH. Run auto-pr again when GitHub answers."
+		rm -f "$REPO_ROOT/.git/PR_PENDING"
+		_autopr_state_final="failed_remote_unavailable"
+		exit 1
 	fi
 
 	echo "---------------------------------------------------"
@@ -3124,31 +2271,30 @@ gov_cleanup() {
 }
 
 case "${1:-}" in
-list | queue)
-	list_queue
-	;;
-flush)
-	flush_queue
-	;;
-status)
-	show_status
-	;;
-prune)
-	prune_queue
+list | queue | flush | status | prune)
+	# The offline queue's commands. They are refused by name: left to the
+	# default, the word would be taken for a pull request's title.
+	echo "❌ auto-pr $1: auto-pr no longer has an offline queue, so there is nothing to $1."
+	echo "   A run that cannot reach its remote fails, and its commits stay on the local branch."
+	if [[ -s "$REPO_ROOT/.git/PR_QUEUE" ]]; then
+		echo "   .git/PR_QUEUE is still here from an older auto-pr: run ./scripts/auto-pr on a"
+		echo "   feature branch to be told which branches it names and what to do with them."
+	fi
+	exit 1
 	;;
 gov-cleanup)
 	shift
 	gov_cleanup "$@"
 	;;
 wait)
-	# Introspection, like `status` and `list`: it installs no traps and
+	# Introspection: it installs no traps and
 	# writes no ledger row, because it is not an invocation that could
 	# merge anything. The row belongs to the watcher it is waiting on.
 	shift
 	do_wait "${1:-300}"
 	;;
 help | --help | -h)
-	echo "auto-pr: Push PRs with offline resilience via vPR queue"
+	echo "auto-pr: Push a branch, wait for its tests, merge it"
 	echo ""
 	echo "Usage: auto-pr [options] [command] [args]"
 	echo ""
@@ -3173,18 +2319,14 @@ help | --help | -h)
 	echo ""
 	echo "Commands:"
 	echo "  (default)       Push branch as PR (merged by GitHub's rebase merge by default)"
-	echo "  list            Show queued vPRs (annotates stale entries)"
-	echo "  flush           Push all vPRs as single atomic PR"
-	echo "  status          Show queue status and recommended next steps"
-	echo "  prune           Remove stale vPRs (commit already in origin/<base>)"
 	echo "  gov-cleanup N   After human merges PR N via web UI, clean up local state"
 	echo "  wait [SECS]     Block on the --detach watcher for up to SECS (default 300)."
 	echo "                  Exit 0 = watcher finished, 2 = still working (call again),"
 	echo "                  1 = no watcher, or it vanished mid-poll."
 	echo ""
 	echo "Exit codes:"
-	echo "  0  Success (merged or vPR queued)"
-	echo "  1  Failure (CI failed, merge rejected, auth error)"
+	echo "  0  Success (merged)"
+	echo "  1  Failure (CI failed, merge rejected, auth error, remote not reached)"
 	echo "  2  Timeout (CI still pending after deadline)"
 	echo ""
 	echo "Merge Strategy:"
@@ -3226,18 +2368,13 @@ help | --help | -h)
 	echo "  HG_GIT_NET_TIMEOUT      Seconds one fetch made to look at the remote may take"
 	echo "                          (default: 30). A fetch that gets no answer ends there."
 	echo "  HG_CI_NETWORK           Set to none when the run has no network: those fetches"
-	echo "                          are then not tried. list and status say their view may"
-	echo "                          be out of date, and prune keeps what it could not check."
+	echo "                          are then not tried."
 	echo "  AUTO_PR_SIMULATE_OUTAGE Set to 1 to simulate remote outage (for testing)"
 	echo ""
-	echo "vPR (Virtual PR) Workflow:"
-	echo "  When remote is unavailable, changes are queued as vPRs."
-	echo "  Multiple vPRs form a linear chain (each branches from previous)."
-	echo "  Flush pushes the entire chain as ONE atomic PR."
-	echo ""
-	echo "  1. Work normally: auto-pr queues if offline"
-	echo "  2. For additional changes: git checkout -b <new> \$(auto-pr status | grep tip)"
-	echo "  3. When remote is back: auto-pr flush"
+	echo "Nothing is queued:"
+	echo "  A run that cannot reach its remote fails, and its commits stay on the local"
+	echo "  branch for the next run. (The offline queue, .git/PR_QUEUE, is gone. A queue"
+	echo "  file an older auto-pr left is refused, with the branches it names.)"
 	;;
 *)
 	do_pr "$@"

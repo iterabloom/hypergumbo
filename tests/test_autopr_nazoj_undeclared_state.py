@@ -10,9 +10,9 @@ nonzero is the sibling class, handled by the post-merge boundary.)
 Two mechanisms produce it, and they need different instruments:
 
 **Deliberate exits that do not declare.** An ``exit`` in an action function
-(``do_pr``, ``flush_queue``, ...) reached with the state still unset — e.g. a
-branch-ownership guard, a re-push failure inside stuck-CI recovery, a vPR
-queue check. These are static and enumerable, so
+(``do_pr``, ``gov_cleanup``, ...) reached with the state still unset — e.g. a
+branch-ownership guard, a re-push failure inside stuck-CI recovery. These are
+static and enumerable, so
 ``test_no_action_path_exit_leaves_the_state_undeclared`` enumerates them. It
 is deliberately a *dominance* analysis rather than "is there an assignment
 somewhere earlier in the function": a declaration in the
@@ -81,7 +81,7 @@ def test_errtrace_is_enabled_in_production() -> None:
     assert re.match(r"^set -[a-zA-Z]*E", flags), (
         f"auto-pr runs under `{flags}`, which lacks errtrace (-E); the ERR trap "
         f"that attributes an undeclared abort to its source line will never "
-        f"fire inside do_pr/flush_queue, and every abort_site will be null"
+        f"fire inside do_pr, and every abort_site will be null"
     )
     for required in ("e", "u"):
         assert re.match(rf"^set -[a-zA-Z]*{required}", flags), (
@@ -93,7 +93,7 @@ def test_errtrace_is_enabled_in_production() -> None:
 # Static: no deliberate exit may leave the state undeclared
 # ---------------------------------------------------------------------------
 
-ACTION_FUNCS = ("do_pr", "flush_queue", "gov_cleanup", "_autopr_handle_already_merged")
+ACTION_FUNCS = ("do_pr", "gov_cleanup", "_autopr_handle_already_merged")
 
 
 def _indent(line: str) -> int:

@@ -2,8 +2,8 @@
 """auto-pr refuses to run from a linked worktree, before it writes anything.
 
 Every file auto-pr keeps -- ``.git/PR_PENDING``, the detached watcher's
-handle and log, ``AUTOPR_LAST_RESULT.json``, the history ledger, the vPR
-queue -- is spelled ``$REPO_ROOT/.git/<name>``, with ``REPO_ROOT`` from
+handle and log, ``AUTOPR_LAST_RESULT.json``, the history ledger
+-- is spelled ``$REPO_ROOT/.git/<name>``, with ``REPO_ROOT`` from
 ``git rev-parse --show-toplevel``. In a linked worktree ``.git`` is a FILE
 pointing at the real git dir, so every one of those writes fails, and the
 PR_PENDING gate other runs rely on is never set. The rule "auto-pr only from

@@ -233,7 +233,6 @@ def test_auto_pr_rebases_no_branch_that_holds_a_merge_commit() -> None:
 
 def test_auto_pr_stops_before_the_ci_poll_for_a_target_outside_the_trunk() -> None:
     body = _body(AUTO_PR)
-    # In do_pr (the queue-flush path, earlier in the file, polls too).
     do_pr = body[body.index("\ndo_pr() {"):]
     stop = do_pr.index("_autopr_finish_outside_trunk ")
     poll = do_pr.index('echo "⏳ Polling CI Status..."')
@@ -297,7 +296,7 @@ def test_a_run_into_dev_says_nothing_new(tmp_path: Path) -> None:
     assert "no CI" not in out
 
 
-# ── the rest of the tooling: the queue, merge-pr, the cleanup, tracker data ──
+# ── the rest of the tooling: merge-pr, the cleanup, tracker data ──
 
 _OPS = ".agent/tracker-workspace/.ops/.WI-a.ops"
 
@@ -407,9 +406,10 @@ def test_tracker_data_a_merge_brought_in_stays_in_the_merge(
     assert _git(repo, "show", f"HEAD:{_OPS}") == "1\n2"
 
 
-def test_both_exclusion_sites_use_the_one_function() -> None:
+def test_the_exclusion_is_made_by_the_one_function() -> None:
     body = _body(AUTO_PR)
-    assert body.count('_autopr_exclude_tracker_ops "') >= 2
+    assert body.count('_autopr_exclude_tracker_ops "') == 1
+    assert body.count("_autopr_exclude_tracker_ops() {") == 1
     # With its trailing slash this pathspec matches no file, so a site that
     # used it would exclude nothing.
     assert "'.agent/tracker*/.ops/'" not in body
@@ -452,7 +452,9 @@ def test_the_cleanup_after_a_merge_into_dev_checks_dev_out_as_before(
     assert "work" not in _git(repo, "branch", "--format=%(refname:short)").split()
 
 
-def test_a_pull_request_into_another_branch_is_never_queued(tmp_path: Path) -> None:
+def test_a_pull_request_into_another_branch_that_cannot_be_pushed_fails_as_any_does(
+        tmp_path: Path) -> None:
+    """Nothing is queued for any target (auto-pr has no queue)."""
     repo = fake_repo(tmp_path, "https://github.com/test/repo.git", branch="feature")
     done, _ = run_script(
         AUTO_PR, repo, ("--foreground", "--title", "fix: x", "--description", "y"),
@@ -462,48 +464,28 @@ def test_a_pull_request_into_another_branch_is_never_queued(tmp_path: Path) -> N
         bindir=bindir_with_fakes(tmp_path),
     )
     assert done.returncode == 1, done.stdout + done.stderr
-    assert "not queued" in done.stdout
+    assert "nothing is queued" in done.stdout
     assert not (repo / ".git" / "PR_QUEUE").exists()
     result = json.loads((repo / ".git" / "AUTOPR_LAST_RESULT.json").read_text())
-    assert result["final_state"] == "failed_not_queued_outside_trunk"
+    assert result["final_state"] == "failed_remote_unavailable"
 
 
-def test_a_queue_waiting_for_dev_is_left_alone_by_a_run_into_another_branch(
-    tmp_path: Path,
-) -> None:
+def test_a_queue_file_left_by_an_older_auto_pr_stops_a_run_into_another_branch_too(
+        tmp_path: Path) -> None:
     repo = fake_repo(tmp_path, "https://github.com/test/repo.git", branch="feature")
     entry = {"vpr": 1, "branch": "earlier", "base": "dev", "title": "t", "desc": "d",
              "sha": "0" * 40, "ts": "2026-01-01T00:00:00+00:00"}
     queue = repo / ".git" / "PR_QUEUE"
     queue.write_text(json.dumps(entry) + "\n")
     before = queue.read_text()
-    out = _run_auto_pr_in(repo, tmp_path, BASE_BRANCH="team/feat/long-lived")
-    assert "github push identified PR #7777" in out
-    assert queue.read_text() == before
-
-
-def _run_auto_pr_in(repo: Path, tmp_path: Path, **env: str) -> str:
-    done, _ = run_script(
-        AUTO_PR, repo, ("--foreground", "--title", "fix: x", "--description", "y"),
-        fixtures=_FIXTURES, env=dict(_BASE_ENV, **env),
-        bindir=bindir_with_fakes(tmp_path),
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    return done.stdout
-
-
-def test_a_queue_for_another_branch_is_not_flushed(tmp_path: Path) -> None:
-    repo = fake_repo(tmp_path, "https://github.com/test/repo.git", branch="feature")
-    head = _git(repo, "rev-parse", "HEAD")
-    entry = {"vpr": 1, "branch": "feature", "base": "team/feat/long-lived",
-             "title": "t", "desc": "d", "sha": head, "ts": "2026-01-01T00:00:00+00:00"}
-    (repo / ".git" / "PR_QUEUE").write_text(json.dumps(entry) + "\n")
     done, logs = run_script(
-        AUTO_PR, repo, ("flush",), fixtures=_FIXTURES, env=dict(_BASE_ENV),
+        AUTO_PR, repo, ("--foreground", "--title", "fix: x", "--description", "y"),
+        fixtures=_FIXTURES, env=dict(_BASE_ENV, BASE_BRANCH="team/feat/long-lived"),
         bindir=bindir_with_fakes(tmp_path),
     )
     assert done.returncode == 1, done.stdout + done.stderr
-    assert "is not dev or main" in done.stdout
+    assert "Check out its last branch (earlier)" in done.stdout
+    assert queue.read_text() == before
     assert not [c for c in calls(logs["curl"]) if c["method"] == "POST"]
 
 

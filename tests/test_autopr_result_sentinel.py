@@ -6,12 +6,12 @@ Background
 A backgrounded ``auto-pr`` invocation can complete end-to-end — push, CI
 poll, merge, branch cleanup — while the orchestrating agent's background
 mechanism captures zero bytes of stdout. From the agent's perspective the
-run never happened, so it would run ``auto-pr`` again, hit "commit is the
-same as the old commit" rejections, and queue a stale vPR.
+run never happened, so it would run ``auto-pr`` again and hit "commit is the
+same as the old commit" rejections.
 
 So ``auto-pr`` writes a final-state marker file at
 ``.git/AUTOPR_LAST_RESULT.json`` on every exit from an action subcommand
-(``do_pr``, ``flush_queue``, ``gov_cleanup``). External observers — and
+(``do_pr``, ``gov_cleanup``). External observers — and
 the agent that backgrounded the script — check this file to discover
 whether the run succeeded, without depending on captured stdout.
 
@@ -20,8 +20,9 @@ Strategy
 ``auto-pr`` is a bash script. The relevant sentinel paths are:
 
   - ``do_pr`` exits before any network call: branch check, auth check
-  - ``do_pr`` queues a vPR via ``AUTO_PR_SIMULATE_OUTAGE=1``
-  - ``flush_queue`` empty / auth error
+  - ``do_pr`` fails on a remote that does not answer
+    (``AUTO_PR_SIMULATE_OUTAGE=1``), and refuses a queue file an older
+    auto-pr left
   - ``gov_cleanup`` is exercised indirectly via the auth-error path
 
 These paths require zero forge interaction, so we don't need a full
@@ -206,69 +207,10 @@ class TestDoPrSentinel:
         assert result.returncode == 1
         assert _read_sentinel(sentinel)["final_state"] == "auth_error"
 
-    def test_simulated_outage_queues_vpr(self, tmp_path: Path) -> None:
-        """AUTO_PR_SIMULATE_OUTAGE=1 from a feature branch queues a vPR
-        and writes final_state=queued_vpr with exit_code 0."""
-        fake = _init_fake_repo(tmp_path, branch="feature")
-        sentinel = tmp_path / "sentinel.json"
-        result = _run_autopr(
-            fake, sentinel=sentinel,
-            extra_env={
-                "HG_GITHUB_TOKEN": "t",
-                "AUTO_PR_SIMULATE_OUTAGE": "1",
-                # Skip the smart-test manifest regen — the fake repo
-                # has no hypergumbo install and we don't need a real
-                # manifest to exercise the simulated-outage exit path.
-                "AUTO_PR_SKIP_MANIFEST": "1",
-            },
-        )
-        # Exit code 0 because vPR queueing is a successful "offline" path
-        assert result.returncode == 0, result.stdout + result.stderr
-        payload = _read_sentinel(sentinel)
-        _assert_schema(payload)
-        assert payload["final_state"] == "queued_vpr"
-        assert payload["exit_code"] == 0
-        assert payload["pr_number"] is None
-        assert payload["merged_sha"] is None
-        # vPR queue file should also exist
-        assert (fake / ".git" / "PR_QUEUE").exists()
-
 
 # ---------------------------------------------------------------------------
 # flush_queue exit paths
 # ---------------------------------------------------------------------------
-
-
-class TestFlushQueueSentinel:
-    """flush_queue writes a sentinel on every exit path."""
-
-    def test_empty_queue_noop(self, tmp_path: Path) -> None:
-        """Flushing an empty queue exits 0 with noop_empty_queue."""
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        sentinel = tmp_path / "sentinel.json"
-        result = _run_autopr(
-            fake, "flush", sentinel=sentinel,
-            # No credential needed: the empty-queue check comes before auth.
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        payload = _read_sentinel(sentinel)
-        _assert_schema(payload)
-        assert payload["final_state"] == "noop_empty_queue"
-
-    def test_auth_error(self, tmp_path: Path) -> None:
-        """Flushing a non-empty queue without a token exits 1 auth_error."""
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        # Seed a fake vPR so the auth check actually runs.
-        (fake / ".git" / "PR_QUEUE").write_text(
-            '{"vpr":1,"branch":"feat/x","base":"dev",'
-            '"title":"x","desc":"","sha":"abc","ts":"2026-01-01T00:00:00Z"}\n'
-        )
-        sentinel = tmp_path / "sentinel.json"
-        result = _run_autopr(fake, "flush", sentinel=sentinel)
-        assert result.returncode == 1
-        payload = _read_sentinel(sentinel)
-        _assert_schema(payload)
-        assert payload["final_state"] == "auth_error"
 
 
 # ---------------------------------------------------------------------------
@@ -276,9 +218,90 @@ class TestFlushQueueSentinel:
 # ---------------------------------------------------------------------------
 
 
+class TestNothingIsQueued:
+    """auto-pr had an offline queue (``.git/PR_QUEUE``) that kept a pull request for
+    later when the remote did not answer. It has none now: such a run fails, and a
+    queue file an older auto-pr left is refused with what to do about it."""
+
+    OUTAGE = {"HG_GITHUB_TOKEN": "t", "AUTO_PR_SIMULATE_OUTAGE": "1",
+              # The fake repo has no hypergumbo install, and no manifest is needed.
+              "AUTO_PR_SKIP_MANIFEST": "1"}
+
+    def test_a_remote_that_does_not_answer_fails_the_run_and_queues_nothing(
+            self, tmp_path: Path) -> None:
+        fake = _init_fake_repo(tmp_path, branch="feature")
+        sentinel = tmp_path / "sentinel.json"
+        result = _run_autopr(fake, sentinel=sentinel, extra_env=self.OUTAGE)
+        assert result.returncode == 1, result.stdout + result.stderr
+        payload = _read_sentinel(sentinel)
+        _assert_schema(payload)
+        assert payload["final_state"] == "failed_remote_unavailable"
+        assert payload["exit_code"] == 1
+        assert payload["pr_number"] is None and payload["merged_sha"] is None
+        assert "nothing is queued" in result.stdout
+        assert "the commits are on the local branch feature" in result.stdout
+        assert not (fake / ".git" / "PR_QUEUE").exists()
+        assert not (fake / ".git" / "PR_PENDING").exists()
+
+    def test_a_queue_file_an_older_auto_pr_left_is_refused_with_its_branches(
+            self, tmp_path: Path) -> None:
+        fake = _init_fake_repo(tmp_path, branch="feature")
+        left = ('{"vpr": 1, "branch": "someone/feat/first", "base": "dev", "sha": "a"}\n'
+                '{"vpr": 2, "branch": "someone/feat/second", "base": "dev", "sha": "b"}\n')
+        (fake / ".git" / "PR_QUEUE").write_text(left)
+        sentinel = tmp_path / "sentinel.json"
+        result = _run_autopr(fake, sentinel=sentinel, extra_env=self.OUTAGE)
+        out = result.stdout + result.stderr
+        assert result.returncode == 1, out
+        assert _read_sentinel(sentinel)["final_state"] == "failed_queue_left_over"
+        assert ".git/PR_QUEUE holds 2 record(s)" in out
+        assert "     someone/feat/first\n     someone/feat/second\n" in out
+        assert "Check out its last branch (someone/feat/second)" in out
+        assert "Remote unavailable" not in out, "refused before anything is tried"
+        assert (fake / ".git" / "PR_QUEUE").read_text() == left, "the file is the person's to delete"
+        assert not (fake / ".git" / "PR_PENDING").exists()
+
+    def test_a_record_that_names_no_branch_is_still_counted_and_said(self, tmp_path: Path) -> None:
+        fake = _init_fake_repo(tmp_path, branch="feature")
+        (fake / ".git" / "PR_QUEUE").write_text('not json\n{"vpr": 2, "branch": "q-2"}')
+        result = _run_autopr(fake, sentinel=tmp_path / "s.json", extra_env=self.OUTAGE)
+        out = result.stdout + result.stderr
+        assert result.returncode == 1 and "(a record with no branch name)" in out, out
+        assert "Check out its last branch (q-2)" in out
+
+    def test_an_empty_queue_file_is_no_queue(self, tmp_path: Path) -> None:
+        fake = _init_fake_repo(tmp_path, branch="feature")
+        (fake / ".git" / "PR_QUEUE").write_text("")
+        sentinel = tmp_path / "sentinel.json"
+        _run_autopr(fake, sentinel=sentinel, extra_env=self.OUTAGE)
+        assert _read_sentinel(sentinel)["final_state"] == "failed_remote_unavailable"
+
+
 class TestNonActionSubcommands:
-    """list/status/help do not perform an auto-pr action and must not
-    fabricate a stale sentinel that overrides a prior real run."""
+    """help performs no auto-pr action, and neither does a command word of the
+    offline queue auto-pr no longer has: neither may fabricate a sentinel that
+    overrides a prior real run."""
+
+    @pytest.mark.parametrize("word", ["list", "queue", "flush", "status", "prune"])
+    def test_a_command_word_of_the_old_queue_is_refused_and_writes_no_sentinel(
+            self, tmp_path: Path, word: str) -> None:
+        """Refused by name: left to the default, the word would be a pull request's
+        title."""
+        fake = _init_fake_repo(tmp_path, branch="feature")
+        sentinel = tmp_path / "sentinel.json"
+        result = _run_autopr(fake, word, sentinel=sentinel,
+                             extra_env={"HG_GITHUB_TOKEN": "t", "AUTO_PR_SKIP_MANIFEST": "1"})
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"auto-pr {word}: auto-pr no longer has an offline queue" in result.stdout
+        assert not sentinel.exists()
+        assert not (fake / ".git" / "PR_PENDING").exists()
+
+    def test_and_it_says_so_when_a_queue_file_is_still_there(self, tmp_path: Path) -> None:
+        fake = _init_fake_repo(tmp_path, branch="feature")
+        (fake / ".git" / "PR_QUEUE").write_text('{"vpr": 1, "branch": "q-1"}\n')
+        result = _run_autopr(fake, "flush", sentinel=tmp_path / "sentinel.json")
+        assert result.returncode == 1 and ".git/PR_QUEUE is still here" in result.stdout
+        assert (fake / ".git" / "PR_QUEUE").exists()
 
     @pytest.mark.parametrize("sub", ["help", "--help", "-h"])
     def test_help_does_not_write_sentinel(
@@ -293,20 +316,6 @@ class TestNonActionSubcommands:
             "help must not write a sentinel — it would clobber the "
             "previous real run's result"
         )
-
-    def test_list_empty_does_not_write_sentinel(self, tmp_path: Path) -> None:
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        sentinel = tmp_path / "sentinel.json"
-        result = _run_autopr(fake, "list", sentinel=sentinel)
-        assert result.returncode == 0
-        assert not sentinel.exists()
-
-    def test_status_does_not_write_sentinel(self, tmp_path: Path) -> None:
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        sentinel = tmp_path / "sentinel.json"
-        result = _run_autopr(fake, "status", sentinel=sentinel)
-        assert result.returncode == 0
-        assert not sentinel.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -323,17 +332,15 @@ class TestSentinelOverwrite:
         sentinel = tmp_path / "sentinel.json"
 
         # First run: protected branch failure
-        _run_autopr(
-            fake, sentinel=sentinel,
-            extra_env={"HG_GITHUB_TOKEN": "t"},
-        )
+        _run_autopr(fake, sentinel=sentinel, extra_env={"HG_GITHUB_TOKEN": "t"})
         first = _read_sentinel(sentinel)
         assert first["final_state"] == "failed_protected_branch"
 
-        # Second run: empty-queue flush (different terminal state)
-        _run_autopr(fake, "flush", sentinel=sentinel)
+        # Second run, from a feature branch: no credential (a different state)
+        subprocess.run(["git", "checkout", "-q", "-b", "feature"], cwd=fake, check=True)
+        _run_autopr(fake, sentinel=sentinel, extra_env={"AUTO_PR_SKIP_MANIFEST": "1"})
         second = _read_sentinel(sentinel)
-        assert second["final_state"] == "noop_empty_queue"
+        assert second["final_state"] == "auth_error"
         # Timestamps differ — second is at least as recent as first.
         assert second["timestamp"] >= first["timestamp"]
 
@@ -454,203 +461,6 @@ class TestAlreadyMergedDetection:
         payload = _read_sentinel(sentinel)
         # Auth error fires first — already-merged path never runs.
         assert payload["final_state"] == "auth_error"
-
-
-# ---------------------------------------------------------------------------
-# WI-kugob: vPR queue reconciliation against forge (local check)
-# ---------------------------------------------------------------------------
-
-
-def _seed_vpr(
-    fake: Path, vpr: int, branch: str, sha: str,
-    base: str = "dev", title: str = "test work",
-) -> None:
-    """Append a vPR JSON line to .git/PR_QUEUE."""
-    line = (
-        '{"vpr":' + str(vpr) +
-        ',"branch":"' + branch +
-        '","base":"' + base +
-        '","title":"' + title +
-        '","desc":"","sha":"' + sha +
-        '","ts":"2026-01-01T00:00:00Z"}\n'
-    )
-    queue_file = fake / ".git" / "PR_QUEUE"
-    with queue_file.open("a") as f:
-        f.write(line)
-
-
-def _git_sha(fake: Path, ref: str = "HEAD") -> str:
-    return subprocess.run(
-        ["git", "rev-parse", ref],
-        cwd=str(fake), check=True, capture_output=True, text=True,
-    ).stdout.strip()
-
-
-def _wire_local_origin(fake: Path) -> None:
-    """Point origin at the fake repo itself so 'fetch origin dev'
-    is a no-op against the local refs."""
-    subprocess.run(
-        ["git", "remote", "set-url", "origin", str(fake)],
-        cwd=str(fake), check=True, capture_output=True,
-    )
-    subprocess.run(
-        ["git", "branch", "-f", "origin/dev", "dev"],
-        cwd=str(fake), check=True, capture_output=True,
-    )
-
-
-class TestVprQueueReconciliation:
-    """auto-pr list/status/prune must distinguish stale vs. live vPRs.
-
-    A vPR is "stale" iff its commit is reachable from origin/<base> —
-    i.e., the work is already in dev and queueing it again was a
-    silent-success blip.  All checks are local (no forge API call),
-    so the tests just need a fake repo with a wired-up origin.
-    """
-
-    def test_list_clean_queue_has_no_stale_warning(
-        self, tmp_path: Path,
-    ) -> None:
-        """Live-only queue: list reports normally, no warnings."""
-        fake = _init_fake_repo(tmp_path, branch="feature")
-        _wire_local_origin(fake)
-        # Add a commit on feature that is NOT in dev — that vPR is live.
-        subprocess.run(
-            ["git", "commit", "--allow-empty", "-m", "feature work"],
-            cwd=str(fake), check=True, capture_output=True,
-        )
-        live_sha = _git_sha(fake)
-        _seed_vpr(fake, 1, "feature", live_sha)
-
-        result = _run_autopr(fake, "list")
-        assert result.returncode == 0
-        assert "STALE" not in result.stdout
-        assert "appear stale" not in result.stdout
-        assert "Prune stale" not in result.stdout
-
-    def test_list_stale_queue_emits_warning(self, tmp_path: Path) -> None:
-        """Stale queue: list annotates the entry and recommends prune."""
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        _wire_local_origin(fake)
-        # Seed a vPR whose SHA == current dev HEAD → stale
-        dev_sha = _git_sha(fake)
-        _seed_vpr(fake, 1, "merged-feature", dev_sha)
-
-        result = _run_autopr(fake, "list")
-        assert result.returncode == 0
-        assert "STALE" in result.stdout
-        assert "appear stale" in result.stdout
-        assert "Prune stale" in result.stdout
-        assert "auto-pr prune" in result.stdout
-
-    def test_status_mixed_queue_shows_split_count(
-        self, tmp_path: Path,
-    ) -> None:
-        """status reports `(N live, M stale)` for mixed queues."""
-        fake = _init_fake_repo(tmp_path, branch="feature")
-        _wire_local_origin(fake)
-        # Add a feature commit (live)
-        subprocess.run(
-            ["git", "commit", "--allow-empty", "-m", "live work"],
-            cwd=str(fake), check=True, capture_output=True,
-        )
-        live_sha = _git_sha(fake)
-        # And a SHA that IS in dev (stale)
-        dev_sha = _git_sha(fake, "dev")
-        _seed_vpr(fake, 1, "live-feature", live_sha)
-        _seed_vpr(fake, 2, "merged-feature", dev_sha)
-
-        result = _run_autopr(fake, "status")
-        assert result.returncode == 0
-        assert "(1 live, 1 stale)" in result.stdout
-        assert "Prune stale" in result.stdout
-
-    def test_status_all_stale_shows_degraded_message(
-        self, tmp_path: Path,
-    ) -> None:
-        """All-stale queue: status flags it explicitly."""
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        _wire_local_origin(fake)
-        dev_sha = _git_sha(fake)
-        _seed_vpr(fake, 1, "merged-a", dev_sha)
-        _seed_vpr(fake, 2, "merged-b", dev_sha)
-
-        result = _run_autopr(fake, "status")
-        assert result.returncode == 0
-        assert "ALL appear stale" in result.stdout
-
-    def test_prune_removes_only_stale_entries(
-        self, tmp_path: Path,
-    ) -> None:
-        """prune deletes stale entries; live ones survive."""
-        fake = _init_fake_repo(tmp_path, branch="feature")
-        _wire_local_origin(fake)
-        subprocess.run(
-            ["git", "commit", "--allow-empty", "-m", "live work"],
-            cwd=str(fake), check=True, capture_output=True,
-        )
-        live_sha = _git_sha(fake)
-        dev_sha = _git_sha(fake, "dev")
-        _seed_vpr(fake, 1, "merged-a", dev_sha)
-        _seed_vpr(fake, 2, "live-b", live_sha)
-        _seed_vpr(fake, 3, "merged-c", dev_sha)
-
-        result = _run_autopr(fake, "prune")
-        assert result.returncode == 0
-        assert "Pruned 2 entries" in result.stdout
-        # Verify the queue file now contains only the live entry.
-        queue_lines = (
-            (fake / ".git" / "PR_QUEUE").read_text().splitlines()
-        )
-        assert len(queue_lines) == 1
-        assert "live-b" in queue_lines[0]
-
-    def test_prune_clean_queue_is_noop(self, tmp_path: Path) -> None:
-        """prune against a queue with no stale entries reports clean."""
-        fake = _init_fake_repo(tmp_path, branch="feature")
-        _wire_local_origin(fake)
-        subprocess.run(
-            ["git", "commit", "--allow-empty", "-m", "live work"],
-            cwd=str(fake), check=True, capture_output=True,
-        )
-        live_sha = _git_sha(fake)
-        _seed_vpr(fake, 1, "live-feature", live_sha)
-
-        result = _run_autopr(fake, "prune")
-        assert result.returncode == 0
-        assert "Queue clean" in result.stdout
-        # Queue file unchanged
-        assert (fake / ".git" / "PR_QUEUE").exists()
-
-    def test_prune_empty_queue(self, tmp_path: Path) -> None:
-        """prune against a non-existent queue is a no-op."""
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        result = _run_autopr(fake, "prune")
-        assert result.returncode == 0
-        assert "nothing to prune" in result.stdout
-
-    def test_prune_all_stale_removes_queue_file(
-        self, tmp_path: Path,
-    ) -> None:
-        """prune against an all-stale queue removes the file entirely."""
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        _wire_local_origin(fake)
-        dev_sha = _git_sha(fake)
-        _seed_vpr(fake, 1, "merged-a", dev_sha)
-        _seed_vpr(fake, 2, "merged-b", dev_sha)
-
-        result = _run_autopr(fake, "prune")
-        assert result.returncode == 0
-        assert "queue is now empty" in result.stdout
-        assert not (fake / ".git" / "PR_QUEUE").exists()
-
-    def test_prune_does_not_write_sentinel(self, tmp_path: Path) -> None:
-        """prune is a query/maintenance subcommand — no sentinel."""
-        fake = _init_fake_repo(tmp_path, branch="dev")
-        sentinel = tmp_path / "sentinel.json"
-        result = _run_autopr(fake, "prune", sentinel=sentinel)
-        assert result.returncode == 0
-        assert not sentinel.exists()
 
 
 # ---------------------------------------------------------------------------

@@ -161,7 +161,7 @@ def test_the_detached_child_declares_foreground_for_itself() -> None:
     inside a log nobody reads.
 
     It must be PREPENDED: the flag loop breaks at the first non-flag, so a
-    trailing `--foreground` after a subcommand like `flush` is never parsed.
+    trailing `--foreground` after a subcommand like `gov-cleanup` is never parsed.
     """
     text = AUTO_PR.read_text(encoding="utf-8")
     start = text.index("_autopr_detach_and_exit() {")

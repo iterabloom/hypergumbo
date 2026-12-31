@@ -435,7 +435,7 @@ class TestRefusedBeforeAnyPush:
         assert done.returncode == 1 and gate.state() == "failed_gate_target"
         self._nothing_happened(gate, tip)
 
-    def test_a_queue_of_vprs_is_not_added_to_and_the_run_says_how_to_deliver_it(
+    def test_a_queue_file_an_older_auto_pr_left_stops_the_run_which_says_how_to_deliver_it(
             self, gate: Gate) -> None:
         tip = gate.change(CODE)
         queue = gate.agent.path / ".git" / "PR_QUEUE"
@@ -443,8 +443,9 @@ class TestRefusedBeforeAnyPush:
                  '"desc":"","sha":"0","ts":"2026-01-01T00:00:00Z"}\n')
         queue.write_text(entry)
         done = gate.run()
-        assert done.returncode == 1 and gate.state() == "failed_gate_queue_not_empty"
-        assert "someone/feat/earlier" in done.stdout and queue.read_text() == entry
+        assert done.returncode == 1 and gate.state() == "failed_queue_left_over"
+        assert "Check out its last branch (someone/feat/earlier)" in done.stdout
+        assert queue.read_text() == entry
         self._nothing_happened(gate, tip)
 
     def test_gov_on_a_change_no_owner_has_to_approve(self, gate: Gate) -> None:
