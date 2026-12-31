@@ -1809,10 +1809,14 @@ class TestPreflightCheck:
             _make_completed_process(
                 stdout="https://codeberg.org/o/r.git\n"
             ),  # remote
+            # No forge in the URL: the remote is asked whether it is one
+            # that merges what is pushed to it. It shows no such ref.
+            _make_completed_process(stdout=""),  # ls-remote
         ]
         result = preflight_check(tmp_path)
         assert not result.ok
         assert "API URL" in result.error
+        assert mock_git.call_args.args[1] == "ls-remote"
 
     @patch("hypergumbo_tracker.sync._git")
     @patch("hypergumbo_tracker.sync._load_env")
@@ -4453,7 +4457,11 @@ class TestSyncSetupCheckForgeToken:
         monkeypatch: pytest.MonkeyPatch,
         origin: str | None,
         env_file: str = "",
+        lists: str | None = None,
     ) -> Any:
+        """``lists`` is what the remote answers when it is asked for the refs
+        of a remote that merges what is pushed to it: asked only of an origin
+        whose URL is no forge's."""
         from hypergumbo_tracker.setup import _check_sync_prerequisites
 
         for name in ("FORGEJO_TOKEN", "HG_GITHUB_TOKEN"):
@@ -4465,9 +4473,11 @@ class TestSyncSetupCheckForgeToken:
             if origin is not None
             else _make_completed_process(returncode=2)
         )
+        asked = [] if lists is None else [_make_completed_process(stdout=lists)]
         with patch("subprocess.run") as mock_run:
             mock_run.side_effect = [
                 remote,
+                *asked,
                 _make_completed_process(stdout="User\n"),
                 _make_completed_process(stdout="u@e.com\n"),
             ]
@@ -4522,10 +4532,19 @@ class TestSyncSetupCheckForgeToken:
     ) -> None:
         result = self._run(
             tmp_path, monkeypatch, "/srv/git/local-mirror",
-            "HG_GITHUB_TOKEN=ghp_x\n",
+            "HG_GITHUB_TOKEN=ghp_x\n", lists="",
         )
         assert result.status == "warn"
         assert "parse" in result.message.lower()
+
+    def test_an_origin_that_merges_what_is_pushed_needs_no_token(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        result = self._run(
+            tmp_path, monkeypatch, "/var/repos/shared.git",
+            lists="0123456789abcdef0123456789abcdef01234567\trefs/notes/ci\n",
+        )
+        assert result.status == "ok", result.details
 
     def test_no_origin_accepts_either_token(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,

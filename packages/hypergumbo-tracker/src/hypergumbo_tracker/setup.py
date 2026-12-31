@@ -103,6 +103,7 @@ from hypergumbo_tracker.sync import (
     forge_token,
     missing_forge_token_message,
     no_forge_token_message,
+    shows_push_refs,
 )
 from hypergumbo_tracker.validation import ValidationResult, validate_all
 
@@ -3295,7 +3296,9 @@ def _check_sync_prerequisites(
        or the environment: a variable the config's ``sync.github_token_env``
        lists for github, ``FORGEJO_TOKEN`` for forgejo. Its ``.env`` parser and
        messages are sync's own, so the check and sync cannot disagree. With
-       no such remote, either token satisfies this half.
+       no such remote, either token satisfies this half. A remote that is no
+       forge and merges what is pushed to it (sync's
+       ``merges_what_is_pushed``) needs none.
     3. Git identity configured (``user.name``, ``user.email``).
     """
     if repo_root is None:
@@ -3329,12 +3332,18 @@ def _check_sync_prerequisites(
     env_vars = _load_env(repo_root)
     names = config.sync_github_token_env
     api_base = api_base_from_url(origin_url) if origin_url else ""
-    if origin_url and not api_base:
+    # A remote that is no forge and merges what is pushed to it takes no token.
+    by_push = bool(origin_url) and not api_base and shows_push_refs(
+        repo_root, remote,
+    )
+    if origin_url and not api_base and not by_push:
         problems.append(f"Could not parse a forge API URL from remote '{remote}'")
     if api_base:
         backend = forge_backend(api_base)
         if not forge_token(backend, env_vars, names):
             problems.append(missing_forge_token_message(backend, names))
+    elif by_push:
+        pass
     elif not (
         forge_token("github", env_vars, names)
         or forge_token("forgejo", env_vars, names)

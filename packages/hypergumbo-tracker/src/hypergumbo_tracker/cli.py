@@ -2670,7 +2670,7 @@ def _cmd_sync(args: argparse.Namespace) -> int:
         ci_timeout=args.timeout,
     )
     if result.success:
-        print(f"synced {result.files_synced} file(s) via PR #{result.pr_number}")
+        print(f"synced {result.files_synced} file(s) via {result.how()}")
     else:
         print(f"error: {result.error}", file=sys.stderr)
     return result.exit_code
@@ -3109,7 +3109,7 @@ def _cmd_reconcile(args: argparse.Namespace) -> int:
             return result.exit_code
         print(
             f"reconcile: flushed {result.files_synced} file(s) "
-            f"via PR #{result.pr_number}",
+            f"via {result.how()}",
             file=sys.stderr,
         )
 
@@ -4146,7 +4146,7 @@ def _maybe_auto_sync(tracker_root: Path) -> None:
             fail_marker.unlink(missing_ok=True)
             print(
                 f"auto-sync: synced {sync_result.files_synced} file(s) "
-                f"via PR #{sync_result.pr_number}",
+                f"via {sync_result.how()}",
                 file=sys.stderr,
             )
             # Collect superseded sibling branches (WI-torug). Dev has just

@@ -430,6 +430,24 @@ GitHub CLI, where `GH_TOKEN` is listed, `gh auth token` prints the value to
 put there. The tracker starts no program to find a token, and reads no
 variable the list leaves out.
 
+**A remote that is not a forge.** Some repositories test what is pushed to
+them and merge it themselves: no pull requests, no API, no token. Sync takes a
+remote for one when its URL is not a forge's (a path, an SSH alias) and the
+remote shows the refs such a repository keeps (`refs/results/*` or
+`refs/notes/ci`); a remote with neither is refused as before. There, sync
+pushes the same commit on a `tracker-sync/<time>` branch and waits for the
+remote's word about that commit, a commit at `refs/results/heads/<branch>`
+holding `result.json` (`state`, `tip`, `detail`):
+
+| Word | Sync |
+|------|------|
+| `merged` | done; the pushed branch is removed, and the line printed names the commit instead of a pull request |
+| `stale` (the base moved) | builds the commit again on the new base and pushes again, up to five times. The earlier commit is removed first and never overwritten: a repository made with `git init --shared` refuses every forced push |
+| `red` | fails, exit 1, with the remote's reason and where the run's log is |
+| `machine-failure`, `error` | fails, exit 3: the ops were not judged; run sync again |
+| any other | fails, exit 1, naming the word |
+| none in `--timeout` seconds | fails, exit 2; the branch stays queued there and its ops merge when it is judged |
+
 **CI it can wait for:** sync merges only after the commit's combined status
 (the forge's commit-status API) reports success. A CI that posts commit
 statuses works (Woodpecker, Forgejo Actions). GitHub Actions reports check

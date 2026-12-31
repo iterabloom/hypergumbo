@@ -33,6 +33,25 @@ Design:
   ``forge_backend()``, ``forge_token()``, ``api_base_from_url()`` and the
   missing-token messages are shared by preflight, the superseded-branch prune
   and ``htrac setup`` check 22, so all three resolve credentials the same way.
+- A THIRD KIND OF REMOTE IS NO FORGE AT ALL: one that tests and merges what
+  is pushed to it (backend ``push``, :data:`PUSH_BACKEND`). It has no pull
+  requests and no API, and needs no token. A branch pushed there is judged by
+  the remote, which on a pass moves its own base branch to the branch's tip
+  and leaves what it found at ``refs/results/heads/<branch>``: a commit
+  holding ``result.json`` (``state``, ``tip``, ``detail``) and the run's
+  ``log.txt``. ``do_sync`` builds the same commit as for a forge, pushes it,
+  and waits for a result ABOUT THAT COMMIT (:func:`_merge_by_push`): the
+  result ref keeps the last word on a branch name, which after a rebuild is
+  still about the commit before it. ``merged`` ends the sync; ``stale`` (the
+  base moved) rebuilds the commit on the new base and pushes again, a bounded
+  number of times, after removing this sync's own earlier commit from the
+  branch (a removal that holds only while the branch is still that commit;
+  never a forced push, which a shared repository refuses); every other word
+  is a failure that says which. A remote is taken for one when its URL
+  is not a forge's AND it shows the refs such a remote keeps
+  (:func:`merges_what_is_pushed`); a remote that is neither is refused as
+  before, since a branch pushed to a plain repository would wait for a word
+  that never comes and stay there.
 - The sync gate file (``.git/TRACKER_SYNC_PENDING``) provides mutual
   exclusion with ``auto-pr`` (which uses ``.git/PR_PENDING``).  The gate
   is held via ``fcntl.flock`` on an open file descriptor, which the OS
@@ -355,8 +374,10 @@ class PreflightResult:
             ``sync.github_token_env`` variables that is set on github (the two are NOT
             interchangeable: the Codeberg token would 401 against github.com).
         push_remote: Git remote to push to (the config's ``sync.remote``).
-        backend: Forge backend, ``"forgejo"`` or ``"github"``, derived from the
-            resolved ``api_base``.
+        backend: ``"forgejo"`` or ``"github"``, derived from the resolved
+            ``api_base``; or ``"push"`` (:data:`PUSH_BACKEND`) for a remote
+            that is no forge and merges what is pushed to it, where
+            ``api_base`` and the credential fields are empty.
     """
 
     ok: bool
@@ -377,13 +398,16 @@ class SyncResult:
     """Result of the full sync workflow.
 
     Attributes:
-        success: True if sync completed and PR was merged.
-        pr_number: Forge PR number (0 if not created).
+        success: True if sync completed and the ops were merged.
+        pr_number: Forge PR number (0 if not created, and always 0 through a
+            remote that merges what is pushed to it: there is none).
         pr_url: Full URL to the merged PR.
         files_synced: Number of tracker files committed.
         error: Human-readable error if success is False.
         exit_code: Process exit code (0=success, 1=user error, 2=timeout,
-            3=stale-pending / hung runner).
+            3=stale-pending / hung runner / a run that judged nothing).
+        merged_sha: The commit the remote's base branch holds the ops in,
+            when the remote merged a push (empty for a pull request).
     """
 
     success: bool
@@ -392,6 +416,13 @@ class SyncResult:
     files_synced: int = 0
     error: str = ""
     exit_code: int = 0
+    merged_sha: str = ""
+
+    def how(self) -> str:
+        """How the ops were merged, for the line a command prints."""
+        if self.pr_number:
+            return f"PR #{self.pr_number}"
+        return f"a push the remote merged as {self.merged_sha[:12]}"
 
 
 # ---------------------------------------------------------------------------
@@ -759,8 +790,8 @@ def _poll_ci(
     api_base: str,
     token: str,
     head_sha: str,
-    poll_interval: int = 10,
-    timeout: int = 600,
+    poll_interval: float = 10,
+    timeout: float = 600,
     stale_pending_threshold: int = 90,
     backend: str = "forgejo",
 ) -> str:
@@ -1065,8 +1096,10 @@ def _union_restore_ops(snapshot: dict[Path, str]) -> None:
 
 def _stage_tracker_ops_additive(
     repo_root: Path, idx_env: dict[str, str]
-) -> None:
+) -> str:
     """Stage tracker ops into the sync's temp index ADDITIVELY — never a removal.
+
+    Returns ``""``, or git's words when the staging failed.
 
     The sync seeds its index from ``origin/dev``'s tree (which holds every
     item's append-only op-log), then stages the working-tree ops on top.  A
@@ -1083,11 +1116,17 @@ def _stage_tracker_ops_additive(
     a sync is always additive toward them (even a tombstoned item keeps its
     file, with a delete *op* appended), so suppressing removals is purely
     loss-preventing and never drops legitimate content.
+
+    The return value is for a caller that must not take an index with no op
+    in it for a sync that has nothing to add: ``git add`` refuses the whole
+    command when one of its paths matches nothing (a repository with one of
+    the two ops directories and not the other), and stages neither.
     """
-    _git(
+    added = _git(
         repo_root, "add", "--ignore-removal", "--", *_TRACKER_PATHS,
         check=False, env=idx_env,
     )
+    return "" if added.returncode == 0 else (added.stderr.strip() or "git add failed")
 
 
 def _sum_added_lines(numstat_output: str) -> int:
@@ -1300,6 +1339,270 @@ def pending_sync_lines(
     return total
 
 
+#: The backend of a remote that is no forge: it tests what is pushed to it and
+#: merges it itself.
+PUSH_BACKEND = "push"
+
+#: The refs such a remote keeps: its results, and its notes on what it merged.
+_PUSH_REMOTE_REFS = ("refs/results/*", "refs/notes/ci")
+
+#: Where a fetched result is kept in this repository while a sync waits.
+_RESULT_REF = "refs/tracker-sync-result/current"
+
+#: How many times a sync rebuilds its commit because the remote's base moved.
+PUSH_MAX_REBUILDS = 5
+
+_STALE_STATES = ("stale", "stale-after-run")
+_NOT_JUDGED_STATES = ("machine-failure", "error")
+
+
+def merges_what_is_pushed(repo_root: Path, remote: str) -> bool:
+    """Whether ``remote`` is one that tests and merges what is pushed to it.
+
+    Two things together: its URL is not a forge's (:func:`api_base_from_url`
+    finds no API in it), and the remote, asked, shows a ref such a remote
+    keeps. The second is what tells it from a plain repository at a path or
+    behind an SSH alias, to which a sync branch must not be pushed: nothing
+    there would ever judge it. A remote that does not answer is not one.
+    """
+    return not _detect_api_base(repo_root, remote) and shows_push_refs(
+        repo_root, remote,
+    )
+
+
+def shows_push_refs(repo_root: Path, remote: str) -> bool:
+    """The second half of :func:`merges_what_is_pushed`, for a caller that
+    has read the remote's URL itself and found no forge in it."""
+    listed = _git(
+        repo_root, "ls-remote", "--", remote, *_PUSH_REMOTE_REFS, check=False,
+    )
+    return listed.returncode == 0 and bool(listed.stdout.strip())
+
+
+def _not_a_forge_message(remote: str) -> str:
+    return (
+        f"could not parse a forge API URL from remote '{remote}', and the "
+        "remote shows no sign of testing and merging what is pushed to it "
+        f"(none of: {', '.join(_PUSH_REMOTE_REFS)})"
+    )
+
+
+def _build_sync_commit(
+    repo_root: Path, idx_env: dict[str, str], base_sha: str, message: str,
+) -> tuple[str, str]:
+    """A commit on ``base_sha`` holding its tree plus the working tree's ops.
+
+    Returns ``(commit, "")``, or ``("", why)``. The commit is ``base_sha``
+    itself when the ops add nothing to its tree: there is then nothing to
+    push. Staging is additive, as everywhere in a sync (INV-lovih).
+    """
+    read = _git(repo_root, "read-tree", base_sha, check=False, env=idx_env)
+    if read.returncode != 0:
+        return "", f"read-tree failed: {read.stderr.strip()}"
+    not_staged = _stage_tracker_ops_additive(repo_root, idx_env)
+    if not_staged:
+        return "", f"the ops could not be staged: {not_staged}"
+    tree = _git(repo_root, "write-tree", check=False, env=idx_env)
+    if tree.returncode != 0:
+        return "", f"write-tree failed: {tree.stderr.strip()}"
+    base_tree = _git(repo_root, "rev-parse", f"{base_sha}^{{tree}}", check=False)
+    if base_tree.stdout.strip() == tree.stdout.strip():
+        return base_sha, ""
+    commit = _git(
+        repo_root, "-c", "commit.gpgSign=false",
+        "commit-tree", tree.stdout.strip(), "-p", base_sha, "-m", message,
+        check=False,
+    )
+    if commit.returncode != 0:
+        return "", f"commit-tree failed: {commit.stderr.strip()}"
+    return commit.stdout.strip(), ""
+
+
+def _read_result(repo_root: Path, remote: str, branch: str) -> dict[str, Any] | None:
+    """The remote's result for ``branch``, or None when there is none or it
+    could not be fetched or read just now (the caller looks again)."""
+    fetched = _git(
+        repo_root, "fetch", "--quiet", "--", remote,
+        f"+refs/results/heads/{branch}:{_RESULT_REF}", check=False,
+    )
+    if fetched.returncode != 0:
+        return None
+    shown = _git(repo_root, "show", f"{_RESULT_REF}:result.json", check=False)
+    if shown.returncode != 0:
+        return None
+    try:
+        result = json.loads(shown.stdout)
+    except ValueError:
+        return None
+    return result if isinstance(result, dict) else None
+
+
+def _merge_by_push(
+    repo_root: Path,
+    preflight: PreflightResult,
+    branch: str,
+    base_branch: str,
+    commit_sha: str,
+    idx_env: dict[str, str],
+    message: str,
+    poll_interval: float,
+    timeout: float,
+) -> SyncResult:
+    """Push the sync commit to a remote that merges what is pushed to it, and
+    wait for its word. See the module docstring for the protocol.
+
+    One deadline covers every round. A result is acted on only when it names
+    the commit pushed; one that could not be read is looked for again.
+    """
+    remote = preflight.push_remote
+    ref = f"refs/heads/{branch}"
+    base_ref = f"{remote}/{base_branch}"
+    deadline = time.monotonic() + timeout
+    tip = commit_sha
+    at_remote = ""          # this sync's commit the remote's branch is at
+    rebuilds = 0
+    try:
+        while True:
+            if at_remote:
+                # The rebuilt commit takes the place of this sync's earlier
+                # one. Not by a forced push: a shared repository refuses every
+                # non-fast-forward push to a branch, leased or not
+                # (``receive.denyNonFastForwards``, which ``git init
+                # --shared`` sets). The earlier commit is removed, which holds
+                # only while the branch is still that commit, and the new one
+                # is then an ordinary push of a new branch.
+                removed = _git(
+                    repo_root, "push", "--quiet",
+                    f"--force-with-lease={ref}:{at_remote}", "--", remote,
+                    f":{ref}", check=False,
+                )
+                if removed.returncode != 0:
+                    return SyncResult(
+                        success=False, exit_code=1,
+                        error=(
+                            f"the branch {branch} at {remote} could not be "
+                            "replaced with the rebuilt sync commit: "
+                            f"{removed.stderr.strip() or 'no reason given'}"
+                        ),
+                    )
+            pushed = False
+            refusal = ""
+            for attempt in range(1, 4):
+                push = _git(
+                    repo_root, "push", "--quiet", "--", remote,
+                    f"{tip}:{ref}", check=False,
+                )
+                if push.returncode == 0:
+                    pushed = True
+                    break
+                refusal = push.stderr.strip()
+                if attempt < 3:
+                    time.sleep(5)
+            if not pushed:
+                # The remote's own words: such a remote refuses a push for
+                # reasons of its own, and says which.
+                return SyncResult(
+                    success=False, exit_code=1,
+                    error=f"push failed after 3 attempts: {refusal or 'no reason given'}",
+                )
+            at_remote = tip
+
+            state, detail = "", ""
+            while True:
+                result = _read_result(repo_root, remote, branch)
+                if result is not None and result.get("tip") == tip:
+                    state = str(result.get("state") or "")
+                    detail = str(result.get("detail") or "")
+                    break
+                if time.monotonic() >= deadline:
+                    return SyncResult(
+                        success=False,
+                        error=(
+                            f"no result from {remote} in {timeout:g}s; the "
+                            f"branch {branch} stays queued there, and its ops "
+                            "merge when it is judged"
+                        ),
+                        exit_code=2,
+                    )
+                time.sleep(poll_interval)
+
+            if state in ("merged", "already-merged"):
+                # The branch has done its work. Removed only while it is still
+                # this commit; a failure here is litter, not a failed sync.
+                _git(
+                    repo_root, "push", "--quiet",
+                    f"--force-with-lease={ref}:{tip}", "--", remote, f":{ref}",
+                    check=False,
+                )
+                return SyncResult(success=True, merged_sha=tip, exit_code=0)
+            if state in _STALE_STATES:
+                rebuilds += 1
+                if rebuilds > PUSH_MAX_REBUILDS:
+                    return SyncResult(
+                        success=False,
+                        error=(
+                            f"{remote}'s {base_branch} moved under the sync "
+                            f"{rebuilds} times in a row; not merged"
+                        ),
+                        exit_code=1,
+                    )
+                _git(repo_root, "fetch", "--", remote, base_branch, check=False)
+                new_base = _git(repo_root, "rev-parse", base_ref, check=False)
+                if new_base.returncode != 0:  # pragma: no cover - the ref was just read
+                    return SyncResult(
+                        success=False, exit_code=1,
+                        error=f"cannot resolve {base_ref}: {new_base.stderr.strip()}",
+                    )
+                base_sha = new_base.stdout.strip()
+                tip, why = _build_sync_commit(repo_root, idx_env, base_sha, message)
+                if not tip:
+                    return SyncResult(success=False, error=why, exit_code=1)
+                _log(f"{remote}'s {base_branch} moved; sync commit rebuilt on {base_sha[:8]}")
+                if tip == base_sha:
+                    # The move brought these very ops: nothing is left to merge.
+                    _git(
+                        repo_root, "push", "--quiet",
+                        f"--force-with-lease={ref}:{at_remote}", "--", remote,
+                        f":{ref}", check=False,
+                    )
+                    return SyncResult(success=True, merged_sha=base_sha, exit_code=0)
+                _git(repo_root, "update-ref", ref, tip, check=False)
+                continue
+            if state == "red":
+                return SyncResult(
+                    success=False, exit_code=1,
+                    error=(
+                        f"the run at {remote} failed: {detail or 'no reason given'}. "
+                        f"Its log: git fetch {remote} refs/results/heads/{branch} "
+                        "&& git show FETCH_HEAD:log.txt"
+                    ),
+                )
+            if state == "awaiting-approval":
+                return SyncResult(
+                    success=False, exit_code=1,
+                    error=(
+                        f"{remote} holds the sync for its owner's approval "
+                        f"({detail or 'no reason given'}); sync does not wait "
+                        "for one. Approved, it merges there by itself"
+                    ),
+                )
+            if state in _NOT_JUDGED_STATES:
+                return SyncResult(
+                    success=False, exit_code=3,
+                    error=(
+                        f"{remote} could not judge the sync ({state}: "
+                        f"{detail or 'no reason given'}): not a failure of the "
+                        "ops. Run sync again"
+                    ),
+                )
+            return SyncResult(
+                success=False, exit_code=1,
+                error=f"{remote} did not merge it: {state}: {detail or 'no reason given'}",
+            )
+    finally:
+        _git(repo_root, "update-ref", "-d", _RESULT_REF, check=False)
+
+
 def preflight_check(
     repo_root: Path, remote: str | None = None,
 ) -> PreflightResult:
@@ -1315,11 +1618,15 @@ def preflight_check(
        base branch (sync itself never switches branches).
     4. No staged non-tracker files: abort if non-tracker files are staged.
     5. Dirty tracker files: check for changes to commit.
-    6. Credentials: at least one forge token (.env or environment).
+    6. Credentials: at least one forge token (.env or environment), unless
+       the remote is one that merges what is pushed to it
+       (:func:`merges_what_is_pushed`), which takes none.
     7. Git identity: user.name and user.email configured.
     8. Remote exists: the sync remote is configured.
     9. API base: parse the forge API URL from remote, then require the
-       token for its backend (:func:`forge_token`).
+       token for its backend (:func:`forge_token`). A remote with no forge
+       URL that merges what is pushed to it passes here with backend
+       ``push``; one that is neither is refused.
 
     Returns:
         PreflightResult with ok=True if all checks pass.
@@ -1436,11 +1743,17 @@ def preflight_check(
 
     # Fail fast only when NO forge credential exists at all; the backend-specific
     # requirement (which token this origin actually needs) is enforced at step 9.
+    # A remote that merges what is pushed to it takes no token; it is asked
+    # what it is only on the two paths that used to end in an error (here, and
+    # at step 9), so a sync to a forge makes no call it did not make before.
+    by_push: bool | None = None
     if not forgejo_token and not github_token:
-        return PreflightResult(
-            ok=False,
-            error=no_forge_token_message(github_names),
-        )
+        by_push = merges_what_is_pushed(repo_root, push_remote)
+        if not by_push:
+            return PreflightResult(
+                ok=False,
+                error=no_forge_token_message(github_names),
+            )
 
     # 7. Git identity
     name_result = _git(repo_root, "config", "user.name", check=False)
@@ -1468,12 +1781,20 @@ def preflight_check(
     # 9. API base from the sync remote.
     api_base = _detect_api_base(repo_root, push_remote)
     if not api_base:
+        if by_push is None:
+            by_push = shows_push_refs(repo_root, push_remote)
+        if not by_push:
+            return PreflightResult(
+                ok=False, error=_not_a_forge_message(push_remote),
+            )
         return PreflightResult(
-            ok=False,
-            error=(
-                "could not parse a forge API URL from remote "
-                f"'{push_remote}'"
-            ),
+            ok=True,
+            repo_root=repo_root,
+            git_dir=git_dir,
+            original_branch=original_branch,
+            changed_files=changed_files,
+            push_remote=push_remote,
+            backend=PUSH_BACKEND,
         )
 
     # Forge backend follows the resolved api_base (i.e. the origin host).
@@ -1633,6 +1954,21 @@ def prune_superseded_sync_branches(
 
     if api_base is None:
         api_base = _detect_api_base(repo_root, remote)
+    if not api_base:
+        # No forge: nothing to close, and the branch is removed with a push,
+        # which holds only while the branch is still what the fetch showed.
+        for branch in candidates:
+            seen = _git(
+                repo_root, "rev-parse", f"refs/remotes/{remote}/{branch}",
+                check=False,
+            ).stdout.strip()
+            _git(
+                repo_root, "push", "--quiet",
+                f"--force-with-lease=refs/heads/{branch}:{seen}", "--",
+                remote, f":refs/heads/{branch}", check=False,
+            )
+            _log(f"prune: removed superseded {branch} from {remote}")
+        return candidates
     if token is None:
         token = forge_token(
             forge_backend(api_base), _load_env(repo_root),
@@ -1654,10 +1990,14 @@ def do_sync(
     repo_root: Path,
     preflight: PreflightResult,
     base_branch: str | None = None,
-    ci_poll_interval: int = 10,
-    ci_timeout: int = 300,
+    ci_poll_interval: float = 10,
+    ci_timeout: float = 300,
 ) -> SyncResult:
     """Execute the full sync workflow: commit → push → poll → merge.
+
+    Through a remote that merges what is pushed to it (backend ``push``) the
+    last three steps are that remote's: the commit is pushed and its word
+    waited for (:func:`_merge_by_push`).
 
     Uses git plumbing (read-tree/write-tree/commit-tree) with a temporary
     index to build the sync commit on top of origin/dev without checking
@@ -1765,7 +2105,7 @@ def do_sync(
         # 3. Stage tracker ops into the temporary index (additive-only —
         #    never stage a removal of an op-log absent from a stale working
         #    tree; INV-lovih)
-        _stage_tracker_ops_additive(repo_root, idx_env)
+        not_staged = _stage_tracker_ops_additive(repo_root, idx_env)
 
         # 4. Write tree from the temporary index
         write_result = _git(
@@ -1831,6 +2171,35 @@ def do_sync(
                 error=f"update-ref failed: {ref_result.stderr.strip()}",
                 exit_code=1,
             )
+
+        # 7a. A remote that merges what is pushed to it: no pull request, no
+        #     CI poll, no merge call. Its word decides, and the cleanup in the
+        #     ``finally`` below is the same as after a merged pull request.
+        if preflight.backend == PUSH_BACKEND:
+            if not_staged:
+                # A tree with no op in it would read below as "the remote
+                # holds them already".
+                return SyncResult(
+                    success=False, exit_code=1,
+                    error=f"the ops could not be staged: {not_staged}",
+                )
+            if tree_sha == _git(
+                repo_root, "rev-parse", f"{base_sha}^{{tree}}", check=False,
+            ).stdout.strip():
+                # The remote's base holds these ops already (an earlier sync
+                # that timed out here and merged there later): done, no push.
+                merge_succeeded = True
+                return SyncResult(
+                    success=True, merged_sha=base_sha,
+                    files_synced=file_count, exit_code=0,
+                )
+            outcome = _merge_by_push(
+                repo_root, preflight, sync_branch, base_branch, commit_sha,
+                idx_env, commit_msg, ci_poll_interval, ci_timeout,
+            )
+            merge_succeeded = outcome.success
+            outcome.files_synced = file_count if outcome.success else 0
+            return outcome
 
         # 8. (Gate file already created at step 0a.)
 
