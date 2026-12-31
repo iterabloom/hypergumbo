@@ -16,15 +16,15 @@ for focused LLM context.
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
 - **519** Python modules: 167 in the language packages, of which 125 register an analyzer; 69 linkers (Protocol 11, Bridge 12, Framework 35, Infrastructure 11); 196 other core modules (11 of them analyzer infrastructure under `analyze/`), 33 CLI, 43 tracker
-- **86304** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21697, of which 12285 are functions, methods or classes
-- **354428** edges, test code included, by type:
-  - calls: 195746
-  - contains: 80248
-  - imports: 34142
-  - references: 21665
-  - instantiates: 16409
+- **86419** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 21715, of which 12293 are functions, methods or classes
+- **355033** edges, test code included, by type:
+  - calls: 196090
+  - contains: 80355
+  - imports: 34172
+  - references: 21777
+  - instantiates: 16417
   - module_attr_ref: 3526
-  - other: 2692
+  - other: 2696
 
 ## Package Architecture
 
@@ -419,7 +419,7 @@ The `scripts/` directory contains operational tooling. Descriptions are extracte
 | `ci-debug` | CI Debug Helper - read CI results and logs for a commit or a pull request |
 | `merge-pr` | Focused recovery script for merging (or closing) existing PRs |
 | `prepare-release` | Prepare a release for human approval. |
-| `release` | Release script - creates a new release. |
+| `release` | REFUSES. A release is made in two steps, by two scripts: |
 | `release-check` | Pre-release validation script for multi-package hypergumbo. |
 | `tag-release` | Create and push a signed release tag. |
 
@@ -1179,8 +1179,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 8906471e9890
-  commit_count: 12414
+  commit: 9c0ae4353082
+  commit_count: 12450
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
