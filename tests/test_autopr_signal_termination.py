@@ -333,7 +333,8 @@ def test_every_action_path_installs_traps_through_the_one_helper() -> None:
     assert text.count("_autopr_install_traps() {") == 1
     # Non-vacuity: the helper must actually be used, or the assertion above is
     # satisfied by a script that installs no traps at all.
-    assert text.count("\t_autopr_install_traps") >= 3, (
+    # Two action paths: do_pr and gov_cleanup.
+    assert text.count("\t_autopr_install_traps") >= 2, (
         "expected every action subcommand to call the helper"
     )
 

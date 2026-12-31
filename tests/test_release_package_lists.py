@@ -38,6 +38,8 @@ makes that a whole step rather than half of one: the day one release list
 names it, every list has to.
 """
 
+# covers: scripts/bump-version, scripts/prepare-release, scripts/release-check, scripts/lib/release-tags.sh, .github/workflows/release.yml
+
 from __future__ import annotations
 
 import re

@@ -219,7 +219,7 @@ def test_both_scripts_call_the_chokepoint() -> None:
     Without this, deleting every poll_result comparison AND every guard would
     satisfy the invariant while removing the protection entirely.
     """
-    for path, minimum in ((MERGE_PR, 1), (AUTO_PR, 3)):
+    for path, minimum in ((MERGE_PR, 1), (AUTO_PR, 2)):
         n = path.read_text().count("ci_verdict_permits_merge ")
         assert n >= minimum, (
             f"{path.name} calls ci_verdict_permits_merge {n} time(s); expected "

@@ -15,6 +15,8 @@ checked out) and run the helper, the two scripts' call sites, and
 bump-version itself against it.
 """
 
+# covers: scripts/lib/release-tags.sh, scripts/bump-version, scripts/prepare-release
+
 from __future__ import annotations
 
 import shutil

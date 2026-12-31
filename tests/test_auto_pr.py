@@ -290,14 +290,14 @@ class TestScheduledRunGate:
 
     def test_it_is_asked_before_the_push_and_before_each_merge(self) -> None:
         """Before anything is pushed (no pull request and no CI spent on a
-        merge that will be refused), and again before each of the two merges
-        (the verdict can turn red while CI is polled). A third merge site
-        added without it would merge past a red run."""
+        merge that will be refused), and again before the merge (the verdict
+        can turn red while CI is polled). A second merge site added without
+        it would merge past a red run."""
         lines = AUTO_PR_PATH.read_text().splitlines()
         calls = [i for i, line in enumerate(lines)
                  if line.strip().startswith(f"if ! {GATE_FN} ")]
         merges = [i for i, line in enumerate(lines) if "do_merge_guarded \"$PR_NUM\"" in line]
-        assert len(merges) == 2, "auto-pr's merge sites changed: gate the new one too"
+        assert len(merges) == 1, "auto-pr's merge sites changed: gate the new one too"
         for merge in merges:
             assert any(merge - 30 < call < merge for call in calls), (
                 f"the merge at scripts/auto-pr line {merge + 1} is not behind {GATE_FN}")
