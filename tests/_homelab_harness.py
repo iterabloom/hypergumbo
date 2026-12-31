@@ -200,7 +200,17 @@ class Clone:
 
     def push(self, *refspecs: str, force: bool = False,
              pusher: str | None = "") -> subprocess.CompletedProcess[str]:
-        """``git push origin <refspecs>``; the caller reads the outcome."""
+        """``git push origin <refspecs>``; the caller reads the outcome.
+
+        ``force`` replaces what is there. For a branch that is done the way a client of
+        this repository must do it: the repository refuses every non-fast-forward push
+        to a branch (``receive.denyNonFastForwards``), so the branch is removed first
+        and pushed again. Other refs take a forced push as anywhere."""
+        if force:
+            for spec in refspecs:
+                target = spec.split(":", 1)[-1]
+                if target.startswith("refs/heads/"):
+                    self.git("push", "--quiet", "origin", f":{target}", check=False, pusher=pusher)
         args = ["push", "--quiet", *(["--force"] if force else []), "origin", *refspecs]
         return self.git(*args, check=False, pusher=pusher)
 
@@ -249,6 +259,11 @@ class Lab:
         for hook in ("pre-receive", "post-receive"):
             (self.bare / "hooks" / hook).symlink_to(HOMELAB / hook)
         gitio.git(self.bare, "config", "receive.fsckObjects", "true")
+        # As the repository this stands in for is made (``git init --bare --shared``,
+        # for the several accounts that push to it): git then refuses every
+        # non-fast-forward push to a branch, forced or leased. A caller that replaces
+        # a branch must remove it and push again.
+        gitio.git(self.bare, "config", "receive.denyNonFastForwards", "true")
         self._clones = 0
         seed = tmp / "seed"
         subprocess.run(["git", "init", "--quiet", "--initial-branch=dev", str(seed)],
