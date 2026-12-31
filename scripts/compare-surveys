@@ -12,9 +12,11 @@ and hands them over.
 
 ``full --repo PATH [--runs N] [--threads 1,4]``
     Survey one tree N times with ``--reproducible``, each run with an empty
-    cache of its own and a thread cap (``HYPERGUMBO_MAX_THREADS``) taken in
-    turn from ``--threads``, and compare every run with the first. Two fresh
-    runs have to agree before a run that reuses anything can be judged.
+    cache of its own, a string hash seed of its own (the order a Python set
+    is walked in follows it) and a thread cap (``HYPERGUMBO_MAX_THREADS``)
+    taken in turn from ``--threads``, and compare every run with the first.
+    Two fresh runs have to agree before a run that reuses anything can be
+    judged.
 
 Each mode prints one line per comparison and writes the whole report as JSON
 to ``--report`` when given. Exit 0 when every comparison agrees at every level,
@@ -43,11 +45,12 @@ SURVEY_FLAGS = ("--reproducible", "--no-sketch-fan-out", "--no-handler-slices",
                 "--no-progress")
 
 
-def survey(repo: Path, out: Path, *, threads: Optional[int] = None) -> float:
+def survey(repo: Path, out: Path, *, hash_seed: int, threads: Optional[int] = None) -> float:
     """Survey ``repo`` into ``out`` with an empty cache of its own; the wall
     seconds it took. Raises ``RuntimeError`` when the survey fails."""
     cache = Path(tempfile.mkdtemp(prefix="compare-surveys-cache-"))
-    env = {**os.environ, "XDG_CACHE_HOME": str(cache), "HF_HUB_OFFLINE": "1"}
+    env = {**os.environ, "XDG_CACHE_HOME": str(cache), "HF_HUB_OFFLINE": "1",
+           "PYTHONHASHSEED": str(hash_seed)}
     if threads is not None:
         env["HYPERGUMBO_MAX_THREADS"] = str(threads)
     started = time.monotonic()
@@ -126,7 +129,7 @@ def cmd_full(args: argparse.Namespace) -> int:
         cap = threads[index % len(threads)] or None
         out = work / f"run{index}.json"
         try:
-            seconds = survey(repo, out, threads=cap)
+            seconds = survey(repo, out, hash_seed=index + 1, threads=cap)
         except RuntimeError as exc:
             print(exc, file=sys.stderr)
             return 2
@@ -176,6 +179,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.max_seeds is not None and args.max_seeds < 1:
+        print("--max-seeds must be at least 1", file=sys.stderr)
+        return 2
     return int(args.func(args))
 
 

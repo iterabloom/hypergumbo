@@ -57,6 +57,7 @@ def test_nothing_compared_exits_2(tmp_path: Path, capsys: pytest.CaptureFixture[
     (tmp_path / "bad").write_text("not json", encoding="utf-8")
     assert script.main(["compare", str(tmp_path / "absent"), good]) == 2
     assert script.main(["compare", str(tmp_path / "bad"), good]) == 2
+    assert script.main(["--max-seeds", "0", "compare", good, good]) == 2
     assert script.main(["full", "--repo", str(tmp_path), "--runs", "1"]) == 2
     assert script.main(["full", "--repo", str(tmp_path), "--threads", "two"]) == 2
     assert script.main(["full", "--repo", str(tmp_path / "absent"),

@@ -6,7 +6,8 @@ cache per file) is only as good as the proof that its output equals a fresh
 run. A reuse fault is silent: the output looks complete and is stale. The
 comparison therefore stands apart from every reuse mechanism, and it judges
 two fresh runs first: where those disagree, the output depends on thread
-timing and nothing built on it can be proved.
+timing or on the order a set is walked in, and nothing built on it can be
+proved.
 
 THREE LEVELS, because readers need different strengths of agreement, and a
 candidate can meet a weak one while it fails a strong one:
