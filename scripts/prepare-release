@@ -16,7 +16,10 @@
 #   --no-pr              Skip PR creation (just prepare locally)
 #   --resume             Continue at step 5 on the release branch an earlier
 #                        run left: the release commit exists (steps 1-4), the
-#                        checks failed, and the fix was amended into it
+#                        checks failed, and the fix was amended into it.
+#                        Or, on dev in a checkout whose origin is not GitHub's,
+#                        continue at the wait for GitHub (step 6b): the release
+#                        commit merged at origin and had not been published
 #
 # What this script does:
 #   1. Bumps version via bump-version (main + optional tracker)
@@ -31,8 +34,15 @@
 #       because nothing did.
 #   4. Commits the changes
 #   5. Runs release-check validations
-#   6. Creates PR from dev → main
-#   7. Outputs handoff instructions for human
+#   6. Merges the release commit into dev (auto-pr)
+#   6b. In a checkout whose origin is not GitHub's: waits until the sync job
+#       has published that commit to GitHub's dev
+#   7. Creates PR from dev → main, and outputs handoff instructions for human
+#
+# In a checkout whose origin is not GitHub's (lib/release-gate.sh says what
+# that changes): step 1 refuses unless GitHub's dev is origin's dev, commit for
+# commit, and step 7 does not open the pull request before step 6b has seen
+# the release commit on GitHub.
 #
 # What the human must do after:
 #   1. Review and merge the PR on GitHub
@@ -167,19 +177,41 @@ fi
 CURRENT_BRANCH=$(git rev-parse --abbrev-ref HEAD)
 
 # >>> forge check
-# A release is pushed, merged and opened as a pull request on GitHub, by
-# auto-pr in step 6 and by the forge library in step 7. Both refuse a checkout
-# whose origin is not a github.com repository; asking here means the refusal
-# comes before step 2 has changed a file, not after the release commit exists.
-# The question is about origin itself, as auto-pr asks it: a remote named
-# `github` beside another origin does not make this a checkout to release from.
+# The pull request from dev to main is opened on GitHub, by the forge library
+# in step 7. It needs a remote that is a github.com repository: origin, or the
+# remote named `github` in a checkout whose origin is another repository
+# (there auto-pr merges the release commit through origin in step 6). Asking
+# here means a refusal comes before step 2 has changed a file, not after the
+# release commit exists.
 # shellcheck source=scripts/lib/forgejo-api.sh
 source "$SCRIPT_DIR/lib/forgejo-api.sh"
-if ! detect_forge_backend_of_origin; then
-    echo -e "${RED}✗${NC} A release is prepared in a checkout whose origin is the GitHub repository."
+# shellcheck source=scripts/lib/release-gate.sh
+source "$SCRIPT_DIR/lib/release-gate.sh"
+if ! detect_forge_backend; then
+    echo -e "${RED}✗${NC} A release is prepared in a checkout that names the GitHub repository:"
+    echo "  as origin, or as the remote 'github' beside another origin."
     exit 1
 fi
 # <<< forge check
+
+# --resume has two places to continue from. RESUME_AT says which: "checks"
+# (step 5, on the release branch) or "publish" (step 6b, on dev: the release
+# commit merged at origin, and the run ended before GitHub had it).
+# >>> resume point
+RESUME_AT="checks"
+if $RESUME && [[ "$CURRENT_BRANCH" == "dev" ]] && release_gate_mode; then
+    if release_commit_merged "$COMMIT_MSG" "$VERSION"; then
+        RESUME_AT="publish"
+        echo -e "${GREEN}✓${NC} Resuming at the wait for GitHub: origin's dev holds the release commit"
+    else
+        echo -e "${RED}Error: --resume on dev continues after the release commit has merged at origin,${NC}"
+        echo "and origin's dev holds no commit '$COMMIT_MSG' at version $VERSION."
+        echo "To continue at the release checks, check out '$RELEASE_BRANCH' and resume there"
+        echo "(give --tracker as the first run did)."
+        exit 1
+    fi
+fi
+# <<< resume point
 
 # --resume: the release checks (step 5) failed in an earlier run, which says
 # "fix, amend, resume". Steps 1-4 are done and are not repeated: the branch
@@ -187,7 +219,7 @@ fi
 # version. Both are read from the commit, not from the working tree, so that
 # what is checked is what steps 5-7 will check, push and merge.
 # >>> resume checks
-if $RESUME; then
+if $RESUME && [[ "$RESUME_AT" == "checks" ]]; then
     if [[ "$CURRENT_BRANCH" != "$RELEASE_BRANCH" ]]; then
         echo -e "${RED}Error: --resume continues on '$RELEASE_BRANCH' (currently on '$CURRENT_BRANCH')${NC}"
         echo "Without --resume, prepare-release starts from dev and makes that branch."
@@ -252,7 +284,7 @@ echo -e "${GREEN}✓${NC} Working directory clean"
 # Sync with remote
 echo "  Syncing with remote..."
 run git fetch origin
-if ! $RESUME; then
+if ! $RESUME || [[ "$RESUME_AT" == "publish" ]]; then
     run git pull origin dev
 fi
 
@@ -265,6 +297,20 @@ if $RESUME && ! git merge-base --is-ancestor origin/dev HEAD; then
     exit 1
 fi
 # <<< resume base check
+
+# A release starts level: GitHub answers, and its dev is the commit origin's
+# dev is. Otherwise the release would be cut from a dev GitHub does not hold,
+# and the scheduled run's verdict would be about an older commit than the one
+# released. Asked on a dry run too (it only reads), and not when resuming at
+# the wait, where origin is ahead by the release commit and that is the point.
+# >>> level check
+if release_gate_mode && [[ "$RESUME_AT" != "publish" ]]; then
+    if ! release_require_level; then
+        exit 1
+    fi
+    echo -e "${GREEN}✓${NC} GitHub's dev is origin's dev (${RELEASE_LEVEL_AT:0:12})"
+fi
+# <<< level check
 
 # Check tag doesn't already exist
 if git rev-parse "v$VERSION" >/dev/null 2>&1; then
@@ -468,7 +514,9 @@ echo ""
 echo "━━━ Step 5: Run release checks ━━━"
 # ─────────────────────────────────────────────────────────────
 
-if ! $DRY_RUN; then
+if [[ "$RESUME_AT" == "publish" ]]; then
+    echo "  done by the earlier run (--resume): the release commit has merged"
+elif ! $DRY_RUN; then
     if ./scripts/release-check; then
         echo -e "${GREEN}✓${NC} All release checks passed"
     else
@@ -489,9 +537,12 @@ echo ""
 echo "━━━ Step 6: Push release commit to dev ━━━"
 # ─────────────────────────────────────────────────────────────
 
-if ! $DRY_RUN; then
-    # Feature branch was created in Step 4.  auto-pr pushes, polls CI,
-    # and merges to dev, then switches back to dev and cleans up the branch.
+if [[ "$RESUME_AT" == "publish" ]]; then
+    echo "  done by the earlier run (--resume): the release commit has merged"
+elif ! $DRY_RUN; then
+    # Feature branch was created in Step 4.  auto-pr pushes, waits for the
+    # tests (GitHub's CI, or origin's worker where origin is not GitHub's),
+    # merges to dev, then switches back to dev and cleans up the branch.
     if ./scripts/auto-pr --foreground; then
         echo -e "${GREEN}✓${NC} Release commit merged to dev via auto-pr"
     else
@@ -502,6 +553,31 @@ if ! $DRY_RUN; then
 else
     echo -e "${BLUE}[dry-run]${NC} Would push release commit to dev via auto-pr"
 fi
+
+# The pull request to main is opened from GitHub's dev. Where origin is not
+# GitHub's, the release commit has merged at origin and reaches GitHub when the
+# sync job next runs: opened before that, the pull request proposes a main
+# without the version bump. So the run waits here until GitHub's dev IS the
+# commit origin's dev is, and a wait that runs out stops the run with the way
+# to continue. With --no-pr nothing is opened, and nothing is waited for.
+# >>> wait for the sync
+if release_gate_mode && ! $DRY_RUN && ! $NO_PR; then
+    echo ""
+    echo "━━━ Step 6b: Wait for GitHub to hold the release commit ━━━"
+    if ! PUBLISH_TIP=$(release_tip_at origin dev) || [[ -z "$PUBLISH_TIP" ]]; then
+        echo -e "${RED}✗${NC} origin did not answer, so the commit to wait for is not known."
+        echo "Continue with: $0 $VERSION${TRACKER_VERSION:+ --tracker $TRACKER_VERSION} --resume"
+        exit 1
+    fi
+    if ! release_wait_published "$PUBLISH_TIP"; then
+        echo -e "${RED}✗${NC} The release commit is merged at origin and is not on GitHub yet."
+        echo "  No pull request to main was opened. When the sync job has published it"
+        echo "  (the session-start line says when it cannot), continue on dev with:"
+        echo "    $0 $VERSION${TRACKER_VERSION:+ --tracker $TRACKER_VERSION} --resume"
+        exit 1
+    fi
+fi
+# <<< wait for the sync
 
 # ─────────────────────────────────────────────────────────────
 echo ""
@@ -557,6 +633,11 @@ echo ""
 echo "  1. Review and merge the PR on GitHub"
 if [[ -n "$PR_URL" && "$PR_URL" != "(not created)" && "$PR_URL" != "(dry-run)" ]]; then
     echo "     $PR_URL"
+fi
+if release_gate_mode; then
+    echo "     Wait for the CI server's own run of this pull request. Its head commit"
+    echo "     already carries the green status posted when it was published, so"
+    echo "     GitHub can show the required check as passed before that run ends."
 fi
 echo ""
 echo "  2. After the PR is merged, dispatch the Release workflow on main with"

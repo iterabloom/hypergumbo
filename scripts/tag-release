@@ -415,14 +415,36 @@ echo ""
 read -p "Merge main back into dev to sync histories? [Y/n] " -n 1 -r
 echo
 if [[ ! $REPLY =~ ^[Nn]$ ]]; then
+    # >>> sync dev with main
+    # main is GitHub's ($GH_REMOTE), and dev is origin's. Where the two are one
+    # repository the merge is pushed to dev, as it always was. Where origin is
+    # another repository, dev moves only by origin's worker: the merge goes
+    # there as a branch, through auto-pr. Its tip is a merge commit whose first
+    # parent is dev, which the worker fast-forwards to; auto-pr never rebases a
+    # branch that holds a merge commit.
     run git checkout dev
     run git pull --ff-only origin dev || true
+    run git fetch "$GH_REMOTE" main || true
 
     # Check if there's actually anything to sync
-    if git diff --quiet origin/dev origin/main 2>/dev/null; then
+    if git diff --quiet origin/dev "$GH_REMOTE/main" 2>/dev/null; then
         echo -e "${GREEN}✓${NC} dev and main already in sync (no file differences)"
+    elif [[ "$GH_REMOTE" != "origin" ]]; then
+        SYNC_BRANCH="chore/merge-main-$TAG-into-dev"
+        run git checkout -b "$SYNC_BRANCH"
+        # --no-ff: the branch gets a commit of its own even when dev has not
+        # moved since the release, so dev's first-parent line stays dev's.
+        run git merge "$GH_REMOTE/main" --no-ff --no-edit --signoff -m "chore: merge main ($TAG) into dev"
+        if run "$SCRIPT_DIR/auto-pr" --foreground --title "chore: merge main ($TAG) into dev"; then
+            echo -e "${GREEN}✓${NC} dev synced with main (merged at origin; the sync job publishes it)"
+        else
+            echo -e "${YELLOW}!${NC} The merge of main into dev did not go through (auto-pr says why above)."
+            echo "  It is on the local branch $SYNC_BRANCH. This is cosmetic: dev already"
+            echo "  has all the release content. Run ./scripts/auto-pr on that branch again,"
+            echo "  and never rebase it: it holds a merge commit."
+        fi
     else
-        run git merge origin/main --no-edit
+        run git merge "$GH_REMOTE/main" --no-edit
         # dev is a protected branch — try direct push, fall back to advisory
         if git push origin dev 2>/dev/null; then
             echo -e "${GREEN}✓${NC} dev synced with main"
@@ -433,4 +455,5 @@ if [[ ! $REPLY =~ ^[Nn]$ ]]; then
             echo "  all the release content."
         fi
     fi
+    # <<< sync dev with main
 fi

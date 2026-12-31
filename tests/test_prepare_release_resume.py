@@ -94,6 +94,7 @@ def _run(repo: Path, body: str, *, resume: bool = True, version: str = "9.9.9",
         "set -euo pipefail",
         "RED=''; GREEN=''; YELLOW=''; BLUE=''; NC=''",
         f"RESUME={'true' if resume else 'false'}",
+        "RESUME_AT='checks'",
         f"VERSION='{version}'",
         f"RELEASE_BRANCH='release/v{version}'",
         f"COMMIT_MSG='{message}'",
@@ -226,9 +227,11 @@ def test_nothing_after_the_skipped_steps_reads_a_variable_only_they_set() -> Non
 
 
 def test_dev_is_not_pulled_into_the_release_branch_on_a_resume() -> None:
+    """It is pulled on a first run, and on a resume that continues on dev itself (at
+    the wait for GitHub: tests/test_release_gate.py), never on the release branch."""
     lines = _script().splitlines()
     pull = next(i for i, line in enumerate(lines) if line.strip() == "run git pull origin dev")
-    assert lines[pull - 1].strip() == "if ! $RESUME; then"
+    assert lines[pull - 1].strip() == 'if ! $RESUME || [[ "$RESUME_AT" == "publish" ]]; then'
     assert lines[pull + 1].strip() == "fi"
 
 

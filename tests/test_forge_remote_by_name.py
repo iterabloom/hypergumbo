@@ -16,11 +16,12 @@ itself with git (the pull of ``main`` before a tag, the push of the tag), ask
 Why the refusals are tested again here. A remote named ``github`` is a name
 somebody typed, not a proof: its URL is held to the same rule as origin's, and
 one that is not a github.com repository is refused with no request made.
-``prepare-release`` opens its pull request on the repository ``auto-pr`` merged
-into, so it goes on asking about ``origin`` itself whatever else is named.
 ``auto-pr`` beside a remote named ``github`` merges through origin and opens no
 pull request (``tests/test_autopr_gate.py``): it never pushes to one of the two
-and opens a pull request on the other.
+and opens a pull request on the other. ``prepare-release`` there merges its
+release commit through origin the same way and opens the pull request from dev
+to main on GitHub only once GitHub's dev holds that commit
+(``tests/test_release_gate.py``).
 
 The tests run the real scripts as subprocesses behind the harness's fake
 ``curl`` and a recording ``git`` (bash contributes no Python coverage).
@@ -262,7 +263,12 @@ class TestAutoPrNeverMixesTheTwoRemotes:
         assert [c for c in commands if re.search(r"(^|\s)(push|ls-remote)(\s|$)", c)] == []
 
 
-class TestPrepareReleaseAsksAboutOriginItself:
+class TestPrepareReleaseNamesGitHubAsTheOtherScriptsDo:
+    """Its release commit merges through origin (auto-pr) and its pull request to main
+    is opened on GitHub, so it needs GitHub named: as origin, or as the remote
+    ``github`` beside another origin. What it then asks of the two before it starts
+    is in tests/test_release_gate.py."""
+
     def _run(self, tmp_path: Path, origin: str | None, github: str | None) -> subprocess.CompletedProcess[str]:
         text = (SCRIPTS / "prepare-release").read_text()
         block = text[text.index("# >>> forge check"):text.index("# <<< forge check")]
@@ -273,10 +279,14 @@ class TestPrepareReleaseAsksAboutOriginItself:
         res, _ = run_script(script, repo, bindir=bindir_with_fakes(tmp_path), env=_CREDENTIALS)
         return res
 
-    @pytest.mark.parametrize("origin", [ELSEWHERE, None])
-    def test_a_remote_named_github_does_not_get_it_past_origin(
-            self, tmp_path: Path, origin: str | None) -> None:
-        res = self._run(tmp_path, origin, GITHUB)
+    def test_a_remote_named_github_beside_another_origin_passes(self, tmp_path: Path) -> None:
+        res = self._run(tmp_path, ELSEWHERE, GITHUB)
+        assert res.returncode == 0 and "REACHED-STEP-2" in res.stdout, res.stdout + res.stderr
+
+    @pytest.mark.parametrize("github", [None, ELSEWHERE])
+    def test_another_origin_with_no_github_named_or_a_remote_github_that_is_not_is_refused(
+            self, tmp_path: Path, github: str | None) -> None:
+        res = self._run(tmp_path, ELSEWHERE, github)
         assert res.returncode == 1, res.stdout + res.stderr
         assert "is not a github.com repository" in res.stdout + res.stderr
         assert "REACHED-STEP-2" not in res.stdout
