@@ -1,0 +1,26 @@
+Original commit body from bf3ea8b580551f8929acafb4f577ae696073cbde:
+
+A test-only fix: `tests/test_autopr_gate.py` and `tests/test_tracker_sync_through_gate.py`. No script changes.
+
+## What failed
+
+The push run on `dev` after #2948 (pipeline 8504, step `forge-arms`) failed in one test of `tests/test_autopr_gate.py`: `test_a_commit_added_before_a_rebase_round_ends_the_run_and_is_not_pushed`. The run it expected to be refused ended merged.
+
+## Why
+
+A timing flaw in the test, not in `auto-pr`. The test's stand-in worker called a hook ("once something is queued: commit more, and move the trunk") and then drained the queue. A push that landed between the hook's look at the queue and the drain was merged before the hook had seen anything queued, so the hook never acted. Twelve hooks in the two files read the queue that way; this is the one the server's timing hit.
+
+## The fix
+
+The stand-in worker's loop reads the queue first, runs the hook, and takes what is queued only in a round whose first reading was not empty. A push that lands after that reading waits for the next round, so a hook always sees an entry queued before the worker takes it.
+
+## Evidence
+
+- A new test puts a wait between the two looks, so the push lands between them. With the old order it fails the way the server's run did (the hook never fires); with the new order it passes.
+- With the same wait applied to all 116 gate tests, all pass.
+- The two files as committed: 120 pass.
+
+## Not covered
+
+- The stand-in for the tracker package's own tests (`packages/hypergumbo-tracker/tests/test_sync_push_backend.py`) was read and does not have this window: its hooks run inside the judging step. It is unchanged.
+- Other timing in these tests (the run's own timeouts against a slow machine) is not examined here.
