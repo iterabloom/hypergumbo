@@ -160,6 +160,7 @@ from ..framework_roles import (
     DECLARED,
     PULL,
     RECEIVE_FRAMEWORK_ROLES,
+    REGISTERED,
     is_call_site_stand_in,
 )
 from ..pass_clock import PassClock
@@ -1495,14 +1496,16 @@ def _receive_dispatch_edges(
     ``enclosing_ctx`` holds no stand-in, so a site is never its own encloser.
     """
     served: dict[str, "Edge"] = {}
-    registrations: dict[tuple[str, str | None], list["Symbol"]] = defaultdict(list)
+    registrations: dict[str, list["Symbol"]] = defaultdict(list)
     for sym in stand_ins:
         meta = sym.meta or {}
         role = meta.get("framework_role")
         if role not in RECEIVE_FRAMEWORK_ROLES or sym.span is None:
             continue
-        if meta.get("receive_form") not in (PULL, DECLARED):
-            registrations[(role, sym.protocol_origin)].append(sym)
+        form = meta.get("receive_form")
+        if form == REGISTERED:
+            registrations[role].append(sym)
+        if form not in (PULL, DECLARED):
             continue
         around = enclosing_ctx.find_enclosing_symbol(sym.path, receiver_line(sym))
         if around is not None and around.kind in ("function", "method"):
@@ -1512,10 +1515,10 @@ def _receive_dispatch_edges(
             )
     if registrations:
         passed = handed_over(ctx.symbols, ctx.edges, ctx.repo_root)
-        for (role, _), sites in registrations.items():
+        for role, sites in registrations.items():
             receive = RECEIVE_FRAMEWORK_ROLES[role]
             for site, handler, reference in site_handlers(
-                sites, passed, receive.concept, receive.evidence, ctx.repo_root,
+                sites, passed, receive.concept, ctx.repo_root,
             ):
                 served[site.id] = dispatch_edge(
                     site, handler, reference.line, receive.channel_kind,
@@ -1543,12 +1546,13 @@ def _connect_synthetic_to_enclosing(
       function around or under the site, or the one the call hands over. Never
       to a file or a class.
 
-    A receive node with a dispatch edge gets no ``uses`` edge from its own
-    site where the node stands for the site's function (pull, declared), nor
-    where all sites of a topic become ONE node
-    (``analyze.base.dedup_logical_synthetic_identities``): an edge in from one
-    consumer would lead on to every other consumer of the topic. A
-    registration whose handler is not known keeps its ``uses`` edge.
+    A receive node gets no ``uses`` edge where all sites of a topic become ONE
+    node (``analyze.base.dedup_logical_synthetic_identities``), whether or not
+    the site's own handler is known: an edge in from one consumer would lead on
+    to every other consumer of the topic. Nor does a node with a dispatch edge
+    to the function the site itself stands in or marks (pull, declared), which
+    would close a loop. Any other receive node keeps its ``uses`` edge from the
+    function around it.
 
     Args:
         ctx: LinkerContext with analyzer symbols for enclosing lookup
@@ -1598,9 +1602,10 @@ def _connect_synthetic_to_enclosing(
         if sym.span is None:  # pragma: no cover - defensive for malformed symbols
             continue
 
-        if sym.id in served and (
-            (sym.meta or {}).get("receive_form") in (PULL, DECLARED)
-            or sym.protocol_origin in LOGICAL_DEDUP_PROTOCOL_ORIGINS
+        meta = sym.meta or {}
+        if meta.get("framework_role") in RECEIVE_FRAMEWORK_ROLES and (
+            sym.protocol_origin in LOGICAL_DEDUP_PROTOCOL_ORIGINS
+            or (sym.id in served and meta.get("receive_form") in (PULL, DECLARED))
         ):
             continue
 

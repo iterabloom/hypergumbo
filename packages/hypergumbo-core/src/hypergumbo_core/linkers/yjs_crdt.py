@@ -96,7 +96,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..analyze.base import make_symbol_id, mint_stand_in_fingerprint
-from ..framework_roles import PULL, REGISTERED
+from ..framework_roles import PULL, UNRESOLVED
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from .registry import (
     LinkerActivation,
@@ -634,7 +634,9 @@ def link_yjs_crdt(
                         "yjs_api": read.api,
                         "channel": read.channel,
                         "framework_role": "event_subscriber",
-                        "receive_form": PULL if read.api == "yjs_entry" else REGISTERED,
+                        # An observer is joined to every write of its API, so
+                        # a slice does not go on to its callback.
+                        "receive_form": PULL if read.api == "yjs_entry" else UNRESOLVED,
                     },
                     supply_chain_reason="synthetic Yjs CRDT subscriber",
                 ))

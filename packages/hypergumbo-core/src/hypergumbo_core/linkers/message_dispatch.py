@@ -35,9 +35,10 @@ Two API surfaces are covered:
 - Read (match): every ``EnumName::Variant`` on a line that contains
   ``=>``, with the variant name (not its serde rename) as the channel
 
-A read tests the message where it stands, so the function around it is the
-handler: the node states ``receive_form="pull"`` and the enclosure pass gives
-it a ``dispatches_to`` edge to that function.
+A read is joined to every object literal that carries the type, whichever
+connection either belongs to, and a type name is one short word (``join``,
+``error``, ``snapshot``). So a slice does not go on from a read to the function
+around it: the node states ``receive_form="unresolved"``.
 
 Why This Design
 ---------------
@@ -57,7 +58,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..analyze.base import make_symbol_id, mint_stand_in_fingerprint
-from ..framework_roles import PULL
+from ..framework_roles import UNRESOLVED
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from .registry import (
     LinkerActivation,
@@ -367,7 +368,7 @@ def link_message_dispatch(
                         "dispatch_api": read.api,
                         "channel": read.channel,
                         "framework_role": "message_handler",
-                        "receive_form": PULL,
+                        "receive_form": UNRESOLVED,
                     },
                     supply_chain_reason="message dispatch handler",
                 ))

@@ -1026,10 +1026,20 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "How a message reaches the function that serves a receive "
                 "stand-in (a queue subscriber, an event listener): 'pull' "
                 "(the site reads it where it stands), 'declared' (the site "
-                "marks a function as the handler) or 'registered' (the call "
-                "hands a function over). Stated by the linker that mints the "
-                "node; the enclosure pass picks the target of the node's "
-                "``dispatches_to`` edge by it. Absent on a send."),
+                "marks a function as the handler), 'registered' (the call "
+                "hands a function over) or 'unresolved' (the site names no "
+                "function, or its channel is not named well enough to be "
+                "followed). Stated by the linker that mints the node; the "
+                "enclosure pass picks the target of the node's "
+                "``dispatches_to`` edge by it. A node that several sites of "
+                "one topic share keeps the form of one of them. Absent on a "
+                "send."),
+    MetaKeySpec("handler_argument", AXIS_SYMBOL_META,
+                "The message handler a registering call passes, as written "
+                "('onOrder', 'self.on_message', 'this::handle'), or "
+                "'<inline>' for a JS/TS function written in the call. On a "
+                "'registered' queue or event subscriber; the enclosure pass "
+                "resolves it to the target of ``dispatches_to``."),
     MetaKeySpec("generated_from", AXIS_SYMBOL_META,
                 "The qualified name of the interface definition whose code "
                 "generator writes this class. The class is C++ no file of "

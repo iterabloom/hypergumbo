@@ -9,7 +9,8 @@ consumes only when the receive stand-in has an edge out to it, and a reverse
 slice from the consumer reaches the publisher over the same edge. Which
 function that is depends on the form of the site: the one around it (a pull
 read), the one it marks (a decorator, an annotation) or the one it hands over (a
-callback). Phoenix's ``def handle_in`` is tested beside the Elixir analyzer.
+callback). A site that does not say, or whose name unrelated senders share, has
+no edge out. Phoenix's ``def handle_in`` is tested beside the Elixir analyzer.
 
 One repository holds a pair of each form under its own topic. It is surveyed
 once by the real analyzers, and every slice is the ``slice`` command's.
@@ -93,6 +94,26 @@ FILES = {
         "def lost_other():\n"
         "    pass\n"
     ),
+    # A function the call passes for another purpose, and one an inline
+    # handler passes on.
+    "wrong_a.py": (
+        "from bus import event_bus\n"
+        "def send_moves():\n"
+        "    producer.send('moves', b'x')\n"
+        "def send_stock():\n"
+        "    event_bus.publish('stock_low', 1)\n"
+    ),
+    "wrong_b.py": (
+        "from bus import event_bus\n"
+        "def audit(m):\n"
+        "    print(m)\n"
+        "def rebalanced(consumer, parts):\n"
+        "    print(parts)\n"
+        "def wrong_setup(consumer):\n"
+        "    consumer.subscribe(['moves'], on_assign=rebalanced)\n"
+        "    event_bus.subscribe('stock_low', lambda ms: list(\n"
+        "        map(audit, ms)))\n"
+    ),
     # Declared: a decorator, and the same name as a call and as a decorator.
     "bus_a.py": (
         "from bus import event_bus\n"
@@ -123,10 +144,11 @@ FILES = {
     "bus.js": "const E = require('events');\nconst bus = new E();\nmodule.exports = { bus };\n",
     "emit_a.js": (
         "const { bus } = require('./bus');\n"
-        "function emitNamed() { bus.emit('named', 1); }\n"
-        "function emitInline() { bus.emit('inline', 1); }\n"
-        "function emitLost() { bus.emit('lost', 1); }\n"
-        "module.exports = { emitNamed, emitInline, emitLost };\n"
+        "function emitNamed() { bus.emit('job:named', 1); }\n"
+        "function emitInline() { bus.emit('job:inline', 1); }\n"
+        "function emitLost() { bus.emit('job:lost', 1); }\n"
+        "function emitData() { bus.emit('data', 1); }\n"
+        "module.exports = { emitNamed, emitInline, emitLost, emitData };\n"
     ),
     "emit_b.js": (
         "const { bus } = require('./bus');\n"
@@ -135,9 +157,9 @@ FILES = {
         "function inlineWork(m) { console.log(m); }\n"
         "function onNamed(m) { console.log(m); }\n"
         "function wire() {\n"
-        "  bus.on('named', onNamed);\n"
-        "  bus.on('lost', ext.handler);\n"
-        "  bus.on('inline', (m) => {\n"
+        "  bus.on('job:named', onNamed);\n"
+        "  bus.on('job:lost', ext.handler);\n"
+        "  bus.on('job:inline', (m) => {\n"
         "    inlineWork(m);\n"
         "  });\n"
         "  unrelated();\n"
@@ -147,10 +169,14 @@ FILES = {
     "emit_c.js": (
         "const { bus } = require('./bus');\n"
         "function onNamedToo(m) { console.log(m); }\n"
-        "function wireToo() { bus.on('named', onNamedToo); }\n"
-        "module.exports = { wireToo };\n"
+        "function wireToo() { bus.on('job:named', onNamedToo); }\n"
+        "function onLostToo(m) { console.log(m); }\n"
+        "function wireLost() { bus.on('job:lost', onLostToo); }\n"
+        "function onChunk(m) { console.log(m); }\n"
+        "function readFile(stream) { stream.on('data', onChunk); }\n"
+        "module.exports = { wireToo, wireLost, readFile };\n"
     ),
-    # A read that tests the message, and a Yjs point read.
+    # A read that tests the message, a Yjs point read, and an observer.
     "disp_a.js": (
         "function sendPing(ws) { ws.send(JSON.stringify({ type: 'ping_msg' })); }\n"
         "module.exports = { sendPing };\n"
@@ -170,12 +196,15 @@ FILES = {
         "  const m = doc.getMap('meta');\n"
         "  m.set('pages', 1);\n"
         "}\n"
+        "export function writeAny(ymap) { ymap.set('any', 1); }\n"
     ),
     "yjs_b.js": (
         "export function readDoc(doc) {\n"
         "  const m = doc.getMap('meta');\n"
         "  return m.get('pages');\n"
         "}\n"
+        "function onAny(e) { console.log(e); }\n"
+        "export function watchAny(ytext) { ytext.observe(onAny); }\n"
     ),
     # Electron and socket.io: the edges their nodes have are pinned below.
     "ipc_a.js": (
@@ -204,7 +233,8 @@ FILES = {
         "  ApplicationEventPublisher publisher;\n"
         "  public void sendKafka() { kafkaTemplate.send(\"jorders\", \"x\"); }\n"
         "  public void sendSpring() { publisher.publishEvent(new Object()); }\n"
-        "  public void sendNamed() { bus.fire(\"jnamed\", 1); }\n"
+        "  public void sendNamed() { bus.fire(\"job.java\", 1); }\n"
+        "  public void sendLambda() { bus.fire(\"job.lambda\", 1); }\n"
         "}\n"
     ),
     "Sub.java": (
@@ -220,7 +250,13 @@ FILES = {
         "    work(m);\n"
         "  }\n"
         "  void onJavaNamed(Object m) { work(m); }\n"
-        "  void javaSetup() { bus.register(\"jnamed\", this::onJavaNamed); }\n"
+        "  void javaSetup() { bus.register(\"job.java\", this::onJavaNamed); }\n"
+        "  void javaAudit(Object m) { System.out.println(m); }\n"
+        "  void javaLambda() {\n"
+        "    bus.register(\"job.lambda\", m -> {\n"
+        "      List.of(m).forEach(this::javaAudit);\n"
+        "    });\n"
+        "  }\n"
         "}\n"
     ),
     "a.go": (
@@ -229,7 +265,8 @@ FILES = {
         "func goSend() {\n"
         "\torders <- 1\n"
         "}\n"
-        "func busSend() { bus.Publish(\"gnamed\", 1) }\n"
+        "func busSend() { bus.Publish(\"job:go\", 1) }\n"
+        "func litSend() { bus.Publish(\"job:lit\", 1) }\n"
     ),
     "b.go": (
         "package main\n"
@@ -239,7 +276,13 @@ FILES = {
         "\tgoWork(m)\n"
         "}\n"
         "func onGoNamed(m int) { goWork(m) }\n"
-        "func goSetup() { bus.Subscribe(\"gnamed\", onGoNamed) }\n"
+        "func goSetup() { bus.Subscribe(\"job:go\", onGoNamed) }\n"
+        "func goAudit(m int) { println(m) }\n"
+        "func goLit() {\n"
+        "\tbus.Subscribe(\"job:lit\", func(m int) {\n"
+        "\t\teach(m, goAudit)\n"
+        "\t})\n"
+        "}\n"
     ),
 }
 
@@ -297,12 +340,9 @@ def surveyed(tmp_path_factory: pytest.TempPathFactory) -> Surveyed:
     # pull
     ("enqueue", {"poll", "process", "drain", "archive"}),
     ("kafka_send", {"kafka_loop", "kafka_work"}),
-    ("sendPing", {"onMsg", "processPing"}),
     ("writeDoc", {"readDoc"}),
-    ("goSend", {"goPoll", "goWork"}),
     # declared
     ("sendKafka", {"onKafka", "work"}),
-    ("sendSpring", {"onSpring", "work"}),
     ("note_place", {"note_take"}),
     ("bus_place", {"bus_decorated", "bus_method_decorated", "bus_called", "bus_work"}),
     # registered
@@ -348,6 +388,33 @@ def test_the_function_that_only_registers_is_not_reached(
     assert registrar not in surveyed.slice_names(sender)
 
 
+@pytest.mark.parametrize("sender, stand_in, not_reached", [
+    # A Go channel's name is a local variable.
+    ("goSend", "event_subscriber:orders", {"goPoll", "goWork"}),
+    # One word any emitter may use, a wire type any message may carry, a
+    # listener of a type the scan does not read, an observer of any map.
+    ("emitData", "event_subscriber:data", {"onChunk", "readFile"}),
+    ("sendPing", "message_handler:ping_msg", {"onMsg", "processPing"}),
+    ("sendSpring", "event_subscriber:ApplicationEvent", {"onSpring", "work"}),
+    ("writeAny", "crdt_subscriber:yjs", {"onAny", "watchAny"}),
+    # The call passes a function, but not as its message handler.
+    ("send_moves", "kafka:subscribe:moves", {"rebalanced", "wrong_setup"}),
+    ("send_stock", "event_subscriber:stock_low", {"audit", "wrong_setup"}),
+    ("sendLambda", "event_subscriber:job.lambda", {"javaAudit", "javaLambda"}),
+    ("litSend", "event_subscriber:job:lit", {"goAudit", "goLit"}),
+])
+def test_a_slice_stops_at_a_site_that_names_no_consumer(
+    surveyed: Surveyed, sender: str, stand_in: str, not_reached: set[str],
+) -> None:
+    full = {n["id"]: n["name"] for n in surveyed.behavior_map["nodes"]}
+    assert stand_in in full.values()
+    assert not {
+        full[e["dst"]] for e in surveyed.behavior_map["edges"]
+        if full.get(e["src"]) == stand_in and e["type"] == "dispatches_to"
+    }
+    assert not not_reached & surveyed.slice_names(sender)
+
+
 def test_one_consumer_of_a_topic_does_not_reach_another(surveyed: Surveyed) -> None:
     """All sites of a topic are one node, so an edge INTO it from one consumer
     would lead on to every other."""
@@ -355,19 +422,23 @@ def test_one_consumer_of_a_topic_does_not_reach_another(surveyed: Surveyed) -> N
     assert "drain" not in surveyed.slice_names("process", "--reverse")
     assert "onNamedToo" not in surveyed.slice_names("wire")
     assert "wireToo" not in surveyed.slice_names("onNamed", "--reverse")
+    # Nor from a site whose own handler is not known.
+    assert "onLostToo" not in surveyed.slice_names("wire")
+    assert "wire" not in surveyed.slice_names("onLostToo", "--reverse")
 
 
 def test_a_handler_that_is_not_known_is_not_guessed(surveyed: Surveyed) -> None:
-    assert surveyed.edges_at("event_subscriber:lost") == {
-        ("event_publisher:lost", "event_publishes", "event_subscriber:lost"),
-        ("wire", "uses", "event_subscriber:lost"),
+    assert surveyed.edges_at("event_subscriber:job:lost") == {
+        ("event_publisher:job:lost", "event_publishes", "event_subscriber:job:lost"),
+        ("event_subscriber:job:lost", "dispatches_to", "onLostToo"),
     }
     assert not {"wire", "unrelated"} & surveyed.slice_names("emitLost")
 
 
 def test_a_consumer_read_elsewhere_is_not_guessed(surveyed: Surveyed) -> None:
-    assert ("lost_setup", "uses", "kafka:subscribe:views") in surveyed.edges_at(
-        "kafka:subscribe:views")
+    assert surveyed.edges_at("kafka:subscribe:views") == {
+        ("kafka:publish:views", "event_publishes", "kafka:subscribe:views"),
+    }
     assert not {"lost_setup", "lost_other"} & surveyed.slice_names("lost_send")
 
 

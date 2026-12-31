@@ -1197,21 +1197,38 @@ class TestReceiveForm:
     """
 
     @pytest.mark.parametrize("name, source, form, span", [
-        ("a.js", "bus.on('x', h);\n", "registered", (1, 1)),
-        ("a.js", "el.addEventListener(\n  'x',\n  h,\n);\n", "registered", (1, 4)),
+        ("a.js", "bus.on('job:x', h);\n", "registered", (1, 1)),
+        ("a.js", "bus.on(\n  'job:x',\n  () => {\n  });\n", "registered", (1, 3)),
+        ("a.js", "el.addEventListener(\n  'jobDone',\n  h,\n);\n", "registered", (1, 3)),
+        ("a.js", "room.on(RoomEvent.PeerJoined, h);\n", "registered", (1, 1)),
         ("a.py", "post_save.connect(h)\n", "registered", (1, 1)),
+        ("a.py", "saved.connect(receiver=h, sender=X)\n", "registered", (1, 1)),
         ("a.py", "event_bus.subscribe('x', h)\n", "registered", (1, 1)),
+        ("a.py", "event_bus.subscribe('x', self.h)\n", "registered", (1, 1)),
         ("a.py", "@event_bus.on('x')\nasync def h():\n    pass\n", "declared", (1, 2)),
+        ("a.py", "    @app.events.on('x')\n    def h():\n        pass\n", "declared", (1, 2)),
         ("a.py", "@receiver(post_save)\n@other\ndef h():\n    pass\n", "declared", (1, 3)),
         ("a.py", "@on_event('x')\nclass Handler:\n    def h(self):\n        pass\n",
          "declared", (1, 1)),
         ("a.py", "@on_event('x')\n", "declared", (1, 1)),
-        ("A.java", "@EventListener\nvoid h(E e) {}\n", "declared", (1, 1)),
-        ("A.java", "@TransactionalEventListener\nvoid h(E e) {}\n", "declared", (1, 1)),
-        ("A.java", "@Subscribe\nvoid h(E e) {}\n", "declared", (1, 1)),
-        ("A.java", 'bus.register("x", this::h);\n', "registered", (1, 1)),
-        ("a.go", 'bus.Subscribe("x", h)\n', "registered", (1, 1)),
-        ("a.go", "v := <-ch\n", "pull", (1, 1)),
+        ("A.java", 'bus.register("job.x", this::h);\n', "registered", (1, 1)),
+        ("a.go", 'bus.Subscribe("job.x", h)\n', "registered", (1, 1)),
+        # The call names no one function as its handler.
+        ("a.js", "bus.on('job:x',\n  wrap(h));\n", "unresolved", (1, 1)),
+        ("a.py", "event_bus.subscribe('x', svc.h, on_error=log)\n", "unresolved", (1, 1)),
+        ("a.go", 'bus.Subscribe("job.x", func(m M) { each(h) })\n', "unresolved", (1, 1)),
+        # One word on a receiver that may be any object.
+        ("a.js", "stream.on('data', h);\n", "unresolved", (1, 1)),
+        ("a.js", "room.on(RoomEvent.Closed, h);\n", "unresolved", (1, 1)),
+        ("A.java", 'bus.register("x", this::h);\n', "unresolved", (1, 1)),
+        ("a.go", 'bus.Subscribe("x", h)\n', "unresolved", (1, 1)),
+        # An event held in a variable, a local channel, a type not read.
+        ("a.js", "bus.on(eventName, h);\n", "unresolved", (1, 1)),
+        ("a.py", "@on_event(name)\ndef h():\n    pass\n", "unresolved", (1, 1)),
+        ("a.go", "v := <-ch\n", "unresolved", (1, 1)),
+        ("A.java", "@EventListener\nvoid h(E e) {}\n", "unresolved", (1, 1)),
+        ("A.java", "@TransactionalEventListener\nvoid h(E e) {}\n", "unresolved", (1, 1)),
+        ("A.java", "@Subscribe\nvoid h(E e) {}\n", "unresolved", (1, 1)),
     ])
     def test_the_form(
         self, tmp_path: Path, name: str, source: str, form: str, span: tuple[int, int],

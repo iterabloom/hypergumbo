@@ -98,6 +98,14 @@ class NameArg:
         """The name's string value, or ``None`` when it is not known."""
         return self.label if self.kind in KNOWN_VALUE_CLASSES else None
 
+    @property
+    def shared(self) -> bool:
+        """Whether two files that write this name mean one channel: its value
+        is known, or its identifier ends in a capitalized part, a constant or
+        an enum member (``settings.ORDERS``). ``topic`` and ``self.queue`` are
+        whatever each function was given."""
+        return self.value is not None or self.label.rpartition(".")[2][:1].isupper()
+
 
 @dataclass(frozen=True)
 class NameJoin:

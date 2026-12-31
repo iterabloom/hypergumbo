@@ -76,7 +76,7 @@ from pathlib import Path
 
 from .. import resolved_by
 from ..analyze.base import make_symbol_id, mint_stand_in_fingerprint
-from ..framework_roles import REGISTERED
+from ..framework_roles import UNRESOLVED
 from ..ir import AnalysisRun, Edge, NodeId, PASS_VERSION, Span, Symbol, make_pass_id
 from .registry import (
     LinkerActivation,
@@ -967,7 +967,7 @@ def link_tauri_ipc(
                                 "framework_role": "event_subscriber",
                                 # Its span records no line, so no handler is
                                 # read for it.
-                                "receive_form": REGISTERED,
+                                "receive_form": UNRESOLVED,
                             },
                             supply_chain_reason="synthetic Tauri event listener",
                         ))

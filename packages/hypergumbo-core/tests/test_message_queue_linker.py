@@ -962,8 +962,28 @@ class TestReceiveForm:
         ("a.py", "channel.basic_consume(queue='q', on_message_callback=h)\n", "registered"),
         ("a.py", "channel.basic_consume('q', h)\n", "registered"),
         ("a.js", "channel.consume('q', h);\n", "registered"),
-        ("a.js", "consumer.subscribe({ topic: 'q' });\n", "registered"),
-        ("a.js", "redis.subscribe('q');\nfor (const m of redis) {}\n", "registered"),
+        ("a.py", "channel.basic_consume(h, queue='q', no_ack=True)\n", "registered"),
+        ("a.py", "bus.subscribe('q', handler=h)\n", "registered"),
+        ("A.java", 'bus.subscribe("q", this::h);\n', "registered"),
+        ("a.js", "client.subscribe('q', (message) => {});\n", "registered"),
+        # The call takes no message handler, or names none.
+        ("a.js", "consumer.subscribe({ topic: 'q' });\n", "unresolved"),
+        ("a.js", "redis.subscribe('q');\nfor (const m of redis) {}\n", "unresolved"),
+        ("a.py", "consumer.subscribe(['q'], on_assign=h)\n", "unresolved"),
+        ("a.py", "consumer.subscribe(['q'], h)\n", "unresolved"),
+        ("a.py", "channel.basic_consume(queue='q', on_cancel=h)\n", "unresolved"),
+        ("a.py", "channel.basic_consume('q', on_cancel=h)\n", "unresolved"),
+        ("A.java", 'bus.subscribe("q", m -> use(this::h));\n', "unresolved"),
+        # What runs when the subscription is made.
+        ("a.js", "client.subscribe('q', (err, count) => {});\n", "unresolved"),
+        ("a.js", "client.subscribe('q', function (error) {});\n", "unresolved"),
+        ("a.js", "const R = require('ioredis');\nr.subscribe('q', done);\n", "unresolved"),
+        ("a.js", "import mqtt from 'mqtt';\nc.subscribe('q', done);\n", "unresolved"),
+        # A topic by a constant's name, and by a variable's.
+        ("a.py", "sqs.receive_message(QueueUrl=settings.ORDERS)\n", "pull"),
+        ("a.py", "sqs.receive_message(QueueUrl=queue_url)\n", "unresolved"),
+        ("a.py", "channel.basic_consume(queue=self.queue, on_message_callback=h)\n",
+         "unresolved"),
     ])
     def test_the_form(self, tmp_path: Path, name: str, source: str, form: str) -> None:
         (tmp_path / name).write_text(source)
@@ -984,14 +1004,17 @@ class TestReceiveForm:
          "pull"),
         # Another consumer's messages.
         ("    consumer.subscribe(['q'])\n    for m in other.consumer:\n        work(m)\n",
-         "registered"),
+         "unresolved"),
         # Read by a function defined below, after the block, or nowhere.
         ("    consumer.subscribe(['q'])\n    def loop():\n        consumer.poll()\n",
-         "registered"),
-        ("    if on:\n        consumer.subscribe(['q'])\n    consumer.poll()\n", "registered"),
-        ("    consumer.subscribe(['q'])\n", "registered"),
+         "unresolved"),
+        ("    if on:\n        consumer.subscribe(['q'])\n    consumer.poll()\n", "unresolved"),
+        ("    consumer.subscribe(['q'])\n", "unresolved"),
+        # Further down than is looked.
+        ("    consumer.subscribe(['q'])\n" + "    step()\n" * 500 + "    consumer.poll()\n",
+         "unresolved"),
         # No name to look for.
-        ("    pubsub().subscribe('q')\n    pubsub().listen()\n", "registered"),
+        ("    pubsub().subscribe('q')\n    pubsub().listen()\n", "unresolved"),
     ])
     def test_a_python_consumer_read_where_it_is_subscribed(
         self, tmp_path: Path, body: str, form: str,
@@ -1000,10 +1023,16 @@ class TestReceiveForm:
         (symbol,) = link_message_queues(tmp_path).symbols
         assert symbol.meta["receive_form"] == form
 
-    def test_a_registering_call_is_spanned_to_its_end(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("handler, end, written", [
+        ("h", 3, "h"), ("self.on_message", 3, "self.on_message"), ("lambda m: h(m)", 1, None),
+    ])
+    def test_a_registering_call_is_spanned_to_its_handler(
+        self, tmp_path: Path, handler: str, end: int, written: str | None,
+    ) -> None:
         (tmp_path / "a.py").write_text(
-            "channel.basic_consume(\n    queue='q',\n    on_message_callback=h,\n)\n"
+            f"channel.basic_consume(\n    queue='q',\n    on_message_callback={handler},\n)\n"
         )
         (symbol,) = link_message_queues(tmp_path).symbols
-        assert (symbol.span.start_line, symbol.span.end_line) == (1, 4)
-        assert ":1-4:" in symbol.id
+        assert (symbol.span.start_line, symbol.span.end_line) == (1, end)
+        assert f":1-{end}:" in symbol.id
+        assert symbol.meta.get("handler_argument") == written

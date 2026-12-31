@@ -12,9 +12,22 @@ site that names a framework (below) when the analyzers made none.
 
 A subscriber is only an edge DESTINATION here. It states how the event reaches
 its function (``meta["receive_form"]``: ``registered`` for a call given a
-handler, ``declared`` for a decorator or annotation on one, ``pull`` for a Go
-channel receive), and the enclosure pass links the node to that function with
-``dispatches_to`` (``_registration_sites``).
+handler, ``declared`` for a decorator on one, else ``unresolved``), and the
+enclosure pass links the node to that function with ``dispatches_to``
+(``_registration_sites``).
+
+That edge lets a slice cross from every publisher of the name to the handler,
+so a site states a form only when its event is named well enough that a shared
+name means a shared event (:func:`_names_its_event`). ``emit('data')`` and
+``on('data', h)`` in one repository are two streams far more often than one,
+and there the subscriber stays a node with no edge out. Never followed:
+
+- a one-word event of a receiver that may be any object (``emitter.on``, a
+  Java or Go ``x.on``);
+- an event written as a variable (``emitter.on(name, h)``);
+- a Go channel: its name is a local variable;
+- ``@EventListener`` and Guava's ``@Subscribe``: the event is a type the scan
+  does not read, and every site has one name.
 
 A site that names a framework (a Django signal's ``x.send(...)`` /
 ``x.connect(...)`` / ``@receiver(x)``, Spring's ``publishEvent`` /
@@ -110,7 +123,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterator
 
@@ -118,11 +131,11 @@ from ..analyze.base import make_protocol_stable_id, make_symbol_id
 from ..discovery import find_non_test_files
 from ..framework_evidence import ImportEvidence
 from ..framework_patterns import _evidence_modules, load_framework_patterns
-from ..framework_roles import DECLARED, PULL, REGISTERED
+from ..framework_roles import DECLARED, REGISTERED, UNRESOLVED
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from ..pass_silence import silence_reason_for_candidates
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs, extension_suffixes
-from ._registration_sites import call_end_line
+from ._registration_sites import HandlerArgument, handler_argument
 from ._text_filters import js_ts_language_from_path
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
 from ._text_filters import read_masked_source
@@ -156,8 +169,9 @@ class EventPattern:
     framework: str  # Framework: emitter, django, spring
     event_type: str = KIND_LITERAL  # literal | constant | unresolved | variable
     event_identifier: str | None = None  # identifier written at the site, if any
-    receive_form: str | None = None  # subscribe only: 'pull' | 'declared' | 'registered'
-    end_line: int | None = None  # where a call or a marked declaration ends; None: ``line``
+    receive_form: str | None = None  # subscribe only (``framework_roles``)
+    handler: HandlerArgument | None = None  # the function a registering call passes
+    end_line: int | None = None  # the handler's line, where it is not ``line``
 
     @property
     def arg(self) -> NameArg:
@@ -191,8 +205,6 @@ def _named_event(
     file_path: Path,
     language: str,
     framework: str,
-    receive_form: str | None = None,
-    end_line: int | None = None,
 ) -> EventPattern:
     """An :class:`EventPattern` whose event name is a classified :class:`NameArg`."""
     return EventPattern(
@@ -204,14 +216,55 @@ def _named_event(
         framework=framework,
         event_type=arg.kind,
         event_identifier=arg.identifier,
-        receive_form=receive_form,
-        end_line=end_line,
     )
+
+
+#: The words of an event name: ``peer-disconnected``, ``joinRoom``, ``USER_LEFT``.
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+#: The parameter names python event buses take a handler under.
+_BUS_HANDLER = ("handler", "callback", "listener")
+
+
+def _names_its_event(pattern: EventPattern) -> bool:
+    """Whether a site that names this event may be taken to mean the same one
+    as another site that does.
+
+    A Django signal is an object both files import, and python's ``event_bus``
+    is one bus, so any name does there. An emitter, and a Java or Go receiver,
+    may be any object: a one-word name (``data``, ``close``, ``change``) is
+    shared by unrelated ones, so two words are asked for (``joinRoom``,
+    ``user:created``). A variable names nothing two files share
+    (:attr:`NameArg.shared`).
+    """
+    if pattern.framework == "django":
+        return True
+    if not pattern.arg.shared:
+        return False
+    # ``RoomEvent.Closed`` is one word: the owner is not part of the name.
+    name = pattern.event_name if pattern.arg.value else pattern.event_name.rpartition(".")[2]
+    return pattern.language == "python" or len(_WORD.findall(name)) > 1
+
+
+def _received(pattern: EventPattern, handler: HandlerArgument | None) -> EventPattern:
+    """A subscriber whose call passes ``handler``, None when it names none."""
+    if handler is None or not _names_its_event(pattern):
+        return replace(pattern, receive_form=UNRESOLVED)
+    return replace(
+        pattern, receive_form=REGISTERED, handler=handler, end_line=handler.line)
+
+
+def _marked(pattern: EventPattern, end_line: int) -> EventPattern:
+    """A subscriber that marks the function declared on ``end_line``."""
+    if not _names_its_event(pattern):
+        return replace(pattern, receive_form=UNRESOLVED)
+    return replace(pattern, receive_form=DECLARED, end_line=end_line)
 
 
 #: The declaration a python decorator stands on: decorators are followed by
 #: decorators, then by it.
 _PYTHON_DECLARATION = re.compile(r"^[ \t]*(?:(?:async[ \t]+)?def|(class))\b", re.MULTILINE)
+#: What stands on the line before the bus of a decorator (``@app.events.on``).
+_DECORATOR_PREFIX = re.compile(r"[ \t]*@[\w.]*")
 
 
 def _decorated_line(content: str, start: int, line: int) -> int:
@@ -420,7 +473,8 @@ def _detect_language(file_path: Path) -> str:
 def _scan_javascript_events(file_path: Path, content: str) -> list[EventPattern]:
     """Scan JavaScript/TypeScript file for event patterns."""
     patterns: list[EventPattern] = []
-    resolver = ConstantResolver(content, js_ts_language_from_path(file_path))
+    language = js_ts_language_from_path(file_path)
+    resolver = ConstantResolver(content, language)
 
     # Emit patterns (publishers) - supports variables
     for match in JS_EMIT_PATTERN.finditer(content):
@@ -448,19 +502,17 @@ def _scan_javascript_events(file_path: Path, content: str) -> list[EventPattern]
     for match in JS_ON_PATTERN.finditer(content):
         arg = name_arg_from_match(match, 1, 2, resolver)
         line = content[: match.start()].count("\n") + 1
-        patterns.append(_named_event(
-            arg, "subscribe", line, file_path, js_ts_language_from_path(file_path), "emitter",
-            REGISTERED, call_end_line(content, match.start(), line),
-        ))
+        patterns.append(_received(_named_event(
+            arg, "subscribe", line, file_path, language, "emitter",
+        ), handler_argument(content, match.start(), line, language, 1)))
 
     # addEventListener patterns (subscribers) - supports variables
     for match in JS_ADD_LISTENER_PATTERN.finditer(content):
         arg = name_arg_from_match(match, 1, 2, resolver)
         line = content[: match.start()].count("\n") + 1
-        patterns.append(_named_event(
-            arg, "subscribe", line, file_path, js_ts_language_from_path(file_path), "emitter",
-            REGISTERED, call_end_line(content, match.start(), line),
-        ))
+        patterns.append(_received(_named_event(
+            arg, "subscribe", line, file_path, language, "emitter",
+        ), handler_argument(content, match.start(), line, language, 1)))
 
     return patterns
 
@@ -500,7 +552,7 @@ def _scan_python_events(
     for match in (DJANGO_SIGNAL_CONNECT_PATTERN.finditer(content) if _django else []):
         signal_name = match.group(1)
         line = content[: match.start()].count("\n") + 1
-        patterns.append(EventPattern(
+        patterns.append(_received(EventPattern(
             event_name=signal_name,
             pattern_type="subscribe",
             line=line,
@@ -509,15 +561,13 @@ def _scan_python_events(
             framework="django",
             event_type=KIND_VARIABLE,  # Django signals are always identifiers
             event_identifier=signal_name,
-            receive_form=REGISTERED,
-            end_line=call_end_line(content, match.start(), line),
-        ))
+        ), handler_argument(content, match.start(), line, "python", 0, ("receiver",))))
 
     # Django @receiver decorator patterns (subscribers)
     for match in (DJANGO_RECEIVER_DECORATOR_PATTERN.finditer(content) if _django else []):
         signal_name = match.group(1)
         line = content[: match.start()].count("\n") + 1
-        patterns.append(EventPattern(
+        patterns.append(_marked(EventPattern(
             event_name=signal_name,
             pattern_type="subscribe",
             line=line,
@@ -526,9 +576,7 @@ def _scan_python_events(
             framework="django",
             event_type=KIND_VARIABLE,  # Django signals are always identifiers
             event_identifier=signal_name,
-            receive_form=DECLARED,
-            end_line=_decorated_line(content, match.start(), line),
-        ))
+        ), _decorated_line(content, match.start(), line)))
 
     # Generic event bus publish patterns - supports variables
     for match in PYTHON_EVENT_PUBLISH_PATTERN.finditer(content):
@@ -540,25 +588,24 @@ def _scan_python_events(
 
     # Generic event bus subscribe patterns - supports variables
     for match in PYTHON_EVENT_SUBSCRIBE_PATTERN.finditer(content):
-        # ``@event_bus.on('x')`` decorates its handler; the call form is given it.
-        decorates = content[:match.start()].endswith("@")
         arg = name_arg_from_match(match, 1, 2, resolver)
         line = content[: match.start()].count("\n") + 1
-        patterns.append(_named_event(
-            arg, "subscribe", line, file_path, "python", "event_bus",
-            DECLARED if decorates else REGISTERED,
-            _decorated_line(content, match.start(), line) if decorates
-            else call_end_line(content, match.start(), line),
-        ))
+        site = _named_event(arg, "subscribe", line, file_path, "python", "event_bus")
+        # ``@app.events.on('x')`` decorates its handler; the call form is given it.
+        line_start = content.rfind("\n", 0, match.start()) + 1
+        if _DECORATOR_PREFIX.fullmatch(content, line_start, match.start()):
+            patterns.append(_marked(site, _decorated_line(content, match.start(), line)))
+        else:
+            patterns.append(_received(site, handler_argument(
+                content, match.start(), line, "python", 1, _BUS_HANDLER)))
 
     # Event handler decorator patterns - supports variables
     for match in PYTHON_EVENT_DECORATOR_PATTERN.finditer(content):
         arg = name_arg_from_match(match, 1, 2, resolver)
         line = content[: match.start()].count("\n") + 1
-        patterns.append(_named_event(
+        patterns.append(_marked(_named_event(
             arg, "subscribe", line, file_path, "python", "event_bus",
-            DECLARED, _decorated_line(content, match.start(), line),
-        ))
+        ), _decorated_line(content, match.start(), line)))
 
     return patterns
 
@@ -592,7 +639,7 @@ def _scan_java_events(file_path: Path, content: str) -> list[EventPattern]:
             file_path=str(file_path),
             language="java",
             framework="spring",
-            receive_form=DECLARED,
+            receive_form=UNRESOLVED,
         ))
 
     # Spring @TransactionalEventListener patterns (subscribers)
@@ -605,7 +652,7 @@ def _scan_java_events(file_path: Path, content: str) -> list[EventPattern]:
             file_path=str(file_path),
             language="java",
             framework="spring",
-            receive_form=DECLARED,
+            receive_form=UNRESOLVED,
         ))
 
     # Guava EventBus: bus.post() — publish via posting event objects
@@ -630,7 +677,7 @@ def _scan_java_events(file_path: Path, content: str) -> list[EventPattern]:
             file_path=str(file_path),
             language="java",
             framework="event_bus",
-            receive_form=DECLARED,
+            receive_form=UNRESOLVED,
         ))
 
     # Generic Java event publishing: fire/dispatch/notify with string args
@@ -645,10 +692,9 @@ def _scan_java_events(file_path: Path, content: str) -> list[EventPattern]:
     for match in JAVA_GENERIC_SUBSCRIBE_PATTERN.finditer(content):
         arg = name_arg_from_match(match, 2, 3, resolver)
         line = content[: match.start()].count("\n") + 1
-        patterns.append(_named_event(
+        patterns.append(_received(_named_event(
             arg, "subscribe", line, file_path, "java", "event_bus",
-            REGISTERED, call_end_line(content, match.start(), line),
-        ))
+        ), handler_argument(content, match.start(), line, "java", 1)))
 
     return patterns
 
@@ -701,7 +747,7 @@ def _scan_go_events(file_path: Path, content: str) -> list[EventPattern]:
             framework="channel",
             event_type=KIND_VARIABLE,
             event_identifier=channel_name,
-            receive_form=PULL,
+            receive_form=UNRESOLVED,
         ))
 
     # Event bus publish: bus.Publish("event", ...) etc.
@@ -716,10 +762,9 @@ def _scan_go_events(file_path: Path, content: str) -> list[EventPattern]:
     for match in GO_EVENT_BUS_SUBSCRIBE_PATTERN.finditer(content):
         arg = name_arg_from_match(match, 2, 3, resolver)
         line = content[: match.start()].count("\n") + 1
-        patterns.append(_named_event(
+        patterns.append(_received(_named_event(
             arg, "subscribe", line, file_path, "go", "event_bus",
-            REGISTERED, call_end_line(content, match.start(), line),
-        ))
+        ), handler_argument(content, match.start(), line, "go", 1)))
 
     return patterns
 
@@ -770,8 +815,8 @@ def _create_event_symbol(pattern: EventPattern, root: Path) -> Symbol:
     # ``meta["event_name"]`` / ``meta["event_identifier"]``; the stable id is
     # hashed from the pattern, not the name, so it does not move.
     name = f"{framework_role}:{pattern.event_name}"
-    # A registering call is spanned to its closing parenthesis (the handler may
-    # stand on a later line of it), a decorator to the ``def`` it marks.
+    # A registering call is spanned to the line its handler stands on, a
+    # decorator to the ``def`` it marks.
     end_line = pattern.line if pattern.end_line is None else pattern.end_line
 
     return Symbol(
@@ -824,6 +869,7 @@ def _create_event_symbol(pattern: EventPattern, root: Path) -> Symbol:
             "event_type": pattern.event_type,
             "framework_role": framework_role,
             **({"receive_form": pattern.receive_form} if pattern.receive_form else {}),
+            **({"handler_argument": pattern.handler.written} if pattern.handler else {}),
         },
     )
 

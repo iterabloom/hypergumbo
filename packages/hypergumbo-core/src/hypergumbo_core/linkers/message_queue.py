@@ -24,11 +24,21 @@ to declare — which is the case the criterion exists to catch.
 Only ONE direction is emitted here. A subscriber is an edge *destination* —
 there is no subscribe-direction edge. The ``-> subscriber`` rows below name the site the
 linker resolves an edge TO, not a second edge type. Each subscriber states how
-the message reaches its function (``meta["receive_form"]``: ``pull`` for a
-``receive_message`` or a python consumer read in the block that subscribes it,
-``declared`` for ``@KafkaListener``, ``registered`` for a call that takes a
-callback), and the enclosure pass links the node to that function
-(``_registration_sites``).
+the message reaches its function (``meta["receive_form"]``), and the enclosure
+pass links the node to that function (``_registration_sites``):
+
+- ``pull``: a ``receive_message``, or a python consumer read in the block that
+  subscribes it;
+- ``declared``: ``@KafkaListener``;
+- ``registered``: a call that takes the message handler as an argument, read
+  from the place its API documents (:data:`_PIKA_HANDLER`, the second argument
+  of amqplib's ``consume`` and node-redis' ``subscribe``);
+- ``unresolved``: a subscribe call that takes no message handler (Kafka's
+  ``consumer.subscribe([...])``, whose ``on_assign=`` runs on a rebalance;
+  kafkajs, whose handler is given to ``run``; ioredis and mqtt.js, whose
+  callback says the subscription is done), a handler that is not one named
+  function, and a topic written as a variable. ``topic`` in one file and
+  ``topic`` in another are two parameters, so a slice does not follow that join.
 
 Detected Patterns
 -----------------
@@ -98,7 +108,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from ..analyze.base import (
     make_protocol_stable_id,
@@ -106,11 +116,11 @@ from ..analyze.base import (
     sanitize_id_name_segment,
 )
 from ..discovery import find_non_test_files
-from ..framework_roles import DECLARED, PULL, REGISTERED
+from ..framework_roles import DECLARED, PULL, REGISTERED, UNRESOLVED
 from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs, extension_suffixes
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
-from ._registration_sites import call_end_line
+from ._registration_sites import HandlerArgument, handler_argument
 from ._text_filters import js_ts_language_from_path, read_masked_source
 from ._name_args import (
     KIND_LITERAL,
@@ -137,8 +147,8 @@ class MessageQueuePattern:
     queue_type: str  # 'kafka', 'rabbitmq', 'sqs', 'redis'
     topic_type: str = KIND_LITERAL  # 'literal' | 'constant' | 'unresolved'
     topic_identifier: str | None = None  # identifier written at the site, if any
-    receive_form: str | None = None  # subscribe only: 'pull' | 'declared' | 'registered'
-    end_line: int | None = None  # last line of a registering call; None: ``line``
+    receive_form: str | None = None  # subscribe only (``framework_roles``)
+    handler: HandlerArgument | None = None  # the function a registering call passes
 
     @property
     def arg(self) -> NameArg:
@@ -314,8 +324,36 @@ def _detect_language(file_path: Path) -> str:
     return "unknown"  # pragma: no cover
 
 
+#: The names pika passes a message handler under: 1.x, then 0.x.
+_PIKA_HANDLER = ("on_message_callback", "consumer_callback")
+#: The names python clients pass a subscription's message handler under.
+_SUBSCRIBE_HANDLER = ("handler", "callback", "listener", "cb")
+
+#: A JS client whose ``subscribe(name, cb)`` calls ``cb`` when the subscription
+#: is made, not when a message arrives; and such a callback by its first
+#: parameter, Node's convention for "the operation ended".
+_COMPLETION_CLIENT = re.compile(r"""['"](?:ioredis|mqtt)['"]""")
+_COMPLETION_CALLBACK = re.compile(r"(?:async\s+)?(?:function\b[^(]*)?\(?\s*(?:_?err|error)\b")
+
+
+def _subscribe_handler(
+    content: str, start: int, line: int, language: str,
+) -> HandlerArgument | None:
+    """The message handler of ``x.subscribe('name', h)``, if it takes one."""
+    handler = handler_argument(content, start, line, language, 1, _SUBSCRIBE_HANDLER)
+    if handler is None or language not in JS_TS_LANGUAGES:
+        return handler
+    completes = _COMPLETION_CALLBACK.match(handler.text) or _COMPLETION_CLIENT.search(content)
+    return None if completes else handler
+
+
 #: What reads a message from a subscribed python consumer: iterating it, or
 #: one of these calls on it (kafka-python, confluent-kafka, aiokafka, redis-py).
+_CONSUMER = re.compile(r"([ \t]*)(?:.*?[^\w.])??([\w.]+)\s*\.\s*p?subscribe\b")
+_NEW_SCOPE = re.compile(r"(?:async\s+)?def\b|class\b")
+#: How far down its block a subscribed consumer's reader is looked for, in
+#: characters: one file can subscribe thousands of times.
+_BLOCK_WINDOW = 4000
 _PYTHON_READ = (
     r"\bfor\b[^:\n]*\bin\b[^:\n]*(?<![\w.]){name}\s*[:),]"
     r"|(?<![\w.]){name}\s*\.\s*(?:poll|consume|getone|getmany|listen|get_message)\s*\("
@@ -329,20 +367,20 @@ def _read_in_same_block(content: str, start: int) -> bool:
     ``consumer.subscribe([...])`` hands over no function: the messages go to
     whoever reads ``consumer``. That is the function around the call when a
     later line of its block (indented no less, before the next ``def`` or
-    ``class``) iterates or polls the same name. Read anywhere else, the reader
-    is not known from the call.
+    ``class``, within :data:`_BLOCK_WINDOW`) iterates or polls the same name.
+    Read anywhere else, the reader is not known from the call.
     """
     line_start = content.rfind("\n", 0, start) + 1
-    head = re.match(r"(\s*)(?:.*?[^\w.])??([\w.]+)\s*\.\s*p?subscribe\b", content[line_start:])
+    head = _CONSUMER.match(content, line_start)
     if head is None:
         return False
     read = re.compile(_PYTHON_READ.replace("{name}", re.escape(head.group(2))))
     indent = len(head.group(1))
-    for line in content[line_start:].split("\n")[1:]:
+    for line in content[line_start:line_start + _BLOCK_WINDOW].split("\n")[1:]:
         text = line.lstrip()
         if not text:
             continue
-        if len(line) - len(text) < indent or re.match(r"(?:async\s+)?def\b|class\b", text):
+        if len(line) - len(text) < indent or _NEW_SCOPE.match(text):
             return False
         if read.search(line):
             return True
@@ -365,10 +403,18 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
         pattern_type: str,
         queue_type: str,
         receive_form: str | None = None,
+        read_handler: Callable[[int], HandlerArgument | None] | None = None,
     ) -> None:
-        """Helper to add a pattern with proper topic extraction."""
+        """Add a pattern. ``read_handler`` reads the message handler a
+        registering call passes, given the call's line."""
         arg = name_arg_from_match(match, 1, 2, resolver)
         line = content[: match.start()].count("\n") + 1
+        handler = None
+        if receive_form is not None and not arg.shared:
+            receive_form = UNRESOLVED
+        elif read_handler is not None and receive_form != PULL:
+            handler = read_handler(line)
+            receive_form = UNRESOLVED if handler is None else REGISTERED
         patterns.append(MessageQueuePattern(
             type=pattern_type,
             topic=arg.label,
@@ -379,16 +425,27 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
             topic_type=arg.kind,
             topic_identifier=arg.identifier,
             receive_form=receive_form,
-            end_line=(
-                call_end_line(content, match.start(), line)
-                if receive_form == REGISTERED else None
-            ),
+            handler=handler,
         ))
 
+    def passing(
+        match: re.Match[str], position: int, keywords: tuple[str, ...] = (),
+    ) -> Callable[[int], HandlerArgument | None]:
+        """Reads the handler of a call that takes it at ``position``."""
+        return lambda line: handler_argument(
+            content, match.start(), line, language, position, keywords)
+
     def subscribed(match: re.Match[str]) -> str:
-        """The form of a subscribe call that names a topic and may name no handler."""
+        """The form of a subscribe call before its handler is looked for."""
         reads = language == "python" and _read_in_same_block(content, match.start())
-        return PULL if reads else REGISTERED
+        return PULL if reads else UNRESOLVED
+
+    def add_subscribe(match: re.Match[str]) -> None:
+        """``x.subscribe('name')`` or ``x.subscribe('name', handler)``."""
+        add_pattern(
+            match, "subscribe", "redis", subscribed(match),
+            lambda line: _subscribe_handler(content, match.start(), line, language),
+        )
 
     # Kafka patterns
     for match in KAFKA_PRODUCER_PYTHON_PATTERN.finditer(content):
@@ -401,7 +458,7 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
         add_pattern(match, "publish", "kafka")
 
     for match in KAFKA_CONSUMER_JS_PATTERN.finditer(content):
-        add_pattern(match, "subscribe", "kafka", REGISTERED)
+        add_pattern(match, "subscribe", "kafka", UNRESOLVED)
 
     for match in KAFKA_LISTENER_JAVA_PATTERN.finditer(content):
         add_pattern(match, "subscribe", "kafka", DECLARED)
@@ -413,8 +470,9 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
     for match in RABBITMQ_PUBLISH_PATTERN.finditer(content):
         add_pattern(match, "publish", "rabbitmq")
 
+    # With ``queue=`` named, the one positional argument is pika 0.x's handler.
     for match in RABBITMQ_CONSUME_PATTERN.finditer(content):
-        add_pattern(match, "subscribe", "rabbitmq", REGISTERED)
+        add_pattern(match, "subscribe", "rabbitmq", UNRESOLVED, passing(match, 0, _PIKA_HANDLER))
 
     for match in RABBITMQ_CONSUME_POSITIONAL_PATTERN.finditer(content):
         line = content[: match.start()].count("\n") + 1
@@ -425,13 +483,14 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
             for p in patterns
         )
         if not already_found:
-            add_pattern(match, "subscribe", "rabbitmq", REGISTERED)
+            add_pattern(
+                match, "subscribe", "rabbitmq", UNRESOLVED, passing(match, 1, _PIKA_HANDLER))
 
     for match in RABBITMQ_SEND_TO_QUEUE_PATTERN.finditer(content):
         add_pattern(match, "publish", "rabbitmq")
 
     for match in RABBITMQ_CONSUME_JS_PATTERN.finditer(content):
-        add_pattern(match, "subscribe", "rabbitmq", REGISTERED)
+        add_pattern(match, "subscribe", "rabbitmq", UNRESOLVED, passing(match, 1))
 
     # SQS patterns
     for match in SQS_SEND_PATTERN.finditer(content):
@@ -451,7 +510,7 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
         add_pattern(match, "publish", "redis")
 
     for match in REDIS_SUBSCRIBE_PATTERN.finditer(content):
-        add_pattern(match, "subscribe", "redis", subscribed(match))
+        add_subscribe(match)
 
     # JavaScript Redis subscribe (avoid duplicates from generic pattern above)
     for match in REDIS_SUBSCRIBE_JS_PATTERN.finditer(content):
@@ -462,7 +521,7 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
             for p in patterns
         )
         if not already_found:
-            add_pattern(match, "subscribe", "redis", subscribed(match))
+            add_subscribe(match)
 
     return patterns
 
@@ -490,9 +549,8 @@ def _create_symbol(pattern: MessageQueuePattern, root: Path) -> Symbol:
     framework_role = "mq_publisher" if pattern.type == "publish" else "mq_subscriber"
     mq_name = f"{pattern.queue_type}:{pattern.type}:{pattern.topic}"
 
-    # A registering call is spanned to its closing parenthesis: the handler
-    # may stand on a later line of it.
-    end_line = pattern.line if pattern.end_line is None else pattern.end_line
+    # A registering call is spanned to the line its handler stands on.
+    end_line = pattern.line if pattern.handler is None else pattern.handler.line
 
     return Symbol(
         id=make_symbol_id(pattern.language, str(rel_path), pattern.line, end_line, sanitize_id_name_segment(mq_name), "function"),
@@ -532,6 +590,7 @@ def _create_symbol(pattern: MessageQueuePattern, root: Path) -> Symbol:
             "message_type": pattern.type,
             "framework_role": framework_role,
             **({"receive_form": pattern.receive_form} if pattern.receive_form else {}),
+            **({"handler_argument": pattern.handler.written} if pattern.handler else {}),
         },
     )
 

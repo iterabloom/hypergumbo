@@ -220,8 +220,8 @@ from `Symbol.span`" as the resolution.
 of one topic or event share one node (`dedup_logical_synthetic_identities`),
 which keeps the span of one of them. The question a reader asks of a
 subscriber is which function runs, and the canonical `dispatches_to`
-answers it: the enclosure pass draws it from each receive stand-in to that
-function, never to a function that only registers it.
+answers it: the enclosure pass draws it from a receive stand-in to that
+function where the site names it, never to a function that only registers it.
 
 ## Migration impact (historical)
 

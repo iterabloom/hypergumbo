@@ -1267,6 +1267,9 @@
             "generated_from": {
               "description": "The qualified name of the interface definition whose code generator writes this class. The class is C++ no file of the tree holds (``PFooParent``, from ``protocol PFoo``); the symbol sits at the definition's line, so that a class deriving from it has a base to end on. Written by the ipdl and xpidl analyzers; read by the inheritance linker, which lets it stand for a forward declaration of the same name."
             },
+            "handler_argument": {
+              "description": "The message handler a registering call passes, as written ('onOrder', 'self.on_message', 'this::handle'), or '<inline>' for a JS/TS function written in the call. On a 'registered' queue or event subscriber; the enclosure pass resolves it to the target of ``dispatches_to``."
+            },
             "http_method": {
               "description": "HTTP method a route marker handles (e.g. 'GET', 'POST', 'ANY'), or an HTTP client call site sends ('ANY' there: the method was not read). Older producers also smuggle transport sentinels ('WS', 'LIVE', 'RPC') into this key \u2014 a mechanism-vs-category leak ``routes.route_of`` lifts 'WS' out into ``route_protocol`` and INV-tibap folds LIVE/RPC out of."
             },
@@ -1337,7 +1340,7 @@
               "description": "On a METHOD: the bases of its own class, as written (py, java, objc, ruby analyzers). ``parent_base_class:`` rows read it."
             },
             "receive_form": {
-              "description": "How a message reaches the function that serves a receive stand-in (a queue subscriber, an event listener): 'pull' (the site reads it where it stands), 'declared' (the site marks a function as the handler) or 'registered' (the call hands a function over). Stated by the linker that mints the node; the enclosure pass picks the target of the node's ``dispatches_to`` edge by it. Absent on a send."
+              "description": "How a message reaches the function that serves a receive stand-in (a queue subscriber, an event listener): 'pull' (the site reads it where it stands), 'declared' (the site marks a function as the handler), 'registered' (the call hands a function over) or 'unresolved' (the site names no function, or its channel is not named well enough to be followed). Stated by the linker that mints the node; the enclosure pass picks the target of the node's ``dispatches_to`` edge by it. A node that several sites of one topic share keeps the form of one of them. Absent on a send."
             },
             "reference_syntax": {
               "description": "Use-site reference syntax of an external boundary Symbol (e.g. 'unresolved', 'attribute', 'module', 'namespace') whose canonical ``Symbol.kind`` is 'external_symbol'. Per ADR-0036 Ruling 2 the id kind-slot is a pure copy of ``Symbol.kind``, so the reference syntax that used to live there moves to this registered home. WI-pubiv."

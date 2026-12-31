@@ -23,9 +23,9 @@ sources to keep it so: a role spelled differently by its producer would
 silently lose its edge. (WI-pokuz)
 
 A receive node also states HOW a message reaches its function, in
-``meta["receive_form"]``: :data:`PULL`, :data:`DECLARED` or
-:data:`REGISTERED`. ``linkers._registration_sites`` says what each means for
-the edge.
+``meta["receive_form"]``: :data:`PULL`, :data:`DECLARED`, :data:`REGISTERED`,
+or :data:`UNRESOLVED` where the site does not say. ``linkers._registration_sites``
+says what each means for the edge.
 
 This module imports nothing of the package at run time: the selection filters
 and the linker registry both read it, and each is imported by the other's
@@ -43,13 +43,10 @@ if TYPE_CHECKING:
 PULL = "pull"
 DECLARED = "declared"
 REGISTERED = "registered"
+UNRESOLVED = "unresolved"
 
-#: What the analyzers call the edge to a function passed as an argument:
-#: JS/TS and Elixir, Python, Go, and Java's ``this::handle``.
-HANDED_OVER_EVIDENCE = frozenset({
-    "callback_argument_reference", "function_reference",
-    "function_reference_arg", "method_reference",
-})
+#: The value of ``meta["handler_argument"]`` for a function written in the call.
+INLINE_HANDLER = "<inline>"
 
 #: Roles of a call the enclosing function makes: function -> site.
 SEND_FRAMEWORK_ROLES = frozenset({
@@ -81,26 +78,20 @@ class ReceiveRole:
             several linkers write the role for different channels.
         concept: the concept the framework files stamp on the role's
             handlers; empty when none does.
-        evidence: the reference edges a handler is read from.
     """
 
     channel_kind: str = ""
     concept: str = ""
-    evidence: frozenset[str] = HANDED_OVER_EVIDENCE
 
-
-#: The two roles whose handlers a framework file tags are read from JS/TS calls
-#: alone; a python routing table (``WebSocketRoute("/ws", h)``) is not read.
-_JS_CALLBACK = frozenset({"callback_argument_reference"})
 
 #: Roles of a place a message arrives: site -> the function that serves it.
 #: Each such node states how in ``meta["receive_form"]``.
 RECEIVE_FRAMEWORK_ROLES: dict[str, ReceiveRole] = {
     "event_subscriber": ReceiveRole(),
-    "ipc_receive": ReceiveRole("ipc", "ipc_handler", _JS_CALLBACK),
+    "ipc_receive": ReceiveRole("ipc", "ipc_handler"),
     "message_handler": ReceiveRole("message_bus"),
     "mq_subscriber": ReceiveRole("queue"),
-    "websocket_endpoint": ReceiveRole("websocket", "websocket_handler", _JS_CALLBACK),
+    "websocket_endpoint": ReceiveRole("websocket", "websocket_handler"),
 }
 
 #: Every role of a call-site stand-in.

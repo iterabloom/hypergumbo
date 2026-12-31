@@ -4,12 +4,12 @@
 
 The IPC linker mints ``ipc:receive:<channel>`` for ``ipcMain.handle('ch', h)``,
 the WebSocket linker ``ws:connection`` for ``io.on('connection', h)``, the event
-linker ``event_subscriber:<event>`` for ``bus.on('x', h)``. The enclosure pass
-gives each a ``dispatches_to`` edge to the function a
-``callback_argument_reference`` at the site's file and line points at,
-preferring the one the framework row stamped with the site's concept; where no
-function is passed on that line, the call's later lines are read. (WI-pahom,
-WI-movur)
+linker ``event_subscriber:<event>`` for ``bus.on('job:x', h)``. The enclosure
+pass gives each a ``dispatches_to`` edge to its handler. For the first two that
+is the function a ``callback_argument_reference`` at the site's file and line
+points at, preferring the one the framework row stamped with the site's
+concept (WI-pahom, WI-movur); for a queue or event subscriber it is the one the
+call's handler argument names.
 
 The linkers read files, and their context's symbols and edges stand for the
 JS/TS analyzer's output (this package's tests cannot run the analyzer): a
@@ -24,9 +24,15 @@ from typing import Callable
 
 import pytest
 
-from hypergumbo_core.framework_roles import DECLARED, PULL, REGISTERED
+from hypergumbo_core.framework_roles import (
+    DECLARED,
+    INLINE_HANDLER,
+    PULL,
+    REGISTERED,
+    UNRESOLVED,
+)
 from hypergumbo_core.ir import Edge, Span, Symbol
-from hypergumbo_core.linkers._registration_sites import call_end_line
+from hypergumbo_core.linkers._registration_sites import handler_argument
 from hypergumbo_core.linkers.event_sourcing import event_sourcing_linker
 from hypergumbo_core.linkers.ipc import ipc_linker
 from hypergumbo_core.linkers.registry import (
@@ -46,11 +52,12 @@ def _function(path: str, line: int, name: str, concept: str | None = None) -> Sy
     )
 
 
-def _passed(src: Symbol, dst: Symbol, line: int) -> Edge:
+def _passed(
+    src: Symbol, dst: Symbol, line: int, evidence: str = "callback_argument_reference",
+) -> Edge:
     return Edge.create(
         src=src.id, dst=dst.id, edge_type="references", line=line,
-        origin="javascript", origin_run_id="r",
-        evidence_type="callback_argument_reference",
+        origin="javascript", origin_run_id="r", evidence_type=evidence,
     )
 
 
@@ -202,52 +209,174 @@ def _spanning(path: str, start: int, end: int, name: str, kind: str = "function"
     return symbol
 
 
+def _anonymous(path: str, line: int, name: str) -> Symbol:
+    symbol = _function(path, line, name)
+    symbol.meta = {"anonymous": True}
+    return symbol
+
+
+def _edges(ctx: LinkerContext, *linkers: Callable[[LinkerContext], LinkerResult]) -> set[
+    tuple[str, str, str]
+]:
+    """``(source, type, target)`` by name of what the linkers and the pass add."""
+    symbols = [s for linker in linkers for s in linker(ctx).symbols]
+    edges = _connect_synthetic_to_enclosing(
+        ctx, symbols, pass_id="enclosure-test", run_id="r")
+    names = {s.id: s.name for s in [*ctx.symbols, *symbols]}
+    return {(names[e.src], e.edge_type, names[e.dst]) for e in edges}
+
+
 class TestEventListeners:
-    """A topic's sites become one node, so a served site has no edge in."""
+    """A topic's sites become one node, so none has an edge in."""
 
     SOURCE = (
-        "function wire() {\n"                    # 1
-        "  bus.on('one', onOne);\n"               # 2
-        "  bus.on(\n"                             # 3
-        "    'late',\n"                           # 4
-        "    onLate,\n"                           # 5
-        "  );\n"                                  # 6
-        "  bus.on('unknown', ext.handler);\n"     # 7
-        "}\n"                                     # 8
+        "function wire() {\n"                          # 1
+        "  bus.on('job:one', onOne);\n"                # 2
+        "  bus.on(\n"                                  # 3
+        "    'job:late',\n"                            # 4
+        "    onLate,\n"                                # 5
+        "  );\n"                                       # 6
+        "  bus.on('job:unknown', ext.handler);\n"      # 7
+        "  bus.on('job:inline', (m) => use(onOne));\n"  # 8
+        "  bus.on('job:p', a); bus.on('job:q', b);\n"  # 9
+        "  bus.on('job:r', () => a()); bus.on('job:s', () => b());\n"  # 10
+        "  bus.on('job:own', this.onOwn);\n"           # 11
+        "  bus.on('job:lost', onLost, onOne);\n"       # 12
+        "}\n"                                          # 13
     )
 
-    def _edges(self, tmp_path: Path) -> set[tuple[str, str, str]]:
-        _write(tmp_path, {"b.js": self.SOURCE})
-        wire = _spanning("b.js", 1, 8, "wire")
-        one, late = _function("b.js", 20, "onOne"), _function("b.js", 21, "onLate")
-        ctx = LinkerContext(
-            repo_root=tmp_path, symbols=[wire, one, late],
-            edges=[_passed(wire, one, 2), _passed(wire, late, 5)],
-        )
-        result = _linked(event_sourcing_linker, ctx)
-        names = {s.id: s.name for s in [*ctx.symbols, *result.symbols]}
-        return {(names[e.src], e.edge_type, names[e.dst]) for e in result.edges}
-
     def test_the_edges(self, tmp_path: Path) -> None:
-        assert self._edges(tmp_path) == {
-            ("event_subscriber:one", "dispatches_to", "onOne"),
-            ("event_subscriber:late", "dispatches_to", "onLate"),
-            ("wire", "uses", "event_subscriber:unknown"),
+        _write(tmp_path, {"b.js": self.SOURCE})
+        wire = _spanning("b.js", 1, 13, "wire")
+        one, late = _function("b.js", 20, "onOne"), _function("b.js", 21, "onLate")
+        a, b = _function("b.js", 22, "a"), _function("b.js", 23, "b")
+        own = _function("b.js", 24, "Panel.onOwn")
+        inline, first, second = (
+            _anonymous("b.js", line, name)
+            for line, name in ((8, "_cb_8"), (10, "_cb_r"), (10, "_cb_s"))
+        )
+        ctx = LinkerContext(
+            repo_root=tmp_path, symbols=[wire, one, late, a, b, own, inline, first, second],
+            edges=[
+                _passed(wire, one, 2),
+                # The analyzer dates the edge from the call's first line.
+                _passed(wire, late, 3),
+                _passed(wire, inline, 8), _passed(inline, one, 8),
+                _passed(wire, a, 9), _passed(wire, b, 9),
+                _passed(wire, first, 10), _passed(wire, second, 10),
+                _passed(wire, own, 11, "scip_occurrence_ref"),
+                _passed(wire, one, 12),
+            ],
+        )
+        assert _edges(ctx, event_sourcing_linker) == {
+            ("event_subscriber:job:one", "dispatches_to", "onOne"),
+            ("event_subscriber:job:late", "dispatches_to", "onLate"),
+            ("event_subscriber:job:inline", "dispatches_to", "_cb_8"),
+            # The argument's name says which function serves which event...
+            ("event_subscriber:job:p", "dispatches_to", "a"),
+            ("event_subscriber:job:q", "dispatches_to", "b"),
+            ("event_subscriber:job:own", "dispatches_to", "Panel.onOwn"),
+            # ... and two functions written on one line do not.
+        }
+
+    def test_a_token_seen_by_a_type_backend_is_no_handler_by_itself(
+        self, tmp_path: Path,
+    ) -> None:
+        """``onOne`` may be called on the line; only ``this.onOne`` cannot be."""
+        _write(tmp_path, {"b.js": "bus.on('job:one', onOne);\n"})
+        module, one = _function("b.js", 1, "b.js"), _function("b.js", 20, "onOne")
+        ctx = LinkerContext(
+            repo_root=tmp_path, symbols=[module, one],
+            edges=[_passed(module, one, 1, "scip_occurrence_ref")],
+        )
+        assert _edges(ctx, event_sourcing_linker) == set()
+
+    def test_an_inline_handler_starts_where_the_argument_does(self, tmp_path: Path) -> None:
+        """The analyzer dates both callbacks from line 1."""
+        _write(tmp_path, {"b.js": "run(() => 1); bus.on('job:one',\n  (m) => m);\n"})
+        module = _function("b.js", 1, "b.js")
+        other, inline = _anonymous("b.js", 1, "_cb_run"), _anonymous("b.js", 2, "_cb_on")
+        ctx = LinkerContext(
+            repo_root=tmp_path, symbols=[module, other, inline],
+            edges=[_passed(module, other, 1), _passed(module, inline, 1)],
+        )
+        assert _edges(ctx, event_sourcing_linker) == {
+            ("event_subscriber:job:one", "dispatches_to", "_cb_on")}
+
+    def test_two_functions_of_the_name_are_no_handler(self, tmp_path: Path) -> None:
+        _write(tmp_path, {"b.js": "bus.on('job:one', onOne);\n"})
+        module = _function("b.js", 1, "b.js")
+        ones = [_function("b.js", line, "onOne") for line in (20, 30)]
+        ctx = LinkerContext(
+            repo_root=tmp_path, symbols=[module, *ones],
+            edges=[_passed(module, one, 1) for one in ones],
+        )
+        assert _edges(ctx, event_sourcing_linker) == set()
+
+    def test_two_linkers_that_read_one_call_give_it_one_handler(self, tmp_path: Path) -> None:
+        """The sites on a line are counted per role: an IPC receive and an
+        event subscriber read from one ``on`` are not two calls."""
+        _write(tmp_path, {
+            "main.js": "const { ipcMain } = require('electron');\n"
+                       "ipcMain.on('log:write', (e, m) => {});\n",
+            "preload.js": "const { ipcRenderer } = require('electron');\n"
+                          "ipcRenderer.send('log:write');\n",
+        })
+        module, inline = _function("main.js", 1, "main.js"), _anonymous("main.js", 2, "_cb")
+        ctx = LinkerContext(
+            repo_root=tmp_path, symbols=[module, inline], edges=[_passed(module, inline, 2)],
+        )
+        dispatches = {e for e in _edges(ctx, event_sourcing_linker, ipc_linker) if e[1] != "uses"}
+        assert dispatches == {
+            ("event_subscriber:log:write", "dispatches_to", "_cb"),
+            ("ipc:receive:log:write", "dispatches_to", "_cb"),
         }
 
 
-@pytest.mark.parametrize("content, start, end", [
-    ("bus.on('x', h)", 0, 1),
-    ("a\nbus.on(\n  'x',\n  h,\n)\n", 2, 5),
-    # A parenthesis in a string closes nothing.
-    ("bus.on(')',\n h)", 0, 2),
-    ("bus.on('x',\n h", 0, 1),
-    ("bus.on('x',\n" + "y" * 3000 + ")", 0, 1),
-    ("bus", 0, 1),
+@pytest.mark.parametrize("language, call, expected", [
+    ("javascript", "bus.on('x', h)", ("h", 1)),
+    ("javascript", "bus.on(\n  'x',\n  h,\n)", ("h", 3)),
+    # A bracket or a comma in a string or an earlier argument is no argument.
+    ("javascript", "bus.on('a,)', h)", ("h", 1)),
+    ("javascript", "bus.on(name(1, 2), h)", ("h", 1)),
+    ("typescript", "bus.on('x', this.onData.bind(this))", ("this.onData", 1)),
+    ("typescript", "bus.on('x', this.#onData)", ("this.#onData", 1)),
+    ("javascript", "bus.on('x', this.a.onData)", None),
+    ("javascript", "bus.on('x', svc.handle)", None),
+    ("javascript", "bus.on('x', wrap(h))", None),
+    ("javascript", "bus.on('x', wrap(() => h()))", None),
+    ("javascript", "bus.on('x', (on) ? a : b)", None),
+    ("javascript", "bus.on('x')", None),
+    ("javascript", "bus.on('x',\n h", None),
+    ("javascript", "bus.on('x',\n (h", None),
+    ("javascript", "bus.on('x', (m) => {\n  use(m);\n})", (INLINE_HANDLER, 1)),
+    ("javascript", "bus.on('x', async m => m)", (INLINE_HANDLER, 1)),
+    ("javascript", "bus.on('x',\n  async function (m) {})", (INLINE_HANDLER, 2)),
+    ("typescript", "bus.on('x', async (m: M): Promise<void> => {})", (INLINE_HANDLER, 1)),
+    # Longer than is read: an inline function is still seen to start.
+    ("javascript", "bus.on('x', (m) => {" + "y;" * 3000 + "})", (INLINE_HANDLER, 1)),
+    ("javascript", "bus.on('x', h, " + "y" * 3000 + ")", ("h", 1)),
+    ("python", "bus.on('x', h)", ("h", 1)),
+    ("python", "bus.on('x', self.h)", ("self.h", 1)),
+    ("python", "bus.on('x', mod.h)", None),
+    ("python", "bus.on('x', lambda m: h(m))", None),
+    ("python", "bus.on('x', on_error=log)", None),
+    ("python", "bus.on('x', on_error=log, handler=h)", ("h", 1)),
+    ("python", "bus.on('x',\n   handler=\n   h)", ("h", 3)),
+    ("python", "bus.on('x', h, on_error=log)", ("h", 1)),
+    ("python", "bus.on('x', *hs)", None),
+    ("python", "bus.on(*args, h)", None),
+    ("java", 'bus.on("x", this::h)', ("this::h", 1)),
+    ("java", 'bus.on("x", h)', None),
+    ("java", 'bus.on("x", m -> { each(this::h); })', None),
+    ("go", 'bus.On("x", svc.Handle)', ("svc.Handle", 1)),
+    ("go", 'bus.On("x", func(m int) { each(h) })', None),
 ])
-def test_the_line_a_call_closes_on(content: str, start: int, end: int) -> None:
-    line = content[:start].count("\n") + 1
-    assert call_end_line(content, start, line) == end
+def test_the_handler_a_call_passes(
+    language: str, call: str, expected: tuple[str, int] | None,
+) -> None:
+    found = handler_argument("a\n" + call + "\nb(c, d)\n", 2, 1, language, 1, ("handler",))
+    assert (found and (found.written, found.line)) == expected
 
 
 def _site(path: str, start: int, end: int, form: str, role: str = "event_subscriber") -> Symbol:
@@ -266,8 +395,10 @@ def _site(path: str, start: int, end: int, form: str, role: str = "event_subscri
     # The class body and the file serve nothing.
     (_site("m.py", 21, 21, PULL), ("uses", "Klass", None)),
     (_site("m.py", 40, 40, DECLARED), ("uses", "m.py", None)),
-    # A registration that hands over nothing the analyzer resolved.
+    # A registration that hands over nothing the analyzer resolved, and a site
+    # that names no function.
     (_site("m.py", 6, 6, REGISTERED), ("uses", "outer", None)),
+    (_site("m.py", 6, 6, UNRESOLVED), ("uses", "outer", None)),
 ])
 def test_who_serves_a_site(
     tmp_path: Path, site: Symbol, expected: tuple[str, str, str | None],
@@ -285,6 +416,24 @@ def test_who_serves_a_site(
     assert (edge.edge_type, names[real], (edge.meta or {}).get("dispatch_kind")) == expected
     assert "channel_kind" not in (edge.meta or {})
     assert edge.derived_from == [edge.src, edge.dst]
+
+
+@pytest.mark.parametrize("origin", ["message_queue", "event_sourcing"])
+@pytest.mark.parametrize("form", [PULL, DECLARED, REGISTERED, UNRESOLVED])
+def test_a_node_several_sites_share_has_no_edge_in_from_one(
+    tmp_path: Path, origin: str, form: str,
+) -> None:
+    """The site stands in a file and no handler is known, so it has no edge out
+    either; a SEND on the same line keeps its own."""
+    module = _spanning("m.py", 1, 50, "m.py", "file")
+    receive, send = _site("m.py", 6, 6, form), _site("m.py", 6, 6, form, "event_publisher")
+    send.id += ":send"
+    for site in (receive, send):
+        site.protocol_origin = origin
+    ctx = LinkerContext(repo_root=tmp_path, symbols=[module, receive, send], edges=[])
+    (edge,) = _connect_synthetic_to_enclosing(
+        ctx, [receive, send], pass_id="p", run_id="r")
+    assert (edge.src, edge.edge_type, edge.dst) == (module.id, "uses", send.id)
 
 
 def test_the_channel_kind_a_role_implies(tmp_path: Path) -> None:

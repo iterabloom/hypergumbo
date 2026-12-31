@@ -132,16 +132,19 @@ Two edges no longer get emitted at all:
   `receiver`); the reverse direction is recoverable from any edge
   by inverting `src` / `dst`. If your consumer needs "who sent to
   me," walk `event_publishes` edges with the receiver as `dst`. The
-  receiver's own `dispatches_to` edge names the function it runs.
+  receiver's own `dispatches_to` edge, where the handler is known,
+  names the function it runs.
 
 - **`event_subscribes`** (event-sourcing linker) — used to be
   emitted as `subscriber_symbol` → `enclosing_method`, expressing
   the structural fact "this subscriber is registered inside this
   method." If your consumer needs the function an event runs, follow
-  the subscriber's `dispatches_to` edges; a subscriber whose handler is
-  not known has none, and a `uses` edge comes in from the registering
-  method instead. Do not read either from `Symbol.span`: all
-  subscribers of one event share one node.
+  the subscriber's `dispatches_to` edges. A subscriber has none when
+  the call does not name one function as its handler, or when the event's
+  name is one that unrelated code shares (`data`, `close`):
+  `meta["receive_form"]` is then `unresolved`. No edge names the
+  registering method, and `Symbol.span` does not either: all subscribers
+  of one event share one node.
 
 ## The meta-key vocabulary
 
