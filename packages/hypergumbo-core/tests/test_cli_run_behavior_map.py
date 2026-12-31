@@ -503,7 +503,7 @@ def test_run_behavior_map_tolerates_unreadable_file_end_to_end(
     # file (proves the fail-open guard reached the non-git fingerprint walk).
     runs = data["analysis_runs"]
     assert runs
-    # The AR-record field carries the scheme's ``hgrepofp3:`` label over the
+    # The AR-record field carries the scheme's ``hgrepofp4:`` label over the
     # full 64-hex digest (ADR-0035 "Value labels").
     assert all(r["repo_fingerprint"].startswith(REPO_FINGERPRINT_PREFIX) for r in runs)
     assert all(len(r["repo_fingerprint"][len(REPO_FINGERPRINT_PREFIX):]) == 64 for r in runs)

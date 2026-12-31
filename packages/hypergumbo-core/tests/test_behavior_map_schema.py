@@ -11,7 +11,7 @@ def test_new_behavior_map_has_required_top_level_fields():
     assert bm["confidence_model"] == "hypergumbo-evidence-v2.3"
     assert bm["stable_id_scheme"] == "hypergumbo-stableid-v21"
     assert bm["shape_id_scheme"] == "hypergumbo-shapeid-v4"
-    assert bm["repo_fingerprint_scheme"] == "hypergumbo-repofp-v3"
+    assert bm["repo_fingerprint_scheme"] == "hypergumbo-repofp-v4"
     assert bm["scip_stable_id_scheme"] == "hypergumbo-scip-stableid-v1"
     assert bm["symbol_fingerprint_scheme"] == "hypergumbo-symbol-fp-v2"
     assert bm["stand_in_fingerprint_scheme"] == "hypergumbo-standinfp-v1"
@@ -69,7 +69,7 @@ def test_each_value_label_is_derived_from_its_scheme_constant() -> None:
     pairs = (
         (schema.STABLE_ID_PREFIX, "stableid", schema.STABLE_ID_SCHEME, "hgstableid21:"),
         (schema.SHAPE_ID_PREFIX, "shapeid", schema.SHAPE_ID_SCHEME, "hgshapeid4:"),
-        (schema.REPO_FINGERPRINT_PREFIX, "repofp", schema.REPO_FINGERPRINT_SCHEME, "hgrepofp3:"),
+        (schema.REPO_FINGERPRINT_PREFIX, "repofp", schema.REPO_FINGERPRINT_SCHEME, "hgrepofp4:"),
         (schema.SCIP_STABLE_ID_PREFIX, "scipid", schema.SCIP_STABLE_ID_SCHEME, "hgscipid1:"),
         (schema.SYMBOL_FINGERPRINT_PREFIX, "fp", schema.SYMBOL_FINGERPRINT_SCHEME, "hgfp2:"),
         (schema.STAND_IN_FINGERPRINT_PREFIX, "standinfp", schema.STAND_IN_FINGERPRINT_SCHEME,

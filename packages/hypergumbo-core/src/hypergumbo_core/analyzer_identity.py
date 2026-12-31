@@ -45,7 +45,7 @@ unobserved:
 - The installed tree-sitter library version + every tree-sitter grammar
   package's version (via ``schema._detect_tree_sitter_versions``), so a
   grammar upgrade invalidates the cache (failure mode 4 above).
-- The interpreter's implementation and version (ADR-0068). The Python
+- The interpreter's implementation and version. The Python
   analyzer reads source with ``ast``, and both what parses and what
   ``ast.unparse`` prints for a signature differ between interpreter
   versions, so results kept by one Python must not be served to another.
@@ -53,7 +53,7 @@ unobserved:
 The package walk hashes ``.py`` files and the data files analyzers load
 at run time (``.yaml``, ``.yml``, ``.json``, ``.toml``, ``.scm``
 queries): a framework-pattern catalogue edited in place changes output
-as surely as a code edit (ADR-0068, "the cache key names every input").
+as surely as a code edit.
 
 The discovery walks ``importlib.metadata.distributions()`` for any
 distribution whose ``Name`` starts with ``hypergumbo``, then imports

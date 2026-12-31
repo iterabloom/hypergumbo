@@ -382,7 +382,7 @@ def test_hash_handles_absent_tree_sitter():
 def test_hash_changes_when_the_python_version_changes():
     """``ast.parse`` and ``ast.unparse`` (signature text, stable ids) depend
     on the interpreter, so a cache filled by one Python must not serve
-    another (ADR-0068: the key names every input)."""
+    another."""
     with patch.object(analyzer_identity, "_python_identity", return_value="CPython 3.12.1"):
         reset_cache_for_testing()
         h1 = compute_analyzer_identity_hash()

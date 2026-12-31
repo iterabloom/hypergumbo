@@ -35,6 +35,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **A Rust value that a library returned is no longer matched to your only method of that name.** On ripgrep, 9 wrong targets are gone; 5 calls gain the right one.
 - **With rust-analyzer on, common method names are no longer dropped.** `out.flush()`, where `out` is `io::stdout()`, was missing from the map. On ripgrep the backend names 2,902 calls, up from 1,866, `Command::spawn` among them.
 - **A Go method call resolves when the file does not import the type's package** (`c := wrap.Make(); c.Do()`). On lazygit, 167 more calls reach their method.
+- **An answer is no longer served from before your last edit.** After an edit to a `Makefile`, `Dockerfile`, `pyproject.toml`, YAML or other non-code file, `search` and its siblings kept reporting the old names. A new Python version or an edited catalogue also starts afresh. `repo_fingerprint_scheme` is `hypergumbo-repofp-v4`.
 
 ### Development tools and CI
 

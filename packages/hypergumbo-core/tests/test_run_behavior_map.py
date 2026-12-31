@@ -51,7 +51,7 @@ def test_run_behavior_map_stamps_repo_fingerprint_on_every_run(tmp_path):
     assert runs, "expected at least one AnalysisRun in output"
     for run in runs:
         fp = run.get("repo_fingerprint")
-        # The field is hgrepofp3:<64hex>: the repo-fingerprint scheme's
+        # The field is hgrepofp4:<64hex>: the repo-fingerprint scheme's
         # label, then the digest (ADR-0035 "Value labels").
         assert (
             isinstance(fp, str)
@@ -67,7 +67,7 @@ def test_run_behavior_map_stamps_repo_fingerprint_on_every_run(tmp_path):
     fps = {run["repo_fingerprint"] for run in runs}
     assert len(fps) == 1, f"runs produced divergent fingerprints: {fps}"
 
-    assert data["repo_fingerprint_scheme"] == "hypergumbo-repofp-v3"
+    assert data["repo_fingerprint_scheme"] == "hypergumbo-repofp-v4"
     # The field carries its scheme's label (ADR-0035 "Value labels").
     assert all(fp.startswith(REPO_FINGERPRINT_PREFIX) for fp in fps)
 
