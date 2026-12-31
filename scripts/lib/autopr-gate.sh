@@ -167,8 +167,7 @@ _autopr_gate_read_result() {
 #   last word on a name, and a later push under it replaces that word.
 # ------------------------------------------------------------------
 _autopr_gate_went_through() {
-	local file="$REPO_ROOT/.git/AUTOPR_GATE_PUSHED"
-	if [[ -s "$file" ]] && grep -qxF "$1 $2" "$file"; then
+	if _autopr_gate_pushed_here "$1" "$2"; then
 		return 0
 	fi
 	_autopr_gate_read_result "$1" || return 1
@@ -181,7 +180,9 @@ _autopr_gate_went_through() {
 #   _autopr_gate_note FILE BRANCH TIP    add a line
 #   _autopr_gate_noted FILE BRANCH       the last tip noted for the branch
 #   _autopr_gate_forget FILE BRANCH      drop the branch's lines
-# FILE is AUTOPR_GATE_PUSHED (origin) or AUTOPR_GATE_ON_GITHUB, under .git.
+# FILE is AUTOPR_GATE_PUSHED (origin), AUTOPR_GATE_ON_GITHUB, or
+# AUTOPR_GATE_REPLACING (a replace at origin that is under way: the commit
+# removed), each under .git.
 # ------------------------------------------------------------------
 _autopr_gate_note() {
 	echo "$2 $3" >>"$REPO_ROOT/.git/$1"
@@ -339,6 +340,13 @@ _autopr_gate_preflight() {
 
 	if _autopr_gate_ls "refs/heads/$branch" && [[ "$(_autopr_gate_ls_id "refs/heads/$branch")" == "$tip" ]]; then
 		GATE_KEEP_COMMIT=true
+		# origin's branch is the very commit this checkout has under that
+		# name: it is this checkout's, whether or not the run that pushed it
+		# lived to record it. Recorded here, before anything can rebase it,
+		# so that the rebased commit may take its place.
+		if ! _autopr_gate_pushed_here "$branch" "$tip"; then
+			_autopr_gate_note AUTOPR_GATE_PUSHED "$branch" "$tip"
+		fi
 	fi
 
 	# --gov asks for the owner's approval. Here the worker holds a change for
@@ -360,13 +368,73 @@ _autopr_gate_preflight() {
 }
 
 # ------------------------------------------------------------------
+# _autopr_gate_push_failed ERRFILE
+#   A push to origin failed. Print git's words and say who said no. Returns
+#   1 for a refusal, with GATE_PUSH_WHO set to who refused: origin (its hook
+#   declined, its branch is not where the push expected), or a hook of THIS
+#   checkout, which stops a push before it leaves (a pre-push hook that wants
+#   a sign-off). Returns 2 when origin could not be reached. The file is
+#   removed.
+# ------------------------------------------------------------------
+_autopr_gate_push_failed() {
+	local err="$1" code=2
+	GATE_PUSH_WHO="origin"
+	sed 's/^/      /' "$err"
+	if grep -qE '\[(remote )?rejected\]|hook declined|stale info|^remote:' "$err"; then
+		code=1
+	elif grep -q 'error: failed to push some refs' "$err" && ! grep -q '^fatal:' "$err"; then
+		# git's whole account of a push its own pre-push hook stopped. A
+		# remote that cannot be reached says "fatal:" instead.
+		GATE_PUSH_WHO="a hook of this checkout"
+		code=1
+	fi
+	rm -f "$err"
+	return "$code"
+}
+
+# ------------------------------------------------------------------
+# _autopr_gate_remove BRANCH TIP
+#   Remove origin's branch, which holds only while it is still at TIP.
+#   Returns 0 when removed, and otherwise what _autopr_gate_push_failed
+#   returns. A removal that failed is never passed over: the caller's next
+#   push would otherwise be of a branch that is still there.
+# ------------------------------------------------------------------
+_autopr_gate_remove() {
+	local branch="$1" tip="$2" err rc=0
+	err=$(mktemp)
+	GIT_TERMINAL_PROMPT=0 git push --quiet "--force-with-lease=refs/heads/$branch:$tip" \
+		origin ":refs/heads/$branch" 2>"$err" || rc=$?
+	if [[ $rc -eq 0 ]]; then
+		rm -f "$err"
+		return 0
+	fi
+	rc=0
+	_autopr_gate_push_failed "$err" || rc=$?
+	return "$rc"
+}
+
+# ------------------------------------------------------------------
+# _autopr_gate_pushed_here BRANCH TIP
+#   Whether this checkout recorded pushing this very commit to origin under
+#   this name (.git/AUTOPR_GATE_PUSHED), at any time since the branch was
+#   last cleaned up. The record is written BEFORE the push it is about: a
+#   push whose answer was lost, or whose process was killed, may have landed,
+#   and the checkout must still know that commit at origin for its own.
+# ------------------------------------------------------------------
+_autopr_gate_pushed_here() {
+	local file="$REPO_ROOT/.git/AUTOPR_GATE_PUSHED"
+	[[ -s "$file" ]] && grep -qxF "$1 $2" "$file"
+}
+
+# ------------------------------------------------------------------
 # _autopr_gate_push BRANCH TIP REMOTE_TIP
 #   Put TIP at origin's branch, whose present tip is REMOTE_TIP ("" when
 #   origin has no such branch). Rule 3: a branch that is there already is
 #   moved forward by a plain push when TIP contains it, and replaced only
-#   when it is still at the tip this checkout last pushed there. Returns 0
-#   when pushed; 1 when origin refused it (its words are printed); 2 when
-#   origin could not be reached; 3 when origin's branch is somebody else's.
+#   when it is at a tip this checkout recorded pushing there. Returns 0
+#   when pushed; 1 when the push was refused (the words are printed, and
+#   GATE_PUSH_WHO says by whom); 2 when origin could not be reached; 3 when
+#   origin's branch is somebody else's.
 #
 #   REPLACED IS NEVER A FORCED PUSH. A repository several accounts push to
 #   is made with `git init --shared`, which sets receive.denyNonFastForwards:
@@ -375,34 +443,61 @@ _autopr_gate_preflight() {
 #   still that commit, and TIP is then an ordinary push of a new branch.
 #   A branch somebody creates between the two is not overwritten either:
 #   the plain push is refused.
+#
+#   BETWEEN THE TWO, ORIGIN HAS NO BRANCH, and three things follow.
+#   - The gap is recorded before it opens (.git/AUTOPR_GATE_REPLACING) and
+#     the record goes when the branch is back. While it is there, an origin
+#     without the branch is a replace that was not finished, and not a
+#     change that was withdrawn (_autopr_gate_gov_cleanup reads it).
+#   - A new commit that cannot be pushed (origin refuses it, a hook here
+#     stops it) is found out only after the old one is gone. The old one is
+#     then put back, so origin holds what it held and what waited for the
+#     owner still waits.
+#   - When neither can be put there, the run says that origin now has no
+#     such branch. Nothing is lost here: the commits are local, and the run
+#     made again pushes them.
 # ------------------------------------------------------------------
 _autopr_gate_push() {
-	local branch="$1" tip="$2" remote_tip="$3" err rc=0
-	err=$(mktemp)
+	local branch="$1" tip="$2" remote_tip="$3" err rc=0 replacing=false
 	if [[ -n "$remote_tip" ]] && ! git merge-base --is-ancestor "$remote_tip" "$tip" 2>/dev/null; then
-		if [[ "$remote_tip" != "$(_autopr_gate_noted AUTOPR_GATE_PUSHED "$branch")" ]]; then
-			rm -f "$err"
+		if ! _autopr_gate_pushed_here "$branch" "$remote_tip"; then
 			return 3
 		fi
 		echo "   origin has $branch at ${remote_tip:0:8}, this checkout's earlier push: it is replaced"
-		GIT_TERMINAL_PROMPT=0 git push --quiet "--force-with-lease=refs/heads/$branch:$remote_tip" \
-			origin ":refs/heads/$branch" 2>"$err" || rc=$?
+		_autopr_gate_note AUTOPR_GATE_REPLACING "$branch" "$remote_tip"
+		_autopr_gate_remove "$branch" "$remote_tip" || rc=$?
+		if [[ $rc -eq 1 ]]; then
+			# Refused: the branch is there, and not as this run left it.
+			_autopr_gate_forget AUTOPR_GATE_REPLACING "$branch"
+		fi
+		if [[ $rc -ne 0 ]]; then
+			# Not reached: the removal may have landed with its answer lost, so
+			# the record of the gap stays.
+			return "$rc"
+		fi
+		replacing=true
 	fi
-	if [[ $rc -eq 0 ]]; then
-		GIT_TERMINAL_PROMPT=0 git push --quiet origin "$tip:refs/heads/$branch" 2>"$err" || rc=$?
-	fi
+	_autopr_gate_note AUTOPR_GATE_PUSHED "$branch" "$tip"
+	err=$(mktemp)
+	GIT_TERMINAL_PROMPT=0 git push --quiet origin "$tip:refs/heads/$branch" 2>"$err" || rc=$?
 	if [[ $rc -eq 0 ]]; then
 		rm -f "$err"
-		_autopr_gate_note AUTOPR_GATE_PUSHED "$branch" "$tip"
+		_autopr_gate_forget AUTOPR_GATE_REPLACING "$branch"
 		return 0
 	fi
-	sed 's/^/      /' "$err"
-	if grep -qE '\[(remote )?rejected\]|hook declined|stale info' "$err"; then
-		rm -f "$err"
-		return 1
+	rc=0
+	_autopr_gate_push_failed "$err" || rc=$?
+	if [[ "$replacing" == "true" ]]; then
+		if GIT_TERMINAL_PROMPT=0 git push --quiet origin "$remote_tip:refs/heads/$branch" 2>/dev/null; then
+			_autopr_gate_forget AUTOPR_GATE_REPLACING "$branch"
+			echo "   The new commit did not get there. origin's $branch is back at ${remote_tip:0:8}, as it was."
+		else
+			echo "   ⚠️  origin now has NO branch $branch: its earlier commit was removed, and neither the"
+			echo "      new commit nor the earlier one could be put there. Nothing is lost here: the"
+			echo "      commits are on the local branch, and auto-pr run again pushes them."
+		fi
 	fi
-	rm -f "$err"
-	return 2
+	return "$rc"
 }
 
 # ------------------------------------------------------------------
@@ -757,6 +852,7 @@ _autopr_gate_cleanup() {
 			# used again, and an old push must not speak for the new branch.
 			if git branch -D "$branch" >/dev/null 2>&1; then
 				_autopr_gate_forget AUTOPR_GATE_PUSHED "$branch"
+				_autopr_gate_forget AUTOPR_GATE_REPLACING "$branch"
 			else
 				echo "⚠️  Could not delete local branch $branch"
 			fi
@@ -881,8 +977,22 @@ _autopr_gate_run() {
 					# (while it is still this commit) and pushed again: that is
 					# what queues it again.
 					echo "📤 origin has ${tip:0:8} already (the worker said: $GATE_STATE). Asking again."
-					GIT_TERMINAL_PROMPT=0 git push --quiet "--force-with-lease=refs/heads/$branch:$tip" \
-						origin ":refs/heads/$branch" 2>/dev/null || true
+					push_rc=0
+					_autopr_gate_remove "$branch" "$tip" || push_rc=$?
+					if [[ $push_rc -eq 1 ]]; then
+						echo "❌ origin's $branch could not be removed to be pushed again (the reason is above):"
+						echo "   it is no longer the commit this run looked at. Nothing is queued."
+						_autopr_state_final="gate_push_refused"
+						exit 1
+					elif [[ $push_rc -ne 0 ]]; then
+						# With the branch still there, the push below would be no
+						# push to git, nothing would be queued, and the run would
+						# wait its whole time for a word that cannot come.
+						echo "❌ origin could not be reached to ask again. Nothing is queued:"
+						echo "   run auto-pr again when origin answers."
+						_autopr_state_final="failed_gate_unreachable"
+						exit 1
+					fi
 					remote_tip=""
 					;;
 				esac
@@ -895,7 +1005,7 @@ _autopr_gate_run() {
 			case "$push_rc" in
 			0) ;;
 			1)
-				echo "❌ origin refused the push (its reason is above). Nothing is queued."
+				echo "❌ ${GATE_PUSH_WHO:-origin} refused the push (its reason is above). Nothing is queued."
 				_autopr_state_final="gate_push_refused"
 				exit 1
 				;;
@@ -1118,6 +1228,15 @@ _autopr_gate_gov_cleanup() {
 		# there for anybody, so nothing waits. (An origin that did not answer
 		# is not an origin without the branch.)
 		if _autopr_gate_ls "refs/heads/$branch" && [[ -z "$(_autopr_gate_ls_id "refs/heads/$branch")" ]]; then
+			if [[ -n "$(_autopr_gate_noted AUTOPR_GATE_REPLACING "$branch")" ]]; then
+				# This checkout removed it itself, to put a new commit in its
+				# place, and did not get to. That is not a change given up.
+				echo "❌ origin has no branch $branch because a replace by this checkout was not finished."
+				echo "   Run ./scripts/auto-pr on $branch again: it pushes the branch. (To give the change"
+				echo "   up instead: that, then git push origin --delete $branch, then this command.)"
+				_autopr_state_final="failed_not_merged"
+				exit 1
+			fi
 			echo "❌ origin has no branch $branch any more, and its dev does not hold ${tip:0:8}:"
 			echo "   the change was withdrawn and waits for nobody. The local branch is left as it is."
 			_autopr_state_final="gov_withdrawn"
