@@ -201,6 +201,9 @@ steps:
     when:
       - status: [success, failure]
     environment:
+      # This step waits for its memory itself (ci-step-gate, below), so
+      # hypergumbo's own check at the start of a run is not asked.
+      HYPERGUMBO_FORCE_HEAVY: "1"
       HYPERGUMBO_SCIP_PYTHON: "1"
       HYPERGUMBO_SCIP_JAVA: "0"
       HYPERGUMBO_RUST_ANALYZER: "0"
@@ -267,6 +270,10 @@ steps:
   - name: self-claims-gate
     image: python:3.11-bookworm
     depends_on: [build-grammars]
+    environment:
+      # As for self-tree-validation: a run is stopped when memory does run out, and is
+      # not refused for what it is expected to need.
+      HYPERGUMBO_FORCE_HEAVY: "1"
     commands:
       # FIRST: say this step is done however it ends (scripts/ci-step-gate).
       - trap 'scripts/ci-step-gate done self-claims-gate' EXIT
