@@ -118,6 +118,15 @@ def test_ci_definitions_are_owned() -> None:
     assert {"/.woodpecker/", "/.github/workflows/"} <= owned
 
 
+def test_the_merge_gate_and_the_signing_code_are_owned() -> None:
+    """Each entry names a file that exists: a renamed one would leave the gate unseen."""
+    owned = {p for p, owners in _codeowners_entries() if owners}
+    tracker = "/packages/hypergumbo-tracker/src/hypergumbo_tracker"
+    for path in ("/scripts/scheduled-gate", f"{tracker}/signing.py", f"{tracker}/keys.py"):
+        assert path in owned, path
+        assert (REPO_ROOT / path.lstrip("/")).is_file(), path
+
+
 def test_codeowners_uses_github_glob_not_forgejo_regex() -> None:
     for pattern, _ in _codeowners_entries():
         assert ".*" not in pattern, f"regex quantifier in CODEOWNERS: {pattern!r}"
