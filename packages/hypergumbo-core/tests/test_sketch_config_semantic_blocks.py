@@ -145,3 +145,15 @@ def test_a_file_without_a_dot_in_its_name_gets_its_own_share(
 ])
 def test_is_config_heading(line: str, heading: bool) -> None:
     assert _is_config_heading(line) is heading
+
+
+def test_what_the_rules_do_not_say_is_added_under_a_heading_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "go.mod").write_text("module example.com/m\n\ngo 1.22\n")
+    monkeypatch.setattr(sketch, "_extract_config_embedding", lambda *_a, **_k: [
+        "[deploy.toml]", '  > region = "eu"', ""])
+    lines = sketch._extract_config_hybrid(tmp_path)
+    assert lines[0].startswith("go.mod: ")
+    assert lines[-4:] == [
+        "", "--- Additional context (semantic) ---", "[deploy.toml]", '  > region = "eu"']
