@@ -33,7 +33,7 @@
 /.agent/tracker-workspace/.ops/
 /scripts/install-hooks         @josh-iterabloom
 /scripts/validate-agents.sh    @josh-iterabloom
-# Agent playbooks, protocols, SOPs, skills, etc: no owner. Auto-sync merges them without review.
+# Agent playbooks, protocols, SOPs, skills, etc: no owner. Merged without review, once tests pass.
 /.agent/agent_playbooks_protocols_sops_skills/
 
 # --- Forge-automation scripts (CI / PR / failover) -------------------------
