@@ -36,6 +36,14 @@ Design properties:
   multiple clones of the same remote get distinct journals (no cross-clone op
   bleed).
 
+**Only what is pending comes back.** The journal is never emptied, so it also
+holds every op that was merged long ago. A branch cut before a merge lacks those
+ops because it is older, not because a command dropped them, and writing them
+into it leaves tracker changes that nobody made and that block ``git rebase`` and
+``git checkout``. So :func:`recover` leaves a file alone when every op it lacks is
+in the sync target (:func:`_merged_ops`). When one of them is not, the file gets
+all it lacks: a note is of no use without the item it was made on.
+
 Recovery uses an **op-block** union (:func:`_union_op_blocks`) — it dedups whole
 ops (the semantic unit of an append-only ``.ops`` log) rather than individual
 lines. For the current format this is *equivalent* to a line-level union:
@@ -66,6 +74,7 @@ import fcntl
 import hashlib
 import os
 import re
+import subprocess  # nosec B404 -- git, to read the sync target
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -265,8 +274,49 @@ def _locked_union_restore(worktree_file: Path, journal_content: str) -> bool:
             fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
+def _merged_ops(repo_root: Path, paths: list[str]) -> dict[str, str]:
+    """What the sync target holds of ``paths``, those it does not have left out.
+
+    The target is the remote-tracking branch of the config's ``sync`` section, or
+    the local branch of that name when that one holds none of them. It is read as it
+    was last fetched: an op merged since then counts as pending, and is restored.
+    One ``git cat-file`` answers for all paths; it writes nothing and fires no
+    hook. No answer means nothing is known to be merged.
+    """
+    from .sync import sync_target
+
+    remote, branch = sync_target(repo_root)
+
+    def ask(ref: str, names: list[str]) -> dict[str, str]:
+        done = subprocess.run(  # nosec B603, B607
+            ["git", "cat-file", "--batch"],  # noqa: S607
+            input="".join(f"{ref}:{name}\n" for name in names).encode(),
+            capture_output=True, cwd=repo_root, check=False,
+        )
+        found: dict[str, str] = {}
+        at = 0
+        for name in names:
+            end = done.stdout.find(b"\n", at)
+            if end < 0:
+                break
+            header, at = done.stdout[at:end].split(), end + 1
+            if len(header) != 3:        # "<name> missing"
+                continue
+            size = int(header[2])
+            if header[1] == b"blob":
+                found[name] = done.stdout[at:at + size].decode("utf-8", "replace")
+            at += size + 1
+        return found
+
+    return (ask(f"refs/remotes/{remote}/{branch}", paths)
+            or ask(f"refs/heads/{branch}", paths))
+
+
 def recover(repo_root: Path, root: Path | None = None) -> RecoverResult:
     """Union-restore journalled ops back into ``repo_root``'s worktree ``.ops``.
+
+    A file whose every missing op the sync target already holds is left as it is
+    (module docstring, "Only what is pending comes back").
 
     ``root`` is the journal root to read (default :func:`journal_root` for a
     config without ``paths.state_dir``). For each journal file under
@@ -284,6 +334,8 @@ def recover(repo_root: Path, root: Path | None = None) -> RecoverResult:
     result = RecoverResult(journal_dir=jdir)
     if not jdir.is_dir():
         return result
+    #: What the worktree lacks, per file: the journal's text and the missing ops.
+    lacking: dict[str, tuple[str, set[str]]] = {}
     for dirpath, _dirs, files in os.walk(jdir):
         for fname in sorted(files):
             if not fname.endswith(".ops"):  # pragma: no cover - journal holds only .ops
@@ -298,8 +350,19 @@ def recover(repo_root: Path, root: Path | None = None) -> RecoverResult:
                 # write failed) carries no op — skip it rather than materialize a
                 # spurious empty worktree .ops.
                 continue
-            if _locked_union_restore(repo_root / rel, journal_content):
-                result.restored.append(str(rel))
+            try:
+                present = (repo_root / rel).read_text(encoding="utf-8")
+            except FileNotFoundError:
+                present = ""
+            missing = set(_split_op_blocks(journal_content)) - set(_split_op_blocks(present))
+            if missing:
+                lacking[rel.as_posix()] = (journal_content, missing)
+    merged = _merged_ops(repo_root, sorted(lacking)) if lacking else {}
+    for name, (journal_content, missing) in lacking.items():
+        if missing <= set(_split_op_blocks(merged.get(name, ""))):
+            continue
+        if _locked_union_restore(repo_root / name, journal_content):
+            result.restored.append(name)
     return result
 
 

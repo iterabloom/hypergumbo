@@ -11,6 +11,10 @@ This package is independently versioned from the main hypergumbo tool and licens
 
 - **`htrac sync` works through a self-hosted repository that tests and merges what is pushed to it**, with no pull request, API or token. It recognises such a remote by itself, waits for the result, and pushes again when the base has moved. The README's "Syncing with a forge" lists the outcomes.
 
+### Fixed
+
+- **Checking out a branch older than a sync no longer writes the merged ops into it.** They showed as local changes and blocked `git rebase` and `git checkout`. Pending ops still come back.
+
 ### Development
 
 - A test pins the TUI's tree search on a child item; docstrings corrected.

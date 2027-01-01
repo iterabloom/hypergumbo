@@ -49,9 +49,13 @@ When it does nothing, and why:
   repository is never searched for, which would restore another repository's
   ops.
 
-What it never does. It runs no git command, so it cannot re-fire the hook that
-called it and adds no work to the operation beyond the restore itself. It
-prints nothing (the journal-root lookup's remarks about an unloadable config go
+* **The sync target already holds the ops** the working tree lacks. The branch
+  is older than their merge; nothing was dropped (:mod:`journal`, "Only what is
+  pending comes back").
+
+What it never does. It runs no git command that writes, so it cannot re-fire the
+hook that called it; the one it runs reads the sync target, and only when ops are
+missing. It prints nothing (the journal-root lookup's remarks about an unloadable config go
 nowhere) and it returns 0 whatever happens: a hook's failure can fail the git
 command that ran it (``post-checkout``'s status becomes ``git checkout``'s),
 and a recovery aid must not be able to do that.

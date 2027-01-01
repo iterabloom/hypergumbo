@@ -395,3 +395,26 @@ def test_recover_does_not_clobber_concurrent_store_append(
     final = ops_file.read_text()
     assert "satisfied" in final           # the journal-restored op
     assert "needs_human_review" in final  # the concurrent append SURVIVED (not clobbered)
+
+
+def test_the_sync_target_is_read_past_names_it_lacks_and_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each answer is found behind the ones before it, whatever those were; the
+    remote-tracking branch is asked before the local one."""
+    repo, ops_dir = _repo_with_ops(tmp_path)
+    monkeypatch.setattr("hypergumbo_tracker.sync.sync_target", lambda _root: ("origin", "trunk"))
+    (ops_dir / ".a.ops").write_text("- é\n")
+    (ops_dir / ".b.ops").write_text("- b\n")
+    here = ops_dir.relative_to(repo).as_posix()
+    names = [f"{here}/.gone.ops", here, f"{here}/.a.ops", f"{here}/.b.ops"]
+    assert journal._merged_ops(repo, names) == {}, "no such branch: nothing is known"
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "ops")
+    _git(repo, "branch", "-f", "trunk")
+    both = {names[2]: "- é\n", names[3]: "- b\n"}
+    assert journal._merged_ops(repo, names) == both
+    (ops_dir / ".b.ops").write_text("- b\n- c\n")
+    _git(repo, "commit", "-q", "-am", "more")
+    _git(repo, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+    assert journal._merged_ops(repo, names) == {**both, names[3]: "- b\n- c\n"}

@@ -14,6 +14,7 @@ with the next word of a plan (:class:`Home`).
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 import time
@@ -27,8 +28,9 @@ import pytest
 import yaml
 
 from helpers import make_test_config, make_test_config_dict
-from hypergumbo_tracker import cli, sync
-from hypergumbo_tracker.setup import _check_sync_prerequisites
+from hypergumbo_tracker import cli, git_hooks, journal, sync
+from hypergumbo_tracker.setup import _check_sync_prerequisites, _recovery_hook_script
+from hypergumbo_tracker.store import Store
 
 OPS = ".agent/tracker/.ops"
 WORKSPACE_OPS = ".agent/tracker-workspace/.ops"
@@ -666,3 +668,87 @@ class TestWhatIsSaid:
         assert code == 0, out.err
         assert out.out.strip() == (
             f"synced 2 file(s) via a push the remote merged as {home.ref('refs/heads/dev')[:12]}")
+
+
+# ── a branch cut before a sync, checked out after it ────────────────────────
+
+class TestACheckoutAfterASync:
+    """The recovery hooks put back ops a checkout dropped. An op the sync target
+    already holds was not dropped: the branch is only older than the merge, and
+    writing the op back left the checkout dirty, so that neither ``git rebase``
+    nor ``git checkout dev`` would run."""
+
+    @pytest.fixture()
+    def older(self, repo: Path, home: Home, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """``repo`` with the hooks, one item merged, a ``feature`` branch cut,
+        and then a note on that item and a new item, both pending."""
+        package = str(Path(sync.__file__).resolve().parents[1])
+        monkeypatch.setenv("PYTHONPATH", os.pathsep.join(
+            part for part in (package, os.environ.get("PYTHONPATH", "")) if part))
+        monkeypatch.setenv(journal.JOURNAL_ROOT_ENV, str(tmp_path / "journal"))
+        monkeypatch.delenv("GIT_REFLOG_ACTION", raising=False)
+        (repo / WORKSPACE_OPS / ".WI-w.ops").unlink()      # no op-log a Store could read
+        store = Store(repo / WORKSPACE_OPS, config=make_test_config())
+        self.noted = self.add(store, "noted")
+        with home.worker():
+            assert run_sync(repo).success
+        _git(repo, "branch", "feature")
+        for name in git_hooks.HOOK_NAMES:
+            hook = repo / ".git" / "hooks" / name
+            hook.write_text(_recovery_hook_script(name, None))
+            hook.chmod(0o755)
+        store.discuss(self.noted, "a note made after the branch was cut")
+        self.new = self.add(store, "new")
+        return repo
+
+    @staticmethod
+    def add(store: Store, title: str) -> str:
+        return store.add(kind="invariant", fields={"statement": "s", "root_cause": "r"}, title=title)
+
+    @staticmethod
+    def file(checkout: Path, item: str) -> Path:
+        return checkout / WORKSPACE_OPS / f".{item}.ops"
+
+    def merge(self, how: str, checkout: Path, home: Home) -> None:
+        """Bring the pending ops into ``dev`` there and here."""
+        if how == "push":
+            with home.worker():
+                assert run_sync(checkout).success
+            return
+        # A forge's rebase merge: the same content under a commit this checkout
+        # never made; the sync then takes its own copies for the merged ones.
+        names = [self.file(checkout, item) for item in (self.noted, self.new)]
+        home.another_merge({str(p.relative_to(checkout)): p.read_text() for p in names})
+        lock = journal.RecoverSuppressionLock(checkout / ".git")       # as the sync does
+        assert lock.try_acquire()
+        names[1].unlink()
+        _git(checkout, "checkout", "--", str(names[0]))
+        _git(checkout, "pull", "-q", "--ff-only", "origin", "dev")
+        lock.release()
+
+    def dirty(self, checkout: Path) -> str:
+        return _git(checkout, "status", "--porcelain", "--", ".agent/tracker-workspace")
+
+    @pytest.mark.parametrize("how", ["push", "pull request"])
+    def test_merged_ops_are_not_written_into_an_older_branch(
+            self, older: Path, home: Home, how: str) -> None:
+        self.merge(how, older, home)
+        assert self.dirty(older) == ""
+        _git(older, "checkout", "-q", "feature")
+        assert self.dirty(older) == ""
+        assert not self.file(older, self.new).exists()
+        _git(older, "checkout", "-q", "dev")
+        assert "a note made after" in self.file(older, self.noted).read_text()
+        _git(older, "checkout", "-q", "feature")
+        _git(older, "rebase", "-q", "dev")
+        assert self.file(older, self.new).exists() and self.dirty(older) == ""
+
+    def test_an_op_that_is_really_pending_still_comes_back(self, older: Path, home: Home) -> None:
+        self.merge("push", older, home)
+        store = Store(older / WORKSPACE_OPS, config=make_test_config())
+        store.discuss(self.new, "not synced yet")
+        _git(older, "checkout", "-q", "-f", "feature")
+        text = self.file(older, self.new).read_text()
+        assert "not synced yet" in text and "op: create" in text, \
+            "with the merged ops it builds on, or the file could not be read"
+        assert self.dirty(older) == f"?? {self.file(older, self.new).relative_to(older)}"
