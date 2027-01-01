@@ -15,13 +15,13 @@ for focused LLM context.
 
 Counts from the source tree, and from `hypergumbo survey packages/ --first-party-only` (tests included; `scripts/` not analysed):
 
-- **528** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 201 other core modules (11 of them analyzer infrastructure under `analyze/`), 35 CLI, 44 tracker
-- **87312** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22175, of which 12555 are functions, methods or classes
-- **359290** edges, test code included, by type:
-  - calls: 198498
+- **529** Python modules: 167 in the language packages, of which 125 register an analyzer; 70 linkers (Protocol 11, Bridge 12, Framework 36, Infrastructure 11); 201 other core modules (11 of them analyzer infrastructure under `analyze/`), 35 CLI, 45 tracker
+- **87313** graph nodes, every kind, test code included. Outside test files, and leaving out placeholders for library targets (`external_symbol`): 22176, of which 12555 are functions, methods or classes
+- **359297** edges, test code included, by type:
+  - calls: 198497
   - contains: 81194
-  - imports: 34641
-  - references: 22122
+  - imports: 34652
+  - references: 22119
   - instantiates: 16490
   - module_attr_ref: 3618
   - other: 2727
@@ -1140,6 +1140,7 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 ### Tracker
 
 - **`hypergumbo_tracker.annotations`**: Annotation data model for TUI screenshot annotations (ADR-0020).
+- **`hypergumbo_tracker.authority`**: Who is acting, and which config says so: the three answers the trac...
 - **`hypergumbo_tracker.cache`**: SQLite per-tier read cache for the hypergumbo tracker.
 - **`hypergumbo_tracker.cli`**: CLI entry points for hypergumbo-tracker.
 - **`hypergumbo_tracker.clusters`**: Predicted clusters of tracker items: TF-IDF cosine, top-k neighbour...
@@ -1188,8 +1189,8 @@ def link_ipc(ctx: LinkerContext) -> LinkerResult:
 
 <!--
 GENERATION METADATA (for drift detection):
-  commit: 0488af13cf28
-  commit_count: 12561
+  commit: 903cbfd810f9
+  commit_count: 12568
   hypergumbo: 12.0.0
   python: 3.12.3
 -->
