@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from hypergumbo_tracker.authority import resolve_actor
 from hypergumbo_tracker.models import (
     HUMAN_AUTHORITY_OPS,
     OP_TYPE_MAP,
@@ -39,7 +40,6 @@ from hypergumbo_tracker.models import (
     _parse_config_dict,
     dict_to_op,
     load_config,
-    resolve_actor,
 )
 
 

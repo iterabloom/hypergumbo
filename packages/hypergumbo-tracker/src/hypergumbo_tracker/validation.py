@@ -40,7 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hypergumbo_tracker.models import TrackerConfig, load_config, is_person
+from hypergumbo_tracker.authority import is_person
+from hypergumbo_tracker.models import TrackerConfig, load_config
 from hypergumbo_tracker.signing import OpGate, gate_for
 from hypergumbo_tracker.store import (
     _COMMON_FIELD_ORDER,

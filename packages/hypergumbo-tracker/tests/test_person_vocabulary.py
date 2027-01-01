@@ -6,7 +6,7 @@ person's behalf. The person role is STORED as ``by: human`` and always will
 be, so releases on either side of the rename read each other's ops; what a
 reader sees says "person". These tests pin the three halves of that rule:
 
-- the stored spelling is compared in one function (``models.is_person``), so
+- the stored spelling is compared in one function (``authority.is_person``), so
   the authority checks, the equal-clock tie-break and the unread scans cannot
   drift apart (an AST scan of the package source enforces it);
 - readers see ``person`` / ``agent`` and "needs a person's review", while the
@@ -23,12 +23,10 @@ import pytest
 
 from hypergumbo_tracker import models, store
 from hypergumbo_tracker.cli import _format_item_full, _status_text
+from hypergumbo_tracker.authority import AGENT, PERSON, is_person, resolve_actor
 from hypergumbo_tracker.models import (
-    AGENT,
-    PERSON,
     CompiledItem,
     DiscussionEntry,
-    is_person,
     role_label,
     status_label,
 )
@@ -55,9 +53,9 @@ class TestRoles:
         assert role_label(None) == "unknown"
 
     def test_resolve_actor_returns_the_stored_spellings(self) -> None:
-        by, _ = models.resolve_actor(["*"])
+        by, _ = resolve_actor(["*"])
         assert by == AGENT
-        by, _ = models.resolve_actor(["no-account-matches-this-*"])
+        by, _ = resolve_actor(["no-account-matches-this-*"])
         assert by == PERSON
 
 
@@ -123,17 +121,11 @@ def _role_literal_comparisons(tree: ast.AST) -> list[int]:
 
 
 def test_no_module_compares_the_stored_role_spelling_itself() -> None:
-    """Every role test goes through ``is_person`` (models.py holds the one
-    comparison, and ``role_label``), so no check can read a missing or odd
+    """Every role test goes through ``is_person``, so no check can read a missing or odd
     ``by`` differently from another."""
     offenders = {}
     for path in sorted(_SRC.glob("*.py")):
         hits = _role_literal_comparisons(ast.parse(path.read_text()))
-        if path.name == "models.py":
-            # is_person and role_label: the two sanctioned comparisons
-            # (role_label also compares to AGENT by name, not by literal).
-            assert len(hits) <= 1, hits
-            continue
         if hits:
             offenders[path.name] = hits
     assert offenders == {}

@@ -23,6 +23,7 @@ This package is independently versioned from the main hypergumbo tool and licens
 ### Development
 
 - A test pins the TUI's tree search on a child item; docstrings corrected.
+- Who is acting, and which config says so, is decided in `authority.py`.
 
 ## [0.13.0] - 2026-12-15
 

@@ -131,14 +131,13 @@ from hypergumbo_tracker.signing import (
     user_settings_path,
     user_signing_key,
 )
+from hypergumbo_tracker.authority import is_person, resolve_actor
 from hypergumbo_tracker.models import (
-    is_person,
     CompiledItem,
     DiscussionEntry,
     TrackerConfig,
     default_status_for,
     load_config,
-    resolve_actor,
 )
 
 

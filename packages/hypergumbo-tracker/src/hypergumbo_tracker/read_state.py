@@ -44,11 +44,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from hypergumbo_tracker import journal, user_state
+from hypergumbo_tracker.authority import is_person, resolve_actor
 from hypergumbo_tracker.models import (
     CompiledItem,
     DiscussionEntry,
-    is_person,
-    resolve_actor,
 )
 
 if TYPE_CHECKING:  # pragma: no cover

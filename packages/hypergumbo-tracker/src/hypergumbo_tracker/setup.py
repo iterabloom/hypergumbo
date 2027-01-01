@@ -85,14 +85,12 @@ from typing import Any
 import yaml
 
 from hypergumbo_tracker import git_hooks, user_state
+from hypergumbo_tracker.authority import agent_patterns_for, is_person, resolve_actor
 from hypergumbo_tracker.models import (
-    is_person,
     _DEFAULT_CONFIG_RAW,
     ConfigValidationError,
     TrackerConfig,
     _parse_config_dict,
-    agent_patterns_for,
-    resolve_actor,
 )
 from hypergumbo_tracker.store import _find_git_dir
 from hypergumbo_tracker.sync import (

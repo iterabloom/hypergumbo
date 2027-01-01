@@ -36,12 +36,10 @@ from typing import Any
 
 import yaml
 
+from hypergumbo_tracker.authority import agent_patterns_for, is_person, resolve_actor
 from hypergumbo_tracker.models import (
-    is_person,
     ConfigValidationError,
     _parse_config_dict,
-    agent_patterns_for,
-    resolve_actor,
 )
 from hypergumbo_tracker.setup import (
     authoritative_config,

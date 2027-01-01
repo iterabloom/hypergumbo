@@ -41,13 +41,12 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from hypergumbo_tracker.authority import is_person, resolve_actor
 from hypergumbo_tracker.models import (
-    is_person,
     CompiledItem,
     Tier,
     TrackerConfig,
     load_config,
-    resolve_actor,
 )
 from hypergumbo_tracker.signing import gate_for
 from hypergumbo_tracker.store import (

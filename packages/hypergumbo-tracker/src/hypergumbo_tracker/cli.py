@@ -81,19 +81,17 @@ from hypergumbo_tracker.read_state import (
     current_reader,
     read_state_path,
 )
+from hypergumbo_tracker.authority import agent_patterns_for, is_person, resolve_actor
 from hypergumbo_tracker.models import (
     author_label,
-    is_person,
     status_label,
     CompiledItem,
     ConfigValidationError,
     DiscussionEntry,
     Tier,
     TrackerConfig,
-    agent_patterns_for,
     load_config,
     ref_name_problem,
-    resolve_actor,
 )
 from hypergumbo_tracker.signing import SigningError
 from hypergumbo_tracker.store import (
@@ -1599,7 +1597,7 @@ def _cmd_keys(args: argparse.Namespace, ts: TrackerSet) -> int:
     import pwd
 
     from hypergumbo_tracker import keys as k
-    from hypergumbo_tracker.models import _repo_root_for_config_dir
+    from hypergumbo_tracker.authority import _repo_root_for_config_dir
 
     tracker_dir = ts._tracker_root / "tracker"
     repo_root = _repo_root_for_config_dir(tracker_dir)

@@ -3,7 +3,7 @@
 
 ``resolve_actor`` turns the OS account into a role by matching it against
 ``actor_resolution.agent_usernames``. Every caller must take those patterns
-from the file ``load_config`` reads (``models.config_source``): the
+from the file ``load_config`` reads (``authority.config_source``): the
 host-protected config when the host has opted in, and never the in-repo file
 then. A caller that read the in-repo file on its own let the agent account
 pass ``init``'s check by writing a config whose patterns match nobody
@@ -21,9 +21,8 @@ import yaml
 
 from hypergumbo_tracker import models, protected_config
 from hypergumbo_tracker.cli import main
+from hypergumbo_tracker.authority import agent_patterns_for, config_source
 from hypergumbo_tracker.models import (
-    agent_patterns_for,
-    config_source,
     load_config,
 )
 

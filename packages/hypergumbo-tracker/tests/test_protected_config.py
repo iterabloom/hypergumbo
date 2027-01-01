@@ -409,7 +409,7 @@ class TestRelativeConfigDirDowngrade:
     def test_repo_root_resolution_is_path_spelling_independent(
         self, tmp_path: Path, monkeypatch
     ) -> None:
-        from hypergumbo_tracker.models import _repo_root_for_config_dir
+        from hypergumbo_tracker.authority import _repo_root_for_config_dir
 
         repo = _make_repo(tmp_path)
         monkeypatch.chdir(repo)
