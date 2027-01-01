@@ -74,6 +74,7 @@ Optional: a checkout cloned from GitHub works as before.
 - No test's `git` reaches the network, and no result depends on `HG_CI_NETWORK`.
 - A test now catches a top-level test file the scheduled suite could not load.
 - `scripts/prepr`'s final checks (each package alone, and the repository-level tests) can run on those machines too.
+- `smart-test` forecasts new tests and start-up time too, and runs of 30 seconds or more go to those machines.
 - A test those machines skip (another Python, a missing library) is run locally.
 - The self-hosted remote's scripts, and the libraries `auto-pr` relies on, join the owner-approved files.
 

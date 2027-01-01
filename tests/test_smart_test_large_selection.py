@@ -20,7 +20,7 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "smart-test"
 
 def test_the_time_estimate_takes_a_selection_larger_than_one_argument(tmp_path: Path) -> None:
     text = SCRIPT.read_text(encoding="utf-8")
-    block = re.search(r'^TIMINGS_PATH=.*?^fi$', text, re.M | re.S)
+    block = re.search(r'^ETA=\$\(python3.*?^fi$', text, re.M | re.S)
     assert block is not None
     names = [f"packages/some-package/tests/test_{'x' * 40}_{i}.py" for i in range(3000)]
     assert len("\n".join(names)) > 128 * 1024
@@ -31,7 +31,7 @@ def test_the_time_estimate_takes_a_selection_larger_than_one_argument(tmp_path: 
     }))
     (tmp_path / "names.txt").write_text("\n".join(names))
     done = subprocess.run(
-        ["bash", "-c", f'set -euo pipefail\nAFFECTED_TESTS=$(cat "$HOME/names.txt")\n{block.group(0)}\necho reached'],
+        ["bash", "-c", f'set -euo pipefail\nREPO_ROOT={SCRIPT.parent.parent}\nAFFECTED_TESTS=$(cat "$HOME/names.txt")\n{block.group(0)}\necho reached'],
         env={**os.environ, "HOME": str(tmp_path)}, capture_output=True, text=True, check=False,
     )
     assert (done.returncode, done.stderr) == (0, "")

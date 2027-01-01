@@ -32,6 +32,12 @@ WHAT IT WRITES, as one JSON object at the end of the session:
                      that could not be collected is in it under its own path:
                      it has no test to report, and it is a failure of the run.
 ``session_s``        the seconds from the session's start to its end
+``workers_s``        the seconds to the last xdist worker being ready (``null``
+                     without xdist)
+``collected_s``      the seconds to the end of collection, the last worker's
+                     under xdist (``null``: it never finished)
+``last_report_s``    the seconds to the last test report (``null``: none came).
+                     What follows it is the end of the run: combining coverage.
 
 WHO KNOWS WHAT. Under xdist the controller collects nothing: each worker
 collects and deselects, reports its final ids to the controller
@@ -87,16 +93,30 @@ class RunOutcome(_Deselections):
         self.interrupted = False
         self.started = time.monotonic()
         self.failed_after_s: dict[str, float] = {}
+        self.reached_s: dict[str, float] = {}
+
+    def _reached(self, point: str) -> None:
+        """The latest time ``point`` was reached: each worker reaches it."""
+        self.reached_s[point] = round(time.monotonic() - self.started, 1)
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodeready(self, node: Any) -> None:
+        # A worker that replaces a dead one is ready in the middle of the tests.
+        if "collected_s" not in self.reached_s:
+            self._reached("workers_s")
 
     def pytest_collection_finish(self, session: Any) -> None:
         # An xdist controller's own session holds no items: its workers report.
         if session.config.pluginmanager.get_plugin("dsession") is None:
             self.to_run = [item.nodeid for item in session.items]
+            self._reached("collected_s")
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_xdist_node_collection_finished(self, node: Any, ids: Any) -> None:
         if self.to_run is None:
             self.to_run = list(ids)
+        if "last_report_s" not in self.reached_s:
+            self._reached("collected_s")
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node: Any, error: Any) -> None:
@@ -108,6 +128,7 @@ class RunOutcome(_Deselections):
         # A test that ran has a "call" report; one skipped or broken in setup
         # has only that phase's. A worker's death is reported as a failure of
         # the test it was running.
+        self._reached("last_report_s")
         if report.when == "call" or report.outcome != "passed":
             self.reported.add(report.nodeid)
         if report.outcome == "failed":
@@ -146,6 +167,8 @@ class RunOutcome(_Deselections):
             "exitstatus": int(session.exitstatus if exitstatus is None else exitstatus),
             "failed_after_s": dict(sorted(self.failed_after_s.items())),
             "session_s": round(time.monotonic() - self.started, 1),
+            **{point: self.reached_s.get(point)
+               for point in ("workers_s", "collected_s", "last_report_s")},
         }))
 
 

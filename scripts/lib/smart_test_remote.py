@@ -70,7 +70,7 @@ them.
                    remote runs at all
 ``remoteId``       this machine's pusher id there
 ``shards``         shards at most (default 4)
-``remoteSeconds``  go remote at this many estimated local seconds or more (default 180)
+``remoteSeconds``  go remote at this many estimated local seconds or more (default 30)
 ``claimWait``      seconds to wait for claims (default 60)
 ``resultWait``     seconds to wait for a claimed shard's result (default: 900, and four
                    times what the shard is estimated to take here)
@@ -79,10 +79,12 @@ them.
 ``--local`` and ``--remote`` on smart-test's command line override the threshold; the
 second fails where it would have run anything here.
 
-The estimate is the stored duration of every test of the selected files
-(``scripts/test-leaderboard``'s store), divided by this machine's processors: what the
-run would take here. A file with no stored duration counts for nothing, so a selection
-nothing is known about is run here.
+The estimate (``run_forecast.py``) is what the run would still take here: the stored
+durations of the selected files' tests (a test never run counts as an average one)
+divided by this machine's processors, and the start-up, collection and wrap-up around
+them. The type gate and the selection are over when it is made, and are spent whichever
+way the run goes, so they are not in it. What packing the work, waiting for claims and
+fetching and merging results took is stored after each run there.
 """
 
 from __future__ import annotations
@@ -103,7 +105,9 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
+
+import run_forecast
 
 DECLINED, REFUSED = 90, 91
 TARGETS, JUNIT = "@TARGETS@", "@JUNIT@"
@@ -114,7 +118,6 @@ _NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
 #: What a runner accepts as a test file (``hglab.runner.TEST_FILE``; a test holds the
 #: two together).
 TEST_FILE = re.compile(rf"(?:tests|packages/{_NAME}/tests)(?:/{_NAME})*/{_NAME}\.py\Z")
-TIMINGS = Path.home() / "hypergumbo_lab_notebook" / "test_timings.json"
 #: smart-test's own pytest arguments, of which a runner has its equivalent: options
 #: that take their value as the next argument, plugins it loads, ``--name=value`` forms.
 OWN_WITH_VALUE = ("-n",)
@@ -139,7 +142,7 @@ class Settings:
     remote: str
     pusher: str
     shards: int = 4
-    threshold: float = 180.0
+    threshold: float = 30.0
     claim_wait: float = 60.0
     #: ``0``: from the estimate (see :meth:`Run.result_wait`).
     result_wait: float = 0.0
@@ -190,7 +193,7 @@ def read_settings(repo: Path, env: dict[str, str]) -> Settings | None:
         raise Unavailable("git config smart-test.remoteId (this machine's pusher id on "
                           "the runners' repository) is not set")
     return Settings(remote=remote, pusher=pusher, shards=max(1, int(number("shards", 4))),
-                    threshold=number("remoteSeconds", 180.0),
+                    threshold=number("remoteSeconds", 30.0),
                     claim_wait=number("claimWait", 60.0),
                     result_wait=number("resultWait", 0.0), poll=number("poll", 2.0))
 
@@ -253,24 +256,6 @@ def read_command(local: list[str], repo: Path) -> Command | None:
         command.kept.insert(0, TARGETS)
     command.kept.append("--cov-report=")
     return command
-
-
-def durations(files: list[str], timings: Path) -> dict[str, float]:
-    """``{file: seconds}``: the last stored duration of every test of each file."""
-    try:
-        stored = json.loads(timings.read_text())
-    except (OSError, ValueError):
-        return {}
-    wanted = set(files)
-    found: dict[str, float] = {}
-    for test, record in stored.items():
-        path = test.split("::", 1)[0]
-        if path in wanted:
-            try:
-                found[path] = found.get(path, 0.0) + float(record["runs"][-1]["seconds"])
-            except (KeyError, IndexError, TypeError, ValueError):
-                continue
-    return found
 
 
 def split(files: list[str], seconds: dict[str, float], shards: int) -> list[list[str]]:
@@ -455,11 +440,22 @@ class Run:
                  forced: bool, sleep: Callable[[float], None], out: Any) -> None:
         self.repo, self.settings, self.command, self.env = repo, settings, command, env
         self.forced, self.sleep, self.out = forced, sleep, out
+        #: Seconds per step of ``run_forecast.REMOTE``.
+        self.took: dict[str, float] = {}
         #: Where a pytest run in this checkout leaves its coverage data.
         self.local_coverage = repo / ".coverage"
         self.name = f"{int(time.time())}-{secrets.token_hex(4)}"
         self.space = f"{settings.pusher}/{self.name}"
         self.work = Path(tempfile.mkdtemp(prefix="smart-test-remote-"))
+
+    @contextlib.contextmanager
+    def timing(self, step: str) -> Iterator[None]:
+        """Add what the block takes to ``step``'s seconds (``run_forecast.REMOTE``)."""
+        began = time.monotonic()
+        try:
+            yield
+        finally:
+            self.took[step] = self.took.get(step, 0.0) + time.monotonic() - began
 
     def say(self, text: str) -> None:
         print(f"smart-test: {text}", file=self.out, flush=True)
@@ -591,6 +587,7 @@ class Run:
         forced, when any part of it would have to be run here)."""
         shards = [Shard(i, group) for i, group in
                   enumerate(split(files, seconds, self.settings.shards))]
+        began = time.monotonic()
         commit = scratch_commit(self.repo, self.env)
         job = _git(self.repo, "hash-object", "-w", "--stdin", env=self.env, stdin=json.dumps(
             {"shards": [s.files for s in shards], "deselect": deselect}, sort_keys=True) + "\n")
@@ -605,7 +602,9 @@ class Run:
             if pushed.returncode != 0:
                 raise Unavailable("the job could not be pushed to the runners' repository "
                                   f"({refusal(pushed.stderr)})")
-            claimed = self._wait_for_claims(shards)
+            self.took["packing"] = time.monotonic() - began
+            with self.timing("claims"):
+                claimed = self._wait_for_claims(shards)
             if not claimed:
                 raise Unavailable(f"no runner claimed a shard within "
                                   f"{self.settings.claim_wait:.0f} s")
@@ -657,8 +656,9 @@ class Run:
             for shard in list(waiting):
                 if f"refs/results/{self.space}/{shard.index}" in refs:
                     waiting.remove(shard)
-                    why = self.take(shard, commit,
-                                    refs[f"refs/results/{self.space}/{shard.index}"])
+                    with self.timing("results"):
+                        why = self.take(shard, commit,
+                                        refs[f"refs/results/{self.space}/{shard.index}"])
                     if why:
                         self.here(shard, why)
             if waiting and time.monotonic() >= deadline:
@@ -752,8 +752,10 @@ def run(argv: list[str], *, env: dict[str, str] | None = None,
         return decline("the local command was not given")
     selected = args.targets_file.read_text().split() if args.targets_file else []
     files = list(dict.fromkeys(selected + command.files))
-    seconds = durations(files, TIMINGS if timings is None else timings)
-    estimate = sum(seconds.values()) / max(1, os.cpu_count() or 1)
+    timings = run_forecast.TIMINGS if timings is None else timings
+    seconds = run_forecast.file_seconds(files, args.repo_root, timings)
+    estimate = (sum(seconds.values()) / max(1, os.cpu_count() or 1)
+                + run_forecast.around(len(files), timings))
     if not forced and estimate < settings.threshold:
         return DECLINED
     not_files = [f for f in files
@@ -775,7 +777,13 @@ def run(argv: list[str], *, env: dict[str, str] | None = None,
     try:
         attempt.say(f"{len(files)} test files, about {estimate:.0f} s here: asking the runners")
         shards = attempt.skipped_there(attempt.go(files, deselect, seconds))
-        return attempt.finish(shards, args.junit, args.log, args.coverage, started)
+        with attempt.timing("results"):
+            verdict = attempt.finish(shards, args.junit, args.log, args.coverage, started)
+        # The figures serve a later forecast; a store that cannot be written is no
+        # reason to lose this run's verdict.
+        with contextlib.suppress(OSError):
+            run_forecast.record(attempt.took, len(files), timings)
+        return verdict
     except Unavailable as problem:
         return decline(str(problem))
     finally:

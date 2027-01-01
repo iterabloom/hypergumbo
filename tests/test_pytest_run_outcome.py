@@ -75,6 +75,16 @@ def test_a_whole_run_names_every_test_and_no_stop(tmp_path: Path, workers: str) 
 
 
 @pytest.mark.parametrize("workers", ["0", "2"])
+def test_the_steps_around_the_tests_are_timed(tmp_path: Path, workers: str) -> None:
+    _done, outcome = _run(tmp_path, "-n", workers)
+    assert outcome is not None
+    points = [outcome["workers_s"] or 0.0, *(outcome[k] for k in ("collected_s", "last_report_s", "session_s"))]
+    assert points == sorted(points)
+    assert points[1] > 0 or workers == "0", "a tiny run without workers collects at once"
+    assert (outcome["workers_s"] is None) == (workers == "0")
+
+
+@pytest.mark.parametrize("workers", ["0", "2"])
 def test_a_filter_is_recorded_as_deselection(tmp_path: Path, workers: str) -> None:
     """``-k`` removes tests after collection; the junit report shows no trace."""
     done, outcome = _run(tmp_path, "-n", workers, "-k", "not two")

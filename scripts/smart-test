@@ -1093,7 +1093,12 @@ changed_files_since() {
     # pending tracker .ops files are untracked by design almost continuously
     # and must not leak in (they would fire the top-level fallback every run).
     UNTRACKED_CHANGES=$(git ls-files --others --exclude-standard 2>/dev/null | grep -E '^(packages/|tests/|scripts/|\.githooks/|\.agent/hooks/)' || echo "")
-    printf "%s\n%s\n%s\n%s" "$COMMITTED_CHANGES" "$STAGED_CHANGES" "$UNSTAGED_CHANGES" "$UNTRACKED_CHANGES" | sort -u | grep -v '^$' || true
+    # THE MANIFEST IS NOT A CHANGE. It is what this list is turned into, and the
+    # selection must be the same before and after it was committed. Counted, it
+    # selected every test whose text names its path, in the run after the one
+    # that wrote it. A manifest edited by hand selects nothing: the pre-commit
+    # manifest check is what guards that.
+    printf "%s\n%s\n%s\n%s" "$COMMITTED_CHANGES" "$STAGED_CHANGES" "$UNSTAGED_CHANGES" "$UNTRACKED_CHANGES" | sort -u | grep -vxE '|\.ci/affected-tests\.txt' || true
 }
 
 # THE SCOPED 100% GATE over the source files in $1 (one per line), as PR CI
@@ -1858,6 +1863,19 @@ run_pytest() {
         # reaches pytest passes through this function, red or green. A --raw
         # run replaces this shell with pytest and leaves none. ${…:-} because
         # tests drive this function alone, and then nothing is recorded.
+        # WHAT THE STEPS AROUND THE TESTS COST goes to run_forecast.py's store,
+        # from a run on the runners too (that run's own steps were stored by its
+        # helper). Never fails the run.
+        if [[ "${RUN_RECORDS:-false}" == "true" ]] && [[ "${TARGET_MODE:-false}" != "true" ]]; then
+            local forecast_outcome="${run_outcome:-}"
+            [[ "$ran_remote" == "true" ]] && forecast_outcome=""
+            # Both lists: an explicit run names its files among the arguments.
+            # shellcheck disable=SC2086
+            printf '%s\n' $test_targets "${extra_args[@]}" | python3 "${TOOLS_ROOT:-${REPO_ROOT:-$PWD}}/scripts/lib/run_forecast.py" record \
+                --gate "${MYPY_GATE_SECONDS:-0}" --selection "${SLICE_DURATION_S:-0}" \
+                --total "$SECONDS" --tests "$((SECONDS - ${pytest_start_s:-SECONDS}))" \
+                ${forecast_outcome:+--outcome "$forecast_outcome"} 2>/dev/null || true
+        fi
         # A remote run leaves no record (smart_test_remote.py says why).
         if [[ "$ran_remote" == "true" ]]; then
             local RUN_RECORDS=false
@@ -3490,39 +3508,13 @@ for arg in "${PYTEST_ARGS[@]}"; do
     fi
 done
 
-# Estimate wall-clock time from test timing data (non-fatal, informational)
-TIMINGS_PATH="$HOME/hypergumbo_lab_notebook/test_timings.json"
-if [[ -f "$TIMINGS_PATH" ]]; then
-    # Sum the mean stored duration of every test of the affected files, divide by CPU count
-    # The list goes in on stdin: one argument holds 128 KiB at most, about 2,100 files.
-    ETA=$(python3 -c "
-import json, os, sys
-try:
-    timings = json.load(open('$TIMINGS_PATH'))
-    affected = set(sys.stdin.read().split())
-    total = 0.0
-    for tid, info in timings.items():
-        # Extract test file path from pytest node ID (path::Class::method)
-        tfile = tid.split('::')[0]
-        if tfile not in affected:
-            continue
-        runs = info.get('runs', [])
-        if not runs:
-            continue
-        mean = sum(r['seconds'] for r in runs) / len(runs)
-        total += mean
-    cpus = os.cpu_count() or 1
-    wall = total / cpus
-    if wall >= 60:
-        print(f'~{wall/60:.0f}m @ {cpus} CPUs')
-    elif wall >= 1:
-        print(f'~{wall:.0f}s @ {cpus} CPUs')
-except Exception:
-    pass
-" 2>/dev/null <<< "$AFFECTED_TESTS")
-    if [[ -n "$ETA" ]]; then
-        echo "  (estimated wall time: $ETA)"
-    fi
+# How long this run will take (non-fatal, informational): the seconds so far, the
+# tests by their stored durations, and the steps around them (run_forecast.py).
+# The list goes in on stdin: one argument holds 128 KiB at most, about 2,100 files.
+ETA=$(python3 "${TOOLS_ROOT:-$REPO_ROOT}/scripts/lib/run_forecast.py" estimate \
+    --repo-root "$REPO_ROOT" --elapsed "$SECONDS" 2>/dev/null <<< "$AFFECTED_TESTS") || ETA=""
+if [[ -n "$ETA" ]]; then
+    echo "  (estimated wall time: $ETA)"
 fi
 
 # ── THE PASS CACHE, LOCAL RUN (see SELECT_PASS_CACHE) ────────────────────────

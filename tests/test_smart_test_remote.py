@@ -54,7 +54,8 @@ from hglab import gitio, runner
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "lib"))
-import smart_test_remote as remote  # noqa: E402 -- after the path
+import run_forecast  # noqa: E402 -- after the path
+import smart_test_remote as remote  # noqa: E402
 
 SOURCE = "packages/core/src/core/mod.py"
 TESTS = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py", "packages/core/tests/test_d.py"]
@@ -293,6 +294,31 @@ def test_a_selection_below_the_threshold_is_run_here_without_a_word(client: Clie
     assert client.run(runners=Runners(client.lab, client.tmp)) == 0
 
 
+def test_what_goes_on_around_the_tests_counts_towards_the_threshold(client: Client) -> None:
+    """The tests alone stay below it; with the stored start-up they are above."""
+    client.durations(dict.fromkeys(TESTS, 42.0 * (os.cpu_count() or 1)))        # 168 s here
+    assert client.run(runners=Runners(client.lab, client.tmp)) == remote.DECLINED
+    run_forecast.record({"type gate": 900.0, "selection": 900.0}, 4, client.timings)
+    assert client.run(runners=Runners(client.lab, client.tmp)) == remote.DECLINED, \
+        "the steps that are over by now are spent either way"
+    run_forecast.record({"worker start-up": 5.0, "collection": 7.0, "wrap-up": 3.0}, 4,
+                        client.timings)
+    assert client.run(runners=Runners(client.lab, client.tmp)) == 0
+    assert "about 183 s here" in client.said
+
+
+def test_a_run_there_stores_what_its_own_steps_took(client: Client) -> None:
+    assert client.run(runners=Runners(client.lab, client.tmp)) == 0
+    stored = json.loads(run_forecast.costs_path(client.timings).read_text())
+    assert sorted(stored) == sorted(run_forecast.REMOTE)
+    assert all(run["files"] == len(TESTS) for runs in stored.values() for run in runs)
+
+
+def test_a_store_that_cannot_be_written_does_not_cost_the_verdict(client: Client) -> None:
+    run_forecast.costs_path(client.timings).mkdir()
+    assert client.run(runners=Runners(client.lab, client.tmp)) == 0
+
+
 def test_the_threshold_is_a_setting_and_remote_overrides_it(lab: Lab, tmp_path: Path) -> None:
     client = Client(lab, tmp_path, remoteSeconds=5000)
     assert client.run(runners=Runners(lab, tmp_path)) == remote.DECLINED
@@ -450,7 +476,14 @@ def test_the_number_of_shards_is_a_setting(lab: Lab, tmp_path: Path) -> None:
     assert client.run(runners=runners) == 0
     assert [len(shard) for shard in runners.jobs[0]["shards"]] == [2, 2]
     assert remote.Settings("r", "p").shards == 4, "four unless set"
-    assert remote.Settings("r", "p").threshold == 180.0
+    assert remote.Settings("r", "p").threshold == 30.0
+
+
+def test_a_clone_that_sets_no_threshold_gets_30_seconds(lab: Lab, tmp_path: Path) -> None:
+    client = Client(lab, tmp_path, remoteSeconds=None)
+    settings = remote.read_settings(client.repo, dict(os.environ))
+    assert settings is not None and settings.threshold == 30.0
+    assert "(default 30)" in str(remote.__doc__)
 
 
 def test_the_tests_left_out_by_statement_are_left_out_there_too(client: Client) -> None:
