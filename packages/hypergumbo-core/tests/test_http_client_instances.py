@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -773,3 +774,13 @@ def test_the_whole_file_is_not_searched_for_each_call(
     found = reader.requests_in(tmp_path / "a.js", "\n".join(lines))
     assert [call.url for call in found.values()] == [f"/api/{n}" for n in range(100)]
     assert 0 < len(searches) < 20
+
+
+def test_a_bundle_is_read_in_time_that_grows_with_its_size() -> None:
+    """A bundle is one pair of parentheses around all of its code. Read with the square
+    of its size, 200 kB took half a minute and a real one (900 kB, mitmproxy) did not end."""
+    code = "a=b;" * 50_000
+    bundle = f"(function(){{{code}}})();let use=(cb=(x)=>x, api)=>api;//" + " " * 200_000
+    started = time.monotonic()
+    assert _JsFile("bundle.js", bundle, [])._nested_parameters >= {"cb", "x", "api"}
+    assert time.monotonic() - started < 5

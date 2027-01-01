@@ -200,9 +200,10 @@ _DEFAULT_IMPORT = re.compile(
 #: The names a file exports under a clause of its own, not from another file.
 _EXPORT_CLAUSE = re.compile(r"\bexport\s*\{([^{}]*)\}(?!\s*from\b)")
 #: A parenthesis with none inside it, before what a parameter list is before:
-#: an arrow or a body, past a return type.
+#: an arrow or a body, past a return type. For text whose runs of blanks are one
+#: blank each: a long run is read again from each place in it.
 _JS_PARAMETERS = re.compile(
-    r"(?P<head>[\w$]*)\s*\((?P<list>[^()]*)\)(?=(?P<body>\s*(?::[^=;{}()]*)?(?:=>|\{))?)")
+    r"(?<![\w$])(?P<head>[\w$]*)\s*\((?P<list>[^()]*)\)(?=(?P<body>\s*(?::[^=;{}()]*)?(?:=>|\{))?)")
 _JS_NO_FUNCTION = frozenset({"if", "for", "while", "switch", "with", "return", "catch", "await"})
 #: A name such a list binds: not one it calls or takes a member of.
 _JS_PARAMETER = re.compile(rf"(?<![\w$.])({_NAME})(?=\s*(?:[?:=,}}\]]|\Z))")
@@ -412,15 +413,16 @@ class _JsFile(_SourceText):
     def _nested_parameters(self) -> frozenset[str]:
         """The names bound by a parameter list that holds parentheses of its
         own (``(cb = (x) => x, name) =>``): read from the inside out, each
-        pair blanked once what is in it has been read."""
+        pair made one blank once what is in it has been read. A bundle is one
+        pair around a megabyte: as many blanks as it has characters would take
+        the square of that to search."""
         names: set[str] = set()
-        text, inside = self.text, 1
+        text, inside = re.sub(r"\s+", " ", self.text), 1
         while inside:
             for found in _JS_PARAMETERS.finditer(text):
                 if found["body"] and found["head"] not in _JS_NO_FUNCTION:
                     names.update(_JS_PARAMETER.findall(found["list"]))
-            text, inside = re.subn(
-                r"\([^()]*\)", lambda pair: " " * len(pair.group()), text)
+            text, inside = re.subn(r"\s*\([^()]*\)\s*", " ", text)
         return frozenset(names)
 
     def field_bindings(self, name: str, scope: _Scope) -> list[int]:
