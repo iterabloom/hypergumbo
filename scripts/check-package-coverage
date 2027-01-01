@@ -20,6 +20,7 @@
 #   ./scripts/check-package-coverage hypergumbo-core   # the same: a full name maps to its short one
 #   ./scripts/check-package-coverage --quick   # Skip extended1 (faster)
 #   ./scripts/check-package-coverage --serial  # Run sequentially (old behavior)
+#   ./scripts/check-package-coverage --local   # Never ask the runners (below)
 # Any other argument exits 2, naming the accepted ones. Each package's result
 # is a line `[<short name>] ✅ PASSED (<tests dir>)` or `... ❌ FAILED (...)`:
 # prepr's final checks run every package in one call and read each one's pass
@@ -42,6 +43,23 @@
 # Not built: making the runs of two checkouts wait for each other. That is
 # contention for memory and CPU, not shared files; only a pre-PR run makes
 # other checkouts' runs wait (the test gate, below).
+
+#
+# ON THE RUNNERS. In a clone whose git configuration names them (smart-test.remote), a
+# package whose tests are estimated to take long enough here is sent there, as a run of
+# smart-test is (scripts/lib/smart_test_remote.py: what is sent, when it is not, and what
+# is run here instead). It is still that package's test files alone. A runner measures
+# every package's source; the 100% is judged HERE, of this package's source, on the merged
+# data, under the coverage configuration a run here uses. Whatever keeps a package from
+# the runners (none configured, a small package, no claim) has it run here as ever. Only
+# one package at a time is sent, so only under --serial or for a single package.
+#
+# A runner has no embedding libraries. Where this machine has them, the lines that need
+# them are missing from a runner's data. A package short of 100% ONLY under the
+# configuration that counts those lines has its test files that name the libraries (or the
+# code behind them) run here too, and is judged on both together. Still short: the whole
+# package runs here, and that run is the verdict, so a test file that rule misses costs
+# time and never a wrong answer. Lines missing under both configurations are a gap.
 
 set -euo pipefail
 
@@ -81,17 +99,19 @@ accepted_names() {
     fulls=$(for key in "${!PACKAGES[@]}"; do
         full=${PACKAGES[$key]%%/tests *}; echo "${full#packages/}"
     done | sort | paste -sd' ')
-    echo "--quick, --serial, a short name ($shorts) or a full one ($fulls)"
+    echo "--quick, --serial, --local, a short name ($shorts) or a full one ($fulls)"
 }
 
 # Parse args
 QUICK=false
 SERIAL=false
+LOCAL=false
 TARGETS=()
 for arg in "$@"; do
     case $arg in
         --quick) QUICK=true ;;
         --serial) SERIAL=true ;;
+        --local) LOCAL=true ;;
         *)
             if ! short=$(short_name_of "$arg"); then
                 echo "Unknown argument: $arg. Accepted: $(accepted_names)"
@@ -166,12 +186,66 @@ run_package() {
     # In the parallel mode this runs in a subshell: WITH_PARENT is made for it.
     if declare -F test_gate_with_parent >/dev/null; then test_gate_with_parent; fi
 
+    local rc=0
+    run_package_on_runners "$pkg" || rc=$?
+    [[ $rc -eq 90 ]] || return "$rc"
+
     SMART_TEST_ACTIVE=1 COVERAGE_FILE="$cov_file" ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} pytest "$test_dir" \
         -n auto \
         --cov="$src_dir" $COV_CONFIG \
         --cov-fail-under=100 \
         --cov-report=term-missing:skip-covered \
         -q --tb=no 2>&1 > "$RUN_DIR/$pkg.log"
+}
+
+# The package's coverage of its own source, from data file $1, as a table in $2 (appended);
+# the exit status says whether it is 100%. $3: a configuration file, or nothing for the
+# repository's own.
+covered_in_full() {
+    coverage report --data-file="$1" ${3:+--rcfile="$3"} --include="$src_dir/*" \
+        --show-missing --skip-covered --fail-under=100 >> "$2" 2>&1
+}
+
+#: What a test file that needs the embedding libraries names.
+EMBEDDING_TESTS='sentence_transformers|onnxruntime|sketch_embeddings|ConfigExtractionMode|_check_embedding_duplicates'
+
+# The package's tests on the runners (see the header): 0 passed at 100%, 1 failed, 90 "run it
+# here", nothing decided. $test_dir, $src_dir and $cov_file are run_package's.
+run_package_on_runners() {
+    local pkg="$1" log="$RUN_DIR/$1.log" files="$RUN_DIR/$1.files" rc=0 named
+    local merged="$RUN_DIR/$1.runners.coverage" here="$RUN_DIR/$1.embeddings.coverage"
+    [[ "$LOCAL" != true && "$MODE" == serial && -z "${CI:-}" ]] || return 90
+    [[ -x scripts/smart-test-remote ]] || return 90
+    [[ -n "$(git config --local --get smart-test.remote 2>/dev/null)" ]] || return 90
+    # The names pytest collects (pyproject.toml's python_files), new files included.
+    git ls-files --cached --others --exclude-standard -- "$test_dir" \
+        | grep -E '(^|/)(test_[^/]*|[^/]*_test|BRANCHES_[^/]*)\.py$' > "$files" || return 90
+    SMART_TEST_ACTIVE=1 COVERAGE_FILE="$merged" ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} \
+        scripts/smart-test-remote run --repo-root "$REPO_ROOT" --junit "$RUN_DIR/$pkg.xml" \
+        --log "$log" --coverage "$merged" --targets-file "$files" -- \
+        pytest @TARGETS@ -n auto --cov="$src_dir" $COV_CONFIG --cov-report= \
+        --junit-xml=@JUNIT@ --tb=no || rc=$?
+    [[ $rc -eq 0 ]] || return "$rc"
+    # Into the log goes the table of the configuration that decides, and only that one: the
+    # report of a failed package lists every gap it finds there.
+    if [[ -n "$COV_CONFIG" ]]; then
+        covered_in_full "$merged" "$log" "${COV_CONFIG#--cov-config=}"
+        return
+    fi
+    covered_in_full "$merged" "$log" .coveragerc.no-embeddings || return 1
+    covered_in_full "$merged" "$RUN_DIR/$pkg.with-embeddings.log" && return 0
+    named=$(xargs grep -lE "$EMBEDDING_TESTS" < "$files" | tr '\n' ' ')
+    echo "[$pkg] the runners have no embedding libraries: running its $(wc -w <<< "$named") test file(s) that name them here"
+    if [[ -n "$named" ]] \
+        && SMART_TEST_ACTIVE=1 COVERAGE_FILE="$here" ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} \
+            pytest $named -n auto --cov="$src_dir" --cov-report= -q --tb=no >> "$log" 2>&1 \
+        && coverage combine --keep --data-file="$cov_file" "$merged" "$here" >> "$log" 2>&1 \
+        && covered_in_full "$cov_file" "$log"; then
+        return 0
+    fi
+    echo "[$pkg] that did not settle it: running the whole package here"
+    rm -f "$cov_file"
+    return 90
 }
 
 # Report WHY a package failed. "pytest exited non-zero" has two very different

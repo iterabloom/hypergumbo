@@ -26,9 +26,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
+import coverage
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -325,6 +327,150 @@ def test_an_unknown_argument_exits_2_and_names_the_accepted_ones(
     out = run.communicate(timeout=120)[0]
     assert run.returncode == 2, out
     assert f"Unknown argument: {argument}" in out, out
-    for name in (*_short_names(), *_packages_alone(), "--quick", "--serial"):
+    for name in (*_short_names(), *_packages_alone(), "--quick", "--serial", "--local"):
         assert re.search(rf"(^|[\s(]){re.escape(name)}([,\s)]|$)", out), (name, out)
     assert "Run directory" not in out, "it ran before refusing"
+
+
+# ---------------------------------------------------------------------------------------
+# On the runners: a stand-in helper leaves REAL coverage data, and the real coverage judges.
+
+#: Stands in for scripts/smart-test-remote: says it was asked, leaves the data file the case
+#: made where a run leaves it, and answers what the case says.
+REMOTE_STUB = r"""#!/bin/bash
+echo "$*" >> "$BARRIER/../asked"
+while [ $# -gt 0 ]; do case "$1" in
+  --log) log=$2 ;; --coverage) data=$2 ;; --targets-file) cp "$2" "$BARRIER/../targets" ;; esac; shift; done
+echo "${REMOTE_LOG:-===== 2 passed in 1.00s =====}" > "$log"
+[ -z "${REMOTE_DATA:-}" ] || cp "$REMOTE_DATA" "$data"
+exit "${REMOTE_RC:-0}"
+"""
+#: As pytest run here: says with what, and leaves the case's other data file.
+LOCAL_STUB = r"""#!/bin/bash
+echo "$*" >> "$BARRIER/../ran-here"
+[ -z "${LOCAL_DATA:-}" ] || cp "$LOCAL_DATA" "$COVERAGE_FILE"
+exit "${STUB_RC:-0}"
+"""
+SOURCE = """def plain():
+    return 1
+
+
+_has_sentence_transformers = plain
+if _has_sentence_transformers():
+    EMBEDDED = 2
+"""
+
+
+class Remote:
+    """A checkout with one source file and two test files, whose git names runners."""
+
+    def __init__(self, tmp_path: Path, *, libraries: bool = False) -> None:
+        self.tmp, self.place = tmp_path, _checkout(tmp_path / "checkout")
+        self.src = self.place / "packages/hypergumbo-core/src/mod.py"
+        tests = self.place / "packages/hypergumbo-core/tests"
+        for path, text in ((self.src, SOURCE), (tests / "test_a.py", ""), (tests / "_help.py", ""),
+                           (tests / "test_e.py", "import sentence_transformers\n"),
+                           (self.place / ".gitignore", "test_ignored.py\n"),
+                           (tests / "test_ignored.py", "")):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        shutil.copy2(REPO_ROOT / ".coveragerc.no-embeddings", self.place)
+        helper = self.place / "scripts" / "smart-test-remote"
+        helper.write_text(REMOTE_STUB)
+        helper.chmod(0o755)
+        for command in (["init", "-q"], ["config", "smart-test.remote", "runners"]):
+            subprocess.run(["git", "-C", str(self.place), *command], check=True)
+        self.env = _env(tmp_path, runs=1)
+        self.env.pop("CI", None)
+        (tmp_path / "stub-bin" / "pytest").write_text(LOCAL_STUB)
+        (tmp_path / "stub-bin" / "python3").write_text(f"#!/bin/bash\nexit {0 if libraries else 1}\n")
+        (tmp_path / "stub-bin" / "coverage").write_text(
+            f'#!/bin/bash\nexec "{sys.executable}" -m coverage "$@"\n')
+        (tmp_path / "stub-bin" / "coverage").chmod(0o755)
+
+    def data(self, name: str, *lines: int) -> str:
+        path = self.tmp / name
+        made = coverage.CoverageData(basename=str(path))
+        made.add_lines({str(self.src): lines})
+        made.write()
+        return str(path)
+
+    def run(self, *args: str, **env: str) -> tuple[int, str]:
+        run = _start(self.place, {**self.env, **env}, *(args or ("core",)))
+        out = run.communicate(timeout=120)[0]
+        return run.returncode, out
+
+    def said(self, name: str) -> list[str]:
+        path = self.tmp / name
+        return path.read_text().splitlines() if path.exists() else []
+
+
+PLAIN, EMBEDDED = (1, 2, 5, 6), (7,)
+
+
+def test_a_package_the_runners_passed_at_100_is_not_run_here(tmp_path: Path) -> None:
+    case = Remote(tmp_path)
+    rc, out = case.run(REMOTE_DATA=case.data("all", *PLAIN))
+    assert rc == 0, out
+    assert "[core] ✅ PASSED (packages/hypergumbo-core/tests)" in out.splitlines()
+    assert len(case.said("asked")) == 1 and case.said("ran-here") == []
+    assert case.said("targets") == ["packages/hypergumbo-core/tests/test_a.py",
+                                    "packages/hypergumbo-core/tests/test_e.py"]
+
+
+@pytest.mark.parametrize("libraries", [False, True], ids=["without the libraries", "with them"])
+def test_a_line_no_test_of_the_package_ran_on_the_runners_is_a_gap(
+        tmp_path: Path, libraries: bool) -> None:
+    case = Remote(tmp_path, libraries=libraries)
+    rc, out = case.run(REMOTE_DATA=case.data("short", 1, 5, 6))
+    assert rc == 1, out
+    gaps = [line for line in out.splitlines() if line.strip().startswith("packages/")]
+    assert gaps and all(line.split()[-1] == "2" for line in gaps), out
+    assert case.said("ran-here") == [], "a gap the runners showed was run again here"
+
+
+def test_a_failure_on_the_runners_is_the_packages_and_is_not_rerun(tmp_path: Path) -> None:
+    case = Remote(tmp_path)
+    rc, out = case.run(REMOTE_RC="1", REMOTE_LOG="FAILED packages/hypergumbo-core/tests/test_a.py::t")
+    assert rc == 1, out
+    assert "Test failures in core (NOT a coverage gap)" in out, out
+    assert case.said("ran-here") == []
+
+
+def test_lines_that_need_the_embedding_libraries_are_covered_here(tmp_path: Path) -> None:
+    """This machine has the libraries, a runner has not: the files that name them run here."""
+    case = Remote(tmp_path, libraries=True)
+    rc, out = case.run(REMOTE_DATA=case.data("plain", *PLAIN), LOCAL_DATA=case.data("emb", *EMBEDDED))
+    assert rc == 0, out
+    (here,) = case.said("ran-here")
+    assert here.startswith("packages/hypergumbo-core/tests/test_e.py -n auto"), here
+
+
+def test_an_embedding_line_those_files_miss_has_the_whole_package_run_here(tmp_path: Path) -> None:
+    case = Remote(tmp_path, libraries=True)
+    for answer in ("0", "1"):
+        (tmp_path / "ran-here").unlink(missing_ok=True)
+        # The whole package's own pytest judges itself (--cov-fail-under): its answer stands.
+        stub = LOCAL_STUB.replace('exit "${STUB_RC:-0}"',
+                                  f'case "$*" in *fail-under*) exit {answer} ;; esac; exit 0')
+        (tmp_path / "stub-bin" / "pytest").write_text(stub)
+        rc, out = case.run(REMOTE_DATA=case.data(f"plain{answer}", *PLAIN),
+                           LOCAL_DATA=case.data(f"none{answer}", 1))
+        assert rc == int(answer), out
+        assert len(case.said("ran-here")) == 2, case.said("ran-here")
+        assert case.said("ran-here")[1].startswith("packages/hypergumbo-core/tests -n auto")
+
+
+@pytest.mark.parametrize("why", ["declined", "--local", "CI", "parallel", "no remote"])
+def test_what_is_not_for_the_runners_is_run_here_as_ever(tmp_path: Path, why: str) -> None:
+    case = Remote(tmp_path)
+    (case.place / "packages/hypergumbo-lang-mainstream/tests").mkdir(parents=True)
+    args = {"--local": ("core", "--local"), "parallel": ("core", "mainstream")}.get(why, ("core",))
+    if why == "no remote":
+        subprocess.run(["git", "-C", str(case.place), "config", "--unset", "smart-test.remote"],
+                       check=True)
+    rc, out = case.run(*args, **{"declined": {"REMOTE_RC": "90"}, "CI": {"CI": "1"}}.get(why, {}))
+    assert rc == 0, out
+    assert len(case.said("asked")) == (1 if why == "declined" else 0)
+    whole = [line for line in case.said("ran-here") if "--cov-fail-under=100" in line]
+    assert len(whole) == (2 if why == "parallel" else 1), case.said("ran-here")
