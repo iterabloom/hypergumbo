@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import select
 import shutil
 import signal
@@ -672,18 +673,27 @@ def test_a_git_that_fails_otherwise_stops_the_run_with_its_message(tmp_path: Pat
 
 def test_every_run_prepr_starts_goes_through_step() -> None:
     """`step` closes the gate's descriptor and starts the command under WITH_PARENT: a test run
-    started otherwise would hold the gate after prepr had ended."""
+    started otherwise would hold the gate after prepr had ended. `step_beside <log>` does both
+    for a command that goes on beside the next steps."""
     started = []
-    for n, line in enumerate((SCRIPTS / "prepr").read_text().splitlines(), 1):
+    text = (SCRIPTS / "prepr").read_text()
+    for helper in (r"^step\(\) \{(.*)\}$", r"^step_beside\(\) \{\n(.*?)^\}$"):
+        (body,) = re.findall(helper, text, re.MULTILINE | (re.DOTALL if "beside" in helper else 0))
+        assert "WITH_PARENT" in body and "{TEST_GATE_FD}>&-" in body, body
+    for n, line in enumerate(text.splitlines(), 1):
         code = line.split(" #", 1)[0]
         if code.lstrip().startswith("#"):
             continue
-        for script in ("scripts/smart-test", "scripts/typed-self-map", "scripts/check-package-coverage"):
-            at = code.find(script)
-            while at >= 0:
-                started.append(n)
-                assert code[:at].rstrip().endswith("step"), f"scripts/prepr:{n} starts {script} without step"
-                at = code.find(script, at + 1)
+        for script in ("smart-test", "typed-self-map", "typed-self-map-remote",
+                       "check-package-coverage"):
+            for at in re.finditer(rf"scripts/{script}(?![\w-])", code):
+                before = code[:at.start()].rstrip()
+                if before.endswith("[ -x"):
+                    continue
+                started.append(script)
+                assert re.search(r'(^|\s)step$|(^|\s)step_beside "[^"]+"$', before), (
+                    f"scripts/prepr:{n} starts {script} without step")
+    assert "typed-self-map-remote" in started, started
     assert len(started) >= 6, started  # reach
 
 

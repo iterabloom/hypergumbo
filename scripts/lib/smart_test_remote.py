@@ -291,9 +291,11 @@ def identity(repo: Path, env: dict[str, str]) -> str:
     return found.group(1)
 
 
-def scratch_commit(repo: Path, env: dict[str, str]) -> str:
+def scratch_commit(repo: Path, env: dict[str, str],
+                   carried: dict[str, Path] | None = None) -> str:
     """The work in progress as a commit: HEAD's tree with every change and every new
     file that is not ignored. The index and the working tree are not touched.
+    ``carried`` adds files of elsewhere, each at the path it is keyed by.
 
     It is committed as any commit of this clone is: by the configured identity, with
     its ``Signed-off-by`` line (``git commit -s``). The repository's own pre-push hook
@@ -301,7 +303,12 @@ def scratch_commit(repo: Path, env: dict[str, str]) -> str:
     signed = identity(repo, env)
     with tempfile.TemporaryDirectory() as scratch:
         own = {**env, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        for command in (["read-tree", "HEAD"], ["add", "--all"], ["write-tree"]):
+        add = []
+        for path, source in (carried or {}).items():
+            blob = _git(repo, "hash-object", "-w", "--no-filters", str(source), env=own)
+            add.append(["update-index", "--add", "--cacheinfo",
+                        f"100644,{blob.stdout.strip()},{path}"])
+        for command in (["read-tree", "HEAD"], ["add", "--all"], *add, ["write-tree"]):
             done = _git(repo, *command, env=own)
             if done.returncode != 0:
                 raise Unavailable(f"the work in progress could not be committed "
@@ -436,10 +443,14 @@ def compare(first: Path, second: Path) -> list[str]:
 # ── the run ─────────────────────────────────────────────────────────────────
 
 class Run:
-    def __init__(self, repo: Path, settings: Settings, command: Command, env: dict[str, str],
-                 forced: bool, sleep: Callable[[float], None], out: Any) -> None:
-        self.repo, self.settings, self.command, self.env = repo, settings, command, env
+    def __init__(self, repo: Path, settings: Settings, command: Command | None,
+                 env: dict[str, str], forced: bool, sleep: Callable[[float], None], out: Any,
+                 name: str = "smart-test") -> None:
+        #: ``None`` for a job that is not smart-test's: nothing of it is run here.
+        self.command = command if command is not None else Command([], [], [], [])
+        self.repo, self.settings, self.env = repo, settings, env
         self.forced, self.sleep, self.out = forced, sleep, out
+        self.speaker = name
         #: Seconds per step of ``run_forecast.REMOTE``.
         self.took: dict[str, float] = {}
         #: Where a pytest run in this checkout leaves its coverage data.
@@ -458,7 +469,7 @@ class Run:
             self.took[step] = self.took.get(step, 0.0) + time.monotonic() - began
 
     def say(self, text: str) -> None:
-        print(f"smart-test: {text}", file=self.out, flush=True)
+        print(f"{self.speaker}: {text}", file=self.out, flush=True)
 
     def refs(self) -> dict[str, str] | None:
         done = _git(self.repo, "ls-remote", self.settings.remote,

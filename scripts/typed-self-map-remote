@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The typed self-map on a runner: typed-self-map-remote --log-dir DIR
+
+scripts/prepr starts it beside its test run. What it sends, and what each of its answers
+means: scripts/lib/self_map_remote.py."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+
+from self_map_remote import main
+
+if __name__ == "__main__":
+    sys.exit(main())

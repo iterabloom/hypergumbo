@@ -557,6 +557,69 @@ def test_the_final_checks_run_the_typed_self_map_after_the_self_selected_run(
     assert "typed self-map runs: PREPR_FINAL=1" in summary
 
 
+#: Stands in for scripts/typed-self-map-remote: REMOTE_SAYS is its exit code; 15 waits to be
+#: stopped and notes it.
+REMOTE = r'''#!/bin/bash
+echo "typed-self-map-remote $*" >> "$CALLS"
+git rev-parse HEAD > "$2/commit.txt"
+if [ "$REMOTE_SAYS" = 15 ]; then
+  trap 'echo withdrawn >> "$CALLS"; exit 143' TERM
+  for _ in $(seq 600); do sleep 0.1; done
+fi
+echo "typed self-map: answer $REMOTE_SAYS [on box-1]"; exit "$REMOTE_SAYS"
+'''
+
+
+def _with_runners(tmp_path: Path) -> Path:
+    repo = _repo(tmp_path)
+    script = repo / "scripts" / "typed-self-map-remote"
+    script.write_text(REMOTE)
+    script.chmod(0o755)
+    _commit(repo, {})
+    return repo
+
+
+@pytest.mark.parametrize("says", ["0", "1"])
+def test_a_runners_verdict_on_the_self_map_is_taken_and_it_is_not_made_here(
+        tmp_path: Path, says: str) -> None:
+    rc, summary, calls = _run(_with_runners(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1",
+                              REMOTE_SAYS=says)
+    assert _ran(calls, "typed-self-map-remote") and not _ran(calls, "typed-self-map --"), calls
+    assert any(line.startswith(f"typed self-map rc={says}") and "[on box-1]" in line
+               for line in summary), summary
+    assert rc == int(says), summary
+    if says == "1":
+        assert summary[-1].startswith("STOP: typed self-map"), summary
+
+
+def test_no_verdict_from_a_runner_means_a_run_here_with_the_reason(tmp_path: Path) -> None:
+    rc, summary, calls = _run(_with_runners(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1",
+                              REMOTE_SAYS="90")
+    assert rc == 0, summary
+    assert _ran(calls, "typed-self-map --"), calls
+    assert "typed self-map is run here: typed self-map: answer 90 [on box-1]" in summary
+    assert any(line.startswith("typed self-map rc=0") and "stub green" in line for line in summary)
+
+
+def test_a_runners_verdict_on_another_tree_is_not_taken(tmp_path: Path) -> None:
+    """A tracked file was edited and put back while the runner had the earlier commit."""
+    repo = _with_runners(tmp_path)
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_FINAL="1", REMOTE_SAYS="0",
+                              EDIT_ON="^smart-test $", EDIT="pyproject.toml")
+    assert _ran(calls, "typed-self-map --"), (calls, summary)
+    assert any("pyproject.toml changed after it was sent to a runner" in line for line in summary), summary
+
+
+def test_a_run_that_stops_withdraws_what_it_sent(tmp_path: Path) -> None:
+    rc, summary, _calls = _run(_with_runners(tmp_path), tmp_path, "logs", "w", PREPR_FINAL="1",
+                               REMOTE_SAYS="15", FAIL_ON="^smart-test")
+    assert rc == 1 and summary[-1].startswith("STOP: self-selected run"), summary
+    deadline = time.monotonic() + 20
+    while "withdrawn" not in (tmp_path / "calls.txt").read_text() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert "withdrawn" in (tmp_path / "calls.txt").read_text()
+
+
 def test_a_red_typed_self_map_stops_after_the_self_selected_run(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     head = _git(repo, "rev-parse", "HEAD")

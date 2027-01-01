@@ -139,7 +139,10 @@
 #      quick files instead                                             STOP
 #   5. check-self-claims                     (PREPR_SELF_CLAIMS=1)     STOP
 #   6. the typed self-map (scripts/typed-self-map): PREPR_FINAL=1, or
-#      the change adds a function nothing else in production names     STOP
+#      the change adds a function nothing else in production names.
+#      It is offered to a runner before step 4 and made there beside
+#      the tests (scripts/lib/self_map_remote.py); it is made here
+#      when no runner gives a verdict on this tree                     STOP
 #   7. docs/ARCHITECTURE.md, regenerated and committed when needed
 #   8. the test manifest, generated and committed                      STOP
 #   9. the final checks                      (PREPR_FINAL=1)           STOP
@@ -510,6 +513,12 @@ case $TEST_GATE_DIR in *$'\t'*|*$'\n'*)
   refuse "the repository's git directory $TEST_GATE_DIR holds a tab or a newline: the test gate could not find this run's own holder there; move the repository to a plain path" ;;
 esac
 step() { ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} "$@" {TEST_GATE_FD}>&-; }
+# step_beside <log> <command...>: a step that goes on beside the next ones; its pid is $!. Not
+# `step ... &`: that runs it under a subshell, whose death and not this run's would end it.
+step_beside() {
+  local log=$1; shift
+  ${WITH_PARENT[@]+"${WITH_PARENT[@]}"} "$@" > "$log" 2>&1 {TEST_GATE_FD}>&- &
+}
 phase() { test_gate_step "$1"; }
 phase "waiting for the runs that are going"
 # A graph rebuild (4 GB) running now is stopped; one that starts later gives way by itself.
@@ -590,6 +599,30 @@ step scripts/check-claims-coverage > "$T/claimscov.log" 2>&1; rc=$?
 say "check-claims-coverage rc=$rc"
 [ $rc = 0 ] || stop "claims coverage; see $T/claimscov.log"
 
+# Whether the typed self-map (step 6, see the header) runs is decided here, before the tests: a
+# runner that takes it makes it beside them. A function the change adds whose name the production source holds
+# once (its own `def`) has no production caller by name: dunder methods are left out, and a
+# name is read from the committed tree, as the diff is.
+NEWDEFS=""
+if [ -n "$BASE" ]; then
+  for name in $(git diff -U0 "$BASE" HEAD -- 'packages/*/src/*.py' \
+      | sed -nE 's/^\+[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
+      | grep -vE '^__.*__$' | sort -u); do
+    [ "$(git grep -ow -e "$name" HEAD -- 'packages/*/src/*.py' | wc -l)" -le 1 ] && NEWDEFS="$NEWDEFS $name"
+  done
+fi
+SELFMAP=""
+[ -z "$NEWDEFS" ] || SELFMAP="the change adds function(s) nothing else under packages/*/src names:$NEWDEFS"
+[ "${PREPR_FINAL:-0}" != 1 ] || SELFMAP="PREPR_FINAL=1"
+THERE=""
+if [ -n "$SELFMAP" ] && [ -x scripts/typed-self-map-remote ]; then
+  mkdir -p "$T/selfmap"
+  SENT_AT=$(date +%s.%N)
+  # Told to stop when this run ends, however it ends, it withdraws the job.
+  step_beside "$T/selfmap_remote.log" scripts/typed-self-map-remote --log-dir "$T/selfmap"
+  THERE=$!
+fi
+
 # 4. ONE TEST RUN THAT SELECTS FOR ITSELF: only such a run (or --full) is folded into the selection
 # index, so without it the by-statement selector has no record of this branch's functions.
 # Under PREPR_RERUN the test files changed since the run it leans on passed it run in its place
@@ -641,25 +674,29 @@ else
   OFF+=("self-claims: switch off, PREPR_SELF_CLAIMS=1 runs it")
 fi
 
-# 6. The typed self-map (see the header). Its own script holds the rules of the run; whether
-# it runs is decided here. A function the change adds whose name the production source holds
-# once (its own `def`) has no production caller by name: dunder methods are left out, and a
-# name is read from the committed tree, as the diff is.
-NEWDEFS=""
-if [ -n "$BASE" ]; then
-  for name in $(git diff -U0 "$BASE" HEAD -- 'packages/*/src/*.py' \
-      | sed -nE 's/^\+[[:space:]]*(async[[:space:]]+)?def[[:space:]]+([A-Za-z_][A-Za-z0-9_]*).*/\2/p' \
-      | grep -vE '^__.*__$' | sort -u); do
-    [ "$(git grep -ow -e "$name" HEAD -- 'packages/*/src/*.py' | wc -l)" -le 1 ] && NEWDEFS="$NEWDEFS $name"
-  done
-fi
-SELFMAP=""
-[ -z "$NEWDEFS" ] || SELFMAP="the change adds function(s) nothing else under packages/*/src names:$NEWDEFS"
-[ "${PREPR_FINAL:-0}" != 1 ] || SELFMAP="PREPR_FINAL=1"
+# 6. The typed self-map: the answer of the runner it was offered to before step 4, or its run here.
 if [ -n "$SELFMAP" ]; then
   say "typed self-map runs: $SELFMAP"
   phase "typed self-map"
-  step scripts/typed-self-map --log-dir "$T/selfmap" > "$T/selfmap.log" 2>&1; rc=$?
+  rc=90
+  if [ -n "$THERE" ]; then
+    wait "$THERE"; rc=$?
+    why=$(tail -1 "$T/selfmap_remote.log" | cut -c1-300)
+    if [ $rc = 0 ] || [ $rc = 1 ]; then
+      # The verdict is of the commit sent. Anything but the inert paths changed since: not this tree's.
+      now=$(git diff --no-renames --name-only "$(cat "$T/selfmap/commit.txt")" HEAD -- 2>&1 | grep -vE "$INERT" | head -1)
+      [ -n "$now" ] || now=$(touched_since "$SENT_AT")
+      [ -z "$now" ] || { rc=90; why="$now changed after it was sent to a runner"; }
+      cp "$T/selfmap_remote.log" "$T/selfmap.log"
+    else
+      why=${why:-"typed-self-map-remote ended $rc without a word"}
+      rc=90
+    fi
+    [ $rc != 90 ] || say "typed self-map is run here: $why"
+  fi
+  if [ $rc = 90 ]; then
+    step scripts/typed-self-map --log-dir "$T/selfmap" > "$T/selfmap.log" 2>&1; rc=$?
+  fi
   say "typed self-map rc=$rc $(date -u +%H:%M:%SZ) $(tail -1 "$T/selfmap.log" | cut -c1-400)"
   [ $rc != 2 ] || stop "the typed self-map did not run (its line above says why); see $T/selfmap.log"
   [ $rc = 0 ] || stop "typed self-map; see $T/selfmap.log"

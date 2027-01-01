@@ -28,7 +28,9 @@
 # WHO RUNS IT. scripts/prepr, after its cheap checks and its test run,
 # when PREPR_FINAL=1 or when the change adds a function nothing else in production names.
 # It takes 15 to 20 minutes on six cores against the one to two hours that follow it, and
-# the steps prepr runs after it change no source. It can be run by hand at any time.
+# the steps prepr runs after it change no source. It can be run by hand at any time. Where the
+# clone has runners, prepr offers it to one first (scripts/typed-self-map-remote): this same
+# script, run there from the commit, beside the tests here.
 #
 # THE VERDICT is the last line it prints (also <log-dir>/verdict.txt), and the exit code:
 #   0  PASS      the map was built and all three gates passed; the map is removed
