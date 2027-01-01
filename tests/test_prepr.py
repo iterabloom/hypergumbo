@@ -41,6 +41,9 @@ GATE_HELPER = PREPR.parent / "lib" / "test-gate.sh"
 RUN_STATE = (PREPR.parent.parent / "packages" / "hypergumbo-core" / "src" / "hypergumbo_core"
              / "run_state.py")
 
+#: The final checks' run of the scratch repository's test files no package owns.
+UNOWNED = "smart-test packages/hypergumbo/tests/test_dist.py tests/test_b.py -n 3"
+
 TOOLS = ("repin-line-citations", "generate-architecture", "check-claims-coverage",
          "check-self-claims", "check-io-allowlist", "check-package-coverage",
          "typed-self-map")
@@ -245,11 +248,26 @@ def test_the_final_checks_run_every_package_alone_then_the_unowned_tests(tmp_pat
     names = [c.split("|")[0] for c in calls]
     # ONE call: each package's import probe and start-up are paid once (the code review's L8).
     pkgcov = names.index("check-package-coverage --serial hypergumbo-core hypergumbo-lang-mainstream")
-    unowned = names.index("smart-test tests/ packages/hypergumbo/tests -n 3")
+    unowned = names.index(UNOWNED)
     assert names.index("smart-test --manifest") < pkgcov < unowned
     assert _pkgcov(calls) == [["hypergumbo-core", "hypergumbo-lang-mainstream"]], calls
     for pkg in ("hypergumbo-core", "hypergumbo-lang-mainstream"):  # a pass per package
         assert any(line.startswith(f"vouch\tpkgcov\tpackages/{pkg}/tests\t") for line in summary)
+
+
+def test_the_unowned_tests_are_named_as_pytest_collects_them(tmp_path: Path) -> None:
+    """Files, never directories: a run given a directory is not sent to the runners."""
+    repo = _repo(tmp_path, change=dict.fromkeys(("tests/conftest.py", "tests/_helper.py", "tests/b_test.py", "tests/sub/BRANCHES_x.py", "tests/latest_test.txt", "tests/contest_x.py"), ""))
+    rc, summary, calls = _run(repo, tmp_path, "logs", "w", PREPR_FINAL="1")
+    assert rc == 0, summary
+    assert _names(calls).count("smart-test packages/hypergumbo/tests/test_dist.py tests/b_test.py "
+                               "tests/sub/BRANCHES_x.py tests/test_b.py -n 3") == 1, calls
+
+
+def test_the_name_rule_is_the_one_pytest_is_given() -> None:
+    config = (PREPR.parent.parent / "pyproject.toml").read_text()
+    assert 'python_files = ["test_*.py", "*_test.py", "BRANCHES_*.py"]' in config
+    assert "(test_[^/]*|[^/]*_test|BRANCHES_[^/]*)\\.py$" in PREPR.read_text()
 
 
 def test_red_package_coverage_stops_before_the_unowned_tests(tmp_path: Path) -> None:
@@ -261,7 +279,7 @@ def test_red_package_coverage_stops_before_the_unowned_tests(tmp_path: Path) -> 
     assert _pkgcov(calls) == [["hypergumbo-core", "hypergumbo-lang-mainstream"]], calls
     vouched = [line.split("\t")[2] for line in summary if line.startswith("vouch\tpkgcov\t")]
     assert vouched == ["packages/hypergumbo-lang-mainstream/tests"], summary
-    assert not _ran(calls, "smart-test tests/ packages/hypergumbo/tests"), calls
+    assert not _ran(calls, UNOWNED), calls
 
 
 @pytest.mark.parametrize("how", ["FAIL_ON", "REFUSE_ON"], ids=["exit 1", "exit 2"])
@@ -637,7 +655,7 @@ def test_the_steps_run_in_the_order_the_help_states(tmp_path: Path) -> None:
              first("check-self-claims"), first("typed-self-map"),
              first("generate-architecture"), names.index("smart-test --manifest"),
              first("check-package-coverage"),
-             names.index("smart-test tests/ packages/hypergumbo/tests -n 3"),
+             names.index(UNOWNED),
              next(i for i, c in enumerate(calls) if "COVERAGE_CORE=ctrace" in c)]
     assert order == sorted(order), names
 
@@ -816,7 +834,7 @@ def test_a_rerun_after_a_package_conftest_fix_runs_that_package_in_every_shape(
                                    "packages/hypergumbo-core/tests/test_call_anchor_gate.py"]
     assert "smart-test" not in _names(calls), "the self-selected run ran"
     assert _pkgcov(calls) == [["hypergumbo-core"]], calls
-    assert _ran(calls, "smart-test tests/ packages/hypergumbo/tests"), calls  # the unowned tests
+    assert _ran(calls, UNOWNED), calls  # the unowned tests
     assert _ran(calls, "typed-self-map"), calls  # its switch is on: never skipped
     assert "check-package-coverage of hypergumbo-lang-mainstream, passed at " in summary[-1]
 
@@ -831,7 +849,7 @@ def test_a_rerun_that_leans_on_every_package_makes_no_package_coverage_call(tmp_
     assert _pkgcov(calls) == [], calls
     for pkg in ("hypergumbo-core", "hypergumbo-lang-mainstream"):
         assert f"check-package-coverage of {pkg}, passed at " in summary[-1], summary[-1]
-    assert _ran(calls, "smart-test tests/ packages/hypergumbo/tests"), calls  # the unowned tests
+    assert _ran(calls, UNOWNED), calls  # the unowned tests
 
 
 def test_a_package_that_did_not_pass_there_runs_again(tmp_path: Path) -> None:

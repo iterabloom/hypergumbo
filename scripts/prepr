@@ -167,8 +167,10 @@
 # exits 2 and stops the run, never skipped; its log is <log-dir>/pkgcov.log),
 # runs each package's tests alone with its coverage (its line per package,
 # `✅ PASSED (<tests dir>)`, is that package's pass), and
-# `smart-test tests/ packages/hypergumbo/tests` runs the test files that check
-# does not. Together they run every test file --full runs. What they do not
+# one smart-test run of the files under tests/ and packages/hypergumbo/tests
+# covers what that check does not. Its files are named one by one, as git has
+# them (UNOWNED): a run given directories is never sent to the runners, a run
+# given files is. Together they run every test file --full runs. What they do not
 # test is interference between test files of different packages in one
 # process: run `smart-test --full` as well only when the change touches state
 # shared across packages (a registry, a shared fixture, a conftest). Turn
@@ -732,7 +734,11 @@ if [ "${PREPR_FINAL:-0}" = 1 ]; then
     [ $rc = 0 ] || stop "package coverage:${red:- none named as failed, exit $rc}; see $T/pkgcov.log"
     [ -z "$red" ] || say "no PASSED line for:$red (exit 0): not vouched for"
   fi
-  step scripts/smart-test tests/ packages/hypergumbo/tests -n 3 > "$T/unowned.log" 2>&1; rc=$?
+  # The names pytest collects (pyproject.toml's python_files), of the committed tree. None
+  # found: the directories, so that pytest says so and the step is red, never skipped.
+  UNOWNED=$(git ls-files -- tests packages/hypergumbo/tests \
+    | grep -E '(^|/)(test_[^/]*|[^/]*_test|BRANCHES_[^/]*)\.py$' | tr '\n' ' ')
+  step scripts/smart-test ${UNOWNED:-tests/ packages/hypergumbo/tests} -n 3 > "$T/unowned.log" 2>&1; rc=$?
   say "tests/ and packages/hypergumbo/tests rc=$rc $(verdict_of "$T/unowned.log")"
   restore_manifest
   [ $rc = 0 ] || stop "tests/ and packages/hypergumbo/tests; see $T/unowned.log"
