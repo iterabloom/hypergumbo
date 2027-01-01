@@ -895,7 +895,7 @@ Detects message send/receive patterns across process boundaries using string lit
 
 **Supported patterns:**
 
-Per ADR-0023 / audit-findings 0002, all five patterns emit the same canonical edge type `event_publishes`; the framework-specific dispatch fact lives in `meta["channel_kind"]` (the per-pattern edge_type values `ipc_calls` / `ipc_event` / `message_send` / `message_receive` / `websocket_message` / `message_queue` were folded into `event_publishes` per ADR-0023 / audit-findings 0002).
+Per ADR-0023 / audit-findings 0002, all these patterns emit the same canonical edge type `event_publishes`; the framework-specific dispatch fact lives in `meta["channel_kind"]` (the per-pattern edge_type values `ipc_calls` / `ipc_event` / `message_send` / `message_receive` / `websocket_message` / `message_queue` were folded into `event_publishes` per ADR-0023 / audit-findings 0002).
 
 | Framework | Send Pattern | Receive Pattern | meta["channel_kind"] |
 |-----------|-------------|-----------------|----------------------|
@@ -903,6 +903,7 @@ Per ADR-0023 / audit-findings 0002, all five patterns emit the same canonical ed
 | Electron | `ipcMain.handle("channel")` | `ipcRenderer.invoke("channel")` | `ipc` |
 | WebSocket | `ws.send({type: "X"})` | `ws.on("message", ...)` with type check | `websocket` |
 | ⬜ Guacamole | `tunnel.sendMessage("opcode", ...)` | `oninstruction` handlers | `ipc` |
+| MQTT | `client.publish("devices/7/cmd")` | `client.subscribe("devices/+/cmd")` and the client's message handler | `queue` |
 | Node EventEmitter | `emitter.emit("event")` | `emitter.on("event")` | (handled by `event_sourcing.py`, not the IPC linker; emits canonical `event_publishes` with no `channel_kind`) |
 
 **Detection algorithm:**
@@ -910,6 +911,7 @@ Per ADR-0023 / audit-findings 0002, all five patterns emit the same canonical ed
 2. Extract channel/event name from string literal argument
 3. Build index of all senders and receivers by channel name
 4. Match senders to receivers with same channel name
+   For MQTT the match is the broker's: `+` is one level, `#` the rest, a topic that begins with `$` is not matched by a leading wildcard, and `$share/<group>/` is no part of the filter. A topic built from parts matches level by level at 0.65 (0.55 across languages) instead of 0.9 (0.8). One level must be written on both sides, so a bare `#` is linked to no publisher. A call counts only on an object shown to be an MQTT client in its file (paho-mqtt, boto3 `iot-data`, MQTT.js, PubSubClient).
 5. Emit canonical `event_publishes` edge with `meta["channel_kind"] = "ipc"` (or `"websocket"`, `"queue"`) from caller → handler (post WI-hahap-farid Phase 3 IPC; pre-fold edge_type was `message_send`). The converse `message_receive` edge is no longer emitted (DEPRECATE-NO-FOLD per audit-findings 0002 — recoverable by walking `event_publishes` with the receiver as `dst`).
 6. Join each send and receive node to real code (the enclosure pass, after all linkers). A function `uses` the send it makes. A receive node `dispatches_to` the function that serves it, so a slice crosses the channel both ways. The linker states the form in `meta["receive_form"]`: `pull` (a read inside the function: `receive_message`, a consumer iterated or polled below its `subscribe`), `declared` (a decorator, an annotation, `def handle_in`), `registered` (the call passes a handler) or `unresolved` (no edge). For a queue or event subscriber the handler is the argument the API documents for it, a named function or a JS/TS function written there (`meta["handler_argument"]`); any other function the call passes (`on_error=`, one an inline handler passes on) is not. An event is followed when its name is specific: any name on a python `event_bus`, or a name of two words or more elsewhere (`peer-left`, `RoomEvent.PeerJoined`, the Django signal `order_paid`), because one-word names (`data`, `close`, a parameter called `signal`) are shared by unrelated emitters. A `subscribe` call with a handler counts only on a receiver named as a queue's client (`redis`, `pubsub`, `client`, `subscriber`), and not when the callback only says that the subscription is made. A topic or event written as a variable, a Go channel, a Spring or Guava listener, a Yjs observer and a wire-message `case` are `unresolved`. A file or a class is never a target, and where all sites of a topic share one node (queues, events) no `uses` edge leads into the receive node.
 

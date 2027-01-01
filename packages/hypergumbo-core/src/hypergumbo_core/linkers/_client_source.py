@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Infrastructure linker helper: one Python file, read for the HTTP clients it makes.
+"""Infrastructure linker helper: one Python file, read for the clients it makes.
 
-Two linkers ask where the receiver of ``client.get(url)`` comes from:
-``in_process_client`` for a client that runs the application itself, and
-``http`` (through ``_http_client_instances``) for one that calls a server.
-Both need the same facts of the file, and must agree on which ``httpx`` client
+Three linkers ask where the receiver of ``client.get(url)`` comes from:
+``in_process_client`` for an HTTP client that runs the application itself,
+``http`` (through ``_http_client_instances``) for one that calls a server, and
+``message_queue`` (through ``_mqtt_sites``) for an MQTT client. They need the
+same facts of the file, and the first two must agree on which ``httpx`` client
 is whose, so the reading is here once: the calls by the position of the
 method's name (``callee_token``, the position the graph states), what each
 import binds, what each name is assigned, and the string an expression makes.
@@ -60,6 +61,8 @@ class ClientSource:
     #: What each field (``self.name``) is assigned, one entry an assignment,
     #: by the first line of the class and the field's name.
     field_values: dict[tuple[int, str], list[ast.expr | None]] = field(default_factory=dict)
+    #: Every assignment to a member of a thing (``client.on_message = f``).
+    member_values: list[tuple[ast.Attribute, ast.expr]] = field(default_factory=list)
     #: The first and the last line of each class.
     classes: list[tuple[int, int]] = field(default_factory=list)
     #: The clients whose ``base_url`` is assigned after they are made: the
@@ -115,6 +118,14 @@ class ClientSource:
             field_of = (self.class_at(receiver.lineno), receiver.attr)
             return self.field_values.get(field_of, []) if is_field else []
         return [receiver]
+
+    def binding_function(self, name: ast.Name) -> FunctionNode | None:
+        """The innermost function around a name that binds it; ``None`` when
+        the module does, or nothing."""
+        around = [function for function in self.functions.values()
+                  if function.lineno <= name.lineno <= (function.end_lineno or 0)
+                  and name.id in self._names_in(function)]
+        return max(around, key=lambda function: function.lineno, default=None)
 
     def is_rebased(self, receiver: ast.expr, function: FunctionNode | None) -> bool:
         """Whether the ``base_url`` of what a receiver names is assigned where
@@ -247,6 +258,7 @@ def parse_client_source(path: Path) -> ClientSource | None:
                     if transport := source.transport(node.value):
                         source.transports[target.id] = transport
                 elif isinstance(target, ast.Attribute):
+                    source.member_values.append((target, node.value))
                     if target.attr == "base_url":
                         source.rebased.append((target.lineno, ast.unparse(target.value)))
                     elif isinstance(target.value, ast.Name) and target.value.id == "self":

@@ -64,6 +64,13 @@ AWS SQS:
 - sqs.receive_message(QueueUrl=...) -> subscriber
 - .sendMessage(...) / .receiveMessage(...) -> JS AWS SDK
 
+MQTT (``_mqtt_sites`` reads the sites, ``_mqtt_topics`` joins them):
+- client.publish(topic, ...) -> publisher: paho-mqtt and boto3 ``iot-data``
+  (Python), MQTT.js (JS/TS), PubSubClient (C++)
+- client.subscribe(filter) with the client's message handler, and paho's
+  message_callback_add(filter, f) -> subscriber, standing where the handler is
+  given to the client
+
 Redis Pub/Sub:
 - redis.publish(channel, message) -> publisher
 - pubsub.subscribe(channel) / redis.subscribe(channel) -> subscriber
@@ -86,9 +93,18 @@ compared with a topic string. Each confidence is 0.1 lower when publisher and
 subscriber are in different languages. Edge ``topic_type`` labels the JOIN
 (literal / constant / unresolved); symbol ``topic_type`` labels the SITE.
 
+An MQTT subscriber names a filter, so publishers reach it by the broker's
+matching rule (``+``, ``#``) and not by equality: 0.9 when both are known, 0.65
+when a part of either is not (``pattern``: ``f"devices/{id}/cmd"``). A bare
+``#`` is joined to no publisher.
+
+A call on an object shown to be an MQTT client is read as MQTT alone: the Redis
+patterns go by names, and ``client.publish("a/b")`` has their form.
+
 How It Works
 ------------
-1. Find non-test source files (Python, JavaScript, TypeScript, Java)
+1. Find non-test source files (Python, JavaScript, TypeScript, Java; C++ for
+   MQTT alone)
 2. Scan each file for message queue patterns using regex
 3. Extract topic literals, resolving identifiers to same-file string constants
 4. Create symbols for producers and consumers
@@ -108,6 +124,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -122,6 +139,8 @@ from ..ir import AnalysisRun, Edge, PASS_VERSION, Span, Symbol, make_pass_id
 from ..taxonomy import JS_TS_LANGUAGES, extension_globs, extension_suffixes
 from .registry import LinkerContext, LinkerResult, register_linker, always_on_unreviewed
 from ._registration_sites import HandlerArgument, handler_argument
+from ._mqtt_sites import PUBSUBCLIENT, mqtt_sites
+from ._mqtt_topics import pair_by_filter
 from ._text_filters import js_ts_language_from_path, read_masked_source
 from ._name_args import (
     KIND_LITERAL,
@@ -145,11 +164,12 @@ class MessageQueuePattern:
     line: int  # Line number in source
     file_path: str  # Source file path
     language: str  # Source language
-    queue_type: str  # 'kafka', 'rabbitmq', 'sqs', 'redis'
-    topic_type: str = KIND_LITERAL  # 'literal' | 'constant' | 'unresolved'
+    queue_type: str  # 'kafka', 'rabbitmq', 'sqs', 'redis', 'mqtt'
+    topic_type: str = KIND_LITERAL  # 'literal' | 'constant' | 'pattern' | 'unresolved'
     topic_identifier: str | None = None  # identifier written at the site, if any
     receive_form: str | None = None  # subscribe only (``framework_roles``)
     handler: HandlerArgument | None = None  # the function a registering call passes
+    handled_apart: tuple[str, ...] = ()  # filters another handler serves (``_mqtt_topics``)
 
     @property
     def arg(self) -> NameArg:
@@ -308,7 +328,10 @@ REDIS_SUBSCRIBE_JS_PATTERN = re.compile(
 
 def _find_source_files(root: Path) -> Iterator[Path]:
     """Find files that might contain message queue patterns."""
-    patterns = ["**/*.py", *extension_globs(*JS_TS_LANGUAGES), "**/*.java"]  # WI-hizon
+    patterns = [
+        "**/*.py", *extension_globs(*JS_TS_LANGUAGES), "**/*.java",  # WI-hizon
+        *extension_globs("cpp"), "*.h",
+    ]
     for path in find_non_test_files(root, patterns):
         yield path
 
@@ -322,6 +345,8 @@ def _detect_language(file_path: Path) -> str:
         return js_ts_language_from_path(file_path)  # WI-komum: .ts -> typescript
     elif ext == ".java":
         return "java"
+    elif ext == ".h" or ext in extension_suffixes("cpp"):
+        return "cpp"  # a header is read for a C++ library alone
     return "unknown"  # pragma: no cover
 
 
@@ -461,6 +486,23 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
             lambda line: _subscribe_handler(content, match.start(), line, language),
         )
 
+    mqtt = mqtt_sites(file_path, content, language)
+    patterns.extend(
+        MessageQueuePattern(
+            type=site.type, topic=site.arg.label, line=site.line, file_path=str(file_path),
+            language=language, queue_type="mqtt", topic_type=site.arg.kind,
+            topic_identifier=site.arg.identifier, receive_form=site.receive_form,
+            handler=site.handler, handled_apart=site.handled_apart,
+        )
+        for site in mqtt.sites
+    )
+    if language == "cpp":
+        return patterns
+
+    def is_mqtt(match: re.Match[str]) -> bool:
+        """Whether the call is one of an MQTT client."""
+        return content[: match.start()].count("\n") + 1 in mqtt.call_lines
+
     # Kafka patterns
     for match in KAFKA_PRODUCER_PYTHON_PATTERN.finditer(content):
         add_pattern(match, "publish", "kafka")
@@ -521,10 +563,12 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
 
     # Redis patterns
     for match in REDIS_PUBLISH_PATTERN.finditer(content):
-        add_pattern(match, "publish", "redis")
+        if not is_mqtt(match):
+            add_pattern(match, "publish", "redis")
 
     for match in REDIS_SUBSCRIBE_PATTERN.finditer(content):
-        add_subscribe(match)
+        if not is_mqtt(match):
+            add_subscribe(match)
 
     # JavaScript Redis subscribe (avoid duplicates from generic pattern above)
     for match in REDIS_SUBSCRIBE_JS_PATTERN.finditer(content):
@@ -534,7 +578,7 @@ def _scan_file(file_path: Path, content: str) -> list[MessageQueuePattern]:
             p.line == line and p.topic == arg.label
             for p in patterns
         )
-        if not already_found:
+        if not already_found and not is_mqtt(match):
             add_subscribe(match)
 
     return patterns
@@ -627,7 +671,10 @@ def link_message_queues(root: Path) -> MessageQueueLinkResult:
     # Collect all patterns
     for file_path in _find_source_files(root):
         try:
-            content = read_masked_source(file_path, encoding="utf-8", errors="ignore")
+            cpp = _detect_language(file_path) == "cpp"
+            content = read_masked_source(
+                file_path, encoding="utf-8", errors="ignore",
+                language="cpp" if cpp else None, needles=(PUBSUBCLIENT,) if cpp else None)
             files_scanned += 1
             patterns = _scan_file(file_path, content)
             all_patterns.extend(patterns)
@@ -651,15 +698,24 @@ def link_message_queues(root: Path) -> MessageQueueLinkResult:
     # Create edges from publishers to subscribers. WI-misod: the shared
     # ``pair_by_name`` joins on the topic VALUE when both are known and on the
     # IDENTIFIER only when one side is unresolved -- never an identifier's text
-    # against a topic string. Sites never join across queue families.
-    edges: list[Edge] = []
-    for pub, sub, join in pair_by_name(
+    # against a topic string. Sites never join across queue families. An MQTT
+    # subscriber names a filter and is joined by it alone: no publisher reaches
+    # it by name, the family being the scope.
+    by_name = pair_by_name(
         publishers,
-        subscribers,
+        [p for p in subscribers if p.queue_type != "mqtt"],
         lambda p: p.arg,
         lambda p: p.arg,
         scope=lambda p: p.queue_type,
-    ):
+    )
+    by_filter = pair_by_filter(
+        [p for p in publishers if p.queue_type == "mqtt"],
+        [p for p in subscribers if p.queue_type == "mqtt"],
+        lambda p: p.arg,
+        lambda p: p.handled_apart,
+    )
+    edges: list[Edge] = []
+    for pub, sub, join in chain(by_name, by_filter):
         pub_symbol = symbol_of[id(pub)]
         sub_symbol = symbol_of[id(sub)]
         # ADR-0031: read discovery_language for synthetic stand-ins
@@ -727,7 +783,7 @@ def link_message_queues(root: Path) -> MessageQueueLinkResult:
 @register_linker(
     "message-queue-linker",
     priority=55,  # Run after core linkers, with other messaging patterns
-    description="Message queue linking (Kafka, RabbitMQ, SQS, Redis pub/sub)",
+    description="Message queue linking (Kafka, RabbitMQ, SQS, MQTT, Redis pub/sub)",
     # CNF: EMPTY, because this linker consumes no pass output at all.
     #
     # WI-zujan, the second clean specimen of WI-ditir's family. The wrapper is

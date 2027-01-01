@@ -100,7 +100,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from functools import cached_property
 from pathlib import Path
-from typing import Iterator, NamedTuple
+from typing import Callable, Iterator, NamedTuple
 
 from ..ir import Edge, Symbol, callee_tokens, target_module_slot
 from ..taxonomy import JS_TS_LANGUAGES
@@ -299,6 +299,42 @@ def _written_property(properties: list[str], key: str) -> str:
         elif written.startswith(("...", "[")):
             value = _UNREAD
     return value
+
+
+def template_of(written: str, value: Callable[[str], str]) -> str:
+    """An expression as one template: a string, a template literal, a name, or
+    a sum of those. ``value`` gives the text of each part that is no string;
+    an expression of any other form is :data:`_UNREAD`."""
+    parts: list[str] = []
+    index = 0
+    while index < len(written):
+        term = _JS_TERM.match(written, index)
+        if term is None:
+            return _UNREAD
+        index = term.end()
+        if term["template"]:
+            index = _after_js_literal(written, term.start("template"), len(written))
+            if index < 0:
+                return _UNREAD
+            parts.extend(_template_parts(written[term.end():index - 1], value))
+        else:
+            parts.append(term["text"] if term["other"] is None else value(term["other"]))
+        plus = _JS_PLUS.match(written, index)
+        if plus is None:
+            return _UNREAD
+        index = plus.end()
+    return "".join(parts)
+
+
+def _template_parts(inside: str, value: Callable[[str], str]) -> Iterator[str]:
+    """The text and the slots of a template literal, a slot that holds a
+    template of its own included."""
+    index = 0
+    while (slot := inside.find("${", index)) >= 0:
+        yield inside[index:slot]
+        index = _next_at_level(inside, slot + 2, len(inside), commas=False) + 1
+        yield value(inside[slot + 2:index - 1].strip())
+    yield inside[index:]
 
 
 class _SourceText:
@@ -876,39 +912,8 @@ class ClientInstances:
         return self._js_template(file, written, at) if written else unstated
 
     def _js_template(self, file: _JsFile, written: str, at: int) -> str:
-        """An expression, written at ``at``, as one template: a string, a
-        template, a constant, or a sum of those."""
-        parts: list[str] = []
-        index = 0
-        while index < len(written):
-            term = _JS_TERM.match(written, index)
-            if term is None:
-                return _UNREAD
-            index = term.end()
-            if term["template"]:
-                index = _after_js_literal(written, term.start("template"), len(written))
-                if index < 0:
-                    return _UNREAD
-                parts.extend(self._js_template_parts(
-                    file, written[term.end():index - 1], at))
-            else:
-                parts.append(term["text"] if term["other"] is None
-                             else self._js_value(file, term["other"], at))
-            plus = _JS_PLUS.match(written, index)
-            if plus is None:
-                return _UNREAD
-            index = plus.end()
-        return "".join(parts)
-
-    def _js_template_parts(self, file: _JsFile, inside: str, at: int) -> Iterator[str]:
-        """The text and the slots of a template literal, a slot that holds a
-        template of its own included."""
-        index = 0
-        while (slot := inside.find("${", index)) >= 0:
-            yield inside[index:slot]
-            index = _next_at_level(inside, slot + 2, len(inside), commas=False) + 1
-            yield self._js_value(file, inside[slot + 2:index - 1].strip(), at)
-        yield inside[index:]
+        """An expression, written at ``at``, as one template."""
+        return template_of(written, lambda name: self._js_value(file, name, at))
 
     def _js_value(self, file: _JsFile, name: str, at: int) -> str:
         """The string a name holds, else a slot of its text."""

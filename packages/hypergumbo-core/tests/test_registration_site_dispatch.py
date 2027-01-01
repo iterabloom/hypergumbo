@@ -35,6 +35,7 @@ from hypergumbo_core.ir import Edge, Span, Symbol
 from hypergumbo_core.linkers._registration_sites import handler_argument
 from hypergumbo_core.linkers.event_sourcing import event_sourcing_linker
 from hypergumbo_core.linkers.ipc import ipc_linker
+from hypergumbo_core.linkers.message_queue import message_queue_linker
 from hypergumbo_core.linkers.registry import (
     LinkerContext,
     LinkerResult,
@@ -459,3 +460,41 @@ def test_a_starlette_route_is_not_read(tmp_path: Path) -> None:
     )
     ctx = LinkerContext(repo_root=tmp_path, symbols=[module, serve], edges=[reference])
     assert _dispatches(_linked(websocket_linker, ctx)) == {}
+
+
+class TestCppCallbacks:
+    """C++ has no edge of its own for a function passed by name: the analyzer
+    says the call ``setCallback(f)`` calls ``f``, and ``&f`` is a pointer."""
+
+    SOURCE = (
+        "#include <PubSubClient.h>\n"                                       # 1
+        "PubSubClient one(net); PubSubClient two(net);\n"                   # 2
+        'void s() { one.subscribe("a/b"); two.subscribe("a/c");\n'          # 3
+        "  one.setCallback(got);\n"                                         # 4
+        "  two.setCallback(&app::kept); }\n"                                # 5
+    )
+
+    def _context(self, tmp_path: Path, language: str) -> LinkerContext:
+        _write(tmp_path, {"a.cpp": self.SOURCE})
+        setup, got, kept, net = (
+            _function("a.cpp", line, name)
+            for line, name in ((3, "s"), (10, "got"), (11, "app::kept"), (12, "other")))
+        setup.language = language
+        return LinkerContext(
+            repo_root=tmp_path, symbols=[setup, got, kept, net],
+            edges=[
+                _passed(setup, got, 4, "ast_call"),
+                _passed(setup, net, 4, "ast_call"),
+                _passed(setup, kept, 5, "function_pointer"),
+            ],
+        )
+
+    def test_the_function_the_argument_names(self, tmp_path: Path) -> None:
+        found = _edges(self._context(tmp_path, "cpp"), message_queue_linker)
+        assert {edge for edge in found if edge[1] == "dispatches_to"} == {
+            ("mqtt:subscribe:a/b", "dispatches_to", "got"),
+            ("mqtt:subscribe:a/c", "dispatches_to", "app::kept")}
+
+    def test_a_plain_call_of_another_language_hands_nothing_over(self, tmp_path: Path) -> None:
+        found = _edges(self._context(tmp_path, "javascript"), message_queue_linker)
+        assert not {edge for edge in found if edge[1] == "dispatches_to"}

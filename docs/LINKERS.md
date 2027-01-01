@@ -54,7 +54,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | kafka_streams_dispatch | Framework | Kafka Streams topology-builder dispatch: concrete impls of Kafka Streams callback interfaces → the framework-called interface methods via `dispatches_to` edges (Java, Kotlin, Scala). |
 | lua_ffi | Bridge | LuaJIT FFI (`ffi.C.funcname`, `ffi.load`) ↔ C function implementations. |
 | message_dispatch | Protocol | Typed wire-protocol messages (JS/TS object discriminators, Rust `#[serde(tag)]` enums) — senders ↔ handlers by message-type name. |
-| message_queue | Protocol | Kafka, RabbitMQ, SQS, Redis Pub/Sub — publishers ↔ subscribers by topic / queue name; a subscriber `dispatches_to` the function that reads or handles its messages, where the call names it. |
+| message_queue | Protocol | Kafka, RabbitMQ, SQS, Redis Pub/Sub, MQTT (paho-mqtt, MQTT.js, boto3 `iot-data`, PubSubClient) — publishers ↔ subscribers by topic / queue name, for MQTT by topic filter (`+`, `#`); a subscriber `dispatches_to` the function that reads or handles its messages, where the call names it. |
 | method_call_recovery | Protocol | Recovers `Class().method()` chained-call edges at the IR level. Language-agnostic post-analysis rewrite consuming the `unresolved-call` convention emitted by JS/TS, Java, Kotlin, Python, and Go analyzers. |
 | middleware_chain | Framework | Consecutive middleware symbols in the same file, ordered by source line. Works with 58+ middleware-concept-tagged framework patterns (Flask, Django, FastAPI, Go, Rails, etc.). |
 | napi | Bridge | JavaScript / TypeScript calls ↔ C / C++ addon functions registered via Node-API or node-addon-api. |

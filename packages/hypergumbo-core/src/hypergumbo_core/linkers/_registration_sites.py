@@ -30,8 +30,8 @@ says which argument its API documents as the message handler, and
 :func:`handler_argument` reads what is written there into
 ``meta["handler_argument"]``:
 
-* a NAME (``onOrder``, Go's ``svc.Handle``, Java's ``this::handle``): the
-  handler is the function of that name the analyzer's own edge for a function
+* a NAME (``onOrder``, Go's ``svc.Handle``, Java's ``this::handle``, C++'s
+  ``&onOrder``): the handler is the function of that name the analyzer's own edge for a function
   passed as an argument (:data:`HANDED_OVER_EVIDENCE`) points at from the
   site's file, at the line of the call or of the argument;
 * a method of the object itself (``self.on_message``, ``this.onData``): no
@@ -111,6 +111,12 @@ HANDED_OVER_EVIDENCE = _JS_CALLBACK | {
 #: a method of the object itself and for nothing else.
 _TYPED_TOKEN = frozenset({"scip_occurrence_ref"})
 
+#: What a function passed by name is in C++: a call the callee will make
+#: (``setCallback(onMessage)``), or a pointer (``&onMessage``). Both are read
+#: from a C++ source alone, and by the name the handler argument states: a
+#: plain call has the first form too.
+_CPP_CALLBACK = frozenset({"ast_call", "function_pointer"})
+
 #: ``(path, line)`` -> the functions named there, each with its edge.
 HandedOver = dict[tuple[str, int], list[tuple[Symbol, Edge]]]
 
@@ -129,6 +135,7 @@ _FUNCTION_NAME = {
     "python": re.compile(r"[A-Za-z_]\w*"),
     "java": re.compile(r"[\w.]+::\w+"),
     "go": re.compile(r"[A-Za-z_]\w*(?:\.\w+)*"),
+    "cpp": re.compile(r"&?[A-Za-z_]\w*(?:::\w+)*"),
 }
 _JS_NAME = re.compile(r"[A-Za-z_$][\w$]*")
 
@@ -238,9 +245,11 @@ def handed_over(
     by_id: dict[str, Symbol] = {s.id: s for s in symbols}
     passed: HandedOver = defaultdict(list)
     for edge in edges:
-        if edge.evidence_type not in HANDED_OVER_EVIDENCE | _TYPED_TOKEN:
+        if edge.evidence_type not in HANDED_OVER_EVIDENCE | _TYPED_TOKEN | _CPP_CALLBACK:
             continue
         src, dst = by_id.get(edge.src), by_id.get(edge.dst)
+        if edge.evidence_type in _CPP_CALLBACK and (src is None or src.language != "cpp"):
+            continue
         if src is not None and dst is not None and dst.kind in ("function", "method"):
             passed[(_relative(src.path, root_prefix), edge.line)].append((dst, edge))
     return passed
@@ -271,8 +280,9 @@ def _named_handlers(
     written: str, found: Iterable[tuple[Symbol, Edge]],
 ) -> list[tuple[Symbol, Edge]]:
     """The functions of ``found`` a handler argument written as a name means."""
-    evidence = _TYPED_TOKEN if _OWN_METHOD.fullmatch(written) else HANDED_OVER_EVIDENCE
-    name = member_short_name(written)
+    evidence = (_TYPED_TOKEN if _OWN_METHOD.fullmatch(written)
+                else HANDED_OVER_EVIDENCE | _CPP_CALLBACK)
+    name = member_short_name(written.lstrip("&"))
     first: dict[str, tuple[Symbol, Edge]] = {}
     for handler, edge in found:
         if edge.evidence_type in evidence and member_short_name(handler.name) == name:

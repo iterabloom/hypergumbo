@@ -1678,7 +1678,8 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
     MetaKeySpec("topic_type", AXIS_EDGE_META,
                 "How the message-queue ``topic`` is known (``_name_args`` "
                 "kinds): 'literal' (a string at the site), 'constant' (an "
-                "identifier resolved to a same-file string constant) or "
+                "identifier resolved to a same-file string constant), "
+                "'pattern' (an MQTT topic of which some parts are known) or "
                 "'unresolved' (an identifier whose value is not known). On a "
                 "symbol it describes the SITE; on an edge it describes the JOIN "
                 "('literal' only when both ends are literal; 'unresolved' when "
@@ -1687,7 +1688,8 @@ _BASE_META_KEYS: Final[tuple[MetaKeySpec, ...]] = (
                 "The identifier a message-queue site wrote in place of a topic "
                 "string (``None`` when it wrote a literal); on an edge, the "
                 "identifier an identifier-join compared (``None`` for a value "
-                "join). WI-misod: kept apart from ``topic`` so an identifier is "
+                "join). For ``topic_type`` 'pattern', the topic with ``{}`` for "
+                "each part not known (``devices/{}/cmd``). WI-misod: kept apart from ``topic`` so an identifier is "
                 "never read as the topic."),
     MetaKeySpec("channel_identifier", AXIS_EDGE_META,
                 "IPC-linker analogue of ``topic_identifier``: the identifier an "
