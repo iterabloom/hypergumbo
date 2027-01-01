@@ -19,6 +19,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | Linker | Subcategory | Description |
 |--------|-------------|-------------|
 | airflow_framework_dispatch | Framework | Airflow class-based plugin dispatch: subclasses of `BaseOperator` / `BaseHook` / `BaseSensor` / `BaseTrigger` → their framework-called lifecycle methods (`execute`, `poke`, `run`, `on_kill`, …) via `dispatches_to` edges. |
+| angular_template | Framework | Angular template bindings (`(click)`, `[x]`, `[(x)]`, `*ngIf`, `{{ }}`, `@if`), in a `templateUrl` file or an inline `template`, → the methods, function fields and getters of the component whose decorator states the template; also its child components by tag, and a child's `@Output()` → the one parent template that hears it. |
 | annotation_convention | Protocol | Developer-provided comment directives (`@hg:dispatches`, `@hg:publishes`, `@hg:subscribes`) for cases where pattern-matching alone cannot recover the edge. |
 | argparse_dispatch | Framework | Python `argparse` subcommand dispatch: `set_defaults(func=...)` registrations → the handler function the parser dispatches to. |
 | beam_behaviour | Bridge | Elixir `@behaviour :erlang_module` (an atom-named behaviour) ↔ the in-repo Erlang module: `implements`, and each Erlang `-callback` `dispatches_to` the Elixir function admitting its arity. |
@@ -90,7 +91,7 @@ Prioritisation of linker investment ranks by expected false-positive reduction o
 | xpidl_interface | Framework | Gecko XPCOM: each method and attribute of an `.idl` interface → the C++ methods (`GetFoo` / `SetFoo` for an attribute) of every class deriving from it, via `dispatches_to`. |
 | yjs_crdt | Framework | Yjs shared-type reactive data flow — writers → observers via `crdt_publishes` edges. |
 
-**Count:** 71 linkers — Protocol 11, Bridge 12, Framework 37, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
+**Count:** 72 linkers — Protocol 11, Bridge 12, Framework 38, Infrastructure 11. One row is keyed by module rather than linker name: `_third_party_bases` registers `django-third-party-dispatch-linker`.
 
 Subcategory assignments above are the initial baseline per ADR-3bbb Appendix B; borderline cases (e.g., `grpc` is framework-specific in protocol but cross-language in use) are documented in that ADR's appendix and will be refined as the subcategory vocabulary matures.
 

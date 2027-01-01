@@ -68,6 +68,7 @@ import hypergumbo_core.linkers.view_template_phoenix as _view_template_phoenix_l
 import hypergumbo_core.linkers.view_template_spring as _view_template_spring_linker  # noqa: F401
 import hypergumbo_core.linkers.view_template_laravel as _view_template_laravel_linker  # noqa: F401
 import hypergumbo_core.linkers.vue_template_method as _vue_template_method_linker  # noqa: F401
+import hypergumbo_core.linkers.angular_template as _angular_template_linker  # noqa: F401
 import hypergumbo_core.linkers.build_target as _build_target_linker  # noqa: F401
 import hypergumbo_core.linkers.decorator_dispatch as _decorator_dispatch_linker  # noqa: F401
 import hypergumbo_core.linkers.method_call_recovery as _method_call_recovery_linker  # noqa: F401
