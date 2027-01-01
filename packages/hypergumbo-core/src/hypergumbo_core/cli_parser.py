@@ -160,6 +160,14 @@ For help on ALL commands:   hypergumbo --help --all"""
         help="Enable debug logging (verbose internal diagnostics)",
     )
     p.add_argument(
+        "--force-heavy",
+        action="store_true",
+        help=(
+            "Run even when hypergumbo expects to run out of memory. Without "
+            "it, such a run is refused before it starts (exit 75)."
+        ),
+    )
+    p.add_argument(
         "--backend",
         choices=list(BACKEND_CHOICES),
         default=None,

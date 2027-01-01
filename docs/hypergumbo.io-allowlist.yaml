@@ -166,6 +166,17 @@ modules:
         (1 or 0); written only from the flag, which outranks the variable, never from config
       note: agent-reviewed 2026-12-27 (Claude worker, from the code as written with this entry);
         not yet checked by the owner. Only what is said of scip-go and Go was added then.
+    - function: _main
+      primitive: os.environ.__setitem__
+      family: env_write
+      count: 1
+      zone: in_process
+      commands:
+      - <any> (--force-heavy; main, before the arguments are parsed)
+      purpose: carry --force-heavy to the start check through HYPERGUMBO_FORCE_HEAVY (1); written
+        only from the flag
+      note: agent-reviewed 2027-01-01 (Claude worker, from the code as written with this entry);
+        a fact-check, not a signature
     - function: _point_stream_at_devnull
       primitive: os.open
       family: fs_write

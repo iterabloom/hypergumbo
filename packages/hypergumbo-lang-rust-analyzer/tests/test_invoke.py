@@ -18,6 +18,7 @@ from typing import Dict, List, Optional
 
 import pytest
 
+from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_lang_rust_analyzer.invoke import (
     RustAnalyzerInvocationFailed,
     RustAnalyzerNoOutput,
@@ -210,30 +211,28 @@ class TestRunnerFailures:
 
 
 class TestInvocationFailedCarriesReturncode:
-    """WI-todon: graceful-degrade needs the exit code to detect OOM-kill (-9 / 137)."""
+    """The degrade layer prints the exit code; a death for lack of memory ends the run."""
 
     def test_nonzero_exit_carries_returncode(self, tmp_path: Path) -> None:
         def _runner(cmd, *, cwd, capture_output, timeout, **_):
-            return _Completed(returncode=137, stderr=b"OOM")
+            return _Completed(returncode=101, stderr=b"panicked")
 
         with pytest.raises(RustAnalyzerInvocationFailed) as excinfo:
             run_rust_analyzer_scip(
                 tmp_path, cwd=tmp_path,
                 which=_which_found, runner=_runner,
             )
-        assert excinfo.value.returncode == 137
+        assert excinfo.value.returncode == 101
 
-    def test_negative_nine_returncode_preserved(self, tmp_path: Path) -> None:
-        """Linux SIGKILL surfaces as returncode -9; preserve verbatim."""
-        def _runner(cmd, *, cwd, capture_output, timeout, **_):
-            return _Completed(returncode=-9, stderr=b"")
-
-        with pytest.raises(RustAnalyzerInvocationFailed) as excinfo:
+    @pytest.mark.parametrize(("code", "printed"), [
+        (-9, b""), (137, b""), (134, b"memory allocation of 4294967296 bytes failed"),
+    ])
+    def test_out_of_memory_stops_the_run(self, tmp_path: Path, code: int, printed: bytes) -> None:
+        with pytest.raises(MemoryPressureError, match="rust-analyzer"):
             run_rust_analyzer_scip(
-                tmp_path, cwd=tmp_path,
-                which=_which_found, runner=_runner,
+                tmp_path, cwd=tmp_path, which=_which_found,
+                runner=lambda cmd, **_: _Completed(returncode=code, stderr=printed),
             )
-        assert excinfo.value.returncode == -9
 
     def test_timeout_sets_returncode_to_none(self, tmp_path: Path) -> None:
         """Timeout means we killed the process; no exit code to report."""

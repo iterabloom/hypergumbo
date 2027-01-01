@@ -77,6 +77,7 @@ import subprocess  # nosec B404 — required for the scip-python invocation
 from pathlib import Path
 from typing import Any, Callable, Dict, Mapping, Optional
 
+from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
 from hypergumbo_core.node_memory import with_heap_limit
 from hypergumbo_core.safety_zones import (
     backend_index_scip_python,
@@ -86,13 +87,6 @@ from hypergumbo_core.safety_zones import (
 )
 from hypergumbo_core.scip_python_install import SCIP_PYTHON_BINARY
 from hypergumbo_core.tool_path import Which, neutral_directory, outside_environment, resolve_outside
-
-
-#: V8's fatal-error text when the heap limit is reached. The limit is set from
-#: the machine's memory (:mod:`hypergumbo_core.node_memory`) unless the user set
-#: one, so this is met when the machine or the user's own limit is too small for
-#: the project; the failure names the knob.
-_NODE_HEAP_EXHAUSTED = b"JavaScript heap out of memory"
 
 
 class ScipPythonError(Exception):
@@ -237,12 +231,9 @@ def run_scip_python_index(
         raise ScipPythonNotInstalled(f"could not launch '{resolved}': {exc}") from exc
     if completed.returncode != 0:
         stderr = completed.stderr or b""
-        hint = (
-            "; node ran out of heap -- raise it with NODE_OPTIONS=--max-old-space-size=<MB>"
-            if _NODE_HEAP_EXHAUSTED in stderr else ""
-        )
+        stop_if_indexer_ran_out("scip-python", completed.returncode, stderr)
         raise ScipPythonInvocationFailed(
-            f"scip-python index exited {completed.returncode} on {project}{hint}",
+            f"scip-python index exited {completed.returncode} on {project}",
             stderr, returncode=completed.returncode,
         )
     if not output.is_file():

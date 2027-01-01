@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 
 import pytest
 
+from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_lang_scip_java.invoke import (
     GRADLE,
     GRADLE_ARGUMENTS,
@@ -201,6 +202,11 @@ class TestTheLaunch:
                  _Fake(index=None, returncode=1, output=b"[ERROR] BUILD FAILURE"))
         assert info.value.returncode == 1 and info.value.output == b"[ERROR] BUILD FAILURE"
         assert "exited 1" in str(info.value) and "BUILD FAILURE" in str(info.value)
+
+    def test_out_of_memory_stops_the_run_shards_or_not(self, tmp_path: Path) -> None:
+        with pytest.raises(MemoryPressureError, match="scip-java"):
+            _run(tmp_path, _repo(tmp_path, "pom.xml"),
+                 _Fake(index=None, returncode=1, output=b"java.lang.OutOfMemoryError: Java heap space"))
 
     def test_a_failed_build_without_shards_runs_nothing_more(self, tmp_path: Path) -> None:
         """The control for the aggregation tests below: no shard, no second call."""

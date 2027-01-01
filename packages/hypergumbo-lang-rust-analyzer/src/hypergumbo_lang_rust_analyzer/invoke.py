@@ -65,6 +65,7 @@ import subprocess  # nosec B404 — required for rust-analyzer scip invocation
 from pathlib import Path
 from typing import Mapping, Optional
 
+from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
 from hypergumbo_core.safety_zones import backend_index_rust_analyzer
 from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
 
@@ -93,10 +94,9 @@ class RustAnalyzerInvocationFailed(RustAnalyzerError):
     The exception carries the captured stderr (best-effort; empty
     bytes when the process was killed before producing any output) and
     the exit code (``None`` for the timeout path, where we killed the
-    process ourselves and no exit code was produced). WI-todon: the
-    graceful-degrade layer inspects ``returncode`` to detect the OOM
-    signature (``-9`` on Linux, ``137`` under shell convention) so it
-    can give the user a load-bearing hint instead of a generic failure.
+    process ourselves and no exit code was produced), which the
+    graceful-degrade layer prints. A failure for lack of memory is not
+    this exception but a ``MemoryPressureError``, which ends the run.
     """
 
     def __init__(
@@ -189,6 +189,8 @@ def run_rust_analyzer_scip(
         raise RustAnalyzerNotInstalled(f"could not launch {resolved!r}: {exc}") from exc
 
     if completed.returncode != 0:
+        stop_if_indexer_ran_out(
+            "rust-analyzer", completed.returncode, completed.stderr or b"")
         raise RustAnalyzerInvocationFailed(
             f"rust-analyzer scip exited {completed.returncode}",
             completed.stderr or b"",

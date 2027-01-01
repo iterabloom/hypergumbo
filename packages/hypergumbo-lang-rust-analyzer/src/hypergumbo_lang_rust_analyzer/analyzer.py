@@ -133,7 +133,7 @@ def _emit_user_warning(message: str) -> None:
 
     :func:`try_analyze_with_rust_analyzer`'s ``log`` defaults to a no-op,
     so without a real log callable every invoke/translate failure
-    (including OOM-kills) is swallowed silently. Passing this one makes
+    is swallowed silently. Passing this one makes
     the diagnostics from :mod:`graceful_degrade._format_invocation_failed`
     visible to the user without CLI plumbing. ``stacklevel=3``: a direct
     call from :func:`analyze_rust_with_scip` points the warning at the

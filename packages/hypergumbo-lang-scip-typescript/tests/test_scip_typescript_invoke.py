@@ -11,6 +11,7 @@ from typing import Any, List, Optional
 
 import pytest
 
+from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_lang_scip_typescript.invoke import (
     REST_COMPILER_OPTIONS,
     ScipTypescriptInvocationFailed,
@@ -248,9 +249,9 @@ class TestTheRun:
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                                       runner=lambda argv, **kw: _Completed())
 
-    def test_a_node_heap_exhaustion_names_the_remedy(self, tmp_path: Path) -> None:
+    def test_out_of_memory_stops_the_run_and_names_the_remedy(self, tmp_path: Path) -> None:
         oom = b"FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory"
-        with pytest.raises(ScipTypescriptInvocationFailed, match="NODE_OPTIONS=--max-old-space-size"):
+        with pytest.raises(MemoryPressureError, match="NODE_OPTIONS=--max-old-space-size"):
             run_scip_typescript_index(tmp_path, [tmp_path], cwd=tmp_path, which=_found,
                                       runner=lambda argv, **kw: _Completed(returncode=134, stderr=oom))
         with pytest.raises(ScipTypescriptInvocationFailed) as other:

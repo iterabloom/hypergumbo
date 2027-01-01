@@ -81,6 +81,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from hypergumbo_core.discovery import find_files
+from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
 from hypergumbo_core.node_memory import with_heap_limit
 from hypergumbo_core.safety_zones import (
     backend_index_scip_typescript,
@@ -90,11 +91,6 @@ from hypergumbo_core.safety_zones import (
 from hypergumbo_core.scip_typescript_install import SCIP_TYPESCRIPT_BINARY
 from hypergumbo_core.tool_output import with_output_tail
 from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
-
-#: V8's fatal-error text when the heap limit is reached. The limit is set from
-#: the machine's memory (:mod:`hypergumbo_core.node_memory`) unless the user set
-#: one; when it is still too small the failure names the knob.
-_NODE_HEAP_EXHAUSTED = b"JavaScript heap out of memory"
 
 #: What the indexer prints, at exit 1, when its projects held no file. It
 #: prints the same line after an exception ended the run, so the line counts
@@ -247,12 +243,9 @@ def run_scip_typescript_index(
     if completed.returncode != 0:
         if _NO_FILES in (completed.stdout or b"") and _STACK_FRAME not in stderr:
             raise ScipTypescriptNoFiles(f"scip-typescript found no file to index in {repo_root}")
-        hint = (
-            "; node ran out of heap -- raise it with NODE_OPTIONS=--max-old-space-size=<MB>"
-            if _NODE_HEAP_EXHAUSTED in stderr else ""
-        )
+        stop_if_indexer_ran_out("scip-typescript", completed.returncode, stderr)
         raise ScipTypescriptInvocationFailed(
-            f"scip-typescript index exited {completed.returncode} on {repo_root}{hint}",
+            f"scip-typescript index exited {completed.returncode} on {repo_root}",
             stderr, returncode=completed.returncode,
         )
     if not output.is_file():

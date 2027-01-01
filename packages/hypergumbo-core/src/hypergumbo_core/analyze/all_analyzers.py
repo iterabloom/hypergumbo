@@ -476,12 +476,22 @@ def _run_unless_stopped(
         raise
 
 
+def _refuse_if_too_heavy(repo_root: Path, max_files: int | None) -> None:
+    """Ask ``memory_forecast`` for a caller other than the survey, which has asked."""
+    from ..discovery import DEFAULT_EXCLUDES, FileIndex, get_file_index
+    from ..memory_forecast import refuse_if_too_heavy
+
+    index = get_file_index() or FileIndex.build(repo_root, excludes=list(DEFAULT_EXCLUDES))
+    refuse_if_too_heavy(repo_root, index.all_files(), language_model=False, max_files=max_files)
+
+
 def run_all_analyzers(
     repo_root: Path,
     max_files: int | None = None,
     profile: dict | None = None,
     import_scopes: dict[str, "ImportScope"] | None = None,
     site_references: "SiteTable | None" = None,
+    memory_asked: bool = False,
 ) -> tuple[
     list[dict],  # analysis_runs
     list[Symbol],  # all_symbols
@@ -513,6 +523,9 @@ def run_all_analyzers(
             returned tuple keeps its shape.
         site_references: Optional dict the caller owns; filled the same way
             with every analyzer's site table (``collect_site_references``).
+        memory_asked: The caller has asked ``memory_forecast`` already. Any
+            other caller is refused here when the run would run out of memory
+            (``RunWouldNotFitError``).
 
     Returns:
         Tuple of (analysis_runs, all_symbols, all_edges, all_usage_contexts,
@@ -521,6 +534,8 @@ def run_all_analyzers(
         "java": [...]} for the JNI linker) and dependency_manifest is a
         merged DependencyManifest from all analyzers (or None).
     """
+    if not memory_asked:
+        _refuse_if_too_heavy(repo_root, max_files)
     ensure_discovered()
 
     analysis_runs: list[dict] = []

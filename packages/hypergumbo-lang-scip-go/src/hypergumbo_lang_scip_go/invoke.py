@@ -72,6 +72,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, List, Mapping, Optional, Sequence
 
+from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
 from hypergumbo_core.safety_zones import backend_index_scip_go, cache_mkdir, user_cache_root
 from hypergumbo_core.scip_go_install import SCIP_GO_BINARY
 from hypergumbo_core.tool_output import with_output_tail
@@ -218,6 +219,7 @@ def run_scip_go_index(
         raise ScipGoNotInstalled(f"could not launch '{resolved}': {exc}") from exc
     stderr = completed.stderr or b""
     if completed.returncode != 0:
+        stop_if_indexer_ran_out("scip-go", completed.returncode, stderr)
         said = stated_reason(stderr)
         raise ScipGoInvocationFailed(
             f"scip-go index exited {completed.returncode} on {module_root}"

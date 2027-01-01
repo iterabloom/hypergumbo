@@ -652,6 +652,14 @@ def run_survey(
     if _declared_disclosure:
         print(_declared_disclosure, file=sys.stderr)
 
+    # Asked before the first file is read: a run that would run out of memory
+    # is refused, not stopped halfway (``memory_forecast``).
+    from ..memory_forecast import refuse_if_too_heavy
+    refuse_if_too_heavy(
+        repo_root, file_index.all_files(),
+        language_model=include_sketch_precomputed, max_files=max_files,
+    )
+
     # Detect repo profile (languages, frameworks) with LOC counting.
     # Analyzers will read the same files shortly, so OS cache is warm.
     run_status.phase("Detecting profile")
@@ -687,6 +695,7 @@ def run_survey(
     ) = run_all_analyzers(
         repo_root, max_files=max_files, profile=behavior_map["profile"],
         import_scopes=import_scopes, site_references=site_references,
+        memory_asked=True,
     )
     _log_memory("after analyzers")
 

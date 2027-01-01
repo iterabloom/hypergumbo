@@ -181,6 +181,37 @@ class MemoryPressureError(MemoryError):
         super().__init__(message)
 
 
+#: What an indexer prints when it could not get memory: node, the JVM, Go, Rust.
+_RAN_OUT = (
+    b"JavaScript heap out of memory", b"java.lang.OutOfMemoryError",
+    b"runtime: out of memory", b"memory allocation of ",
+)
+#: A program the system killed (signal 9), as Python and as a shell report it.
+_KILLED = (-9, 137)
+
+
+def stop_if_indexer_ran_out(name: str, returncode: int, printed: bytes) -> None:
+    """Raise :class:`MemoryPressureError` when a type checker's indexer failed
+    for lack of memory.
+
+    Any other failure of an indexer leaves the run to go on without it, with a
+    warning. This one stops the run (owner ruling, 2027-01-01): the machine is
+    short of memory for everything after it too, and whoever started a run with
+    a type checker must not take its result for one.
+    """
+    if returncode in _KILLED:
+        why = f"{name} was killed (exit {returncode}), which the system does when memory runs out"
+    elif returncode and any(said in printed for said in _RAN_OUT):
+        why = f"{name} ran out of memory (exit {returncode})"
+    else:
+        return
+    node = (
+        " Its own limit can be raised with NODE_OPTIONS=--max-old-space-size=<MB>."
+        if _RAN_OUT[0] in printed else "")
+    raise MemoryPressureError(
+        f"{why}.{node} Free some memory, or run without type checkers: --backend tree-sitter.")
+
+
 #: The last reading that stands: (reader, threshold, until), or None.
 _standing: "Optional[tuple[Any, int, float]]" = None
 

@@ -10,6 +10,7 @@ from typing import Any, List, Optional
 
 import pytest
 
+from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_core.scip._generated import scip_pb2
 from hypergumbo_lang_scip_go.invoke import (
     GO_SETTINGS,
@@ -180,6 +181,12 @@ class TestTheRun:
             run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed(returncode=3, stderr=b"killed"))
         assert info.value.stderr == b"killed"
+
+    def test_out_of_memory_stops_the_run(self, tmp_path: Path) -> None:
+        said = b"fatal error: runtime: out of memory"
+        with pytest.raises(MemoryPressureError, match="scip-go ran out of memory"):
+            run_scip_go_index(tmp_path, tmp_path, cwd=tmp_path, which=_found,
+                              runner=lambda argv, **kw: _Completed(returncode=2, stderr=said))
 
     def test_a_timeout_is_an_invocation_failure(self, tmp_path: Path) -> None:
         def runner(argv: List[str], **kw: Any) -> _Completed:

@@ -152,6 +152,9 @@ def _hg_installed_backends_off_for_shared_setup() -> "Iterator[None]":
         patch.setenv("HYPERGUMBO_SCIP_TYPESCRIPT", "0")
         patch.setenv("HYPERGUMBO_SCIP_PYTHON", "0")
         patch.setenv("HYPERGUMBO_SCIP_GO", "0")
+        # A test's small repository is not refused on a machine short of memory
+        # (``memory_forecast``); a test about the refusal removes this itself.
+        patch.setenv("HYPERGUMBO_FORCE_HEAVY", "1")
         _count_no_backend_as_installed(patch)
         yield
 

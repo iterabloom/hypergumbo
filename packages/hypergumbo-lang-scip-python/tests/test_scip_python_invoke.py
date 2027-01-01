@@ -13,6 +13,7 @@ from typing import Dict, List, Optional
 
 import pytest
 
+from hypergumbo_core.memory_headroom import MemoryPressureError
 from hypergumbo_lang_scip_python.invoke import (
     ScipPythonInvocationFailed,
     ScipPythonNoOutput,
@@ -83,16 +84,15 @@ def test_exit_zero_without_an_index_is_no_output(tmp_path: Path) -> None:
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found, runner=lambda argv, **kw: _Completed())
 
 
-def test_a_node_heap_exhaustion_names_the_remedy(tmp_path: Path) -> None:
+def test_out_of_memory_stops_the_run_and_names_the_remedy(tmp_path: Path) -> None:
     """V8's default heap (~4 GB) is too small for a large project: indexing
     hypergumbo itself (1,712 files) aborted at 4.2 GB RSS and finished with an
     8 GB heap (WI-nijod). The crash is an exit code 134 and a V8 trace; the
-    message says what to set."""
+    run ends there, not without its type checker, and says what to set."""
     oom = b"FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory"
-    with pytest.raises(ScipPythonInvocationFailed, match="NODE_OPTIONS=--max-old-space-size") as excinfo:
+    with pytest.raises(MemoryPressureError, match="NODE_OPTIONS=--max-old-space-size"):
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed(returncode=134, stderr=oom))
-    assert excinfo.value.returncode == 134 and excinfo.value.stderr == oom
     with pytest.raises(ScipPythonInvocationFailed) as other:
         run_scip_python_index(tmp_path, cwd=tmp_path, which=_found,
                               runner=lambda argv, **kw: _Completed(returncode=1, stderr=b"boom"))

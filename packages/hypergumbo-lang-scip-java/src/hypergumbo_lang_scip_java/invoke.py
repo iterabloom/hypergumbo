@@ -80,6 +80,7 @@ from pathlib import Path
 from typing import Any, Callable, List, Mapping, Optional
 
 from hypergumbo_core.jvm_proxy import build_environment, non_proxy_hosts, proxy_endpoints
+from hypergumbo_core.memory_headroom import stop_if_indexer_ran_out
 from hypergumbo_core.safety_zones import backend_index_scip_java, tmp_artifact_write
 from hypergumbo_core.scip_java_install import SCIP_JAVA_BINARY
 from hypergumbo_core.tool_path import Which, outside_environment, resolve_outside
@@ -249,6 +250,7 @@ def run_scip_java_index(
         # backend is skipped with this reason, not recorded as a crash.
         raise ScipJavaNotInstalled(f"could not launch '{resolved}': {exc}") from exc
     captured = completed.stdout or b""
+    stop_if_indexer_ran_out(f"scip-java ({tool})", completed.returncode, captured)
     if not output.is_file() and completed.returncode != 0:
         shards = sum(1 for _ in targetroot.rglob("*.scip")) if targetroot.is_dir() else 0
         if shards:

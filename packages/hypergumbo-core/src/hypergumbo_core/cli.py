@@ -1006,7 +1006,10 @@ EXIT_OUT_OF_MEMORY = 75
 def _out_of_memory_message(exc: MemoryError) -> str:
     """The stderr lines for a run stopped by ``EXIT_OUT_OF_MEMORY``."""
     from .analyze.base import MemoryPressureError
+    from .memory_forecast import RunWouldNotFitError
 
+    if isinstance(exc, RunWouldNotFitError):
+        return f"hypergumbo: error: not started. {exc}"
     if isinstance(exc, MemoryPressureError):
         return (
             f"hypergumbo: error: stopped: out of memory. {exc}\n"
@@ -1103,6 +1106,15 @@ def _main(argv: Optional[List[str]]) -> int:
     if "--debug" in argv:
         debug_flag = True
         argv = [a for a in argv if a != "--debug"]
+
+    # --force-heavy, in any position, is the environment variable a caller
+    # with no command line sets (``memory_forecast``).
+    options = argv[:argv.index("--")] if "--" in argv else argv
+    if "--force-heavy" in options:
+        from .memory_forecast import FORCE_ENV_VAR
+
+        os.environ[FORCE_ENV_VAR] = "1"
+        argv = [a for a in options if a != "--force-heavy"] + argv[len(options):]
 
     # Accept --backend in any position and translate it to the backend env
     # var the gate reads (e.g. HYPERGUMBO_RUST_ANALYZER; WI-vozof). The gate

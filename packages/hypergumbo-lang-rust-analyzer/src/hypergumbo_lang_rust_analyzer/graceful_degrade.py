@@ -44,8 +44,10 @@ degrade DIAGNOSTICS (WI-todon), whose whole purpose is that a silent
 fall-through is indistinguishable from a backend that simply did nothing.
 It logs once per ``(exception type, workspace)`` so a repeated failure in
 a multi-crate workspace does not bury the console, tails the child's
-stderr to a bounded length, recognises the SIGKILL/OOM shape and says so
-by name, and scopes each invocation to a ``tmp_artifact`` scratch dir.
+stderr to a bounded length, and scopes each invocation to a
+``tmp_artifact`` scratch dir. A rust-analyzer that died for lack of memory
+does not come here: ``invoke`` stops the run
+(``memory_headroom.stop_if_indexer_ran_out``).
 
 The ``invoke`` and ``translate`` callables are injectable so tests can
 exercise every failure mode without shelling out to a real
@@ -169,29 +171,17 @@ class ScipAttempt:
 # multiple workspaces in a single process (monorepo analysis).
 _LOGGED_FALLBACK: set[str] = set()
 
-# Exit codes that indicate SIGKILL — almost always OOM-kill in practice for
-# rust-analyzer on memory-pressured machines (e.g. wasmtime-class workspaces
-# on <32 GiB RAM, the original WI-todon trigger). -9 = Linux signal-based,
-# 137 = shell convention (128 + signal number).
-_SIGKILL_EXIT_CODES = frozenset({-9, 137})
-
 
 def _format_invocation_failed(exc: RustAnalyzerInvocationFailed) -> str:
     """Build the user-facing diagnostic for an invocation failure.
 
     Layered: base failure line, optional exit-code chunk (omitted on timeout
-    where we killed the process), optional OOM hint when the exit code matches
-    a SIGKILL signature, optional stderr tail (omitted when empty so we don't
-    print 'stderr: ' with nothing after it).
+    where we killed the process), optional stderr tail (omitted when empty so
+    we don't print 'stderr: ' with nothing after it).
     """
     parts: list[str] = [str(exc)]
     if exc.returncode is not None:
         parts.append(f"exit={exc.returncode}")
-        if exc.returncode in _SIGKILL_EXIT_CODES:
-            parts.append(
-                "process killed by SIGKILL (likely OOM — rust-analyzer on "
-                "wasmtime-class workspaces may need >16 GiB RAM)",
-            )
     tail = output_tail(exc.stderr)
     if tail:
         parts.append(f"stderr-tail: {tail}")
