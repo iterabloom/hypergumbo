@@ -9,7 +9,8 @@ CODEOWNERS silently drops it from the review gate.
 
 Three assertions lock the contract:
 
-  1. every path AGENTS.md names as governance is covered by a CODEOWNERS entry;
+  1. every path AGENTS.md names as governance is covered by a CODEOWNERS entry,
+     and every CODEOWNERS entry with an owner is named there;
   2. every CODEOWNERS entry designates at least one ``@owner``, except the
      tracker's ops directories (auto-sync merges them without review; signed
      ops, ADR-0066, protect them once signing is enabled) and the playbooks,
@@ -76,6 +77,14 @@ def test_codeowners_covers_agents_governance_list() -> None:
         f"CODEOWNERS does not cover governance paths from AGENTS.md: "
         f"{sorted(missing)}"
     )
+
+
+def test_agents_governance_list_names_everything_codeowners_gives_an_owner() -> None:
+    """The other direction: a file held for the owner that the written rule leaves out is
+    one an agent changes in good faith and has held."""
+    held = {_norm(p) for p, owners in _codeowners_entries() if owners}
+    unnamed = held - _governance_paths()
+    assert not unnamed, f"AGENTS.md's governance list does not name: {sorted(unnamed)}"
 
 
 #: Owner-less on purpose: tracker auto-sync PRs touch only the ops, and a
