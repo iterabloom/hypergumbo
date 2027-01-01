@@ -297,6 +297,10 @@ def test_a_linkers_own_node_is_no_handler(tmp_path: Path) -> None:
     ("module.exports.run = run", "run"),
     ("module.exports = { other, run };", "run"),
     ("module.exports = { run: start };", "start"),
+    ("exports.run = async () => 1;", "run"),
+    ("exports.run = async (\n  event,\n  { a } = make(),\n) => {};", "run"),
+    ("module.exports.run = e => 1;", "run"),
+    ("exports.run = async function start(e) {};", "run"),
 ])
 def test_a_javascript_handler_is_what_the_file_exports(
     tmp_path: Path, source: str, local: str,
@@ -313,7 +317,8 @@ def test_a_javascript_handler_is_what_the_file_exports(
 @pytest.mark.parametrize("source", [
     "function run() {}",  # not exported
     "exports.run = middy(run);",
-    "exports.run = async () => 1;",
+    "exports.run = (wrap(() => 1));",
+    "exports.run = functions.run;",
     "module.exports = { other: run };",
     "module.exports = { run: wrap(run) };",
     "export { run as other };",
@@ -648,3 +653,17 @@ def test_a_queue_edge_states_the_variable_and_the_queue(tmp_path: Path) -> None:
     assert edge.meta is not None
     assert {k: edge.meta[k] for k in ("channel", "channel_kind", "topic_identifier")} == {
         "channel": "Q", "channel_kind": "queue", "topic_identifier": "URL"}
+
+
+def test_a_node_handler_written_in_place_is_linked_from_its_template(tmp_path: Path) -> None:
+    """The commonest way to write one; the JavaScript analyzer names it."""
+    _write(tmp_path, {
+        "template.yaml": _sam("CodeUri: src/, Handler: app.handler, Runtime: nodejs20.x"),
+        "src/app.js": "exports.handler = async (event) => work(event);\nfunction work(e) {}\n"})
+    out = tmp_path / "out.json"
+    run_behavior_map(tmp_path, out)
+    made = json.loads(out.read_text())
+    names = {n["id"]: n["name"] for n in made["nodes"]}
+    assert "handler" in {
+        names[e["dst"]] for e in made["edges"]
+        if e["type"] == "dispatches_to" and ":resource" in e["src"]}

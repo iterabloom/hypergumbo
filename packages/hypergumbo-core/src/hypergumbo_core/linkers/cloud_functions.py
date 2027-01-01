@@ -34,17 +34,16 @@ directory it is relative to. That path is looked up, never searched for:
   ``pkg/app/__init__.py``;
 * JavaScript and TypeScript: ``src/app.run`` is what ``src/app.js`` (or
   ``.ts``, ``.mjs``, ...) EXPORTS as ``run``, read from the export statement,
-  so ``exports.run = start`` gives ``start``;
+  so ``exports.run = start`` gives ``start``, and a function written in place
+  (``exports.run = async () => {..}``) is named ``run``;
 * Java, Kotlin, Scala: ``pkg.Class::method`` is the method of that qualified
   name under the code directory; a bare class means ``handleRequest``, the
   method of Lambda's interface.
 
 Zero functions or two (``app.js`` beside ``app.ts``, overloads, a second
 definition of the name) give no edge and no node. Nor does a handler that is a
-value: ``handler = Mangum(app)``, ``export const run = middy(start)``. A
-CommonJS handler written in place (``exports.run = async () => {..}``) has no
-node in the map, so it is not linked either. Go, .NET, Ruby and container
-images state no function.
+value: ``handler = Mangum(app)``, ``export const run = middy(start)``. Go,
+.NET, Ruby and container images state no function.
 
 A queue
 -------
@@ -101,6 +100,11 @@ _QUEUE_CONFIDENCE = 0.9
 _QUEUE_URL = re.compile(r"QueueUrl\s*[=:]\s*([^\n]*)")
 
 _JS_NAME = re.compile(r"[A-Za-z_$][\w$]*")
+
+#: The start of a function expression: ``function``, ``e =>``, ``(a, b) =>``.
+_JS_FUNCTION = re.compile(
+    r"\s*(?:async\b\s*)?"
+    r"(?:function\b|[\w$]+\s*=>|\((?:[^()]|\([^()]*\))*\)\s*=>)")
 
 
 def _es_item(item: str) -> tuple[str, str]:
@@ -197,15 +201,16 @@ def _exported(source: str, name: str) -> str | None:
     """The name a JavaScript file gives, inside, to what it exports as ``name``.
 
     ``None`` when no export states it, when two do, or when what is exported is
-    an expression and not a name.
+    an expression, not a name or a function written in place.
     """
     n = re.escape(name)
     found = re.findall(
         rf"^\s*export\s+(?:async\s+)?(?:function\s*\*?|const|let|var)\s*\b({n})\b",
         source, re.MULTILINE)
     found += [
-        value.strip() for value in
-        re.findall(rf"(?<![\w$.])(?:module\.)?exports\.{n}\s*=(?!=)([^;\n]*)", source)
+        name if _JS_FUNCTION.match(source, assigned.start(1)) else assigned[1].strip()
+        for assigned in
+        re.finditer(rf"(?<![\w$.])(?:module\.)?exports\.{n}\s*=(?!=)([^;\n]*)", source)
     ]
     for form, renamed in _EXPORT_LISTS:
         for listed in form.findall(source):
