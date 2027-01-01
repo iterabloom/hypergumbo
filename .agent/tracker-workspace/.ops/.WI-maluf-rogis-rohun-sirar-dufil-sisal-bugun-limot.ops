@@ -1,0 +1,20 @@
+- op: create  # 6255
+  at: '2027-01-01T13:03:50Z'  # 6255
+  by: agent  # 6255
+  actor: jgstern_agent  # 6255
+  clock: 1  # 6255
+  nonce: '6255'  # 6255
+  data:  # 6255
+    kind: work_item  # 6255
+    title: "coverage-select update takes about 15 minutes after a large test selection"  # 6255
+    status: todo_hard  # 6255
+    priority: 2  # 6255
+    parent:  # 6255
+    tags:  # 6255
+    - test_infra  # 6255
+    isbefore: []  # 6255
+    duplicate_of: []  # 6255
+    not_duplicate_of: []  # 6255
+    pr_ref:  # 6255
+    description: "After a test run that selected 7,404 tests, `coverage-select update` rewrote its index (~/hypergumbo_lab_notebook/selection_index.sqlite, 3.4 GB) for about 15 minutes at 78% of one CPU, with a journal that grew to 2.6 GB. The tests themselves had passed in 167 seconds. Seen once, 2027-01-01, in the pre-PR run of the htrac change.\n\nMECHANISM not investigated. The update runs after the tests, in the foreground of smart-test, so every pre-PR run with a large selection waits for it.\n\nCLOSE WHEN: the update after a selection of 7,000 tests or more takes under 2 minutes, measured, with the same rows in the index; or it no longer holds up the run."  # 6255
+    fields: {}  # 6255

@@ -1,0 +1,27 @@
+- op: create  # 23b2
+  at: '2027-01-01T13:03:34Z'  # 23b2
+  by: agent  # 23b2
+  actor: jgstern_agent  # 23b2
+  clock: 1  # 23b2
+  nonce: 23b2  # 23b2
+  data:  # 23b2
+    kind: work_item  # 23b2
+    title: "JS: a function written in place as a CommonJS export (exports.x = async () => {..}) has no node"  # 23b2
+    status: todo_hard  # 23b2
+    priority: 1  # 23b2
+    parent:  # 23b2
+    tags:  # 23b2
+    - javascript  # 23b2
+    isbefore: []  # 23b2
+    duplicate_of: []  # 23b2
+    not_duplicate_of: []  # 23b2
+    pr_ref:  # 23b2
+    description: "A function written in place as a CommonJS export has no node, so nothing in it can be sliced, tested for or found as a caller, and a call to it from another file ends at a placeholder.\n\nREPRO (dev b649f3418, `hypergumbo run . --backend tree-sitter`):\n\n    // app.js\n    exports.handler = async (event) => { return helper(); };\n    module.exports.other = function (x) { return helper(); };\n    exports.named = function namedOne(x) { return helper(); };\n    // def.js\n    module.exports = async (req, res) => { helper(); };\n    // use.js\n    const { handler } = require('./app'); function go() { handler(1); }\n\nNo node for handler, other, namedOne or def.js's function; `go` calls an external_symbol `handler`. Members of an object literal (`module.exports = { inline: () => .., method() {..} }`) do have nodes.\n\nEXTENT. Files that hold `exports.x = function` or `exports.x = (..) =>`, by a text search: unleash 366, nextjs 73, knex 51, deno 15, express 9, and ten other local repositories with 1 to 5. Not counted: `module.exports = function`. Other assigned functions (`Foo.prototype.bar = function`, `obj.x = () => ..`) not checked.\n\nCLOSE WHEN: each form of the repro has a function node with its calls, and a call from another file through `require` reaches it."  # 23b2
+    fields: {}  # 23b2
+- op: discuss  # ddea
+  at: '2027-01-01T13:31:54Z'  # ddea
+  by: agent  # ddea
+  actor: jgstern_agent  # ddea
+  clock: 2  # ddea
+  nonce: ddea  # ddea
+  message: "Built on jgstern-agent/fix/assigned-function-nodes (2f13b735c), not merged. Calls that reach a function or method of the repository: express 328 -> 1734, pm2 1379 -> 1505, knex 6476 -> 6390 (167 calls bound by name alone now have two holders and stay open). The security verdict of six small programs was compared: five unchanged, one false finding gone (source and sink in two unrelated exports). Two more gaps closed with it: other exports of a module that is itself a function, and JSON.stringify / Promise.resolve bound to a repository method of that name."  # ddea

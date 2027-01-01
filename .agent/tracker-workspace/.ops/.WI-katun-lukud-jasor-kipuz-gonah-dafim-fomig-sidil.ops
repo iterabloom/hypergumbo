@@ -19,3 +19,18 @@
     pr_ref:  # 33ef
     description: "SOURCE: the owner, 2027-01-01 (\"please do run that experiment\"). QUEUED. The memory estimate does not wait for it and is not measured again after it.\n\nCONDITION. hypergumbo loads a language model (unixcoder) and its libraries in every survey where they are installed, for two texts only: the project description and the \"Additional context (semantic)\" lines of the configuration extract. Whether those are better than what the plain rules give has not been measured.\n\nKNOWN (2027-01-01, one machine):\n- Cost: peak memory of a small survey 1,410 to 1,750 MB with the model, 950 to 990 with the libraries and no weights. viper 7 s against 21 s, ripgrep 12 s against 43 s.\n- Descriptions, 24 repositories, one reader, not blind: the model better on 5, worse on 5, about the same on 14. Worse: act gets \"Want to contribute to act?\", yjs its support contract, express the table of contents.\n- Nodes and edges are the same with and without it (2 repositories).\n- measurement 0033 took the second model (ModernBERT) out for the same kind of reason.\n\nDO: the design, the 30 test repositories and the decision rule are fixed in ~/hypergumbo_lab_notebook/language_model_keep_or_remove_01012027/. The plain rules are improved on the 27 repositories already seen, frozen, and only then compared, blind, on the 30.\n\nFOUND ON THE WAY, to settle with it:\n1. With the libraries installed and no weights, a survey imports about 850 MB of libraries before it finds that out, and tries the load again for each use. A file check first would do.\n2. `_hf_model_is_cached` looks under ~/.cache/huggingface, while huggingface_hub looks under $XDG_CACHE_HOME/huggingface when that variable is set (read in the code, not reproduced).\n3. scripts/compare-surveys and scripts/measure-arms give each run its own XDG_CACHE_HOME and so hide the model: what they compared did not include the two texts as the model writes them. Setting HF_HOME fixes it.\n\nCLOSE WHEN: the table of results is in docs/measurements, the rule has been applied as written, the owner has decided, and points 1 to 3 are fixed or moot."  # 33ef
     fields: {}  # 33ef
+- op: discuss  # 5a2b
+  at: '2027-01-01T13:03:33Z'  # 5a2b
+  by: agent  # 5a2b
+  actor: jgstern_agent  # 5a2b
+  clock: 2  # 5a2b
+  nonce: 5a2b  # 5a2b
+  message: "The experiment is done (2027-01-01). Result and proposal for the owner: ~/hypergumbo_lab_notebook/language_model_keep_or_remove_01012027/RESULT.md; the rule was written first, in design.md.\n\nOn 30 repositories not seen before, two blind readers preferred the improved plain rules over today's version with the model: descriptions 14 and 15 against 5 and 4 (11 no difference), configuration 22 and 22 against 6 and 6 (2 no difference). Facts shown, of 288: 287 against 78. By the rule the proposal is to remove the model. Not tested: whether the model adds anything on top of the new rules.\n\nDECISION NEEDED FROM THE OWNER: remove the model and its libraries, or keep them. The plain rules ship either way (branch jgstern-agent/feat/plain-descriptions)."  # 5a2b
+- op: update  # 80af
+  at: '2027-01-01T13:03:33Z'  # 80af
+  by: agent  # 80af
+  actor: jgstern_agent  # 80af
+  clock: 3  # 80af
+  nonce: 80af  # 80af
+  set:  # 80af
+    status: needs_human_review  # 80af

@@ -1,0 +1,21 @@
+- op: create  # 71b8
+  at: '2027-01-01T11:38:15Z'  # 71b8
+  by: agent  # 71b8
+  actor: jgstern_agent  # 71b8
+  clock: 1  # 71b8
+  nonce: 71b8  # 71b8
+  data:  # 71b8
+    kind: work_item  # 71b8
+    title: "A survey waits the full 25 minutes for a scip-python that has stopped making progress (pyright)"  # 71b8
+    status: todo_hard  # 71b8
+    priority: 3  # 71b8
+    parent:  # 71b8
+    tags:  # 71b8
+    - performance  # 71b8
+    - reliability  # 71b8
+    isbefore: []  # 71b8
+    duplicate_of: []  # 71b8
+    not_duplicate_of: []  # 71b8
+    pr_ref:  # 71b8
+    description: "FOUND 2027-01-01 by the memory measurement. Filed, not queued.\n\nREPRO: `hypergumbo survey` of microsoft/pyright with scip-python installed: 1,550 s, of which about 1,500 is scip-python. From about second 390 its memory is flat (5.7 GB) and its CPU at 100%; over 15 s it read and wrote nothing and its output file stayed at 79 bytes. hypergumbo's 1,500 s limit (invoke.py, timeout_sec) ended it and the survey finished without it in 50 s more.\n\nMECHANISM: scip-python does not get past something in that repository (1,286 .py and 5,033 .pyi files, among them pyright's own checker test samples, written to be hard). Which file is not known. The limit is a fixed time, and nothing looks at whether the indexer still makes progress.\n\nEXTENT: 1 of 8 repositories with Python surveyed with scip-python. Not checked: others, and whether scip-typescript (900 s limit) can do the same.\n\nTO DECIDE: a time limit that follows the size of the code, a progress check, or leaving it. scip-python on this repository itself needs 430 to 1,447 s, so a shorter fixed limit is no answer.\n\nCLOSE WHEN: the same survey ends in a time in proportion to the size of the code, or the owner decides the limit stays as it is."  # 71b8
+    fields: {}  # 71b8

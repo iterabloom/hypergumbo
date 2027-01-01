@@ -318,3 +318,10 @@
   set: {}  # 0335
   add:  # 0335
     isbefore: [WI-mulat-zukut-bovah-mitol-gatov-huboj-nuzab-nomam]  # 0335
+- op: discuss  # 3de5
+  at: '2027-01-01T13:03:32Z'  # 3de5
+  by: agent  # 3de5
+  actor: jgstern_agent  # 3de5
+  clock: 36  # 3de5
+  nonce: 3de5  # 3de5
+  message: "Merged on 2027-01-01 (b649f3418 on dev): `htrac` works from any directory. `htrac setup`, run once inside the repository, saves where the tracker is; after that `htrac show <ID>` works anywhere, from a pipx install or a checkout.\n\nSTILL OPEN, part 4: writes and sync from the owner's own account, to be tried by the owner. Until then nothing is claimed about them."  # 3de5

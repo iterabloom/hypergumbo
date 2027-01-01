@@ -43,3 +43,10 @@
   set: {}  # 895a
   add:  # 895a
     isbefore: [WI-horok-mikok-jakos-lodul-nuhor-pakam-polob-tufit]  # 895a
+- op: discuss  # 27e6
+  at: '2027-01-01T13:31:53Z'  # 27e6
+  by: agent  # 27e6
+  actor: jgstern_agent  # 27e6
+  clock: 5  # 27e6
+  nonce: '27e6'  # 27e6
+  message: "Part 1 (the small module that says who is acting) is ready on jgstern-agent/refactor/tracker-authority-module at c709cfb34, not merged. Its full pre-PR run passed the self-selected tests and then stopped at 13:17Z on 2027-01-01: the kernel killed scip-python for memory during the typed self-map (oom_kill went from 66 to 67, least available memory 2.2 GB, swap full). The likely cause is mine: a comparison of three JavaScript repositories was running beside it, and available memory fell from 4.0 to 2.2 GB in those 70 seconds while the run's own use stayed level. Per AGENTS.md it is not restarted until the owner says \"restart\". The same step is needed by the branches for impact of a change, Lambda and MQTT links, plain descriptions, and functions assigned to members; they wait with it."  # 27e6
