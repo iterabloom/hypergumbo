@@ -185,6 +185,23 @@ For help on ALL commands:   hypergumbo --help --all"""
             "trust decision or the config tiers."
         ),
     )
+    p.add_argument(
+        "--scip-index",
+        metavar="[DIR=]FILE",
+        action="append",
+        help=(
+            "Use a SCIP index somebody already made, for example in CI, "
+            "instead of running the indexer: nothing is launched, no build of "
+            "the repository runs, and no question is asked. May be given more "
+            "than once. The tool that made the index (rust-analyzer, scip-go, "
+            "scip-java, scip-python, scip-typescript) says which backend reads "
+            "it. DIR is the directory of the analysed repository that the "
+            "index's paths start from; without it, the directory that holds "
+            "FILE when FILE is inside the repository, otherwise the "
+            "repository's root. A file that changed since the index was made "
+            "is left to the built-in analyzer, and a warning counts those."
+        ),
+    )
 
     sub = p.add_subparsers(dest="command")
 

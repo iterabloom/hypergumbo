@@ -53,6 +53,7 @@ from hypergumbo_core.pass_silence import (
     silence_reason_for_candidates,
 )
 from hypergumbo_core.safety_zones import tmp_artifact_dir
+from hypergumbo_core.supplied_index import take_supplied_index
 from hypergumbo_core.tool_output import with_output_tail
 
 from hypergumbo_lang_scip_python.gate import should_use_scip_python_backend
@@ -112,14 +113,16 @@ def analyze_python_with_scip_impl(
     do_invoke = invoke if invoke is not None else run_scip_python_index
     do_translate = translate if translate is not None else translate_scip_python_to_hg
     emit = log if log is not None else _emit_user_warning
+    recorded = run_recording_log(run, emit)
     try:
         # INV-tusos: the scratch dir is the ``tmp_artifact`` zone's, not a raw
         # ``tempfile.TemporaryDirectory`` outside every zone.
         with tmp_artifact_dir(prefix="hypergumbo-scip-python-") as scratch:
-            scip_bytes = do_invoke(repo_root, cwd=Path(scratch), project_name=repo_root.name or "project")
-        symbols, edges = do_translate(
-            scip_bytes, run_id=run.execution_id, log=run_recording_log(run, emit),
-        )
+            scip_bytes = take_supplied_index("scip_python", repo_root, run=run, log=recorded)
+            if scip_bytes is None:
+                scip_bytes = do_invoke(
+                    repo_root, cwd=Path(scratch), project_name=repo_root.name or "project")
+        symbols, edges = do_translate(scip_bytes, run_id=run.execution_id, log=recorded)
     except (ScipPythonError, DecodeError) as exc:
         # The gate found the binary; when it is gone now, the warning says
         # how to set it up again.

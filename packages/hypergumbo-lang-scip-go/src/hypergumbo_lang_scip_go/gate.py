@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 from hypergumbo_core.backend_selection import SCIP_GO_ENV_VAR, scip_go_enabled
+from hypergumbo_core.supplied_index import supplied_backends
 
 #: Re-exported so callers and tests import the variable name from here.
 ENV_VAR_NAME = SCIP_GO_ENV_VAR
@@ -43,6 +44,8 @@ def should_use_scip_go_backend(
 ) -> bool:
     """True iff the scip-go backend should run for ``repo_root``."""
     env = environ if environ is not None else os.environ
+    if "scip_go" in supplied_backends(repo_root, env):
+        return True  # it reads an index given with --scip-index: nothing is launched
     if not scip_go_enabled(flag_choice=backend_flag, environ=env, repo_root=repo_root):
         return False
     if is_available is None:

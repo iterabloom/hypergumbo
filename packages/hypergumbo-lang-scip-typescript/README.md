@@ -90,6 +90,8 @@ scip_typescript = false
 tree-sitter` turns every backend off for one run. Precedence: flag >
 environment > project config > user config.
 
+Already have an index, from CI for example? `--scip-index index.scip` reads it and starts nothing.
+
 ## What is indexed
 
 Every `tsconfig.json` of the repository is a project (and a `jsconfig.json`

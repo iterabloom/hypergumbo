@@ -3,6 +3,7 @@
     "--backend",
     "--debug",
     "--help",
+    "--scip-index",
     "--version",
     "-h"
   ],

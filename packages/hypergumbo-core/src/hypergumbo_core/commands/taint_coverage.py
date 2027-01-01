@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence, TYPE_CHECKING
 
 from ..rust_analyzer_install import is_rust_analyzer_available
+from ..supplied_index import supplied_backends
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from ..cfg import DdgEdge, DefinitionExposure
@@ -40,9 +41,10 @@ def _higher_fidelity_backends_available(
 
     ``repo_root`` reaches the probe, so a ``PATH`` entry inside the analysed
     repository cannot answer for rust-analyzer (both verify-claims paths
-    pass it).
+    pass it). A run that reads a rust-analyzer index given with
+    ``--scip-index`` already has that evidence, so the program is not probed.
     """
-    if "rust" not in languages:
+    if "rust" not in languages or "rust_analyzer" in supplied_backends(repo_root):
         return {}
     if not is_rust_analyzer_available(repo_root=repo_root):
         return {}

@@ -36,6 +36,7 @@ from hypergumbo_core.backend_selection import (
     SCIP_TYPESCRIPT_ENV_VAR,
     scip_typescript_enabled,
 )
+from hypergumbo_core.supplied_index import supplied_backends
 
 #: Re-exported so callers and tests import the variable name from here.
 ENV_VAR_NAME = SCIP_TYPESCRIPT_ENV_VAR
@@ -50,6 +51,8 @@ def should_use_scip_typescript_backend(
 ) -> bool:
     """True iff the scip-typescript backend should run for ``repo_root``."""
     env = environ if environ is not None else os.environ
+    if "scip_typescript" in supplied_backends(repo_root, env):
+        return True  # it reads an index given with --scip-index: nothing is launched
     if not scip_typescript_enabled(flag_choice=backend_flag, environ=env, repo_root=repo_root):
         return False
     if is_available is None:

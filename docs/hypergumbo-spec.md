@@ -352,6 +352,18 @@ The scip-java backend (`hypergumbo trust-backend scip-java [PATH]`) runs a Maven
 
 **Limit, stated plainly:** the store is `0600` and unsynced, but "the human owns it and an automated agent cannot write it" is enforceable only by the OS, and only when the agent runs as a different user. To get that property, `chown` the store to the human account.
 
+### Supplied SCIP indexes
+
+`--scip-index [DIR=]FILE` (repeatable, accepted wherever `--backend` is) hands a backend the index its program would have written, for example one made in CI. Translation, merge and output are the backend's own; nothing is launched, no build of the repository runs, and neither consent nor a trust grant is needed (`hypergumbo_core.supplied_index`).
+
+- **Which backend:** the one that reads the tool named in the index (`metadata.tool_info.name`): rust-analyzer, scip-go, scip-java, scip-python or scip-typescript. Other backends behave as they do without the flag. `--backend tree-sitter` beside it is exit 2.
+- **Where the index's paths start:** at DIR, a directory of the analysed repository. Without DIR, at the directory that holds FILE when FILE is inside the repository, otherwise at the repository's root. The index's `project_root` is neither used nor written out.
+- **Several indexes** of one producer are joined; a file that two describe is taken from the one given first.
+- **Which files it is used for:** those that exist inside the repository and where every definition the index places still reads as its name. The others are left to the built-in analyzer, and one warning counts them. The check cannot see an edit that moves no definition, nor any edit to a file for which the index places no name.
+- **Errors, exit 2 before anything is analysed:** FILE cannot be read or is no SCIP index, its producer is unknown, the backend's package is missing, DIR is outside the repository, no described file is there, or all of those there have changed.
+
+The run's `toolchain.supplied_index` says which tool and version made each index, where its paths start, its SHA-256, and how many of the files used could not be checked. The results cache keys on the same content and directory. The choice travels to the analyzers in `HYPERGUMBO_SCIP_INDEX`, which only the flag writes and every run without it clears; no config file has a key for it.
+
 ### Configuration files
 
 Two optional TOML tiers, both absent by default (ADR-0045):

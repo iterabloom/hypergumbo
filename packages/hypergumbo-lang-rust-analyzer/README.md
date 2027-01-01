@@ -20,6 +20,9 @@ the `rust-analyzer` binary is missing/broken (the binary is smoke-tested
 with `rust-analyzer --version`), the CLI exits non-zero and names the
 install command, rather than silently falling through to the tree-sitter `rust.py` analyzer.
 
+Already have an index, from CI for example? `--scip-index index.scip` reads it and runs no
+`build.rs` and no macro, so it asks nothing and needs no grant.
+
 ## Why SCIP, not LSP
 
 Rust-analyzer emits SCIP with a single shot of `rust-analyzer scip` instead

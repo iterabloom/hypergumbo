@@ -28,7 +28,8 @@ revoked grant reads as a refusal. Here it is told apart from one: the person
 said yes to other code than what is there now.
 
 ONLY WHAT WOULD RUN IS ASKED ABOUT: both halves of the backend are installed,
-and the repository holds what it would run, where the backend would find it. The cheap questions come first;
+the repository holds what it would run, where the backend would find it, and no
+``--scip-index`` takes the place of running it. The cheap questions come first;
 the probe that starts the program comes last.
 
 The answer travels to the backend's gate in the environment variable, as the
@@ -53,6 +54,7 @@ from .backend_selection import (
 from .backend_trust import read_decision, record_decision
 from .discovery import find_files
 from .rust_analyzer_install import finds_a_cargo_project
+from .supplied_index import supplied_backends
 
 #: The build files scip-java looks for at the repository root, per tool.
 _JVM_BUILDS = (
@@ -113,7 +115,10 @@ def _pending(
 ) -> "list[_Pending]":
     """The backends that would run this repository's code and have not been answered for."""
     found = []
+    supplied = supplied_backends(repo_root, environ)
     for backend, flag, variable, resolve, work, reads, runs in _BACKENDS:
+        if backend in supplied:  # it reads an index, and runs nothing of the project
+            continue
         recorded = None if variable in environ else read_decision(repo_root, backend, environ=environ)
         lapsed = recorded is not None and recorded.recorded_grant and recorded.build_changed
         if not lapsed and resolve(environ=environ, repo_root=repo_root) is not None:

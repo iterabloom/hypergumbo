@@ -77,6 +77,7 @@ from hypergumbo_core.analyze.registry import (
 )
 from hypergumbo_core.ir import PASS_VERSION, AnalysisRun, Edge
 from hypergumbo_core.scip.sites import SiteTable
+from hypergumbo_core.supplied_index import take_supplied_index
 
 from hypergumbo_lang_rust_analyzer.gate import should_use_rust_analyzer_backend
 from hypergumbo_lang_rust_analyzer.graceful_degrade import (
@@ -252,10 +253,13 @@ def analyze_rust_with_scip(repo_root: Path) -> AnalysisResult:
         pass_id="rust_analyzer", version=PASS_VERSION,
     )
     sites: SiteTable = {}
+    recorded = run_recording_log(run, _emit_user_warning)
+    supplied = take_supplied_index("rust_analyzer", repo_root, run=run, log=recorded)
     result = try_analyze_with_rust_analyzer(
         repo_root, _repo_anchored_reader(repo_root),
+        invoke=None if supplied is None else lambda *_args, **_options: supplied,
         # INV-sipod: the translator's refusals land on the run as well.
-        log=run_recording_log(run, _emit_user_warning),
+        log=recorded,
         run_id=run.execution_id,
         sites=sites,
     )

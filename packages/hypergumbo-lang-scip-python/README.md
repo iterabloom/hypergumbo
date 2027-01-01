@@ -50,6 +50,8 @@ dependencies are typed only when they are installed there.
 `--backend scip-python` with a half missing exits 2 and names the install
 command rather than silently falling through.
 
+Already have an index, from CI for example? `--scip-index index.scip` reads it and starts nothing.
+
 ## What the translation does with scip-python's output
 
 - Global definitions become `Symbol`s through the shared importer

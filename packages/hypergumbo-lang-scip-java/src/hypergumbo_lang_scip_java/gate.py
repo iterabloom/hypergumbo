@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 from hypergumbo_core.backend_selection import SCIP_JAVA_ENV_VAR, resolve_scip_java_optin
+from hypergumbo_core.supplied_index import supplied_backends
 
 #: Re-exported so callers and tests import the variable name from here.
 ENV_VAR_NAME = SCIP_JAVA_ENV_VAR
@@ -40,6 +41,8 @@ def should_use_scip_java_backend(
 ) -> bool:
     """True iff the scip-java backend should run for ``repo_root``."""
     env = environ if environ is not None else os.environ
+    if "scip_java" in supplied_backends(repo_root, env):
+        return True  # it reads an index given with --scip-index: nothing is launched
     decision = resolve_scip_java_optin(flag_choice=backend_flag, environ=env, repo_root=repo_root)
     if decision is not True:
         return False

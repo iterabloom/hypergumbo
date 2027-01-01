@@ -75,6 +75,9 @@ A repository's own `.hypergumbo.toml` may not carry the key (ADR-0045 ruling
 `--backend scip-go` with a half missing exits 2 and names the install command
 instead of silently falling through.
 
+Already have an index, from CI for example? `--scip-index index.scip` reads it and starts neither
+`scip-go` nor `go`.
+
 ## What runs, and what does not
 
 scip-go is run once for each `go.mod` of the repository, from a scratch

@@ -72,6 +72,7 @@ from hypergumbo_core.pass_silence import (
 )
 from hypergumbo_core.safety_zones import tmp_artifact_dir
 from hypergumbo_core.scip.sites import SiteTable
+from hypergumbo_core.supplied_index import take_supplied_index
 from hypergumbo_lang_mainstream.js_ts import find_js_ts_files
 
 from hypergumbo_lang_scip_typescript.gate import should_use_scip_typescript_backend
@@ -162,7 +163,9 @@ def analyze_typescript_with_scip_impl(
         # The scratch directory is the ``tmp_artifact`` zone's, not a raw
         # ``tempfile.TemporaryDirectory`` outside every zone.
         with tmp_artifact_dir(prefix="hypergumbo-scip-typescript-") as scratch:
-            scip_bytes = index_repository(repo_root, Path(scratch), log=recorded, index=index)
+            scip_bytes = take_supplied_index("scip_typescript", repo_root, run=run, log=recorded)
+            if scip_bytes is None:
+                scip_bytes = index_repository(repo_root, Path(scratch), log=recorded, index=index)
         sites: SiteTable = {}
         symbols, edges = do_translate(
             scip_bytes, run_id=run.execution_id, log=recorded, repo_root=repo_root,

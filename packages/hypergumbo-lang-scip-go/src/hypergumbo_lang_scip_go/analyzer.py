@@ -61,11 +61,12 @@ from hypergumbo_core.pass_silence import (
 )
 from hypergumbo_core.safety_zones import tmp_artifact_dir
 from hypergumbo_core.scip_go_install import scip_go_unavailable_reason
+from hypergumbo_core.supplied_index import take_supplied_index
 from hypergumbo_lang_mainstream.go import find_go_files
 
 from hypergumbo_lang_scip_go.gate import should_use_scip_go_backend
 from hypergumbo_lang_scip_go.invoke import ScipGoNotInstalled, ScipGoRefused, index_modules
-from hypergumbo_lang_scip_go.modules import ModuleDir, repository_modules
+from hypergumbo_lang_scip_go.modules import ModuleDir, place_module, repository_modules
 from hypergumbo_lang_scip_go.translate import translate_scip_go_to_hg
 
 IndexFn = Callable[..., bytes]
@@ -138,7 +139,8 @@ def analyze_go_with_scip_impl(
     emit = log if log is not None else _emit_user_warning
     recorded = run_recording_log(run, emit)
     found = (modules if modules is not None else repository_modules)(repo_root)
-    if not found:
+    supplied = take_supplied_index("scip_go", repo_root, run=run, log=recorded)
+    if supplied is None and not found:
         if _has_go_files(repo_root):
             run_recording_log(run, lambda _message: None)(
                 f"scip-go backend indexed nothing in {repo_root}: it holds Go files and no go.mod",
@@ -153,7 +155,11 @@ def analyze_go_with_scip_impl(
         # The scratch directory is the ``tmp_artifact`` zone's, not a raw
         # ``tempfile.TemporaryDirectory`` outside every zone.
         with tmp_artifact_dir(prefix="hypergumbo-scip-go-") as scratch:
-            scip_bytes = do_index(repo_root, found, cwd=Path(scratch), log=recorded)
+            scip_bytes = (
+                do_index(repo_root, found, cwd=Path(scratch), log=recorded) if supplied is None
+                # Its paths are the repository's already; its module versions are not yet.
+                else place_module(supplied, "", frozenset(module.path for module in found))
+            )
         symbols, edges = do_translate(
             scip_bytes, run_id=run.execution_id, read_source=source_reader(repo_root),
             log=recorded,

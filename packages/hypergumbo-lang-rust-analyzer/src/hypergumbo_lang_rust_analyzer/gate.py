@@ -49,6 +49,7 @@ from hypergumbo_core.backend_selection import (
     resolve_optin,
     resolve_rust_analyzer_optin,
 )
+from hypergumbo_core.supplied_index import supplied_backends
 
 #: Re-exported from :mod:`hypergumbo_core.backend_selection`, which owns the
 #: name so the CLI can resolve the same choice without importing this
@@ -136,6 +137,8 @@ def should_use_rust_analyzer_backend(
     mismatch should check the two conditions separately.
     """
     env = environ if environ is not None else os.environ
+    if "rust_analyzer" in supplied_backends(repo_root, env):
+        return True  # it reads an index given with --scip-index: nothing is launched
     decision = resolve_rust_analyzer_optin(
         flag_choice=backend_flag, environ=env, repo_root=repo_root,
     )

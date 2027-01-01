@@ -1422,6 +1422,9 @@ def _get_results_cache_dir(
     it a survey that skipped ``lib/`` would REPLACE the plain survey in the
     one directory, and a read command, which takes no ``--exclude``, would
     answer from it (WI-tisuj). Read commands look under the plain key only.
+    Last, ``-scip-<hash>`` is a digest of the indexes given with
+    ``--scip-index``: what each holds and where its paths start
+    (``supplied_index.cache_token``).
 
     The fourth segment (``<analyzer_identity>``) keys on the analyzer
     surface that produces the cached output — ``__version__`` plus a
@@ -1441,7 +1444,7 @@ def _get_results_cache_dir(
     Returns:
         Path to the results cache directory for current state.
     """
-    from . import backend_selection
+    from . import backend_selection, supplied_index
     from .analyzer_identity import compute_analyzer_identity_hash
     from .catalogue_home import analysis_channel_token
     from .discovery import exclude_cache_token, resolve_trace_deps
@@ -1461,7 +1464,8 @@ def _get_results_cache_dir(
     # is "" when no such file exists, so those users keep their key.
     for token in (trace_token, analysis_channel_token(),
                   config_cache_token(repo_root),
-                  exclude_cache_token(extra_excludes)):
+                  exclude_cache_token(extra_excludes),
+                  supplied_index.cache_token(repo_root)):
         if token:
             state_hash = f"{state_hash}-{token}"
     analyzer_identity = compute_analyzer_identity_hash()

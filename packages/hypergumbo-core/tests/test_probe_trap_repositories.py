@@ -644,7 +644,8 @@ class TestTheRootIsDeclaredBeforeAnythingStarts:
         above = {name(n.func) for n in calls if n.lineno < declared}
         assert above == {
             "build_parser", "print_all_help", "_registered_subcommands",
-            "_strip_backend_flag", "Subscript.startswith", "candidate.startswith",
+            "_strip_backend_flag", "_strip_scip_index_flag", "parser.error",
+            "Subscript.startswith", "candidate.startswith",
             "Path", "Call.exists", "difflib.get_close_matches", "sorted", "print",
             "Constant.join", "list", "parser.parse_args", "hasattr", "getattr",
             "parser.print_help", "isinstance", "_unresolvable_path",

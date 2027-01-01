@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     from .linkers.registry import LinkerContext
 from .profile import RepoProfile
 from .rust_analyzer_install import is_rust_analyzer_available
+from .supplied_index import supplied_backends
 from .tool_path import found_only_inside
 
 # =============================================================================
@@ -670,18 +671,20 @@ def check_partial_install_warnings(
 
     # Disclose the opt-in Rust backend and what enabling it means. Availability
     # is resolved here rather than inside the check so the check stays pure and
-    # testable in both states without shelling out.
-    available = is_rust_analyzer_available(repo_root=repo_root)
-    all_warnings.extend(
-        check_rust_analyzer_disclosure(
-            profile,
-            available=available,
-            enabled=rust_analyzer_backend_enabled(repo_root=repo_root),
-            repo_root=repo_root,
-            refused=None if available else found_only_inside(
-                "rust-analyzer", repo_root, os.environ),
-        ),
-    )
+    # testable in both states without shelling out. A run that reads an index
+    # given with --scip-index starts no rust-analyzer: nothing to disclose.
+    if "rust_analyzer" not in supplied_backends(repo_root):
+        available = is_rust_analyzer_available(repo_root=repo_root)
+        all_warnings.extend(
+            check_rust_analyzer_disclosure(
+                profile,
+                available=available,
+                enabled=rust_analyzer_backend_enabled(repo_root=repo_root),
+                repo_root=repo_root,
+                refused=None if available else found_only_inside(
+                    "rust-analyzer", repo_root, os.environ),
+            ),
+        )
 
     # Plain stderr lines, like the discovery disclosures. Through
     # ``warnings.warn`` each one was prefixed "<path>/cli.py:12852:

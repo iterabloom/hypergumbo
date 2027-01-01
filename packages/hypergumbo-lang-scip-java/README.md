@@ -141,6 +141,9 @@ is the environment spelling (for every repository); `--backend tree-sitter`
 turns every backend off for one run. Precedence: flag > environment
 > grant.
 
+Already have an index, from CI for example? `--scip-index index.scip` reads it and runs no build,
+so it asks nothing and needs no grant.
+
 ## What it runs
 
 The build at the repository root chooses the tool (`pom.xml`: Maven;

@@ -477,7 +477,9 @@ def resolved_backend_set(
     ON default for scip_python, scip_typescript and scip_go), and it counts
     only when that backend's binary answers the probe its gate makes, because a backend
     on with no binary falls through to the tree-sitter arm (WI-luvud) and must
-    be keyed as tree-sitter-only. A run that starts and
+    be keyed as tree-sitter-only. A backend that reads an index given with
+    ``--scip-index`` runs whatever its chain says, and nothing is probed for it
+    (:mod:`.supplied_index`). A run that starts and
     produces nothing (a wasmtime-class OOM) cannot be known before it runs
     and is accepted as the residual.
 
@@ -486,7 +488,12 @@ def resolved_backend_set(
     backend package. Each further backend adds its own clause beside these.
     """
     names: "list[str]" = []
-    if resolve_rust_analyzer_optin(
+    from .supplied_index import supplied_backends
+
+    supplied = supplied_backends(repo_root, environ)
+    if "rust_analyzer" in supplied:
+        names.append("rust_analyzer")
+    elif resolve_rust_analyzer_optin(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     ) is True:
         if is_available is None:
@@ -498,7 +505,9 @@ def resolved_backend_set(
             ra_available = is_available()
         if ra_available:
             names.append("rust_analyzer")
-    if scip_python_enabled(
+    if "scip_python" in supplied:
+        names.append("scip_python")
+    elif scip_python_enabled(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     ):
         if is_scip_python_available is None:
@@ -509,7 +518,9 @@ def resolved_backend_set(
             py_available = is_scip_python_available()
         if py_available:
             names.append("scip_python")
-    if scip_typescript_enabled(
+    if "scip_typescript" in supplied:
+        names.append("scip_typescript")
+    elif scip_typescript_enabled(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     ):
         if is_scip_typescript_available is not None:
@@ -522,7 +533,9 @@ def resolved_backend_set(
                 repo_root=repo_root)
         if ts_available:
             names.append("scip_typescript")
-    if scip_go_enabled(
+    if "scip_go" in supplied:
+        names.append("scip_go")
+    elif scip_go_enabled(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     ):
         if is_scip_go_available is not None:
@@ -534,7 +547,9 @@ def resolved_backend_set(
             go_available = scip_go_install.is_scip_go_available(repo_root=repo_root)
         if go_available:
             names.append("scip_go")
-    if resolve_scip_java_optin(
+    if "scip_java" in supplied:
+        names.append("scip_java")
+    elif resolve_scip_java_optin(
         flag_choice=flag_choice, environ=environ, repo_root=repo_root,
     ) is True:
         if is_scip_java_available is None:
