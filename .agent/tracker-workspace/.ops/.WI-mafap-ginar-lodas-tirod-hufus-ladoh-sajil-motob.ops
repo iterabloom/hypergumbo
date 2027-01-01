@@ -1,0 +1,19 @@
+- op: create  # 7b71
+  at: '2026-12-31T18:01:59Z'  # 7b71
+  by: agent  # 7b71
+  actor: jgstern_agent  # 7b71
+  clock: 1  # 7b71
+  nonce: 7b71  # 7b71
+  data:  # 7b71
+    kind: work_item  # 7b71
+    title: "impact cannot tell which calls on an outside type may run the repository's subclass"  # 7b71
+    status: todo_hard  # 7b71
+    priority: 3  # 7b71
+    parent:  # 7b71
+    tags: []  # 7b71
+    isbefore: []  # 7b71
+    duplicate_of: []  # 7b71
+    not_duplicate_of: []  # 7b71
+    pr_ref:  # 7b71
+    description: "REPRO (branch jgstern-agent/feat/impact, 2026-12-31; fixtures and maps in ~/hg_wt_scratch/tmp/impact3/rev/fx and maps):\n1. Offered although it cannot happen. TypeScript `return Promise.all([a, b])` beside an own `class Task extends Promise` with a static `all`: \"by name it may run: Task.all\". On client-sdk-js, 32 of 81 such pairs are Promise.all, race or reject. Python `threading.Thread(target=f).start()` offers an own Thread subclass's start. Go `c.mu.Lock()` on a sync.Mutex field offers a struct that embeds sync.Mutex.\n2. Left out although it can happen. Go `w.Write(b)` with `w io.Writer`, Java calls on Runnable or OutputStream: the edge carries receiver_type_hint, and dead_code_evidence.unresolved_call_edges drops it. The answer then says \"I/O not known: 1 call into io.Writer\", so it is not read as clean.\n\nMECHANISM: the survey does not record on the edge whether a call names a type itself, a fresh object, or a value that may hold a subclass; TypeScript nodes do not mark a static method (modifiers is empty). impact can only compare type names.\n\nEXTENT: read on Python, TypeScript, JavaScript and Go fixtures and on client-sdk-js. Not checked: C#, Kotlin, Ruby, PHP, Swift, Rust, C++.\n\nCLOSE WHEN: on the fixtures above, impact offers no own method for the three calls of point 1 and offers sink.Write for the io.Writer call of point 2."  # 7b71
+    fields: {}  # 7b71

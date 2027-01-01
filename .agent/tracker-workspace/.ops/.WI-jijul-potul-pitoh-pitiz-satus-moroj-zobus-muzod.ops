@@ -20,3 +20,10 @@
     pr_ref:  # 1f8c
     description: "REPRO (2026-12-06, dev and the hardening branch alike; fixture ~/hg_wt_scratch/sec9/review/traps/fifo2): a repository with `mkfifo b.py`; `timeout 60 hypergumbo survey <repo>` exits 124.\n\nMECHANISM: not located. Some pass opens the file and blocks on the read. git_state._blob_id would block too, masked by the earlier hang; behind --in-repo-catalogues a FIFO at a catalogue path hangs as well (second review, ~/hg_wt_scratch/sec9/review2/REVIEW2_sec9.md).\n\nEXTENT: survey run only. Sockets and device files not tried; sketch, verify-claims and the other subcommands not run on it. A hostile repository can stop any run this way (a hang, nothing executed).\n\nCLOSE WHEN: files that are not regular files are skipped before any open, the skip is counted where skipped files are counted, and a trap test with a FIFO finishes for survey and sketch."  # 1f8c
     fields: {}  # 1f8c
+- op: discuss  # 276e
+  at: '2026-12-31T17:20:19Z'  # 276e
+  by: agent  # 276e
+  actor: jgstern_agent  # 276e
+  clock: 2  # 276e
+  nonce: 276e  # 276e
+  message: "MECHANISM LOCATED, 2026-12-31 (a two-file fixture: a.py and `mkfifo b.py`; code of dev 6c36db8fd plus four unmerged branches; stacks from faulthandler after 25 s). Nothing changed, not queued.\nDiscovery's walk yields the pipe like a file, and the first reader opens it: in `survey`, profile._count_loc (from _detect_languages); in `sketch`, repo_fingerprint._hash_file_content (from the results-cache key). So one rule in the walk (a path that is not a regular file is not yielded, and is counted as skipped) removes both.\nNOT COVERED BY THAT RULE: readers that open a path by name and not from the walk (a manifest or a lockfile that is a pipe, .git internals, catalogues). Not tried: sockets and device files."  # 276e

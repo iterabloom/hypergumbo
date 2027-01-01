@@ -1,0 +1,22 @@
+- op: create  # 8921
+  at: '2026-12-31T21:19:40Z'  # 8921
+  by: agent  # 8921
+  actor: jgstern_agent  # 8921
+  clock: 1  # 8921
+  nonce: '8921'  # 8921
+  data:  # 8921
+    kind: work_item  # 8921
+    title: "SUPPORTED_PYTHONS means both the Pythons hypergumbo runs on and those whose code it reads; split it before 3.10 is dropped"  # 8921
+    status: todo_soft  # 8921
+    priority: 2  # 8921
+    parent:  # 8921
+    tags:  # 8921
+    - python_versions  # 8921
+    - analysis_quality  # 8921
+    isbefore:  # 8921
+    - WI-tubuh-bifuz-vonon-jovam-hiluh-bumaf-hapod-fukul  # 8921
+    duplicate_of: []  # 8921
+    not_duplicate_of: []  # 8921
+    pr_ref:  # 8921
+    description: "CONDITION. SUPPORTED_PYTHONS in packages/hypergumbo-core/src/hypergumbo_core/python_stdlib_versions.py states two different things: the Pythons hypergumbo RUNS on (the nightly matrix), and the Pythons whose standard library it recognises in the code it ANALYSES. Today the two lists are equal. They stop being equal the day 3.10 and 3.11 are no longer supported to run on: people will go on analysing projects written for them.\n\nWHAT GOES WRONG IF 3.10 AND 3.11 ARE SIMPLY DELETED (read from the code, not run). `test_every_window_name_is_stdlib_on_some_supported_python` fails for binhex, distutils, imp, asyncore, asynchat and smtpd, and invites deleting their rows. scripts/refresh-stdlib-modules writes python.yaml's stdlib_modules from the running interpreter plus those rows, so `import distutils` in a user's 3.10 project would then be labelled third_party: the defect WI-gisan fixed. By the module's docstring this changes an ecosystem label and never a verdict.\n\n1. Two lists: the Pythons hypergumbo runs on, and the Pythons whose code it reads. The second keeps 3.10 and 3.11.\n2. Each reader takes the right one: the nightly window check and its parametrised scope gate the first; the union, the generator and python.yaml's supported_versions label the second.\n3. The windows of a Python that no nightly leg runs can no longer be checked against an interpreter. Keep them checked against something fixed (a recorded copy of CPython's list for 3.10 and 3.11), or say in the docstring that they are not.\n4. A test that `import distutils` is labelled stdlib whatever the first list holds.\n\nThis is a case for the fundamental concept audit (one name, two meanings); the audit is past its 72-commit reminder.\nNOT PART OF THIS: catalogue rows for the I/O of modules new in 3.14 and 3.15.\n\nCLOSE WHEN: removing (3, 10) and (3, 11) from the first list alone leaves python.yaml unchanged when regenerated and `import distutils` labelled stdlib, each shown by a test."  # 8921
+    fields: {}  # 8921

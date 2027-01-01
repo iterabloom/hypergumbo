@@ -295,3 +295,26 @@
   clock: 32  # c090
   nonce: c090  # c090
   message: "Ruling D3 (owner, 2026-12-13, ~/hypergumbo_lab_notebook/htrac_standalone_packaging_plan_12042026_2246.md §8): this item stays separate from the standalone plan, because its part 4 (human-account writes) needs measuring first. The plan shares only the lookup order (--tracker-root, then walk up from cwd, then the per-user default) and builds no second lookup; a standalone user needs only the walk-up. The plan's 12-04 text cited this item as WI-dubag-tuhof-..., an unrelated js_ts item; corrected 12-13."  # c090
+- op: discuss  # b8bc
+  at: '2027-01-01T00:52:55Z'  # b8bc
+  by: agent  # b8bc
+  actor: jgstern_agent  # b8bc
+  clock: 33  # b8bc
+  nonce: b8bc  # b8bc
+  message: "Owner, 2026-12-31: still works the old way in practice: logs in as jgstern, goes into the agent's checkout, `source .venv/bin/activate`, runs htrac. That runs code the agent can edit, as jgstern, although INV-hivog closed on 2026-12-01 on the evidence that a copy of their own is installed (0.12.0, which has no `htrac keys`: that came in 0.13.0). So having the copy was not enough, which is what this item says. It is also a condition for tracker signing and for WI-horok: code the agent can edit, run as jgstern, could use jgstern's key.\n\nTwo things for the recipe: the copy must be 0.13.0 or later, and while `htrac sync` through the self-hosted origin is unreleased, a copy from PyPI cannot do that sync (install from a reviewed commit, or switch auto-sync off in the person's shell). setup.generate_human_shim builds its install address from `origin`, which here is no longer GitHub."  # b8bc
+- op: discuss  # 1acc
+  at: '2027-01-01T01:03:34Z'  # 1acc
+  by: agent  # 1acc
+  actor: jgstern_agent  # 1acc
+  clock: 34  # 1acc
+  nonce: 1acc  # 1acc
+  message: "OWNER RULING, 2026-12-31: agreed, to be built after the six open pull requests and the memory items (WI-vuniz, WI-tazok, WI-dulon) and before the signing setup WI-horok needs. Added by the owner: it must work BOTH WITH PIPX AND WITHOUT IT (pipx may not stay maintained).\n\nAGREED DESIGN\n1. A default tracker root in the person's own settings file (signing.user_settings_path, where signing.key is). Order: --tracker-root, the walk up from the current directory, then the default. No shell file is edited.\n2. `htrac setup`, run once by the person inside the checkout, offers to save it; already saved, it does nothing.\n3. Nothing in 1, 2 or 4 may depend on how the copy was installed. The printed recipe gives two routes of equal standing: pipx, or python3 -m venv with a link to its htrac in ~/.local/bin. Both install a reviewed commit, or the released package.\n4. One line when the copy is older than the checkout's tracker.\n5. setup.generate_human_shim stops building the address from `origin` where origin is not the public forge.\n\nTests: each route's commands run as printed, in a clean home, then `htrac show` from outside the checkout.\nSTILL OPEN from the description: part 4, writes from the person's account measured by the owner."  # 1acc
+- op: update  # 0335
+  at: '2027-01-01T02:44:18Z'  # 0335
+  by: agent  # 0335
+  actor: jgstern_agent  # 0335
+  clock: 35  # 0335
+  nonce: '0335'  # 0335
+  set: {}  # 0335
+  add:  # 0335
+    isbefore: [WI-mulat-zukut-bovah-mitol-gatov-huboj-nuzab-nomam]  # 0335

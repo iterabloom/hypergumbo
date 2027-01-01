@@ -27,3 +27,19 @@
   clock: 2  # cfe0
   nonce: cfe0  # cfe0
   message: "Built and merged: PR #2664 (htrac keys init / setup / certify / renew / revoke, the root-safety check, --print, re-attestation through signing adopt --digests) and PR #2665 (htrac keys audit).\n\nCLOSE WHEN status, part by part:\n- \"on a test host with a human account, an agent account and root, keys init + keys setup produce a working allowed_signers under /etc against which a signed op verifies\": NOT MET. Shown only as a non-root account: tests/test_keys.py::test_init_and_setup_make_keys_ops_verify_against runs init and setup end to end with real ssh-keygen against a host-protected directory under tmp_path, then writes ops as a person and an agent that read back verified. The run as root under /etc is the owner's.\n- rotate and revoke as ADR-0066 says: tests/test_keys.py::test_renew_rotate_and_revoke (the rotated-out key's op still verifies, the revoked key's op is rejected) and ::test_a_revoked_accounts_ops_fail_until_a_person_reattests.\n- each audit failure produced by a test that sets up that fault: tests/test_keys_audit.py::test_each_fault_fails_the_audit (20 faults), plus the agent-socket, report and unchecked tests.\n- refuses to run as root from an install another account can write: tests/test_keys.py::test_root_on_an_unsafe_install_prints and ::test_install_problem. On this host the install is the agent-writable checkout, so as root the wizard prints its script rather than running it.\n\nFor the owner, on this host (each line as the account named):\n  (agent account)  scripts/tracker keys init\n  (person account) htrac keys init\n  (person)         htrac keys setup --print > /tmp/htrac-keys.sh   # review it\n  (root)           sudo sh /tmp/htrac-keys.sh\n  (person)         cp /etc/hypergumbo-tracker/<id>/allowed_signers .agent/tracker/ ; commit it\n  (person)         htrac signing adopt ; htrac verify ; sudo htrac keys audit\nThe protected config needs signing: and acts_for first (owner item already listed).\n\nNOT ASSERTED: any run as root; ACL-based access in the audit; the forge settings."  # cfe0
+- op: discuss  # d09d
+  at: '2027-01-01T02:44:17Z'  # d09d
+  by: agent  # d09d
+  actor: jgstern_agent  # d09d
+  clock: 3  # d09d
+  nonce: d09d  # d09d
+  message: "OWNER RULINGS, 2026-12-31 evening. This setup is now queued: after the owner's own installed copy works (WI-buzis), before the approvals given ahead (WI-horok), which are built on it.\n- One keypair: the owner's tracker key is the one they already use for hg-approve. So their first step is `htrac keys init --key <path to the private key>`, run from their own account with their own installed copy, never through this checkout. The agent neither sees nor asks for a private key.\n- Added to the work here, to be merged before anything relies on signatures: config_source, is_person and resolve_actor, with what only they use, move out of models.py into a small module of its own, behaviour unchanged. That module gets an owner in CODEOWNERS, is named in AGENTS.md's governance list (a test compares the two) and joins the signing line of WI-horok's list.\n- The steps listed above on 2026-12-14 are written out again for the owner to review before they run any: that list assumed the checkout's own copy for some of them.\nState on 2026-12-31: `htrac keys audit` reports no certificates; signing.mode is off."  # d09d
+- op: update  # 895a
+  at: '2027-01-01T02:44:17Z'  # 895a
+  by: agent  # 895a
+  actor: jgstern_agent  # 895a
+  clock: 4  # 895a
+  nonce: 895a  # 895a
+  set: {}  # 895a
+  add:  # 895a
+    isbefore: [WI-horok-mikok-jakos-lodul-nuhor-pakam-polob-tufit]  # 895a

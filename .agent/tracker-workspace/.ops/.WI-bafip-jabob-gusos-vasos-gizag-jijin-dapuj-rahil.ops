@@ -1,0 +1,19 @@
+- op: create  # 3389
+  at: '2026-12-31T19:26:59Z'  # 3389
+  by: agent  # 3389
+  actor: jgstern_agent  # 3389
+  clock: 1  # 3389
+  nonce: '3389'  # 3389
+  data:  # 3389
+    kind: work_item  # 3389
+    title: "A Go test's suite.Post(url, bytes.NewBuffer(..)) is taken for a route"  # 3389
+    status: todo_hard  # 3389
+    priority: 2  # 3389
+    parent:  # 3389
+    tags: []  # 3389
+    isbefore: []  # 3389
+    duplicate_of: []  # 3389
+    not_duplicate_of: []  # 3389
+    pr_ref:  # 3389
+    description: "REPRO: ~/hypergumbo_lab_notebook/filing_12312026/gosuite. schedule_test.go calls `suite.Post(\"/system/buffer\", bytes.NewBuffer(..))`, a helper of the test's own type that sends a request. The survey holds a route POST /system/buffer with handler_name \"bytes.NewBuffer\". The same call with `nil` or a map literal as second argument is not taken for a route.\n\nMECHANISM: the Go analyzer takes any `x.Post(\"/path\", <call or name>)` for a route, reading the wrapped call as the handler; it asks neither what x is nor whether the file is a _test.go file.\n\nEXTENT: harbor, src/server/v2.0/handler/scan_all_test.go: POST and PUT /system/scanAll/schedule. Those are the only two edges the front end's requests get there, and both are false. Read on Go only; other analyzers not checked.\n\nCLOSE WHEN: the fixture has one route, GET /orders of main.go, and a router held under any name in a non-test file still gives its routes."  # 3389
+    fields: {}  # 3389

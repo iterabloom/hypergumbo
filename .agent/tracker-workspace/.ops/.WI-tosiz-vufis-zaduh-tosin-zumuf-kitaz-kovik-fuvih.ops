@@ -1,0 +1,43 @@
+- op: create  # 132a
+  at: '2026-12-31T17:14:27Z'  # 132a
+  by: agent  # 132a
+  actor: jgstern_agent  # 132a
+  clock: 1  # 132a
+  nonce: 132a  # 132a
+  data:  # 132a
+    kind: work_item  # 132a
+    title: "HTTP linker: a request through a client object (axios.create instance, Angular HttpClient, requests.Session, httpx.Client) is not linked to its handler"  # 132a
+    status: todo_hard  # 132a
+    priority: 2  # 132a
+    parent:  # 132a
+    tags:  # 132a
+    - linker  # 132a
+    - protocol_linker  # 132a
+    isbefore: []  # 132a
+    duplicate_of: []  # 132a
+    not_duplicate_of: []  # 132a
+    pr_ref:  # 132a
+    description: "CONDITION. An HTTP request made through a CLIENT OBJECT has no edge to the handler that answers it; only calls on the library's own name do.\n\nREPRO (~/hypergumbo_lab_notebook/filing_12312026/clients, a FastAPI app with a TypeScript and a Python caller; dev plus the branches for WI-hogap and the test client): survey, then read the edges into the three handlers.\nLinked: `axios.get(...)`, `requests.post(...)`.\nNot linked:\n- JS/TS: an `axios.create({baseURL})` or `axios.create()` instance exported from one module and used in another; `axios({method, url})`; `axios.request({method, url})`;\n- Angular: `this.http.get(...)` with `constructor(private http: HttpClient)`;\n- Python: `requests.Session()` (local and module level), `httpx.Client(base_url=...)`.\nFront ends hold their client in one of these forms as a rule, so the path from a component to the API handler is missing from most real slices. Local trees that use them: ghostfolio, harbor, the ceph dashboard, chatwoot, workadventure.\n\nMECHANISM. The JS scan matches the library's name in the text and the Python scan the module's name; neither asks where the receiver comes from. For the Python forms the graph already states the receiver's module on the unresolved call.\n\nIN WORK: jgstern-agent/feat/http-client-instances.\n\nCLOSE WHEN: each form of the repro links to its handler, the same method on an object of another origin does not, a baseURL is joined the way the library joins it, and each form left out is named in the linker's docstring."  # 132a
+    fields: {}  # 132a
+- op: discuss  # 4caf
+  at: '2026-12-31T19:27:13Z'  # 4caf
+  by: agent  # 4caf
+  actor: jgstern_agent  # 4caf
+  clock: 2  # 4caf
+  nonce: 4caf  # 4caf
+  message: "Built on jgstern-agent/feat/http-client-instances, tip 0a48ff54a (unpushed, stacked on the test-client branch). The filed fixture: 13 of 13 requests reach the right handler; before, 2.\n\nTwo reviews found wrong edges, a TypeScript `await api.get<T>()` that was not read, and a 52 s stall on a 257 KB file. All are fixed. I re-ran both reviewers' fixtures on the tip: every filed wrong edge is gone or right, and the 257 KB file surveys in 9.8 s against 9.7 s before the branch.\n\nON REAL TREES, UNEDITED, IT ADDS FEW LINKS: chatwoot 7 to 15, mastodon 2 to 3, workadventure 0 to 1, harbor 0 to 2, ghostfolio and ceph 0. Three of those 12 are wrong: harbor's two (a Go test taken for a route, filed) and workadventure's one. (Counts from before the fixes; not repeated on every tree.) What it mostly adds is the requests themselves. The limits are on the route side: NestJS prefixes (filed), and controllers and generated routes that are not detected."  # 4caf
+- op: update  # a623
+  at: '2027-01-01T02:21:35Z'  # a623
+  by: agent  # a623
+  actor: jgstern_agent  # a623
+  clock: 3  # a623
+  nonce: a623  # a623
+  set:  # a623
+    status: done  # a623
+- op: discuss  # ca11
+  at: '2027-01-01T02:21:35Z'  # ca11
+  by: agent  # ca11
+  actor: jgstern_agent  # ca11
+  clock: 4  # ca11
+  nonce: ca11  # ca11
+  message: "Fixed by 1674e3519, 53d9dae06 and 7f08d7902, merged to dev 4d452be85. Re-run on that dev:\n- the filed fixture (filing_12312026/clients): 13 of 13 requests have an edge to the right handler: axios directly, axios.create with a base path, with a host and with none, axios({..}), axios.request, Angular HttpClient (get and post<T>), requests directly, requests.Session at module level and local, httpx.Client with base_url;\n- objects of another origin (an LRUCache, a Map, a class of the file with a `post` method, each called with '/api/orders..'): no edge;\n- a base that leads elsewhere (baseURL '/v2', base_url 'http://orders/v2'): the request is read as POST /v2/orders and has no edge to /api/orders;\n- the forms left out are listed in the docstring of linkers/_http_client_instances.py, \"What it does not read\".\nNOT ASSERTED: that axios joins a base as implemented (from its documentation; not run against a copy of axios); hosts are ignored, so a request to another service with the same path is linked; a baseURL changed in a third file leaves a wrong edge. On unedited trees it adds few links (see the entry above).\nRESIDUAL: the route side (NestJS prefixes, a Go test taken for a route), filed apart before this closure."  # ca11

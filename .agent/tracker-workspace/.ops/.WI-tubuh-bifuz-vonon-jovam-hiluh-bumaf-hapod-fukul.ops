@@ -1,0 +1,23 @@
+- op: create  # b30c
+  at: '2026-12-31T21:19:21Z'  # b30c
+  by: agent  # b30c
+  actor: jgstern_agent  # b30c
+  clock: 1  # b30c
+  nonce: b30c  # b30c
+  data:  # b30c
+    kind: work_item  # b30c
+    title: "Drop Python 3.10 and 3.11 in 13.0: requires-python >=3.12 in all 12 packages, CI on 3.12, tomli fallbacks removed"  # b30c
+    status: todo_soft  # b30c
+    priority: 3  # b30c
+    parent:  # b30c
+    tags:  # b30c
+    - python_versions  # b30c
+    - ci_infrastructure  # b30c
+    - release  # b30c
+    isbefore:  # b30c
+    - WI-guzip-rinuh-govaf-vohiv-vohul-sirus-gosud-noluh  # b30c
+    duplicate_of: []  # b30c
+    not_duplicate_of: []  # b30c
+    pr_ref:  # b30c
+    description: "WHAT. End support for running on Python 3.10 and 3.11, in the next major version (13.0). Part of the plan of 2026-12-31 for Python 3.12-3.15.\n\nWHEN. After a 12.x release that supports 3.10 to 3.14 has been published and its notes have said that it is the last line for 3.10 and 3.11. By CPython's schedule 3.10 ended in October 2026; 3.11 gets security fixes until October 2027, so ending it now is a choice, and the notes should say so. pip gives a user of an old Python the last version whose requires-python admits it, so old releases are not yanked.\n\n1. `requires-python = \">=3.12\"` in all 12 packages under packages/ in ONE pull request. Tracker (0.13.0) and social (0.1.0) have versions of their own and need their own bump. The tracker's classifiers name 3.10 to 3.13.\n2. Settings: ruff target-version \"py310\" (root and packages) and mypy python_version \"3.10\". The mypy ratchet may only go down: errors that 3.12 brings are fixed, the baseline is not raised.\n3. CI: pull requests run on python:3.11-bookworm, and should run on the new minimum, 3.12. 32 image references across .woodpecker and scripts, three python-version lines in release.yml, the nightly matrix, CHECKED_PYTHONS and the wheel tags in scripts/lib/ci_constraints.py, scripts/lib/ci_cache.py, and python3.11 in scripts/release-check. Versions held back for 3.11 (networkx) can then rise.\n4. Code that exists only for 3.10 and 3.11: the tomli fallbacks and the three `tomli; python_version < \"3.11\"` requirements, their tests (tests/test_stdlib_version_guarded_imports.py among them), and the skips for Python below 3.12.\n5. Documents: README, spec, CONTRIBUTING, GOVERNANCE, docs/INTEL_MAC.md (builds on 3.11), CHANGELOG under a breaking-change heading.\n\nNEEDS THE OWNER, so not in the same pull request: AGENTS.md (\"Python 3.10+\"), and scripts/homelab/** (hglab/runner.py and execrun.py default to the 3.11 image; the runners' saved image and package cache are 3.11 too). The homelab runners and pull-request CI should change at the same time, or the two test different Pythons.\n\nNOT PART OF THIS: rewriting code in 3.12 syntax. It would hide the change that matters and make a revert hard.\nMUST NOT CHANGE: what hypergumbo says about users' code written for 3.10 or 3.11; that is the item on SUPPORTED_PYTHONS, which comes first.\n\nCLOSE WHEN: points 1 to 5 are merged, a pip dry run with --python-version 3.11 against the published index still picks the last 12.x and with 3.12 picks 13.0, and the two owner-approved changes are merged or ruled out."  # b30c
+    fields: {}  # b30c

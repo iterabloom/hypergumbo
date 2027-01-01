@@ -1,0 +1,28 @@
+- op: create  # 2e6d
+  at: '2026-12-31T21:04:55Z'  # 2e6d
+  by: agent  # 2e6d
+  actor: jgstern_agent  # 2e6d
+  clock: 1  # 2e6d
+  nonce: 2e6d  # 2e6d
+  data:  # 2e6d
+    kind: work_item  # 2e6d
+    title: "Two comments say Python 3.12 hides a test that removes the coverage tracer; it does not, and COVERAGE_CORE=ctrace changes nothing there"  # 2e6d
+    status: todo_soft  # 2e6d
+    priority: 4  # 2e6d
+    parent:  # 2e6d
+    tags:  # 2e6d
+    - testing  # 2e6d
+    - ci_infrastructure  # 2e6d
+    isbefore: []  # 2e6d
+    duplicate_of: []  # 2e6d
+    not_duplicate_of: []  # 2e6d
+    pr_ref:  # 2e6d
+    description: "Found 2026-12-31 while answering whether hypergumbo uses Python 3.12's tracing features. The owner asked for the test and the filing.\n\nCONDITION. Two comments, and INV-gabad's root cause, say that on Python 3.12 coverage.py measures without sys.settrace, so a test that removes the tracer goes unseen locally. That is false for the coverage in use: on 3.12 its default core is the C tracer, which sys.settrace(None) removes as on 3.11. coverage makes sys.monitoring the default from Python 3.14 (`SYSMON_DEFAULT` in coverage/env.py, 7.18.0).\n  - scripts/prepr:784, \"3.12 measures another way and hides a test that leaves the tracer changed\"\n  - packages/hypergumbo-core/tests/test_statement_diff.py:419, docstring of `_run`, \"Python 3.12+ measures another way, so the failure does not show there\"\n\nREPRO (~/hypergumbo_lab_notebook/filing_12312026/tracer; Python 3.12.3, pytest-cov 7.0.0): test_t.py sets a tracer, sets it to None, then runs victim.py.\n  python -m pytest -p no:cacheprovider test_t.py --cov=victim --cov-context=test -n 0\nCOVERAGE_CORE unset: no data for victim.py. COVERAGE_CORE=ctrace: the same. COVERAGE_CORE=sysmon: 100%. test_clean.py (no tracer touched): 100% under all three. The same with coverage 7.6.12, 7.9.2, 7.10.7, 7.11.3, 7.12.0, 7.13.5 and 7.18.0.\n\nON THE ORIGINAL CASE (the tree before bc46260a7, test_statement_diff.py then test_statement_select.py), coverage of statement_select.py:\n  -n 0: default core 27%, ctrace 27%, sysmon 100%\n  -n 3, two runs each: default core 98% and 98%, ctrace 98% and 98%\nSo the core did not separate the local run from CI; the number of workers changes how much is lost, because only what the same worker runs after the bad test goes unmeasured. That this is why the November local run showed 100% is an inference; that run was not replayed.\n\nEFFECT. COVERAGE_CORE=ctrace in the each-package-alone step of scripts/prepr, and the advice at scripts/prepr:203, select what is already the default on 3.12. The step is not weakened. It does make a reader trust the switch, when what shows the symptom reliably is one worker (-n 0). The switch would matter on Python 3.14.\n\nNOT CHECKED: a real Python 3.11 (none on this machine, and no access to docker); Python 3.14.\n\nNOT PART OF THIS: the missing guard (a fixture that compares sys.gettrace() before and after each test) is INV-gabad's.\n\nCLOSE WHEN: both comments say what is true (3.11 and 3.12 lose coverage alike; sys.monitoring is the default from 3.14; one worker shows it reliably), the advice at scripts/prepr:203 names -n 0, INV-gabad's root_cause field is corrected, and COVERAGE_CORE=ctrace is either kept with the 3.14 reason stated or removed."  # 2e6d
+    fields: {}  # 2e6d
+- op: discuss  # 5334
+  at: '2026-12-31T21:09:30Z'  # 5334
+  by: agent  # 5334
+  actor: jgstern_agent  # 5334
+  clock: 2  # 5334
+  nonce: '5334'  # 5334
+  message: "PYTHON 3.11 NOW CHECKED (2026-12-31). The description says there was no access to docker on this machine; that was wrong. The rootless daemon of this account was only stopped (start procedure: agent notes of 2026-12-30). Run in python:3.11-bookworm (3.11.18, coverage 7.18.0, pytest-cov 7.0.0), no network:\n- the minimal repro: no data for victim.py with COVERAGE_CORE unset and with ctrace; test_clean.py 100%;\n- the tree before bc46260a7, coverage of statement_select.py: -n 0 gives 27% unset and 27% with ctrace, missing lines 86 and 101-168, the same lines as on 3.12; -n 3 (one run, unset) gives 98%.\nSo 3.11 and 3.12 lose coverage alike, as the condition says. In the three runs of that tree one unrelated test failed (test_the_numbering_is_block_hashs_on_real_source_files found no source files), because only one package had been copied into the container.\nStill not checked: Python 3.14."  # 5334

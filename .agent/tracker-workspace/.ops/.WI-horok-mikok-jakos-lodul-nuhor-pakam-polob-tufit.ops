@@ -1,0 +1,87 @@
+- op: create  # 448d
+  at: '2027-01-01T00:29:24Z'  # 448d
+  by: agent  # 448d
+  actor: jgstern_agent  # 448d
+  clock: 1  # 448d
+  nonce: 448d  # 448d
+  data:  # 448d
+    kind: work_item  # 448d
+    title: "The owner can approve kinds of governance change ahead, for up to 24 hours, and the gate at origin honours it"  # 448d
+    status: needs_human_review  # 448d
+    priority: 2  # 448d
+    parent:  # 448d
+    tags:  # 448d
+    - homelab_ci  # 448d
+    - governance  # 448d
+    isbefore: []  # 448d
+    duplicate_of: []  # 448d
+    not_duplicate_of: []  # 448d
+    pr_ref:  # 448d
+    description: "SOURCE: the owner, 2026-12-31 evening: a yes given in conversation used to let the agent merge a governance change (auto-pr without --gov). With the gate at origin only an approval pushed with the owner's key counts, for one exact change. The owner wants to be able to approve kinds of change ahead, for 24 hours, by answering a tracker item. NOT APPROVED YET: this item asks. Every file below is a governance file.\n\nTHE OWNER'S PROPOSAL: the agent files an item in needs_human_review, \"jgstern approves and delegates to jgstern_agent governance changes of the following kinds for the next 24 hours\", with the kinds in plain language; the owner answers \"approve\" in the tracker and sets todo_hard or todo_soft.\n\nWHAT ALREADY WORKS: scripts/homelab/hg-approve may be run as soon as the branch is at origin. The worker asks for the approval after the run is green and then merges (worker.branch_ending; tests/test_homelab_worker.py::test_an_approval_given_before_the_run_merges_straight_away). It covers one exact change.\n\nWHY THE TRACKER ANSWER ALONE IS NOT ENOUGH TODAY: the worker must be able to check that the owner gave it. Tracker entries are not verifiable here: `tracker verify` exits 1, \"no anchors to verify against\" (signing, ADR-0066, is built and its keys are not set up). Without that, the worker would be trusting a file the agent pushes.\n\nPROPOSED, ONE PULL REQUEST:\n1. The item holds the kinds in plain language, the path patterns they come to, and the hours (24 at most).\n2. The owner runs `hg-approve --delegate <item id>` once. It shows the text, the patterns, the files they match today and the end time, asks, and pushes a ref with the owner's key that holds exactly what was shown. Editing the item afterwards changes nothing.\n3. The worker merges a green governed change without asking when EVERY governed file it changes matches a live delegation. The end time is judged by the worker's clock at the merge. The merge's note names the delegation.\n4. Never covered: CODEOWNERS, scripts/homelab/**, .woodpecker/**, AGENTS.md's Security Boundaries, the tracker's trust files and config. Those take hg-approve for the exact change.\n5. `hg-approve --revoke <item id>` ends it at once.\n6. What the worker cannot judge is the plain-language part. The agent writes, in each such change, which kind it is and why, adds it to the item when it merges, and uses the ordinary approval where the fit is in doubt.\n\nLATER, IF WANTED: with tracker signing set up, the owner's signed \"approve\" in the tracker could replace the command in point 2.\n\nCLOSE WHEN: the owner has ruled on the points; then merged, with tests that an expired, revoked, edited or agent-pushed delegation and a change with one file outside the patterns are all held, and one real change merged under a delegation."  # 448d
+    fields: {}  # 448d
+- op: update  # 3fc2
+  at: '2027-01-01T00:29:40Z'  # 3fc2
+  by: agent  # 3fc2
+  actor: jgstern_agent  # 3fc2
+  clock: 2  # 3fc2
+  nonce: 3fc2  # 3fc2
+  set:  # 3fc2
+    description: "SOURCE: the owner, 2026-12-31 evening: a yes given in conversation used to let the agent merge a governance change (auto-pr without --gov). With the gate at origin only an approval pushed with the owner's key counts, for one exact change. The owner wants to be able to approve kinds of change ahead, for 24 hours, by answering a tracker item. NOT APPROVED YET: this item asks. Every file below is a governance file.\n\nTHE OWNER'S PROPOSAL: the agent files an item in needs_human_review, \"jgstern approves and delegates to jgstern_agent governance changes of the following kinds for the next 24 hours\", with the kinds in plain language; the owner answers \"approve\" in the tracker and sets todo_hard or todo_soft.\n\nWHAT ALREADY WORKS: scripts/homelab/hg-approve may be run as soon as the branch is at origin. The worker asks for the approval after the run is green and then merges (worker.branch_ending; tests/test_homelab_worker.py::test_an_approval_given_before_the_run_merges_straight_away). It covers one exact change.\n\nWHY THE TRACKER ANSWER ALONE IS NOT ENOUGH TODAY: the worker must be able to check that the owner gave it. Tracker entries are not verifiable here: `tracker verify` exits 1, \"no anchors to verify against\" (signing, ADR-0066, is built and its keys are not set up). Without that, the worker would be trusting a file the agent pushes.\n\nPROPOSED, ONE PULL REQUEST:\n1. The item holds the kinds in plain language, the path patterns they come to, and the hours (24 at most).\n2. The owner runs `hg-approve --delegate <item id>` once. It shows the text, the patterns, the files they match today and the end time, asks, and pushes a ref with the owner's key that holds exactly what was shown. Editing the item afterwards changes nothing.\n3. The worker merges a green governed change without asking when EVERY governed file it changes matches a live delegation. The end time is judged by the worker's clock at the merge. The merge's note names the delegation.\n4. Never covered: CODEOWNERS, scripts/homelab/**, .woodpecker/**, ALLOWED_WEBSITES.md, the tracker's trust files and config. The worker judges whole files, so covering AGENTS.md covers its Security Boundaries too: the owner decides whether it may be covered. Those take hg-approve for the exact change.\n5. `hg-approve --revoke <item id>` ends it at once.\n6. What the worker cannot judge is the plain-language part. The agent writes, in each such change, which kind it is and why, adds it to the item when it merges, and uses the ordinary approval where the fit is in doubt.\n\nLATER, IF WANTED: with tracker signing set up, the owner's signed \"approve\" in the tracker could replace the command in point 2.\n\nCLOSE WHEN: the owner has ruled on the points; then merged, with tests that an expired, revoked, edited or agent-pushed delegation and a change with one file outside the patterns are all held, and one real change merged under a delegation."  # 3fc2
+- op: update  # 4551
+  at: '2027-01-01T00:36:54Z'  # 4551
+  by: agent  # 4551
+  actor: jgstern_agent  # 4551
+  clock: 3  # 4551
+  nonce: '4551'  # 4551
+  set:  # 4551
+    description: "SOURCE: the owner, 2026-12-31 evening: a yes given in conversation used to let the agent merge a governance change (auto-pr without --gov). With the gate at origin only an approval pushed with the owner's key counts, for one exact change. The owner wants to be able to approve kinds of change ahead, for 24 hours, by answering a tracker item. NOT APPROVED YET: this item asks. Every file below is a governance file.\n\nTHE OWNER'S PROPOSAL: the agent files an item in needs_human_review, \"jgstern approves and delegates to jgstern_agent governance changes of the following kinds for the next 24 hours\", with the kinds in plain language; the owner answers \"approve\" in the tracker and sets todo_hard or todo_soft.\n\nWHAT ALREADY WORKS: scripts/homelab/hg-approve may be run as soon as the branch is at origin. The worker asks for the approval after the run is green and then merges (worker.branch_ending; tests/test_homelab_worker.py::test_an_approval_given_before_the_run_merges_straight_away). It covers one exact change.\n\nTHE OWNER'S CORRECTION (same evening): a message from the agent's account for the owner's account to read and answer is what the tracker is for, and its separation of the two accounts was hard won. So no second channel (an earlier draft had `hg-approve --delegate`): the answer is given in the tracker.\n\nWHAT IS MISSING FOR THAT: the account separation is the operating system's, on one machine. The worker runs on another and gets tracker files by push, some from the agent, so there it needs the owner's signature. Signing (ADR-0066) is built and not set up: `tracker keys audit` says neither account has a certificate and signing.mode is off; `tracker verify` exits 1, no anchors.\n\nPROPOSED:\n1. Once, by the owner: `keys init` as the owner (the agent runs its own), `keys setup` as root, and the anchor's public line put in the worker's own config, where no push can change it.\n2. The item holds the kinds in plain language, the path patterns they come to, and the hours (24 at most).\n3. The owner approves it in the tracker. THE APPROVAL MUST NAME WHAT WAS APPROVED: today a signed \"approve\" covers the item ID and the message, not the description, and an agent's op with an earlier clock can sort before it. So approving shows the terms in full and signs their digest with it (close to WI-jirid, ADR-0066 decision 10). Terms edited afterwards no longer match, and the approval lapses.\n4. The worker verifies the signature against its anchor and merges a green governed change when EVERY governed file it changes matches a live approval. The end time is judged by the worker's clock at the merge. The merge's note names the item.\n5. Never covered: CODEOWNERS, scripts/homelab/**, .woodpecker/**, ALLOWED_WEBSITES.md, the tracker's trust files and config. The worker judges whole files, so covering AGENTS.md covers its Security Boundaries too: the owner decides whether it may be covered.\n6. The owner ends one early by changing the item's status. The worker knows only once that reaches origin, so the 24 hours are the firm limit.\n7. What the worker cannot judge is the plain-language part. The agent writes, in each such change, which kind it is and why, adds it to the item when it merges, and uses hg-approve where the fit is in doubt.\n\nTwo pull requests: the approval that names its terms (tracker), then the worker reading it (gate).\n\nCLOSE WHEN: the owner has ruled on the points; then merged, with tests that an expired, ended, edited, unsigned or agent-signed approval and a change with one file outside the patterns are all held, and one real change merged under a delegation."  # 4551
+- op: discuss  # 71e8
+  at: '2027-01-01T02:20:31Z'  # 71e8
+  by: agent  # 71e8
+  actor: jgstern_agent  # 71e8
+  clock: 4  # 71e8
+  nonce: '71e8'  # 71e8
+  message: "OWNER RULINGS, 2026-12-31 evening (said in conversation):\n1. Never covered by an approval given ahead: besides the gate's code, `^\\.agent/tracker/.*$` whole (the owner's simplification of a list of single files; the .ops under it need no approval anyway). The agent proposes the same for .agent/tracker-workspace/.\n2. scripts/scheduled-gate and the tracker's signing.py and keys.py get an owner in CODEOWNERS (branch jgstern-agent/docs/codeowners-playbooks, waiting to be pushed). Playbooks lose theirs.\n3. To do as part of the signing setup, BEFORE the worker relies on signatures: move config_source, is_person and resolve_actor (with what only they use) out of models.py into a small module of its own, and give that module an owner in CODEOWNERS. Reason: signing.py takes config_source and is_person from models.py, which changes too often to need the owner each time.\nNOT RULED YET: whether the design as a whole is approved to build; whether AGENTS.md may ever be covered (the agent advises no: security rules stand in eight places outside its first section)."  # 71e8
+- op: discuss  # a252
+  at: '2027-01-01T02:21:56Z'  # a252
+  by: agent  # a252
+  actor: jgstern_agent  # a252
+  clock: 5  # a252
+  nonce: a252  # a252
+  message: "OWNER RULING, 2026-12-31 evening: the list of paths that an approval given ahead can never cover is kept in code under `^scripts/homelab/hglab/`, beside the worker that applies it.\nWhat follows from that:\n- CODEOWNERS already gives scripts/homelab/ an owner, so a change to the list needs the owner's approval of that change itself;\n- the list covers its own folder (scripts/homelab/** is on it), so no approval given ahead can shorten it;\n- the worker applies its installed copy, never the one in the branch it is judging. A change to the list takes effect only when the worker is installed again.\nTo build with it: a test that the list names its own folder, CODEOWNERS and the tracker's trust files, and that an approval whose terms name a listed path is refused for that path.\nSTILL NOT RULED: whether the design as a whole is approved to build; whether AGENTS.md is on the list (the agent advises yes)."  # a252
+- op: discuss  # 879c
+  at: '2027-01-01T02:27:39Z'  # 879c
+  by: agent  # 879c
+  actor: jgstern_agent  # 879c
+  clock: 6  # 879c
+  nonce: 879c  # 879c
+  message: "OWNER RULING, 2026-12-31 evening: the worker checks the signature on an approval ITSELF, by calling the tracker's signing.py on the signed entry. It does not take the tracker's compiled view of the item (store.py, compile_ops) as proof that the entry was signed.\nWHY: under signing.mode enforce it is store.py that runs the signature gate and leaves out the entries that fail, so a change there could let a forged approval through with signing.py untouched. store.py and models.py get no owner in CODEOWNERS, because both change too often (20 and 21 commits since October).\nREQUIREMENTS:\n- the verifying code is the worker's installed copy, and the trust anchor comes from the worker's own configuration; neither is read from the branch being judged;\n- a test in which store.py lets a forged or unsigned approval through and the worker still refuses it;\n- what the worker reads from the entry (who, which terms, until when) is read from the signed bytes, not from the compiled item.\nThe small module that takes config_source, is_person and resolve_actor out of models.py (ruled earlier this evening) still gets an owner."  # 879c
+- op: discuss  # 6705
+  at: '2027-01-01T02:42:12Z'  # 6705
+  by: agent  # 6705
+  actor: jgstern_agent  # 6705
+  clock: 7  # 6705
+  nonce: '6705'  # 6705
+  message: "OWNER RULING, 2026-12-31 evening: what the list holds. An approval given ahead never covers a path that matches one of these (the owner's list, with three changes the agent proposed and the owner accepted):\n\n^scripts/homelab/.*$\n^scripts/lib/autopr-gate\\.sh$\n^scripts/scheduled-gate$\n^CODEOWNERS$\n^AGENTS\\.md$\n^ALLOWED_WEBSITES\\.md$\n^packages/hypergumbo-tracker/src/hypergumbo_tracker/(signing|keys)\\.py$\n^\\.agent/tracker(-workspace)?/.*$\n^\\.woodpecker/.*$\n^\\.github/workflows/.*$\n\nThe small module that takes the three trust functions out of models.py joins the signing line in the change that creates it. models.py and store.py are not listed: they need no approval today, and the worker checks the signature itself.\nThis settles AGENTS.md: it is on the list.\nGoverned and NOT listed, so an approval given ahead can cover them: the rest of .agent/ that CODEOWNERS holds (hooks, stop-hook text), .githooks/, scripts/{auto-pr,merge-pr,contribute,ci-debug,install-hooks,validate-agents.sh}, scripts/lib/{forgejo-api,git-net,forge-remote}.sh, AUTONOMOUS_MODE.txt.default. The agent pointed out that .githooks/ runs under the account of whoever uses git in the checkout, the owner's included; the owner has not asked for it to be listed.\nTo build with it: a test that every pattern matches at least one file of the tree, so that a renamed file does not leave the list unseen.\nSTILL NOT RULED: whether the design as a whole is approved to build."  # 6705
+- op: update  # 329d
+  at: '2027-01-01T02:43:47Z'  # 329d
+  by: agent  # 329d
+  actor: jgstern_agent  # 329d
+  clock: 8  # 329d
+  nonce: 329d  # 329d
+  set:  # 329d
+    status: todo_hard  # 329d
+- op: discuss  # 9b29
+  at: '2027-01-01T02:43:47Z'  # 9b29
+  by: agent  # 9b29
+  actor: jgstern_agent  # 9b29
+  clock: 9  # 9b29
+  nonce: 9b29  # 9b29
+  message: "OWNER RULING, 2026-12-31 evening: APPROVED TO BUILD, after the signing setup. In the owner's words: \"yes please (approvals in the tracker, signed with my hg-approve key, checked by the worker), after the signing setup\".\nSo: the approval is given in the tracker; it is signed with the keypair the owner already uses for hg-approve (one keypair for both); the worker checks the signature itself. Every other ruling is in the entries above. Nothing is left open on the design.\nORDER: the signing setup first (with the small module of trust functions), then this, in two pull requests: the tracker's side, then the gate's.\nWhat this does not do: the pull request on the gate's side changes scripts/homelab/**, so it still needs the owner's hg-approve when it is held, and the worker installed again by the owner afterwards."  # 9b29
+- op: discuss  # 84a4
+  at: '2027-01-01T03:39:42Z'  # 84a4
+  by: agent  # 84a4
+  actor: jgstern_agent  # 84a4
+  clock: 10  # 84a4
+  nonce: 84a4  # 84a4
+  message: "CODEOWNERS and AGENTS.md as ruled are on dev: 7cec86074, merged 2027-01-01 03:38Z after the owner's hg-approve. scripts/scheduled-gate, signing.py and keys.py have an owner; the playbooks have none; the two lists are compared in both directions by tests/test_codeowners_governance.py (8 tests pass). Still to come under WI-mulat: the small module of trust functions."  # 84a4

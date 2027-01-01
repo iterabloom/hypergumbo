@@ -1,0 +1,22 @@
+- op: create  # 02ac
+  at: '2026-12-31T21:19:12Z'  # 02ac
+  by: agent  # 02ac
+  actor: jgstern_agent  # 02ac
+  clock: 1  # 02ac
+  nonce: 02ac  # 02ac
+  data:  # 02ac
+    kind: work_item  # 02ac
+    title: "Move to tree-sitter 0.27, the first with wheels for Python 3.15, once 3.10 is no longer supported"  # 02ac
+    status: todo_soft  # 02ac
+    priority: 3  # 02ac
+    parent:  # 02ac
+    tags:  # 02ac
+    - python_versions  # 02ac
+    - dependencies  # 02ac
+    isbefore:  # 02ac
+    - WI-falop-gazok-nuhad-lutik-puhas-nusat-huzin-lupis  # 02ac
+    duplicate_of: []  # 02ac
+    not_duplicate_of: []  # 02ac
+    pr_ref:  # 02ac
+    description: "WHAT. Move hypergumbo-core from `tree-sitter~=0.25.2` to 0.27. Part of the plan of 2026-12-31 for Python 3.12-3.15. Evidence: ~/hypergumbo_lab_notebook/filing_12312026/py_versions/README.md.\n\nWHY. 0.25.2, 0.26.0 and 0.26.1 have no wheel for Python 3.15; 0.27.0 has. 0.27.0 needs Python 3.11 or newer, so it cannot be taken while 3.10 is supported. Not proposed: one tree-sitter version for 3.15 and another for the rest, by environment marker, because the same repository could then give different maps on different Pythons.\n\nKNOWN. On Python 3.12 with 0.27.0, all 46 installed tree_sitter_* packages load and parse one byte. A DeprecationWarning says the int argument to Language is deprecated.\nNOT KNOWN: whether the trees are the same, whether the Query and QueryCursor calls in src still work as they do now, and tree-sitter-language-pack and the grammars built by scripts/build-source-grammars under 0.27.\n\n1. Move the requirement and .ci/constraints.txt.\n2. Compare the trees of 0.25.2 and 0.27.0 over a corpus with every supported language in it, as was done for WI-vomij (5,951 files, node by node). Explain or fix each difference.\n3. Compare the time and peak memory of a survey before and after on one large tree.\n4. Replace the deprecated int argument where our own code passes it; list the grammar packages that still do.\n\nCLOSE WHEN: the requirement is 0.27, the tree comparison is recorded here with no unexplained difference, and the full suite and the nightly legs pass."  # 02ac
+    fields: {}  # 02ac

@@ -1,0 +1,41 @@
+- op: create  # 3806
+  at: '2026-12-31T19:56:26Z'  # 3806
+  by: agent  # 3806
+  actor: jgstern_agent  # 3806
+  clock: 1  # 3806
+  nonce: '3806'  # 3806
+  data:  # 3806
+    kind: work_item  # 3806
+    title: "pip install hypergumbo fails without a C compiler, and altogether on Linux ARM, Alpine, Intel Macs"  # 3806
+    status: todo_hard  # 3806
+    priority: 1  # 3806
+    parent:  # 3806
+    tags: []  # 3806
+    isbefore: []  # 3806
+    duplicate_of: []  # 3806
+    not_duplicate_of: []  # 3806
+    pr_ref:  # 3806
+    description: "REPRO (2026-12-31, script and results in ~/hypergumbo_lab_notebook/wheel_coverage_12312026): `pip install --dry-run --only-binary :all: --platform P --python-version 3.12` with the runtime dependencies of core, common, extended1 and mainstream finds no match on any of six platforms. tree-sitter-dockerfile 0.2.0 has wheels for Linux x86_64 and macOS arm64 only and no source archive, so on Linux ARM, Alpine, Intel Macs and Windows pip cannot install hypergumbo 12.0.0 at all. tree-sitter-cmake and tree-sitter-graphql have no Linux wheel, so on Linux pip compiles them.\n\nMECHANISM: three grammars are taken from packages with few wheels, although tree-sitter-language-pack, already a dependency, holds them with wheels for all six.\n\nFIX, built and unpushed: jgstern-agent/fix/install-without-a-compiler e86b27ec0. Trees identical on 5,951 files (1.85 million nodes). After it, pip resolves on Linux x86_64 and ARM, Alpine, macOS on both processors and Windows.\n\nNOT SHOWN: a real install on any of those platforms (this is pip's own resolution); wheels of the tracker (proquint, pure Python source) and of the social package (cryptography on an Intel Mac).\n\nCLOSE WHEN: the fix is merged, and `pip install` of the built wheels with --only-binary for everything but proquint succeeds in a clean Linux environment without a compiler. The README's Intel Mac note and docs/INTEL_MAC.md then need the owner's word."  # 3806
+    fields: {}  # 3806
+- op: discuss  # 30c8
+  at: '2026-12-31T20:07:28Z'  # 30c8
+  by: agent  # 30c8
+  actor: jgstern_agent  # 30c8
+  clock: 2  # 30c8
+  nonce: 30c8  # 30c8
+  message: "Real install, 2026-12-31, Linux x86_64, Python 3.12, empty venv, no compiler on PATH: `pip install --only-binary :all:` of the five wheels built from e86b27ec0 exits 0 in 5.9 s; the installed `hypergumbo survey` gives the Dockerfile, CMake and GraphQL nodes of a three-file sample. The same command for the published hypergumbo==12.0.0 (dry run) exits 1: no match for tree-sitter-graphql. Merge is what is left of the close condition. Not run on ARM, Alpine or macOS."  # 30c8
+- op: update  # e750
+  at: '2026-12-31T22:49:51Z'  # e750
+  by: agent  # e750
+  actor: jgstern_agent  # e750
+  clock: 3  # e750
+  nonce: e750  # e750
+  set:  # e750
+    status: done  # e750
+- op: discuss  # 1270
+  at: '2026-12-31T22:49:51Z'  # 1270
+  by: agent  # 1270
+  actor: jgstern_agent  # 1270
+  clock: 4  # 1270
+  nonce: '1270'  # 1270
+  message: "Merged: dev is 7cd5ec92b (e86b27ec0 plus its test manifest). Shown: `pip install --only-binary :all:` of the wheels built from e86b27ec0 in an empty venv with no compiler on PATH exits 0 (Linux x86_64, Python 3.12) and the installed tool surveys Dockerfile, CMake and GraphQL files; hypergumbo==12.0.0 fails the same way of installing. pip's resolver finds every package for Linux ARM, Alpine, macOS on both processors and Windows.\nNOT ASSERTED: a real install on any system but Linux x86_64; the published package, which changes with the next release; the tracker's and the social package's wheels.\nRESIDUAL: WI-mibiv-kotos-hitor-lomin-hipik-binur-jukur-zuhak (the Intel Mac note, after a release); WI-pamod (Windows: the tool does not start there)."  # 1270

@@ -1,0 +1,21 @@
+- op: create  # c7c2
+  at: '2026-12-31T21:19:01Z'  # c7c2
+  by: agent  # c7c2
+  actor: jgstern_agent  # c7c2
+  clock: 1  # c7c2
+  nonce: c7c2  # c7c2
+  data:  # c7c2
+    kind: work_item  # c7c2
+    title: "Support running on Python 3.15 (13.x): nightly leg, encodings named, lazy imports read, surveys compared with 3.14"  # c7c2
+    status: todo_soft  # c7c2
+    priority: 3  # c7c2
+    parent:  # c7c2
+    tags:  # c7c2
+    - python_versions  # c7c2
+    - ci_infrastructure  # c7c2
+    isbefore: []  # c7c2
+    duplicate_of: []  # c7c2
+    not_duplicate_of: []  # c7c2
+    pr_ref:  # c7c2
+    description: "WHAT. Support Python 3.15 as a Python hypergumbo runs on, so that the supported range is 3.12-3.15. Part of the plan of 2026-12-31 (owner: \"trackerize the plan, targeting python 3.12-3.15\"). Evidence: ~/hypergumbo_lab_notebook/filing_12312026/py_versions/README.md.\n\nWHY IT COMES LAST. tree-sitter 0.27.0 is the only release with a wheel for 3.15, and it needs Python 3.11 or newer, so 3.15 waits for the end of 3.10 and for the tree-sitter move. The other direct dependencies have Linux x86_64 wheels for 3.15, except proquint (pure Python source) and tree-sitter-cmake and tree-sitter-graphql, which lack Linux wheels on 3.12 too (WI-vomij replaces them). Not checked for 3.15: other platforms, the optional extras (embeddings).\n\n1. A 3.15 leg in .woodpecker/nightly.yml, and 3.15 in the runtime list of python_stdlib_versions.py, with the windows for modules that joined or left the standard library.\n2. Text files opened with no encoding. 3.15 reads and writes UTF-8 by default (PEP 686); earlier versions use the locale's encoding. A grep finds such calls in core (safety_zones.py write_text, sketch.py read_text, selection_index.py, gitleaks.py) and 41 `text=True` subprocess lines with no encoding on the line. Name the encoding, so that all four versions do the same.\n3. New syntax: explicit lazy imports (PEP 810) and unpacking in comprehensions. The analyzer reads Python with the running interpreter's ast.parse, so on 3.15 these parse; check that a lazy import gives the same import edges as a plain one, and that calls inside an unpacked comprehension keep their edges.\n4. Compare surveys of the same trees on 3.14 and 3.15: node ids, stable ids, hashes and edges equal, or each difference explained. A green suite does not show a shifted id.\n5. Classifiers, README, spec and CONTRIBUTING name 3.15.\n\nCLOSE WHEN: the nightly 3.15 leg has passed on three nights running, points 2 to 4 are done with the comparison recorded here, and the documents name 3.12-3.15."  # c7c2
+    fields: {}  # c7c2

@@ -20,3 +20,18 @@
     pr_ref:  # 66e8
     description: "REPRO (2026-12-30, dev f1644bc57): `link_http` on a tree whose client file holds\n\n    fetch(`/api/plumbuses/${id}/schleem`, {\n        method: 'POST'\n    })\n\nwith a GET route and a POST route on `/api/plumbuses/{id}/schleem`: the one edge goes to the GET handler, `http_method: \"GET\"`, confidence 0.8. No edge reaches the POST handler.\n\nMECHANISM (read in `linkers/http.py`, `_scan_javascript_file`): three branches scan `fetch`.\n1. A template-literal URL (`JS_FETCH_TEMPLATE_PATTERN`): the call is given `GET`, and what follows the URL is not read.\n2. A quoted URL with options (`JS_FETCH_METHOD_PATTERN`): the method is read by a pattern whose options part is `\\{[^}]*method`, so it stops at the first `}`. `{body: JSON.stringify({a: 1}), method: 'POST'}` does not match it and falls to branch 3.\n3. A quoted or variable URL (`JS_FETCH_PATTERN`): `GET`, options not read. So `fetch(url, {method: 'POST'})` with the URL in a variable is a `GET` too.\nIn every one of these the call is ASSERTED to be a GET: a verb is stated that the source does not state.\n\nEXTENT: every `fetch` whose URL is a template literal or a variable and whose options name a method; every quoted-URL `fetch` with a nested object before `method:`; and every `fetch` whose options are a variable, a spread or a non-literal method, which is a GET by assertion today. Not counted on any repository. Not checked: axios (the method is in the call's name), `new Request(..)`, the Python, Go, Ruby and Java scanners.\n\nSOURCE: the review of 2026-12-30 kept in the owner's notebook, whose acceptance is that the regression test asserts both that POST is linked and that GET is not.\n\nCLOSE WHEN: the repro's edge goes to the POST handler and none to the GET handler; the templated GET with no options still goes to the GET handler; a `fetch` whose options do not state the method as a literal asserts no verb (it is linked only when one route has its path, or not at all)."  # 66e8
     fields: {}  # 66e8
+- op: update  # 6268
+  at: '2027-01-01T02:21:35Z'  # 6268
+  by: agent  # 6268
+  actor: jgstern_agent  # 6268
+  clock: 2  # 6268
+  nonce: '6268'  # 6268
+  set:  # 6268
+    status: done  # 6268
+- op: discuss  # 059e
+  at: '2027-01-01T02:21:35Z'  # 059e
+  by: agent  # 059e
+  actor: jgstern_agent  # 059e
+  clock: 3  # 059e
+  nonce: 059e  # 059e
+  message: "Fixed by bcd52a84d and ee2ab93b1, merged to dev 4d452be85. Re-run on that dev (an Express app with GET and POST on /api/plumbuses/:id/schleem and one PUT route, `hypergumbo run`, exit 0):\n- the filed repro, a template-literal URL with method 'POST': one edge, to the POST handler (0.9), none to the GET handler;\n- the same URL with no options: the GET handler (0.9);\n- a quoted URL with a nested object before `method: 'POST'`: the POST handler (0.9);\n- fetch(url, options), options a parameter: no edge where two routes have the path; where one route has it, that one, marked ANY at 0.65, no verb asserted.\nNOT ASSERTED: `new Request(..)`; the Go, Ruby and Java scanners; a spread or computed method beyond what the linker's own tests hold.\nRESIDUAL: none filed."  # 059e

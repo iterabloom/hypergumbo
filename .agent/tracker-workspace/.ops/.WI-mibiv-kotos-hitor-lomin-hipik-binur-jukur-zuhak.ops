@@ -1,0 +1,20 @@
+- op: create  # c1e6
+  at: '2026-12-31T22:49:43Z'  # c1e6
+  by: agent  # c1e6
+  actor: jgstern_agent  # c1e6
+  clock: 1  # c1e6
+  nonce: c1e6  # c1e6
+  data:  # c1e6
+    kind: work_item  # c1e6
+    title: "Remove the README's Intel Mac note and docs/INTEL_MAC.md once a release has the install fix"  # c1e6
+    status: todo_hard  # c1e6
+    priority: 3  # c1e6
+    parent:  # c1e6
+    tags:  # c1e6
+    - docs  # c1e6
+    isbefore: []  # c1e6
+    duplicate_of: []  # c1e6
+    not_duplicate_of: []  # c1e6
+    pr_ref:  # c1e6
+    description: "SOURCE: the owner, 2026-12-31: yes to removing both once the install fix is released, not before.\n\nWHAT: the README's note \"Intel Mac users: Some tree-sitter packages lack x86_64 wheels\", and docs/INTEL_MAC.md with every link to it. The cause was tree-sitter-dockerfile, tree-sitter-cmake and tree-sitter-graphql; the fix is on dev at 7cd5ec92b.\n\nWAITS ON: the first release after 12.0.0. Until then `pip install hypergumbo` still installs 12.0.0 and the note is true.\n\nFIRST: check on the published release that `pip install --dry-run --only-binary :all: --platform macosx_13_0_x86_64 --python-version 3.12 hypergumbo` resolves. The social package is separate: cryptography 51.0.1 has no Intel Mac wheel.\n\nCLOSE WHEN: a release with the fix is on PyPI, that command resolves for it, and the note, the file and the links to it are gone from dev."  # c1e6
+    fields: {}  # c1e6

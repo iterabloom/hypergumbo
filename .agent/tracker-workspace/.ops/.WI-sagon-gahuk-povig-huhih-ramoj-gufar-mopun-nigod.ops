@@ -1,0 +1,19 @@
+- op: create  # 7f88
+  at: '2026-12-31T19:27:06Z'  # 7f88
+  by: agent  # 7f88
+  actor: jgstern_agent  # 7f88
+  clock: 1  # 7f88
+  nonce: 7f88  # 7f88
+  data:  # 7f88
+    kind: work_item  # 7f88
+    title: "A NestJS global prefix and URI version are not in the route path, so no front-end request links"  # 7f88
+    status: todo_hard  # 7f88
+    priority: 2  # 7f88
+    parent:  # 7f88
+    tags: []  # 7f88
+    isbefore: []  # 7f88
+    duplicate_of: []  # 7f88
+    not_duplicate_of: []  # 7f88
+    pr_ref:  # 7f88
+    description: "REPRO: ~/hypergumbo_lab_notebook/filing_12312026/nestprefix. main.ts calls `app.setGlobalPrefix('api')` and `app.enableVersioning({ defaultVersion: '1', type: VersioningType.URI })`; the controller is `@Controller('orders')`; web/client.ts asks for /api/v1/orders. The route in the survey is GET /orders and the request is linked to nothing. The server answers at /api/v1/orders.\n\nMECHANISM: the nestjs route pattern reads the controller's and the method's decorators only. The prefix, the default version, `version:` on a controller and @Version on a method are not read.\n\nEXTENT: ghostfolio links 0 of 139 client call sites. On a copy with the prefix taken out of the client's URLs (or put into the controllers), 86 to 93 link; that copy is edited, so this is not a result on the real tree. Other frameworks' global prefixes were not checked.\n\nCLOSE WHEN: on the fixture the route is GET /api/v1/orders and load() is linked to OrdersController.list; a prefix that is not a literal leaves the paths as they are."  # 7f88
+    fields: {}  # 7f88

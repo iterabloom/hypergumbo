@@ -1,0 +1,19 @@
+- op: create  # 44a0
+  at: '2026-12-31T19:56:33Z'  # 44a0
+  by: agent  # 44a0
+  actor: jgstern_agent  # 44a0
+  clock: 1  # 44a0
+  nonce: 44a0  # 44a0
+  data:  # 44a0
+    kind: work_item  # 44a0
+    title: "hypergumbo does not start on Windows, and nothing says it is unsupported"  # 44a0
+    status: todo_hard  # 44a0
+    priority: 3  # 44a0
+    parent:  # 44a0
+    tags: []  # 44a0
+    isbefore: []  # 44a0
+    duplicate_of: []  # 44a0
+    not_duplicate_of: []  # 44a0
+    pr_ref:  # 44a0
+    description: "REPRO: `import hypergumbo_core.cli` with the Unix-only modules `resource` and `fcntl` absent (as on Windows) raises ModuleNotFoundError; simulated on Linux with sys.modules, not run on Windows.\n\nMECHANISM: cli.py and commands/survey.py import `resource` at the top; selection_index.py, cycle_log.py and cycle_mentions.py import `fcntl`.\n\nEXTENT: top-level imports of core and the three language packages, by grep; what else would fail on Windows (os.fork, /proc) was not checked. The README and the package classifiers do not say which systems are supported; the tracker's classifiers say POSIX.\n\nCLOSE WHEN: the owner has decided, and either the README and classifiers name the supported systems, or `hypergumbo --version` and a survey run on Windows."  # 44a0
+    fields: {}  # 44a0

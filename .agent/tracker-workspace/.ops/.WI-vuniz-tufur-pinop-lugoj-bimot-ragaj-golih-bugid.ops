@@ -1,0 +1,29 @@
+- op: create  # 354a
+  at: '2026-12-31T20:50:44Z'  # 354a
+  by: agent  # 354a
+  actor: jgstern_agent  # 354a
+  clock: 1  # 354a
+  nonce: 354a  # 354a
+  data:  # 354a
+    kind: work_item  # 354a
+    title: "Measure how well file sizes and languages predict a survey's peak memory, on 15 to 20 repositories"  # 354a
+    status: todo_hard  # 354a
+    priority: 1  # 354a
+    parent:  # 354a
+    tags:  # 354a
+    - reliability  # 354a
+    - performance  # 354a
+    isbefore:  # 354a
+    - WI-tazok-hubuz-vudok-kohoh-sihog-jaboh-vopuk-dizuz  # 354a
+    duplicate_of: []  # 354a
+    not_duplicate_of: []  # 354a
+    pr_ref:  # 354a
+    description: "SOURCE: the owner's memory-estimate request, 2026-12-31. QUEUED by the owner, to start after the six pull requests of 2026-12-31 (install fix, HTTP linking, cold-run fixes, queue links, `hypergumbo impact`, compare-surveys). Needs a quiet machine: one run at a time, nothing beside it.\n\nQUESTION: how well do file sizes, languages and the backends switched on predict the peak memory of a survey?\n\nDO:\n1. Peak, mean and median memory of the whole process tree (PSS, sampled every 2 s) for 15 to 20 local repositories of different sizes and languages, type backends off; then, for a few, each installed type backend on. Recorder: ~/hg_wt_scratch/tmp/memrun.py; keep a copy with the results in the lab notebook.\n2. One repository first, to check the recorder and the time all of them will take.\n3. Fit the simplest rule that never falls below the measured peak by more than a stated margin, and check it on repositories it was not fitted on.\n4. This repository with scip-python on is one point: ~/hg_wt_scratch/selfmap_install_1231/memory.tsv.\n\nDO NOT USE ~/hypergumbo_lab_notebook/memory_profiles.json (387 observations, March 2026): it holds free memory before less free memory after the run ended, not a peak.\n\nCLOSE WHEN: the table, the rule and its error on the held-out repositories are in the lab notebook and noted here, with a yes or no to \"good enough to refuse a run, or only to warn\"."  # 354a
+    fields: {}  # 354a
+- op: discuss  # b087
+  at: '2026-12-31T21:16:07Z'  # b087
+  by: agent  # b087
+  actor: jgstern_agent  # b087
+  clock: 2  # b087
+  nonce: b087  # b087
+  message: "First figure, 2026-12-31, this repository with scip-python on (scripts/typed-self-map, nothing beside it, 18.4 GB free at the start): PASS in 1,594 s; process tree peak 13,353 MB (node 10,536, python 2,816), median 8,529, mean 7,906; least available 3,806 MB. With the backend's process gone the Python side stayed at 4.1 GB or less in the minute samples. The script's start check asks for 13,000 MB, below this peak: with about 14 GB free (5.7 GB of files in RAM-backed /tmp) the same step was killed at 20:41Z the same day. Data and recorder: ~/hypergumbo_lab_notebook/memory_estimate_12312026/."  # b087

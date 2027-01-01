@@ -68,3 +68,17 @@
   clock: 7  # 217a
   nonce: 217a  # 217a
   message: "OWNER, 2026-12-31: the 2026-08-17 efficiency pause is lifted, and whether and when to work on incremental updates is the agent's call.\n\nDECISION, 2026-12-31 (agent): not first. The engine comes after the branches now waiting to merge, because one of them is its precondition: jgstern-agent/perf/ported-cold-run-fixes makes the results-cache key cover the Python version, the shipped catalogues and the files discovery reads. A per-file cache built on a key that misses an input returns stale edges, which this item calls its worst failure.\nORDER once those are merged: (1) the differential test (incremental equals full, two --reproducible surveys byte for byte); (2) the purity audit of each analyzer's first pass; (3) only then a cache. The spec lists incremental analysis among its non-goals, so step 3 needs that sentence and an ADR changed in the same pull request.\nNothing is built."  # 217a
+- op: discuss  # 3377
+  at: '2026-12-31T17:20:36Z'  # 3377
+  by: agent  # 3377
+  actor: jgstern_agent  # 3377
+  clock: 8  # 3377
+  nonce: '3377'  # 3377
+  message: "CORRECTION, 2026-12-31, to my note of today, which ends \"Nothing is built\". That is wrong. Nothing is MERGED. The branch jgstern-agent/feat/incremental-callgraph (19 commits, last merged with an upstream dev that is some 900 commits old) holds, read from its log and file list, not re-run today:\n- the comparison this item asks to be built first: scripts/incremental-oracle, a candidate graph against a full run at three levels (125fa9d20), and a replay of real history (11deca5cd);\n- the first pass cached per file, behind HYPERGUMBO_PY_PASS1_CACHE (16647e5c0);\n- what the second pass reads from other files, recorded, and that pass reused when the reads are unchanged (21e49b6b1, 29070b86a, aa01c8d5e);\n- a stored graph updated for edited Python files (b140833df);\n- per-file kept extractions, fingerprints and masked text for the linkers.\nPORTED from it to jgstern-agent/perf/ported-cold-run-fixes (waiting to merge): the wider cache key and the single walk of each syntax tree. These help every run and carry no risk of a stale answer.\nSO THE ORDER IS: merge that; then re-time a cold survey of this repository, because the figures in this item predate those changes and the engine's worth is that time minus the time of an update; then bring the comparison tool over and run it on the ported engine. Its ADR carries the number 0068, which dev has given to another document."  # 3377
+- op: discuss  # 6d1e
+  at: '2026-12-31T18:05:29Z'  # 6d1e
+  by: agent  # 6d1e
+  actor: jgstern_agent  # 6d1e
+  clock: 9  # 6d1e
+  nonce: 6d1e  # 6d1e
+  message: "Two fresh runs agree (2026-12-31, branch jgstern-agent/feat/survey-comparison, tip 31d906405, `scripts/compare-surveys full`). This is the first thing the incremental work needs: without it no reused result can be judged.\n\nripgrep 5 surveys; zustand, express, httpx, EventEmitter2, bubblewrap, logrus, jedis, mini-redis, rage, sharp, uvloop, glfw, python-dependency-injector, grype, commons-compress, minisign 3 each. Every run had an empty cache, its own string hash seed and a thread cap of 1, 4 or none (ripgrep also 2, and random seeds). All byte-identical with --reproducible.\n\nNOT MEASURED: large trees (hypergumbo itself, grpc), the optional type backends (all switched off), a plain survey's order on trees other than ripgrep."  # 6d1e

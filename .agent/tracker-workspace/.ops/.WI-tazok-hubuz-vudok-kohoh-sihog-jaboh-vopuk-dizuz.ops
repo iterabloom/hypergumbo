@@ -1,0 +1,22 @@
+- op: create  # 68c3
+  at: '2026-12-31T20:50:37Z'  # 68c3
+  by: agent  # 68c3
+  actor: jgstern_agent  # 68c3
+  clock: 1  # 68c3
+  nonce: 68c3  # 68c3
+  data:  # 68c3
+    kind: work_item  # 68c3
+    title: "Hypergumbo estimates a run's memory before it starts and refuses (exit 75, --force-heavy) when the peak does not fit"  # 68c3
+    status: todo_hard  # 68c3
+    priority: 1  # 68c3
+    parent:  # 68c3
+    tags:  # 68c3
+    - reliability  # 68c3
+    - performance  # 68c3
+    isbefore:  # 68c3
+    - WI-dulon-nukiv-dokak-gujif-gosoj-nahif-kajir-gosih  # 68c3
+    duplicate_of: []  # 68c3
+    not_duplicate_of: []  # 68c3
+    pr_ref:  # 68c3
+    description: "SOURCE: the owner, 2026-12-31. QUEUED by the owner, to start after the six pull requests of 2026-12-31 (install fix, HTTP linking, cold-run fixes, queue links, `hypergumbo impact`, compare-surveys).\n\nTHE OWNER'S ASK: hypergumbo estimates, in under 3 seconds, the median, average and peak memory of a run. Above a boundary it exits with an error code and a note saying why and how to run anyway with a flag such as --force-heavy. It must also cover agent sessions and helper scripts that call a substantial hypergumbo module without the `hypergumbo` command.\n\nWHAT EXISTS: memory_headroom.check_memory_pressure stops a run between units of work when headroom falls below HYPERGUMBO_MIN_MEMORY_MB (512) and the CLI exits 75. Nothing is asked before the run, and an outside indexer (scip-python) is not stopped by it.\n\nONE PULL REQUEST:\n1. The estimate, from file sizes and count by language and the type backends switched on, with the constants of the measurement item. Counting files and bytes took 0.1 s or less on four repositories (up to 8,456 files).\n2. The decision is on the PEAK against memory_headroom.available_memory_mb (it already reads a container's limit). Median and average are printed, not judged.\n3. Refusal before any work: the estimate, what is free, and how to run anyway. Exit 75, which the scheduled-run scripts already read as \"short of memory\", not as a failure.\n4. --force-heavy, and an environment variable that does the same for callers with no command line (a row in the spec's table).\n5. The check sits in run_survey and run_all_analyzers, not in the command line, asked once per run. A caller of the functions gets an exception it can catch. Swept so far by grep only: scripts that import hypergumbo_core or run `python -m hypergumbo_core`. Trace each, and list here any that reaches heavy work without passing either function.\n6. A run answered from a stored map is not refused. Where memory cannot be read (not Linux) the check passes.\n7. If the measurement shows the estimate is poor, it warns and does not refuse: the owner is told the figures first.\n\nCLOSE WHEN: merged, and shown live: a run above the boundary exits 75 with the note before analysing anything, the same run with --force-heavy starts, a script calling run_survey directly gets the exception and the variable lets it through, and the check takes under 3 s on the largest local repository."  # 68c3
+    fields: {}  # 68c3

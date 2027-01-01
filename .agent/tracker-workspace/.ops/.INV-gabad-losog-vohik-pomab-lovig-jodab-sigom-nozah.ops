@@ -22,3 +22,17 @@
     fields:  # 27c3
       statement: "No test leaves sys.gettrace() different from what it found."  # 27c3
       root_cause: "coverage.py measures through sys.settrace on Python 3.11 and earlier; a test that replaces the tracer and resets it to None removes coverage's own, and the local interpreter (3.12, sys.monitoring) does not show it."  # 27c3
+- op: discuss  # 3cc6
+  at: '2026-12-31T21:05:12Z'  # 3cc6
+  by: agent  # 3cc6
+  actor: jgstern_agent  # 3cc6
+  clock: 2  # 3cc6
+  nonce: 3cc6  # 3cc6
+  message: "CORRECTION, measured 2026-12-31 (WI-tofan-gikar-puvaj-ravos-zijal-lolin-vusit-gurav has the repro). The root cause says Python 3.12 does not show the symptom because coverage uses sys.monitoring there. It does show it: coverage's default core on 3.12 is the C tracer (checked on seven versions, 7.6.12 to 7.18.0). On the tree before bc46260a7, the two test files with -n 0 give statement_select.py 27% with COVERAGE_CORE unset and 27% with ctrace; 100% only with COVERAGE_CORE=sysmon. With -n 3 both give 98%. So the loss depends on which tests the same worker runs after the bad one. That the worker count explains the 100% seen locally in November is an inference; that run was not replayed.\n\nSWEEP COMPLETED for what was left open here: a grep of tests/, packages/*/tests/, the root conftest.py and scripts/pytest_plugins for settrace and setprofile (threading's included) finds no call, only prose in test_statement_diff.py.\n\nUNCHANGED: no guard exists, and the status stays pending_validation. Not run on a real Python 3.11."  # 3cc6
+- op: discuss  # 96a4
+  at: '2026-12-31T21:09:30Z'  # 96a4
+  by: agent  # 96a4
+  actor: jgstern_agent  # 96a4
+  clock: 3  # 96a4
+  nonce: 96a4  # 96a4
+  message: "Now run on a real Python 3.11.18 as well (2026-12-31, container, coverage 7.18.0): the tree before bc46260a7 gives statement_select.py 27% with -n 0, the same missing lines as on 3.12. This replaces \"Not run on a real Python 3.11\" in the note above. Details on WI-tofan-gikar-puvaj-ravos-zijal-lolin-vusit-gurav."  # 96a4

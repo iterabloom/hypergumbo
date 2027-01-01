@@ -1,0 +1,21 @@
+- op: create  # ae0c
+  at: '2027-01-01T01:08:54Z'  # ae0c
+  by: agent  # ae0c
+  actor: jgstern_agent  # ae0c
+  clock: 1  # ae0c
+  nonce: ae0c  # ae0c
+  data:  # ae0c
+    kind: work_item  # ae0c
+    title: "The pre-PR run's package-by-package coverage check can run on the shared test machines"  # ae0c
+    status: todo_hard  # ae0c
+    priority: 1  # ae0c
+    parent:  # ae0c
+    tags:  # ae0c
+    - smart_test  # ae0c
+    - runners  # ae0c
+    isbefore: []  # ae0c
+    duplicate_of: []  # ae0c
+    not_duplicate_of: []  # ae0c
+    pr_ref:  # ae0c
+    description: "Owner, 2026-12-31: wants the shared test machines used instead of idling during the pre-PR checks.\n\nWHAT RUNS HERE ONLY: step 9 of scripts/prepr, `check-package-coverage --serial`, runs each package's tests alone and judges its coverage at 100%. It calls pytest itself, so smart-test's remote path never sees it. Measured on the install fix (prepr_install_1231b, 2026-12-31): 21 min 45 s of a 72 min run. The same run's repository-level tests took 12 min 7 s; those are on branch jgstern-agent/perf/final-checks-on-runners.\n\nPROPOSED: where this clone names runners, each package's test files go through scripts/lib/smart_test_remote.py, which splits files across machines and merges their coverage; the package's 100% is judged here on that merged data, from that package's tests only. Anything the runners cannot take runs here as now.\n\nTO CHECK FIRST: the runners are on Python 3.11, this machine on 3.12. Compare the missing lines per package from one remote and one local run; they must be the same set, or the difference explained. Small packages may be quicker here: measure.\n\nCLOSE WHEN: a prepr run with PREPR_FINAL=1 has its package coverage done on the runners, a seeded uncovered line in one package makes it red, a line covered only by another package's tests makes it red, and the time is recorded beside 21 min 45 s."  # ae0c
+    fields: {}  # ae0c

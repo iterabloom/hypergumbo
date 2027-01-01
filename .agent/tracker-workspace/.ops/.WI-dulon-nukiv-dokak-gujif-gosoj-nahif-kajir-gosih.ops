@@ -1,0 +1,28 @@
+- op: create  # 307f
+  at: '2026-12-31T20:50:29Z'  # 307f
+  by: agent  # 307f
+  actor: jgstern_agent  # 307f
+  clock: 1  # 307f
+  nonce: 307f  # 307f
+  data:  # 307f
+    kind: work_item  # 307f
+    title: "Heavy runs reserve their expected peak memory in a shared file, and a later run's start check subtracts it"  # 307f
+    status: todo_hard  # 307f
+    priority: 2  # 307f
+    parent:  # 307f
+    tags:  # 307f
+    - reliability  # 307f
+    - performance  # 307f
+    isbefore: []  # 307f
+    duplicate_of: []  # 307f
+    not_duplicate_of: []  # 307f
+    pr_ref:  # 307f
+    description: "SOURCE: the owner, 2026-12-31 (third of three; the other two are linked by isbefore). QUEUED by the owner, to start after the six pull requests of 2026-12-31 (install fix, HTTP linking, cold-run fixes, queue links, `hypergumbo impact`, compare-surveys).\n\nWHY. A check of the memory free at the start of a run cannot see what starts later. Two heavy runs that each pass the check can still run out together.\n\nONE PULL REQUEST:\n1. A run that passes the start check records its expected peak and its pid in a small shared per-user file, under a lock, and removes the entry when it ends. An entry whose process is gone does not count (a killed run removes nothing itself).\n2. A later run's check uses the free memory less what the live entries have reserved and not yet taken.\n3. scripts/smart-test (its workers) and scripts/typed-self-map reserve too. typed-self-map's fixed 13 GB threshold is replaced by the measured peak.\n4. scripts/bakeoff-broad and scripts/bakeoff-deep use core's estimate in place of their own two copies. Those read ~/hypergumbo_lab_notebook/memory_profiles.json, which stores free memory before a run less free memory AFTER it has ended, not a peak: wasmtime (90.8 MB, 167 s) is recorded as 0 MB, so its estimate is the 512 MB floor.\n\nNOT COVERED BY THIS: a single run whose own peak is above what is free (that is the start check's estimate), and programs that are not hypergumbo's. WI-fadot (a 4 GB burst near the end of a full test run, source unknown) stays its own item.\n\nCLOSE WHEN: merged, and shown live: with one run holding a reservation, a second that would not fit beside it is refused and names the first; after the first is killed with SIGKILL the second starts; the bakeoff scripts no longer read memory_profiles.json."  # 307f
+    fields: {}  # 307f
+- op: discuss  # 6735
+  at: '2026-12-31T21:16:07Z'  # 6735
+  by: agent  # 6735
+  actor: jgstern_agent  # 6735
+  clock: 2  # 6735
+  nonce: '6735'  # 6735
+  message: "First figure, 2026-12-31, this repository with scip-python on (scripts/typed-self-map, nothing beside it, 18.4 GB free at the start): PASS in 1,594 s; process tree peak 13,353 MB (node 10,536, python 2,816), median 8,529, mean 7,906; least available 3,806 MB. With the backend's process gone the Python side stayed at 4.1 GB or less in the minute samples. The script's start check asks for 13,000 MB, below this peak: with about 14 GB free (5.7 GB of files in RAM-backed /tmp) the same step was killed at 20:41Z the same day. Data and recorder: ~/hypergumbo_lab_notebook/memory_estimate_12312026/."  # 6735

@@ -1,0 +1,22 @@
+- op: create  # 85f4
+  at: '2026-12-31T21:19:31Z'  # 85f4
+  by: agent  # 85f4
+  actor: jgstern_agent  # 85f4
+  clock: 1  # 85f4
+  nonce: 85f4  # 85f4
+  data:  # 85f4
+    kind: work_item  # 85f4
+    title: "Support running on Python 3.14 in a 12.x release that keeps 3.10 to 3.13"  # 85f4
+    status: todo_soft  # 85f4
+    priority: 2  # 85f4
+    parent:  # 85f4
+    tags:  # 85f4
+    - python_versions  # 85f4
+    - ci_infrastructure  # 85f4
+    isbefore:  # 85f4
+    - WI-tubuh-bifuz-vonon-jovam-hiluh-bumaf-hapod-fukul  # 85f4
+    duplicate_of: []  # 85f4
+    not_duplicate_of: []  # 85f4
+    pr_ref:  # 85f4
+    description: "WHAT. Support Python 3.14 as a Python hypergumbo runs on, in a 12.x release that still supports 3.10 to 3.13. Part of the plan of 2026-12-31 for Python 3.12-3.15: add first, remove in the next major version, so that a break has one possible cause. Evidence: ~/hypergumbo_lab_notebook/filing_12312026/py_versions/README.md.\n\nWHY. The Python analyzer reads files with the running interpreter's ast.parse. On 3.12, a file with `except ValueError, TypeError:` and a t-string is dropped whole (limits.failed_files). Only a hypergumbo that runs on 3.14 can read such code. (What an older interpreter should say is WI-davug.)\n\nDEPENDENCIES. Of the 58 direct runtime dependencies, three have no Linux x86_64 wheel for 3.14: proquint, tree-sitter-cmake and tree-sitter-graphql. The same three have none for 3.12 (WI-vomij replaces the last two). The rest resolve together with their own dependencies. Not checked: other platforms, the embeddings extra. Never run: hypergumbo on 3.14.\n\n1. A 3.14 leg in .woodpecker/nightly.yml, and 3.14 in python_stdlib_versions.py with its windows, as that module's docstring describes.\n2. Coverage. From 3.14 coverage.py measures through sys.monitoring by default, which does not support dynamic contexts, and smart-test runs with --cov-context=test. Set the core by name where a run depends on it (see WI-tofan).\n3. tarfile. extractall's default filter becomes \"data\" in 3.14, so safety_zones.tmp_artifact_extract would behave differently there than on 3.10-3.13. Pass the filter or mask the modes by hand (WI-pikos has the defect).\n4. Workers. forked_workers.py calls os.fork itself, so 3.14's new default start method for multiprocessing does not reach it. Confirm by a parallel survey on 3.14, not by reading.\n5. Syntax. On 3.14 the files above parse; check that calls inside a t-string keep their edges.\n6. Compare surveys of the same trees on 3.13 and 3.14: node ids, stable ids, hashes and edges equal, or each difference explained. A green suite does not show a shifted id.\n7. Classifiers and documents name 3.14, and the release notes say this is the last line for 3.10 and 3.11.\n\nNear this: WI-taboz (the scip-java pipeline already runs on 3.14, without pinned versions).\n\nCLOSE WHEN: the nightly 3.14 leg has passed on three nights running, points 2 to 6 are done with the comparison recorded here, and a 12.x release that names 3.14 is published."  # 85f4
+    fields: {}  # 85f4
