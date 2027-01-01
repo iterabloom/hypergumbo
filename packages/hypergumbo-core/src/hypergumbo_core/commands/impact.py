@@ -202,6 +202,7 @@ def _survey(behavior_map: Mapping[str, Any], path: Path, matches_tree: bool) -> 
     }
 
 
+@_restores_declaration
 def _change(args: argparse.Namespace) -> int:
     """Print what the changes since ``--since`` can reach."""
     repo_root = Path(args.path).resolve()

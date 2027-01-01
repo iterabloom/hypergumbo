@@ -1103,6 +1103,8 @@ modules:
       count: 1
       zone: tmp_artifact
       commands:
+      - impact without a SYMBOL (both versions of each changed file, read for the functions
+        the change removed)
       - build-grammars
       - add-extras
       - <analysis> with scip-typescript installed (on by default; off with --backend tree-sitter,
@@ -1160,6 +1162,8 @@ modules:
       count: 1
       zone: tmp_artifact
       commands:
+      - impact without a SYMBOL (both versions of each changed file, read for the functions
+        the change removed)
       - install-gitleaks
       - add-extras
       - social evidence dead-code REPO
