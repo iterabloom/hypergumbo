@@ -14,7 +14,7 @@ What is pinned, and why:
 - The value carries the label of its own scheme,
   ``STAND_IN_FINGERPRINT_SCHEME`` (``STAND_IN_FINGERPRINT_PREFIX`` + 16
   lowercase hex), like every other identity value (ADR-0035 "Value
-  labels"). Not ``hgfp2:``: that label names the source subtree walk
+  labels"). Not ``hgfp3:``: that label names the source subtree walk
   (``SYMBOL_FINGERPRINT_SCHEME``), a different algorithm. The digest after
   the label is the one the unlabelled value had, so a consumer comparing
   across the relabel strips the label (``identity_digest``).
@@ -93,7 +93,7 @@ def test_the_post_pass_keeps_a_stand_in_fingerprint(tmp_path: Path) -> None:
 def test_the_post_pass_replaces_a_stand_in_label_on_a_source_node(tmp_path: Path) -> None:
     """The stand-in label is kept only where the stand-in shape belongs: on a
     node with a language the central pass owns the field and writes its own
-    ``hgfp2:`` value over it."""
+    ``hgfp3:`` value over it."""
     (tmp_path / "a.py").write_text("def orders():\n    return 1\n", encoding="utf-8")
     sym = Symbol(
         id="python:a.py:1-2:orders:function", name="orders", kind="function",

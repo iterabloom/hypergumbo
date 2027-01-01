@@ -88,9 +88,9 @@ REPO_FINGERPRINT_SCHEME = "hypergumbo-repofp-v4"
 SCIP_STABLE_ID_SCHEME = "hypergumbo-scip-stableid-v1"
 # Scheme tag for Symbol.fingerprint, whose sole producer is the orchestrator
 # post-pass in ``hypergumbo_core.fingerprint`` (whole-file parse + subtree
-# hash). v2 corresponds to the ``hgfp2:`` prefix on every value; a change that
+# hash). v3 corresponds to the ``hgfp3:`` prefix on every value; a change that
 # alters emitted values bumps both (history: WI-fanun, WI-falum).
-SYMBOL_FINGERPRINT_SCHEME = "hypergumbo-symbol-fp-v2"
+SYMBOL_FINGERPRINT_SCHEME = "hypergumbo-symbol-fp-v3"
 # The fingerprint of a ``language=None`` stand-in (ADR-0031 Class B): the
 # first 16 hex of ``sha256(node id)``, minted by ``analyze/base.py``
 # ``mint_stand_in_fingerprint``. A stand-in has no source for the subtree walk

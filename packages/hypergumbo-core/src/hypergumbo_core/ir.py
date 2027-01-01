@@ -774,7 +774,7 @@ class Symbol:
             tree-sitter / ``ast`` factories (``stable_id_scheme``,
             ``hypergumbo-stableid-v<N>``), ``hgscipid<N>:`` for an id the
             rust-analyzer (SCIP) arm minted (``scip_stable_id_scheme``). Like
-            ``fingerprint``'s ``hgfp2:``, the label is readable without the
+            ``fingerprint``'s ``hgfp3:``, the label is readable without the
             field, so a stable id, a shape id (``hgshapeid<N>:``) and a repo
             fingerprint (``hgrepofp<N>:``) cannot be mistaken for one
             another, and two ids from different algorithms never compare
@@ -796,7 +796,7 @@ class Symbol:
         fingerprint: Structural *content* hash of the symbol's parse
             subtree — shape PLUS identifiers and literals, whitespace/
             comment-invariant, tagged with the scheme in
-            ``symbol_fingerprint_scheme`` (``hgfp2:``). NOT a raw
+            ``symbol_fingerprint_scheme`` (``hgfp3:``). NOT a raw
             source-byte hash (ADR-0032). ``None`` for grammarless languages / parse errors /
             synthetic spans. Producer: fingerprint.py. A ``language=None``
             stand-in has no source to hash: its value is a digest of its id,

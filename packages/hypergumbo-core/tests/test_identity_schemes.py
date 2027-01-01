@@ -127,7 +127,7 @@ def test_no_file_writes_an_identity_label_out() -> None:
     """A label is written out in two files: the leaf (``value_label``) and the
     test that pins what each label is today. Code takes it from the prefix
     constants, so a scheme bump relabels its values with no second edit
-    (``fingerprint.py`` once held its own ``hgfp2:``); tests build the values
+    (``fingerprint.py`` once held its own ``hgfp3:``); tests build the values
     they pin from the same constants (``f"{STABLE_ID_PREFIX}<digest>"``), so a
     bump that moves no digest edits no pinned value. Prose that mentions a
     label (a docstring, a comment, a message that does not start with one) is

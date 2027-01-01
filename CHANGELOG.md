@@ -39,6 +39,7 @@ Rust and Go method calls reach the right function more often, more built-in type
 - **`JSON.stringify()` is no longer linked to a repository's own `stringify`.**
 - **`pip install hypergumbo` needs no C compiler, and works on Linux ARM, Alpine and Intel Macs.** Three grammar packages had no wheel there.
 - **The sketch's opening description finds the right paragraph more often**.
+- **Different JavaScript callbacks no longer share one fingerprint.** One that starts mid-line was hashed as its closing `;`. Every `fingerprint` changes: `symbol_fingerprint_scheme` is now v3, `hgfp3:`.
 - **A route with a converter is matched** (`/orders/<int:id>` in Flask and Django, `/orders/{id:int}` in Starlette). A client call to one had no edge.
 - **A JavaScript `fetch` is linked by the method its options state.** ``fetch(`/items/${id}`, {method: 'POST'})`` was linked to the GET handler. A method held in a variable is no longer assumed to be GET.
 - **A TypeScript call with type arguments after `await` or another operator is in the map** (`await api.get<Order>(url)`). It was read as no call.

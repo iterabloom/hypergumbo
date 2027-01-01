@@ -242,8 +242,8 @@ class TestTreeSitterFingerprint:
 class TestStampOrchestrator:
     """Cover the post-pass that mutates Symbol.fingerprint in place."""
 
-    def test_preserves_canonical_hgfp2_fingerprint(self, tmp_path: Path) -> None:
-        """An already-canonical (hgfp2:) fingerprint is left untouched."""
+    def test_preserves_canonical_hgfp3_fingerprint(self, tmp_path: Path) -> None:
+        """An already-canonical (hgfp3:) fingerprint is left untouched."""
         f = tmp_path / "a.py"
         f.write_text("def f(): pass\n")
         sym = _sym("python", "a.py", 1, 1)
@@ -256,7 +256,7 @@ class TestStampOrchestrator:
     ) -> None:
         """WI-lisog: a non-canonical (bare-hex / legacy) fingerprint on a real
         source node (language is not None) is a producer-side leak — it is
-        RECOMPUTED in the canonical hgfp2: scheme, not preserved. Preserving it
+        RECOMPUTED in the canonical hgfp3: scheme, not preserved. Preserving it
         would let producer bare-hex survive to output."""
         f = tmp_path / "a.py"
         f.write_text("def f(): pass\n")
@@ -595,18 +595,89 @@ class TestFallbackAndEdgePaths:
         assert compute_symbol_fingerprint("toml", _span(2, 2), source) is None
 
 
+def _marked(source: bytes, text: bytes) -> Span:
+    """The span of *text*, which *source* holds once, with its columns."""
+    assert source.count(text) == 1
+    start = source.index(text)
+    end = start + len(text)
+
+    def place(at: int) -> tuple[int, int]:
+        return source.count(b"\n", 0, at) + 1, at - (source.rfind(b"\n", 0, at) + 1)
+
+    (start_line, start_col), (end_line, end_col) = place(start), place(end)
+    return Span(start_line=start_line, end_line=end_line,
+                start_col=start_col, end_col=end_col)
+
+
+class TestTheSpansColumns:
+    """A symbol that starts or ends in the middle of a line (WI-fapor)."""
+
+    ONE = b"function(err, meta) {\n  save(meta);\n}"
+    TWO = b"function(err) {\n  if (err) throw err;\n}"
+
+    def test_callbacks_that_start_after_another_argument_differ(self) -> None:
+        source = (b"a.update({\n  x: 1\n}, " + self.ONE + b");\n"
+                  b"a.update({\n  x: 1\n}, " + self.TWO + b");\n")
+        first, second = (compute_symbol_fingerprint("javascript", _marked(source, f), source)
+                         for f in (self.ONE, self.TWO))
+        assert first is not None and second is not None
+        assert first != second
+
+    def test_a_callback_has_the_fingerprint_of_its_own_text_alone(self) -> None:
+        """What stands around it on its lines is not part of it."""
+        here = b"a.update({\n  x: 1\n}, " + self.ONE + b");\n"
+        there = b"other(" + self.ONE + b", 5);\n"
+        assert (compute_symbol_fingerprint("javascript", _marked(here, self.ONE), here)
+                == compute_symbol_fingerprint("javascript", _marked(there, self.ONE), there)
+                is not None)
+
+    def test_two_functions_on_one_line_differ(self) -> None:
+        source = b"run(() => { a(); }, () => { b(); });\n"
+        first, second = (compute_symbol_fingerprint("typescript", _marked(source, f), source)
+                         for f in (b"() => { a(); }", b"() => { b(); }"))
+        assert first is not None and second is not None
+        assert first != second
+
+    def test_a_broken_node_at_the_columns_has_none(self) -> None:
+        source = b"x = 1; function f( { ; }\n"
+        whole = Span(start_line=1, end_line=1, start_col=0, end_col=len(source) - 1)
+        assert compute_symbol_fingerprint("javascript", whole, source) is None
+
+    @pytest.mark.parametrize(("start_col", "end_col"), [(0, 0), (1, 2), (7, 3), (0, 999)])
+    def test_columns_that_bound_no_node_leave_it_to_the_lines(
+        self, start_col: int, end_col: int,
+    ) -> None:
+        source = b"function f(x) { return x; }\n"
+        span = Span(start_line=1, end_line=1, start_col=start_col, end_col=end_col)
+        assert (compute_symbol_fingerprint("javascript", span, source)
+                == compute_symbol_fingerprint("javascript", _span(1, 1), source)
+                is not None)
+
+    def test_columns_of_the_name_alone_leave_it_to_the_lines(self) -> None:
+        """A declaration recorded by its name still changes with its signature."""
+        one, two = (b"export function load(path: string): %s;\n" % kind
+                    for kind in (b"Buffer", b"string"))
+        assert (compute_symbol_fingerprint("typescript", _marked(one, b"load"), one)
+                != compute_symbol_fingerprint("typescript", _marked(two, b"load"), two))
+
+    def test_lines_that_hold_only_punctuation_whole_have_none(self) -> None:
+        """Without usable columns, all that lies whole on these lines is the
+        statement's ``;``: an honest null, not a value every such span shares."""
+        source = b"a.update({\n  x: 1\n}, " + self.ONE + b");\n"
+        assert compute_symbol_fingerprint("javascript", _span(3, 5), source) is None
+
+
 def test_scheme_constant_is_stable() -> None:
     """The scheme tag string is part of the on-disk contract; pin it.
 
     Any change to emitted values bumps the scheme tag and prefix, per the
-    module's own versioning convention; v2 is the context-aware,
-    subtree-rooted walk (WI-falum).
+    module's own versioning convention; v3 reads the span's columns (WI-fapor).
     """
-    assert SYMBOL_FINGERPRINT_SCHEME == "hypergumbo-symbol-fp-v2"
+    assert SYMBOL_FINGERPRINT_SCHEME == "hypergumbo-symbol-fp-v3"
 
 
-def test_prefix_is_hgfp2() -> None:
-    """Every emitted fingerprint carries the v2 prefix."""
+def test_prefix_is_hgfp3() -> None:
+    """Every emitted fingerprint carries the v3 prefix."""
     fp = compute_symbol_fingerprint(
         "python", _span(1, 2), b"def f(x):\n    return x + 1\n",
     )

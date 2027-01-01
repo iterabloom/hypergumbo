@@ -1170,7 +1170,7 @@ def test_fingerprint_format_content_gated_skips_without_runs() -> None:
     assert _fp_fmt(validate_ir([sym], [], [])) == []
 
 
-def test_fingerprint_format_passes_canonical_hgfp2() -> None:
+def test_fingerprint_format_passes_canonical_hgfp3() -> None:
     sym = _fp_sym(fingerprint=f"{SYMBOL_FINGERPRINT_PREFIX}deadbeefdeadbeef")
     assert _fp_fmt(validate_ir([sym], [], [_run("run-1")])) == []
 
@@ -1194,7 +1194,7 @@ def test_fingerprint_format_flags_bare_hex_on_source_node() -> None:
 
 def test_fingerprint_format_passes_a_labelled_class_b_stand_in() -> None:
     """Class-B synthetic stand-ins (language is None) carry the identity-hash
-    second shape under its own label, not hgfp2 (ADR-0031 / ADR-0035 "Value
+    second shape under its own label, not hgfp3 (ADR-0031 / ADR-0035 "Value
     labels")."""
     sym = _fp_sym(language=None, fingerprint=mint_stand_in_fingerprint("m:1-1:f"))
     assert _fp_fmt(validate_ir([sym], [], [_run("run-1")])) == []

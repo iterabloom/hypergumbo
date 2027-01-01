@@ -5,7 +5,7 @@ What this module does
 ---------------------
 Compute a structural content fingerprint for the source code inside a
 Symbol's span, expressed as the first 16 hex digits of a SHA-256,
-prefixed with the scheme tag ``hgfp2:``. The fingerprint reflects the symbol's source modulo
+prefixed with the scheme tag ``hgfp3:``. The fingerprint reflects the symbol's source modulo
 whitespace and comments — two symbols whose code text is identical
 except for blank lines, indentation choices, and comments produce the
 same fingerprint; renaming an identifier or changing a literal
@@ -19,7 +19,7 @@ symbol-level change detection, duplicate-code detection, and per-symbol
 cache invalidation. This module is the one place that knows how to
 compute a fingerprint, and a single orchestrator post-pass owns the field
 for source-code Symbols. It stamps every Symbol whose fingerprint is null,
-and it recomputes any non-``hgfp2:`` value on a Symbol that has a
+and it recomputes any non-``hgfp3:`` value on a Symbol that has a
 ``language`` (WI-lisog), so a producer-side hash never reaches the
 output. The one shape the post-pass leaves alone is the identity-derived
 fingerprint (a SHA-256 of the node id, labelled with its own scheme's
@@ -44,6 +44,13 @@ standalone document fails silently in two ways:
 So the module parses the *whole file* once (cached per file by the post-pass),
 locates the parse-tree node covering the span, and hashes that subtree.
 The span content is therefore always seen in its real syntactic context.
+
+For a tree-sitter language the span's columns come first: where they bound
+one syntax node to the byte (and not only the name), that node is hashed, so a function that starts
+or ends in the middle of a line (a callback after another argument, two arrow
+functions on one line) is hashed by its own text. Where they do not, and for
+Python always, the span is its lines: two symbols on the same lines share a
+value.
 When the covering node extends beyond the span (the span points at part
 of a container, e.g. one element of a TOML array, or two sibling defs),
 the fully-contained children are hashed in source order instead — never
@@ -77,10 +84,10 @@ languages we can't honestly fingerprint.
 
 Scheme tag
 ----------
-The returned string is prefixed ``hgfp2:`` so consumers can detect the
+The returned string is prefixed ``hgfp3:`` so consumers can detect the
 scheme version; values under different tags are not comparable. Any change
 to the walk that alters emitted values must bump the tag (e.g., a
-token-canonical walk that ignores renames would be ``hgfp3:``). The tag is
+token-canonical walk that ignores renames would be ``hgfp4:``). The tag is
 ``SYMBOL_FINGERPRINT_PREFIX``, derived from ``SYMBOL_FINGERPRINT_SCHEME`` by
 ``identity_schemes.value_label``, so bumping the scheme constant is the one
 edit that bumps it.
@@ -114,7 +121,7 @@ from .identity_schemes import (
     SYMBOL_FINGERPRINT_SCHEME,  # noqa: F401
 )
 
-# The ``hgfp2:`` label every canonical fingerprint starts with: derived from
+# The ``hgfp3:`` label every canonical fingerprint starts with: derived from
 # SYMBOL_FINGERPRINT_SCHEME through ``value_label`` as the other identity
 # labels are, so the label and the scheme constant cannot disagree. The
 # post-pass's skip rule reads it under this name.
@@ -472,6 +479,27 @@ def _content_byte_range(
     return start_byte, start_byte + len(stripped_chunk)
 
 
+def _node_at_columns(tree: Any, span: Span, table: _LineTable) -> Any | None:
+    """The syntax node that starts and ends exactly where *span* does, or None.
+
+    Columns are byte offsets into their lines, as tree-sitter counts them.
+    They are used only where they bound one node to the byte: a producer that
+    records none (0-0), or approximate ones, is answered by the lines. So is
+    one that records the symbol's name alone (scip-typescript, for a
+    declaration without a body): the name says nothing of the signature.
+    """
+    if span.end_line > table.count:
+        return None
+    start = table.starts[span.start_line - 1] + span.start_col
+    end = table.starts[span.end_line - 1] + span.end_col
+    if not start < end <= table.starts[table.count]:
+        return None
+    node = tree.root_node.descendant_for_byte_range(start, end)
+    if node is None or node.start_byte != start or node.end_byte != end:
+        return None
+    return node if node.child_count else None
+
+
 def _tree_sitter_context_fingerprint(
     tree: Any, source: bytes, start_byte: int, end_byte: int,
 ) -> str | None:
@@ -481,35 +509,38 @@ def _tree_sitter_context_fingerprint(
     found via ``descendant_for_byte_range``; if it extends beyond the
     range (the span points at part of a container — e.g. one element of
     a TOML dependency array), the fully-contained children are hashed in
-    source order instead. A located subtree containing parse errors
-    yields None — an honest null instead of a degenerate constant hash.
+    source order instead. Where those are punctuation alone (the ``;`` after
+    a callback whose first line starts inside another argument), the symbol's
+    own text is not among them, and the answer is None.
     """
     node = tree.root_node.descendant_for_byte_range(start_byte, end_byte)
     if node is None:  # pragma: no cover - root always spans the file
         return None
-    parts: list[str] = []
     if node.start_byte >= start_byte and node.end_byte <= end_byte:
+        return _subtrees_fingerprint([node], source)
+    # The container itself being an ERROR node means the range's
+    # content was never really parsed — its token children are
+    # error-recovery debris, not structure.
+    if node.type == "ERROR":
+        return None
+    contained = [
+        child for child in node.children
+        if child.start_byte >= start_byte and child.end_byte <= end_byte
+    ]
+    if not any(child.is_named for child in contained):
+        return None
+    return _subtrees_fingerprint(contained, source)
+
+
+def _subtrees_fingerprint(nodes: list[Any], source: bytes) -> str | None:
+    """Hash *nodes* in order; None when one of them holds a parse error (an
+    honest null instead of a degenerate constant hash)."""
+    parts: list[str] = []
+    for node in nodes:
         if _node_has_error(node):
             return None
         if not _walk_tree_sitter(node.walk(), source, parts):  # pragma: no cover - defensive
             return None
-    else:
-        # The container itself being an ERROR node means the range's
-        # content was never really parsed — its token children are
-        # error-recovery debris, not structure.
-        if node.type == "ERROR":
-            return None
-        contained = [
-            child for child in node.children
-            if child.start_byte >= start_byte and child.end_byte <= end_byte
-        ]
-        if not contained:
-            return None
-        for child in contained:
-            if _node_has_error(child):
-                return None
-            if not _walk_tree_sitter(child.walk(), source, parts):  # pragma: no cover - defensive
-                return None
     if not parts:  # pragma: no cover - successful walks always append
         return None
     return _hash(parts)
@@ -660,9 +691,15 @@ def _compute_fingerprint(
         tree_cache[key] = tree
     if tree is _PARSE_FAILED:
         return None
-    # The value depends on the span's LINES alone (columns are not read), so
+    table = tree_cache.get(("lines", cache_key))
+    if table is None:
+        table = tree_cache[("lines", cache_key)] = _LineTable(source)
+    own = _node_at_columns(tree, span, table)
+    if own is not None:
+        return _subtrees_fingerprint([own], source)
+    # Without such a node the value depends on the span's LINES alone, so
     # symbols sharing a line range share it. On a minified or bundled file
-    # every symbol sits on the same line or few lines, and each would
+    # every such symbol sits on the same line or few lines, and each would
     # otherwise hash the same large subtree again.
     memo: dict[tuple[int, int], str | None] | None = tree_cache.get(
         ("tsfp", grammar, cache_key),
@@ -672,9 +709,6 @@ def _compute_fingerprint(
     line_range = (span.start_line, span.end_line)
     if line_range in memo:
         return memo[line_range]
-    table = tree_cache.get(("lines", cache_key))
-    if table is None:
-        table = tree_cache[("lines", cache_key)] = _LineTable(source)
     byte_range = _content_byte_range(
         source, span.start_line, span.end_line, table,
     )
@@ -701,7 +735,7 @@ def stamp_symbol_fingerprints(
     (ADR-0032).
 
     Skips (leaves the existing value):
-    - Symbols whose ``fingerprint`` is already canonical (``hgfp2:`` prefix),
+    - Symbols whose ``fingerprint`` is already canonical (``hgfp3:`` prefix),
       or is an identity-derived synthetic fingerprint on a ``language is None``
       Class-B node (a documented second shape). A NON-canonical fingerprint on
       a real source node (``language is not None``) is NOT skipped: it is a
@@ -723,13 +757,13 @@ def stamp_symbol_fingerprints(
     for sym in symbols:
         if sym.fingerprint is not None:
             # Preserve an existing fingerprint ONLY if it is already canonical
-            # (``hgfp2:``) OR it is an identity-derived synthetic fingerprint
+            # (``hgfp3:``) OR it is an identity-derived synthetic fingerprint
             # on a ``language is None`` Class-B node (a documented second
             # shape — the central pass cannot source-fingerprint a source-less
             # synthetic). A non-canonical fingerprint on a real source node
             # (``language is not None``) is a producer-side leak, e.g. a bare
             # 16-hex sha256 an analyzer computed itself. Clear it so the
-            # recompute below replaces it with the canonical hgfp2: form (or an
+            # recompute below replaces it with the canonical hgfp3: form (or an
             # honest None when the language has no grammar). Bare hex must
             # never reach the output (history: WI-lisog).
             if (
@@ -794,7 +828,7 @@ def compute_symbol_fingerprint(
 
     *source* is the **whole file's** bytes; the span is located inside
     its full parse tree (see the module docstring for why context
-    matters). Returns a string of the form ``hgfp2:<16-hex>`` when the
+    matters). Returns a string of the form ``hgfp3:<16-hex>`` when the
     language is supported and the located subtree parses cleanly;
     ``None`` otherwise (regex-only languages, grammars not in the
     language pack, spans over unparseable content).
