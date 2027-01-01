@@ -170,7 +170,8 @@ def test_the_real_helper_under_the_real_script_falls_back_and_says_why(
     watches, and so one line of reason and the run here."""
     scripts = wired.repo / "scripts"
     shutil.copy2(REPO_ROOT / "scripts" / "smart-test-remote", scripts / "smart-test-remote")
-    shutil.copy2(REPO_ROOT / "scripts" / "lib" / "smart_test_remote.py", scripts / "lib")
+    for name in ("smart_test_remote.py", "run_forecast.py"):
+        shutil.copy2(REPO_ROOT / "scripts" / "lib" / name, scripts / "lib")
     bare = tmp_path / "runners.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
     notebook = tmp_path / "home" / "hypergumbo_lab_notebook"
