@@ -1,0 +1,21 @@
+- op: create  # 33ef
+  at: '2027-01-01T10:07:27Z'  # 33ef
+  by: agent  # 33ef
+  actor: jgstern_agent  # 33ef
+  clock: 1  # 33ef
+  nonce: 33ef  # 33ef
+  data:  # 33ef
+    kind: work_item  # 33ef
+    title: "The language model hypergumbo loads for two texts has not been shown to beat the plain rules: compare them blind on 30 repositories, then keep or remove it"  # 33ef
+    status: todo_hard  # 33ef
+    priority: 2  # 33ef
+    parent:  # 33ef
+    tags:  # 33ef
+    - sketch  # 33ef
+    - performance  # 33ef
+    isbefore: []  # 33ef
+    duplicate_of: []  # 33ef
+    not_duplicate_of: []  # 33ef
+    pr_ref:  # 33ef
+    description: "SOURCE: the owner, 2027-01-01 (\"please do run that experiment\"). QUEUED. The memory estimate does not wait for it and is not measured again after it.\n\nCONDITION. hypergumbo loads a language model (unixcoder) and its libraries in every survey where they are installed, for two texts only: the project description and the \"Additional context (semantic)\" lines of the configuration extract. Whether those are better than what the plain rules give has not been measured.\n\nKNOWN (2027-01-01, one machine):\n- Cost: peak memory of a small survey 1,410 to 1,750 MB with the model, 950 to 990 with the libraries and no weights. viper 7 s against 21 s, ripgrep 12 s against 43 s.\n- Descriptions, 24 repositories, one reader, not blind: the model better on 5, worse on 5, about the same on 14. Worse: act gets \"Want to contribute to act?\", yjs its support contract, express the table of contents.\n- Nodes and edges are the same with and without it (2 repositories).\n- measurement 0033 took the second model (ModernBERT) out for the same kind of reason.\n\nDO: the design, the 30 test repositories and the decision rule are fixed in ~/hypergumbo_lab_notebook/language_model_keep_or_remove_01012027/. The plain rules are improved on the 27 repositories already seen, frozen, and only then compared, blind, on the 30.\n\nFOUND ON THE WAY, to settle with it:\n1. With the libraries installed and no weights, a survey imports about 850 MB of libraries before it finds that out, and tries the load again for each use. A file check first would do.\n2. `_hf_model_is_cached` looks under ~/.cache/huggingface, while huggingface_hub looks under $XDG_CACHE_HOME/huggingface when that variable is set (read in the code, not reproduced).\n3. scripts/compare-surveys and scripts/measure-arms give each run its own XDG_CACHE_HOME and so hide the model: what they compared did not include the two texts as the model writes them. Setting HF_HOME fixes it.\n\nCLOSE WHEN: the table of results is in docs/measurements, the rule has been applied as written, the owner has decided, and points 1 to 3 are fixed or moot."  # 33ef
+    fields: {}  # 33ef

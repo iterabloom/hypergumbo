@@ -48,3 +48,19 @@
   clock: 5  # ecaa
   nonce: ecaa  # ecaa
   message: "OWNER RULING, 2027-01-01: the limit is 45 seconds, not 30. Point 3 of this item and its close condition now read 45. Set in this clone at once (git config --local smart-test.remoteSeconds 45); the default in the code is 45 on the branch jgstern-agent/fix/smart-test-forecast.\nWhat it rests on: four small runs in the logs took 47, 72, 78 and 79 s on the runners for tests forecast at 5 to 31 s here, before start-up was counted.\nAlso in the branch, and narrower than point 1 asks: the decision counts only the steps still ahead (worker start-up, collection, wrap-up). The type gate and the selection are over when it is made and are spent either way; they are stored, and the printed estimate includes them."  # ecaa
+- op: update  # 799e
+  at: '2027-01-01T10:07:27Z'  # 799e
+  by: agent  # 799e
+  actor: jgstern_agent  # 799e
+  clock: 6  # 799e
+  nonce: 799e  # 799e
+  set:  # 799e
+    status: done  # 799e
+    pr_ref: dc835bf39  # 799e
+- op: discuss  # e183
+  at: '2027-01-01T10:07:27Z'  # e183
+  by: agent  # e183
+  actor: jgstern_agent  # e183
+  clock: 7  # e183
+  nonce: e183  # e183
+  message: "Done, merged 2027-01-01 as dc835bf39 (dev). One module, scripts/lib/run_forecast.py, now gives both the printed estimate and the decision to use the runners.\n\n(1) FIXED COSTS. Two live runs stored theirs in smart_test_costs.json, by number of test files: packing 1.0 and 0.8 s, claims 4.7 and 4.7, results 23.2 and 23.5, type gate 42 and 1, selection 1 and 0, other steps 24 and 25. The printed estimate names them (\"28m of tests, 0s around them\" on the first run, when nothing was stored). Tests: test_a_run_stores_each_step_under_its_name, test_the_printed_estimate_is_of_the_whole_run, test_only_the_steps_still_ahead_are_in_a_forecast.\n(2) A NEW TEST counts as the mean of all stored tests, its functions counted in the file's text: test_a_new_test_counts_as_an_average_one.\n(3) THE DEFAULT IS 45 (owner, 2027-01-01) in the code, its docstring and the playbook, and pinned: test_a_clone_that_sets_no_threshold_gets_45_seconds.\n\nNARROWER THAN ASKED, as noted before the merge: the decision counts only the steps still ahead of it.\nNOT ASSERTED: that 45 s is the break-even. What the runners cost is now stored for each run; nothing reads it yet.\nRESIDUAL: none filed."  # e183

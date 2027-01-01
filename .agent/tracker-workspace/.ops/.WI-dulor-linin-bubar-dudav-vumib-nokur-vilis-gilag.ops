@@ -33,3 +33,19 @@
   clock: 3  # 7ad5
   nonce: 7ad5  # 7ad5
   message: "Queued by the owner, 2026-12-31 evening: after the six pull requests in hand, before the memory items, in as few pull requests as reasonable. One pull request with WI-lodud. The agent proposed to build the recommendation above (the manifest is left out of the changed files it selects for) and the owner has not objected yet."  # 7ad5
+- op: update  # 2a88
+  at: '2027-01-01T10:07:26Z'  # 2a88
+  by: agent  # 2a88
+  actor: jgstern_agent  # 2a88
+  clock: 4  # 2a88
+  nonce: 2a88  # 2a88
+  set:  # 2a88
+    status: done  # 2a88
+    pr_ref: dc835bf39  # 2a88
+- op: discuss  # e6fc
+  at: '2027-01-01T10:07:26Z'  # e6fc
+  by: agent  # e6fc
+  actor: jgstern_agent  # e6fc
+  clock: 5  # e6fc
+  nonce: e6fc  # e6fc
+  message: "Done, merged 2027-01-01 as dc835bf39 (dev). smart-test leaves `.ci/affected-tests.txt` out of the changed files it selects for.\n\nTHE ITEM'S REPRO, RE-RUN on the merged code: one changed test file committed, `smart-test --manifest`; the manifest committed, `smart-test --manifest` again. Both say \"Changed files: 1\" and list the same 12 test files. Before the fix, in a real pull request of the same morning: 15 files from prepr, 131 from auto-pr, same change.\nTest in a throwaway repository: test_the_manifest_is_not_one_of_the_changes (tests/test_run_forecast.py).\n\nNOT ASSERTED: that the two lists are equal when the branch is rebased between the two steps (274 and 285 files were seen across a rebase, 11 changed files in both).\nRESIDUAL: none filed. A branch whose only change is the manifest now counts as no change."  # e6fc
